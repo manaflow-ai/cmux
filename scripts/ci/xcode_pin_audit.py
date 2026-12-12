@@ -19,6 +19,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 
 APP_NAME = re.compile(r"^Xcode_(\d+(?:\.\d+)*)\.app$")
@@ -49,7 +51,7 @@ def version(app: Path) -> str | None:
     if not developer.is_dir():
         return None
     try:
-        result = subprocess.run(["xcodebuild", "-version"], env={**os.environ, "DEVELOPER_DIR": str(developer)},
+        result = run_bounded(["xcodebuild", "-version"], env={**os.environ, "DEVELOPER_DIR": str(developer)},
                                 text=True, capture_output=True, check=True, timeout=20)
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return None
@@ -67,7 +69,7 @@ def host_pin(path: Path, macos_major: str) -> str:
 
 
 def macos_major() -> str:
-    result = subprocess.run(["sw_vers", "-productVersion"], check=True, text=True, capture_output=True, timeout=20)
+    result = run_bounded(["sw_vers", "-productVersion"], check=True, text=True, capture_output=True, timeout=20)
     return result.stdout.strip().split(".")[0]
 
 

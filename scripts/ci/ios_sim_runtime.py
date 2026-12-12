@@ -67,6 +67,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ENV = "CMUX_CI_IOS_SIM_RUNTIME"
 PREFER_ENV = "CMUX_CI_IOS_SIM_RUNTIME_PREFER"
@@ -192,14 +194,14 @@ def probe_create(runtime_id, device_type, timeout=120):
     scratch = tempfile.mkdtemp(prefix="cmux-sim-probe-")
     try:
         try:
-            out = subprocess.run(
+            out = run_bounded(
                 ["xcrun", "simctl", "--set", scratch, "create", "cmux-runtime-probe", device_type, runtime_id],
                 capture_output=True, text=True, timeout=timeout,
             )
         except (OSError, subprocess.TimeoutExpired) as e:
             return f"simctl create did not finish: {e}"
         if out.returncode == 0:
-            subprocess.run(["xcrun", "simctl", "--set", scratch, "delete", "all"], capture_output=True, timeout=timeout)
+            run_bounded(["xcrun", "simctl", "--set", scratch, "delete", "all"], capture_output=True, timeout=timeout)
             return ""
         lines = [l.strip() for l in (out.stderr or out.stdout).splitlines() if l.strip()]
         return f"simctl create exited {out.returncode}: " + " / ".join(lines[-3:])

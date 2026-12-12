@@ -9,6 +9,9 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
 
 REPAIR = "cmuxterm-hq REPAIR.md#cmux-tui-tree-publication"
@@ -42,21 +45,21 @@ GIT_TIMEOUT_SECONDS = 60
 def git(*args: str) -> str:
     # stderr stays quiet: an absent optional input is an expected miss, and any
     # other failure is raised as CalledProcessError and reported by main().
-    return subprocess.check_output(
+    return run_bounded(
         ["git", "-C", str(ROOT), *args],
         text=True,
         stderr=subprocess.DEVNULL,
         env=GIT_ENV,
         timeout=GIT_TIMEOUT_SECONDS,
-    ).strip()
+     stdout=subprocess.PIPE, check=True).stdout.strip()
 
 
 def promisor_remote() -> str:
     """The remote a partial clone fetches missing objects from (remote.NAME.promisor), else origin."""
     try:
-        found = subprocess.check_output(["git", "-C", str(ROOT), "config", "--get-regexp", r"^remote\..*\.promisor$"],
+        found = run_bounded(["git", "-C", str(ROOT), "config", "--get-regexp", r"^remote\..*\.promisor$"],
                                         text=True, stderr=subprocess.DEVNULL, env=GIT_ENV,
-                                        timeout=GIT_TIMEOUT_SECONDS)
+                                        timeout=GIT_TIMEOUT_SECONDS, stdout=subprocess.PIPE, check=True).stdout
     except subprocess.SubprocessError:
         return "origin"
     for line in found.splitlines():
@@ -81,14 +84,14 @@ def inputs_text(revision: str) -> str:
     another revision's list."""
     if INPUTS == ROOT / INPUTS_PATH:
         try:
-            return subprocess.check_output(["git", "-C", str(ROOT), "show", f"{revision}:{INPUTS_PATH}"], text=True,
-                                           stderr=subprocess.DEVNULL, env=GIT_ENV, timeout=GIT_TIMEOUT_SECONDS)
+            return run_bounded(["git", "-C", str(ROOT), "show", f"{revision}:{INPUTS_PATH}"], text=True,
+                                           stderr=subprocess.DEVNULL, env=GIT_ENV, timeout=GIT_TIMEOUT_SECONDS, stdout=subprocess.PIPE, check=True).stdout
         except subprocess.CalledProcessError:
             pass
         try:
-            listed = subprocess.check_output(["git", "-C", str(ROOT), "ls-tree", revision, "--", INPUTS_PATH],
+            listed = run_bounded(["git", "-C", str(ROOT), "ls-tree", revision, "--", INPUTS_PATH],
                                              text=True, stderr=subprocess.DEVNULL, env=GIT_ENV,
-                                             timeout=GIT_TIMEOUT_SECONDS).split()
+                                             timeout=GIT_TIMEOUT_SECONDS, stdout=subprocess.PIPE, check=True).stdout.split()
         except subprocess.SubprocessError as error:
             raise RuntimeError(f"cannot determine whether {revision} has its own {INPUTS_PATH}: {error}") from None
         if listed and (len(listed) < 3 or listed[1] != "blob"):
@@ -97,13 +100,13 @@ def inputs_text(revision: str) -> str:
             # One blob from the promisor remote, fetched by its id (a blob has no history to pull, unlike a lazy
             # fetch, which runs the noop negotiator): the list this revision is keyed by.
             try:
-                subprocess.run(["git", "-C", str(ROOT), "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+                run_bounded(["git", "-C", str(ROOT), "fetch", "-q", "--no-tags", "--no-write-fetch-head",
                                 "--recurse-submodules=no", "--filter=blob:none", promisor_remote(), listed[2]],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=GIT_ENV,
                                timeout=GIT_TIMEOUT_SECONDS, check=True)
-                return subprocess.check_output(["git", "-C", str(ROOT), "cat-file", "blob", listed[2]], text=True,
+                return run_bounded(["git", "-C", str(ROOT), "cat-file", "blob", listed[2]], text=True,
                                                stderr=subprocess.DEVNULL, env=GIT_ENV,
-                                               timeout=GIT_TIMEOUT_SECONDS)
+                                               timeout=GIT_TIMEOUT_SECONDS, stdout=subprocess.PIPE, check=True).stdout
             except subprocess.SubprocessError:
                 raise RuntimeError(f"{revision}'s own {INPUTS_PATH} ({listed[2][:12]}) is not local and could "
                                    "not be fetched") from None
@@ -130,11 +133,11 @@ def tree_objects(revision: str, paths: list[str]) -> dict[str, tuple[str, str, s
     env = {**GIT_ENV, "GIT_LITERAL_PATHSPECS": "1"}
     try:
         listings = [
-            subprocess.check_output(
+            run_bounded(
                 ["git", "-C", str(ROOT), "ls-tree", "-z", *flags, "--full-tree", revision, "--", *sorted(wanted)],
                 env=env,
                 timeout=GIT_TIMEOUT_SECONDS,
-            )
+             stdout=subprocess.PIPE, check=True).stdout
             for flags in ((), ("-d",))
         ]
     except subprocess.SubprocessError:
@@ -187,17 +190,17 @@ def tree_key(revision: str, version: str = "v2") -> str:
         if version == "v2" and kind == "tree" and path == "cmux-tui":
             # Remove only the docs entry from the immediate workspace tree.
             # This needs no parent history and keeps all other subtrees opaque.
-            raw_entries = subprocess.check_output(
+            raw_entries = run_bounded(
                 ["git", "-C", str(ROOT), "ls-tree", "-z", f"{revision}:{path}"],
                 env=GIT_ENV, timeout=GIT_TIMEOUT_SECONDS,
-            )
+             stdout=subprocess.PIPE, check=True).stdout
             runtime_entries = [entry for entry in raw_entries.split(b"\0")
                                if entry and entry.split(b"\t", 1)[1] != b"docs"]
-            object_id = subprocess.check_output(
+            object_id = run_bounded(
                 ["git", "-C", str(ROOT), "mktree", "-z", "--missing"],
                 input=b"".join(entry + b"\0" for entry in runtime_entries),
                 env=GIT_ENV, timeout=GIT_TIMEOUT_SECONDS,
-            ).decode().strip()
+             stdout=subprocess.PIPE, check=True).stdout.decode().strip()
             entries[parts] = ("040000", "tree", object_id)
             continue
         entries[parts] = (expected_mode, {"tree": "tree", "gitlink": "commit", "blob": "blob"}[kind], object_id)
@@ -209,7 +212,7 @@ def tree_key(revision: str, version: str = "v2") -> str:
     mktree = subprocess.Popen(
         ["git", "-C", str(ROOT), "mktree", "--batch", "--missing"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=GIT_ENV,
-    )
+     start_new_session=True)
     # Its reads block on git's answer, so one deadline bounds the whole batch: a git that never
     # answers (a fake reading stdin to its end hung tests 60 s each) is killed, readline then
     # returns nothing and the key fails fast instead of waiting.
@@ -225,7 +228,7 @@ def tree_key(revision: str, version: str = "v2") -> str:
         try:
             mktree.wait(timeout=GIT_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
-            mktree.kill()
+            terminate_tree(mktree)
             mktree.wait()
 
 

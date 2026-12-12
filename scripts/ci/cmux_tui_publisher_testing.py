@@ -37,6 +37,8 @@ import json
 import os
 import subprocess
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 JOB_NAME = "cmux_next_ daemon tests"
 
@@ -49,7 +51,7 @@ def is_daemon_job(name: str | None) -> bool:
 def jobs(run_id: str) -> list[dict]:
     base = (os.environ.get("API_URL") or os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
     repo = os.environ.get("REPOSITORY") or os.environ["GITHUB_REPOSITORY"]
-    body = subprocess.run(
+    body = run_bounded(
         ["curl", "--fail", "--silent", "--show-error", "--connect-timeout", "5", "--max-time", "15",
          "-u", f"x-access-token:{os.environ.get('GH_TOKEN', '')}", "-H", "Accept: application/vnd.github+json",
          f"{base}/repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"],

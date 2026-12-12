@@ -118,6 +118,8 @@ import tempfile
 import time
 import unicodedata
 from typing import Mapping
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 DEFAULT_STORE = Path("/Users/Shared/cmux-build-fleet/ci")
 # glaeda's mini-fleet manifest on the mini (glaeda-cmux-runner installs it) and the keys of its disk
@@ -169,7 +171,7 @@ def bonsplit_commit(workspace: Path) -> str:
     commit: an object built against one bonsplit never links against another.
     """
     try:
-        result = subprocess.run(
+        result = run_bounded(
             ["git", "-C", str(workspace), "rev-parse", "HEAD:vendor/bonsplit"],
             capture_output=True, text=True, timeout=60, check=True,
         )
@@ -182,7 +184,7 @@ def toolchain_parts(workspace: Path) -> tuple[str, str, str]:
     """The Xcode and Swift versions (DEVELOPER_DIR's) and the vendored bonsplit commit."""
     versions = []
     for command in (["xcodebuild", "-version"], ["swift", "-version"]):
-        result = subprocess.run(command, capture_output=True, text=True, timeout=60, check=True)
+        result = run_bounded(command, capture_output=True, text=True, timeout=60, check=True)
         versions.append(result.stdout + result.stderr)
     return versions[0], versions[1], bonsplit_commit(workspace)
 
@@ -365,7 +367,7 @@ def job_worker_pid(pid: int | None = None) -> int:
     pid = os.getpid() if pid is None else pid
     for _ in range(64):
         try:
-            out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
+            out = run_bounded(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
                                  timeout=10, check=True).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return 0
@@ -566,7 +568,7 @@ def same_file(source: Path, target: Path, size: int) -> bool:
 
 def source_files(workspace: Path) -> list[str]:
     """What a shared root mirrors: the checkout's tracked and untracked (not ignored) files, and .git."""
-    listed = subprocess.run(["git", "-C", str(workspace), "ls-files", "-z", "--cached", "--others",
+    listed = run_bounded(["git", "-C", str(workspace), "ls-files", "-z", "--cached", "--others",
                              "--exclude-standard"], capture_output=True, timeout=120, check=True).stdout
     names = dict.fromkeys(os.fsdecode(name) for name in listed.split(b"\0") if name)
     git = workspace / ".git"

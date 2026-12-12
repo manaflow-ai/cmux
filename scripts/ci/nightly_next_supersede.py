@@ -53,6 +53,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 WORKFLOW, BRANCH = "nightly.yml", "nightly-next"
 STATUSES = ("pending", "queued", "in_progress")
@@ -226,7 +228,7 @@ def ls_remote_sha(repo: str, branch: str) -> str:
     """A branch's tip from git's ref advertisement: no token and none of the API budget."""
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
     try:
-        out = subprocess.run(["git", "ls-remote", "--exit-code", f"{server}/{repo}", f"refs/heads/{branch}"],
+        out = run_bounded(["git", "ls-remote", "--exit-code", f"{server}/{repo}", f"refs/heads/{branch}"],
                              capture_output=True, text=True, timeout=60, check=True, stdin=subprocess.DEVNULL,
                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).stdout
     except (OSError, subprocess.SubprocessError) as error:

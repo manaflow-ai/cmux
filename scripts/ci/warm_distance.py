@@ -79,6 +79,8 @@ import subprocess
 import sys
 import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 MODEL_PATH = Path(__file__).resolve().with_name("warm-distance-model.json")
 LOG_NAME = "admissions.jsonl"
@@ -227,11 +229,13 @@ def git(workspace: Path, *args: str, timeout: float = GIT_TIMEOUT_SECONDS) -> st
     if timeout <= 0:
         return None
     try:
-        result = subprocess.run(["git", "-C", str(workspace), *args], capture_output=True, text=True,
+        result = run_bounded(["git", "-C", str(workspace), *args], capture_output=True,
                                 timeout=timeout, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
-    return result.stdout if result.returncode == 0 else None
+    # Preserve Git path bytes, including CR/LF and non-UTF-8 names; text mode
+    # normalizes newlines before callers can split NUL-delimited paths.
+    return os.fsdecode(result.stdout) if result.returncode == 0 else None
 
 
 def have_commit(workspace: Path, sha: str) -> bool:
@@ -265,7 +269,8 @@ def diff_interface(workspace: Path, old: str, new: str, paths: Sequence[str]) ->
     """Whether the package PATHS changed an interface between two commits; None when git cannot say."""
     if not paths:
         return False
-    text = git(workspace, "diff", "-U0", "--no-color", "--no-ext-diff", old, new, "--", *paths)
+    text = git(workspace, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
+               "--no-relative", old, new, "--", *(":(top,literal)" + path for path in paths))
     return None if text is None else interface_change(text)
 
 
@@ -277,10 +282,10 @@ def pull_request_files(workspace: Path, base: str, fetch: bool = True) -> tuple[
     """
     if not (ensure_commit(workspace, base) if fetch else have_commit(workspace, base)):
         return None
-    names = git(workspace, "diff", "--name-only", "--no-renames", base, "HEAD")
+    names = git(workspace, "diff", "--name-only", "-z", "--no-renames", "--no-relative", base, "HEAD")
     if names is None:
         return None
-    files = sorted(path for path in names.split("\n") if app_swift(path))
+    files = sorted(path for path in names.split("\0") if app_swift(path))
     packages = [path for path in files if package_swift(path)]
     return files, diff_interface(workspace, base, "HEAD", packages)
 
@@ -766,7 +771,7 @@ def fetch_bases(workspace: Path, shas: Iterable[str]) -> dict[str, Any]:
     every mini then cost the unknown start, so distance routing never pinned. A second attempt takes
     what the first left missing. Returns what happened, for the decision record: the bases missing,
     the seconds, and the last failure's stderr tail."""
-    # The tree, not only the commit: the changes job's delta_since_green.py fetches main's history with
+    # The tree, not only the commit: a job that fetches main's history with
     # --filter=tree:0, so most kept bases were present as bare commits, never fetched, and their diffs
     # failed (09-27 18Z: 13 of 15 bases uncomparable on #15003's run). --refetch makes the server send
     # the trees of a commit the checkout already has.
@@ -787,7 +792,7 @@ def fetch_bases(workspace: Path, shas: Iterable[str]) -> dict[str, Any]:
             break
         report["attempts"] += 1
         try:
-            result = subprocess.run(["git", "-C", str(workspace), "fetch", "--quiet", "--no-tags",
+            result = run_bounded(["git", "-C", str(workspace), "fetch", "--quiet", "--no-tags",
                                      "--no-write-fetch-head", *bounded, "--filter=blob:none",
                                      "origin", *missing],
                                     capture_output=True, text=True, timeout=timeout, env=env)
@@ -1144,10 +1149,10 @@ def parse_at(row: Mapping[str, Any]) -> dt.datetime | None:
 
 def tree_features(repo: Path, old: str, new: str, hot_files: Iterable[str]) -> dict[str, Any] | None:
     """features() of the diff between two commits in REPO (the backfill and refit, never a job)."""
-    names = git(repo, "diff", "--name-only", "--no-renames", old, new, timeout=120)
+    names = git(repo, "diff", "--name-only", "-z", "--no-renames", "--no-relative", old, new, timeout=120)
     if names is None:
         return None
-    files = [path for path in names.split("\n") if app_swift(path)]
+    files = [path for path in names.split("\0") if app_swift(path)]
     packages = [path for path in files if package_swift(path)]
     return features(files, diff_interface(repo, old, new, packages), hot_files)
 
@@ -1457,7 +1462,7 @@ def collect(hosts: Sequence[str], out: Any = None) -> int:
     out = out or sys.stdout
     for host in hosts:
         try:
-            text = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
+            text = run_bounded(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
                                   # find, not a glob: the minis' login shell is zsh, whose unmatched glob
                                   # (no cmux-ci-*/ log) failed the whole command and read nothing.
                                   "find /Users/Shared/cmux-build-fleet/ci -maxdepth 2 -type f "

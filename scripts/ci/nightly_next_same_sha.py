@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 
@@ -17,15 +18,47 @@ import sys  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from nightly_version import Refused, SOURCE, published_source  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
+
+
+def local_ancestor(sha, published, repo):
+    """Only a positive exact-object proof from the trusted local mirror counts."""
+    if repo != "manaflow-ai/cmux":
+        return False
+    candidates = (
+        Path("/var/lib/cmux-git/cmux.git"),
+        Path(os.environ.get("GLAEDA_GIT_MIRROR_DIR", "/Users/Shared/cmux-build-fleet/git")) / "cmux.git",
+    )
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_GRAFT_FILE=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    for mirror in candidates:
+        if not mirror.is_dir():
+            continue
+        try:
+            result = run_bounded(
+                ["git", "--no-replace-objects", "-c", f"safe.directory={mirror}", f"--git-dir={mirror}",
+                 "merge-base", "--is-ancestor", sha, published],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, env=env,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if result.returncode == 0:
+            return True
+    return False
 
 
 def is_ancestor(sha, published, *, run=subprocess.run):
-    """True only when GitHub's compare proves `sha` is strictly behind `published`.
+    """True only when exact Git ancestry proves `sha` is strictly behind `published`.
 
     compare/{published}...{sha} reports "behind" when sha is an ancestor of
     published. Any read failure, a diverged history or a missing token is no
     proof, so the caller builds."""
     repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not (SOURCE.fullmatch(sha) and SOURCE.fullmatch(published)) or sha == published:
+        return False
+    if local_ancestor(sha, published, repo):
+        return True
     if not (os.environ.get("GH_TOKEN") and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)):
         return False
     try:

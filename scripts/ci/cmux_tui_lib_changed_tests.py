@@ -27,6 +27,8 @@ import sys
 import time
 import tomllib
 from pathlib import Path, PurePosixPath
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 WORKSPACE = "cmux-tui"
 PACKAGE = "cmux-tui-lib"
@@ -122,7 +124,7 @@ def cargo(repo: Path, args: list[str], deadline: float | None, log: Path | None 
     command = ["cargo", "test", "--locked", "-p", PACKAGE, "--lib", *args]
     print("+", " ".join(command), flush=True)
     try:
-        ran = subprocess.run(command, cwd=repo / WORKSPACE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        ran = run_bounded(command, cwd=repo / WORKSPACE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, timeout=left)
     except subprocess.TimeoutExpired as expired:
         out = expired.stdout or ""

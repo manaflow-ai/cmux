@@ -55,6 +55,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nightly_next_fix_forward as fix_forward  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
 BASE = "feat-cmux-next"
@@ -202,7 +203,7 @@ def fill(cmd: str, c: dict) -> str:
 def run_on(host: str | None, cmd: str, timeout: int) -> tuple[int, str]:
     argv = ["reach", host, cmd] if host else ["bash", "-lc", cmd]
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        done = run_bounded(argv, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as err:
         return 124, f"timed out after {timeout}s: {(err.stdout or '')[-2000:]}"
     return done.returncode, ((done.stdout or "") + (done.stderr or ""))[-4000:]

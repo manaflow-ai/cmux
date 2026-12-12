@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 
 def build_artifacts(workspace: Path, package: str, target: str | None) -> list[dict]:
@@ -35,7 +37,7 @@ def executable(artifacts: list[dict], name: str, kind: str) -> Path:
 def run_root(command: list[str]) -> str:
     if os.geteuid() != 0:
         command = ["sudo", "-n", "--", *command]
-    result = subprocess.run(command, text=True, stdout=subprocess.PIPE,
+    result = run_bounded(command, text=True, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=120, check=False)
     print(result.stdout, end="", flush=True)
     if result.returncode:

@@ -4,7 +4,14 @@
 # the step's env: still sets every input, and the step runs it with `bash -e` as GitHub's default `bash -e {0}`
 # ran the inline block.
 set -euo pipefail
-if [[ "$CMUX_NEXT_RUNNER" == glaeda-* ]]; then
+# A mac-std runner can place _work on the same kernel-capped glaeda volume.
+# A cold scheme build exceeds its 16 GiB quota even when the host has space.
+# Keep DerivedData in the existing per-runner cache on such a host.
+runner_temp_mount=""
+if [[ "$CMUX_NEXT_RUNNER" != glaeda-* ]]; then
+  runner_temp_mount="$(df -P "${RUNNER_TEMP:-/tmp}" 2>/dev/null | awk 'NR==2 {print $NF}')" || runner_temp_mount=""
+fi
+if [[ "$CMUX_NEXT_RUNNER" == glaeda-* || "$runner_temp_mount" == /Volumes/glaeda-work-* ]]; then
   derived_data="$HOME/Library/Caches/cmux-next-ci/cmux-scheme/${RUNNER_NAME:-runner}"
   # Why: note-487
   if [[ -d "$derived_data" ]] && (( $(du -sg "$derived_data" | cut -f1) > 12 )); then

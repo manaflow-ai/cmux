@@ -57,6 +57,8 @@ import time
 from collections import deque
 from pathlib import Path
 from typing import Callable, Sequence
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 # git aborts a transfer slower than this many bytes per second for LOW_SPEED_SECONDS. 1, not 1 KB/s: while
 # GitHub builds a pack it sends only keepalives, and a higher floor kills a fetch that is working (hq#29032).
@@ -171,7 +173,7 @@ def module_dirs(repo: Path) -> set[Path]:
 def gitmodules_paths(gitmodules: Path) -> list[str]:
     """The `path` of every submodule a .gitmodules file declares."""
     try:
-        listing = subprocess.run(["git", "config", "-f", str(gitmodules), "--get-regexp", r"^submodule\..*\.path$"],
+        listing = run_bounded(["git", "config", "-f", str(gitmodules), "--get-regexp", r"^submodule\..*\.path$"],
                                  capture_output=True, text=True, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return []

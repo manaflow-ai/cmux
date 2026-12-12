@@ -267,9 +267,8 @@ class GitHubBuilder:
     def _rerun_off_owned(self, run: dict, job: dict | None) -> bool:
         """Re-run a compile an owned Mac refused or never ran, once; True when it was asked.
 
-        pick-train-runner offers an owned label only while a runner is idle, so one can still
-        be refused at "Set up runner" or lose its runner. The re-run of failed jobs keeps the
-        pick and its attempt, so the compile then takes the moving Blacksmith label.
+        The compile's side-lane label is an owned pool, so a runner can still refuse it at
+        "Set up runner" or be lost mid-job; one re-run of the failed jobs queues it again.
         """
         attempt = int(run.get("run_attempt") or 1)
         if self.rerun_asked.get(run["id"]) == attempt:

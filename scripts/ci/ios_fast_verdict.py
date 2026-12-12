@@ -72,6 +72,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import ci_steps  # noqa: E402
 import gh_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 KIT = "cmux-next-ios/CmuxMobileKit/"
 APP_PATHS = (
@@ -140,7 +141,7 @@ def head_blob(path: str, root: Path, rev: str = "HEAD") -> str | None:
     """PATH's text at REV in the git repository at ROOT (a path a sparse checkout left off disk); None when ROOT is no
     repository, REV has no such file (a deletion) or the read fails."""
     try:
-        out = subprocess.run(["git", "-C", str(root), "cat-file", "blob", f"{rev}:{path}"],
+        out = run_bounded(["git", "-C", str(root), "cat-file", "blob", f"{rev}:{path}"],
                              capture_output=True, timeout=HEAD_BLOB_S)
     except (OSError, subprocess.TimeoutExpired):
         return None

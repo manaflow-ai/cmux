@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 # have no network effects; they and their dependencies use the standard library.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from reuse_app_host_products import BoundedReader, BoundedTarInfo  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 SCHEMA = "cmux-next-swiftpm-test-product/v1"
 MAX_ARCHIVE = 4 * 1024**3
@@ -144,7 +145,7 @@ def input_digest(root):
 def identity(checkout, scratch, run_id, run_attempt, configuration, flags):
     checkout = Path(checkout).resolve()
     def read(*argv):
-        return subprocess.check_output(argv, cwd=checkout, text=True, timeout=60).strip()
+        return run_bounded(argv, cwd=checkout, text=True, timeout=60, stdout=subprocess.PIPE, check=True).stdout.strip()
     if read("git", "status", "--porcelain", "--untracked-files=no"):
         raise Miss("test products require a clean exact source revision")
     swift_path = shutil.which("swift")
@@ -216,7 +217,7 @@ def verify_source(expected):
     """Do not let an old identity file hide a changed checkout or overlay."""
     def read(*args):
         try:
-            return subprocess.check_output(["git", *args], cwd=expected["checkout"], text=True, stderr=subprocess.PIPE, timeout=60).strip()
+            return run_bounded(["git", *args], cwd=expected["checkout"], text=True, stderr=subprocess.PIPE, timeout=60, stdout=subprocess.PIPE, check=True).stdout.strip()
         except (OSError, subprocess.SubprocessError) as error:
             raise Miss("source context unavailable") from error
     current = {"revision": read("rev-parse", "HEAD"), "tree": read("rev-parse", "HEAD^{tree}"),

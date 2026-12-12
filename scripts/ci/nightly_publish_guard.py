@@ -49,6 +49,7 @@ from typing import Callable, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gh_pages  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 # check-nightly-webviews's name: in nightly.yml and in the jobs a recovered build's run lists.
@@ -121,7 +122,7 @@ def run_jobs(repo: str, run_id: str) -> list:
         raise ValueError(f"no run id ('{run_id}')")
     # One bounded page per call (scripts/ci/gh_pages.py): the gh quota wrapper refuses gh api's paginating flag.
     def fetch(url: str) -> dict:
-        out = subprocess.run(["gh", "api", url], capture_output=True, text=True, timeout=120)
+        out = run_bounded(["gh", "api", url], capture_output=True, text=True, timeout=120)
         if out.returncode != 0:
             raise RuntimeError(out.stderr.strip().replace("\n", " ") or f"gh exited {out.returncode}")
         return {"jobs": json.loads(out.stdout)["jobs"]}
@@ -215,7 +216,7 @@ def read_list(repo: str, ref: str, path: str) -> str:
     local = local_list(repo, ref, path)
     if local is not None:
         return local
-    out = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw",
+    out = run_bounded(["gh", "api", "-H", "Accept: application/vnd.github.raw",
                           f"repos/{repo}/contents/{path}?ref={ref}"], capture_output=True, text=True, timeout=60)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip().replace("\n", " ") or f"gh exited {out.returncode}")
@@ -234,7 +235,7 @@ def build_commit(repo: str, build: str) -> str:
                 return notes["head"]
         except Exception:  # noqa: BLE001  (falls back to the run)
             pass
-    out = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{build[:-2]}", "--jq",
+    out = run_bounded(["gh", "api", f"repos/{repo}/actions/runs/{build[:-2]}", "--jq",
                           '"\\(.head_sha) \\(.head_branch) \\(.path)"'], capture_output=True, text=True, timeout=60)
     parts = out.stdout.split() if out.returncode == 0 else []
     if len(parts) == 3 and SHA.match(parts[0]) and parts[1] == "nightly-next" and parts[2] == ".github/workflows/nightly.yml":
@@ -255,11 +256,11 @@ def local_history(commits: list[str]) -> Optional[str]:
         if not path or not os.path.isdir(path):
             continue
         try:
-            shallow = subprocess.run(["git", "-C", path, "rev-parse", "--is-shallow-repository"],
+            shallow = run_bounded(["git", "-C", path, "rev-parse", "--is-shallow-repository"],
                                      capture_output=True, text=True, timeout=30)
             if shallow.returncode != 0 or shallow.stdout.strip() != "false":
                 continue
-            present = subprocess.run(["git", "-C", path, "cat-file", "--batch-check"],
+            present = run_bounded(["git", "-C", path, "cat-file", "--batch-check"],
                                      input="".join(f"{c}^{{commit}}\n" for c in sorted(set(commits))),
                                      capture_output=True, text=True, timeout=30)
         except (subprocess.SubprocessError, OSError):
@@ -285,8 +286,8 @@ class Ancestry:
             return
         holder = tempfile.mkdtemp(prefix="nightly-known-bad-")
         try:
-            subprocess.run(["git", "init", "-q", "--bare", holder], check=True, capture_output=True, timeout=30)
-            subprocess.run(["git", "-C", holder, "-c", "protocol.version=2", "fetch", "-q", "--no-tags", "--filter=tree:0",
+            run_bounded(["git", "init", "-q", "--bare", holder], check=True, capture_output=True, timeout=30)
+            run_bounded(["git", "-C", holder, "-c", "protocol.version=2", "fetch", "-q", "--no-tags", "--filter=tree:0",
                             url, sha, *sorted(set(commits))], check=True, capture_output=True, timeout=GIT_SECONDS)
             self.dir, self.owned = holder, True
         except (subprocess.SubprocessError, OSError):
@@ -296,11 +297,11 @@ class Ancestry:
         if commit == self.sha:
             return True
         if self.dir:
-            rc = subprocess.run(["git", "-C", self.dir, "merge-base", "--is-ancestor", commit, self.sha],
+            rc = run_bounded(["git", "-C", self.dir, "merge-base", "--is-ancestor", commit, self.sha],
                                 capture_output=True, timeout=60).returncode
             if rc in (0, 1):
                 return rc == 0
-        out = subprocess.run(["gh", "api", f"repos/{self.repo}/compare/{commit}...{self.sha}", "--jq", ".status"],
+        out = run_bounded(["gh", "api", f"repos/{self.repo}/compare/{commit}...{self.sha}", "--jq", ".status"],
                              capture_output=True, text=True, timeout=120)
         status = out.stdout.strip() if out.returncode == 0 else ""
         return {"ahead": True, "identical": True, "behind": False, "diverged": False}.get(status)

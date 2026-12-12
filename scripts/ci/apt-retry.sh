@@ -40,13 +40,17 @@ as_root=()
 if [ "$(id -u)" -ne 0 ]; then as_root=(sudo -n); fi
 tries="${APT_RETRY_TRIES:-4}"
 pause="${APT_RETRY_PAUSE_S:-15}"
-update_s="${APT_RETRY_UPDATE_S:-120}"
-install_s="${APT_RETRY_INSTALL_S:-600}"
+# A stalled mirror answers the lists and then gives one "Ign:" package every 20-30 s: on 2026-12-08 that held
+# "Install Linux build dependencies" past its 5-minute step limit (cmux#77041, #77030 twice) and the Playwright
+# install 10 min (cmux#77548). The install deadline is short enough to reach a second mirror inside such a step; a
+# deadline that cuts dpkg itself (a slow disk) is retried below without moving the mirror, so a big install still ends.
+update_s="${APT_RETRY_UPDATE_S:-60}"
+install_s="${APT_RETRY_INSTALL_S:-150}"
 # Ubuntu mirrors outside Canonical's archive hosts, tried in order after the archive stops answering.
 read -r -a mirrors < <(printf '%s\n' "${APT_RETRY_MIRRORS-http://azure.archive.ubuntu.com/ubuntu http://mirrors.edge.kernel.org/ubuntu}")
 sources_dir="${APT_RETRY_SOURCES_DIR:-/etc/apt}"
 bound=(bash "$(dirname "${BASH_SOURCE[0]}")/timeout.sh" --kill-after=10)
-opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+opts=(-o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o DPkg::Lock::Timeout=120)
 mirror_sync='unexpected size|Mirror sync in progress|Hash Sum mismatch|File has unexpected size|Release file for .* is not valid yet|Some index files failed to download'
 unreachable='Connection failed|Could not connect|Unable to connect|Could not resolve|Temporary failure resolving|Connection timed out|Network is unreachable|No route to host'
 # dpkg's own lines: apt prints them only after every package was downloaded.
@@ -89,7 +93,9 @@ fi
 
 # Point every Ubuntu archive or security source (and any mirror an earlier try chose) at $1.
 use_mirror() {
-  local to="$1" from='https?://(([a-z0-9-]+\.)?archive\.ubuntu\.com|security\.ubuntu\.com)/ubuntu/?' m f
+  # mirror+file:...: a runner image's own mirror list (Blacksmith's /etc/apt/blacksmith-ubuntu-mirrors.txt, whose
+  # first entry is the regional EC2 archive that stalled on 2026-12-08).
+  local to="$1" from='mirror\+file:[^[:space:]]+|https?://(([a-z0-9-]+\.)?archive\.ubuntu\.com|security\.ubuntu\.com)/ubuntu/?' m f
   for m in "${mirrors[@]}"; do from="$from|${m//./\\.}/?"; done
   for f in "$sources_dir"/sources.list "$sources_dir"/sources.list.d/*.list "$sources_dir"/sources.list.d/*.sources; do
     [ -f "$f" ] || continue

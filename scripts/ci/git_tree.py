@@ -31,6 +31,9 @@ import signal
 import subprocess
 from pathlib import Path
 from typing import Callable
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 GIT_SECONDS = 120
 # Which named objects this clone lacks, never fetching (leo-workspace tools/git_missing.py's ARGS): `?oid` lines are
@@ -97,7 +100,7 @@ class GitTree:
 
     def _git(self, *args: str) -> bytes:
         try:
-            done = subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, env=_env(),
+            done = run_bounded(["git", "-C", str(self.root), *args], capture_output=True, env=_env(),
                                   stdin=subprocess.DEVNULL, timeout=GIT_SECONDS)
         except (OSError, subprocess.SubprocessError) as why:
             raise Unreadable(f"git {' '.join(args[:2])} failed in {self.root}: {why}") from None
@@ -239,7 +242,7 @@ class GitTree:
             try:
                 self._batch = subprocess.Popen(["git", "-C", str(self.root), "cat-file", "--batch"], env=_env(),
                                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                               stderr=subprocess.DEVNULL)
+                                               stderr=subprocess.DEVNULL, start_new_session=True)
             except OSError as why:
                 raise Unreadable(f"git cat-file failed in {self.root}: {why}") from None
         batch = self._batch

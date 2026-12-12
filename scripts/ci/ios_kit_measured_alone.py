@@ -36,6 +36,8 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = ROOT / "cmux-next-ios" / "CmuxMobileKit" / "Tests"
@@ -239,7 +241,7 @@ def run(argv: list[str]) -> int:
     subprocess.run(["rm", "-rf", result], check=False)
     env = dict(os.environ, **ENV)
     full = command + [ONLY + t for t in chosen] + ["-resultBundlePath", result]
-    proc = subprocess.Popen(full, env=env)
+    proc = subprocess.Popen(full, env=env, start_new_session=True)
     try:
         code = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -248,7 +250,7 @@ def run(argv: list[str]) -> int:
         try:
             proc.wait(timeout=60)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            terminate_tree(proc)
             proc.wait()
         say(f"- kit tests measured alone: still running after {timeout} s, interrupted")
         code = 124

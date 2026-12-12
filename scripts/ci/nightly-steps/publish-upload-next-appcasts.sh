@@ -6,6 +6,17 @@ set -euo pipefail
 # one (If-Match on the bytes read), and only when this source descends from the
 # live source. Build numbers are run ids, so they cannot establish source order.
 : "${SOURCE_SHA:?the publication source SHA is required}"
+# Validate the complete local batch before changing even one public feed.
+# A malformed later appcast must leave the previous valid feeds untouched.
+validated=false
+for appcast in $NIGHTLY_FEEDS; do
+  python3 "$PUBLISH_TOOLING/ci/nightly-next-guard.py" appcast "nightly-out/$appcast"
+  validated=true
+done
+if [ "$validated" != true ]; then
+  echo "No NIGHTLY NEXT appcasts to publish" >&2
+  exit 1
+fi
 result="$(mktemp)"
 trap 'rm -f "$result"' EXIT
 written=false current=true refused=false readable=true
@@ -20,7 +31,6 @@ if [ "${#pins[@]}" -eq 0 ]; then pins=(--no-pack-pins); fi
 live_sources=()
 for appcast in $NIGHTLY_FEEDS; do
   : > "$result"
-  python3 "$PUBLISH_TOOLING/ci/nightly-next-guard.py" appcast "nightly-out/$appcast"
   python3 "$PUBLISH_TOOLING/ci/publish-nightly-next-r2.py" write-feed --feed "nightly-out/$appcast" \
     --source-sha "$SOURCE_SHA" --github-output "$result" "${pins[@]}"
   if grep -qx 'feed_written=true' "$result"; then written=true; fi

@@ -42,6 +42,10 @@
 # Pool runners (RUNNER_NAME cmux-runner-pool-*) mount no sticky disk, but keep HOME across
 # jobs. There DISK may be the runner slot's own directory, `pool-dir TRIPLE` prints it
 # ($HOME/.cache/cmux-next-ci/cmux-tui-fat-warm/RUNNER/TRIPLE), and it counts as mounted.
+# When MACHINE_CHANNEL_WARM_POOL_JOB is set, pool-dir adds a private jobs/<job> folder. The
+# previous job's target is kept as a seed at the slot/triple root, cloned into the private folder
+# with reflinks, and atomically promoted after record. This prevents concurrent Cargo processes
+# from sharing locks while retaining incremental objects for the next job.
 # Why: the aarch64-apple-darwin cross leg runs on pool hosts and built cold every push,
 # 1475 s for the build step (job 139565194555, 2026-11-25: 270 workspace and 102 dependency
 # crates recompiled after an exact R2 hit). Pool hosts are shared and have run out of disk
@@ -60,8 +64,8 @@
 # After a pool probe misses, the workflow's R2 restore may fill cmux-tui/target; restore
 # replaces the missed tree with that checkout instead of refusing, so later jobs warm up (kept only
 # when MACHINE_CHANNEL_WARM_SEED_EXACT=true says the restore was an exact, same-stamp hit).
-# `probe` prints hit when DISK holds a recorded tree built with the current toolchain stamp
-# (the workflow skips the R2 restore then), else miss.
+# `probe` prints hit when DISK holds a recorded, nonempty cross-target directory built with the current
+# toolchain stamp (the workflow skips the R2 restore then), else miss.
 #
 # Build output here is for an explicit zig -Dtarget (the musl triple, never the
 # host), so ghostty-vt-sys's library does not depend on the build host's CPU.
@@ -88,6 +92,8 @@ pool_runner() {
 }
 pool_namespace="${MACHINE_CHANNEL_WARM_POOL_NAMESPACE:-fat}"
 [[ "$pool_namespace" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid pool namespace: $pool_namespace" >&2; exit 2; }
+pool_job="${MACHINE_CHANNEL_WARM_POOL_JOB:-}"
+[[ -z "$pool_job" || "$pool_job" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "invalid pool job: $pool_job" >&2; exit 2; }
 pool_root() {
   local base="$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"
   # Keep the historical fat path stable; new namespaces (thin) get an isolated tree.
@@ -103,29 +109,52 @@ unit_gone() {
     [[ "$state" == inactive || "$state" == failed ]] || return 1
   done
 }
-# The newest tree a gone elastic unit left for TRIPLE moves (one rename, so two jobs never get the same one) to
-# this unit's own path; pool_disk and the rest key on RUNNER_NAME as for any pool slot.
+# Prefer a compatible cross-target payload before taking the newest abandoned tree.
+# A recorded tree may have been pruned, or built with another toolchain. The
+# fallback still permits recovering partial/unrecorded state as before.
+claim_candidate_ready() {
+  local target="$1/target" triple="$2" recorded=""
+  [[ -f "$target/.machine-channel-warm-source" && ! -L "$target/.machine-channel-warm-source" \
+     && -d "$target/$triple" && ! -L "$target/$triple" \
+     && -n "$(ls -A "$target/$triple" 2>/dev/null)" ]] || return 1
+  if [[ -f "$target/.machine-channel-warm-toolchain" && ! -L "$target/.machine-channel-warm-toolchain" ]]; then
+    recorded="$(head -c 4096 "$target/.machine-channel-warm-toolchain" 2>/dev/null)" || return 1
+  fi
+  [[ "$recorded" == "${MACHINE_CHANNEL_WARM_TOOLCHAIN:-}" ]]
+}
+
+# One rename, so two jobs never claim the same tree. Within each tier, newest
+# comes first. Never move a live unit's tree, even when its cache is compatible.
 claim_tree() {
-  local mine cand owner
+  local mine cand owner tier
   mine="$(pool_root)/$RUNNER_NAME/$1"
   [[ ! -e "$mine" ]] && elastic_runner && command -v systemctl >/dev/null 2>&1 || return 0
-  while IFS= read -r cand; do
-    owner="$(basename "$(dirname "$cand")")"
-    [[ "$owner" != "$RUNNER_NAME" && "$owner" == *-el-* ]] && unit_gone "$owner" || continue
-    mkdir -p "$(dirname "$mine")"
-    if mv -T "$cand" "$mine" 2>/dev/null; then
-      rmdir "$(dirname "$cand")" 2>/dev/null || true
-      echo "pool warm target: claimed the tree $owner left" >&2
-      return 0
-    fi
-  done < <(ls -1dt "$(pool_root)"/*/"$1" 2>/dev/null)
+  for tier in ready fallback; do
+    while IFS= read -r cand; do
+      if [[ "$tier" == ready ]]; then
+        claim_candidate_ready "$cand" "$1" || continue
+      fi
+      owner="$(basename "$(dirname "$cand")")"
+      [[ "$owner" != "$RUNNER_NAME" && "$owner" == *-el-* ]] && unit_gone "$owner" || continue
+      mkdir -p "$(dirname "$mine")"
+      if mv -T "$cand" "$mine" 2>/dev/null; then
+        rmdir "$(dirname "$cand")" 2>/dev/null || true
+        echo "pool warm target: claimed the tree $owner left" >&2
+        return 0
+      fi
+    done < <(ls -1dt "$(pool_root)"/*/"$1" 2>/dev/null)
+  done
 }
 
 if [[ "${1:-}" == pool-dir ]] && (($# == 2)); then
   [[ "$2" =~ ^[a-z0-9_]+-[a-z0-9_-]+$ ]] || { echo "invalid triple: $2" >&2; exit 2; }
   pool_runner || exit 0
-  claim_tree "$2"
-  printf '%s/%s/%s\n' "$(pool_root)" "$RUNNER_NAME" "$2"
+  if [[ -z "$pool_job" ]]; then
+    claim_tree "$2"
+    printf '%s/%s/%s\n' "$(pool_root)" "$RUNNER_NAME" "$2"
+  else
+    printf '%s/%s/%s/jobs/%s\n' "$(pool_root)" "$RUNNER_NAME" "$2" "$pool_job"
+  fi
   exit 0
 fi
 if (($# != 3)) || [[ "$1" != restore && "$1" != record && "$1" != probe && "$1" != release ]]; then
@@ -138,12 +167,37 @@ command=$1 disk=$2 triple=$3
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 target="$disk/target"
+pool_base="$(pool_root)/$RUNNER_NAME/$triple"
+pool_seed="$pool_base/target"
 link="$repo/cmux-tui/target"
 manifest="$target/.cmux-testbox-source-mtimes.tsv"
 source_record="$target/.machine-channel-warm-source"
 toolchain_record="$target/.machine-channel-warm-toolchain"
 toolchain="${MACHINE_CHANNEL_WARM_TOOLCHAIN:-}"
 registry="${CARGO_HOME:-$HOME/.cargo}/registry"
+seed_lock_fd=""
+
+# A private job clones and promotes the shared seed while other jobs on the same runner host may
+# do the same. Keep the whole clone/promotion and stale-seed cleanup under one lock. The fd loop
+# preserves the jobserver descriptors cargo may have handed this shell and parses on macOS bash 3.2.
+seed_lock_acquire() {
+  [[ -n "$pool_job" ]] || return 0
+  command -v flock >/dev/null 2>&1 || return 1
+  mkdir -p "$pool_base"
+  local fd=10
+  while { true >&"$fd"; } 2>/dev/null || { true <&"$fd"; } 2>/dev/null; do fd=$((fd + 1)); done
+  eval "exec $fd>>\"$pool_base/.target-seed.lock\""
+  if ! flock "$fd"; then
+    eval "exec $fd>&-"
+    return 1
+  fi
+  seed_lock_fd="$fd"
+}
+seed_lock_release() {
+  [[ -n "$seed_lock_fd" ]] || return 0
+  eval "exec $seed_lock_fd>&-"
+  seed_lock_fd=""
+}
 # 100 GiB, from measured use: after a build a leg's disk held 33.6-44.5 GB (run 44240874997,
 # 2026-11-18: thin x86_64 33.6 GB, thin aarch64 44.5 GB, fat x86_64 41.0 GB, fat aarch64
 # 38.8 GB; the same within 0.01 GB over 4 runs each). The old 40 GiB bound ("about 10 GB" per
@@ -160,7 +214,7 @@ pool_min_free="${MACHINE_CHANNEL_WARM_POOL_MIN_FREE_BYTES:-$((20 * 1024 * 1024 *
 # DISK is this pool runner slot's own tree (never a path outside it).
 pool_disk() {
   pool_runner || return 1
-  [[ "$disk" == "$(pool_root)/$RUNNER_NAME/$triple" ]]
+  [[ "$disk" == "$pool_base" || ( -n "$pool_job" && "$disk" == "$pool_base/jobs/$pool_job" ) ]]
 }
 usable_disk() { mountpoint -q "$disk" 2>/dev/null || pool_disk; }
 df_bytes() {
@@ -213,9 +267,16 @@ export CMUX_TESTBOX_CPUINFO="$cpuinfo"
 
 probe() {
   usable_disk || { echo miss; return 0; }
-  local recorded=""
-  [[ -f "$toolchain_record" && ! -L "$toolchain_record" ]] && recorded="$(head -c 4096 "$toolchain_record")"
-  if [[ -f "$source_record" && ! -L "$source_record" && "$recorded" == "$toolchain" ]]; then
+  local recorded="" probe_source="$source_record" probe_toolchain="$toolchain_record" probe_target="$target"
+  if [[ -n "$pool_job" ]]; then
+    probe_source="$pool_seed/.machine-channel-warm-source"
+    probe_toolchain="$pool_seed/.machine-channel-warm-toolchain"
+    probe_target="$pool_seed"
+  fi
+  [[ -f "$probe_toolchain" && ! -L "$probe_toolchain" ]] && recorded="$(head -c 4096 "$probe_toolchain")"
+  if [[ -f "$probe_source" && ! -L "$probe_source" && "$recorded" == "$toolchain" \
+        && ( -n "$pool_job" || ( -d "$probe_target/$triple" && ! -L "$probe_target/$triple" \
+          && -n "$(ls -A "$probe_target/$triple" 2>/dev/null)" ) ) ]]; then
     echo hit
   else
     echo miss
@@ -246,6 +307,20 @@ restore() {
     return 0
   fi
   mkdir -p "$target"
+  if [[ -n "$pool_job" && "$target" != "$pool_seed" && -d "$pool_seed" && -z "$(ls -A "$target")" ]]; then
+    if seed_lock_acquire; then
+      if cp -a --reflink=always "$pool_seed/." "$target/" 2>/dev/null; then
+        echo "warm target: cloned the persistent seed into this job's private target"
+      else
+        rm -rf "$target"
+        mkdir -p "$target"
+        echo "warm target: seed reflink unavailable; building this job cold"
+      fi
+      seed_lock_release
+    else
+      echo "warm target: seed lock unavailable; building this job cold" >&2
+    fi
+  fi
   pool_disk || mkdir -p "$disk/cargo-registry"
   if [[ -n "$toolchain" && -n "$(ls -A "$target")" ]]; then
     local recorded=""
@@ -332,6 +407,33 @@ record() {
   rm -f "$toolchain_record"
   [[ -z "$toolchain" ]] || printf '%s' "$toolchain" > "$toolchain_record"
   git -C "$repo" rev-parse HEAD > "$source_record"
+  if [[ -n "$pool_job" && "$target" != "$pool_seed" ]]; then
+    if seed_lock_acquire; then
+      seed_tmp="$pool_base/.target-seed.$$.$RANDOM"
+      seed_link="$pool_base/.target-link.$$.$RANDOM"
+      rm -rf "$seed_tmp" "$seed_link"
+      if cp -a --reflink=always "$target" "$seed_tmp" 2>/dev/null; then
+        # Keep the seed behind a symlink so promotion is one rename of the pointer. A
+        # historical directory is moved aside once before the pointer is installed.
+        ln -s "$(basename "$seed_tmp")" "$seed_link"
+        if [[ -d "$pool_seed" && ! -L "$pool_seed" ]]; then
+          mv "$pool_seed" "$pool_base/.target-seed-legacy.$$.$RANDOM"
+        fi
+        python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$seed_link" "$pool_seed"
+        for old in "$pool_base"/.target-seed-*; do
+          [[ "$old" == "$seed_tmp" || "$old" == "$pool_seed" || "$old" == "$seed_link" ]] || rm -rf -- "$old"
+        done
+        echo "warm target: promoted this private job target to the persistent seed"
+      else
+        rm -rf "$seed_tmp"
+        rm -f "$seed_link"
+        echo "warning: could not promote the private job target to the persistent seed" >&2
+      fi
+      seed_lock_release
+    else
+      echo "warning: seed lock unavailable; could not promote the private job target to the persistent seed" >&2
+    fi
+  fi
   echo "warm target: recorded $(du -sxh "$target" | cut -f1) of build output for $(cat "$source_record")"
 }
 
@@ -339,6 +441,12 @@ record() {
 # disk goes, with the link that now points at nothing.
 release() {
   pool_disk || return 0
+  if [[ -n "$pool_job" && "$disk" != "$pool_base" ]]; then
+    [[ "$(readlink "$link" 2>/dev/null || true)" != "$target" ]] || rm -f "$link"
+    rm -rf "$disk"
+    echo "warm target: removed this job's private target after recording"
+    return 0
+  fi
   if ! pool_room; then
     [[ "$(readlink "$link" 2>/dev/null || true)" != "$target" ]] || rm -f "$link"
     echo "warm target: pool tree removed at the end of the job (host short of disk)"

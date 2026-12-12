@@ -88,7 +88,8 @@ MACOS_HINT = re.compile(
     r"macos|glaeda-|\bmac-[a-z]|MACOS_RUNNER|CI_SIDE_LANE_RUNNER|CI_LIGHT_LANE_RUNNER"
     # inputs.nightly_runner is a boolean (cmux-tui-build-package.yml: take the nightly Linux pool), not a label.
     # vars.CMUX_TUI_NIGHTLY_RUNNER (#75617) overrides cmux-tui-artifacts.yml's Linux nightly label, not a Mac.
-    r"|CI_NEXT_[A-Z_]*POOL|CI_SEED_TRUSTED_POOL|(?<!inputs\.)(?<!CMUX_TUI_)NIGHTLY_[A-Z_]*(RUNNER|POOL)"
+    # vars.CI_NIGHTLY_LINUX_RUNNER (nightly-pr-build.yml) names the nightly Linux pool, not a Mac.
+    r"|CI_NEXT_[A-Z_]*POOL|CI_SEED_TRUSTED_POOL|(?<!inputs\.)(?<!CMUX_TUI_)NIGHTLY_(?!LINUX_)[A-Z_]*(RUNNER|POOL)"
     r"|pr_[a-z_]*runner|macos_runner|mini_runner|pick-nightly-build-runner\.outputs\.helper"
     r"|early_(?!(?:linux|mini)_runner)[a-z_]+_runner",
     re.IGNORECASE,
@@ -359,6 +360,7 @@ def load_table(path: Path = MAP_PATH) -> tuple[dict[str, dict[str, Any]], dict[s
     return {k: v for k, v in classes.items() if not k.startswith("$")}, normalized
 
 
+SPLIT_KEY = re.compile(r"\[\s*'[^']*'\s*\]")
 MAP_CAPABILITY = re.compile(r"outputs\.map\)\.([a-z0-9_]+)")
 
 
@@ -370,6 +372,8 @@ def routes_to_macos(job: dict[str, Any]) -> bool:
         return any(not key.startswith("linux") for key in capabilities)
     if "matrix" in runs_on:
         runs_on += json.dumps(job.get("strategy", {}))
+    # A per-job split key (fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/macos-admission-gate']) names a job, not a label.
+    runs_on = SPLIT_KEY.sub("[]", runs_on)
     if MACOS_HINT.search(runs_on):
         return True
     return not NON_MAC_HINT.search(runs_on)

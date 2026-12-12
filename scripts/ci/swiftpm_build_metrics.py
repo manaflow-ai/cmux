@@ -340,7 +340,7 @@ def run_command(command: list[str], log, events: dict) -> tuple[int, list[str], 
     in_undefined = False
     crashed = False
     stale_explicit_module = False
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     assert process.stdout is not None
     with process.stdout:
         for line in process.stdout:

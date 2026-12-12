@@ -51,6 +51,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import cargo_affected  # noqa: E402
 import focused_tests  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 DEFAULT_SOURCE = "https://github.com/manaflow-ai/cmux.git"
 RUST_WS = "cmux-tui"
@@ -87,7 +88,7 @@ def run(argv: list[str], cwd: Path, timeout: int, env: dict | None = None, keep:
     """Run one command; its exit, seconds and the tail of its output."""
     t = now()
     try:
-        p = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
+        p = run_bounded(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
                            stdin=subprocess.DEVNULL)
         code, out = p.returncode, (p.stdout or "") + (p.stderr or "")
     except subprocess.TimeoutExpired as e:

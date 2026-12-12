@@ -33,6 +33,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 PKG = "Packages/macOS/CmuxNext/"
 S = "scripts/cmux-next/"
@@ -158,8 +160,19 @@ def copy_step_inputs(root: Path) -> tuple[str, ...]:
 # merge tree's base is --base (copy_base), so the merge's red names the pull request's files, which the base's output
 # does not (added_findings).
 COPY_BASE_ENV = "CMUX_CI_COPY_BASE=HEAD^1"
+# The test is cmux's and is being deleted there (RFD 0284 step 3, its replacement is tests/test_ci_scripts_from_overlay.py):
+# a tree without it passes with a note, so the guard works before and after the deletion lands.
+COPY_TEST = "tests/test_scripts_ci_moved_to_cmux_infra.py"
+RUN_IF_PRESENT = (
+    "import os, sys\n"
+    "t = sys.argv[1]\n"
+    "if not os.path.isfile(t):\n"
+    "    print(t + ' is absent in this tree: copy guard skipped (replaced by the overlay guard)')\n"
+    "    sys.exit(0)\n"
+    "os.execv(sys.executable, [sys.executable, '-I', t])\n"
+)
 GUARDS.append((COPY_GUARD,
-               ["env", COPY_BASE_ENV, "python3", "-I", "tests/test_scripts_ci_moved_to_cmux_infra.py"],
+               ["env", COPY_BASE_ENV, "python3", "-I", "-c", RUN_IF_PRESENT, COPY_TEST],
                copy_step_inputs(Path(__file__).resolve().parents[2])))
 
 
@@ -258,7 +271,7 @@ def concurrency_key(repo: Path, base: str, head: str, guards: list[Guard]) -> st
             return ""  # A symlink or gitlink could read objects outside the declared inputs.
         # Export substitution can make archived bytes depend on the commit SHA
         # even with identical blobs. Checkout filters can read outside the tree.
-        check = subprocess.run(
+        check = run_bounded(
             ["git", "-C", str(repo), "grep", "-q", "-e", "export-subst",
              "-e", "working-tree-encoding", "-e", "filter=", rev, "--",
              ".gitattributes", ":(glob)**/.gitattributes"],
@@ -268,7 +281,7 @@ def concurrency_key(repo: Path, base: str, head: str, guards: list[Guard]) -> st
             return ""
         trees.append(entries)
     runtime = [
-        subprocess.check_output([exe, "--version"], cwd=repo, text=True, timeout=5)
+        run_bounded([exe, "--version"], cwd=repo, text=True, timeout=5, stdout=subprocess.PIPE, check=True).stdout
         for exe in ("python3", "bash", "git", "tar")
     ]
     payload = (image, platform.machine(), runtime, bootstrap, commands, trees)
@@ -329,7 +342,7 @@ def concurrency_completed(name: str, result: tuple[int, str, float]) -> bool:
 def run(argv: list[str], root: Path) -> tuple[int, str, float]:
     start = time.monotonic()
     try:
-        p = subprocess.run([a.replace("{root}", str(root)) for a in argv], cwd=root, capture_output=True, text=True,
+        p = run_bounded([a.replace("{root}", str(root)) for a in argv], cwd=root, capture_output=True, text=True,
                            timeout=TIMEOUT_S, env={**os.environ, "GITHUB_WORKSPACE": str(root)})
         return p.returncode, p.stdout + p.stderr, time.monotonic() - start
     except subprocess.TimeoutExpired as e:
@@ -339,7 +352,7 @@ def run(argv: list[str], root: Path) -> tuple[int, str, float]:
 def export(repo: Path, rev: str, into: Path) -> None:
     """REV's tree into INTO, streamed from git archive into tar (the tree is about 1.6 GB: holding it in memory first
     cost a runner that much RAM and the copy's time)."""
-    archive = subprocess.Popen(["git", "-C", str(repo), "archive", "--format=tar", rev], stdout=subprocess.PIPE)
+    archive = subprocess.Popen(["git", "-C", str(repo), "archive", "--format=tar", rev], stdout=subprocess.PIPE, start_new_session=True)
     try:
         subprocess.run(["tar", "-x", "-C", str(into)], stdin=archive.stdout, check=True)
     finally:

@@ -63,6 +63,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 TIERS = ("low", "normal", "high")
 LABELS = {tier: f"risk:{tier}" for tier in TIERS}
@@ -207,7 +209,7 @@ RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         # A measure script named for the nightly it measures; any other release word there stays high.
         r"re:^scripts/measure/(?![^/]*(sign|notari|appcast|sparkle|release|publish|deploy|promote|rollback))[^/]*nightly[^/]*$",
         # Publishes the docs site or the fleet's repo mirror, not the app. Named one by one.
-        ".github/workflows/docs-deploy-reusable.yml", "scripts/repo-archive/publish.sh",
+        "scripts/repo-archive/publish.sh",
         "scripts/repo-archive/cmux-repo-archive-publish.service", "scripts/repo-archive/cmux-repo-archive-publish.timer",
         # A star prompt and copy that live in the updater module.
         NEXT + "CmuxNextUpdater/GitHubStar/*", NEXT + "CmuxNextUpdater/UpdaterStrings.swift",
@@ -324,8 +326,8 @@ RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("high", "the risk gate itself", (
         ".github/CODEOWNERS", ".github/workflows/risk-tier.yml", ".github/workflows/risk-tier-tests.yml",
         "scripts/ci/risk_tier.py",
-        # What refuses a red `risk evidence`: gh-merge-green, and next-autoland's batch lander.
-        "scripts/gh-merge-green", "scripts/ci/next_batch.py", ".github/workflows/cmux-next-batch.yml",
+        # What refuses a red `risk evidence`: gh-merge-green.
+        "scripts/gh-merge-green",
     )),
     ("low", "docs, plans or skills", (
         "*.md", "*.mdx", "docs/*", "skills/*", "plans/*", "LICENSE*",
@@ -1082,18 +1084,18 @@ def prefetch_blobs(repo_dir: str, base_sha: str, paths: list[str], timeout: floa
     trip. Without it each version is its own lazy fetch: 52 s to blame 40 lines of cmux-next.yml, against 2 s
     with it. Best effort: in a full history, or when the fetch fails, the blame falls back to lazy fetches."""
     try:
-        promisors = subprocess.run(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
+        promisors = run_bounded(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
                                    capture_output=True, text=True, timeout=10).stdout.split()
         remote = next((key[len("remote."):-len(".promisor")] for key in promisors[::2]), None)
         if not remote or not paths:
             return
         env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
-        raw = subprocess.run(["git", "-C", repo_dir, "log", "--format=", "--raw", "--no-abbrev", "--no-renames",
+        raw = run_bounded(["git", "-C", repo_dir, "log", "--format=", "--raw", "--no-abbrev", "--no-renames",
                               base_sha, "--", *paths], capture_output=True, text=True, env=env, timeout=timeout).stdout
         oids = {field for line in raw.splitlines() if line.startswith(":") for field in line.split()[2:4]}
         oids.discard("0" * 40)
         if oids:
-            subprocess.run(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
+            run_bounded(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
                             "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin", remote],
                            input="\n".join(sorted(oids)) + "\n", capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
@@ -1154,7 +1156,7 @@ def recent_reverts(entries: list[dict], repo_dir: str, base_sha: str, own: int,
         for start, end in ranges[:50]:
             args += ["-L", f"{start},{end}"]
         try:
-            out = subprocess.run([*args, base_sha, "--", path], capture_output=True, text=True, errors="replace",
+            out = run_bounded([*args, base_sha, "--", path], capture_output=True, text=True, errors="replace",
                                  timeout=min(30, max(1, remaining)))
         except subprocess.TimeoutExpired:
             out = None
@@ -1184,7 +1186,7 @@ def recent_reverts(entries: list[dict], repo_dir: str, base_sha: str, own: int,
             if not number or int(number.group(1)) == own:
                 continue
             try:
-                shown = subprocess.run(["git", "-C", repo_dir, "show", "--format=", sha, "--", path],
+                shown = run_bounded(["git", "-C", repo_dir, "show", "--format=", sha, "--", path],
                                        capture_output=True, text=True, errors="replace",
                                        timeout=max(1, deadline - time.monotonic())).stdout
             except subprocess.TimeoutExpired:
@@ -1212,7 +1214,7 @@ def git_files(repo_dir: str, ref: str, paths: list[str], timeout: float = 60) ->
         return {}
     env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
     try:
-        listed = subprocess.run(["git", "-C", repo_dir, "ls-tree", "-z", ref, "--", *paths], capture_output=True,
+        listed = run_bounded(["git", "-C", repo_dir, "ls-tree", "-z", ref, "--", *paths], capture_output=True,
                                 text=True, env=env, timeout=timeout)
         if listed.returncode != 0:
             return {}
@@ -1224,22 +1226,22 @@ def git_files(repo_dir: str, ref: str, paths: list[str], timeout: float = 60) ->
                 oid_of[path] = parts[2]
         if not oid_of:
             return {}
-        promisors = subprocess.run(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
+        promisors = run_bounded(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
                                    capture_output=True, text=True, timeout=10).stdout.split()
         remote = next((key[len("remote."):-len(".promisor")] for key in promisors[::2]), None)
         if remote:
-            have = subprocess.run(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname)"],
+            have = run_bounded(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname)"],
                                   input="\n".join(oid_of.values()) + "\n", capture_output=True, text=True, env=env,
                                   timeout=timeout).stdout.split("\n")
             missing = sorted({oid for oid, line in zip(oid_of.values(), have) if line.strip() != oid})
             if missing:
-                subprocess.run(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q",
+                run_bounded(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q",
                                 "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
                                 "--stdin", remote], input="\n".join(missing) + "\n", capture_output=True, text=True,
                                timeout=timeout)
         out = {}
         for path, oid in oid_of.items():
-            got = subprocess.run(["git", "-C", repo_dir, "cat-file", "blob", oid], capture_output=True, env=env,
+            got = run_bounded(["git", "-C", repo_dir, "cat-file", "blob", oid], capture_output=True, env=env,
                                  timeout=timeout)
             if got.returncode == 0:
                 try:
@@ -1277,7 +1279,7 @@ def merge_base_of(repo: str, pr: dict, repo_dir: str | None = None) -> str:
     From git when `repo_dir` has both ends (risk-tier.yml fetches the head there), else `compare`."""
     if repo_dir:
         try:
-            sha = subprocess.run(["git", "-C", repo_dir, "merge-base", pr["base"]["sha"], pr["head"]["sha"]],
+            sha = run_bounded(["git", "-C", repo_dir, "merge-base", pr["base"]["sha"], pr["head"]["sha"]],
                                  check=True, capture_output=True, text=True, timeout=30).stdout.strip()
             if re.fullmatch(r"[0-9a-f]{40}", sha):
                 return sha
@@ -1337,7 +1339,7 @@ def git_entries(repo_dir: str | None, merge_base: str, head_sha: str, timeout: f
             # lazy fetch off) `git diff -M` exits 128: so the pass that names the blobs to fetch reads the trees
             # alone (--no-renames), and the entries come from a -M pass once the fetch brought them.
             # Before (cmux#67674 review F1): any PR with an inexact rename fell back to the files API.
-            raw = subprocess.run(["git", "-C", repo_dir, "diff", "--raw", "-z", "--no-abbrev",
+            raw = run_bounded(["git", "-C", repo_dir, "diff", "--raw", "-z", "--no-abbrev",
                                   *(spec if renames else ["--no-renames", *spec[1:]])],
                                  capture_output=True, text=True, env=env, timeout=timeout)
             if raw.returncode != 0:
@@ -1377,11 +1379,11 @@ def git_entries(repo_dir: str | None, merge_base: str, head_sha: str, timeout: f
         entries, oids = listed
         if not entries:
             return entries
-        promisors = subprocess.run(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
+        promisors = run_bounded(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
                                    capture_output=True, text=True, timeout=10).stdout.split()
         remote = next((key[len("remote."):-len(".promisor")] for key in promisors[::2]), None)
         if remote and oids:
-            out = subprocess.run(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+            out = run_bounded(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname) %(objecttype)"],
                                  input="\n".join(sorted(oids)) + "\n", capture_output=True, text=True, env=env,
                                  timeout=timeout).stdout
             # With lazy fetch off, cat-file stops at the first blob it lacks (exit 128) on older git, so every blob
@@ -1392,7 +1394,7 @@ def git_entries(repo_dir: str | None, merge_base: str, head_sha: str, timeout: f
                     if len(parts) == 2 and parts[1] in ("blob", "tree", "commit", "tag")}
             missing = sorted(oids - have)
             if missing:
-                subprocess.run(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q",
+                run_bounded(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q",
                                 "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
                                 "--stdin", remote], input="\n".join(missing) + "\n", capture_output=True, text=True,
                                timeout=timeout)
@@ -1400,7 +1402,7 @@ def git_entries(repo_dir: str | None, merge_base: str, head_sha: str, timeout: f
         if listed is None:
             return None
         entries = listed[0]
-        diff = subprocess.run(["git", "-C", repo_dir, "-c", "core.quotePath=false", "diff", "--patch", "-U3", *spec],
+        diff = run_bounded(["git", "-C", repo_dir, "-c", "core.quotePath=false", "diff", "--patch", "-U3", *spec],
                               capture_output=True, env=env, timeout=timeout)
         if diff.returncode != 0:
             return None

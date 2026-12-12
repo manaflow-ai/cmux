@@ -46,7 +46,7 @@ from typing import Callable, Optional
 # sys.path the way running it as a script does.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ci_process_tree import process_tree, terminate  # noqa: E402
+from ci_process_tree import run_bounded, process_tree, terminate  # noqa: E402
 
 TIMEOUT_EXIT = 124
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -300,7 +300,7 @@ def matching_processes(pattern: Optional[re.Pattern[str]]) -> list[tuple[int, st
     if pattern is None:
         return []
     try:
-        listing = subprocess.run(
+        listing = run_bounded(
             ["ps", "-A", "-o", "pid=", "-o", "command="],
             check=False,
             stdin=subprocess.DEVNULL,
@@ -340,7 +340,7 @@ def sample_stacks(
         with tempfile.TemporaryDirectory(prefix="cmux-hung-test-sample.") as directory:
             report = Path(directory) / "sample.txt"
             try:
-                subprocess.run(
+                run_bounded(
                     [sampler, str(pid), str(seconds), "-file", str(report)],
                     check=False,
                     stdin=subprocess.DEVNULL,

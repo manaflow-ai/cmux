@@ -76,11 +76,14 @@ finish() {
 }
 
 pkg=Packages/macOS/CmuxNext
+# Bound the warm workspace's .build on every exit (finish, an early exit or a TERM), by size and by free disk.
+trap 'bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 24' EXIT
 sampler=../../../scripts/cmux-next/swift-test-with-hang-sampler.sh
 
 step "Select Xcode" . 5 ./scripts/select-ci-xcode.sh || finish
 step "Web bundles" . 30 bash scripts/ci/ensure-web-bundles.sh || true
 built=0
+bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 18
 if step "Build package and tests" "$pkg" 60 swift build --build-tests; then
   built=1
 fi

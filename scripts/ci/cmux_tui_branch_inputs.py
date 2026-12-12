@@ -54,6 +54,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cmux_tui_superseded_push as superseded  # noqa: E402
 import cmux_tui_tree_key as tree_key  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 DEADLINE_SECONDS = 150
 GIT_TIMEOUT_SECONDS = 60
@@ -73,7 +74,7 @@ def git(*args: str, lazy: bool = False, deadline: float) -> str:
     else:
         env["GIT_NO_LAZY_FETCH"] = "1"
     try:
-        return subprocess.run(["git", "-C", str(tree_key.ROOT), *args], capture_output=True, text=True, env=env,
+        return run_bounded(["git", "-C", str(tree_key.ROOT), *args], capture_output=True, text=True, env=env,
                               timeout=min(GIT_TIMEOUT_SECONDS, left), check=True).stdout.strip()
     except subprocess.CalledProcessError as error:
         raise Unknown(f"git {args[0]} failed: {error.stderr.strip()[-300:]}") from error

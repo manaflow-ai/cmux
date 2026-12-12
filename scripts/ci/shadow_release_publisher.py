@@ -38,6 +38,7 @@ from typing import Callable, Optional
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import app_input_digest  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 UPLOADER = HERE / "upload-r2-object.py"
 GUARD = HERE / "nightly-next-guard.py"
@@ -188,11 +189,11 @@ def store_fetch(environ) -> Fetch:
 
 def store_put(environ, key: str, body: bytes, content_type: str) -> None:
     bucket = environ["NIGHTLY_NEXT_R2_BUCKET"]
-    subprocess.run([sys.executable, str(GUARD), "r2-key", bucket, key], check=True, timeout=TIMEOUT)
+    run_bounded([sys.executable, str(GUARD), "r2-key", bucket, key], check=True, timeout=TIMEOUT)
     with tempfile.TemporaryDirectory(prefix="shadow-publisher-") as scratch:
         path = Path(scratch) / "body"
         path.write_bytes(body)
-        subprocess.run([sys.executable, str(UPLOADER), "--file", str(path), "--endpoint-url", environ["R2_ENDPOINT"],
+        run_bounded([sys.executable, str(UPLOADER), "--file", str(path), "--endpoint-url", environ["R2_ENDPOINT"],
                         "--bucket", bucket, "--key", key, "--content-type", content_type,
                         "--cache-control", "no-cache"], check=True, timeout=TIMEOUT)
 

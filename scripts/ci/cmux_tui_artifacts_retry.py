@@ -87,6 +87,10 @@ BUILD_LEG_MARK = " / build "
 STALL_WATCH_JOB = "watch the build legs for a stalled queue"
 STALL_WATCH_STEP = "Watch for a build leg queued past its bound"
 STALL_BRANCHES = ("feat-cmux-next", "nightly-next")
+# POOL_DISK_SHORT: scripts/ci/pool-disk-need.sh --r2 ends a build leg before its R2 restore when the pool VM has no
+# room for the measured object (run 48855745452, 2026-12-11: a 5.36 GB delta on ~17 GiB free died "No space left on
+# device"). That leg says nothing about the commit, so it reruns on another VM even past attempt 1.
+POOL_DISK_SHORT = "pool-disk-short"
 
 
 @dataclass(frozen=True)
@@ -100,6 +104,11 @@ def stall_cancelled(jobs: list[dict]) -> bool:
     return any(job.get("name") == STALL_WATCH_JOB and any(
         st.get("name") == STALL_WATCH_STEP and st.get("conclusion") == "failure" for st in job.get("steps") or [])
         for job in jobs)
+
+
+def vm_short(notes: list[dict]) -> bool:
+    """Whether a job ended itself because its VM had no disk for it (POOL_DISK_SHORT), not on a build."""
+    return any(note.get("title") == POOL_DISK_SHORT for note in notes)
 
 
 def decide(run: dict, jobs: list[dict], annotations: dict[int, list[dict]], compile_red: bool = False) -> Decision:
@@ -141,7 +150,8 @@ def decide(run: dict, jobs: list[dict], annotations: dict[int, list[dict]], comp
         return Decision("skip", "no job failed (the failure is not a job failure)")
     if attempt >= 2:
         rebuilt_red = [job["name"] for job in failed
-                       if job.get("conclusion") == "failure" and BUILD_LEG_MARK in (job.get("name") or "")]
+                       if job.get("conclusion") == "failure" and BUILD_LEG_MARK in (job.get("name") or "")
+                       and not vm_short(annotations.get(job["id"], []))]
         if rebuilt_red:
             return Decision(
                 "skip",
