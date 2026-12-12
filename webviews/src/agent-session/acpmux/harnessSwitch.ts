@@ -14,6 +14,10 @@ import { lastModel } from "./lastPick";
 import { harnessModeRows } from "./harnessAccess";
 import { heldOptionPick, isEffortOption, isFastModeOption, ULTRACODE } from "./heldOptions";
 import { isTrustRefusal } from "./trustRefusal";
+import { failedRowOf } from "./failedRowTrustRetry";
+import { giveBackUnlessRecorded } from "./handedBack";
+import { lostPrompt } from "./lostPrompt";
+import { failedSendText } from "./sendFailure";
 // Outside render: the store reads the pane language when building a string.
 import { translate as t } from "./i18n";
 import { askStartMode, exactStartMode, onStartModeAskAgain, onStartModeKept } from "./startMode";
@@ -1165,7 +1169,7 @@ export class HarnessSwitch {
         },
         (error) => {
           this.dropSettlingPrompt(opened, prompt.id);
-          prompt.reject(error);
+          prompt.reject(this.giveBackUntaken(prompt, error));
         },
       );
     }
@@ -1186,6 +1190,33 @@ export class HarnessSwitch {
       this.settling = nextPrompts.length ? { ...rest, prompts: nextPrompts } : rest;
     }
     this.changed();
+  }
+
+  /// A prompt the switch sent that acpmux never took, and no one else keeps (not a failed row, not a
+  /// lost prompt the host's journal resends, not a trust refusal whose question resends it), goes
+  /// back to the composer with why. Before, the error only reached the New Tab page's send, which had
+  /// already left: the chat opened blank and the prompt was gone
+  /// (https://github.com/manaflow-ai/cmux/issues/74469).
+  private giveBackUntaken(prompt: Queued, error: unknown): unknown {
+    const fields = (error && typeof error === "object" ? error : {}) as {
+      taken?: unknown;
+      handedBack?: unknown;
+    };
+    if (
+      fields.taken === true ||
+      fields.handedBack === true ||
+      failedRowOf(error) ||
+      lostPrompt(error) ||
+      isTrustRefusal(error) ||
+      !this.handlers.restore
+    )
+      return error;
+    const back = { text: prompt.text, attachments: prompt.attachments };
+    if (!giveBackUnlessRecorded(prompt.id, back, () => this.handBack([prompt]))) return error;
+    this.handlers.notice?.(failedSendText(error, false, prompt.attachments));
+    return error && typeof error === "object"
+      ? Object.assign(error, { handedBack: true })
+      : Object.assign(new Error(errorMessage(error)), { handedBack: true });
   }
 
   /// Prompts returned to the composer with their attachments.
