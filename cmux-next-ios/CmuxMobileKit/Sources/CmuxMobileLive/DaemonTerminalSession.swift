@@ -1049,7 +1049,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     // A policy that does not pass the size: attach without it.
                     reply = try await attachSurface(nil)
                 } else {
-                    lastSize = size
+                    // A grid the page asked for while this attach was on its way (its settled
+                    // layout) stays the one the session holds: the check after the attach sends
+                    // it. Put back to the attach's grid, it never reached the Mac, and the lease
+                    // renewals and later claims kept the attach's grid (Aziz, 2026-12-12: a tab's
+                    // first open drew its app some rows short until a keyboard toggle).
+                    if lastSize == nil { lastSize = size }
                     attachedWithSize = size
                     lastClaimAt = .now
                 }
