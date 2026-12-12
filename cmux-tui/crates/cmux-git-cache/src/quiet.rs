@@ -13,6 +13,12 @@
 //! (a filled mirror's incremental fetch, a clone's own keep, a geometric roll-up of small packs)
 //! runs as before. Linux hosts (Cloud machines, CI runners) serve nobody at a keyboard and are
 //! not gated.
+//!
+//! Every repack is also bounded (`RepackBounds`). Leo's Mac, 2026-12-12: the NIGHTLY's
+//! `repack -d --geometric=2` of one mirror ran 30 minutes while he worked, its `pack-objects`
+//! at 1.2 GB on a Mac already 52 swapfiles deep. So on a person's Mac no repack starts while he
+//! is active, a running one is stopped (with its whole group) as soon as he is back, and every
+//! repack runs under memory bounds (`RepackBounds`) and a time bound.
 
 use std::time::Duration;
 
@@ -20,6 +26,38 @@ use std::time::Duration;
 pub const USER_IDLE: Duration = Duration::from_secs(10 * 60);
 /// The 1-minute load average per core below which the host counts as quiet.
 pub const LOAD_PER_CORE: f64 = 0.5;
+/// How often a running repack on a person's Mac checks whether he is back.
+pub const PERSON_CHECK_EVERY: Duration = Duration::from_secs(20);
+
+/// What one repack may use, as git config: `pack.threads`, `pack.windowMemory` (per thread; git's
+/// default is unlimited), `core.packedGitLimit` and `core.packedGitWindowSize` (the pack bytes it
+/// maps at once, which count in its RSS), `pack.deltaCacheSize`; and its wall time, past which its
+/// whole process group is killed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RepackBounds {
+    pub threads: usize,
+    pub window_memory: &'static str,
+    pub packed_git_limit: &'static str,
+    pub packed_git_window: &'static str,
+    pub delta_cache: &'static str,
+    pub limit: Duration,
+}
+
+impl RepackBounds {
+    /// `-c key=value` pairs for git, in a fixed order.
+    pub fn config(&self) -> Vec<String> {
+        [
+            format!("pack.threads={}", self.threads),
+            format!("pack.windowMemory={}", self.window_memory),
+            format!("core.packedGitLimit={}", self.packed_git_limit),
+            format!("core.packedGitWindowSize={}", self.packed_git_window),
+            format!("pack.deltaCacheSize={}", self.delta_cache),
+        ]
+        .into_iter()
+        .flat_map(|kv| ["-c".to_owned(), kv])
+        .collect()
+    }
+}
 
 /// What the host looks like now.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,6 +117,44 @@ impl Host {
     pub fn bitmaps(&self) -> bool {
         !self.interactive
     }
+
+    /// A repack's bounds here. The same harness on one mirror split into 9 packs, geometric
+    /// roll-up under nice 19 (`scripts/measure/git-cache-repack-rss.sh`): unbounded 1198/1185 MiB
+    /// peak RSS in 13.3/9.5 s; one thread and a 256 MiB window 1.04 GB but twice as slow; up to 4
+    /// threads with a 64 MiB window, 128 MiB of mapped pack and a 32 MiB delta cache 619/625 MiB
+    /// in 8.5/7.8 s. So every host gets the memory bounds and up to 4 threads; a person's Mac gets
+    /// 10 minutes, a server 30.
+    pub fn repack_bounds(&self) -> RepackBounds {
+        RepackBounds {
+            threads: self.cpus.clamp(1, 4),
+            window_memory: "64m",
+            packed_git_limit: "128m",
+            packed_git_window: "16m",
+            delta_cache: "32m",
+            limit: Duration::from_secs(if self.interactive { 10 * 60 } else { 30 * 60 }),
+        }
+    }
+
+    /// Whether a running repack watches for the person coming back: only on an interactive Mac
+    /// whose input time was read (a test's or a server's host has none).
+    pub fn watches_person(&self) -> bool {
+        self.interactive && self.user_idle.is_some()
+    }
+}
+
+/// `Some(why)` once `idle` (the time since the last input) is under `USER_IDLE`: the person is
+/// back, and the heavy work in his way stops. An unreadable input time stops nothing.
+pub fn person_back(idle: Option<Duration>) -> Option<String> {
+    idle.filter(|idle| *idle < USER_IDLE)
+        .map(|idle| format!("person back at the Mac (last input {} s ago)", idle.as_secs()))
+}
+
+/// The time since the last input, read on the calling (blocking) thread, bounded at 5 s.
+pub fn user_idle_blocking() -> Option<Duration> {
+    let mut cmd = cmux_process::Command::new("/usr/sbin/ioreg");
+    cmd.args(["-c", "IOHIDSystem", "-d", "4", "-r", "-k", "HIDIdleTime"]);
+    let out = cmd.output_within(Duration::from_secs(5)).ok()?;
+    out.status.success().then(|| parse_hid_idle(&String::from_utf8_lossy(&out.stdout))).flatten()
 }
 
 fn load1() -> Option<f64> {
