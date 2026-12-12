@@ -13,6 +13,7 @@ bun - <<'JS'
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { chromium } from 'playwright';
 import { useSystemChrome } from './test/support/systemChrome.ts';
 
@@ -34,7 +35,16 @@ async function measure(side, round) {
     const url = new URL(route.request().url());
     const file = path.resolve(root, '.' + url.pathname);
     if (url.origin !== 'https://onboarding.test' || !file.startsWith(root + '/')) return route.abort();
-    const body = await readFile(file).catch(() => null);
+    // The native page handler inflates packed shared scripts and styles on demand.
+    const body = await readFile(file).catch(async error => {
+      if (error.code !== 'ENOENT') throw error;
+      if (!url.pathname.startsWith('/__shared/')) return null;
+      const packed = await readFile(file + '.deflate').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      });
+      return packed && inflateRawSync(packed);
+    });
     if (!body) {
       errors.push(url.pathname);
       return route.fulfill({ status: 404 });
