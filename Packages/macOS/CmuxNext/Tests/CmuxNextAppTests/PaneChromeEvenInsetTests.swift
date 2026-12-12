@@ -6,6 +6,7 @@ import CmuxNextSettings
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The first tab sits as far in from the pane's leading edge as from its top edge, so it rests
@@ -17,7 +18,7 @@ import Testing
 /// line, the line drawn right under it. The trailing "…" sits on the pane's one trailing control
 /// column, above the browser toolbar's ⋮ (9d31a6eb78b, Lawrence msg 19627: "the three vertical dots,
 /// there are 2 of them, and they are different sizes"), not at its top gap from the edge.
-@MainActor @Suite(.serialized, .closesItsWindows) struct PaneChromeEvenInsetTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct PaneChromeEvenInsetTests {
     private func load(_ style: ChromeStyle?, density: Density) {
         // These sweeps check the tab pill's geometry in every style; the flush corner, the default over
         // flat and default chrome, has its own (`CornerFlushTests`).

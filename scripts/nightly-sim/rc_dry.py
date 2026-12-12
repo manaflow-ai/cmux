@@ -4,19 +4,21 @@
 Leo, 2026-12-11: "honestly these should probably be able to done in faster than real time too. let's keep applying
 these principles to things".
 
-The live chain is rc-intel-dry-run.yml (dispatch: move rc-dry/intel-check, dispatch cmux-tui artifacts) -> cmux-tui
-artifacts on rc-dry/intel-check -> rc-intel-dry-run.yml (build: dispatch nightly.yml on the ref) -> nightly.yml as
-the publish-nothing RC -> rc-intel-dry-run.yml (verdict). A live pass takes 15 to 40 minutes before its first
-signal; on 2026-12-10 and 12-11 fifteen runs in a row failed or were cancelled, each found one break at a time.
+The live chain is rc-intel-dry-run.yml (dispatch: check tip / move rc-dry/intel-check, dispatch cmux-tui artifacts) ->
+cmux-tui artifacts -> rc-intel-dry-run.yml (build: dispatch nightly.yml) -> nightly.yml as the publish-nothing RC ->
+rc-intel-dry-run.yml (verdict). A live pass takes 15 to 40 minutes before its first signal; on 2026-12-10 and 12-11
+fifteen runs in a row failed or were cancelled, each found one break at a time.
 
 This walks the same chain from this tree in seconds:
 - routes: every job's `if:` and the workflow_run filter, for each event of the chain (expr.py, GitHub's rules);
 - triggers: the workflow_run `workflows:` names are the dispatched workflows' `name:`, and each `gh workflow run`
   names a file with workflow_dispatch and the inputs it passes;
 - tokens: each step's commands against the token it hands them (`git push` of a branch whose tree holds
-  .github/workflows needs a token minted with workflows: write, which github.token never holds);
-- the move step and both dispatch steps run for real under bash, with git, gh and sleep stubbed from recorded GitHub
-  answers (scenarios below, each named by the run it replays), on a virtual clock checked against the job's timeout;
+  .github/workflows needs a token minted with workflows: write, which github.token never holds; a no-ref-move
+  dispatch workflow must not hold contents: write);
+- the move/check step and both dispatch steps run for real under bash, with git, gh and sleep stubbed from recorded
+  GitHub answers (scenarios below, each named by the run it replays), on a virtual clock checked against the job's
+  timeout;
 - the dispatched cmux-tui artifacts and nightly.yml runs go through sim.py with the ref and inputs the stubs saw.
 
     python3 scripts/nightly-sim/rc_dry.py            # every check; exit 1 on a break
@@ -30,7 +32,6 @@ import fnmatch
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -55,8 +56,7 @@ WORKFLOWS_REJECT = ("! [remote rejected] {sha} -> {branch} (Unable to determine 
 RATE_LIMITED = "gh: API rate limit exceeded for installation. (HTTP 403)"
 HTTP_500 = "error: RPC failed; HTTP 500 curl 22 The requested URL returned error: 500"
 
-# The move step under recorded GitHub answers. faults: push / fetch / contents answers in order (the last repeats);
-# "ok" succeeds. app: whether the App move token was minted (its step is continue-on-error).
+# The move step under recorded GitHub answers (legacy rc-dry/intel-check ref-move mode).
 MOVE_SCENARIOS: list[dict[str, Any]] = [
     {"name": "tip-new-branch", "replays": "48715017552 (12-11: rc-dry/intel-check absent, both tokens refused)",
      "branch": None, "expect": {"exit": 0, "branch": TIP}},
@@ -74,6 +74,25 @@ MOVE_SCENARIOS: list[dict[str, Any]] = [
      "expect": {"exit": 1, "says": "does not know rc-dry/", "branch": OLD}},
     {"name": "bad-sha-input", "branch": OLD, "sha_input": "feat-cmux-next",
      "expect": {"exit": 1, "says": "not a commit", "branch": OLD}},
+]
+
+# The check step under recorded GitHub answers (no-ref-move rc_dry=intel dispatch mode).
+NO_REF_SCENARIOS: list[dict[str, Any]] = [
+    {"name": "tip-ok", "branch": OLD, "expect": {"exit": 0, "pushed": 0, "sha": TIP}},
+    {"name": "tip-exact-sha", "branch": OLD, "sha_input": TIP, "expect": {"exit": 0, "pushed": 0, "sha": TIP}},
+    {"name": "contents-rate-limited", "replays": "48714033387 and 48700243436 (12-11: API rate limit, 16 and 40 min)",
+     "branch": OLD, "contents": ["rate-limited"],
+     "expect": {"exit": 1, "not_says": "does not read RC_DRY", "pushed": 0}},
+    {"name": "decide-lacks-rc-dry", "branch": OLD,
+     "files": {"scripts/ci/nightly-steps/decide.cjs": "// no dry run input here\n"},
+     "expect": {"exit": 1, "says": "does not read RC_DRY", "pushed": 0}},
+    {"name": "workflows-lack-rc-dry", "branch": OLD,
+     "files": {".github/workflows/nightly.yml": "name: Nightly macOS build\n"},
+     "expect": {"exit": 1, "says": "takes no rc_dry input", "pushed": 0}},
+    {"name": "non-tip-sha-refused", "branch": OLD, "sha_input": OLD,
+     "expect": {"exit": 1, "says": "not the feat-cmux-next tip", "pushed": 0}},
+    {"name": "bad-sha-input", "branch": OLD, "sha_input": "feat-cmux-next",
+     "expect": {"exit": 1, "says": "not the feat-cmux-next tip", "pushed": 0}},
 ]
 
 
@@ -115,6 +134,7 @@ def stub_main(tool: str, args: list[str]) -> int:
         st["branch"] = sha
         st["pushed"].append({"ref": dst, "sha": sha, "token": token})
         return done(0)
+
     if tool == "sleep":
         st["clock"] += float(args[0]) if args else 0
         st["slept"] += float(args[0]) if args else 0
@@ -196,9 +216,17 @@ def stub_main(tool: str, args: list[str]) -> int:
             if m:
                 if take("contents") == "rate-limited":
                     return done(1, err=RATE_LIMITED)
-                text = st["files"].get(m.group(1))
+                rel_path, ref_arg = m.group(1), m.group(2)
+                text = st["files"].get(rel_path)
                 if text is None:
-                    file = Path(st["root"]) / m.group(1)
+                    file = None
+                    overlay_root = st.get("overlay_root")
+                    if overlay_root and ref_arg not in (st["tip"], "feat-cmux-next", BRANCH):
+                        cand = Path(overlay_root) / rel_path
+                        if cand.is_file():
+                            file = cand
+                    if file is None:
+                        file = Path(st["root"]) / rel_path
                     if not file.is_file():
                         return done(1, err="gh: Not Found (HTTP 404)")
                     text = file.read_text()
@@ -211,6 +239,16 @@ def stub_main(tool: str, args: list[str]) -> int:
 def on_of(wf: dict) -> dict:
     on = wf.get("on", wf.get(True)) or {}
     return on if isinstance(on, dict) else {k: {} for k in ([on] if isinstance(on, str) else on)}
+
+
+def moves_no_ref(wf: dict) -> bool:
+    """True when dispatch runs on feat-cmux-next with rc_dry=intel instead of pushing rc-dry/intel-check."""
+    job = (wf.get("jobs") or {}).get("dispatch") or {}
+    branch = str((job.get("env") or {}).get("BRANCH") or "")
+    if branch == "feat-cmux-next":
+        return True
+    run = "\n".join(str(s.get("run") or "") for s in job.get("steps") or [])
+    return "-f rc_dry=intel" in run and not re.search(r"\bgit\b[^\n]*\bpush\b", run)
 
 
 def workflow_named(root: Path, name: str) -> Path | None:
@@ -252,9 +290,18 @@ def tokens_in(text: str, apps: dict[str, dict]) -> list[str]:
 def check_tokens(wf: dict) -> list[dict]:
     """Each step's commands against the tokens it hands them."""
     out = []
+    no_ref = moves_no_ref(wf)
     for jname, job in (wf.get("jobs") or {}).items():
         apps = app_tokens(job)
         perms = {"job": job_token(job), **apps}
+        if no_ref and jname == "dispatch":
+            if perms["job"].get("contents") == "write":
+                out.append({"rule": "no-ref-contents-write", "where": jname,
+                            "message": "no-ref-move dispatch job must not hold contents: write"})
+            for sid, ap in apps.items():
+                if ap.get("contents") == "write":
+                    out.append({"rule": "no-ref-contents-write", "where": f"{jname} / {sid}",
+                                "message": "no-ref-move dispatch job must not mint a contents: write App token"})
         for step in job.get("steps") or []:
             run = str(step.get("run") or "")
             env = {k: str(v) for k, v in (step.get("env") or {}).items()}
@@ -317,10 +364,10 @@ def preconditions(wf: dict) -> list[tuple[str, str, str]]:
     return re.findall(r'knows\s+"\$(\w+)"\s+(\S+)\s+"([^"]+)"', run)
 
 
-def check_preconditions(wf: dict, root: Path) -> list[dict]:
+def check_preconditions(wf: dict, root: Path, overlay_root: Path | None = None) -> list[dict]:
     out = []
-    for _, path, text in preconditions(wf):
-        file = root / path
+    for ref_var, path, text in preconditions(wf):
+        file = (overlay_root / path) if (overlay_root is not None and ref_var == "overlay" and (overlay_root / path).is_file()) else (root / path)
         if not file.is_file() or text not in file.read_text():
             out.append({"rule": "precondition", "message": f"{path} in this tree lacks {text!r}: the dispatch job "
                                                            f"refuses every commit from this tree"})
@@ -328,13 +375,59 @@ def check_preconditions(wf: dict, root: Path) -> list[dict]:
 
 
 # ----------------------------------------------------------------- routes ----
-def route_events(names: dict[str, str]) -> list[tuple[str, dict, set[str]]]:
+def render_display_title(wf: dict, ref: str, inputs: dict[str, Any]) -> str:
+    """Render a dispatched workflow's run-name (GitHub's workflow_run.display_title), falling back to name."""
+    run_name = wf.get("run-name")
+    fallback = str(wf.get("name") or "")
+    if not run_name:
+        return fallback
+    ctx = {
+        "github": {
+            "event_name": "workflow_dispatch", "ref": ref, "ref_name": ref.rsplit("/", 1)[-1],
+            "sha": TIP, "run_id": "1", "repository": OWNER_REPO, "repository_owner": "manaflow-ai",
+            "event": {"inputs": inputs},
+        },
+        "inputs": inputs, "vars": {}, "secrets": {}, "env": {},
+    }
+    ev = expr.Evaluator(ctx)
+    try:
+        rendered = expr.to_string(expr.render(run_name, ev)).strip()
+    except expr.ExprError:
+        return fallback
+    return rendered or fallback
+
+
+def route_events(names: dict[str, str], *, no_ref: bool = False) -> list[tuple[str, dict, set[str]]]:
     tui = names.get("cmux-tui-artifacts.yml", "cmux-tui artifacts")
     nightly = names.get("nightly.yml", "Nightly macOS build")
 
-    def wr(name, conclusion, event="workflow_dispatch", branch=BRANCH):
+    def wr(name, conclusion, event="workflow_dispatch", branch=BRANCH, title=""):
         return {"event_name": "workflow_run", "event": {"workflow_run": {
-            "name": name, "conclusion": conclusion, "event": event, "head_branch": branch, "head_sha": TIP}}}
+            "name": name, "conclusion": conclusion, "event": event, "head_branch": branch,
+            "head_sha": TIP, "display_title": title or name}}}
+
+    if no_ref:
+        tui_dry = f"{tui} (RC Intel dry run)"
+        nightly_dry = "RC Intel dry run (rc_dry=intel)"
+        return [
+            ("schedule", {"event_name": "schedule", "event": {"schedule": "23 4 * * *"}}, {"dispatch"}),
+            ("workflow_dispatch", {"event_name": "workflow_dispatch", "event": {"inputs": {"sha": ""}}}, {"dispatch"}),
+            (f"{tui} green on feat-cmux-next (RC Intel dry run)",
+             wr(tui, "success", branch="feat-cmux-next", title=tui_dry), {"build", "verdict"}),
+            (f"{tui} red on feat-cmux-next (RC Intel dry run)",
+             wr(tui, "failure", branch="feat-cmux-next", title=tui_dry), {"verdict"}),
+            (f"{tui} green from a push to feat-cmux-next (RC Intel dry run)",
+             wr(tui, "success", event="push", branch="feat-cmux-next", title=tui_dry), {"verdict"}),
+            (f"{nightly} done on feat-cmux-next (RC Intel dry run)",
+             wr(nightly, "success", branch="feat-cmux-next", title=nightly_dry), {"verdict"}),
+            (f"{tui} green on feat-cmux-next (ordinary)",
+             wr(tui, "success", branch="feat-cmux-next", title=tui), set()),
+            (f"{nightly} done on feat-cmux-next (ordinary)",
+             wr(nightly, "success", branch="feat-cmux-next", title=nightly), set()),
+            (f"{tui} green on {BRANCH} (manual)", wr(tui, "success", branch=BRANCH), {"build", "verdict"}),
+            (f"{nightly} done on {BRANCH} (manual)", wr(nightly, "success", branch=BRANCH), {"verdict"}),
+        ]
+
     return [
         ("schedule", {"event_name": "schedule", "event": {"schedule": "23 4 * * *"}}, {"dispatch"}),
         ("workflow_dispatch", {"event_name": "workflow_dispatch", "event": {"inputs": {"sha": ""}}}, {"dispatch"}),
@@ -367,7 +460,7 @@ def jobs_for(wf: dict, gh: dict) -> set[str]:
 
 def check_routes(wf: dict, names: dict[str, str]) -> list[dict]:
     out = []
-    for label, gh, want in route_events(names):
+    for label, gh, want in route_events(names, no_ref=moves_no_ref(wf)):
         got = jobs_for(wf, gh)
         if got != want:
             out.append({"rule": "route", "message": f"on {label}: jobs {sorted(got) or 'none'} run, the chain needs "
@@ -380,7 +473,8 @@ def step_of(job: dict, pattern: str) -> dict | None:
     return next((s for s in job.get("steps") or [] if re.search(pattern, str(s.get("run") or ""))), None)
 
 
-def run_step(root: Path, wf: dict, jname: str, step: dict, state: dict, extra: dict[str, str]) -> dict:
+def run_step(root: Path, wf: dict, jname: str, step: dict, state: dict, extra: dict[str, str],
+             overlay_root: Path | None = None) -> dict:
     """Run STEP's script under bash with the stubs; -> {exit, out, state, seconds}."""
     job = wf["jobs"][jname]
     apps = app_tokens(job)
@@ -406,6 +500,7 @@ def run_step(root: Path, wf: dict, jname: str, step: dict, state: dict, extra: d
             (bindir / tool).write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).resolve()}" --stub {tool} "$@"\n')
             (bindir / tool).chmod(0o755)
         st = {"calls": [], "clock": 0.0, "slept": 0.0, "used": {}, "pushed": [], "dispatched": [], "root": str(root),
+              "overlay_root": str(overlay_root) if overlay_root is not None else None,
               "tokens": tokens, "tree_has_workflows": True, **state}
         st.setdefault("files", {})
         st.setdefault("faults", {})
@@ -430,20 +525,23 @@ def run_step(root: Path, wf: dict, jname: str, step: dict, state: dict, extra: d
             "seconds": final["clock"]}
 
 
-def move_scenarios(root: Path, wf: dict, only: set[str] | None = None) -> list[dict]:
+def move_scenarios(root: Path, wf: dict, only: set[str] | None = None,
+                   overlay_root: Path | None = None) -> list[dict]:
     job = wf["jobs"]["dispatch"]
     step = next((s for s in job["steps"] if s.get("id") == "move"), None)
     if step is None:
         return [{"rule": "move-step", "scenario": "-", "message": "the dispatch job has no step with id move"}]
     bound = 60 * float(job.get("timeout-minutes") or 360)
+    scenarios = NO_REF_SCENARIOS if moves_no_ref(wf) else MOVE_SCENARIOS
     out = []
-    for sc in MOVE_SCENARIOS:
+    for sc in scenarios:
         if only and sc["name"] not in only:
             continue
         state = {"tip": TIP, "branch": sc.get("branch"), "files": sc.get("files", {}), "app": sc.get("app", True),
                  "faults": {k: sc[k] for k in ("push", "fetch", "contents") if k in sc}}
         res = run_step(root, wf, "dispatch", step, state,
-                       {"inputs": {"sha": sc.get("sha_input", "")}, "env": {"SHA_INPUT": sc.get("sha_input", "")}})
+                       {"inputs": {"sha": sc.get("sha_input", "")}, "env": {"SHA_INPUT": sc.get("sha_input", "")}},
+                       overlay_root=overlay_root)
         want, errs = sc["expect"], []
         if res["exit"] != want["exit"]:
             errs.append(f"exit {res['exit']}, want {want['exit']}")
@@ -453,6 +551,10 @@ def move_scenarios(root: Path, wf: dict, only: set[str] | None = None) -> list[d
             errs.append(f"says {want['not_says']!r} for a fault that is not that (a false refusal)")
         if "branch" in want and res["state"]["branch"] != want["branch"]:
             errs.append(f"{BRANCH} at {str(res['state']['branch'])[:12]}, want {str(want['branch'])[:12]}")
+        if "pushed" in want and len(res["state"]["pushed"]) != want["pushed"]:
+            errs.append(f"pushed {len(res['state']['pushed'])} ref(s), want {want['pushed']}")
+        if "sha" in want and res["outputs"].get("sha") != want["sha"]:
+            errs.append(f"output sha {str(res['outputs'].get('sha'))[:12]}, want {want['sha'][:12]}")
         if res["seconds"] > bound:
             errs.append(f"{res['seconds']:.0f} s on the virtual clock, past the job's {bound:.0f} s timeout")
         tail = [ln for ln in res["out"].splitlines() if "::error" in ln or "::notice" in ln][-2:]
@@ -463,11 +565,17 @@ def move_scenarios(root: Path, wf: dict, only: set[str] | None = None) -> list[d
 
 
 # ------------------------------------------------------------------ chain ----
-def simulate(root: Path, workflow: Path, run_id: str, ref: str, inputs: dict, jobs: dict | None = None) -> dict:
+def simulate(root: Path, workflow: Path, run_id: str, ref: str, inputs: dict, jobs: dict | None = None,
+             overlay_root: Path | None = None) -> dict:
     sc = sim.deep_merge(sim.load_scenario(sim.SCENARIOS / "_baseline.json"),
                         {"runs": [{"id": run_id, "event": "workflow_dispatch", "ref": ref, "sha": TIP, "at": 0,
                                    "inputs": inputs, **({"jobs": jobs} if jobs else {})}]})
-    s = sim.Sim(sim.load_yaml(workflow), sc, root.resolve())
+    decide_path = None
+    if overlay_root is not None:
+        cand = overlay_root.resolve() / "scripts/ci/nightly-steps/decide.cjs"
+        if cand.is_file():
+            decide_path = cand
+    s = sim.Sim(sim.load_yaml(workflow), sc, root.resolve(), decide_path=decide_path)
     s.simulate()
     return s.report()["runs"][0]
 
@@ -478,52 +586,65 @@ TUI_PREFLIGHT = {"tree-preflight": {"result": "success", "outputs": {
     "daemon_tests": "false"}}}
 
 
-def check_chain(root: Path, wf: dict, names: dict[str, str]) -> tuple[list[dict], list[str]]:
+def check_chain(root: Path, wf: dict, names: dict[str, str],
+                overlay_root: Path | None = None) -> tuple[list[dict], list[str]]:
     out, story = [], []
+    no_ref = moves_no_ref(wf)
     job = wf["jobs"]["dispatch"]
     move = next(s for s in job["steps"] if s.get("id") == "move")
-    res = run_step(root, wf, "dispatch", move, {"tip": TIP, "branch": OLD}, {"env": {"SHA_INPUT": ""}})
+    res = run_step(root, wf, "dispatch", move, {"tip": TIP, "branch": OLD}, {"env": {"SHA_INPUT": ""}},
+                   overlay_root=overlay_root)
     if res["exit"] != 0:
-        # Named, then the rest of the chain runs as if the ref had moved: the tree's own breaks still show.
+        # Named, then the rest of the chain runs as if the check/move succeeded: the tree's own breaks still show.
         last = [ln for ln in res["out"].splitlines() if ln.strip()][-1:] or [""]
         out.append({"rule": "chain", "message": f"dispatch: the move step failed: {last[0][-300:]}"})
         sha = TIP
-        story.append(f"dispatch: the move failed; the rest runs as if {BRANCH} were at {sha[:12]}")
+        story.append(f"dispatch: the move failed; the rest runs as if target were at {sha[:12]}")
     else:
         sha = res["outputs"].get("sha", "")
-        story.append(f"dispatch: moved {BRANCH} to {sha[:12]} ({res['seconds']:.0f} s virtual)")
+        if no_ref and res["state"]["pushed"]:
+            out.append({"rule": "chain", "message": f"dispatch: no-ref-move workflow pushed {res['state']['pushed']}"})
+        verb = "checked feat-cmux-next tip" if no_ref else f"moved {BRANCH} to"
+        story.append(f"dispatch: {verb} {sha[:12]} ({res['seconds']:.0f} s virtual)")
     step = step_of(job, r"gh workflow run")
     res = run_step(root, wf, "dispatch", step, {"tip": TIP, "branch": sha},
-                   {"steps": {"move": {"outputs": {"sha": sha}}}})
+                   {"steps": {"move": {"outputs": {"sha": sha}}}}, overlay_root=overlay_root)
     sent = res["state"]["dispatched"]
     if res["exit"] != 0 or not sent:
         return out + [{"rule": "chain", "message": f"dispatch: no dispatch ({res['out'].strip()[-300:]})"}], story
     d = sent[0]
     story.append(f"dispatch: {d['workflow']} on {d['ref']} with {d['inputs']}")
     tui_path = root / ".github/workflows" / d["workflow"]
+    tui_wf = sim.load_yaml(tui_path)
     inputs = {k: (v == "true" if v in ("true", "false") else v) for k, v in d["inputs"].items()}
-    tui = simulate(root, tui_path, "tui", f"refs/heads/{d['ref']}", inputs, TUI_PREFLIGHT)
+    tui_ref = f"refs/heads/{d['ref']}"
+    tui = simulate(root, tui_path, "tui", tui_ref, inputs, TUI_PREFLIGHT, overlay_root=overlay_root)
     errors = [a for a in tui["annotations"] if a["level"] == "error"]
     story.append(f"{d['workflow']}: {tui['conclusion']} ({len(errors)} error annotation(s))")
     for a in errors:
         out.append({"rule": "chain", "message": f"{d['workflow']} on {d['ref']}: {a['job']} / {a['step']}: {a['message']}"})
     if tui["conclusion"] != "success":
         return out + [{"rule": "chain", "message": f"{d['workflow']} on {d['ref']} concludes {tui['conclusion']}"}], story
-    tui_name = sim.load_yaml(tui_path).get("name")
+    tui_name = tui_wf.get("name")
+    tui_title = render_display_title(tui_wf, tui_ref, inputs)
     gh = {"event_name": "workflow_run", "event": {"workflow_run": {
-        "name": tui_name, "conclusion": "success", "event": "workflow_dispatch", "head_branch": d["ref"], "head_sha": sha}}}
+        "name": tui_name, "conclusion": "success", "event": "workflow_dispatch", "head_branch": d["ref"],
+        "head_sha": sha, "display_title": tui_title}}}
     if "build" not in jobs_for(wf, gh):
-        return out + [{"rule": "chain", "message": f"the build job does not start on {tui_name} green on {d['ref']}"}], story
+        return out + [{"rule": "chain", "message": f"the build job does not start on {tui_name} green on {d['ref']} (title {tui_title!r})"}], story
     build = wf["jobs"]["build"]
     step = step_of(build, r"gh workflow run")
     res = run_step(root, wf, "build", step, {"tip": TIP, "branch": sha},
-                   {"event": gh["event"], "env": {"BRANCH": d["ref"], "SHA": sha}})
+                   {"event": gh["event"], "env": {"BRANCH": d["ref"], "SHA": sha}}, overlay_root=overlay_root)
     sent = res["state"]["dispatched"]
     if res["exit"] != 0 or not sent:
         return out + [{"rule": "chain", "message": f"build: no dispatch ({res['out'].strip()[-300:]})"}], story
     n = sent[0]
-    story.append(f"build: {n['workflow']} on {n['ref']}")
-    nightly = simulate(root, root / ".github/workflows" / n["workflow"], "rc", f"refs/heads/{n['ref']}", n["inputs"])
+    story.append(f"build: {n['workflow']} on {n['ref']} with {n['inputs']}" if n["inputs"] else f"build: {n['workflow']} on {n['ref']}")
+    nightly_path = root / ".github/workflows" / n["workflow"]
+    nightly_wf = sim.load_yaml(nightly_path)
+    nightly_ref = f"refs/heads/{n['ref']}"
+    nightly = simulate(root, nightly_path, "rc", nightly_ref, n["inputs"], overlay_root=overlay_root)
     decide = next((a["message"] for a in nightly["annotations"] if "RC dry run" in a["message"]), None)
     story.append(f"{n['workflow']}: {nightly['conclusion']}, published {nightly['published']}; decide: {decide}")
     for a in nightly["annotations"]:
@@ -539,24 +660,26 @@ def check_chain(root: Path, wf: dict, names: dict[str, str]) -> tuple[list[dict]
         if (nightly["jobs"].get(job_name) or {}).get("state") != "success":
             out.append({"rule": "chain", "message": f"{n['workflow']} on {n['ref']}: {job_name} does not build "
                                                     f"({(nightly['jobs'].get(job_name) or {}).get('why')})"})
+    nightly_title = render_display_title(nightly_wf, nightly_ref, n["inputs"])
     gh_n = {"event_name": "workflow_run", "event": {"workflow_run": {
-        "name": sim.load_yaml(root / ".github/workflows" / n["workflow"]).get("name"), "conclusion": nightly["conclusion"],
-        "event": "workflow_dispatch", "head_branch": n["ref"], "head_sha": sha}}}
+        "name": nightly_wf.get("name"), "conclusion": nightly["conclusion"],
+        "event": "workflow_dispatch", "head_branch": n["ref"], "head_sha": sha,
+        "display_title": nightly_title}}}
     if "verdict" not in jobs_for(wf, gh_n):
-        out.append({"rule": "chain", "message": "the verdict job does not start when the nightly on the ref completes"})
+        out.append({"rule": "chain", "message": f"the verdict job does not start when the nightly on {n['ref']} completes (title {nightly_title!r})"})
     else:
         story.append("verdict: starts")
     return out, story
 
 
-def run_all(root: Path, wf: dict) -> tuple[list[dict], list[dict], list[str]]:
+def run_all(root: Path, wf: dict, overlay_root: Path | None = None) -> tuple[list[dict], list[dict], list[str]]:
     findings, names = check_triggers(wf, root)
     findings += check_routes(wf, names)
-    findings += check_preconditions(wf, root)
+    findings += check_preconditions(wf, root, overlay_root=overlay_root)
     findings += check_tokens(wf)
-    moves = move_scenarios(root, wf)
+    moves = move_scenarios(root, wf, overlay_root=overlay_root)
     findings += [m for m in moves if m["errors"]]
-    chain, story = check_chain(root, wf, names)
+    chain, story = check_chain(root, wf, names, overlay_root=overlay_root)
     return findings + chain, moves, story
 
 
@@ -569,7 +692,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["--stub"]:
         return stub_main(argv[1], argv[2:])
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--root", type=Path, default=REPO, help="the tree a dry run moves to (default: this repo)")
+    ap.add_argument("--root", type=Path, default=REPO, help="the tree a dry run targets (default: this repo)")
+    ap.add_argument("--overlay-root", type=Path, default=None,
+                    help="optional ci-infra/stable overlay tree for $overlay reads and decide.cjs")
     ap.add_argument("--workflow", type=Path, default=None, help="default: ROOT/.github/workflows/rc-intel-dry-run.yml "
                     "(it lives on main; the chain runs feat-cmux-next's tree)")
     ap.add_argument("--baseline-root", type=Path, default=None,
@@ -584,23 +709,24 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     t0 = time.monotonic()
     root = args.root.resolve()
+    overlay_root = args.overlay_root.resolve() if args.overlay_root is not None else None
     wf = sim.load_yaml(args.workflow or root / WORKFLOW)
-    findings, moves, story = run_all(root, wf)
+    findings, moves, story = run_all(root, wf, overlay_root=overlay_root)
     known: set[str] = set()
     base_wf = sim.load_yaml(args.baseline_workflow) if args.baseline_workflow else wf
     if findings and args.baseline_root is not None:
-        known = {key_of(f) for f in run_all(args.baseline_root.resolve(), base_wf)[0]}
+        known = {key_of(f) for f in run_all(args.baseline_root.resolve(), base_wf, overlay_root=overlay_root)[0]}
     elif findings and (args.baseline_rev or args.baseline_workflow):
         if args.baseline_rev:
             with tempfile.TemporaryDirectory(prefix="rc-dry-base-") as tmp:
                 subprocess.run(["git", "-C", str(root), "worktree", "add", "-q", "--detach", tmp, args.baseline_rev],
                                check=True)
                 try:
-                    known = {key_of(f) for f in run_all(Path(tmp), base_wf)[0]}
+                    known = {key_of(f) for f in run_all(Path(tmp), base_wf, overlay_root=overlay_root)[0]}
                 finally:
                     subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", tmp], check=False)
         else:
-            known = {key_of(f) for f in run_all(root, base_wf)[0]}
+            known = {key_of(f) for f in run_all(root, base_wf, overlay_root=overlay_root)[0]}
     new = [f for f in findings if key_of(f) not in known]
     took = time.monotonic() - t0
     if args.json:

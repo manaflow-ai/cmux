@@ -7,6 +7,7 @@
 //! - `codex`: cmux's managed Codex runtime (`managed_codex`: the pinned official release, its
 //!   SHA-256 checked), on macOS and Linux.
 //! - `antigravity`: Google's own Antigravity CLI installer, which puts `agy` in `~/.local/bin`.
+//! - `muse`: Meta's official installer, which puts `muse` in `~/.local/bin`.
 //! - `opencode`, `pi`: their npm packages with `npm install -g` where npm is on this machine;
 //!   without npm, OpenCode's own installer script. Pi is two packages: the `pi` CLI and the
 //!   `pi-acp` adapter its profile starts.
@@ -26,6 +27,7 @@ pub const AGENTS: &[(&str, &str, &str)] = &[
     ("codex", "Codex", "https://developers.openai.com/codex/cli"),
     // Google Antigravity's CLI, `agy` (speaks ACP as `agy acp`), not the Gemini CLI.
     ("antigravity", "Antigravity CLI", "https://antigravity.google/docs"),
+    ("muse", "Muse Code", "https://dev.meta.ai/docs/muse-code"),
     ("opencode", "OpenCode", "https://opencode.ai/docs"),
     ("pi", "Pi", "https://github.com/earendil-works/pi"),
     ("kiro", "Kiro", "https://kiro.dev/docs/cli/acp/"),
@@ -55,6 +57,8 @@ const CLAUDE_INSTALLER_HOPS: &[&str] =
 /// Google's own Antigravity CLI installer: it reads a release manifest, checks the build's
 /// sha512, and puts `agy` in `~/.local/bin` (read 2026-11-30). Answers 200 itself, no redirect.
 const ANTIGRAVITY_INSTALLER: &str = "https://antigravity.google/cli/install.sh";
+/// Meta's own Muse Code installer, which installs the native ACP-capable CLI.
+const MUSE_INSTALLER: &str = "https://dev.meta.ai/install.sh";
 /// Kiro CLI's official installer: verifies checksums and puts `kiro-cli` in `~/.local/bin`
 /// (downloads from `prod.download.cli.kiro.dev`). Answers 200 itself, no redirect.
 const KIRO_INSTALLER: &str = "https://cli.kiro.dev/install";
@@ -113,6 +117,25 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
             run_installer(&script).await.map_err(|e| fail(format!("{e:#}")))?;
             let path = local_bin_path("agy")
                 .ok_or_else(|| fail("the installer finished but no agy was found".into()))?;
+            step("install", "done", &path.display().to_string());
+            result_line(id, &path)
+        }
+        "muse" => {
+            if let Some(path) = local_bin_path("muse") {
+                step(
+                    "check",
+                    "done",
+                    &format!("{name} is already installed at {}", path.display()),
+                );
+                return Ok(result_line(id, &path));
+            }
+            step("download", "running", MUSE_INSTALLER);
+            let script = fetch(MUSE_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
+            step("download", "done", &format!("{} bytes", script.len()));
+            step("install", "running", "the official installer");
+            run_installer(&script).await.map_err(|e| fail(format!("{e:#}")))?;
+            let path = local_bin_path("muse")
+                .ok_or_else(|| fail("the installer finished but no muse was found".into()))?;
             step("install", "done", &path.display().to_string());
             result_line(id, &path)
         }

@@ -777,7 +777,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_REWOUND, Notification),
         untyped(method::MUX_MACHINE_JOIN_PROGRESS, Notification),
         untyped(method::MUX_ADMISSION_WAITING, Notification),
-        untyped(crate::hub::AdoptShown::METHOD, Notification),
+        untyped(method::MUX_ADOPT_SHOWN, Notification),
         untyped(method::MUX_DISCONNECTED, ClientLocal),
     ]
 }

@@ -33,12 +33,12 @@ repair() { echo "$1" > f; git commit -qam "chore(next): base autofix at x"; }
 run() { bash "$script" "$tmp/remote.git" feat-cmux-next "$base"; }
 
 # 1. No change: no branch, no pull request.
-out="$(run)"; grep -q "changes nothing" <<<"$out" || fail "nothing: $out"
+out="$(run)"; grep -q "changes nothing" < <(printf '%s\n' "$out") || fail "nothing: $out"
 [[ -z "$(git ls-remote "$tmp/remote.git" refs/heads/base-autofix-repair)" ]] || fail "branch made for nothing"
 
 # 2. A repair: pushed on top of the base, one pull request opened.
 repair b; out="$(run)"
-grep -qx "proposed=7" <<<"$out" || fail "pr: $out"
+grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "pr: $out"
 [[ "$(git ls-remote "$tmp/remote.git" refs/heads/base-autofix-repair | cut -f1)" == "$(git rev-parse HEAD)" ]] || fail "head not pushed"
 [[ "$(git rev-parse HEAD^)" == "$base" ]] || fail "not on the base"
 [[ "$(grep -c '^pr create' "$tmp/gh.log")" == 1 ]] || fail "created != 1"
@@ -49,12 +49,12 @@ grep -q "needs a human review" "$tmp/gh.log" || fail "the body does not say it n
 
 # 3. The same repair made again (new commit, same change): the head stays, no second pull request.
 head1="$(git rev-parse HEAD)"; git reset -q --hard "$base"; repair b
-out="$(run)"; grep -q "already waits" <<<"$out" || fail "same: $out"
+out="$(run)"; grep -q "already waits" < <(printf '%s\n' "$out") || fail "same: $out"
 [[ "$(git ls-remote "$tmp/remote.git" refs/heads/base-autofix-repair | cut -f1)" == "$head1" ]] || fail "head replaced for the same repair"
 
 # 4. A different repair replaces the head and reuses the open pull request.
 git reset -q --hard "$base"; repair c
-out="$(run)"; grep -qx "proposed=7" <<<"$out" || fail "reuse: $out"
+out="$(run)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "reuse: $out"
 [[ "$(git ls-remote "$tmp/remote.git" refs/heads/base-autofix-repair | cut -f1)" == "$(git rev-parse HEAD)" ]] || fail "head not replaced"
 [[ "$(grep -c '^pr create' "$tmp/gh.log")" == 1 ]] || fail "second pull request opened"
 grep -q '^pr edit 7 .*--add-label base-autofix' "$tmp/gh.log" || fail "the reused pull request is not labelled"
@@ -62,7 +62,7 @@ grep -q '^pr edit 7 .*--add-label base-autofix' "$tmp/gh.log" || fail "the reuse
 # 5. The label cannot be set (missing label, no grant): the pull request still opens, unlabelled.
 rm -f "$GH_STUB_OPEN"; : > "$GH_STUB_LOG"
 git reset -q --hard "$base"; repair d
-out="$(GH_STUB_NO_LABEL=1 run)"; grep -qx "proposed=7" <<<"$out" || fail "no label lost the pull request: $out"
+out="$(GH_STUB_NO_LABEL=1 run)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "no label lost the pull request: $out"
 [[ "$(grep -c '^pr create' "$tmp/gh.log")" == 2 ]] || fail "no retry without the label: $(cat "$tmp/gh.log")"
 
 # 6. The decision in the workflow: push=refused proposes instead of repairing nothing. The Linux repair jobs

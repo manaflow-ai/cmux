@@ -8,8 +8,6 @@
 
 #![cfg(unix)]
 
-use crate::daemon_env;
-
 use acpmux::config::{Config, PermissionPolicy, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::protocol::here::{HereActivity, HereBeatParams, HereDeviceKind};

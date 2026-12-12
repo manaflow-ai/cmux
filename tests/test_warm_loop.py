@@ -756,3 +756,9 @@ class DaemonsByTree(OntoBaseLanePushes):
             self.assertEqual(loop.resolve_daemons(self.p, state), "local")
         asked.assert_called_once()
         self.assertEqual(state["daemons_tree"], loop.tui_tree(self.p, self.git("rev-parse", "HEAD")))
+
+
+class KeepWarmFollowsTip(unittest.TestCase):
+    def test_defaults(self):
+        self.assertLessEqual(loop.KEEP_WARM_GAP_S, 600)
+        self.assertEqual(loop.KEEP_WARM_TRACK, "tip")
