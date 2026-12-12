@@ -215,7 +215,8 @@ What it needs:
 Its scripts: `scripts/review.sh` (the command), `scripts/sign_device_app.py` (local signing),
 `scripts/review_mac.py` (the tagged Mac over its control socket), `scripts/handoff_receipt.py`
 (the receipt check), `CmuxMobileKit/Sources/CmuxMobileShell/DogfoodReadiness.swift` (the DEBUG
-receipt). Their Linux tests: `python3 ios/tests/test_cnx_review.py`.
+receipt). Their Linux tests: `python3 ios/tests/test_cnx_review.py`, and
+`python3 tests/test_ios_review_mac_build_space.py` (the Mac app is a build of the hand-off's own tag).
 
 ## Terminal on iPhone
 

@@ -3084,6 +3084,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_dev_tag_canonical.py
 
+      - name: Validate the iPhone hand-off's Mac app is a build of its own tag
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_review_mac_build_space.py
+
       - name: Validate manual iOS workflow ref resolution
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_ios_workflow_dispatch_ref.py
