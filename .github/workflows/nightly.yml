@@ -1592,7 +1592,7 @@ jobs:
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ (inputs.verify_xcode_27_2 || contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27')) && '27' || '26' }}
       NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
       NIGHTLY_COMPILE_ARCHS: *same-nightly-compile-archs-14
-      CHANNEL_ICON_NAME: ${{ needs.decide.outputs.icon_name }}
+      CHANNEL_ICON_NAME: &channel-icon-name ${{ needs.decide.outputs.icon_name }}
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-4.md
       NIGHTLY_PUBLISH_PEERS: resolve-nightly-ghostty-cli-helper build-nightly-ghostty-cli-helper build-nightly-remote-daemon
     steps:
@@ -1905,6 +1905,22 @@ jobs:
           NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: ${{ needs.decide.outputs.password_readers_out }}
         run: scripts/ci/nightly-release-product.sh lookup >> "$GITHUB_OUTPUT"
 
+      # Why: docs/ci/nightly-workflow-notes/2026-12-12-rc-arm64-product-reuse.md
+      - name: Look up nightly-next arm64 app for RC reuse
+        id: rc-arm64-product
+        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'rc' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.notary_probe != 'true' && contains(needs.decide.outputs.compile_archs, 'arm64') && contains(needs.decide.outputs.compile_archs, 'x86_64')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SKIP_REASON: ${{ format('{0}', vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE) == '0' && 'vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE is 0' || '' }}
+          CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
+          NIGHTLY_PRODUCT_TRACK: *same-decide-track-4
+          NIGHTLY_PRODUCT_IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
+          NIGHTLY_PRODUCT_SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
+          NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
+          NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: ${{ needs.decide.outputs.password_readers_out }}
+        run: if [ -x scripts/ci/nightly-arm64-product.sh ]; then scripts/ci/nightly-arm64-product.sh lookup >> "$GITHUB_OUTPUT"; fi
+
       - &x15
         name: Compute Xcode compilation cache key
         if: &same-if-1 (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
@@ -2206,6 +2222,7 @@ jobs:
           EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           BUILD_TRACK: *same-decide-track-4
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
+          RC_ARM64_REUSE_DIR: ${{ steps.rc-arm64-product.outputs.products_dir }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
 
       # Why: docs/ci/nightly-workflow-notes/shadow-compare-with-the-golden-release-compile.md
@@ -3483,6 +3500,7 @@ jobs:
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
       CHANNEL_ENTITLEMENTS: *same-nightly-product-entitlements-61
+      CHANNEL_ICON_NAME: *channel-icon-name
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
       CHANNEL_APP_PATH: build-universal/Build/Products/Release/${{ needs.decide.outputs.app_name }}.app
     steps:
@@ -6902,7 +6920,7 @@ jobs:
       CMUX_CI_FLEET_CACHE_OFF: "1"
       NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
       NIGHTLY_COMPILE_ARCHS: *same-nightly-compile-archs-14
-      CHANNEL_ICON_NAME: ${{ needs.decide.outputs.icon_name }}
+      CHANNEL_ICON_NAME: *channel-icon-name
       NIGHTLY_VARIANT: arm64
       BUNDLE_REMOTE_DAEMON_ASSETS: *same-bundle-remote-daemon-assets-24
       CHANNEL: ${{ needs.decide.outputs.channel }}
@@ -7866,6 +7884,34 @@ jobs:
         id: up_app_retry
         uses: *a-upload
         with: *w-pre
+      # Why: docs/ci/nightly-workflow-notes/2026-12-12-rc-arm64-product-reuse.md
+      - name: Record arm64 product for RC reuse
+        id: arm64-product-record
+        if: "!cancelled() && !env.LEFT_SLOT && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.compile_archs == 'arm64' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.notary_probe != 'true' && (steps.up_app.outcome == 'success' || steps.up_app_retry.outcome == 'success')"
+        continue-on-error: true
+        env:
+          BUILD_SHA: *build-sha
+          CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
+          CMUX_BUILD_CLEAN_ENV: ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
+          PREBUILT_MANIFEST: prebuilt-app-handoff/cmux-prebuilt-app.json
+          PRODUCT_ARTIFACT: cmux-nightly-prebuilt-app-${{ github.run_id }}
+          PRODUCER_JOB: ${{ github.job }}
+          NIGHTLY_PRODUCT_TRACK: *same-decide-track-4
+          NIGHTLY_PRODUCT_IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
+          NIGHTLY_PRODUCT_SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
+          NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
+          NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: ${{ needs.decide.outputs.password_readers_out }}
+        run: if [ -x scripts/ci/nightly-arm64-product.sh ]; then scripts/ci/nightly-arm64-product.sh record >> "$GITHUB_OUTPUT"; fi
+      - name: Upload arm64 product record for RC reuse
+        if: steps.arm64-product-record.outputs.manifest != '' && !env.LEFT_SLOT
+        continue-on-error: true
+        uses: *a-upload
+        with:
+          name: cmux-nightly-arm64-product-${{ steps.arm64-product-record.outputs.key }}
+          path: ${{ steps.arm64-product-record.outputs.manifest }}
+          if-no-files-found: error
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
 
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-build-off-signer.md
