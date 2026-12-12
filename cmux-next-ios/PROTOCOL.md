@@ -2154,8 +2154,11 @@ Nothing here changes the wire; it is how a phone keeps a dial short.
 - The phone keeps its link device's signaling socket open between dials
   (and opens it at launch and on foreground, before any Mac is asked for);
   a dial reuses it. Signaling sockets send a WebSocket ping every 15 s and
-  close after 40 s without any inbound frame, so a kept socket is never a
-  dead TCP connection. Since 0.15.0 each keepalive also sends the text frame
+  close after 40 s without any inbound frame, or 10 s after a keepalive
+  ping that no frame followed (`PONG_WAIT`: a socket that died right after a
+  pong is found within 25 s, not at the third tick 40 to 45 s later, during
+  which its device is online to the service and deaf to every offer), so a
+  kept socket is never a dead TCP connection. Since 0.15.0 each keepalive also sends the text frame
   `ping`, which the hub answers with `pong` without waking (a hibernation
   auto-response) and whose time it keeps: it tells a Mac that is awake from
   one that slept with its socket half open ("Connectivity incidents"). An

@@ -170,7 +170,11 @@ class WrapperTest(unittest.TestCase):
             "#!/usr/bin/env bash\n"
             "if [[ -n \"${CMUX_NEW_RED_ONLY_HEAD_OUT:-}\" ]]; then\n"
             f"  cat \"$CMUX_NEW_RED_ONLY_HEAD_OUT\" > {shlex.quote(str(base_marker))}\n"
+            # The base re-runs the head's failing file (run_python_test_lane.py) and prints the same per-file
+            # result line; since cmux#78334 the wrapper compares that line too, so the base prints it as a real
+            # base run does. The red is the base's: the wrapper must pass.
             "  echo 'FAIL: test_a (m.C)'\n"
+            "  echo 'FAILED: tests/test_a.py (exit 1)'\n"
             "  exit 1\n"
             "fi\n"
             f"echo clear > {shlex.quote(str(head_marker))}\n"
