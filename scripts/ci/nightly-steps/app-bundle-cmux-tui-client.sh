@@ -29,6 +29,9 @@ if [[ "${CMUX_PREBUILT_APP:-}" == 1 ]]; then
 fi
 client_arch=universal
 [[ "${NIGHTLY_COMPILE_ARCHS:-}" == arm64 ]] && client_arch=arm64
+if [[ "${TRACK:-}" == rc || " ${NIGHTLY_COMPILE_ARCHS:-} " == *" x86_64 "* ]]; then
+  export CMUX_TUI_TREE_REQUIRE_X86_64=1
+fi
 app="build-universal/Build/Products/Release/cmux.app"
 cmux_tui_commit="$CMUX_TUI_CLIENT_COMMIT"
 client_key="$CMUX_TUI_CLIENT_KEY"
