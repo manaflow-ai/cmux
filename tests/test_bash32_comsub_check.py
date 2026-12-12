@@ -88,6 +88,24 @@ class UnderBash3(unittest.TestCase):
         r = self.run_check("v=$(python3 - <<'PY'\n# it's here\nprint(1)\nPY\n)\n")
         self.assertEqual(r.returncode, 1, r.stderr)
 
+    def test_check_syntax_and_parallel_ordering(self):
+        with tempfile.TemporaryDirectory() as d:
+            p1 = Path(d) / "a_bad_syntax.sh"
+            p2 = Path(d) / "b_ok.sh"
+            p3 = Path(d) / "c_bad_comsub.sh"
+            p1.write_text("#!/usr/bin/env bash\nif then fi\n")
+            p2.write_text("#!/usr/bin/env bash\nx=$(echo ok)\n")
+            p3.write_text("#!/usr/bin/env bash\n" + BARE)
+            r = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/ci/bash32_comsub_check.py"),
+                 "--bash", bash3(), "--check-syntax", "--jobs", "4", str(p1), str(p2), str(p3)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn(f"::error file={p1}::does not parse under", r.stderr)
+            self.assertIn(f"::error file={p3},line=3::", r.stderr)
+            self.assertNotIn(str(p2), r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
