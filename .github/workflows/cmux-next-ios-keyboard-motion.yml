@@ -1,7 +1,7 @@
 name: cmux-next iOS keyboard motion bench
 
 # How the iPhone app moves when the system keyboard shows, hides or is dragged down, per surface
-# (scripts/measure/ios-keyboard-motion.sh: KeyboardMotionBenchUITests on one fleet simulator, then
+# (scripts/ci/cmux-next-ios-sim.sh: KeyboardMotionBenchUITests on one fleet simulator, then
 # ios_keyboard_motion.py's report.json). Non-blocking: no pull_request trigger, so no pull request
 # waits on it; it measures each nightly-next tip and on demand (workflow_dispatch, any ref), and keeps
 # the report as an artifact and in the run summary. Its own workflow because there is no iOS UI test
@@ -49,6 +49,12 @@ jobs:
       contents: read
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/measure/ios_keyboard_motion.py
+          sparse-checkout-cone-mode: false
+
       - name: Measure
         env:
           REF: ${{ inputs.ref || github.sha }}
@@ -60,16 +66,38 @@ jobs:
             echo "::warning title=Keyboard motion bench::$client is not installed on runner $RUNNER_NAME; no run"
             exit 0
           fi
+          if [[ ! "$REF" =~ ^[[:xdigit:]]{40}$ ]]; then
+            branch="refs/heads/${REF#refs/heads/}"
+            REF="$(git ls-remote --exit-code origin "$branch" | awk -v ref="$branch" '$2 == ref {print $1}')"
+            if [[ ! "$REF" =~ ^[[:xdigit:]]{40}$ ]]; then
+              echo "::warning title=Keyboard motion bench::could not resolve the requested branch"
+              exit 0
+            fi
+          fi
           out="${RUNNER_TEMP:?}/ios-keyboard-motion"
-          mkdir -p "$out"
+          evidence="$RUNNER_TEMP/ios-keyboard-motion-evidence"
+          mkdir -p "$out" "$evidence"
           log="$out/step.log"
-          "$client" run --class simulator --label measure --script scripts/measure/ios-keyboard-motion.sh \
-            --ref "$REF" --timeout 7200 --artifact .build/ios-keyboard-motion/report.json 2>&1 | tee "$log"
+          "$client" run --class simulator --script scripts/ci/cmux-next-ios-sim.sh \
+            --ref "$REF" --arg test --arg ui=KeyboardMotionBenchUITests --arg slim \
+            --timeout 7200 --artifact artifacts/ios-sim/evidence.zip 2>&1 | tee "$log"
           status=${PIPESTATUS[0]}
           step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
           if [ -n "$step" ]; then
-            "$client" artifact "$step" "$out/report.json" || "$client" artifact --failed "$step" "$out/report.json" \
-              || echo "::warning title=Keyboard motion bench::step $step returned no report"
+            archive="$evidence/evidence.zip"
+            if [ "$status" -eq 0 ]; then
+              "$client" artifact "$step" "$archive"
+            else
+              "$client" artifact --failed "$step" "$archive"
+            fi
+            if [ -s "$archive" ] && unzip -q "$archive" -d "$evidence"; then
+              python3 -I scripts/measure/ios_keyboard_motion.py \
+                --console "$evidence/ui-console.txt" --attachments "$evidence/ui-attachments" \
+                --out "$out/report.json" --meta "sha=$REF" --meta "ui_exit=$status" \
+                || echo "::warning title=Keyboard motion bench::missing or incomplete timing evidence in step $step"
+            else
+              echo "::warning title=Keyboard motion bench::step $step returned no readable evidence archive"
+            fi
           fi
           if [ -s "$out/report.json" ]; then
             python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("table_md", ""))' "$out/report.json" \

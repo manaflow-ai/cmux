@@ -3,6 +3,7 @@ import CmuxMobileSupport
 import GameController
 import QuartzCore
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// `-cmux-mobile-kbd-pin-trace`: one line per display frame to
 /// `Documents/kbd-pin-trace.txt` with the keyboard and the focused composer
@@ -14,7 +15,7 @@ import UIKit
 /// the latest frame from `probe`, a 1 pt label in the key window that takes no
 /// touches (ComposerKeyboardPinUITests).
 @MainActor
-final class KeyboardPinTrace: NSObject {
+public final class KeyboardPinTrace: NSObject {
     static let flag = "-cmux-mobile-kbd-pin-trace"
     /// The composers' text fields, in the order a tie is broken.
     static let fieldIDs = ["conversation.composer.text", "terminal.composer.field", "chat.composer.field"]
@@ -24,8 +25,10 @@ final class KeyboardPinTrace: NSObject {
     private let handle: FileHandle?
     private let probe = UILabel(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
     private let start = CACurrentMediaTime()
+    private let measuresInput = CommandLine.arguments.contains("-cmux-mobile-keyboard-motion-bench")
+    private var inputObservers: [NSObjectProtocol] = []
 
-    static func startIfRequested() {
+    public static func startIfRequested() {
         guard shared == nil, CommandLine.arguments.contains(flag) else { return }
         shared = KeyboardPinTrace()
     }
@@ -97,6 +100,7 @@ final class KeyboardPinTrace: NSObject {
         FileManager.default.createFile(atPath: url.path, contents: nil)
         handle = try? FileHandle(forWritingTo: url)
         super.init()
+        write(String(format: "epoch=%.6f", start))
         probe.isUserInteractionEnabled = false
         probe.alpha = 0.02
         probe.isAccessibilityElement = true
@@ -118,6 +122,17 @@ final class KeyboardPinTrace: NSObject {
                 }
             }
         }
+        if measuresInput {
+            for name in [UITextView.textDidChangeNotification, UITextField.textDidChangeNotification] {
+                inputObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                    guard let field = note.object as? UIView else { return }
+                    MainActor.assumeIsolated {
+                        guard field.isFirstResponder else { return }
+                        self?.recordInput("keyAccepted")
+                    }
+                })
+            }
+        }
         ChatMotionLog.sink = { [weak self] line in
             guard let self else { return }
             self.write(String(format: "t=%.4f ev=chat ", CACurrentMediaTime() - self.start) + line)
@@ -125,6 +140,28 @@ final class KeyboardPinTrace: NSObject {
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
+    }
+
+    private final class TouchMarker: UIGestureRecognizer {
+        var onTouch: (() -> Void)?
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            onTouch?()
+            state = .failed
+        }
+    }
+
+    private lazy var touchMarker: TouchMarker = {
+        let marker = TouchMarker(target: nil, action: nil)
+        marker.cancelsTouchesInView = false
+        marker.delaysTouchesBegan = false
+        marker.delaysTouchesEnded = false
+        marker.onTouch = { [weak self] in self?.recordInput("touchBegan") }
+        return marker
+    }()
+
+    private func recordInput(_ event: String) {
+        write(String(format: "t=%.4f ev=%@", CACurrentMediaTime() - start, event))
     }
 
     /// A failed write (a full disk) drops the line: `write(_:)` of `FileHandle` raises an
@@ -183,6 +220,7 @@ final class KeyboardPinTrace: NSObject {
         defer { announcedEnds.removeAll(keepingCapacity: true) }
         guard let window = Self.keyWindow else { return }
         if probe.window !== window { window.addSubview(probe) }
+        if measuresInput, touchMarker.view !== window { window.addGestureRecognizer(touchMarker) }
         var parts = [String(format: "t=%.4f", link.targetTimestamp - start)]
         parts.append(String(format: "win=%.0fx%.0f", window.bounds.width, window.bounds.height))
         parts.append("orient=\(window.windowScene?.effectiveGeometry.interfaceOrientation.rawValue ?? 0)")
@@ -599,6 +637,7 @@ final class KeyboardPinTrace: NSObject {
         func walk(_ view: UIView) {
             guard !view.isHidden, view.alpha > 0.01 else { return }
             if let id = view.accessibilityIdentifier, fieldIDs.contains(id) { found.append(view) }
+            if shared?.measuresInput == true, view is UISearchTextField { found.append(view) }
             for sub in view.subviews { walk(sub) }
         }
         walk(window)
