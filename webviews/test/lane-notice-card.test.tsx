@@ -196,7 +196,8 @@ test("structured lane report details appear exactly once after opening Details",
   await click(".cv-disclosure__toggle");
   expect(host.querySelector(".cv-received__details pre")).toBeNull();
   await click(".cv-received__more");
-  const serialized = JSON.stringify(details, null, 2);
+  // Details are plain lines, one fact each (#68839, Leo: "idk what this output is supposed to be trying to do").
+  const serialized = `Session: ${details.session}\nCommits: ${SHA}`;
   expect(host.querySelectorAll(".cv-received__details pre")).toHaveLength(1);
   expect(host.querySelector(".cv-received__details pre")?.textContent).toBe(serialized);
   expect(host.textContent!.split(serialized)).toHaveLength(2);

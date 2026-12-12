@@ -7,6 +7,7 @@
 // rest muted, then the turn's elapsed time ("3m 2s"). The
 // shimmer stays the line's only working mark ("we don't want the claude symbol ellipsis thing btw
 // we just keep the shimmer ONLY").
+import { tagWord } from "../src/agent-session/acpmux/conversation/tagWord";
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { mcpCall, mcpLabel } from "../src/agent-session/acpmux/conversation/mcpCalls";
@@ -155,7 +156,7 @@ test("a hook-blocked merge row draws no success verb and keeps its failure", asy
   expect(html).not.toContain("Merged");
   expect(html).toContain(t("commandRules.merging", { target: "#101" }));
   expect(html).not.toContain("gh pr merge 101");
-  expect(html).toContain(t("tools.blockedByHook"));
+  expect(html).toContain(tagWord(t("tools.blockedByHook")));
   const rejected = renderToStaticMarkup(
     <CommandRow
       item={{
