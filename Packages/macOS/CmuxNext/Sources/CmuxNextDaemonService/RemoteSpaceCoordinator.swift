@@ -166,13 +166,15 @@ public final class RemoteSpaceCoordinator {
 
     /// Whether `space` is bound to an SSH host this Mac no longer has: no pending bind, no daemon serves its session, and
     /// the loaded home registry holds no record of that session (the person forgot the host, here or on another Mac).
-    /// Its windows do not wait for that host (``keepsWindows(in:)``): no connect would ever end the wait.
+    /// Its windows do not wait for that host (``keepsWindows(in:)``): no connect would ever end the wait. Accepted risk: a
+    /// host bound while its first connect has not written its record yet, and then the app relaunched with the host
+    /// offline, reads forgotten until the host connects (the window falls back; the Space still names the host).
     public func hostForgotten(_ space: ProfileID) -> Bool {
         let store = host.localDaemon().store
         guard pending[space] == nil, store.personal.isLoaded, !store.isProvisional,
               let sessionID = targetSessionID(for: space, store: store, localSession: store.registryID),
               sessionID != store.registryID, host.daemonForSession(sessionID) == nil else { return false }
-        return store.personal.session(sessionID) == nil
+        return store.personal.session(sessionID) == nil && store.personal.session(sessionID.lowercased()) == nil // a hand-typed id's case
     }
 
     /// The daemon `space` spawns on now; nil while its remote computer connects, after starting

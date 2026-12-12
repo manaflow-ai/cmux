@@ -85,7 +85,7 @@ extension WindowManager {
             var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, registry: registry, keeping: !spacesShown ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil)
             // A window waiting for the workspace it just created in a new or empty room keeps that room (asked only when it shows nothing); so does one in an SSH host's Space until the host listed (D3).
             if visible.isEmpty, !claims.pending.values.contains(window.id), !services.remoteSpaces.coordinator.waitsForHost(in: state.profileID),
-               let fallback = WindowProfiles.fallback(for: state, members: members(), machines: machines) {
+               let fallback = WindowProfiles.fallback(for: state, members: members(), machines: machines) ?? (services.remoteSpaces.coordinator.hostForgotten(state.profileID) ? .defaultProfile : nil) { // a forgotten host's Space with nothing elsewhere: Default
                 state.enterProfile(fallback)
                 visible = WindowProfiles.shown(members(), profile: fallback, machines: machines, registry: registry)
             }

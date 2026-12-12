@@ -73,7 +73,7 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             same state without one: it binds the host's Space to a session no record names (`room update
             --default-session`, `room follow`). With the window waiting in that Space (the host offline after R13), the
             window leaves for a Space that shows a workspace within 30 s, with the app running and again after a relaunch
-            (the bind made while the app is down)
+            (the bind made while the app is down).
             `--lanes reconnect` runs only the setup (T1-T4) and R1-R16, for repeat runs of the reconnect checks. R14 and
             R15 run after R3 (the host connected again) and before R13, which ends with the host disconnected; R16 last.
             `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C8, and judges
@@ -2044,10 +2044,26 @@ def relaunch_connected():
     check("reconnect", "R14", not bad, **evidence)
 
 
-def bind_space(session):
-    """The host's Space bound to `session` (its default session and its one follow), as the Create a Space page binds it."""
+def room_binding():
+    """The host's Space's default session and follow set (`room list --json`), as R16 found them; None when not read."""
+    code, out, _ = cli(["room", "list", "--json"])
+    try:
+        rows = json.loads(out) if code == 0 else []
+    except ValueError:
+        return None
+    rows = (rows.get("rooms") or rows.get("profiles") or []) if isinstance(rows, dict) else rows
+    row = next((r for r in rows if isinstance(r, dict) and r.get("id") == S["space"]), None)
+    if row is None:
+        return None
+    follows = row.get("follows") if isinstance(row.get("follows"), list) else row.get("follow_sessions") or []
+    return row.get("default_session_id") or row.get("default_session"), [str(f) for f in follows]
+
+
+def bind_space(session, follows=None):
+    """The host's Space bound to `session` with the follow set `follows` (default: `session` alone), as the Create a
+    Space page binds it. `room follow --sessions` writes the complete follow set."""
     return cli(["room", S["space"], "update", "--default-session", session])[0] == 0 \
-        and cli(["room", S["space"], "follow", "--sessions", session])[0] == 0
+        and cli(["room", S["space"], "follow", "--sessions", ",".join(follows if follows is not None else [session])])[0] == 0
 
 
 def left_space(windows, seconds):
@@ -2066,46 +2082,64 @@ def removed_host():
     The state a Forget leaves (no record of the host's session, no follow of it), made by binding the host's Space to a
     session no record names; a Forget is not used, as it also removes the GUI Mac's peers that reach the host. First
     with the app running and the window waiting in the Space (the host offline after R13), then at a launch: the Space
-    bound to the real session again, the window waiting in it, the app quits keeping its sessions, the bind to the
-    unknown session is made while the app is down, the app launches. Each time every window in the Space leaves it
-    for a Space that shows a workspace within 30 s. Ends with the Space bound to the real session."""
+    bound to its host again, the window waiting in it, the app quits keeping its sessions, the bind to the unknown
+    session is made while the app is down (its daemon keeps running), the app launches. Each time every window in the
+    Space leaves it for a Space that shows a workspace within 30 s. A window that does not wait in the Space before the
+    bind (it shows a host workspace) is UNVERIFIED: the rule had no chance to hold it. Ends with the Space's default session and follow set as R16 found them.
+
+    The CLI's credential is a local terminal's (capture_cli_env): an earlier step's relaunch or close can end that
+    terminal (`credential_closed`), so R16 takes a new one first."""
+    capture_cli_env()
     real = S.get("host_session_id") or (machine() or {}).get("session_id")
+    found = room_binding()
     unknown = str(uuid.uuid4())
-    if not real:
-        return record("reconnect", "R16", "UNVERIFIED", why="the host's session id is not known")
+    if not real or not found or not found[0]:
+        return record("reconnect", "R16", "UNVERIFIED", why="the host's session or the Space's binding is not known", found=found)
     if linked():
         act("remote.disconnect", target={"kind": "machine", "id": (machine() or {}).get("id")})
         wait(lambda: not linked(), "offline before R16", 30)
+    space_keys = host_keys()
 
     def waiting_windows():
+        """The windows in the host's Space once each shows the waiting view, selecting no host workspace; else []."""
         act("space.switch", {"space": S["space"]})
-        wait(lambda: any(w.get("space") == S["space"] for w in rpc("debug.windows").get("windows") or []), "a window in the host's Space", 30)
-        return [w.get("id") for w in rpc("debug.windows").get("windows") or [] if w.get("space") == S["space"]]
+        def rows():
+            shows = {w.get("id"): w.get("shows") for w in rpc("debug.daemon").get("windows") or []}
+            here = [w for w in rpc("debug.windows").get("windows") or [] if w.get("space") == S["space"]]
+            ok = here and all(shows.get(w.get("id")) == "connecting" and w.get("selected") not in space_keys for w in here)
+            return [w.get("id") for w in here] if ok else None
+        return wait(rows, "a window waiting in the host's Space", 30) or []
 
-    evidence = {"unknown_session": unknown}
+    evidence = {"unknown_session": unknown, "found": found}
     try:
         windows = waiting_windows()
         if not windows:
-            return record("reconnect", "R16", "UNVERIFIED", why="no window entered the host's Space", **evidence)
+            return record("reconnect", "R16", "UNVERIFIED", why="no window waited in the host's Space (it showed a host workspace)",
+                          windows=rpc("debug.windows").get("windows"), **evidence)
         if not bind_space(unknown):
             return record("reconnect", "R16", "UNVERIFIED", why="the Space could not be bound to an unknown session", **evidence)
         samples, ok = left_space(windows, 30.0)
         evidence.update(running_ok=ok, running_first=samples[:3], running_last=samples[-3:])
-        if not bind_space(real):
+        if not bind_space(*found):
             return record("reconnect", "R16", "UNVERIFIED", why="the Space could not be bound to its host again", **evidence)
         windows = waiting_windows()
         if not windows:
-            return record("reconnect", "R16", "UNVERIFIED", why="no window entered the host's Space again", **evidence)
+            return record("reconnect", "R16", "UNVERIFIED", why="no window waited in the host's Space again", **evidence)
         bound = []
         why = relaunch("app-relaunch-removed.log", windows, between=lambda: bound.append(bind_space(unknown)))
         if why or not all(bound):
             return record("reconnect", "R16", "UNVERIFIED", why=why or "the bind while the app was down failed", **evidence)
         samples, launch_ok = left_space(windows, 30.0)
-        evidence.update(launch_ok=launch_ok, launch_first=samples[:3], launch_last=samples[-3:],
+        seen_here = any(x["space"] == S["space"] for x in samples) or any(
+            "space-wait" in l and any(f"window {w} " in l for w in windows) for l in app_log_lines("app-relaunch-removed.log"))
+        evidence.update(launch_ok=launch_ok, launch_seen_in_space=seen_here, launch_first=samples[:3], launch_last=samples[-3:],
                         waiting=sum(1 for x in samples if x["shows"] == "connecting"))
+        # The window was in the host's Space at the quit (waiting_windows), and a window keeps its Space over a relaunch: the
+        # old rule holds it there with no end, so a window out of it with a workspace discriminates even when no sample saw
+        # it in the Space first (a fast fallback); `launch_seen_in_space` says which.
         check("reconnect", "R16", ok and launch_ok, **evidence)
     finally:
-        bind_space(real)
+        bind_space(*found)
 
 
 R15_AFTER = 10  # the numbered lines the program prints once the link is back
@@ -2285,7 +2319,8 @@ try:
                   d3_page_pick, d3_typed_command, d3_divider_insert, chat_in_mac_workspace)
     # R14 and R15 need the host connected: after offline (R3 connects it again, as a person does, so connect at launch
     # stays on), R14 first (a relaunch that ends with the host connected), then R15 (a host daemon restart: a failed
-    # one leaves the link down, which R13 does on purpose anyway), and R13 last (it ends with the host disconnected).
+    # one leaves the link down, which R13 does on purpose anyway), R13 (it ends with the host disconnected), and R16
+    # last (it needs the host offline and ends with the Space bound as it was).
     reconnect_steps = (carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,
                        two_windows_one_waits, offline, relaunch_connected, daemon_restart, relaunch_offline, removed_host)
     for step in ((setup_and_terminal,) + reconnect_steps if only_reconnect else
