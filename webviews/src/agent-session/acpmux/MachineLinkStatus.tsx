@@ -3,6 +3,7 @@ import { useLinkDownSaid } from "./afterDelay";
 import { useLinkRedial } from "./useLinkRedial";
 import { useT } from "./i18n";
 import { linkWords } from "./linkWords";
+import { useMachineLink } from "./machineLink";
 import type { PeerLink } from "./peerLink";
 import "./machineLinkStatus.css";
 
@@ -21,7 +22,10 @@ export type MachineLinkLook = "dot" | "words" | "named" | "bare";
 /// asks acpmux to redial it on its own (`onReconnect`, on the shared backoff, autoRetry.ts): no
 /// Reconnect button, since redialing is no one's decision (Leo, 2026-11-22: "vacuous decisions like
 /// that should be just done"). A reason acpmux knows (a refused sign-in, an update, this Mac's
-/// network) is said. A chat on this Mac draws nothing (`link` null).
+/// network) is said. A chat on this Mac draws nothing (`link` null). A machine the app says is down
+/// with its reason (`detail`: an SSH host the person disconnected) says the app's words at once,
+/// which name the computer and where its Connect is: the app connects it again only when the person
+/// asks (R13: a chat's reconnect undid the Disconnect).
 ///
 /// One element from the first frame to the last, after the mode chip: the words grow from the
 /// dot and fade in, so the model chip and the ring (anchored at the row's end) never move, and
@@ -40,11 +44,13 @@ export function MachineLinkStatus({
   onReconnect?(link: PeerLink): Promise<unknown> | void;
 }) {
   const t = useT();
+  const app = useMachineLink();
+  const disconnected = link !== null && link.link === "offline" && !link.stuck && app?.link === "offline" ? app.detail : undefined;
   useLinkRedial(link, onReconnect);
   // Automatic connecting/reconnecting never needs a progress line (Leo, 2026-11-16: "pls no messages
   // like this"). An offline link is said only after the existing ten-second bound. A refused sign-in
   // or an update the machine needs (`stuck`) needs a person, so it is said at once.
-  const waits = link !== null && link.link !== "connected" && !link.stuck;
+  const waits = link !== null && link.link !== "connected" && !link.stuck && !disconnected;
   const due = useLinkDownSaid(waits, link?.since, quietMs);
   // A link still dialing that needs no person is the plain dot however long it takes (Leo, 2026-11-24:
   // "all the connecting... indicators and the graying out of workspaces, nah let's not do that. let's
@@ -54,13 +60,14 @@ export function MachineLinkStatus({
   const quiet = onItsWay || (waits && !due);
   // The last words said, kept while they fold away on a link that came back, so the fold-out shows
   // what was said rather than "Connected" (state derived during render, not in an effect).
-  const words = link ? linkWords(link, t) : "";
+  const words = disconnected ?? (link ? linkWords(link, t) : "");
   const said = link !== null && link.link !== "connected" && !quiet && look !== "dot";
-  const name = link ? link.machine : "";
+  // The app's words name the computer themselves: no name before them.
+  const name = link && !disconnected ? link.machine : "";
   const [shown, setShown] = useState({ words, name });
   if (said && (shown.words !== words || shown.name !== name)) setShown({ words, name });
   if (!link) return null;
-  const label = quiet ? name : `${name} · ${words}`;
+  const label = quiet ? name : disconnected ? words : `${name} · ${words}`;
   return (
     <output
       className="acpmux-machine-link"

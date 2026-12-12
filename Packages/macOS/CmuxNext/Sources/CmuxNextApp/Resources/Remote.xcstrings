@@ -8653,6 +8653,138 @@
         }
       }
     },
+    "remote.chat.hostDisconnected": {
+      "extractionState": "manual",
+      "comment": "Chat composer row for a chat on an SSH computer the person disconnected. %@ is the computer's name; Connect is the machine header's action in the sidebar.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You disconnected %@. Connect it in the sidebar to use this chat."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لقد قطعت اتصال %@. صِله من الشريط الجانبي لاستخدام هذه المحادثة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Prekinuli ste vezu s %@. Povežite ga u bočnoj traci da biste koristili ovaj chat."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Du afbrød forbindelsen til %@. Forbind den i sidepanelet for at bruge denne chat."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Du hast die Verbindung zu %@ getrennt. Verbinde es in der Seitenleiste, um diesen Chat zu verwenden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desconectaste %@. Conéctalo en la barra lateral para usar este chat."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vous avez déconnecté %@. Connectez-le dans la barre latérale pour utiliser ce chat."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Hai disconnesso %@. Collegalo dalla barra laterale per usare questa chat."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ の接続を解除しました。このチャットを使うには、サイドバーから接続してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អ្នកបានផ្ដាច់ %@។ ភ្ជាប់វានៅក្នុងរបារចំហៀង ដើម្បីប្រើការជជែកនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 연결을 해제했습니다. 이 채팅을 사용하려면 사이드바에서 연결하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Du koblet fra %@. Koble den til i sidefeltet for å bruke denne chatten."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Rozłączono %@. Połącz go na pasku bocznym, aby korzystać z tego czatu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Você desconectou %@. Conecte-o na barra lateral para usar este chat."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Вы отключили %@. Подключите его на боковой панели, чтобы пользоваться этим чатом."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "คุณตัดการเชื่อมต่อ %@ แล้ว เชื่อมต่อได้ที่แถบด้านข้างเพื่อใช้แชทนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ bağlantısını kestiniz. Bu sohbeti kullanmak için kenar çubuğundan bağlayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ви відключили %@. Підключіть його на бічній панелі, щоб користуватися цим чатом."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bạn đã ngắt kết nối %@. Hãy kết nối nó trong thanh bên để dùng cuộc trò chuyện này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "你已断开与 %@ 的连接。请在侧边栏中连接它以使用此聊天。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "你已中斷與 %@ 的連線。請在側邊欄中連線以使用此聊天。"
+          }
+        }
+      }
+    },
     "remote.copyError.none": {
       "extractionState": "manual",
       "localizations": {

@@ -38,7 +38,7 @@ extension SidebarBridge {
     static func paneLink(_ machineID: String, in machines: MachineRegistry) -> AgentPaneMachineLink.State? {
         machineHeader(machineID, in: machines).map {
             let status: SidebarMachine.Status = SidebarPlaceholderGrace.isOnItsWay($0.status) ? .connected : $0.status
-            return AgentPaneMachineLink.State(machine: machineID, link: status.linkState.rawValue, words: status.words, status: $0.status.rawValue, detail: nil)
+            return AgentPaneMachineLink.State(machine: machineID, link: status.linkState.rawValue, words: status.words, status: $0.status.rawValue, detail: $0.status.linkState == .offline && machines.sshSession(machineID)?.autoConnect == false ? RemoteStrings.chatHostDisconnected($0.name) : nil) // a host the person disconnected: the chat names it and its Connect
         }
     }
 
