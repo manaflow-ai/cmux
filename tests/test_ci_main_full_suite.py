@@ -398,7 +398,7 @@ class WorkflowWiringTests(unittest.TestCase):
     def test_push_completion_schedule_and_manual_triggers(self):
         self.assertRegex(self.text, r'(?m)^  push:\n    branches: \[main\]$')
         self.assertRegex(self.text, r'(?m)^  schedule:\n    - cron: "23 \*/3 \* \* \*"$')
-        # The batch gap's 30-minute tail: every hour at :23 and :53, the report only on the three-hourly entry.
+        # The batch gap's 30-minute tail: every hour at :23 and :38 (off the token hour's ~:55 reset), the report only on the three-hourly entry.
         crons = re.findall(r'(?m)^    - cron: "([^"]+)"$', self.text)
         minutes = set()
         for cron in crons:
@@ -406,7 +406,7 @@ class WorkflowWiringTests(unittest.TestCase):
             spans = [range(24)] if hours == "*" else [range(0, 24, 3)] if hours == "*/3" else [
                 range(int(a), int(b) + 1) for a, b in (part.split("-") for part in hours.split(","))]
             minutes |= {hour * 60 + int(minute) for span in spans for hour in span}
-        self.assertEqual(minutes, {hour * 60 + m for hour in range(24) for m in (23, 53)})
+        self.assertEqual(minutes, {hour * 60 + m for hour in range(24) for m in (23, 38)})
         self.assertIn("github.event.schedule == '23 */3 * * *'", self.text)
         self.assertIn("\n  workflow_dispatch:\n", self.text)
         self.assertIn("workflows: [CI]", self.text)
