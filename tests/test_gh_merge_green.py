@@ -3022,6 +3022,8 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         rest_quota=False,
         busy_once=False,
         statuses_rest_error=False,
+        hub_slow_merge_once=False,
+        merge_refusal="",
     ):
         helper = ROOT / "scripts" / "gh-merge-green"
         head_repo = "fork/repo" if fork else "example/repo"
@@ -3049,6 +3051,18 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                       exit 0
                     fi
                     if [ "$1" = pr ] && [ "$2" = merge ]; then
+                      if [ "{int(hub_slow_merge_once)}" = 1 ] && [ ! -e "$GH_FAKE_LOG.hub" ]; then
+                        : > "$GH_FAKE_LOG.hub"
+                        echo "gh-quota: waiting up to 80s for the gh hub (pid 1) to judge this call; the judgment runs there, not here" >&2
+                        echo "gh-quota: still waiting on the gh hub (pid 1) after 30s of 80s" >&2
+                        echo "gh-quota: the gh hub (pid 1) is still running this call after 90s; not judged again here (a second judgment doubles the wait). Its fork finishes on its own and records its answer: run the call again, or follow it with: ps -p 1" >&2
+                        exit 75
+                      fi
+                      if [ -n "{merge_refusal}" ]; then
+                        echo "gh-quota: waiting up to 80s for the gh hub (pid 1) to judge this call; the judgment runs there, not here" >&2
+                        echo "{merge_refusal}" >&2
+                        exit 1
+                      fi
                       if [ "{int(merge_quota)}" = 1 ]; then
                         echo "GraphQL: {merge_error}" >&2
                         exit 1
@@ -3161,6 +3175,23 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         self.assertTrue(calls[0].startswith("pr view"))
         self.assertEqual(calls[0], calls[1])  # the refused read, then the same read again
         self.assertTrue(any(call.startswith("pr merge") for call in calls))
+
+    def test_a_merge_the_gh_hub_never_judged_in_time_is_asked_again(self):
+        # cmux#81680 (2026-12-12 ~20:46Z): the shim's hub wait expired on the final gh pr merge (exit 75: gh never
+        # ran), and gh-merge-green refused the merge. The merge is pinned to the head, so asking again is safe.
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              hub_slow_merge_once=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sum(call.startswith("pr merge") for call in calls), 2, calls)
+
+    def test_a_refused_merge_names_ghs_reason_not_the_shims_wait_note(self):
+        # cmux#81680: the only reason shown was "gh-quota: waiting up to 80s for the gh hub ...", the shim's note.
+        result, _calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                               merge_refusal="Pull request is not mergeable: base branch policy")
+        self.assertNotEqual(result.returncode, 0)
+        refusal = next(line for line in result.stderr.splitlines() if line.startswith("not merged:"))
+        self.assertIn("Pull request is not mergeable", refusal)
+        self.assertNotIn("gh-quota:", refusal)
 
     def test_a_commit_with_no_status_contexts_reads_as_zero_through_the_graphql_fallback(self):
         # GitHub answers status: null for a commit that has check runs but no
