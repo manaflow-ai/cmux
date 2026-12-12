@@ -461,17 +461,24 @@ test("Kiro appears in the model picker with its mark, install guidance, and prob
 });
 
 test("OpenCode aliases keep provider-qualified models and their own reasoning choices", async () => {
-  const {buildPickerCatalog,BUNDLED_MODEL_CATALOG} = await import("./modelCatalogData");
-  for(const id of ["github-copilot","openrouter"]){
-    const model = id+"/vendor/a";
-    const models = [{id:model,name:"A",efforts:["low","high"]},{id:"opencode/b",name:"B"}];
-    const picker = (own: typeof models) => buildPickerCatalog({catalog:BUNDLED_MODEL_CATALOG,acpmux:[
-      {id:"opencode",models,topModels:models.map(m=>m.id)},
-      {id,models:own,topModels:own.length?own.map(m=>m.id):undefined}
-    ]}).harnesses.find(h=>h.id===id)!.models;
-    expect(picker([]).map(m=>m.id)).toEqual([model]);
-    expect(picker(models).map(m=>m.id)).toEqual([model]);
-    expect(picker(models)[0]?.efforts).toEqual(["low","high"]);
-    expect(picker([{id:id+"/limited",name:"limited"}]).map(m=>m.id)).toEqual([id+"/limited"]);
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  for (const id of ["github-copilot", "openrouter"]) {
+    const model = id + "/vendor/a";
+    const models = [
+      { id: model, name: "A", efforts: ["low", "high"] },
+      { id: "opencode/b", name: "B" },
+    ];
+    const picker = (own: typeof models) =>
+      buildPickerCatalog({
+        catalog: BUNDLED_MODEL_CATALOG,
+        acpmux: [
+          { id: "opencode", models, topModels: models.map((m) => m.id) },
+          { id, models: own, topModels: own.length ? own.map((m) => m.id) : undefined },
+        ],
+      }).harnesses.find((h) => h.id === id)!.models;
+    expect(picker([]).map((m) => m.id)).toEqual([model]);
+    expect(picker(models).map((m) => m.id)).toEqual([model]);
+    expect(picker(models)[0]?.efforts).toEqual(["low", "high"]);
+    expect(picker([{ id: id + "/limited", name: "limited" }]).map((m) => m.id)).toEqual([id + "/limited"]);
   }
 });

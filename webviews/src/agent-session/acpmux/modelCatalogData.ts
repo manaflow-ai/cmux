@@ -471,6 +471,18 @@ export function buildPickerCatalog({
     acpmux.filter((entry) => !entry.folder && entry.pickable === false).map((entry) => entry.id),
   );
   acpmux = acpmux.filter((entry) => !entry.folder && !isModelRouterKind(entry.kind));
+  // OpenCode exposes a shared menu. Provider tabs must keep the qualified
+  // launch id and its own variants, never another provider's default.
+  const shared = acpmux.find((row) => row.id === "opencode" && !row.endpoint && !row.unavailable);
+  acpmux = acpmux.map((row) => {
+    if (row.endpoint || (row.id !== "openrouter" && row.id !== "github-copilot")) return row;
+    const belongs = (id: string) => id.startsWith(row.id + "/");
+    const own = row.models.filter((model) => belongs(model.id));
+    const source = own.length || row.topModels !== undefined || !shared ? row : shared;
+    const models = source === row ? own : source.models.filter((model) => belongs(model.id));
+    if (!models.length && !row.models.length && row.topModels === undefined) return row;
+    return { ...row, models, topModels: source.topModels?.filter(belongs) ?? models.map((model) => model.id) };
+  });
   const layered = applyUserLayer(catalog, user);
   const join: Join = {
     catalog: layered,
@@ -614,6 +626,11 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
     models.push(probedModel(probe, harness.id, join));
   }
   addSessionModels(sessionMenu(live, chosen, runs), harness.id, listed, join, probed, runs, hiddenReleases, models);
+  if (harness.id === "openrouter" || harness.id === "github-copilot") {
+    for (let i = models.length - 1; i >= 0; i--) {
+      if (!models[i]!.id.startsWith(harness.id + "/")) models.splice(i, 1);
+    }
+  }
   const releases = models.filter((model) => listed.some((pinned) => pinned.id === model.id));
   const offered = foldAliases(models, releases, runs, reported, join, (release, alias) =>
     aliasRow(listed, release, alias, harness.id, probed, join),
@@ -1164,14 +1181,14 @@ function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerMode
     options.some((option) => option.id === "fast" || option.id === "fast_mode" || option.id === "fast-mode");
   return {
     ...model,
-    ...(efforts ? { efforts, effortsDeclared: true } : {}),
+    ...(efforts && (efforts.length || model.effortsDeclared) ? { efforts, effortsDeclared: true } : {}),
     ...(efforts && model.defaultEffort && !efforts.includes(model.defaultEffort) ? { defaultEffort: undefined } : {}),
     ...(fast ? { fast: true } : {}),
   };
 }
 
 function familyOf(entry: AcpmuxHarness): string {
-  return (entry as AcpmuxHarness & { family?: string }).family ?? agentKey(entry.id) ?? entry.id;
+  return entry.family ?? (entry.id === "github-copilot" ? entry.id : agentKey(entry.id) ?? entry.id);
 }
 
 function isCatalogHarness(value: unknown): value is CatalogHarness {

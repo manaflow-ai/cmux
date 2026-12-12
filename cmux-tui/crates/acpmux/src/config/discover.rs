@@ -389,6 +389,18 @@ pub fn discover_harnesses_from(
             continue;
         }
         if let Some(path) = which(bin) {
+            // Grok installs a cursor-agent compatibility link. It still answers
+            // ACP as Grok (grok.com), not as Cursor (cursor_login).
+            if name == "cursor"
+                && std::fs::canonicalize(&path).ok().is_some_and(|target| {
+                    target
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name == "agent-host" || name.starts_with("agent-host-"))
+                })
+            {
+                continue;
+            }
             if reserved && agents.contains_key(name) {
                 tracing::info!(
                     agent = name,

@@ -28,11 +28,13 @@ fn grok_compatibility_link_is_not_a_cursor_install() {
     std::fs::write(&grok, "").unwrap();
     let cursor = dir.path().join("cursor-agent");
     std::os::unix::fs::symlink(&grok, &cursor).unwrap();
-    let discover = || discover_harnesses_from(None, &|name| match name {
-        "cursor-agent" => Some(cursor.display().to_string()),
-        "grok" => Some(grok.display().to_string()),
-        _ => None,
-    });
+    let discover = || {
+        discover_harnesses_from(None, &|name| match name {
+            "cursor-agent" => Some(cursor.display().to_string()),
+            "grok" => Some(grok.display().to_string()),
+            _ => None,
+        })
+    };
     assert!(!discover().contains_key("cursor"));
     assert!(discover().contains_key("grok"));
     std::fs::remove_file(&cursor).unwrap();

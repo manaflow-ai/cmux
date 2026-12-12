@@ -80,6 +80,7 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     vendorScript("https://openclaw.ai/install.sh", "bash -s -- --runtime bun"),
     "https://openclaw.ai",
   ),
+  cursor: withNetworkRetry(vendorScript("https://cursor.com/install", "bash"), { probeUrl: "https://cursor.com" }),
   grok: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
     vendorScript("https://x.ai/cli/unified/install.sh", "bash"),
