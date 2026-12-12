@@ -53,6 +53,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository_owner == 'manaflow-ai'
     runs-on: cmux-need-secret-deploy
     timeout-minutes: 10
+    # The job reads the cmux-bot App key in a dispatchable workflow, so the key stays behind an environment whose
+    # branch policy allows feat-cmux-next only, as the roll's qcow2-dispatch (tests/test_supplychain_security.py).
+    environment: cmux-vm-production
     permissions:
       actions: read
       contents: read
