@@ -23,7 +23,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     }
 
     /// The menu (``ProfileMenuSpec``): New Workspace and New Window with their shortcuts, then Settings…, Cloud,
-    /// Appearance › and Help › (with Check for Updates… tucked inside). No placeholder
+    /// Usage (when available), Appearance › and Help › (with Check for Updates… tucked inside). No placeholder
     /// "Default" profile row is prepended when signed out. ``addAccountRows(to:who:avatar:)`` prepends the
     /// signed-in person's row (opening Settings > Accounts) and appends the session footer (`Switch Team ›` when
     /// teams exist + destructive red `Sign Out`, or plain `Sign In` when signed out).
@@ -34,6 +34,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         let prefsAndHelp: [NSMenuItem] = [
             availableRow(spec.settings),
             availableRow(spec.cloud),
+            availableRow(spec.usage) ?? availableRow(spec.usageFallback),
             appearanceRow(spec.appearance),
             // Send Feedback, one click above Help (#76542 promoted it out of the Help submenu).
             row(spec.feedback),
@@ -98,7 +99,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     /// t3code, claude code app (everything)"): the person first, as the Claude Code and Codex apps' account menus.
     /// Signed in (`who` is the name, then the email), the first row is who it is: their picture, the name with the
     /// email under it, opening Accounts… (every signed-in account, add one, switch). Under it, every team the
-    /// account may work in, the active one checked, a click switching to it (`teamRows`). Then Settings…,
+    /// account may work in, the active one checked, a click switching to it (`teamRows`). Then Settings… and Usage,
     /// then Help ›, then Sign Out. Signed out, the first row is Accounts… and the menu ends with Sign In. The app
     /// rows (New Workspace, Extensions, History, Cloud, Check for Updates) stay in the app menu, the default.
     public func makeAccount(who: [String]?, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec(),
@@ -116,7 +117,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         let sections: [[NSMenuItem]] = [
             person.map { [$0] } ?? [],
             who == nil ? [] : teamRows(),
-            [spec.settings].compactMap(availableRow),
+            [availableRow(spec.settings), availableRow(spec.usage) ?? availableRow(spec.usageFallback)].compactMap(\.self),
             [row(spec.feedback), helpRow(spec.help)].compactMap { $0 },
             auth.map { [$0] } ?? [],
         ]
@@ -144,7 +145,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         return item
     }
 
-    /// `row(_:)` for an action this build can run now: a feature the build lacks (Cloud where it is not offered) is
+    /// `row(_:)` for an action this build can run now: a feature the build lacks (Usage without a local Chief) is
     /// left out, not drawn disabled.
     private func availableRow(_ spec: ProfileMenuSpec.Row) -> NSMenuItem? {
         guard registry.unavailableReason(for: spec.action) == nil else { return nil }
