@@ -18,9 +18,9 @@ public final class DaemonHealthSink: Sendable {
         case exited
         /// The owner `server ensure` waits on reported restore progress (a `--restore-progress` write).
         case restoring
-        /// A request ended in `DaemonError.timedOut` (the first since the last answer), and no other
-        /// request was answered for ``answerSilence``: one slow request beside answered ones is no
-        /// lost connection.
+        /// A request ended in `DaemonError.timedOut` at the control deadline (the first since the last
+        /// answer; ``DaemonHealthSink/judgesDaemon(timeout:control:)``), and no other request was
+        /// answered for ``answerSilence``: one slow request beside answered ones is no lost connection.
         case requestTimedOut
         /// A request was answered after a timeout.
         case requestAnswered
@@ -120,6 +120,23 @@ public final class DaemonHealthSink: Sendable {
             return true
         }
         if changed { note(timedOut ? .requestTimedOut : .requestAnswered) }
+    }
+
+    /// Whether a request that timed out after `timeout` says the daemon does not answer (``Signal/requestTimedOut``,
+    /// whose repair drops the connection): only at the control deadline `control` (the heartbeat's window; nil:
+    /// ``DaemonConnection/defaultRequestTimeout``) or past it. A caller's shorter deadline is its own budget: under
+    /// load the resource sampler's 1 s `terminal-resources` passed while the daemon answered, and app health dropped
+    /// the live connection 2 s later, failing every request in flight
+    /// (https://github.com/manaflow-ai/cmux/issues/74175).
+    static func judgesDaemon(timeout: Duration?, control: Duration?) -> Bool {
+        guard let timeout else { return false }
+        return timeout >= (control ?? DaemonConnection.defaultRequestTimeout)
+    }
+
+    /// A request timed out after `timeout`: a signal only when that says the daemon does not answer
+    /// (``judgesDaemon(timeout:control:)``).
+    func noteTimeout(after timeout: Duration?, control: Duration?) {
+        if Self.judgesDaemon(timeout: timeout, control: control) { noteRequest(timedOut: true) }
     }
 }
 

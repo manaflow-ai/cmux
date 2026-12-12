@@ -239,8 +239,8 @@ public actor DaemonConnection {
         } catch let refused as PaneNotReady {
             throw reported(refused)
         } catch {
-            // App health: a request the daemon left unanswered (a terminal start's own deadline is not the daemon's health).
-            if case DaemonError.timedOut = error, !(R.self is any TerminalSpawningRequest.Type) { configuration.health?.noteRequest(timedOut: true) }
+            // App health: a request the daemon left unanswered (not a terminal start's own deadline, nor a caller's shorter one).
+            if case DaemonError.timedOut = error, !(R.self is any TerminalSpawningRequest.Type) { configuration.health?.noteTimeout(after: timeout, control: configuration.requestTimeout) }
             throw error
         }
         configuration.health?.noteRequest(timedOut: false)
