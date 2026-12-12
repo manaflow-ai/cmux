@@ -14,7 +14,11 @@
     if (globalThis.__apiCallLogInstalled) return;
     globalThis.__apiCallLogInstalled = true;
     const sink = process.env.API_CALL_LOG_SINK || "";
-    if (!sink) return;
+    // No env.sh: a JS action the runner starts itself (`uses: actions/...`), on an owned runner that puts this file in
+    // its own NODE_OPTIONS (cmux-ci owned-runners; the runner refuses NODE_OPTIONS from GITHUB_ENV, so a workflow
+    // cannot). That process's stderr is the step's log, so the line goes there. Outside Actions: nothing.
+    const toStderr = !sink && process.env.GITHUB_ACTIONS === "true";
+    if (!sink && !toStderr) return;
     const fs = require("fs");
     const path = require("path");
     const crypto = require("crypto");
@@ -46,6 +50,10 @@
       return cred ? crypto.createHash("sha256").update(cred, "utf8").digest("hex").slice(0, 8) : "none";
     };
     const write = (text) => {
+      if (toStderr) {
+        try { fs.writeSync(2, text); } catch {}
+        return;
+      }
       let target = sink;
       if (target.startsWith("/proc/")) {
         try {

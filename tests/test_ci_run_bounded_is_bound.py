@@ -9,7 +9,6 @@ land judge then refused the PR for a red it could not compare with feat-cmux-nex
 imported at module level, in that function, or defined there.
 """
 import ast
-import importlib.util
 import os
 import subprocess
 import sys
@@ -73,9 +72,9 @@ class RunBoundedIsBound(unittest.TestCase):
 
     def test_git_head_reads_the_ls_remote_sha(self):
         sys.path.insert(0, str(SCRIPTS))
-        spec = importlib.util.spec_from_file_location("pr_red_checks_comment_t", SCRIPTS / "pr_red_checks_comment.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        import pr_red_checks_comment as mod
+        self.assertIs(mod, sys.modules["pr_red_checks_comment"])
+        self.assertEqual(Path(mod.__file__).resolve(), (SCRIPTS / "pr_red_checks_comment.py").resolve())
         sha = "a" * 40
         done = subprocess.CompletedProcess([], 0, stdout=f"{sha}\trefs/pull/1/head\n", stderr="")
         import ci_process_tree

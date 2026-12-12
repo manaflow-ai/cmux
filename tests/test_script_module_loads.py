@@ -148,7 +148,12 @@ def scan_source(source: str) -> tuple[frozenset[str], tuple[tuple[int, str, str]
     """Cache only the immutable analysis of exact source text; never a path or a tree-wide verdict."""
     tree = ast.parse(source)
     assigns: dict[str, list[ast.AST]] = collections.defaultdict(list)
+    functions, references = [], []
     for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            functions.append(node)
+        elif isinstance(node, (ast.Import, ast.ImportFrom, ast.Call)):
+            references.append(node)
         if isinstance(node, ast.Assign):
             targets = node.targets
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
@@ -193,34 +198,27 @@ def scan_source(source: str) -> tuple[frozenset[str], tuple[tuple[int, str, str]
                     return found
         return None
 
-    def loads_its_first_argument(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-        if not function.args.args:
-            return False
-        first = function.args.args[0].arg
-        return any(isinstance(n, ast.Call)
-                   and (n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", None)) in LOADERS
-                   and first in {name for arg in n.args for name in names(arg)}
-                   for n in ast.walk(function))
-
-    # A file's own loader helper (`def load(name): spec_from_file_location(name, ...)`), called as load("stem").
-    helpers = {node.name for node in ast.walk(tree)
-               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and loads_its_first_argument(node)}
-
     def called_name(call: ast.Call) -> str | None:
         return call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", None)
 
-    # A file's own import helper (`def load(name): ... importlib.import_module(name)`), called as load("stem"): an
-    # import by name, like the import_module call inside it, which reads the helper's first argument.
+    # The same function traversal finds both kinds of forwarding helpers.
+    # Keep nested-function coverage exactly as before; only the traversal is shared.
+    helpers: set[str] = set()
     import_helpers: set[str] = set()
     forwarded: set[int] = set()
-    for function in ast.walk(tree):
-        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) and function.args.args:
-            first = function.args.args[0].arg
-            for n in ast.walk(function):
-                if isinstance(n, ast.Call) and called_name(n) in BY_NAME and n.args \
-                        and isinstance(n.args[0], ast.Name) and n.args[0].id == first:
-                    import_helpers.add(function.name)
-                    forwarded.add(id(n))
+    for function in functions:
+        if not function.args.args:
+            continue
+        first = function.args.args[0].arg
+        for n in ast.walk(function):
+            if not isinstance(n, ast.Call):
+                continue
+            called = called_name(n)
+            if function.name not in helpers and called in LOADERS and any(first in names(arg) for arg in n.args):
+                helpers.add(function.name)
+            if called in BY_NAME and n.args and isinstance(n.args[0], ast.Name) and n.args[0].id == first:
+                import_helpers.add(function.name)
+                forwarded.add(id(n))
 
     def literal(call: ast.Call) -> str | None:
         arg = call.args[0] if call.args else None
@@ -231,7 +229,7 @@ def scan_source(source: str) -> tuple[frozenset[str], tuple[tuple[int, str, str]
 
     imported: set[str] = set()
     loads: list[tuple[int, str, str]] = []
-    for node in ast.walk(tree):
+    for node in references:
         if isinstance(node, ast.Import):
             imported.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
@@ -321,11 +319,11 @@ def two_object_loads(root: Path = ROOT) -> tuple[list[str], dict[str, set[str]],
     return findings, importers, {stem: {rel for rel, _, _ in sites} for stem, sites in loaders.items()}
 
 
-def sharing_test_files(root: Path = ROOT) -> list[str]:
+def sharing_test_files(root: Path = ROOT, *, analysis=None) -> list[str]:
     """Every test file that imports a repository module two or more test files import by name, plus every file that
     loads by path a module some test imports by name. Found from the imports, not from the path loads left, so a file
     whose path load became an import stays covered."""
-    _, importers, loaders = two_object_loads(root)
+    _, importers, loaders = two_object_loads(root) if analysis is None else analysis
     modules = {p.stem for p in [*root.glob("scripts/**/*.py"), *root.glob("tests/*.py")]}
     shared = {rel for stem, files in importers.items() if stem in modules and len(files) >= 2 for rel in files}
     shared |= {rel for stem in importers if stem in loaders for rel in importers[stem] | loaders[stem]}
@@ -426,8 +424,18 @@ VICTIM = "tests/test_cmux_next_route.py::LinuxLaneTests::test_a_linux_guard_test
 
 
 class ScriptModuleLoadTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._repository_analysis = None
+
+    @classmethod
+    def repository_analysis(cls):
+        if cls._repository_analysis is None:
+            cls._repository_analysis = two_object_loads()
+        return cls._repository_analysis
+
     def test_no_test_loads_by_path_a_file_another_test_imports_by_name(self):
-        findings, _, _ = two_object_loads()
+        findings, _, _ = self.repository_analysis()
         unread = [finding for finding in findings if " loads " not in finding]  # never allowed
         found = {(finding.split(":")[0], finding.split(" loads ", 1)[1].split(".py by path")[0]): finding
                  for finding in findings if " loads " in finding}
@@ -460,6 +468,27 @@ class ScriptModuleLoadTests(unittest.TestCase):
                 first.write_text(source)
                 self.assertEqual(scan(first), ({"scan_cache_fixture"}, [], []))
                 self.assertEqual(parse.call_count, 2)
+
+    def test_shared_repository_analysis_preserves_membership_and_fresh_scans(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "scripts").mkdir()
+            (root / "scripts/shared.py").write_text("", encoding="utf-8")
+            a = root / "tests/test_a.py"
+            b = root / "tests/test_b.py"
+            a.write_text("import shared\n", encoding="utf-8")
+            b.write_text("import shared\n", encoding="utf-8")
+            expected = sharing_test_files(root)
+            self.assertEqual(expected, ["tests/test_a.py", "tests/test_b.py"])
+            analysis = two_object_loads(root)
+            with patch.object(sys.modules[__name__], "two_object_loads", wraps=two_object_loads) as read:
+                self.assertEqual(sharing_test_files(root, analysis=analysis), expected)
+                read.assert_not_called()
+            b.write_text("import other\n", encoding="utf-8")
+            self.assertEqual(sharing_test_files(root), [])
 
     def test_the_scan_finds_the_route_copy_that_broke_linux_lane_tests(self):
         """The detector itself: the polluting load, in a scratch tree, is a finding."""
@@ -514,7 +543,7 @@ class ScriptModuleLoadTests(unittest.TestCase):
         self.assertEqual(len(findings), 5, findings)
 
     def test_importing_the_sharing_test_files_in_either_order_leaves_one_module_per_file(self):
-        shared = sharing_test_files()
+        shared = sharing_test_files(analysis=self.repository_analysis())
         # The files whose path loads became imports, so a path load put back in any of them is caught here too.
         required = ("tests/test_cmux_next_route.py", "tests/test_ci_change_areas.py",
                     "tests/test_ci_guard_check_isolation.py", "scripts/cmux-next/tests/test_build_names.py")

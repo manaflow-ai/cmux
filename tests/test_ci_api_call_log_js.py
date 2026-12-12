@@ -59,7 +59,8 @@ class FetchHookTest(unittest.TestCase):
         (self.tmp / "calls.js").write_text(CALLS)
 
     def env(self, **extra: str) -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("API_CALL_LOG", "NODE_OPTIONS", "BUN_OPTIONS"))}
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("API_CALL_LOG", "NODE_OPTIONS", "BUN_OPTIONS", "GITHUB_ACTIONS"))}
         env.update(GITHUB_WORKFLOW="wf", GITHUB_JOB="jb", **extra)
         return env
 
@@ -93,6 +94,21 @@ class FetchHookTest(unittest.TestCase):
                     env=self.env(), capture_output=True, text=True, timeout=60,
                 )
                 self.assertEqual((done.returncode, done.stdout), (0, "done\n"), done.stderr)
+
+    def test_a_js_action_without_env_sh_logs_to_its_own_stderr_once(self) -> None:
+        """The owned runners put the hook in their own NODE_OPTIONS (cmux-ci owned-runners), so `uses:` actions'
+        calls are named: no env.sh, no sink, the line goes to the step's stderr, and a second copy loads nothing."""
+        for exe, flag in runtimes():
+            with self.subTest(runtime=exe):
+                done = subprocess.run(
+                    [exe, flag, str(self.tmp / "stub.cjs"), flag, str(HOOK), flag, str(HOOK), str(self.tmp / "calls.js")],
+                    env=self.env(GITHUB_ACTIONS="true"), capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual((done.returncode, done.stdout), (0, "done\n"), done.stderr)
+                lines = [line for line in done.stderr.splitlines() if line.startswith("gh-call\t")]
+                self.assertEqual(len(lines), 2, done.stderr)
+                self.assertIn(f"[{exe}-fetch:calls.js tok=", lines[0])
+                self.assertNotIn("secret-value", done.stderr)
 
     def test_env_sh_loads_the_hook_for_node_and_bun_and_keeps_their_own_options(self) -> None:
         runner_temp = self.tmp / "rt"
