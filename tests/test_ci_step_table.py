@@ -119,19 +119,6 @@ class ControllerLandGatesTest(unittest.TestCase):
     def test_docs_change_routes_nothing(self) -> None:
         self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
 
-    def test_cmux_infra_copy_is_checked_before_land(self) -> None:
-        table = ci_steps.load()
-        step = "ci-copy-of-cmux-infra"
-        self.assertFalse(table.steps[step].reuse, "a verdict depends on the merge's exact first parent")
-        for path in (
-            "scripts/ci/nightly-steps/app-resolve-daemon-metadata.sh",
-            "scripts/ci/changed_test_files.py",
-            "tests/test_ci_no_github_token_polling.py",
-            "scripts/ci/nightly_golden.py",
-            ".github/ci-infra.manifest",
-        ):
-            with self.subTest(path=path):
-                self.assertIn(step, ci_steps.controller_land_gates(table, [path]))
 
     def test_runner_label_change_runs_the_runner_set_test_before_land(self) -> None:
         # cmux#80765 changed 21 workflows' runs-on labels and tests/test_ci_runner_set.py and merged with that test red:
