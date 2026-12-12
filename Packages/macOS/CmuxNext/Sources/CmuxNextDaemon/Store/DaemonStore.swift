@@ -36,6 +36,9 @@ public final class DaemonStore: StateResourceQueries {
     }
     @ObservationIgnored var workspaceList: [WorkspaceModel] = []
     @ObservationIgnored public internal(set) var workspaceListReads = 0 // tests: one read per daemon a pass (68046daecf)
+    #if DEBUG
+    @ObservationIgnored public internal(set) var workspaceLookupCount = 0 // tests: count indexed workspace lookups
+    #endif
     /// The list when the overlay lifted (writes held until it is back); nil otherwise.
     @ObservationIgnored var listBeforeLift: [WorkspaceModel]?
     public internal(set) var groups: [WorkspaceGroupModel] = []
