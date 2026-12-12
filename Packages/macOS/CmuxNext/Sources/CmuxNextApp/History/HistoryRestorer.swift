@@ -11,8 +11,7 @@ import Foundation
 struct HistoryRestorer {
     let services: AppServices
 
-    /// Runs the entry's primary action. `newTab` opens a page beside the
-    /// focused tab instead of in it.
+    /// Runs the entry's primary action, opening pages according to the requested disposition.
     func open(_ entry: HistoryEntry, newTab: Bool = false, click: (button: Int, command: Bool, shift: Bool) = (0, false, false)) {
         // From a top page (History on top): the entry opens in the window's workspace.
         let leftPage = TopPages.leave(services)
@@ -49,14 +48,11 @@ struct HistoryRestorer {
         pane.newBrowserTab(url: url, background: disposition == .backgroundTab, profile: profile)
     }
 
-    /// Reopens a closed tab, screen or workspace from a history list, on the
-    /// daemon that recorded it (the only closed history).
+    /// Reopens a closed tab, screen or workspace on its recording daemon.
     func reopen(_ item: ClosedItem) {
         reopen(closedID: item.id)
     }
 
-    /// Reopens one closed item by its history id (`nil`: the newest one of
-    /// the key window, as Cmd-Shift-T picks it).
     func reopen(closedID: String?) {
         let entry: DaemonClosedHistory.Entry?
         if let closedID {
