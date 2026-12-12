@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# The fixtures stand for a built app, which the build makes world-readable. A runner whose own umask is
-# private (077: pr pipeline / linux on #77822, job 150648007560) made the fixture app owner-only, and the shipped-app
-# readability check refused it. The private-umask case is tested on purpose below, in its own subshell.
-umask 022
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$ROOT_DIR/scripts/ci/notarize-nightly-dmg.sh"
