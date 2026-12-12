@@ -1,9 +1,10 @@
-"""nightly-sim lint: script-before-checkout (inline-25 exited 127 on a self-hosted signer)."""
+"""Regression tests for nightly-sim lint rules."""
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hazards  # noqa: E402
 import lint  # noqa: E402
 
 SKIP = "runner.environment != 'self-hosted'"
@@ -16,6 +17,41 @@ def wf(*steps):
 
 def rules(w):
     return [f["rule"] for f in lint.lint(w, ROOT, None)]
+
+
+def test_profile_decode_requires_a_keychain_or_an_openssl_fallback():
+    decode = 'security cms -D -i "$profile"'
+    fallback = 'openssl smime -verify -noverify -inform der -in "$profile"'
+    w = wf({"run": decode})
+    assert [f["rule"] for f in hazards.hazards(w, ROOT)] == ["cms-default-keychain"]
+    w = wf(
+        {"run": decode + ' -k "$keychain"'},
+        {"run": decode + ' \\\n  || ' + fallback},
+        {"run": f"if ! {decode}; then\n  {fallback}\nfi"},
+    )
+    assert hazards.hazards(w, ROOT) == []
+
+
+def test_git_network_reads_need_a_command_or_step_timeout():
+    read = 'git -C "$repo" fetch "$url" "$ref"'
+    w = wf({"run": read})
+    assert [f["rule"] for f in hazards.hazards(w, ROOT)] == ["git-net-unbounded"]
+    w = wf({"run": "timeout 60 " + read}, {"run": read, "timeout-minutes": 1})
+    assert hazards.hazards(w, ROOT) == []
+
+
+def test_profile_decode_in_an_invoked_script_is_checked():
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        script = root / "scripts/ci/profile.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text('security cms -D -i "$profile"\n', encoding="utf-8")
+        found = hazards.hazards(wf({"name": "Decode", "run": "bash scripts/ci/profile.sh"}), root)
+    assert len(found) == 1, found
+    assert found[0]["rule"] == "cms-default-keychain"
+    assert found[0]["message"].startswith("scripts/ci/profile.sh:")
 
 
 def test_bare_script_before_the_warm_checkout_is_flagged():
@@ -84,6 +120,39 @@ def test_cone_mode_directory_and_full_checkout_pass():
     w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "web"}},
            {"name": "R", "run": INLINE01})
     assert "script-not-checked-out" in rules(w)
+
+
+def test_cone_mode_exact_file_and_dynamic_full_checkout_pass():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "scripts/ci/package-test-lane.sh",
+            }}, {"name": "R", "run": "bash scripts/ci/package-test-lane.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "${{ env.VIA_STEP == '1' && 'scripts/ci' || '' }}",
+            }}, {"name": "R", "run": "bash scripts/ci/package-test-lane.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+
+def test_prefetch_widens_a_sparse_checkout_for_later_scripts():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "/scripts/ci/prefetch-sparse-checkout.sh\n",
+                "sparse-checkout-cone-mode": False,
+            }},
+           {"name": "Widen", "run": "bash scripts/ci/prefetch-sparse-checkout.sh < scripts/ci/path-route-sparse-checkout.txt"},
+           {"name": "Later", "run": "bash scripts/ci/reset-stale-submodules.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+
+def test_working_directory_resolves_scripts_and_artifact_checkouts():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6"},
+           {"name": "Build", "working-directory": "cmux-next-ios/rust", "run": "./scripts/build-linux-ffi.sh"})
+    assert "script-missing" not in rules(w)
+
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"path": ".ui-shells-scenes"}},
+           {"name": "Check", "working-directory": ".ui-shells-scenes",
+            "run": "python3 scripts/cmux-next/check-ui-shell-scenes.py"})
+    assert "script-missing" not in rules(w)
 
 
 def test_nightly_workflows_have_every_started_script_checked_out():
@@ -260,6 +329,24 @@ def test_verify_signed_nightly_uses_ranged_download_with_rc_budget():
             assert job_minutes - step_minutes >= 25, (track, job_minutes, step_minutes)
         else:
             assert step_minutes == 5 and job_minutes == 40, (track, job_minutes, step_minutes)
+
+
+def test_script_under_a_working_directory_resolves_from_it():
+    # ci-web.yml runs ./scripts/run-tests.sh with working-directory: web; it is web/scripts/run-tests.sh.
+    step = {"name": "web tests", "working-directory": "web", "run": "./scripts/run-tests.sh"}
+    assert not list(lint.missing_scripts({}, step, 0, ROOT)), "web/scripts/run-tests.sh is in the tree"
+    job = {"defaults": {"run": {"working-directory": "webviews"}}}
+    step = {"name": "bindings", "run": "node scripts/check-duplicate-bindings.mjs"}
+    assert not list(lint.missing_scripts(job, step, 0, ROOT)), "job defaults.run applies"
+    step = {"name": "gone", "working-directory": "web", "run": "./scripts/no-such-script.sh"}
+    assert list(lint.missing_scripts({}, step, 0, ROOT)), "a script missing under the directory is still flagged"
+    # pr-router's route job checks the repo out into .ci-sparse/pr-router-route and runs there: the repo root.
+    co = {"uses": "actions/checkout@v6", "with": {"path": ".ci-sparse/pr-router-route"}}
+    job = {"steps": [co]}
+    step = {"name": "Route", "working-directory": ".ci-sparse/pr-router-route", "run": "python3 -I scripts/ci/pr_router.py route"}
+    assert not list(lint.missing_scripts(job, step, 0, ROOT)), "a checkout path is the repo root"
+    step = {**step, "run": "python3 -I scripts/ci/no_such_router.py"}
+    assert list(lint.missing_scripts(job, step, 0, ROOT)), "still flags a script gone from the checkout"
 
 
 def test_publish_nightly_variant_parallel_download_has_rc_budget():

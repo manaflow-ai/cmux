@@ -166,7 +166,7 @@ if one_concurrency.get("cancel-in-progress") is not False:
 # One slot per signer Mac (docs/ci/nightly-workflow-notes.md#note-33): the pick's host on the attempt that made it,
 # else the run's own slot (a failed or skipped pick, or a re-run of failed jobs that kept an older pick): any
 # glaeda-trusted-next-signing runner signs, not one Mac (cmux#70704), so no Mac's slot is the fallback.
-PICK = "needs.pick-nightly-next-signer.outputs"
+PICK = "needs.pick-nightly-next-signer.outputs"  # the slot is named for the pick's host, whichever signer Mac it names
 for name, ctx in (("a push run", context()), ("the loop's retry", context("workflow_dispatch", **RETRY))):
     for pick_ctx, want in (({f"{PICK}.host": "cloud-mac-1", f"{PICK}.attempt": "1", "github.run_attempt": "1"},
                             "nightly-next-one-push-cloud-mac-1"),
@@ -600,7 +600,8 @@ for name, verdicts, want in (
         failures.append(f"at the slot, {name}: {'build its own commit' if want == BUILDS else 'leave'} "
                         f"({want!r}), got {got!r}")
 
-if failures:
-    print("FAIL: nightly-next push slot at nightly-next-one\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next push slot at nightly-next-one")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next push slot at nightly-next-one\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next push slot at nightly-next-one")
