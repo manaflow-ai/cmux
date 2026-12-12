@@ -551,6 +551,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const olderRoomRef = useRef(0);
   const newerRoomRef = useRef(0);
   const holdOffsetRef = useRef(0);
+  const prependAnchorRafRef = useRef(0);
   const draggingThumbRef = useRef(false);
   const resizingUntilRef = useRef(0);
   const resizeRestorePendingRef = useRef(false);
@@ -958,28 +959,65 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (idx === undefined) return false;
       const measurements = virtualApi.getMeasurements();
       const item = idx < measurements.length ? measurements[idx] : undefined;
+      const host = thread.current;
+      const row = host?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(anchor.rowId)}"]`);
+      // A prepend can leave TanStack's internal offset at the old tail while the browser clamps the
+      // native scroller to zero. Sync the virtual offset without starting a scroll command: the
+      // next retry runs after that render commits and can write the real scroller position once its
+      // spacer has grown.
+      if (!row) {
+        const range = virtualApi.getOffsetForIndex(idx, "start");
+        const rangeOffset = range?.[0];
+        if (rangeOffset !== undefined) {
+          const landed = writeProgrammaticScrollTop(el, Math.max(0, rangeOffset), "anchor");
+          virtualApi.cancelScroll();
+          virtualApi.syncOffset(landed);
+        }
+        return false;
+      }
       if (!item) return false;
       const viewH = el.clientHeight > 0 ? el.clientHeight : boxHeightRef.current;
       const totalH = Math.max(el.scrollHeight, virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight);
       const floor = olderRoomRef.current;
       const ceiling = Math.max(floor, totalH - newerRoomRef.current - viewH);
-      const desired = Math.max(
-        floor,
-        Math.min(ceiling, item.start - holdOffsetRef.current + subpixelLiftRef.current - anchor.screenY),
-      );
+      // Measurements locate an unmounted anchor without starting a scroll command that keeps
+      // reconciling on later frames. Once mounted, use its drawn position for the exact correction.
+      const rowRect = row?.getBoundingClientRect();
+      const scrollerRect = el.getBoundingClientRect();
+      const target =
+        rowRect && rowRect.height > 0 && scrollerRect.height > 0
+          ? el.scrollTop + rowRect.top - scrollerRect.top - anchor.screenY
+          : item.start - holdOffsetRef.current + subpixelLiftRef.current - anchor.screenY;
+      const desired = Math.max(floor, Math.min(ceiling, target));
+      virtualApi.cancelScroll();
       if (Math.abs(el.scrollTop - desired) <= 0.5) {
+        // The DOM can already have landed while the virtual range still describes the old page.
+        virtualApi.syncOffset(el.scrollTop);
         resizeRestorePendingRef.current = false;
-        return true;
+        return row !== undefined && row !== null;
       }
       const landed = writeProgrammaticScrollTop(el, desired, "anchor");
       const synced = el.clientHeight > 0 ? landed : desired;
       virtualApi.syncOffset(synced);
       minimapPlaced.current?.(synced);
       resizeRestorePendingRef.current = Math.abs(landed - desired) > 1;
-      return true;
+      return row !== undefined && row !== null;
     },
     [virtualApi, writeProgrammaticScrollTop],
   );
+
+  const readingAnchorAtScreenY = useCallback((el: HTMLDivElement): boolean => {
+    const anchor = readingAnchorRef.current;
+    if (!anchor || anchor.sessionId !== lastSessionRef.current) return false;
+    const host = thread.current;
+    if (!host) return false;
+    const row = host.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(anchor.rowId)}"]`);
+    if (!row) return false;
+    const rowRect = row.getBoundingClientRect();
+    const scrollerRect = el.getBoundingClientRect();
+    if (rowRect.height <= 0 || scrollerRect.height <= 0) return false;
+    return Math.abs(rowRect.top - scrollerRect.top - anchor.screenY) <= 1.5;
+  }, []);
 
   // `virtualApi.remeasureMounted()` clears `itemSizeCache` and synchronously re-measures mounted
   // `.acpmux-row` nodes without invoking `flushSync` inside `useLayoutEffect` or triggering
@@ -1112,6 +1150,59 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (!el || el.clientHeight <= 0 || draggingThumbRef.current || userScrollIntent(el).isScrollbarDragging()) return;
     restoreReadingAnchor(el);
   }, [released, pendingScroll, rows.length, placedLayout, totalSize, box.width, box.height, restoreReadingAnchor]);
+
+  // A delayed older page changes the row indices and TanStack Virtual may not retain the
+  // reader's row when the short-tail reserve has already been released. Restore the anchor once
+  // on that prepend commit, after the new row measurements are available. Streaming updates keep
+  // the same first row and therefore do not re-run this path.
+  const previousAnchorFirstIdRef = useRef<string | undefined>(undefined);
+  const firstRowId = rows[0]?.id;
+  useLayoutEffect(() => {
+    // Keep the last visible first row while hidden release is active. Older history can arrive while
+    // the rows are unmounted, and the reveal commit must still see that first-row transition.
+    if (released) return;
+    const previousFirstId = previousAnchorFirstIdRef.current;
+    previousAnchorFirstIdRef.current = firstRowId;
+    if (previousFirstId === undefined || previousFirstId === firstRowId) return;
+    if (released || pendingScroll || followingRef.current || rows.length === 0) return;
+    const anchor = readingAnchorRef.current;
+    if (!anchor || anchor.sessionId !== sessionId) return;
+    const el = scroller.current;
+    if (!el || el.clientHeight <= 0 || draggingThumbRef.current || userScrollIntent(el).isScrollbarDragging()) return;
+    cancelAnimationFrame(prependAnchorRafRef.current);
+    let attempts = 0;
+    let settledFrames = 0;
+    const retry = () => {
+      prependAnchorRafRef.current = 0;
+      const node = scroller.current;
+      if (
+        !node ||
+        releasedRef.current ||
+        pendingScrollRef.current ||
+        followingRef.current ||
+        rowsRef.current.length === 0 ||
+        draggingThumbRef.current ||
+        userScrollIntent(node).isScrollbarDragging()
+      )
+        return;
+      const restored = restoreReadingAnchor(node);
+      const settled = restored && readingAnchorAtScreenY(node);
+      settledFrames = settled ? settledFrames + 1 : 0;
+      if (settledFrames < 2 && attempts < 8) {
+        attempts += 1;
+        prependAnchorRafRef.current = requestAnimationFrame(retry);
+      }
+    };
+    prependAnchorRafRef.current = requestAnimationFrame(retry);
+  }, [firstRowId, rows.length, released, pendingScroll, sessionId, restoreReadingAnchor, readingAnchorAtScreenY]);
+
+  useLayoutEffect(
+    () => () => {
+      cancelAnimationFrame(prependAnchorRafRef.current);
+      prependAnchorRafRef.current = 0;
+    },
+    [],
+  );
 
   // When a new row appends after the previous last row, that previous row now has a `gapBelow > 0`.
   // Re-measure its mounted element so TanStack Virtual includes the new gap immediately.
@@ -2003,16 +2094,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         else if (delta > 0.5) scrollIntentDirRef.current = "down";
         if (Math.abs(delta) > 0.5) olderAsk.scrolled(delta);
         noteReaderScroll();
-        // Keep wheel/momentum flings out of unloaded older/newer reserve space while letting a
-        // scrollbar-thumb drag scrub freely across the full track.
+        // Keep downward wheel/momentum flings out of unloaded newer reserve space while letting a
+        // scrollbar-thumb drag scrub freely across the full track. The older reserve is the
+        // scrollable frontier for an upward reader gesture, so never clamp that gesture back to
+        // the loaded rows while an older page is in flight.
         if (!draggingThumbRef.current && !userScrollIntent(el).isScrollbarDragging()) {
           const floor = olderRoomRef.current;
           const loadedMaxTop = Math.max(floor, domMaxTop - newerRoomRef.current);
-          if (floor > 0.5 && top < floor - 0.5) {
-            top = writeProgrammaticScrollTop(el, floor, "anchor");
-            virtualApi.syncOffset(top);
-            clampedOlder = true;
-          } else if (newerRoomRef.current > 0.5 && delta > 0.5 && top > loadedMaxTop + 0.5) {
+          if (newerRoomRef.current > 0.5 && delta > 0.5 && top > loadedMaxTop + 0.5) {
             top = writeProgrammaticScrollTop(el, loadedMaxTop, "anchor");
             virtualApi.syncOffset(top);
             clampedNewer = true;
@@ -2080,7 +2169,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       adapter.noteMove(readerMoved);
       scheduleVisibleReport();
       if (readerMoved) {
-        checkOlder(true, clampedOlder || delta < -0.5);
+        checkOlder(true, delta < -0.5);
         if (clampedNewer) scrollIntentDirRef.current = "down";
         maybeFetchNewer();
       }
