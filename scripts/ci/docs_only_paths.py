@@ -302,7 +302,6 @@ concurrency:
 
 {API_CALL_LOG_ENV}jobs:
   ci-infra-overlay:
-    if: {gate_condition()}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: docs-only-fallback
