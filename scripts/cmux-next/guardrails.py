@@ -4074,6 +4074,12 @@ def measure(repo: Path, base: str, head: str) -> tuple[list[tuple[Rule, list[Add
     if diff.strip() and not changes:
         warnings.append(("guardrails", "could not read this push's diff, so no rule ran on it (fail open); tell the "
                          "Performance Lead (PL-guardrails) with the output of: git diff -U0 " + f"{base} {head} | head"))
+    elif diff_proc.returncode:
+        # A diff that dies partway (a partial clone's blob fetch failing) parses to the files it printed: the rules
+        # would run on a part of the push and a whole-tree count (--sites) would read as debt paid down.
+        warnings.append(("guardrails", f"could not read all of this push's diff (git diff exited {diff_proc.returncode}),"
+                         " so the rules ran on part of it (fail open); retry the push, or tell the Performance Lead "
+                         "(PL-guardrails) with the output of: git diff -U0 " + f"{base} {head} | tail"))
     paths = sorted(changes)
     late = [p for p in paths if p not in set(early)]  # none unless git lists a path one way only
     if late:
@@ -4416,6 +4422,29 @@ def run_push(repo: Path, ranges: list, ratchet: Ratchet | None = None) -> bool:
     return refused or refuse
 
 
+def tree_sites(repo: Path, head: str, rule_id: str) -> list[str]:
+    """Every site RULE_ID finds in HEAD's whole tree (base debt included), as `path:line: text`, sorted.
+
+    The rule judges what HEAD adds over the empty tree, so each count is the debt a slice of work pays down
+    (threading item 1, #25852: `--sites main-blocking` counts the main-thread blocking sites). A warning rule's
+    sites (maybe-main-blocking) count the same way."""
+    # The empty tree (git knows it without storing it), not a written empty commit: no loose objects.
+    empty = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "tree", "--stdin"], input=b"",
+                           capture_output=True, check=True).stdout.decode().strip()
+    found, warnings = measure(repo, empty, git(repo, "rev-parse", head).strip())
+    # measure() fails open (a warning) when the diff, the generic-signature context or this rule fails; a count
+    # that silently left the rule out would read as debt paid down, so the count fails closed instead.
+    failed = [text for source, text in warnings if source == "guardrails"
+              and text.startswith(("could not read", "generic-signature context", f"rule {rule_id} "))]
+    if failed:
+        raise SystemExit("guardrails --sites: no count, the rule did not run on the whole tree:\n" + "\n".join(failed))
+    refusals, _ = settle(found, [])
+    sites = [(h.path, h.number, h.text.strip()) for rule, hits in refusals if rule.id == rule_id for h in hits]
+    sites += [(h.path, h.number, h.text.strip()) for rule, hits in found if rule.id == rule_id
+              for h in hits if getattr(h, "warn", False) and not (isinstance(h, NetHit) and h.additive and h.excess <= 0)]
+    # Numeric line order (File.swift:34 before File.swift:161), sorted before formatting so a ':' in a path is fine.
+    return [f"{path}:{number}: {text}" for path, number, text in sorted(sites)]
+
 def tree_hits(repo: Path, rev: str, rule_ids: list[str]) -> dict[str, list[Added]]:
     """{rule id: every hit of that line rule in the whole tree at REV} (`--tree-hits`): each file in the rule's scope
     is judged as if a push added all of it, so the hits are the debt a push that rewrote it would add. Only for rules
@@ -4457,10 +4486,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true", help="print the rules")
     parser.add_argument("--main-thread-counts", metavar="REV", nargs="?", const="HEAD",
                         help="print main-hop and blocking counts at REV (default HEAD) as JSON and exit")
+    parser.add_argument("--sites", metavar="RULE",
+                        help="print every site of RULE in HEAD's whole tree and their count (base debt included)")
     parser.add_argument("--tree-hits", metavar="RULE[,RULE]",
                         help="print every hit of the named line rules in the whole tree at --head (default HEAD) and "
                              "exit: the debt base already has, which never refuses a push")
     args = parser.parse_args(argv)
+    if args.sites and (args.main_thread_counts or args.base or args.list or args.tree_hits):
+        parser.error("--sites judges HEAD's whole tree: it takes no --base, --list, --tree-hits or --main-thread-counts")
     if args.tree_hits:
         repo = Path(args.repo or git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
         found = tree_hits(repo, args.head, [r.strip() for r in args.tree_hits.split(",") if r.strip()])
@@ -4473,6 +4506,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.main_thread_counts:
         repo = Path(args.repo or git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
         print(json.dumps(main_thread_counts(repo, args.main_thread_counts), indent=2))
+        return 0
+    if args.sites:
+        if args.sites not in {rule.id for rule in RULES}:
+            raise SystemExit(f"guardrails: no rule {args.sites} (--list prints them)")
+        repo = Path(args.repo or git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+        sites = tree_sites(repo, args.head, args.sites)
+        for site in sites:
+            print(site)
+        print(f"guardrails --sites {args.sites}: {len(sites)} at {git(repo, 'rev-parse', '--short=11', args.head).strip()}")
         return 0
     if args.list:
         for rule in RULES:
