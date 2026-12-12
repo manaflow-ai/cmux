@@ -627,7 +627,7 @@ export function AllChatsList({
             search(withRecency(state.query, recency));
           }}
         />
-        <label className="nt-all-search" title={nt("searchHelp")}>
+        <label className="nt-all-search" title={nt("searchHelp", { date: searchExampleDate() })}>
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
             <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
             <path d="m10.5 10.5 3 3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
@@ -703,4 +703,11 @@ export function AllChatsList({
       )}
     </section>
   );
+}
+
+/** The search tooltip's `before:` example: the first of last month, so it never names a stale hard-coded date. */
+export function searchExampleDate(now: number = Date.now()): string {
+  const day = new Date(now);
+  const first = new Date(day.getFullYear(), day.getMonth() - 1, 1);
+  return `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, "0")}-01`;
 }

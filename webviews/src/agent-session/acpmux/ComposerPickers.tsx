@@ -601,7 +601,8 @@ export function ComposerPickers({
   const fastMode =
     fastOption && fastOn && fastOff && fastOn.value !== fastOff.value
       ? {
-          name: fastOption.name ?? t("picker.fastModeSection"),
+          // One name for Fast everywhere (the chip, the menus, /fast), not each harness's own spelling.
+          name: t("picker.chipFast"),
           currentValue: fastOption.currentValue,
           onValue: fastOn.value,
           offValue: fastOff.value,

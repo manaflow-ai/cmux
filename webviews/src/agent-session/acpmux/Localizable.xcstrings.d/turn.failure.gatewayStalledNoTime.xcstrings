@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "turn.failure.gatewayStalledNoTime" : {
+      "comment" : "A turn failed because the gateway timed out before calling the model and named no wait time. {harness} is the agent's name",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم تستجب بوابة {harness} في الوقت المحدد، ولم يتم الوصول إلى النموذج. ليس هذا حدًّا للمعدل: أعد المحاولة أو بدّل النموذج."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gateway za {harness} nije odgovorio na vrijeme; model nije ni dosegnut. Nije ograničenje brzine: pokušajte ponovo ili promijenite model."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gatewayen for {harness} svarede ikke i tide; modellen blev aldrig nået. Ikke en hastighedsbegrænsning: prøv igen eller skift model."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Gateway von {harness} hat nicht rechtzeitig geantwortet; das Modell wurde nie erreicht. Kein Ratenlimit: erneut versuchen oder Modell wechseln."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{harness}'s gateway didn't answer in time; the model was never reached. Not a rate limit: retry or switch model."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La pasarela de {harness} no respondió a tiempo; nunca se llegó al modelo. No es un límite de uso: reintenta o cambia de modelo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La passerelle de {harness} n’a pas répondu à temps ; le modèle n’a jamais été atteint. Ce n’est pas une limite de débit : réessayez ou changez de modèle."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il gateway di {harness} non ha risposto in tempo; il modello non è mai stato raggiunto. Non è un limite di frequenza: riprova o cambia modello."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{harness} のゲートウェイが時間内に応答せず、モデルには到達しませんでした。レート制限ではありません。再試行するかモデルを切り替えてください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "gateway របស់ {harness} មិនបានឆ្លើយតបទាន់ពេល ហើយមិនបានទៅដល់ម៉ូដែលទេ។ មិនមែនជាដែនកំណត់អត្រាទេ៖ សូមព្យាយាមម្តងទៀត ឬប្ដូរម៉ូដែល។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{harness}의 게이트웨이가 제시간에 응답하지 않아 모델에 도달하지 못했습니다. 사용량 제한이 아닙니다. 다시 시도하거나 모델을 바꾸세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gatewayen til {harness} svarte ikke i tide; modellen ble aldri nådd. Ikke en hastighetsgrense: prøv igjen eller bytt modell."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brama {harness} nie odpowiedziała na czas; model nie został osiągnięty. To nie limit zapytań: spróbuj ponownie lub zmień model."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O gateway de {harness} não respondeu a tempo; o modelo nunca foi alcançado. Não é limite de taxa: tente de novo ou troque de modelo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Шлюз {harness} не ответил вовремя; запрос до модели не дошёл. Это не лимит запросов: повторите попытку или смените модель."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เกตเวย์ของ {harness} ไม่ตอบกลับทันเวลา คำขอไม่ถึงโมเดลเลย ไม่ใช่การจำกัดอัตรา: ลองใหม่หรือเปลี่ยนโมเดล"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{harness} ağ geçidi zamanında yanıt vermedi; modele hiç ulaşılmadı. Bu bir hız sınırı değil: yeniden deneyin veya model değiştirin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Шлюз {harness} не відповів вчасно; запит до моделі не дійшов. Це не ліміт запитів: повторіть спробу або змініть модель."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cổng của {harness} không phản hồi kịp; yêu cầu chưa đến được mô hình. Không phải giới hạn tốc độ: hãy thử lại hoặc đổi mô hình."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{harness} 的网关未及时响应，请求从未到达模型。这不是速率限制：请重试或切换模型。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{harness} 的閘道未及時回應，請求從未抵達模型。這不是速率限制：請重試或切換模型。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -66,7 +66,7 @@ export const CMUX_COMMANDS: readonly CmuxCommand[] = [
   {
     name: "fast",
     description: "",
-    descriptionKey: "picker.fastMode",
+    descriptionKey: "composer.slashFastToggle",
     source: "cmux",
     action: "fast",
   },

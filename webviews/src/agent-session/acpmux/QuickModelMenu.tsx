@@ -1157,7 +1157,7 @@ export function QuickModelMenu({
             checked={tabFast ? heldFast !== undefined && heldFast === shownTab?.key : !!fast?.checked}
             onCheckedChange={(on) => (tabFast ? setHeldFast(on ? shownTab?.key : undefined) : fast?.onChange(on))}
           >
-            <span className="acpmux-menu-label">{t("picker.fastMode")}</span>
+            <span className="acpmux-menu-label">{t("picker.chipFast")}</span>
             <span className="acpmux-quick-fast-toggle" aria-hidden="true">
               <span />
             </span>

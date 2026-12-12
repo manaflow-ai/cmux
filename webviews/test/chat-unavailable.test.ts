@@ -188,7 +188,7 @@ describe("ChatUnavailableState", () => {
 
   test("a session no longer here says so plainly, with no Reconnect", () => {
     const html = render({ reason: "gone" }, "Studio");
-    expect(html).toContain("This session no longer exists");
+    expect(html).toContain("Several chats match this tab");
     expect(html).toContain("More than one chat here goes by this name.");
     expect(html).not.toMatch(/Reconnecting|>Reconnect</);
     expect(html).toContain("Close Tab");

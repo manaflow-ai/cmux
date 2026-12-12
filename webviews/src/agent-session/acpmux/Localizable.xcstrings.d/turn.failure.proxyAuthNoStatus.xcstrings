@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "turn.failure.proxyAuthNoStatus" : {
+      "comment" : "A turn failed because a proxy refused the request and named no status code. {via} is the proxy, {harness} the agent's name",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رفض {via} طلب {harness}. تحقّق من مفتاح هذا المسار أو حسابه."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} je odbio zahtjev za {harness}. Provjerite ključ ili račun te rute."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} afviste anmodningen fra {harness}. Tjek nøglen eller kontoen for den rute."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} hat die Anfrage von {harness} abgelehnt. Prüfe den Schlüssel oder das Konto dieser Route."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} refused {harness}’s request. Check that route’s key or account."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} rechazó la solicitud de {harness}. Revisa la clave o la cuenta de esa ruta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} a refusé la requête de {harness}. Vérifiez la clé ou le compte de cette route."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} ha rifiutato la richiesta di {harness}. Controlla la chiave o l’account di quel percorso."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} が {harness} のリクエストを拒否しました。そのルートのキーまたはアカウントを確認してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} បានបដិសេធសំណើរបស់ {harness}។ សូមពិនិត្យសោ ឬគណនីរបស់ផ្លូវនោះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via}이(가) {harness}의 요청을 거부했습니다. 해당 경로의 키나 계정을 확인하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} avviste forespørselen fra {harness}. Sjekk nøkkelen eller kontoen for den ruten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} odrzucił żądanie {harness}. Sprawdź klucz lub konto tej trasy."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} recusou a solicitação de {harness}. Verifique a chave ou a conta dessa rota."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} отклонил запрос {harness}. Проверьте ключ или аккаунт этого маршрута."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} ปฏิเสธคำขอของ {harness} ตรวจสอบคีย์หรือบัญชีของเส้นทางนั้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via}, {harness} isteğini reddetti. O yolun anahtarını veya hesabını kontrol edin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} відхилив запит {harness}. Перевірте ключ або обліковий запис цього маршруту."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} đã từ chối yêu cầu của {harness}. Hãy kiểm tra khóa hoặc tài khoản của tuyến đó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} 拒绝了 {harness} 的请求。请检查该路由的密钥或账户。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{via} 拒絕了 {harness} 的請求。請檢查該路由的金鑰或帳號。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

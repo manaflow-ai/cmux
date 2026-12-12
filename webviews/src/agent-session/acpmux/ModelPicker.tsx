@@ -832,7 +832,7 @@ export function ModelPicker(given: ModelPickerProps) {
   const noMatchesText = t("picker.noMatches");
   const starredText = t("picker.starred");
   const addHarnessText = props.addAgentLabel ?? t("modelPicker.addHarness");
-  const fastText = t("picker.fastOn");
+  const fastText = t("picker.chipFast");
   const unavailableText = t("picker.unavailable");
   const notInstalledText = t("harnesses.notInstalled");
   const signInNoteFor = useCallback(
@@ -2087,7 +2087,7 @@ export function ModelPicker(given: ModelPickerProps) {
   // A held pick of another harness draws its own Fast, not the chat's: the chip names what the next
   // message runs.
   const fastOn = held ? held.fast === true : fastMode !== undefined && fastModeIsOn(fastMode);
-  const fastModeText = t("picker.fastMode");
+  const fastModeText = t("picker.chipFast");
   // With its logo hidden, the chip's shortest name also stands in for the row's icon step
   // (composerRowFit.ts `modelMark`), so a narrow row never shows an empty chip.
   const asIcon = showChipIcon ? "" : " icon";
