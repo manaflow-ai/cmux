@@ -118,11 +118,9 @@ final class CEFPaneHost {
     var anchorBrowser: Int32? { tabs.lazy.filter { !$0.awaitsWindowMove && !$0.isClosed }.compactMap(\.browserID).first }
 
     /// A live browser of this window a new tab joins next to (`addToWindow`). A closed tab keeps its browser
-    /// and its place in `tabs` until Chromium reports the close (`CEFTab.browserDidClose`), so closing a pane's
-    /// Chromium tabs and opening one again within that time (Leo, NIGHTLY 2026-12-09: "i closed a few chromium
-    /// tabs then reopned them real quick") addressed a browser Chromium was closing: `tab_add` returned 0 and the
-    /// tab showed "The Chromium engine is not available in this build" (`CEFTab.creationFailed`).
-    private var liveAnchor: Int32? { tabs.lazy.filter { !$0.isClosed }.compactMap(\.browserID).first }
+    /// until Chromium reports the close (`CEFTab.browserDidClose`), and a popup awaiting a move is in another
+    /// window: addressing either makes `tab_add` return 0 and fail with `CEFTab.creationFailed`.
+    private var liveAnchor: Int32? { tabs.lazy.filter { !$0.awaitsWindowMove && !$0.isClosed }.compactMap(\.browserID).first }
 
     /// True while this host's window holds only browsers whose close was sent: Chromium ends the window with them.
     var windowIsClosing: Bool {
@@ -145,8 +143,8 @@ final class CEFPaneHost {
     /// How a page that took its pane's next size ahead of a commit tells it laid out there (``CEFCommitLayoutWait``);
     /// tests pass their own.
     var commitLayoutWait = CEFCommitLayoutWait()
-    /// Whether a host visibility pass is queued for this run-loop turn.
-    private var hostVisibilityPending = false
+    /// Whether a host visibility pass is queued, or `windowCreated` is still inside CEF's `OnAfterCreated`.
+    private var hostVisibilityPending = false, inWindowCreated = false
     /// Tabs shown before their browser existed, created once the frame committed (`createAfterCommit`).
     private(set) var deferredCreations: [WeakCEFTab] = []
 
@@ -323,10 +321,8 @@ final class CEFPaneHost {
                 tab.creationFailed()
             }
             return false
-        case .creating:
-            // Joins the window once it exists (windowCreated).
-            tab.isCreationPending = true
-            return false
+        case .creating: tab.isCreationPending = true; return false
+        case .live where inWindowCreated: tab.isCreationPending = true; return false
         case .live:
             let joined = addToWindow(tab)
             if joined, visibleTab === tab, !tab.awaitsWindowMove { showBrowser(of: tab, activate: false) }
@@ -334,33 +330,29 @@ final class CEFPaneHost {
         }
     }
 
-    /// Adds `tab` to the live window; the shown tab becomes Chromium's active tab in the same call
-    /// (the one activation of it). It takes the spare page made ahead when one is ready, with no
-    /// `tab_add` (`CEFPaneHost+SparePage`), except inside OnAfterCreated (`windowCreated`), where moving
-    /// a tab between tab strips would re-enter Chromium's tab insertion. True when it joined as the active tab.
+    /// Adds `tab` to the live window (`CEFPaneHost+SparePage`, or `tab_add`). True when it joined active.
     @discardableResult
-    private func addToWindow(_ tab: CEFTab, takesSparePage: Bool = true) -> Bool {
-        guard runtime.shim != nil else { return false }
+    func addToWindow(_ tab: CEFTab, takesSparePage: Bool = true) -> Bool {
+        guard runtime.acceptsNewBrowsers, let shim = runtime.shim else { return false }
         guard let anchor = liveAnchor else {
-            // Every browser of the window is closing: Chromium ends the window with them, and refuses a tab next
-            // to them. The tab waits for that close, then makes a new window (`removed`).
             if windowIsClosing { waitForClosingWindow(tab); return false }
-            // No live browser remains in this host (e.g. its live tabs closed or moved out while an
-            // uncreated tab stayed in `tabs`): reset to `.none` and create a fresh window instead of
-            // dropping `tab`'s creation and leaving it stuck loading forever.
-            window = .none
-            return ensureCreated(tab)
+            window = .none; return ensureCreated(tab)
         }
         tab.isCreationPending = true
         let activates = visibleTab === tab
         let spare = adoptPlaceholder(tab) ?? (takesSparePage ? joinSparePage(tab, anchor: anchor, activates: activates) : nil)
-        let browser = spare ?? tabAdd(tab, anchor: anchor, activates: activates)
+        var browser = spare ?? tabAdd(tab, anchor: anchor, activates: activates)
         if browser == 0 {
-            tab.creationFailed()
-        } else if tab.browserID == nil {
-            runtime.register(tab, browser: browser)
+            let live = tabs.lazy.filter { !$0.awaitsWindowMove && !$0.isClosed }.compactMap(\.browserID)
+            if let fallback = live.first(where: { $0 != anchor && shim.tabWindowID($0) != 0 }) {
+                browser = tabAdd(tab, anchor: fallback, activates: activates)
+            } else if windowIsClosing {
+                tab.isCreationPending = false; waitForClosingWindow(tab); return false
+            } else if runtime.forkAPIVersion > 0, live.allSatisfy({ shim.tabWindowID($0) == 0 }) {
+                tab.isCreationPending = false; window = .none; return ensureCreated(tab)
+            }
         }
-        // Chromium's echo of this activation is this host's own (`isForeignActivation`).
+        if browser == 0 { tab.creationFailed() } else if tab.browserID == nil { runtime.register(tab, browser: browser) }
         if browser != 0, activates { lastActivated = browser }
         closeSparePlaceholder(joined: tab)
         return browser != 0 && activates
@@ -375,37 +367,24 @@ final class CEFPaneHost {
         ChatOpenTrace.shared.mark(.cefWindowCreated, chromiumPane: key.pane.rawValue)
         runtime.benchMarks.point("cef.window_created")
         #endif
+        inWindowCreated = true
         let windowID = runtime.shim?.tabWindowID(browser) ?? 0
         window = .live(window: windowID)
         lastActivated = browser
         runtime.register(tab, browser: browser)
         hostView.pageWindowCreated(browser: browser, shim: runtime.shim, apiVersion: runtime.forkAPIVersion)
-        // Tabs shown or created while the window was being built. The window's first tab is its
-        // active one until a shown tab joins it as active (`tab_add` with activate).
-        var active = tab
-        for waiting in tabs where waiting !== tab && waiting.browserID == nil && waiting.isCreationPending {
-            waiting.isCreationPending = false
-            if addToWindow(waiting, takesSparePage: false) { active = waiting }
-        }
-        if let visible = visibleTab, !visible.awaitsWindowMove, visible !== active, let id = visible.browserID {
-            lastActivated = id
-            hostView.inTree.movingPage { _ = runtime.shim?.tabActivate(id) }
-        }
-        // The shown tab's page-shown and geometry steps, out of Chromium's creation stack (this
-        // runs inside OnAfterCreated): a tab queued while the window was being built, or the
-        // window's own tab whose pane moved since the window took its first frame (a pane
-        // growing in on its split spring), would keep the place and clip the fork read then.
-        endOfTurn { [weak self] in self?.showCreatedWindow() }
         refreshExtensionActions()
         runtime.extensionStores.store(for: key.profile).refresh()
         runtime.orphans.windowBecameLive(self)
         runtime.spareWindow.windowCameUp(self)
         runtime.pageSpareWindow?.windowCameUp(self)
         if tabs.contains(where: \.awaitsWindowMove) {
-            // Never inside OnAfterCreated (Chromium's tab insertion): moving
-            // a tab between tab strips there would re-enter it.
             Task { @MainActor [weak self] in self?.movePopupsIn() }
         }
+        inWindowCreated = false
+        // Out of OnAfterCreated: CEF attaches Browser* (`SetBrowser`) only after OnAfterCreated returns, so
+        // `tabWindowID`, `tab_add`, and `tab_activate` return 0 inside it and would fail queued tabs.
+        endOfTurn { [weak self, weak tab] in self?.finishWindowCreated(windowTab: tab, browser: browser) }
     }
 
     /// Chromium made the browser of a window request whose tab closed while the window was built
