@@ -11,7 +11,7 @@
 # Into feat-cmux-next, --wait also bounds the check-path gate's reruns of the fast gates
 # (scripts/ci/merge_check_paths.py): they get what the fast gate and the merged-tree checks left of it.
 # --full keeps the wait for every check (main, classic), as does every base other than
-# feat-cmux-next. Every feat-cmux-next merge, on either gate, also needs an independent review's SHIP
+# feat-cmux-next. Every merge, into any base and on either gate, also needs an independent review's SHIP
 # receipt for the exact head (scripts/ci/review_receipt.py), which nothing waives.
 # One `gh-merge-green:` line at exit says what was checked and how long it waited.
 set -Eeuo pipefail
@@ -500,12 +500,13 @@ fi
 if [ "$fast" -eq 1 ] && [ "$(python3 "$script_dir/ci/gh_rate_limit.py" --exhausted graphql 2>/dev/null || true)" = spent ]; then
   refuse_rate_limited "GitHub's GraphQL quota is spent, and the fast gate polls the pull request through it"
 fi
-# Into feat-cmux-next a head merges only with an independent review's SHIP receipt for that
+# Into any base a head merges only with an independent review's SHIP receipt for that
 # exact commit (scripts/ci/review_receipt.py), the rule next-autoland applies: cmux#22899 merged
 # before its re-review, which then found cmux#22988 (2026-10-21). Like a red risk evidence,
 # nothing waives a missing receipt, --override included. It is read before the gate waits and
 # again before the merge, ahead of any merge-override comment, so a BLOCK posted during the
-# wait stops it. Pass `final` for that second read.
+# wait stops it. Pass `final` for that second read. Every base since 2026-12-12: cmux-infra#6626
+# merged into main with no review verdict, its review having found no reviewer slot.
 review_receipt_gate() {
   local receipt_args=("$repo" "$num" "$sha") receipt_out receipt_err receipt_status=0 fixture
   # Tests hand the checker a recorded read. GH_MERGE_GREEN_TEST left set in a real shell
@@ -534,9 +535,7 @@ review_receipt_gate() {
   fi
   printf 'note: review receipt on %s: %s\n' "$sha" "${receipt_out#receipt=}" >&2
 }
-if [ "$base" = feat-cmux-next ]; then
-  review_receipt_gate
-fi
+review_receipt_gate
 if [ "$fix" -eq 1 ]; then
   validator="$script_dir/ci/main_fix_evidence.py"
   if [ ! -f "$validator" ]; then
@@ -1539,7 +1538,7 @@ merged_tree_checks() {
   fi
 }
 merged_tree_gate
-[ "$base" != feat-cmux-next ] || review_receipt_gate final
+review_receipt_gate final
 if [ "$dry_run" -eq 1 ]; then
   printf 'dry-run: every gate passes for %s at %s; would run: gh pr merge %s --repo %s --match-head-commit %s%s\n' \
     "$ref" "$sha" "$num" "$repo" "$sha" "$(printf ' %q' "$@")"
