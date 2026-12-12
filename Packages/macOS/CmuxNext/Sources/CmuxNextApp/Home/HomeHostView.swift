@@ -575,7 +575,7 @@ extension HomeHostView {
         let services = control.services, conversation = control.conversation.rawValue
         let popup = ChiefComputerWiring.makePopup(host: services, conversation: conversation, suppressed: { [weak self, weak services] in
             guard let self else { return false }
-            if card.isShown, card.popover?.profile.selectedTab == .computer { return true }
+            if card.isShown, let profile = card.popover?.profile, !profile.computer.isHiddenOrHasHiddenAncestor { return true }
             return (services?.pages.provider(.chiefComputer) as? ChiefComputerPages)?.shows(conversation, in: window) ?? false
         }, open: { [weak self] in _ = self?.openProfile(.computer) })
         computerPopup = popup
