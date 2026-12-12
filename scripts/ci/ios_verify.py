@@ -489,7 +489,12 @@ def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None
         code, text = stream([str(IOS_LIVE), "test", "--ref", head, *step["args"]], step["name"], env=env,
                             timeout=bound)
     finally:
-        subprocess.run([str(IOS_LIVE), "lease", "drop"], cwd=REPO_ROOT, env=env, capture_output=True, timeout=300)
+        # A lease drop that hangs or fails must not throw away the test that already ran: the lease ends at its
+        # own expiry (lease take MIN), so a failed drop only holds the slot until then.
+        try:
+            subprocess.run([str(IOS_LIVE), "lease", "drop"], cwd=REPO_ROOT, env=env, capture_output=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            print(f"ios verify: {step['name']}: dropping the ios-live lease failed ({e}); it expires on its own", file=sys.stderr, flush=True)
     if code == 124 and not SLOT_DONE.search(text):
         print(f"ios verify: {step['name']}: the slot test ran past its {bound} s bound and was stopped; the fleet "
               "runs it", file=sys.stderr, flush=True)
