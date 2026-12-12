@@ -196,6 +196,65 @@ fn a_live_workspace_moved_into_an_archived_group_restores_it() {
     assert!(!archived(&doc, &item_id("w5")));
 }
 
+/// Archive a group itself, as Archive Group does: its members keep no mark.
+fn archive_group(id: &str) -> Op {
+    Op::Archive { items: vec![id.into()] }
+}
+
+/// The first place of `group`'s own list.
+fn top_of(group: &str) -> Target {
+    Target { section: machine(), parent: Some(group.into()), index: Some(0), ..Target::default() }
+}
+
+/// A notification moves its workspace to the top of the group it is in. That
+/// row was in the group before the move: it entered nothing, so the group
+/// stays archived and stays where it lists.
+#[test]
+fn a_member_moved_to_the_top_of_its_archived_group_leaves_it_archived_and_in_place() {
+    let mut doc = fixture();
+    run(&mut doc, vec![archive_group("inner")]);
+    assert!(archived(&doc, "inner") && !archived(&doc, &item_id("w2")));
+    assert_eq!(list(&doc, Some("outer")), ["w3", "inner"]);
+    let group = doc.item("inner").cloned();
+    run(&mut doc, vec![Op::Move { items: vec![item_id("w2")], to: top_of("inner") }]);
+    assert!(archived(&doc, "inner"), "a move inside the group is no reason to wake it");
+    assert_eq!(list(&doc, Some("outer")), ["w3", "inner"], "the group keeps its place");
+    assert_eq!(doc.item("inner").cloned(), group, "the group's row is untouched");
+    assert_eq!(list(&doc, Some("inner")), ["w2", "w1"]);
+    assert!(!archived(&doc, &item_id("w2")));
+}
+
+/// The same move of the member that is first already: nothing to do, and the
+/// group above it does not change either.
+#[test]
+fn a_member_already_first_moved_to_the_top_of_its_archived_group_wakes_nothing() {
+    let mut doc = fixture();
+    run(&mut doc, vec![archive_group("inner")]);
+    let (group, above) = (doc.item("inner").cloned(), doc.item("outer").cloned());
+    run(&mut doc, vec![Op::Move { items: vec![item_id("w1")], to: top_of("inner") }]);
+    assert!(archived(&doc, "inner"));
+    assert_eq!(doc.item("inner").cloned(), group, "the group's row is untouched");
+    assert_eq!(doc.item("outer").cloned(), above);
+    assert_eq!(list(&doc, Some("outer")), ["w3", "inner"]);
+    assert_eq!(list(&doc, Some("inner")), ["w1", "w2"]);
+}
+
+/// The archived group may be further up: a row moved inside a live group that
+/// an archived one holds was under the archived one before the move too.
+#[test]
+fn a_member_moved_inside_a_live_group_under_an_archived_one_leaves_that_one_archived() {
+    let mut doc = fixture();
+    run(&mut doc, vec![archive_group("outer")]);
+    assert!(archived(&doc, "outer") && !archived(&doc, "inner"));
+    assert_eq!(list(&doc, None), ["w4", "w5", "outer"]);
+    let above = doc.item("outer").cloned();
+    run(&mut doc, vec![Op::Move { items: vec![item_id("w2")], to: top_of("inner") }]);
+    assert!(archived(&doc, "outer") && !archived(&doc, "inner"));
+    assert_eq!(doc.item("outer").cloned(), above, "the group's row is untouched");
+    assert_eq!(list(&doc, None), ["w4", "w5", "outer"], "the group keeps its place");
+    assert_eq!(list(&doc, Some("inner")), ["w2", "w1"]);
+}
+
 #[test]
 fn an_archived_workspace_moved_into_an_archived_group_leaves_it_archived() {
     let mut doc = fixture();

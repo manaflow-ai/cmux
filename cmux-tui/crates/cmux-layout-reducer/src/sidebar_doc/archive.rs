@@ -127,6 +127,54 @@ pub(super) fn wake_groups_of(tx: &mut Tx, ids: &[ItemId]) -> Result<(), Refusal>
     unarchive_marked(tx, &groups)
 }
 
+/// A move of `ids` to `to`. It unarchives the archived groups the live ones
+/// ENTERED with it: the ones above an item after the move that were not above
+/// it before. A row moved inside an archived group it was in already (a
+/// notification's move to the top, a reorder) entered nothing, so that group
+/// stays archived and keeps its place.
+pub(super) fn place_moved(tx: &mut Tx, ids: &[ItemId], to: &Target) -> Result<(), Refusal> {
+    let before = groups_above(tx.doc, ids);
+    place(tx, ids, to)?;
+    wake_entered_groups(tx, ids, &before)
+}
+
+/// The groups above an item, by item ([`groups_above`]).
+type GroupsAbove = std::collections::HashMap<ItemId, HashSet<ItemId>>;
+
+/// The groups above each of `ids`.
+fn groups_above(doc: &Doc, ids: &[ItemId]) -> GroupsAbove {
+    ids.iter()
+        .filter_map(|id| {
+            let above = doc.ancestors(doc.item(id)?).into_iter().map(|group| group.id.clone());
+            Some((id.clone(), above.collect()))
+        })
+        .collect()
+}
+
+/// Unarchive the archived groups above the live items of `ids` now that were
+/// not above them `before`, outermost first.
+fn wake_entered_groups(tx: &mut Tx, ids: &[ItemId], before: &GroupsAbove) -> Result<(), Refusal> {
+    let mut entered: Vec<(usize, ItemId)> = Vec::new();
+    for id in ids {
+        let Some(item) = tx.doc.item(id).filter(|item| !item.archived()) else { continue };
+        let was_above = before.get(id);
+        for (depth, group) in tx.doc.ancestors(item).into_iter().rev().enumerate() {
+            if group.archived()
+                && !was_above.is_some_and(|above| above.contains(&group.id))
+                && !entered.iter().any(|(_, seen)| *seen == group.id)
+            {
+                entered.push((depth, group.id.clone()));
+            }
+        }
+    }
+    if entered.is_empty() {
+        return Ok(());
+    }
+    entered.sort_by_key(|(depth, _)| *depth);
+    let groups: Vec<ItemId> = entered.into_iter().map(|(_, id)| id).collect();
+    unarchive_marked(tx, &groups)
+}
+
 /// Unarchive `ids`: clear the mark and put each back where it was archived
 /// from (see the module docs). Items that are not archived are skipped.
 /// In list order, so each one's remembered sibling is back before it is.

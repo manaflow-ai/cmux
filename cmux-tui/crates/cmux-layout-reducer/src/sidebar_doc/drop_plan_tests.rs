@@ -267,7 +267,8 @@ fn a_row_moved_inside_its_group_archived_by_hand_leaves_it_archived() {
     let mut doc = fixture();
     archive_group(&mut doc, "ga");
     let first = Target { index: Some(0), ..into("ga") };
-    assert_eq!(drop_rows(&mut doc, &["a2"], first), ["move", "archive"]);
+    // The row was in the group already: the move wakes nothing, so there is nothing to archive again.
+    assert_eq!(drop_rows(&mut doc, &["a2"], first), ["move"]);
     assert!(is_archived(&doc, "ga"));
     assert_eq!(list(&doc, Some("ga")), ["a2", "a1"]);
 }
