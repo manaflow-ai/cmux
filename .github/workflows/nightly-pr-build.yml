@@ -45,16 +45,6 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: nightly-pr-build
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
-  # One run per 30-minute window on the tip: the first push of each window runs the jobs below over every commit
-  # since the last tip this ran on (needs.coalesce.outputs.base); the window's other pushes skip them, no runner
-  # taken. Skipped on a pull request (pr-router.yml's call).
   coalesce:
     if: ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_NIGHTLY_PR_BUILD || '1') != '0' && github.event_name == 'push' }}
     # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed.
@@ -73,7 +63,7 @@ jobs:
 
   route:
     name: nightly pr build route (advisory)
-    needs: [ci-infra-overlay, coalesce]
+    needs: [coalesce]
     if: ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && (vars.CI_NIGHTLY_PR_BUILD || '1') != '0' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && needs.coalesce.result == 'success' && needs.coalesce.outputs.run != 'false')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && (vars.CI_NIGHTLY_LINUX_RUNNER || 'cmux-linux-nightly') || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
@@ -95,14 +85,6 @@ jobs:
             /scripts/
             /.gitmodules
           submodules: false
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      # A pull request diffs its merge commit against the base; a tip push diffs every commit since the last tip this
-      # ran on (the coalesce base; the push's own range when none is recorded).
       - name: Route the change
         id: route
         env:
@@ -149,6 +131,9 @@ jobs:
       matrix:
         arch: ${{ fromJSON(needs.route.outputs.archs) }}
     env:
+      CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+      CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+      CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
       KEY: ${{ fromJSON(needs.route.outputs.keys)[matrix.arch] }}
       # The longest this job holds its gateway runner while the step waits in the fleet queue. Before
       # 2026-11-27 it was 3600 s: in 05:30-11:36Z that day 36 of the 102 jobs held a Mac mini gateway token
@@ -217,13 +202,6 @@ jobs:
             echo "::notice title=nightly app compile::$REPORT_CHECK already passed on ${SHA:0:12}; not compiling it again"
             echo "passed=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.cache.outputs.cache-hit != 'true' && steps.verdict.outputs.passed != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Compile the app the Nightly's way (fleet job)
         if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.verdict.outputs.passed != 'true' }}
         id: compile
@@ -270,7 +248,14 @@ jobs:
             # Name the runner and client so the stale installs can be counted and updated.
             echo "::warning title=nightly app compile::cmux-ci on runner $RUNNER_NAME has no --detach ($("$client" --version 2>&1 | head -1)); this job waits on the fleet"
           fi
+          compile_cache_env=()
+          for cache_env_name in CMUX_COMPILE_CACHE_HELPER CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST; do
+            if [[ -n "${!cache_env_name}" ]]; then
+              compile_cache_env+=(--env "$cache_env_name=${!cache_env_name}")
+            fi
+          done
           "$client" run --class isolated --script scripts/cmux-next/check-release-compile.sh --ref "$SHA" \
+            ${compile_cache_env[@]+"${compile_cache_env[@]}"} \
             --repo "$GITHUB_REPOSITORY" --arg=--archs --arg="$ARCH" --arg=--nightly \
             --reason "nightly pr build $PR $ARCH" --timeout 3600 --queue-timeout "$QUEUE_WAIT_S" ${detach[@]+"${detach[@]}"} 2>&1 \
             | tee "$log" || status=${PIPESTATUS[0]}
@@ -355,17 +340,18 @@ jobs:
             /.github/actions/setup-cmux-tui-rust/
             /Native/DiffSidecar/
             /Native/OptChat/
+            /Resources/sidebar-looks/
+            /Resources/theme-files/
             /cmux-next-ios/rust/
             /cmux-tui/
+            /plans/cmux-next/spec-proposals/visuals/design-tokens.json
+            /schemas/chief-profile/
+            /schemas/settings/
+            /schemas/theme/
+            /schemas/transcript-look/
             /scripts/
+            /.gitmodules
           submodules: false
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.cache.outputs.cache-hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Use the merge ref's Nightly driver for the source checkout
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         env:
