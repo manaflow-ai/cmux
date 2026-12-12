@@ -288,7 +288,11 @@ extension ScreenContentView {
                 || shownArea.map { !$0.contains(CGPoint(x: view.frame.midX, y: view.frame.midY)) } == true
             if view.isHidden != hidden { view.isHidden = hidden }
             // Shown, its cursor and click catcher still stop at a dock and at its area's window.
-            var pointerClip: CGRect? = scrolls && !geometry.dock.isEmpty ? uncovered : nil
+            // A strip handle can overhang the viewport by a subpixel at the camera's end.
+            // Keep its cursor and click band inside the screen so the parent view can
+            // dispatch those points, while leaving the geometry frame available to drag math.
+            var pointerClip: CGRect? = scrolls ? bounds : nil
+            if scrolls && !geometry.dock.isEmpty { pointerClip = pointerClip?.intersection(uncovered) }
             if let area = shownArea { pointerClip = pointerClip.map { $0.intersection(area) } ?? area }
             view.cursorClip = pointerClip
         }
