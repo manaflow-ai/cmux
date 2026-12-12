@@ -330,22 +330,47 @@ pub fn docked_open(facts: &DockedOpen) -> DockedOpenDecision {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DropSplit {
-    /// The chat dock never splits.
+    /// Home's pinned chat dock, or a chat dock on a zoomed screen: no split, no column.
     RefusedChatDock,
     Split,
     /// Measure the room first.
     Measure,
+    /// Measure the room first, as Split Down of the chat dock does: the new pane grows the dock.
+    MeasureInDock,
+    /// A new strip column right after the chat dock, as Move Tab to New Split Right of a docked chat.
+    ColumnAfterDock,
 }
 
-/// A drop into the chat dock is refused; a drag's preview already measured the room.
-pub fn drop_split(room_decided: bool, into_chat_dock: bool) -> DropSplit {
-    if into_chat_dock {
-        DropSplit::RefusedChatDock
-    } else if room_decided {
-        DropSplit::Split
-    } else {
-        DropSplit::Measure
+/// What a drop on the edge of a pane reads of that pane's chat dock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DropIntoDock {
+    /// The pane is in a chat dock (any, Home's pinned one included).
+    pub into_chat_dock: bool,
+    /// That dock is not pinned and its screen is not zoomed ([`Dock::splits_down`]).
+    pub dock_open: bool,
+    /// The drop is on the pane's bottom edge, or on the top edge of a pane below the chat: the new
+    /// pane lands under the chat, which stays the dock's top pane.
+    pub below_chat_edge: bool,
+    /// The daemon takes a dropped tab that grows the dock (`dock-column-drop-split-v1`).
+    pub drop_grows_dock: bool,
+}
+
+/// A drop on a pane's edge (#78918). Outside the chat dock it splits (a drag's preview already
+/// measured the room). Into the chat dock, which keeps its chat on top, a drop under the chat
+/// grows the dock as Split Down does, and any other edge opens a new column right after the dock,
+/// so an agent chat tab (a fork in the dock's pane) can always be dragged out into a split.
+pub fn drop_split(room_decided: bool, dock: DropIntoDock) -> DropSplit {
+    if !dock.into_chat_dock {
+        return if room_decided { DropSplit::Split } else { DropSplit::Measure };
     }
+    if !dock.dock_open {
+        return DropSplit::RefusedChatDock;
+    }
+    if dock.below_chat_edge && dock.drop_grows_dock {
+        return if room_decided { DropSplit::Split } else { DropSplit::MeasureInDock };
+    }
+    DropSplit::ColumnAfterDock
 }
 
 /// The pane (index) a drop on a workspace lands in: its first screen's first

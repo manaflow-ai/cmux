@@ -301,6 +301,10 @@
       "Split Down of a pane in the agent chat dock adds a pane below it there (#29848);",
       "every other new pane in the dock is still refused."
     ]},
+    {"case": "dockColumnDropSplit", "wire": "dock-column-drop-split-v1", "tier": "optional", "doc": [
+      "A tab dropped under the agent chat dock's chat (`move-tab-to-split` toward the bottom,",
+      "or the top of a pane below the chat) adds its pane to the dock (#78918)."
+    ]},
     {"case": "pinnedDock", "wire": "pinned-dock-v1", "tier": "optional", "doc": [
       "Pinned dock columns (the Home dock): `set-column-dock` takes `pinned`,",
       "and the daemon keeps a pinned column's first tab and refuses other",

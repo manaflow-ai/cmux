@@ -385,6 +385,11 @@ fn chat_drop_and_destinations() {
         call_json(c"window_chat_drop", &json!({"intoChatDock": true, "chatDocks": [true, false]}));
     assert_eq!(code, OK);
     assert_eq!(body, json!({"split": "refusedChatDock", "pane": 1}));
+    // #78918: a drop under the docked chat grows the dock; any other edge goes beside it.
+    let under = json!({"roomDecided": true, "intoChatDock": true, "dockOpen": true, "belowChatEdge": true, "dropGrowsDock": true});
+    assert_eq!(call_json(c"window_chat_drop", &under).1["split"], json!("split"));
+    let beside = json!({"intoChatDock": true, "dockOpen": true, "dropGrowsDock": true});
+    assert_eq!(call_json(c"window_chat_drop", &beside).1["split"], json!("columnAfterDock"));
     let workspaces = json!([{"id": "a", "key": "k", "panes": [{"id": "a1", "focusedAt": 1}, {"id": "a2", "focusedAt": 4}]}]);
     let (code, body) = call_json(
         c"window_chat_destination",

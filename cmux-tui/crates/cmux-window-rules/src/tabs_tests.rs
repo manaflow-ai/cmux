@@ -659,8 +659,15 @@ fn move_to_split_reads_its_direction_and_the_chat_dock() {
     assert_eq!(move_to_split(&left), MoveToSplit::Refuse);
     let page = MoveToSplitFacts { chat: false, ..chat.clone() };
     assert_eq!(move_to_split(&page), MoveToSplit::Refuse);
-    let group = MoveToSplitFacts { group: true, ..chat };
+    let group = MoveToSplitFacts { group: true, ..chat.clone() };
     assert_eq!(move_to_split(&group), MoveToSplit::Refuse);
+    // #78918: down, on a daemon whose dock takes a pane below, grows the dock; a lone tab still stays.
+    let down = MoveToSplitFacts { direction: Some("down".into()), grows_dock: true, ..chat };
+    assert_eq!(move_to_split(&down), MoveToSplit::Split { edge: Edge::Bottom });
+    let lone_down = MoveToSplitFacts { tabs_in_pane: 1, ..down.clone() };
+    assert_eq!(move_to_split(&lone_down), MoveToSplit::Refuse);
+    let older = MoveToSplitFacts { grows_dock: false, ..down };
+    assert_eq!(move_to_split(&older), MoveToSplit::Refuse);
 }
 
 #[test]

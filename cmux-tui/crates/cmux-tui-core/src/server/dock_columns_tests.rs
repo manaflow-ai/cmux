@@ -911,6 +911,59 @@ fn agent_chat_dock_splits_down_and_refuses_other_splits() {
     assert_eq!(split["ok"], true, "a plain dock splits as any column: {split}");
 }
 
+/// #78918: a chat tab (a fork beside the chat in the dock's pane) dragged under the chat
+/// (`move-tab-to-split` toward the bottom of the chat's pane, or toward the top of a pane
+/// below it) adds its pane to the dock, as Split Down does; so does a strip tab dropped
+/// there. A drop beside or above the chat is still refused, and the chat stays on top.
+#[test]
+fn agent_chat_dock_takes_a_tab_dropped_under_its_chat() {
+    let (mut wire, panes) = Wire::with_columns(2);
+    let identity = wire.ok(json!({"cmd": "identify"}));
+    assert!(
+        identity["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|capability| capability == "dock-column-drop-split-v1")
+    );
+    let chat = json!({"edge": "left", "mode": "docked", "role": "agent_chat"});
+    let fork = wire.mux.new_tab(Some(panes[0]), None, Some((38, 22))).unwrap().id;
+    wire.ok(json!({
+        "cmd": "set-column-dock", "pane": panes[0], "dock": true, "edge": "left", "role": "agent_chat",
+    }));
+    let chat_tab = wire.mux.with_state(|state| state.panes[&panes[0]].tabs[0]);
+
+    // Beside or above the chat: refused, nothing changes.
+    let before = column_panes(&wire);
+    for edge in ["left", "right", "top"] {
+        let refused = wire.send(json!({
+            "cmd": "move-tab-to-split", "surface": fork, "pane": panes[0], "edge": edge,
+        }));
+        assert_eq!(refused["ok"], false, "{edge}: {refused}");
+        assert!(refused.to_string().contains("dock-column-agent-chat"), "{edge}: {refused}");
+        assert_eq!(column_panes(&wire), before, "{edge}: a refused drop changes nothing");
+    }
+
+    // Under the chat: the fork gets its own pane below the chat, in the dock.
+    wire.ok(json!({
+        "cmd": "move-tab-to-split", "surface": fork, "pane": panes[0], "edge": "bottom",
+    }));
+    let below = wire.mux.with_state(|state| state.pane_of(fork).unwrap());
+    assert_eq!(column_panes(&wire), vec![vec![panes[0], below], vec![panes[1]]]);
+    assert_eq!(wire.dock(), vec![Some(chat.clone()), None], "the dock keeps its role");
+    assert!(wire.mux.with_state(|state| crate::mux::pane_is_agent_chat_top(state, panes[0])));
+    assert_eq!(wire.mux.with_state(|state| state.panes[&panes[0]].tabs.clone()), vec![chat_tab]);
+
+    // A strip tab dropped on the top edge of the pane below the chat lands between them.
+    let strip_tab = wire.mux.new_tab(Some(panes[1]), None, Some((38, 22))).unwrap().id;
+    wire.ok(json!({
+        "cmd": "move-tab-to-split", "surface": strip_tab, "pane": below, "edge": "top",
+    }));
+    let between = wire.mux.with_state(|state| state.pane_of(strip_tab).unwrap());
+    assert_eq!(column_panes(&wire), vec![vec![panes[0], between, below], vec![panes[1]]]);
+    assert_eq!(wire.dock(), vec![Some(chat), None]);
+}
+
 // `permanent-dock-v1` (Home's conversation list, 2026-10-06): a docked
 // column marked permanent stays docked on its edge for every client, CLI
 // included. Its mode may change; undocking, moving it to another edge,
