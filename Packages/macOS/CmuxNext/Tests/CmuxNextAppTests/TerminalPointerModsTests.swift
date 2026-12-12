@@ -17,7 +17,7 @@ import Testing
         #expect(pressed.flags([], phase: .followingPress) == .shift)
     }
 
-    @Test(arguments: [NSEvent.ModifierFlags([]), .shift, [.command, .control], [.control], [.option]])
+    @Test(arguments: [NSEvent.ModifierFlags([]), [.command, .control], [.control], [.option], [.shift, .control]])
     func otherKeysStayAsTheyAre(_ flags: NSEvent.ModifierFlags) {
         let mods = TerminalPointerMods(captured: true, overLink: true, linkPress: false)
         for phase in [TerminalPointerMods.Phase.move, .press, .followingPress] {
@@ -57,5 +57,21 @@ import Testing
         #expect(on.flags(flags, phase: .press) == [.command, .shift])
         let pressed = TerminalPointerMods(captured: true, overLink: true, linkPress: true)
         #expect(pressed.flags(flags, phase: .followingPress) == [.command, .shift])
+    }
+
+    /// Lawrence 2026-12-06, "hold shift click should just open in split to right": Shift alone looks for links as
+    /// Command does (Ghostty matches links for Command only), and a press on one goes as the link click; a press
+    /// anywhere else keeps Shift (a selection extended, or the override of the program's capture).
+    @Test(arguments: [false, true])
+    func shiftAloneOpensALinkAndExtendsASelectionElsewhere(_ captured: Bool) {
+        let chord: NSEvent.ModifierFlags = captured ? [.command, .shift] : .command
+        let off = TerminalPointerMods(captured: captured, overLink: false, linkPress: false)
+        let on = TerminalPointerMods(captured: captured, overLink: true, linkPress: false)
+        let pressed = TerminalPointerMods(captured: captured, overLink: true, linkPress: true)
+        #expect(off.flags(.shift, phase: .move) == chord, "a Shift move found no link under the pointer")
+        #expect(off.flags(.shift, phase: .press) == .shift, "a Shift press off a link no longer extends the selection")
+        #expect(on.flags(.shift, phase: .press) == chord, "a Shift press on a link did not go as the link click")
+        #expect(pressed.flags(.shift, phase: .followingPress) == chord, "the link click's release lost the link")
+        #expect(TerminalPointerMods.linkChord(.shift) && !TerminalPointerMods.linkChord([.shift, .control]))
     }
 }

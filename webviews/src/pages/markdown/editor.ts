@@ -82,8 +82,11 @@ import {
 
 /** What the editor needs from its page. */
 export interface MarkdownEditorHost {
-  /** Opens a link the user activated (Cmd-click, or click when read only). */
-  openLink(href: string): void;
+  /**
+   * Opens a link the user activated (Cmd-click, or click when read only). `split`: a Shift-click, which opens it in the
+   * split on the right.
+   */
+  openLink(href: string, options?: { split?: boolean }): void;
   /** The URL an image source loads from (relative sources go through the host). */
   imageURL(src: string): string;
   /** Approves all guarded web images in the document; called only by its visible button. */
@@ -445,7 +448,7 @@ export class MarkdownEditor {
     const wikilink = target?.closest?.(".md-wikilink[data-href]");
     if (wikilink && event.type === "click" && (event.metaKey || this.readOnly)) {
       event.preventDefault();
-      this.options.host.openLink(wikilink.getAttribute("data-href") ?? "");
+      this.options.host.openLink(wikilink.getAttribute("data-href") ?? "", { split: isSplitClick(event) });
       return true;
     }
     const anchor = target?.closest?.("a[href]");
@@ -453,7 +456,7 @@ export class MarkdownEditor {
     // A link never navigates the page; it opens on Cmd-click, or click when read only.
     event.preventDefault();
     if (event.type === "click" && (event.metaKey || this.readOnly)) {
-      this.options.host.openLink(anchor.getAttribute("href") ?? "");
+      this.options.host.openLink(anchor.getAttribute("href") ?? "", { split: isSplitClick(event) });
       return true;
     }
     return false;
@@ -1612,4 +1615,9 @@ class RawBlockView {
   destroy(): void {
     this.stopRemoteImages?.();
   }
+}
+
+/** Shift alone on a click: the link opens in the split on the right, as everywhere in cmux. */
+export function isSplitClick(event: MouseEvent): boolean {
+  return event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
 }

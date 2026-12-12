@@ -362,7 +362,7 @@ struct PageFactory {
             if SettingsModelKeyPages.contains(url), let services {
                 _ = DefaultBrowserSignIn.open(url) { services.linkOpener.openSignInPage(url, beside: page) }
             } else {
-                LinkRouter.shared.open(url, otherTarget: LinkRouter.isOtherTarget(page.externalLinkModifiers), from: page)
+                LinkRouter.shared.open(url, otherTarget: LinkRouter.isOtherTarget(page.externalLinkModifiers), split: LinkRouter.opensInSplit(page.externalLinkModifiers), from: page)
             }
         }
         // An image or movie dropped on Settings becomes the background (cx-t2x.8).

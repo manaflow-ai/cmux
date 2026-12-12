@@ -32,7 +32,7 @@ extension DebugTerminalLinks {
     /// `hovered` is the link Ghostty reports under the pointer (`link-previews`), `wrapped` a link a program broke
     /// onto several rows, `pointingHand` whether the pointer shows the hand. `menu` (text, or true for
     /// the hovered link) returns the right-click's link or path rows; `route` where a click on that URL goes now
-    /// (`other`: Shift-Command), opening nothing; `agentLink` opens a URL as a click in an agent chat does.
+    /// (`other`: Shift-Command), opening nothing; `agentLink` opens a URL as a click in an agent chat does (with `keys` held, none by default).
     /// `opened` is where links went (``LinkRouter/recorded``).
     static func handle(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
         var result: [String: JSONValue] = [:]
@@ -66,7 +66,7 @@ extension DebugTerminalLinks {
         if let url = params["route"]?.stringValue.flatMap(URL.init(string:)) {
             result["route"] = .string(LinkRouter.shared.target(for: url, otherTarget: params["other"]?.boolValue == true).rawValue)
         }
-        if let url = params["agentLink"]?.stringValue.flatMap(URL.init(string:)) { result["agentOpened"] = .bool(AgentPaneView.debugOpenClickedLink(url)) }
+        if let url = params["agentLink"]?.stringValue.flatMap(URL.init(string:)) { result["agentOpened"] = .bool(AgentPaneView.debugOpenClickedLink(url, modifiers: params["keys"] == nil ? [] : keys(params["keys"]))) }
         result["opened"] = .array(LinkRouter.shared.recorded.map(JSONValue.string))
         if params["clear"]?.boolValue == true { LinkRouter.shared.recorded.removeAll() }
         return .object(result)

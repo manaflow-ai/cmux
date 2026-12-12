@@ -4,7 +4,7 @@
 //   - stream `cmux.markdown.changes` sends `MarkdownChange` on disk changes, including the page's own saves (recognized by hash);
 //   - stream `cmux.markdown.look` sends `MarkdownLook` when `markdown` settings (settings.ts), markdown/theme.css or terminal appearance change;
 //   - `cmux.markdown.open {path}` (viewer-empty/ops.ts) opens a followed link's file in place (own back/forward history); saves, `changes` and link resolution then use that path;
-//   - `cmux.markdown.openLink {path, href, kind, target?}` opens what the page can't show: "external" (http(s): cmux browser tab), "file" (`target` resolved path: file viewer), "mail" (mailto:/tel:: system handler), "app" (cmux:// deep links: inside cmux, never the system);
+//   - `cmux.markdown.openLink {path, href, kind, target?, split?}` (`split`: a Shift-click, the split on the right) opens what the page can't show: "external" (http(s): cmux browser tab), "file" (`target` resolved path: file viewer), "mail" (mailto:/tel:: system handler), "app" (cmux:// deep links: inside cmux, never the system);
 //   - `cmux.markdown.resolveLinks {from, paths}` answers `{links: {[path]: ResolvedLink}}` (exists, absolute path, kind) for decoded, fragment-free relative targets of `from`; the page batches and caches;
 //   - `cmux.markdown.listFiles {from, prefix}` answers `{entries: string[]}`, relative paths under the file's folder matching `prefix` (directories end in "/"), for link completion;
 //   - `cmux.markdown.loadRemoteImages {path}` needs the click's user gesture, grants only the document still at `path`, answers an unguessable `{remoteImageBase}`;

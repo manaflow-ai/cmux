@@ -915,11 +915,11 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
             return .allow
         case .openExternal:
             // A page whose host routes nothing itself (Settings, What's New, Cloud, Keybindings...)
-            // opens the link through the shared rule; Shift-Command asks for the other browser.
+            // opens the link through the shared rule; Shift-Command asks for the other browser, Shift alone the split on the right.
             externalLinkModifiers = action.modifierFlags
-            let other = LinkRouter.isOtherTarget(action.modifierFlags)
+            let other = LinkRouter.isOtherTarget(action.modifierFlags), split = LinkRouter.opensInSplit(action.modifierFlags)
             if let url {
-                if let onOpenExternal { onOpenExternal(url) } else { LinkRouter.shared.open(url, otherTarget: other, from: self) }
+                if let onOpenExternal { onOpenExternal(url) } else { LinkRouter.shared.open(url, otherTarget: other, split: split, from: self) }
             }
             return .cancel
         case .cancel:

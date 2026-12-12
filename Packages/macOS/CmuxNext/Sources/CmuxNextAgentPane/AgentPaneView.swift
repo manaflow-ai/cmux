@@ -45,12 +45,10 @@ public final class AgentPaneView: NSView {
     }
     /// Opens a link the user clicked in the transcript with the click's `modifiers`: the shared
     /// link rule (``LinkRouter``, `browser.openLinksInCmuxBrowser`; Shift-Command the other target,
-    /// Command alone a background tab), from the pane that shows this chat (set in `init`; never
+    /// Command alone a background tab, Shift alone the split on the right), from the pane that shows this chat (set in `init`; never
     /// the focused pane).
     public var openURL: (_ url: URL, _ modifiers: NSEvent.ModifierFlags) -> Void = AgentPaneView.routedOpenURL
-    static let routedOpenURL: (URL, NSEvent.ModifierFlags) -> Void = {
-        LinkRouter.shared.open($0, otherTarget: LinkRouter.isOtherTarget($1), background: LinkRouter.opensInBackground($1))
-    }
+    static let routedOpenURL: (URL, NSEvent.ModifierFlags) -> Void = { LinkRouter.shared.open($0, modifiers: $1, source: nil) }
 
     public let source: AgentPaneSource
     public var customization = AgentPaneCustomization() { didSet { if customization != oldValue { applyCustomization() } } }
