@@ -167,6 +167,21 @@ class StepsAreWired(unittest.TestCase):
                 self.assertEqual(step["with"]["compression-level"], 0)
 
 
+    def test_signed_and_final_artifact_uploads_send_blocks_in_parallel(self):
+        steps = {s.get("name"): s for s in JOBS["build-sign-notarize-nightly"]["steps"]}
+        for name in ("Upload signed app for the verify job", "Upload nightly variant artifacts"):
+            with self.subTest(step=name):
+                first, retry = steps[name], steps[name + " (retry)"]
+                self.assertEqual(first["with"], retry["with"])
+                self.assertEqual(first["uses"], retry["uses"])
+                for upload in (first, retry):
+                    self.assertEqual(upload["env"]["ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY"], "32")
+                self.assertIs(first["continue-on-error"], True)
+                self.assertNotIn("continue-on-error", retry)
+                self.assertIn(f"steps.{first['id']}.outcome == 'failure'", retry["if"])
+                self.assertIs(first["with"]["overwrite"], True)
+
+
 class CheckBehaviour(unittest.TestCase):
     env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "2", "GH_TOKEN": "t",
            "GITHUB_API_URL": "https://api.example"}

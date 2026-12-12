@@ -2089,6 +2089,16 @@ jobs:
           read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
           python3 "$check" "${peers[@]}"
 
+      - name: Build nightly app (Release)
+        if: *same-if-1
+        env:
+          IMPORT_VARIANT: *import-variant
+          SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
+          EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
+          BUILD_TRACK: *same-decide-track-4
+          DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
+        run: bash scripts/ci/nightly-steps/app-build-release.sh
+
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-golden-shadow-read-token.md
       - name: Take a CI pool token over the routing App (golden-shadow-token)
         id: golden-shadow-token-pool
@@ -3792,8 +3802,9 @@ jobs:
         id: upload-signed-app-for-the-verify-job
         continue-on-error: true
         if: "!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true'"
+        env: *artifact-upload-concurrency
         uses: *a-upload
-        with:
+        with: &signed-app-up
           name: &signed-app-artifact cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           path: signed-app-handoff/*
           compression-level: 0
@@ -3803,14 +3814,9 @@ jobs:
 
       - name: Upload signed app for the verify job (retry)
         if: "!cancelled() && steps.upload-signed-app-for-the-verify-job.outcome == 'failure' && (!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true')"
+        env: *artifact-upload-concurrency
         uses: *a-upload
-        with:
-          name: *signed-app-artifact
-          path: signed-app-handoff/*
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 3  # retention-class: report
-          overwrite: true
+        with: *signed-app-up
 
 
       - name: Upload the signed unnotarized app
@@ -3927,6 +3933,7 @@ jobs:
         id: upload-nightly-variant-artifacts
         continue-on-error: true
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: &rc-variant-upload
           name: &variant-artifact cmux-nightly-variant-${{ matrix.variant }}
@@ -3942,6 +3949,7 @@ jobs:
 
       - name: Upload nightly variant artifacts (retry)
         if: "!cancelled() && steps.upload-nightly-variant-artifacts.outcome == 'failure' && (needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true')"
+        env: *artifact-upload-concurrency
         uses: *a-upload
         with: *rc-variant-upload
 
