@@ -1421,11 +1421,62 @@ dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
 dd="$dd_root/dd"
 # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
 source "$(dirname "${BASH_SOURCE[0]}")/swiftpm-binary-module-guard.sh"
+# ios_sim_seed_source_packages TARGET_DD: on APFS (macOS), copy-on-write clone a populated sibling
+# DerivedData's SourcePackages into a cold TARGET_DD before package resolution. On fleet Macs a single
+# warm slot keeps dd, dd-ui, dd-test, dd-device and dd-base (~3.9 GiB of SourcePackages each): cloning
+# shares blocks (0 extra disk space), keeps each DerivedData's workspace-state.json isolated for parallel
+# builds, and lets xcode_binary_module_guard resolve offline (-skipPackageUpdates) on the first build.
+ios_sim_seed_source_packages() {
+  local target_dd="$1" donor stage=""
+  [[ "${CMUX_IOS_SIM_COW_SEED_SPM:-1}" != 0 ]] || return 0
+  [[ "$(uname -s)" == Darwin ]] || return 0
+  [[ ! -d "$target_dd/SourcePackages/repositories" ]] || return 0
+  for donor in "$dd_root/dd" "$dd_root/dd-ui" "$dd_root/dd-test" "$dd_root/dd-device" "$dd_root/dd-base"; do
+    [[ "$donor" != "$target_dd" ]] || continue
+    if [[ -d "$donor/SourcePackages/repositories" ]] && [[ -n "$(ls -A "$donor/SourcePackages/repositories" 2>/dev/null)" ]]; then
+      mkdir -p "$target_dd"
+      stage="$target_dd/.SourcePackages.seed.$$"
+      rm -rf "$stage"
+      if cp -cR "$donor/SourcePackages" "$stage" 2>/dev/null; then
+        rm -rf "$target_dd/SourcePackages"
+        if mv "$stage" "$target_dd/SourcePackages" 2>/dev/null; then
+          note "- SourcePackages: APFS CoW-seeded ${target_dd##*/} from ${donor##*/}"
+          return 0
+        fi
+      fi
+      rm -rf "$stage" 2>/dev/null || true
+      return 0
+    fi
+  done
+  return 0
+}
+# ios_sim_compilation_cache_settings TARGET_DD [REPO_ROOT]: populate sim_cache_settings with headless
+# Xcode index-store disable + compilation cache settings (managed fleet CAS with prefix mapping via
+# scripts/ci/fleet-compilation-cache.sh, falling back to $root/.build/compilation-cache). Matches
+# device_app_xcodebuild so simulator app, UI-test, kit-test and base-app builds share cached Swift/Clang
+# units across DerivedData directories, warm slots and hosts. CMUX_IOS_SIM_COMPILATION_CACHE=0 disables.
+ios_sim_compilation_cache_settings() {
+  local target_dd="$1" repo_root="${2:-$root}" setting
+  sim_cache_settings=()
+  if [[ "${CMUX_IOS_SIM_INDEX_STORE:-0}" != 1 ]]; then
+    sim_cache_settings+=(COMPILER_INDEX_STORE_ENABLE=NO)
+  fi
+  if [[ "${CMUX_IOS_SIM_COMPILATION_CACHE:-1}" != 0 && -f "$root/scripts/ci/fleet-compilation-cache.sh" ]]; then
+    sim_cache_settings+=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
+    while IFS= read -r setting; do
+      [[ -z "$setting" ]] || sim_cache_settings+=("$setting")
+    done < <(CMUX_FLEET_CAS_REPO_ROOT="$repo_root" CMUX_FLEET_CAS_DERIVED_DATA="$target_dd" \
+      bash "$root/scripts/ci/fleet-compilation-cache.sh")
+    [[ " ${sim_cache_settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] ||
+      sim_cache_settings+=(COMPILATION_CACHE_CAS_PATH="$root/.build/compilation-cache")
+  fi
+}
 # ios_sim_dd_guard DIR: a kept DerivedData builds cold when a binary target's headers changed since its
 # last build (xcode_binary_module_guard, as check-release-compile.sh does). A fetch that failed on every
 # try is infrastructure: exit 75, no verdict.
 ios_sim_dd_guard() {
   local rc=0
+  ios_sim_seed_source_packages "$1"
   xcode_binary_module_guard "$root" "$1" -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp || rc=$?
   [[ $rc -ne 75 ]] || { note "- SwiftPM packages did not resolve on any try: no build ran (exit 75, rerun the step)"; exit 75; }
   [[ -d "$1/Build" ]] && note "- DerivedData: kept in $1 (incremental)" || note "- DerivedData: empty in $1 (cold)"
@@ -1442,6 +1493,8 @@ if [[ "$mode" == ui-build ]]; then
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CMUX_MOBILE_APPLE_SIGN_IN=YES
     ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -quiet)
   [[ "$ui_config" != Demo ]] || ui_build_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO')
+  ios_sim_compilation_cache_settings "$dd_root/dd-ui"
+  ui_build_args+=(${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
   ffi_s=$((SECONDS - t0))
   ios_sim_dd_guard "$dd_root/dd-ui"
   # Keep incremental compilation products, but make the test descriptor generation-specific.
@@ -1541,8 +1594,11 @@ fi
 # CMUX_IOS_DEVICE_COMPILATION_CACHE=0 builds it cold, as before.
 device_app_xcodebuild() {
   local settings=() setting
+  if [[ "${CMUX_IOS_SIM_INDEX_STORE:-0}" != 1 ]]; then
+    settings+=(COMPILER_INDEX_STORE_ENABLE=NO)
+  fi
   if [[ "${CMUX_IOS_DEVICE_COMPILATION_CACHE:-1}" != 0 ]]; then
-    settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
+    settings+=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
     # DerivedData's own root maps too, so a hit holds across checkouts and DerivedData slots.
     while IFS= read -r setting; do settings+=("$setting"); done < <(
       CMUX_FLEET_CAS_DERIVED_DATA="$dd_root/dd-device" bash scripts/ci/fleet-compilation-cache.sh)
@@ -1557,6 +1613,7 @@ device_app_xcodebuild() {
 device_app_build() {
   local log="$work/build-device.log" status last tally started=$SECONDS
   rm -f "$log" "$log.retry"
+  ios_sim_seed_source_packages "$dd_root/dd-device"
   if [[ "${CMUX_IOS_DEVICE_COMPILATION_CACHE:-1}" == 0 || ! -f scripts/ci/lib/fleet-cache-fallback.sh ||
         ! -f scripts/ci/fleet-compilation-cache.sh ]]; then
     CMUX_IOS_DEVICE_COMPILATION_CACHE=0 device_app_xcodebuild >"$log" 2>&1 && status=0 || status=$?
@@ -1574,10 +1631,11 @@ device_app_build() {
   note "- device app compilation cache: $where, ${tally:-no hits line}; xcodebuild $((SECONDS - started)) s"
   return "$status"
 }
+ios_sim_compilation_cache_settings "$dd"
 build_command=(xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$configuration"
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd"
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
-  ${build_settings[@]+"${build_settings[@]}"} build)
+  ${build_settings[@]+"${build_settings[@]}"} ${sim_cache_settings[@]+"${sim_cache_settings[@]}"} build)
 if [[ "$mode" == release-build ]]; then
   printf '%q ' "${build_command[@]}" >"$out/build-command.txt"
   printf '\n' >>"$out/build-command.txt"
@@ -1600,6 +1658,8 @@ if [[ "$mode" == test && ${#ui_suites[@]} -gt 0 && ${#ui_cold[@]} -eq 0 && ${#du
     ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -quiet)
   [[ "$ui_config" != Demo ]] || ui_prebuild_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO')
   ui_prebuild_args+=(${family_settings[@]+"${family_settings[@]}"})
+  ios_sim_compilation_cache_settings "$dd_root/dd-ui"
+  ui_prebuild_args+=(${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
   [[ $run_kit -eq 1 ]] || ui_one_build=1
   if [[ $ui_one_build -eq 0 ]]; then
     # Resolve the Swift packages once first: both builds share SwiftPM's artifact cache
@@ -1635,14 +1695,34 @@ ios_sim_dd_guard "$dd"
 set +e
 "${build_command[@]}" >"$work/build.log" 2>&1
 status=$?
-if [[ $status -ne 0 ]] && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/build.log"; then
-  # A kept DerivedData's precompiled modules went stale (headers moved under them): clear and build once more.
-  note "- stale precompiled modules in $dd: cleared, built again"
-  bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd"
-  "${build_command[@]}" >"$work/build.log" 2>&1
-  status=$?
-fi
-set -e
+  if [[ $status -ne 0 ]] && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/build.log"; then
+    # A kept DerivedData's precompiled modules went stale (headers moved under them): clear and build once more.
+    note "- stale precompiled modules in $dd: cleared, built again"
+    bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd"
+    "${build_command[@]}" >"$work/build.log" 2>&1
+    status=$?
+  fi
+  if [[ $status -ne 0 && "${CMUX_IOS_SIM_COMPILATION_CACHE:-1}" != 0 && -f "$root/scripts/ci/lib/fleet-cache-fallback.sh" ]]; then
+    # shellcheck disable=SC1091
+    source "$root/scripts/ci/lib/fleet-cache-fallback.sh"
+    if cmux_fleet_cache_in_use "$root/scripts/ci"; then
+      note "- simulator build failed on managed fleet compilation cache (exit $status); retrying once on local cache"
+      CMUX_CI_FLEET_CACHE_OFF=1 ios_sim_compilation_cache_settings "$dd"
+      build_command=(xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$configuration"
+        -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd"
+        CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
+        ${build_settings[@]+"${build_settings[@]}"} ${sim_cache_settings[@]+"${sim_cache_settings[@]}"} build)
+      if [[ "$mode" == release-build ]]; then
+        printf '%q ' "${build_command[@]}" >"$out/build-command.txt"
+        printf '\n' >>"$out/build-command.txt"
+      fi
+      "${build_command[@]}" >"$work/build.log" 2>&1
+      status=$?
+    fi
+  fi
+  set -e
+  sim_cache_tally="$(grep -oE '[0-9]+ *(hits? *)?/ *[0-9]+ +cacheable tasks?' "$work/build.log" | tail -n 1 || true)"
+  [[ -z "$sim_cache_tally" ]] || note "- simulator compilation cache: $sim_cache_tally"
 grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$work/build.log" | sort -u | head -40 || true
 [[ $status -eq 0 ]] || {
   # The UI build runs in a subshell (ui_build_for_testing &): stop its xcodebuild, then the subshell.
@@ -1721,11 +1801,13 @@ build_base_app() {
   fi
   (cd "$base_src/cmux-next-ios" && "$xcodegen" generate -q) >"$work/xcodegen-base.log" 2>&1 || {
     cat "$work/xcodegen-base.log"; echo "error: base xcodegen failed" >&2; exit 1; }
+  ios_sim_seed_source_packages "$dd_root/dd-base"
+  ios_sim_compilation_cache_settings "$dd_root/dd-base" "$base_src"
   set +e
   xcodebuild -project "$base_src/cmux-next-ios/CmuxMobileApp.xcodeproj" -scheme CmuxMobileApp -configuration Demo \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd_root/dd-base" \
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-    "${build_settings[@]}" build >"$work/build-base.log" 2>&1
+    "${build_settings[@]}" ${sim_cache_settings[@]+"${sim_cache_settings[@]}"} build >"$work/build-base.log" 2>&1
   status=$?
   set -e
   cp "$work/build-base.log" "$out/build-base.log" 2>/dev/null || true
@@ -1985,8 +2067,11 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # no test run. No test runs inside this loop (test-without-building runs after it), so a stale-module line in its
   # log is the build's own. A clear the helper refuses leaves no clean retry, and the second build is the last,
   # whatever it says. Any other failure is the verdict. Tested by tests/test_ios_sim_warm_dd.py (ci-guards.yml).
+  ios_sim_seed_source_packages "$dd_root/dd-test"
+  ios_sim_compilation_cache_settings "$dd_root/dd-test"
   kit_xcb=(-scheme CmuxMobileKit-Package -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO
-    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet)
+    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet
+    ${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
   # The products and iPhone without the filter: the measured pass below adds its own -only-testing ids.
   kit_xcb_products=("${kit_xcb[@]}")
   kit_xcb+=(${kit_only[@]+"${kit_only[@]}"})
@@ -2394,10 +2479,11 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
       --cellularMode active --cellularBars 4 --operatorName "" --batteryState charged --batteryLevel 100 || true
     xcrun simctl uninstall "$ui_udid" "$bundle_id" >/dev/null 2>&1 || true
   fi
+  ios_sim_compilation_cache_settings "$dd_root/dd-ui"
   ui_xcodebuild=(-project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$ui_config"
     -destination "id=$ui_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-ui"
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CMUX_MOBILE_APPLE_SIGN_IN=YES -quiet
-    ${family_settings[@]+"${family_settings[@]}"})
+    ${family_settings[@]+"${family_settings[@]}"} ${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
   if [[ "$ui_config" == Demo ]]; then
     # Demo builds the Swift packages as Release (no DEBUG): the app's DEBUG code would reference package
     # symbols that are not built (LaunchMarksProbe). The same conditions as the Demo app build above.

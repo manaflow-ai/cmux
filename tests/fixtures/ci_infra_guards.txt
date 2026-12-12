@@ -713,3 +713,4 @@ tests/test_ci_result_key.py
 tests/test_warm_distance_paths.py
 tests/test_ts_check_shared_bindings_install.py
 tests/test_swift_test_debug_info_index_store.py
+tests/test_ios_sim_compilation_cache.py
