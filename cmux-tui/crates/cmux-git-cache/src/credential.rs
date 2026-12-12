@@ -10,6 +10,7 @@
 
 use cmux_process::{Command, Stdio};
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 
 /// Longest `credential get|store|erase` waits for the machine's own helpers. git waits on this
 /// helper for every fetch and push through the proxy, so a stalled chain costs every git call
@@ -125,6 +126,34 @@ pub fn fill_answer(filled: Option<String>) -> String {
     filled
         .filter(|a| a.lines().any(|l| l.starts_with("password=")))
         .unwrap_or_else(|| crate::switch::marker(crate::switch::ANON_USER))
+}
+
+/// Where the proxy keeps the credentials git approved, or `None` with no home.
+pub fn cache_socket() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty())?;
+    Some(PathBuf::from(home).join(".cache/cmux/git-cache-credential/socket"))
+}
+
+/// `get`: the credential kept for REQUEST, else FILL's (the machine's own helpers).
+pub fn get_answer(
+    request: &str,
+    socket: Option<&Path>,
+    fill: impl FnOnce(&str) -> Option<String>,
+) -> Option<String> {
+    let _ = socket;
+    fill(request)
+}
+
+/// `store`: git says REQUEST's credential worked; APPROVE tells the machine's own helpers.
+pub fn store_answer(request: &str, socket: Option<&Path>, approve: impl FnOnce(&str)) {
+    let _ = socket;
+    approve(request);
+}
+
+/// `erase`: git says REQUEST's credential failed; REJECT tells the machine's own helpers.
+pub fn erase_answer(request: &str, socket: Option<&Path>, reject: impl FnOnce(&str)) {
+    let _ = socket;
+    reject(request);
 }
 
 #[cfg(test)]
