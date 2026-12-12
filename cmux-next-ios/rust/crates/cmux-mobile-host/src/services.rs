@@ -904,6 +904,9 @@ async fn splice(
         }
     });
 
+    // This channel's reads of the Workspaces list (`list_first.rs`), gone with the channel.
+    let list_read = list_gate.map(|gate| Arc::new(crate::list_first::Read::new(gate)));
+    let list_asked = list_read.clone();
     // Phone → daemon, filtered.
     let refusals = lines_tx;
     let releases = Arc::clone(&pending);
@@ -911,7 +914,6 @@ async fn splice(
     let mut to_daemon = tokio::spawn(async move {
         let mut pending: Vec<u8> = Vec::new();
         let mut sized = crate::size_release::SizeClaims::default();
-        let mut list_reading: Option<crate::list_first::Reading> = None;
         loop {
             let event = tokio::select! {
                 ready = side_ready.recv(), if claims => {
@@ -968,12 +970,9 @@ async fn splice(
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
-                // The list is being read on this channel, until the channel ends.
-                if list_reading.is_none()
-                    && let Some(gate) = &list_gate
-                    && crate::list_first::is_page_request(&line)
-                {
-                    list_reading = Some(gate.reading());
+                // The list is being read on this channel, until its last page is sent.
+                if let Some(read) = &list_asked {
+                    read.asked(&line);
                 }
                 let refused = marked.refusal(&line).await;
                 if let Some(answer) =
@@ -1081,11 +1080,17 @@ async fn splice(
             line = lines_rx.recv() => match line {
                 Some(line) => {
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
+                    // The list's last page, once it is sent, ends what waits for the list.
+                    let last_page = list_read.as_ref().filter(|read| read.last_page(&line)).cloned();
                     let Some(frame) = framing.frame(line).await else {
                         ended = "the line compressor failed";
                         break;
                     };
-                    if sender.send(frame).await.is_err() {
+                    let sent = sender.send(frame).await;
+                    if let Some(read) = last_page {
+                        read.ended();
+                    }
+                    if sent.is_err() {
                         ended = "the phone's channel is gone";
                         // The phone is gone (its close frame, a removed phone). Its
                         // close reaches the phone-to-daemon task, which releases its
