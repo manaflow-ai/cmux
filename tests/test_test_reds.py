@@ -1850,7 +1850,10 @@ class BunTestReds(unittest.TestCase):
         found = reds.read(killed)
         self.assertEqual(found.failed, {"test/zz-capture/slow.test.ts > first"})
         self.assertEqual(found.crashes, ["the test process crashed (signal 9)"])
-        self.assertEqual(found.truncated, ["a bun test run printed no ` N pass` / ` N fail` summary before the log ended"])
+        # test_reds names what killed a cut-short run (cmux-infra#3998): the fixture's own Killed line.
+        self.assertEqual(found.truncated, ["a bun test run printed no ` N pass` / ` N fail` summary before the log ended "
+                                           "(bash: line 28: 11554 Killed                  timeout -s KILL 5 bun test "
+                                           "./test/zz-capture/slow.test.ts 2>&1)"])
         self.assertTrue(reds.classify(killed, killed, "fast checks").own)
 
     def test_the_same_bun_failure_on_both_sides_is_a_base_red_and_a_new_one_is_its_own(self):

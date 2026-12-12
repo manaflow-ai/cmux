@@ -51,6 +51,7 @@ jobs:
           sparse-checkout: |
             Packages/macOS/CmuxNext/Sources
             scripts/cmux-next
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Run the selector check
@@ -85,6 +86,7 @@ jobs:
           sparse-checkout: |
             Packages/macOS/CmuxNext/Sources
             scripts/cmux-next
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       # Only the keys the table lacks, into a file: the push step records them on the newest feat-cmux-next tip

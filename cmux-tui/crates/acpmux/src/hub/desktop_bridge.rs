@@ -176,6 +176,7 @@ impl Hub {
         let mut watch = desktop_watch::DesktopWatch::new(signal);
         let mut was_on = false;
         let mut retry = SCAN;
+        let mut since_revive: u32 = 0;
         loop {
             let Some(h) = hub.upgrade() else { return };
             if h.shutting_down() {
@@ -219,6 +220,15 @@ impl Hub {
             let mut pending = false;
             for (app, seen) in APPS.iter().copied().zip(seen.iter_mut()) {
                 pending |= h.scan_desktop_app(app, &homes, seen).await;
+            }
+            since_revive = since_revive.saturating_add(1);
+            if since_revive >= super::live_chat::REVIVE_EVERY_SCANS {
+                let claude = homes.claude.clone();
+                let live = tokio::task::spawn_blocking(move || crate::claude_peers::live(&claude))
+                    .await
+                    .unwrap_or_default();
+                h.revive_live_chats(&live);
+                since_revive = 0;
             }
             drop(h);
             if !pending {

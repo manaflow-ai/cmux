@@ -408,6 +408,7 @@ jobs:
             /scripts/ci/fast-check-inputs.json
             scripts/ci/fleet_config.py
             scripts/ci/pr_head_ref.py
+            scripts/ci/ci_process_tree.py
 
       - name: "Pool mirror: checkout the base for the router and the receipt verifier (dispatch)"
         if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -1321,9 +1322,13 @@ jobs:
           PR: ${{ inputs.pr }}
         run: |
           set -uo pipefail
-          # The fleet compiles no fork's head: a fork's test targets are the landing step swift-test-compile's.
-          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.repo.full_name 2>/dev/null)" != "$GITHUB_REPOSITORY" ]]; then
-            echo "::notice title=Swift test compile::#$PR's head is not in $GITHUB_REPOSITORY (or unread): the fleet does not compile it"
+          # The fleet compiles no fork's head: a fork's test targets are the landing step swift-test-compile's. resolve
+          # already refused a fork head on dispatch, so only a head repo read as another repo is one here. An unread
+          # answer is no fork: cmux#80272 at 7a00b403 (2026-12-12) read nothing on a spent token, was taken for a
+          # fork, and this job passed with no test target compiled.
+          head_repo="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.repo.full_name 2>/dev/null)" || head_repo=""
+          if [[ -n "$head_repo" && "$head_repo" != "$GITHUB_REPOSITORY" ]]; then
+            echo "::notice title=Swift test compile::#$PR's head is in $head_repo, not $GITHUB_REPOSITORY: the fleet does not compile it"
             echo "packages=" >> "$GITHUB_OUTPUT"; echo "fork=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           changed="$RUNNER_TEMP/changed.txt"
