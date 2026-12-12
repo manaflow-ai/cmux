@@ -147,14 +147,15 @@ class WiringTest(unittest.TestCase):
         for job in yaml.safe_load(WORKFLOW.read_text())["jobs"].values():
             for step in job.get("steps") or []:
                 run = str(step.get("run") or "")
-                step_env = step.get("env") or {}
                 for name, env in wanted.items():
                     if f"nightly-steps/{name}" not in run:
                         continue
                     # A cache probe makes no download. A published-feed budget reads its predecessor from R2.
-                    if name == "helper-build.sh" and run.rstrip().endswith(" --cache-only"):
+                    if name == "helper-build.sh" and run.rstrip().endswith('nightly-steps/helper-build.sh" --cache-only'):
                         continue
+                    step_env = step.get("env") or {}
                     if name == "verify-final-dmg-bundle-size-budget.sh" and step_env.get("BUNDLE_SIZE_PUBLISHED_FEED"):
+                        self.assertNotIn(env, step_env)
                         continue
                     seen[name] += 1
                     self.assertEqual(step_env.get(env), "${{ github.token }}", step.get("name"))
