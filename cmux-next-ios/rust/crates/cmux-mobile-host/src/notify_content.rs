@@ -1,7 +1,7 @@
 //! What a push carries so a person can act on it from the notification
 //! (PROTOCOL.md "Push notifications (API 0.13.0)"): an ask's questions and
 //! options, the session's last lines, and where the session or terminal is
-//! (its workspace and tab, from the daemon's `list-workspaces`).
+//! (its workspace and tab, from the daemon's `tab-place`, `notify_place.rs`).
 //!
 //! Questions mirror `Packages/Shared/CmuxAgentQuestion` (`AgentQuestion+Permission.swift`),
 //! the parser the phone's Feed uses, shape for shape.
@@ -172,6 +172,37 @@ pub struct Place {
     pub terminal: bool,
 }
 
+/// A workspace row's id and title (the phone's `DaemonTree` reads the same shape: a
+/// workspace is its `key`, else `w<id>`; its title, else its name).
+fn workspace_names(workspace: &Value) -> Option<(String, String)> {
+    let id = text(workspace, "key")
+        .map(str::to_owned)
+        .or_else(|| workspace.get("id").and_then(Value::as_u64).map(|n| format!("w{n}")))?;
+    let title = cut(workspace, "title", 60)
+        .or_else(|| cut(workspace, "name", 60))
+        .unwrap_or_else(|| "Workspace".into());
+    Some((id, title))
+}
+
+impl Place {
+    fn of(workspace: &(String, String), surface: u64, kind: &str) -> Self {
+        Self {
+            workspace_id: workspace.0.clone(),
+            workspace: workspace.1.clone(),
+            tab_id: format!("s{surface}"),
+            terminal: matches!(kind, "pty" | "remote-terminal"),
+        }
+    }
+
+    /// From `tab-place`'s `place` (`{surface, kind, workspace: {id, key, name, title}}`): the
+    /// values `PlaceMap::from_workspaces` reads at that tab's place in the whole tree.
+    pub fn from_tab_place(place: &Value) -> Option<Self> {
+        let surface = place.get("surface").and_then(Value::as_u64)?;
+        let workspace = workspace_names(place.get("workspace")?)?;
+        Some(Self::of(&workspace, surface, place.get("kind").and_then(Value::as_str).unwrap_or("")))
+    }
+}
+
 /// The daemon's tabs by acpmux session (agent chat tabs) and by surface.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlaceMap {
@@ -180,33 +211,21 @@ pub struct PlaceMap {
 }
 
 impl PlaceMap {
-    /// From a `list-workspaces` reply (the phone's `DaemonTree` reads the same
-    /// shape: a workspace is its `key`, else `w<id>`; its title, else its name).
+    /// From a `list-workspaces` reply: every tab of the session. Read only for a daemon
+    /// without `tab-place` (`notify_place.rs`).
     pub fn from_workspaces(reply: &Value) -> Self {
         let mut map = Self::default();
         let data = reply.get("data").unwrap_or(reply);
         let empty = Vec::new();
         let list = |v: &Value, key: &str| v.get(key).and_then(Value::as_array).unwrap_or(&empty).clone();
         for ws in list(data, "workspaces") {
-            let Some(id) = text(&ws, "key")
-                .map(str::to_owned)
-                .or_else(|| ws.get("id").and_then(Value::as_u64).map(|n| format!("w{n}")))
-            else {
-                continue;
-            };
-            let title =
-                cut(&ws, "title", 60).or_else(|| cut(&ws, "name", 60)).unwrap_or_else(|| "Workspace".into());
+            let Some(workspace) = workspace_names(&ws) else { continue };
             for screen in list(&ws, "screens") {
                 for pane in list(&screen, "panes") {
                     for tab in list(&pane, "tabs") {
                         let Some(surface) = tab.get("surface").and_then(Value::as_u64) else { continue };
                         let kind = tab.get("kind").and_then(Value::as_str).unwrap_or("");
-                        let place = Place {
-                            workspace_id: id.clone(),
-                            workspace: title.clone(),
-                            tab_id: format!("s{surface}"),
-                            terminal: matches!(kind, "pty" | "remote-terminal"),
-                        };
+                        let place = Place::of(&workspace, surface, kind);
                         if let Some(session) =
                             tab.pointer("/conversation/agent_session/session").and_then(Value::as_str)
                         {
@@ -221,22 +240,44 @@ impl PlaceMap {
     }
 }
 
-/// The latest `PlaceMap`, shared by the acpmux and terminal notifiers.
+/// At most this many places learned one at a time are remembered (`Places::learn`).
+pub const PLACES_LIMIT: usize = 512;
+
+/// The places a push is named with, shared by the acpmux and terminal notifiers: the one the
+/// daemon last gave for each tab a terminal notification named (`learn`), which a push
+/// carries while the daemon cannot be asked, or, for a daemon without `tab-place`, its last
+/// whole tree (`set`).
 #[derive(Debug, Default)]
 pub struct Places(Mutex<PlaceMap>);
 
 impl Places {
+    /// A whole tree's places, in place of what was held (`notify_place.rs`: only for a daemon
+    /// without `tab-place`).
     pub fn set(&self, map: PlaceMap) {
         *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = map;
     }
 
-    pub fn session(&self, session_id: &str) -> Option<Place> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sessions.get(session_id).cloned()
+    /// The daemon's answer for the tab of `surface`: its place, or none for a tab the tree
+    /// does not list, which forgets the place it had. At most `PLACES_LIMIT` are kept: one
+    /// more starts over.
+    pub fn learn(&self, surface: u64, place: Option<Place>) {
+        let mut map = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(place) = place else {
+            map.surfaces.remove(&surface);
+            return;
+        };
+        if map.surfaces.len() >= PLACES_LIMIT && !map.surfaces.contains_key(&surface) {
+            map.surfaces.clear();
+        }
+        map.surfaces.insert(surface, place);
     }
 
-    /// Whether a daemon event's `surface` (if any) has a known place.
-    pub fn has_surface(&self, event: &Value) -> bool {
-        event.get("surface").and_then(Value::as_u64).is_none_or(|s| self.surface(s).is_some())
+    /// Where the chat of acpmux session `session_id` is, from the last whole tree (`set`).
+    /// No tree the push watch reads names a session: its connection negotiates no tab kind,
+    /// so the daemon gives it a chat tab as a browser tab without its session, and
+    /// `tab-place` is asked by surface. An agent chat's push so carries no workspace or tab.
+    pub fn session(&self, session_id: &str) -> Option<Place> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sessions.get(session_id).cloned()
     }
 
     pub fn surface(&self, surface: u64) -> Option<Place> {
@@ -405,5 +446,79 @@ mod tests {
         );
         // A dead terminal still names its place (Restart Shell keeps it).
         assert!(map.surfaces.contains_key(&10));
+    }
+
+    /// One tab's place from `tab-place` is the place the whole tree gives that tab: the
+    /// daemon answers the tab's `surface` and `kind` and its workspace's `id`, `key`, `name`
+    /// and `title`, each as `list-workspaces` holds it.
+    #[test]
+    fn a_place_from_tab_place_is_the_place_from_the_tree() {
+        let workspaces = json!([
+            {"id":3,"key":"ws_a","title":"cmux-next","name":"ws","screens":[{"panes":[{"id":1,"tabs":[
+                {"surface":7,"kind":"pty"},
+                {"surface":8,"kind":"conversation","conversation":{"agent_session":{"session":"sess1"}}},
+                {"surface":9,"kind":"browser"}
+            ]}]}]},
+            {"id":4,"key":null,"title":null,"name":"Home","screens":[{"panes":[{"tabs":[{"surface":11,"kind":"remote-terminal"}]}]}]},
+            {"id":5,"key":"ws_c","title":"  ","name":"","screens":[{"panes":[{"tabs":[{"surface":12,"kind":"pty"}]}]}]}
+        ]);
+        let map = PlaceMap::from_workspaces(&json!({"ok":true,"data":{"workspaces":workspaces}}));
+        let keyed = |workspace: &Value, surface: u64, kind: &str| {
+            json!({"surface":surface,"kind":kind,
+                "workspace":{"id":workspace["id"],"key":workspace["key"],"name":workspace["name"],"title":workspace["title"]}})
+        };
+        let mut tabs = 0;
+        for workspace in workspaces.as_array().unwrap() {
+            for tab in workspace["screens"][0]["panes"][0]["tabs"].as_array().unwrap() {
+                let surface = tab["surface"].as_u64().unwrap();
+                let place = Place::from_tab_place(&keyed(workspace, surface, tab["kind"].as_str().unwrap()));
+                assert_eq!(place.as_ref(), map.surfaces.get(&surface), "tab {surface}");
+                tabs += 1;
+            }
+        }
+        assert_eq!(tabs, 5);
+        // A chat tab: `tab-place` says `conversation`, where the tree this watch's connection
+        // read said `browser`. Neither is a terminal, so the place is the same one.
+        assert_eq!(
+            Place::from_tab_place(&keyed(&workspaces[0], 8, "browser")),
+            Place::from_tab_place(&keyed(&workspaces[0], 8, "conversation"))
+        );
+        assert_eq!(map.surfaces.get(&8).map(|place| place.terminal), Some(false));
+        assert_eq!(map.surfaces.get(&12).map(|place| place.workspace.as_str()), Some("Workspace"));
+        // A tab the tree does not list (`place: null`), or an answer without its workspace.
+        assert_eq!(Place::from_tab_place(&Value::Null), None);
+        assert_eq!(Place::from_tab_place(&json!({"surface":7,"kind":"pty"})), None);
+    }
+
+    #[test]
+    fn a_place_the_daemon_no_longer_gives_is_forgotten() {
+        let places = Places::default();
+        let place = Place::from_tab_place(&json!({"surface":7,"kind":"pty","workspace":{"id":3}}));
+        assert_eq!(place.as_ref().map(|place| place.workspace_id.as_str()), Some("w3"));
+        places.learn(7, place.clone());
+        assert_eq!(places.surface(7), place);
+        places.learn(7, None);
+        assert_eq!(places.surface(7), None);
+    }
+
+    /// The places learned one at a time have a limit: one more than it starts over, so a
+    /// long run of notifications from different tabs holds at most `PLACES_LIMIT` of them.
+    #[test]
+    fn the_places_learned_one_at_a_time_have_a_limit() {
+        let places = Places::default();
+        let place = |surface: u64| {
+            Place::from_tab_place(&json!({"surface":surface,"kind":"pty","workspace":{"id":3}}))
+        };
+        let held = |places: &Places| places.0.lock().unwrap().surfaces.len();
+        for surface in 0..PLACES_LIMIT as u64 {
+            places.learn(surface, place(surface));
+        }
+        assert_eq!(held(&places), PLACES_LIMIT);
+        // A tab already held is replaced in place.
+        places.learn(3, place(3));
+        assert_eq!(held(&places), PLACES_LIMIT);
+        places.learn(u64::MAX, place(u64::MAX));
+        assert_eq!(held(&places), 1);
+        assert_eq!(places.surface(u64::MAX), place(u64::MAX));
     }
 }

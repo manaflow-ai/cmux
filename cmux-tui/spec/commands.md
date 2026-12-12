@@ -11456,6 +11456,25 @@ own unbound same-user Unix connection may ask (otherwise
 `agent_session.not_trusted`; a tab with no session is
 `agent_session.unknown_tab`).
 
+### tab-place
+
+`{id, cmd:"tab-place", surface}` answers `{place}`: where one tab is, for a
+reader that names one tab (the phone bridge names a notification's tab with
+it). `surface` is the tab's number. `place` is
+`{surface, kind, workspace: {id, key, name, title}}`: the tab's `kind`, and
+its workspace's `id`, `key`, `name` and `title` (`null` when the workspace has
+none), each value the one `list-workspaces` holds at that place. `kind` is the
+kind the daemon holds (`conversation` for a chat tab) for every connection,
+whatever tab kinds it negotiated: a client that sends this command knows each
+kind. `place` is `null`, in an `ok` reply, for a tab the tree does not list:
+one that is gone, or one in a pane no screen places.
+
+The reply is one tab's whatever the session holds, and no pane, screen or
+workspace row is built for it. Only a local connection may ask (otherwise
+`tab_place.not_trusted`); a request with no `surface` number is
+`tab_place.bad_request`. A daemon that does not have the command answers
+`bad request`, and its client reads `list-workspaces` as before.
+
 ### agent-session-start
 
 `agent-session-start-v1`: `{id, cmd:"agent-session-start", surface, cwd, harness?}` (and, when `agent-session-start-model-v1` is advertised, optional `model`)

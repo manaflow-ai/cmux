@@ -48,6 +48,7 @@ pub mod needs_you;
 pub mod netwatch;
 pub mod notify;
 pub mod notify_content;
+pub mod notify_place;
 pub mod notify_redact;
 #[cfg(test)]
 mod notify_secfix_tests;

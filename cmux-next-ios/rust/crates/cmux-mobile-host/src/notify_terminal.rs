@@ -5,9 +5,9 @@
 //! in a terminal, which acpmux never sees).
 //!
 //! The watcher holds its own connection to the app's daemon socket and
-//! `subscribe`s: each `notification` event is one candidate, and every tree
-//! change re-reads `list-workspaces` for the places (`notify_content::Places`)
-//! both notifiers name. Not pushed:
+//! `subscribe`s: each `notification` event is one candidate, and the watch asks
+//! the daemon for that one tab's place (`notify_place.rs`) before it classifies
+//! it. A tree event costs no request, and the tree is never read. Not pushed:
 //! - a notification on an agent chat tab: acpmux's events push it (`notify.rs`);
 //! - one whose poster asked for no banner (`desktop: false`);
 //! - a `daemon`-sourced one (the daemon's own bookkeeping);
@@ -41,10 +41,9 @@ use cmux_mobile_link::api::NotifyEvent;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
-use tokio::sync::mpsc;
 
 use crate::notify::{Reporter, text_label, valid_id};
-use crate::notify_content::{PlaceMap, Places};
+use crate::notify_content::Places;
 
 /// An agent hook's and the terminal's own notification this close on one tab are one event.
 pub const ECHO_WINDOW: Duration = Duration::from_secs(10);
@@ -141,6 +140,20 @@ impl AgentEvent {
 
 const SEEN_LIMIT: usize = 512;
 
+/// A notification line a push may come of: its id, its source and its tab. None for another
+/// event, the daemon's own bookkeeping, and one whose poster asked for no banner.
+fn candidate(event: &Value) -> Option<(u64, &str, Option<u64>)> {
+    if event.get("event").and_then(Value::as_str) != Some("notification") {
+        return None;
+    }
+    let id = event.get("notification").and_then(Value::as_u64)?;
+    let source = event.get("source").and_then(Value::as_str).unwrap_or("cli");
+    if source == "daemon" || event.get("desktop").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
+    Some((id, source, event.get("surface").and_then(Value::as_u64)))
+}
+
 impl TerminalClassifier {
     fn first_time(&mut self, id: u64) -> bool {
         if !self.seen.insert(id) {
@@ -155,17 +168,16 @@ impl TerminalClassifier {
         true
     }
 
+    /// The surface of the tab whose place `handle_at` reads for `event`; none for a line it
+    /// drops whatever the place is (not a candidate, or a notification already seen).
+    pub fn tab_to_place(&self, event: &Value) -> Option<u64> {
+        let (id, _, surface) = candidate(event)?;
+        surface.filter(|_| !self.seen.contains(&id))
+    }
+
     /// One daemon event line; `Some` when it should be pushed. `tail` is filled by the caller.
     pub fn handle_at(&mut self, event: &Value, places: &Places, now: Instant) -> Option<NotifyEvent> {
-        if event.get("event").and_then(Value::as_str) != Some("notification") {
-            return None;
-        }
-        let id = event.get("notification").and_then(Value::as_u64)?;
-        let source = event.get("source").and_then(Value::as_str).unwrap_or("cli");
-        if source == "daemon" || event.get("desktop").and_then(Value::as_bool) == Some(false) {
-            return None;
-        }
-        let surface = event.get("surface").and_then(Value::as_u64);
+        let (id, source, surface) = candidate(event)?;
         let place = surface.and_then(|s| places.surface(s));
         match (&place, source) {
             // An agent chat tab: acpmux's events push it.
@@ -418,9 +430,9 @@ impl Wants {
     }
 }
 
-/// Runs until the process stops: subscribe to the daemon at `socket`, keep
-/// `places` current, and report terminal notifications. Reconnects with backoff
-/// (the app's daemon may not be up yet).
+/// Runs until the process stops: subscribe to the daemon at `socket` and report terminal
+/// notifications, each named with its tab's place (`places` keeps the last one the daemon
+/// gave). Reconnects with backoff (the app's daemon may not be up yet).
 pub async fn run(socket: PathBuf, places: Arc<Places>, reporter: Reporter) {
     let mut classifier = TerminalClassifier::default();
     let mut backoff = Duration::from_secs(2);
@@ -428,7 +440,8 @@ pub async fn run(socket: PathBuf, places: Arc<Places>, reporter: Reporter) {
         // A cold Mac: the daemon is not up yet. Waiting for the app's word, not the backoff, means
         // the watch starts the moment it is (a backoff grown to 30 s while it started held pushes).
         crate::daemon_ready::ready().await;
-        match watch_once(&socket, &places, &reporter, &mut classifier).await {
+        // No screen read: the screen stays on the Mac until payloads are sealed (module doc).
+        match watch_once(&socket, &places, &mut classifier, |push| reporter.send(push)).await {
             Ok(()) => backoff = Duration::from_secs(2),
             Err(reason) => {
                 tracing::debug!(reason, "terminal push watch ended");
@@ -439,11 +452,12 @@ pub async fn run(socket: PathBuf, places: Arc<Places>, reporter: Reporter) {
     }
 }
 
-async fn watch_once(
+/// One subscription, until it ends: every push of its notifications goes to `report`.
+pub(crate) async fn watch_once(
     socket: &Path,
-    places: &Arc<Places>,
-    reporter: &Reporter,
+    places: &Places,
     classifier: &mut TerminalClassifier,
+    mut report: impl FnMut(NotifyEvent),
 ) -> Result<(), String> {
     let stream = UnixStream::connect(socket).await.map_err(|e| e.to_string())?;
     let (read, mut write) = stream.into_split();
@@ -453,82 +467,26 @@ async fn watch_once(
         .map_err(|e| e.to_string())?;
     let mut reader = BufReader::new(read);
     tracing::info!("terminal push watch started");
-    // The tree is read again after a change, one read at a time (a burst of changes is one read).
-    let (dirty_tx, mut dirty_rx) = mpsc::channel::<()>(1);
-    let refresher = {
-        let (socket, places) = (socket.to_path_buf(), Arc::clone(places));
-        tokio::spawn(async move {
-            while dirty_rx.recv().await.is_some() {
-                match query(&socket, "list-workspaces", None).await {
-                    Ok(reply) => places.set(PlaceMap::from_workspaces(&reply)),
-                    Err(error) => tracing::debug!(error, "list-workspaces for push places failed"),
-                }
-            }
-        })
-    };
-    let _ = dirty_tx.try_send(());
-    let result = loop {
+    loop {
         let mut line = Vec::new();
         match reader.read_until(b'\n', &mut line).await {
-            Ok(0) => break Ok(()),
-            Err(e) => break Err(e.to_string()),
+            Ok(0) => return Ok(()),
+            Err(e) => return Err(e.to_string()),
             Ok(_) => {}
         }
         let Ok(value) = serde_json::from_slice::<Value>(&line) else { continue };
-        let event = value.get("event").and_then(Value::as_str).unwrap_or("");
-        if event == "overflow" {
-            break Err("subscription overflowed".into());
+        if value.get("event").and_then(Value::as_str) == Some("overflow") {
+            return Err("subscription overflowed".into());
         }
-        if event == "tree-changed"
-            || ["workspace-", "screen-", "pane-", "tab-"].iter().any(|p| event.starts_with(p))
-        {
-            let _ = dirty_tx.try_send(());
-            continue;
+        // The one tab this notification names, asked now: a tab just opened, moved or closed
+        // answers as the daemon holds it at this moment. Every other line asks nothing.
+        if let Some(surface) = classifier.tab_to_place(&value) {
+            crate::notify_place::learn(socket, places, surface).await;
         }
-        if event == "notification" && !places.has_surface(&value) {
-            // A tab the tree does not show yet (just opened): read it first.
-            if let Ok(reply) = query(socket, "list-workspaces", None).await {
-                places.set(PlaceMap::from_workspaces(&reply));
-            }
+        if let Some(push) = classifier.handle_at(&value, places, Instant::now()) {
+            report(push);
         }
-        let Some(push) = classifier.handle_at(&value, places, Instant::now()) else { continue };
-        if !reporter.wants(&push.kind) {
-            continue;
-        }
-        // No screen read: the screen stays on the Mac until payloads are sealed (module doc).
-        reporter.send(push);
-    };
-    refresher.abort();
-    result
-}
-
-/// One request on a fresh connection to the daemon (at most 3 s): its reply.
-async fn query(socket: &Path, command: &str, surface: Option<u64>) -> Result<Value, String> {
-    let mut request = serde_json::json!({"cmd": command, "id": "cmux-mobile-push-q"});
-    if let Some(surface) = surface {
-        request["surface"] = surface.into();
     }
-    let read = async {
-        let stream = UnixStream::connect(socket).await.map_err(|e| e.to_string())?;
-        let (read, mut write) = stream.into_split();
-        write.write_all(format!("{request}\n").as_bytes()).await.map_err(|e| e.to_string())?;
-        let mut reader = BufReader::new(read);
-        loop {
-            let mut line = Vec::new();
-            if reader.read_until(b'\n', &mut line).await.map_err(|e| e.to_string())? == 0 {
-                return Err("closed".to_owned());
-            }
-            let Ok(value) = serde_json::from_slice::<Value>(&line) else { continue };
-            if value.get("id").and_then(Value::as_str) == Some("cmux-mobile-push-q") {
-                return if value.get("ok").and_then(Value::as_bool) == Some(false) {
-                    Err(value.get("error").map(Value::to_string).unwrap_or_default())
-                } else {
-                    Ok(value)
-                };
-            }
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(3), read).await.map_err(|_| "timed out".to_owned())?
 }
 
 #[cfg(test)]
