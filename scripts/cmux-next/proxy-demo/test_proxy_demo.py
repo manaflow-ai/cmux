@@ -93,6 +93,12 @@ class HopTests(unittest.TestCase):
         info = devserver.hop_summary("127.0.0.1", {"Host": "localhost:1"})
         self.assertTrue(info["proxied"])
 
+    def test_owner_exe_reads_only_a_pid(self) -> None:
+        # The hop log keeps the owner's file (round 21, B2): no pid, no file; a pid with no /proc entry gives none.
+        self.assertIsNone(devserver.owner_exe(None))
+        self.assertIsNone(devserver.owner_exe("exe:notapid"))
+        self.assertIsNone(devserver.owner_exe("exe:999999999"))
+
     def test_owner_in_netstat_finds_client_end(self) -> None:
         text = (
             "tcp4       0      0  127.0.0.1.54663        127.0.0.1.57987        ESTABLISHED         1238          223  407744  146988           Python:28071  00002 00000004 000000001bc5a801 00000080 01000800      2      0 000000\n"

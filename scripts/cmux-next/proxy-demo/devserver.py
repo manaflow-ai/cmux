@@ -197,6 +197,18 @@ def peer_owner(peer: str, peer_port: int, server_port: int) -> str | None:
     return f"{found[1]}:{found[0]}" if found else None
 
 
+def owner_exe(owner: str | None) -> str | None:
+    """The executable of `owner` (name:pid) at the time of the hop, on Linux (/proc/<pid>/exe): the proof keeps it, so
+    a daemon that a later install or restart replaced is still known by its file."""
+    pid = (owner or "").rpartition(":")[2]
+    if not pid.isdigit():
+        return None
+    try:
+        return os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        return None
+
+
 def is_daemon(name: str) -> bool:
     """A cmux session daemon: `cmux` (the app's bundled CLI name) or any
     `cmux-tui*` binary (a pushed build such as cmux-tui-nightly-eeb26d8 on a
@@ -263,7 +275,7 @@ def make_handler(state: State):
             if state.hop_log is not None:
                 peer, peer_port = self.client_address[0], self.client_address[1]
                 owner = peer_owner(peer, peer_port, self.server.server_address[1])
-                line = json.dumps({"t": time.time(), "path": self.path, "peer": peer, "owner": owner})
+                line = json.dumps({"t": time.time(), "path": self.path, "peer": peer, "owner": owner, "exe": owner_exe(owner)})
                 with state.hop_log.open("a") as log:
                     log.write(line + "\n")
             if self.path in ("/", "/index.html"):

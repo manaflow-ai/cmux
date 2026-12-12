@@ -55,7 +55,8 @@ def main() -> int:
             peer, peer_port = self.client_address[0], self.client_address[1]
             owner = devserver.peer_owner(peer, peer_port, self.server.server_address[1])
             with state.hop_log.open("a") as log:
-                log.write(json.dumps({"t": time.time(), "path": self.path, "peer": peer, "owner": owner}) + "\n")
+                log.write(json.dumps({"t": time.time(), "path": self.path, "peer": peer, "owner": owner,
+                                      "exe": devserver.owner_exe(owner)}) + "\n")
 
         def do_GET(self) -> None:  # noqa: N802
             path, _, query = self.path.partition("?")

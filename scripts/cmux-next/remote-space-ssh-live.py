@@ -68,6 +68,9 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             A host reboot (the tab comes back with its name and scrollback) is the `host-reboot` row of
             scripts/cmux-next/remote-host-matrix.py (`--reboot`, a disposable host), not this script: this script never
             reboots the shared test host, where another tag's proof may run at the same time.
+            R17 after a Connect over the live link and an install over it (refused for the build the host already
+            runs, or installed and the daemon handed over), remote.machines reads the link connected again within 20 s
+            (rs-int-19 run 3: an install over the live link left it "connecting" for 12 minutes)
             R16 (last) a window in the Space of a host the person removed (a real `remote.forget`) never waits with no
             end and never shows a workspace of This Mac there: the run's window in a Space that follows the host and a
             new window with no workspace in another Space, in a Space bound by its default session only, leave for a
@@ -181,6 +184,7 @@ LANES = {
                   "R13": "a launch with the window in the host's Space and the host offline draws no workspace of This Mac",
                   "R14": "a launch with the window in the host's Space and the host connected stays in that Space; no This Mac workspace shows",
                   "R15": "the host daemon restarts with output in flight: same terminal and tab name, no line lost or doubled, the dev server kept",
+                  "R17": "after a Connect and an install over a live link, the machine reads connected again within 20 s",
                   "R16": "after a real Forget, windows in the removed host's Spaces (one of another Space instance) leave for This Mac with a workspace; entering is refused (running and after a launch)"},
 }
 NOT_CONNECTED = "the machine is not connected"
@@ -361,11 +365,13 @@ def hop_log():
 DAEMON_EXE = {}
 
 
-def is_host_daemon(owner):
+def is_host_daemon(owner, exe=None):
     """Whether `owner` (name:pid from the host server's log) is a cmux-tui process on the host. The session daemon
-    re-executes itself through /proc/self/exe, so its name reads `exe`: its executable decides."""
+    re-executes itself through /proc/self/exe, so its name reads `exe`: its executable decides. `exe`: the file the
+    server read at the hop (round 21: rs-int-19 run 3's B2 lost its proof when an install replaced the daemon before
+    the check read /proc); the check reads /proc itself only for a hop without it."""
     name, _, pid = str(owner or "").rpartition(":")
-    if name.startswith("cmux-tui"):
+    if name.startswith("cmux-tui") or "cmux-tui" in os.path.basename(str(exe or "")):
         return True
     if pid.isdigit() and pid not in DAEMON_EXE:
         DAEMON_EXE[pid] = ssh(f"readlink /proc/{pid}/exe; tr '\\0' ' ' < /proc/{pid}/cmdline")
@@ -379,7 +385,7 @@ def daemon_hops(since, path_prefix=""):
     # An owner the server could not read (null: the peer closed before the lookup, runs 19 and 20) proves nothing
     # either way; every owner it did read must be the host's daemon, and at least one must be read.
     known = [h for h in hops if h.get("owner")]
-    return hops, bool(known) and all([is_host_daemon(h.get("owner")) for h in known])
+    return hops, bool(known) and all([is_host_daemon(h.get("owner"), h.get("exe")) for h in known])
 
 
 def mac_listeners():
@@ -765,7 +771,8 @@ def browser_lane():
     hops, by_daemon = daemon_hops(start, "/")
     owners = sorted({h.get("owner") or "none" for h in hops})
     check("browser", "B2", by_daemon and "cmux proxy demo" in text, owners=owners, page=text[:300],
-          exe={o: DAEMON_EXE.get(o.rpartition(":")[2]) for o in owners})
+          exe={o: next((h.get("exe") for h in hops if h.get("owner") == o and h.get("exe")), None)
+               or DAEMON_EXE.get(o.rpartition(":")[2]) for o in owners})
     check("browser", "B3", mac_listeners() == "", lsof=mac_listeners(), proxy=rpc("debug.remote-localhost"))
     expected = hashlib.sha256(bytes(range(256)) * 4096 * BIG_MB).hexdigest()
     start = time.time()
@@ -789,7 +796,8 @@ def browser_lane():
     got = got or json.loads(page_eval(bid, "JSON.stringify(window.__rs || null)") or "null") or {}
     hops = [h for h in hop_log() if h.get("t", 0) >= start - 2]
     owners = {p: sorted({h.get("owner") or "none" for h in hops if str(h.get("path")).startswith(p)}) for p in ("/ws", "/ticks", "/big")}
-    daemon = lambda p: owners[p] and all(is_host_daemon(o) for o in owners[p])  # noqa: E731
+    exes = {h.get("owner"): h.get("exe") for h in hops if h.get("exe")}
+    daemon = lambda p: owners[p] and all(is_host_daemon(o, exes.get(o)) for o in owners[p])  # noqa: E731
     check("browser", "B4", got.get("ws") == f"echo:ping-rs host={host_name}" and daemon("/ws"), started=started,
           ws=got.get("ws"), owners=owners["/ws"])
     sse = got.get("sse") or []
@@ -2036,6 +2044,44 @@ def offline():
                "acts of R1, R2, T6 and T7 asked for lands later, and the loss makes nothing")
 
 
+@owns("R17")
+def live_link_state():
+    """R17 (round 21): a Connect over the live link (`remote.connect`) and an install over it (`remote.install`: the
+    app refuses the build the host already runs, or installs it and hands the daemon over) leave the link machine at
+    `connecting` while the same link client keeps running; rs-int-19 run 3 read "connecting" for 12 minutes while
+    terminals worked. After each, remote.machines must read the link connected within 20 s. The link's states are
+    sampled every 0.25 s from the act to the end of the bound."""
+    act("space.switch", {"space": S["space"]})
+    if not wait(linked, "the host connected before R17", 120):
+        return record("reconnect", "R17", "UNVERIFIED", why="the host is not connected", machine=machine())
+    row = machine() or {}
+    rounds = []
+    for label, action, args, target in (("connect", "remote.connect", {"destination": opts.host, "session": HOST_SESSION}, None),
+                                        ("install", "remote.install", {"confirm": True}, {"kind": "machine", "id": row.get("id")})):
+        seen, done = [], threading.Event()
+
+        def sample():
+            while not done.is_set():
+                seen.append(link_state()[:2])
+                time.sleep(0.25)  # sleep-ok: the sampling interval of the link's state, not a synchronization
+
+        sampler = threading.Thread(target=sample, daemon=True)
+        sampler.start()
+        started = time.time()
+        reply = act(action, args, target=target)
+        acted = time.time()
+        back = wait(linked, f"R17 {label}: the link reads connected", 20)
+        done.set()
+        sampler.join(2)
+        states = [s[0] for s in seen]
+        rounds.append({"step": label, "reply": json.dumps(reply)[:300], "act_s": round(acted - started, 2),
+                       "connected_s": round(time.time() - acted, 2) if back else None,
+                       "states": sorted(set(states)), "installing": any("install" in s[1].lower() for s in seen if s[1]),
+                       "last": seen[-1] if seen else None})
+    check("reconnect", "R17", all(r["connected_s"] is not None for r in rounds), rounds=rounds,
+          note="connected_s: from the end of the act until remote.machines reads the link connected (bound 20 s)")
+
+
 def room_ids():
     """The ids of every Space the app's daemon has (`cmux room list --json`); None when the CLI could not list them."""
     code, out, _ = cli(["room", "list", "--json"])
@@ -2666,11 +2712,12 @@ try:
                   d3_page_pick, d3_typed_command, d3_divider_insert, chat_in_mac_workspace)
     # R14 and R15 need the host connected: after offline (R3 connects it again, as a person does, so connect at launch
     # stays on), R14 first (a relaunch that ends with the host connected), then R15 (a host daemon restart: a failed
-    # one leaves the link down, which R13 does on purpose anyway), R13 (it ends with the host disconnected), and R16
+    # one leaves the link down, which R13 does on purpose anyway), R17 (a Connect and an install over the live link), R13 (it ends with the host disconnected), and R16
     # last (a real Forget removes the host's record and its follows, so no check runs after it; it ends with the host
     # added back through remote.connect).
     reconnect_steps = (carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,
-                       two_windows_one_waits, offline, relaunch_connected, daemon_restart, relaunch_offline, removed_host)
+                       two_windows_one_waits, offline, relaunch_connected, daemon_restart, live_link_state, relaunch_offline,
+                       removed_host)
     if opts.lanes == "r15":  # R15 alone, again and again, until one FAILs (round 18: find the cause)
         ssh(f"mkdir -p {REMOTE_DIR}")
         setup_and_terminal()
