@@ -62,7 +62,13 @@ pub(super) async fn wait(home: &Path, socket: &Path) -> Option<Started> {
     let probe_bound = Duration::from_secs(20);
     #[cfg(unix)]
     let probe_bound = bounds.probe;
-    // The holder this wait watches, and since when no probe of it was answered.
+    // The holder this wait watches, and since when no probe of it was answered while both this
+    // wait and the holder were seen to run (`hung_holder::Watch`).
+    #[cfg(unix)]
+    let mut watched: Option<super::hung_holder::Watch> = None;
+    #[cfg(unix)]
+    let planned = probe_bound + super::HANDOVER_RETRY;
+    #[cfg(not(unix))]
     let mut watched: Option<u32> = None;
     let mut unanswered_since = tokio::time::Instant::now();
     let mut said = tokio::time::Instant::now();
@@ -99,13 +105,22 @@ pub(super) async fn wait(home: &Path, socket: &Path) -> Option<Started> {
         #[cfg(unix)]
         {
             let holder = super::lock::live_holder_pid(&lock);
-            if holder != watched {
+            if holder != watched.as_ref().map(super::hung_holder::Watch::pid) {
                 // Another holder (a successor, or the first look): its own clock.
-                watched = holder;
+                let now = std::time::Instant::now();
+                watched = holder.map(|pid| super::hung_holder::Watch::new(pid, now, now));
                 unanswered_since = tokio::time::Instant::now();
             }
-            if let Some(pid) = holder {
-                let unanswered = unanswered_since.elapsed();
+            if let (Some(pid), Some(watch)) = (holder, watched.as_mut()) {
+                let (unanswered, restarted) = watch.look(
+                    std::time::Instant::now(),
+                    planned,
+                    super::hung_holder::holder_cpu_ns(pid),
+                );
+                if let Some(why) = restarted {
+                    super::hung_holder::say_restarted(pid, why);
+                    unanswered_since = tokio::time::Instant::now();
+                }
                 let beat = super::hung_holder::beat_of(home, pid);
                 if super::hung_holder::stalled(unanswered, beat, bounds) {
                     let why = format!(
@@ -121,6 +136,7 @@ pub(super) async fn wait(home: &Path, socket: &Path) -> Option<Started> {
                             tracing::warn!("{why}; not replacing it: {refusal}");
                             // Its clock starts again: one refusal a bound, not one a retry.
                             unanswered_since = tokio::time::Instant::now();
+                            watch.restart(std::time::Instant::now());
                         }
                     }
                 }

@@ -268,3 +268,81 @@ fn the_census_budget_stretches_with_the_load_and_stops_at_the_cap() {
     assert_eq!(stretched(S(3), Some(195.0), 15), S(24), "at most 8x");
     assert_eq!(stretched(S(3), Some(f64::NAN), 15), S(3));
 }
+
+// A waiter that was not scheduled (the host stalled) reads none of the gap as the holder's: on
+// 2026-12-07 05:09:08Z a `gh-read` waiter woke from "this machine did not run for 17s" and
+// SIGTERM'd the daemon 90 ms later.
+#[test]
+fn a_starved_waiter_starts_the_unanswered_window_again() {
+    let t0 = std::time::Instant::now();
+    let planned = S(5) + Duration::from_millis(250);
+    let mut watch = Watch::with_cap(42, t0, t0, BUSY_CAP);
+    let (unanswered, why) = watch.look(t0 + S(5), planned, Some(0));
+    assert_eq!((unanswered, why), (S(5), None));
+    // The waiter's next look comes 18 s later: it did not run.
+    let (unanswered, why) = watch.look(t0 + S(23), planned, Some(0));
+    assert!(matches!(why, Some(Restarted::WaiterStalled(_))), "{why:?}");
+    assert_eq!(unanswered, Duration::ZERO);
+    assert!(!stalled(unanswered, Some((Phase::Serving, S(23))), bounds()));
+    // Looks on time after it, holder silent and idle: the bound counts from the restart.
+    let mut at = t0 + S(23);
+    let mut last = Duration::ZERO;
+    for _ in 0..4 {
+        at += S(4);
+        let (u, why) = watch.look(at, planned, Some(0));
+        assert_eq!(why, None);
+        last = u;
+    }
+    assert_eq!(last, S(16));
+    assert!(stalled(last, Some((Phase::Serving, S(39))), bounds()));
+}
+
+// A holder using CPU is busy, not hung, until the cap; then the stall rule applies again.
+#[test]
+fn a_busy_holder_is_not_hung_until_the_cap() {
+    let t0 = std::time::Instant::now();
+    let planned = S(5) + Duration::from_millis(250);
+    let mut watch = Watch::with_cap(42, t0, t0, BUSY_CAP);
+    let mut cpu = 0u64;
+    let mut at = t0;
+    let _ = watch.look(at, planned, Some(cpu));
+    // 4 s turns, 2 s of CPU each: busy.
+    while at < t0 + BUSY_CAP - S(4) {
+        at += S(4);
+        cpu += 2_000_000_000;
+        let (u, why) = watch.look(at, planned, Some(cpu));
+        assert!(matches!(why, Some(Restarted::HolderBusy(_))), "{why:?}");
+        assert_eq!(u, Duration::ZERO);
+    }
+    // Past the cap a spinning holder counts as unanswered again.
+    let mut last = Duration::ZERO;
+    for _ in 0..6 {
+        at += S(4);
+        cpu += 2_000_000_000;
+        let (u, why) = watch.look(at, planned, Some(cpu));
+        assert_eq!(why, None);
+        last = u;
+    }
+    assert!(last >= SERVING_STALL, "{last:?}");
+}
+
+// A holder that uses next to no CPU (a wedged runtime: a timer thread, a sampler) is not busy.
+#[test]
+fn an_idle_holder_is_not_busy() {
+    let t0 = std::time::Instant::now();
+    let planned = S(5) + Duration::from_millis(250);
+    let mut watch = Watch::with_cap(42, t0, t0, BUSY_CAP);
+    let mut cpu = 1_000u64;
+    let mut at = t0;
+    let _ = watch.look(at, planned, Some(cpu));
+    for _ in 0..5 {
+        at += S(4);
+        cpu += 5_000_000; // 5 ms a turn
+        let (_, why) = watch.look(at, planned, Some(cpu));
+        assert_eq!(why, None);
+    }
+    // An unreadable CPU time is no evidence either way.
+    let (u, why) = watch.look(at + S(4), planned, None);
+    assert_eq!(why, None);
+    assert_eq!(u, S(24));
+}

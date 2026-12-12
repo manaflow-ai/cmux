@@ -101,11 +101,17 @@ pub(crate) struct Bounds {
     pub serving: Duration,
     pub starting: Duration,
     pub probe: Duration,
+    /// How long a holder that uses CPU without answering is taken as busy ([`BUSY_CAP`]).
+    pub busy_cap: Duration,
 }
 
 impl Bounds {
-    pub(crate) const DEFAULT: Bounds =
-        Bounds { serving: SERVING_STALL, starting: STARTING_STALL, probe: PROBE_BOUND };
+    pub(crate) const DEFAULT: Bounds = Bounds {
+        serving: SERVING_STALL,
+        starting: STARTING_STALL,
+        probe: PROBE_BOUND,
+        busy_cap: BUSY_CAP,
+    };
 
     /// The bounds on a host whose 1-minute load is `load` over `cores` cores: [`Bounds::DEFAULT`]
     /// stretched by [`load_stretch`]. A starved daemon is not a hung one: a 15-core Mac, 2026-12-02
@@ -116,11 +122,13 @@ impl Bounds {
     /// it bounds one dial, not the judgment.
     pub(crate) fn for_load(load: Option<f64>, cores: usize) -> Bounds {
         let stretch = load_stretch(load, cores);
-        let Bounds { serving, starting, probe } = Bounds::DEFAULT;
+        let Bounds { serving, starting, probe, busy_cap } = Bounds::DEFAULT;
         Bounds {
             serving: serving.mul_f64(stretch),
             starting: starting.mul_f64(stretch).min(MAX_STARTING_STALL),
             probe,
+            // A starved host stretches a busy holder's restore as much as its answers.
+            busy_cap: busy_cap.mul_f64(stretch),
         }
     }
 
@@ -137,6 +145,7 @@ impl Bounds {
                 serving: stall,
                 starting: stall,
                 probe: (stall / 4).max(Duration::from_millis(50)),
+                busy_cap: stall * 4,
             };
         }
         Bounds::for_load(host_load(), host_cores())
@@ -360,6 +369,127 @@ pub(crate) fn stalled(
         Phase::Starting => bounds.starting,
     };
     unanswered >= bound && age >= bound
+}
+
+/// How much later than planned a waiter's look may come before the waiter itself is taken as not
+/// having run: its own probe bound and retry sleep, plus this. On a host at load 100-370 a tokio
+/// sleep of 250 ms overruns by a second or two; a gap past this is the process not scheduled.
+// timeout: not a deadline; the slack before a late look counts as the waiter's own stall.
+pub(crate) const SELF_GAP: Duration = Duration::from_secs(5);
+
+/// The share of one core a holder must have used since the waiter's last look to count as busy,
+/// not hung: 1/5. A deadlocked or wedged runtime uses next to none (a timer thread, a sampler);
+/// a runtime busy restoring or contended on a lock uses whole cores.
+pub(crate) const BUSY_CPU_DIVISOR: u32 = 5;
+
+/// How long a holder that keeps using CPU but never answers is left to finish before the stall
+/// rule applies anyway: a holder spinning without serving is still replaced.
+// timeout: hazard is a holder that spins on CPU and never answers; fallback is the replace.
+pub(crate) const BUSY_CAP: Duration = Duration::from_secs(120);
+
+/// Why a [`Watch`] started its unanswered window again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Restarted {
+    /// The waiter itself did not run for this long past its plan: no probe it skipped is evidence.
+    WaiterStalled(Duration),
+    /// The holder used this much CPU since the last look: it runs, it is busy, not hung.
+    HolderBusy(Duration),
+}
+
+/// The standing waiter's judgment of one holder across its looks. An unanswered probe counts
+/// toward the stall bound only while both sides were seen to run: a look that came late (the
+/// waiter was not scheduled: the host stalled, 2026-12-07 05:09:08Z, "this machine did not run
+/// for 17s" and a SIGTERM from a `gh-read` waiter 90 ms later) starts the window again, and so
+/// does a holder whose CPU time grew since the last look (busy, not hung; a restart costs every
+/// session a re-adoption and cuts the turns in flight, far more than waiting), up to [`BUSY_CAP`].
+#[derive(Debug)]
+pub(crate) struct Watch {
+    pid: u32,
+    busy_cap: Duration,
+    since: std::time::Instant,
+    first: std::time::Instant,
+    last_look: std::time::Instant,
+    last_cpu_ns: Option<u64>,
+}
+
+impl Watch {
+    /// A watch of `pid` whose unanswered time began at `since` (the caller's own first dial).
+    pub(crate) fn new(pid: u32, since: std::time::Instant, now: std::time::Instant) -> Watch {
+        Watch::with_cap(pid, since, now, Bounds::current().busy_cap)
+    }
+
+    /// [`Watch::new`] with the busy cap given.
+    pub(crate) fn with_cap(
+        pid: u32,
+        since: std::time::Instant,
+        now: std::time::Instant,
+        busy_cap: Duration,
+    ) -> Watch {
+        Watch { pid, busy_cap, since, first: since, last_look: now, last_cpu_ns: None }
+    }
+
+    pub(crate) fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// Starts the unanswered window again at `now` (a refusal to replace).
+    pub(crate) fn restart(&mut self, now: std::time::Instant) {
+        self.since = now;
+    }
+
+    /// One look after an unanswered probe. `planned` is the longest a loop turn takes when the
+    /// waiter runs (probe bound plus retry sleep); `cpu_ns` the holder's cumulative CPU time now.
+    /// Returns how long the holder counts as unanswered and why the window restarted, if it did.
+    pub(crate) fn look(
+        &mut self,
+        now: std::time::Instant,
+        planned: Duration,
+        cpu_ns: Option<u64>,
+    ) -> (Duration, Option<Restarted>) {
+        let turn = now.saturating_duration_since(self.last_look);
+        let cpu_was = self.last_cpu_ns;
+        self.last_cpu_ns = cpu_ns.or(cpu_was);
+        self.last_look = now;
+        let mut restarted = None;
+        if turn > planned + SELF_GAP {
+            restarted = Some(Restarted::WaiterStalled(turn - planned));
+        } else if let (Some(was), Some(is)) = (cpu_was, cpu_ns) {
+            let used = Duration::from_nanos(is.saturating_sub(was));
+            if used >= turn / BUSY_CPU_DIVISOR
+                && !used.is_zero()
+                && now.saturating_duration_since(self.first) < self.busy_cap
+            {
+                restarted = Some(Restarted::HolderBusy(used));
+            }
+        }
+        if restarted.is_some() {
+            self.since = now;
+        }
+        (now.saturating_duration_since(self.since), restarted)
+    }
+}
+
+/// The holder's cumulative CPU time, one `proc_pid_rusage` (macOS) or `/proc/PID/stat` read.
+pub(crate) fn holder_cpu_ns(pid: u32) -> Option<u64> {
+    cmux_tui_platform::process_resources::sample_process(pid).map(|s| s.cpu_ns)
+}
+
+/// One log line for a restarted window: the waiter's own stall at info, a busy holder at debug.
+pub(crate) fn say_restarted(pid: u32, why: Restarted) {
+    match why {
+        Restarted::WaiterStalled(gap) => tracing::info!(
+            pid,
+            gap_ms = u64::try_from(gap.as_millis()).unwrap_or(u64::MAX),
+            "this waiter did not run for {}s: the lock holder's unanswered time starts again \
+             (a starved host is not a hung daemon)",
+            gap.as_secs()
+        ),
+        Restarted::HolderBusy(used) => tracing::debug!(
+            pid,
+            cpu_ms = u64::try_from(used.as_millis()).unwrap_or(u64::MAX),
+            "the lock holder runs (CPU used since the last look): busy, not hung"
+        ),
+    }
 }
 
 /// Why a pid is not signalled.

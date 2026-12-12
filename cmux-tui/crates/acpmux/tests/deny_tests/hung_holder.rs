@@ -267,8 +267,10 @@ async fn supervised_take_over_replaces_a_hung_holder_and_serves() {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let served = status(&dir);
-        if served.status.success() {
-            let said: Value = serde_json::from_slice(&served.stdout).unwrap_or(Value::Null);
+        let said: Value = serde_json::from_slice(&served.stdout).unwrap_or(Value::Null);
+        // `daemon status --json` exits 0 with `"running": false` while the new owner has not
+        // bound yet: only a status that names a pid is an answer.
+        if served.status.success() && !said["pid"].is_null() {
             assert_eq!(said["pid"], owner.id().unwrap(), "the supervised start serves: {said}");
             break;
         }
@@ -278,4 +280,44 @@ async fn supervised_take_over_replaces_a_hung_holder_and_serves() {
     }
     eprintln!("replaced and served in {:?}", began.elapsed());
     shutdown(&dir);
+}
+
+// (g) A host stall freezes the holder and the waiter together; the waiter runs again first. The
+// time it was frozen is not the holder's silence: the holder resumes and beats, and is never
+// replaced. cosmic-gray, 2026-12-07 05:09:08Z: "this machine did not run for 17s", then a SIGTERM
+// from a `gh-read` waiter 90 ms later; 21 of 22 daemon restarts there in 52 h were a waiter's,
+// each within 45 s of a host or runtime stall.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_stall_that_froze_both_sides_replaces_nothing() {
+    const STALL: &str = "3000";
+    let dir = scratch("g");
+    let _ = socket(&dir);
+    let mut holder =
+        daemon(&dir, STALL).env("ACPMUX_TEST_HANG_AFTER_BIND", "beat").spawn().unwrap();
+    line(&mut holder, Some("acpmux-test-hung"), Duration::from_secs(30)).await;
+    let holder_pid = holder.id().unwrap() as libc::pid_t;
+    let mut waiter = daemon(&dir, STALL).spawn().unwrap();
+    let waiter_pid = waiter.id().unwrap() as libc::pid_t;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !dir.join("daemon.wait.lock").exists() {
+        assert!(Instant::now() < deadline, "the waiter never stood");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // SAFETY: signals to the two children this test spawned, by their pids.
+    unsafe {
+        libc::kill(holder_pid, libc::SIGSTOP);
+        libc::kill(waiter_pid, libc::SIGSTOP);
+    }
+    // Past three stall bounds and the waiter's own gap slack: both sides' clocks ran, neither ran.
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    // SAFETY: as above.
+    unsafe { libc::kill(waiter_pid, libc::SIGCONT) };
+    // The waiter runs first, for a third of a stall bound, while the holder is still frozen.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    // SAFETY: as above.
+    unsafe { libc::kill(holder_pid, libc::SIGCONT) };
+    tokio::time::sleep(Duration::from_millis(3 * 3000)).await;
+    assert!(holder.try_wait().unwrap().is_none(), "a holder frozen by a host stall was replaced");
+    assert!(waiter.try_wait().unwrap().is_none(), "the waiter gave up on a live holder");
 }

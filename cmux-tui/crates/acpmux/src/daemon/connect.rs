@@ -265,7 +265,8 @@ where
     // with the daemon left running (it is not proven hung).
     let budget = bounds.starting + hung_holder::TERM_WAIT * 2 + bounds.probe * 4;
     let began = tokio::time::Instant::now();
-    let mut watched: Option<(u32, tokio::time::Instant)> = None;
+    let mut watched: Option<hung_holder::Watch> = None;
+    let planned = bounds.probe + HANDOVER_RETRY;
     let mut said = began;
     loop {
         let Some(pid) = lock::live_holder_pid(&lock) else { return Ok(None) };
@@ -273,17 +274,22 @@ where
             return Ok(Some(c));
         }
         let now = tokio::time::Instant::now();
-        let since = match watched {
-            Some((p, since)) if p == pid => since,
+        let watch = match &mut watched {
+            Some(w) if w.pid() == pid => w,
             _ => {
                 // The first holder seen is the one the caller's own dial queued against: its
                 // unanswered time began at that dial, so the stall bound is counted once.
                 let since = hung_since.take().unwrap_or(now);
-                watched = Some((pid, since));
-                since
+                watched.insert(hung_holder::Watch::new(pid, since.into_std(), now.into_std()))
             }
         };
-        let unanswered = now - since;
+        // A look that came late (this waiter was starved) or a holder that used CPU since the
+        // last look starts the window again: neither is evidence of a hang (`hung_holder::Watch`).
+        let (unanswered, restarted) =
+            watch.look(now.into_std(), planned, hung_holder::holder_cpu_ns(pid));
+        if let Some(why) = restarted {
+            hung_holder::say_restarted(pid, why);
+        }
         // A one-shot call (`acpmux ls`) never waits out a holder that does not answer, nor
         // stands as the waiter that replaces it: the bound, then the error naming it
         // (`client_deadline.rs`). 515 of them queued behind one on cmux16.
@@ -311,7 +317,9 @@ where
                         }
                         Err(refusal) => {
                             tracing::warn!(pid, "not replacing the lock holder: {refusal}");
-                            watched = Some((pid, tokio::time::Instant::now()));
+                            if let Some(w) = watched.as_mut() {
+                                w.restart(std::time::Instant::now());
+                            }
                         }
                     }
                 }
