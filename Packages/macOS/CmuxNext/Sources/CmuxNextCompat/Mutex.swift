@@ -176,7 +176,7 @@ final class LockedStorage<Value: ~Copyable>: @unchecked Sendable { // crash-allo
 
     @inline(never)
     private func lockContended() -> BlockingViolationTable? {
-        guard pthread_main_np() != 0 else {
+        guard BlockingViolationTable.isEnabledForProcess && pthread_main_np() != 0 else {
             lock()
             return nil
         }

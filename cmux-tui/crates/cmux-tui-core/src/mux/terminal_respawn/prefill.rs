@@ -56,6 +56,61 @@ const PROMPT_WAIT: Duration = Duration::from_secs(10);
 /// Output quiet this long after the first byte counts as a prompt.
 const QUIET: Duration = Duration::from_millis(400);
 
+/// Import uses the same empty-prompt and foreground checks as a daemon restart.
+/// A saved session supplies only data for a known CLI, never an executable or arguments.
+fn classic_prefill(agent: &cmux_classic_import::model::Agent, enabled: bool) -> Option<Prefill> {
+    use cmux_classic_import::model::{TerminalResume, terminal_resume};
+    let id = &agent.session_id;
+    // Gemini also accepts a history index or "latest", neither identifies a fixed session.
+    if !resumable_session_id(id)
+        || id.starts_with('-')
+        || matches!(id.as_str(), "." | "..")
+        || (agent.harness == "gemini"
+            && (id.eq_ignore_ascii_case("latest") || id.bytes().all(|b| b.is_ascii_digit())))
+    {
+        return None;
+    }
+    let mut launch = AgentLaunch::default();
+    if let Some(folder) = &agent.account_directory {
+        let key = crate::workspace_registry::relaunch_store::account_env_key(&agent.harness)?;
+        if !folder.starts_with('/') || folder.len() > 4096 {
+            return None;
+        }
+        launch.env.push((key.to_string(), folder.clone()));
+    }
+    let text = match terminal_resume(&agent.harness)? {
+        TerminalResume::Native => resume_command(&agent.harness, id, Some(&launch))?,
+        TerminalResume::Prefix(prefix) => format!("{prefix} {id}"),
+    };
+    Some(Prefill { kind: Prefilled::Harness, text, run: enabled && agent.auto_resume, note: None })
+}
+
+impl Mux {
+    /// Schedule only after the workspace's done record commits. A replay never starts it again.
+    pub(crate) fn resume_classic_terminal(
+        &self,
+        workspace: &str,
+        id: crate::SurfaceId,
+        agent: &cmux_classic_import::model::Agent,
+    ) {
+        if self.surface_workspace_key(id).as_deref() != Some(workspace) {
+            return;
+        }
+        let Some(surface) = self.surface(id) else { return };
+        let Some(prefill) = classic_prefill(agent, crate::user_settings::resume_agents()) else {
+            return;
+        };
+        let started = std::thread::Builder::new().name("classic-resume".into()).spawn(move || {
+            if let Err(why) = prefill.type_on_prompt(&surface, || {}) {
+                eprintln!("cmux-tui: classic terminal resume skipped: {why}");
+            }
+        });
+        if let Err(error) = started {
+            eprintln!("cmux-tui: classic terminal resume failed: {error}");
+        }
+    }
+}
+
 /// A command to type on the new prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::mux) struct Prefill {
@@ -93,7 +148,8 @@ impl Prefill {
     ) -> Result<(), &'static str> {
         let deadline = Instant::now() + PROMPT_WAIT;
         let Ok(mut seen) = surface.terminal_stream_revision() else { return Err("terminal_ended") };
-        let mut output = false;
+        let mut output =
+            surface.try_with_terminal(|term| term.cursor_is_at_prompt()).unwrap_or(false);
         loop {
             let now = Instant::now();
             if now >= deadline {
@@ -393,6 +449,162 @@ impl Mux {
     }
 }
 
+/// How long after an owner daemon's stop its signal still names why an
+/// adopted terminal's agent ended.
+#[cfg(unix)]
+const OWNER_STOP_WINDOW_MS: u64 = 10 * 60 * 1000;
+
+impl Mux {
+    /// Resume the agent of terminal `terminal_id` (its host id), just
+    /// re-attached from the holder on `surface`, when the agent ended while
+    /// no owner watched and its shell lived on.
+    ///
+    /// A relaunch of the app ends the owner daemon, and the quit can SIGTERM
+    /// the agent CLI in the terminal too while its shell, which ignores
+    /// SIGTERM, stays in the holder: on 2026-12-11, loginwindow's SIGTERM
+    /// at an update's relaunch ended an opencode
+    /// session 3 s after the daemon's, and the tab came back as a bare
+    /// shell. A respawn after a reboot resumes such an agent; a terminal
+    /// whose shell survived never respawns, so nothing did (Leo, 2026-12-12:
+    /// "i was also noticing opencode cli unloaded and/or crashed and/or
+    /// closed on itself!? but it should stay until tthe user exits...
+    /// idk...").
+    ///
+    /// So the adoption does what a respawn does with the terminal's relaunch
+    /// record: the agent's resume, run on the shell's own empty prompt, under
+    /// the same `sessions.resumeAgents` setting and the same checks
+    /// ([`Prefill::type_on_prompt`]). An agent that still runs holds the
+    /// foreground, so nothing is typed and no thread starts. A record keeps
+    /// an agent only until it ends its session or the person runs another
+    /// command in the tab, as for a respawn. Once typed, the tab gets a
+    /// notification naming the stop ("SIGTERM from loginwindow").
+    #[cfg(unix)]
+    pub(in crate::mux) fn resume_agent_lost_while_away(
+        self: &Arc<Self>,
+        terminal_id: &str,
+        surface: &Arc<Surface>,
+    ) {
+        if !crate::user_settings::resume_agents() {
+            return;
+        }
+        let Some(pid) = surface.process_id() else { return };
+        if !crate::platform::shell_holds_foreground(pid) {
+            return;
+        }
+        let record = match self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .terminal_relaunch_record(terminal_id)
+        {
+            Ok(Some(record)) => record,
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!(
+                    "cmux-tui: no relaunch record for adopted terminal {terminal_id}: {error:#}"
+                );
+                return;
+            }
+        };
+        let Some(prefill) = agent_prefill(&record, true) else { return };
+        let at_ms = crate::session_ledger::now_ms();
+        let cause = self.terminal_host_root().and_then(|root| last_owner_stop(&root, at_ms));
+        let mux = Arc::clone(self);
+        let surface = Arc::clone(surface);
+        let spawned =
+            std::thread::Builder::new().name("agent-lost-resume".into()).spawn(move || {
+                let typed = prefill
+                    .type_on_prompt(&surface, || mux.arm_resume_watch(&surface, &prefill, at_ms));
+                // Not typed: the agent came back, or the person is typing.
+                if typed.is_err() {
+                    return;
+                }
+                mux.note_resume_outcome(&surface, &prefill, typed, at_ms);
+                mux.post_agent_lost_notice(&surface, &prefill, cause.as_deref());
+            });
+        if let Err(error) = spawned {
+            eprintln!("cmux-tui: no thread to resume the agent of {terminal_id}: {error}");
+        }
+    }
+
+    /// The notification on `surface`'s tab that its agent was resumed.
+    #[cfg(unix)]
+    fn post_agent_lost_notice(&self, surface: &Surface, prefill: &Prefill, cause: Option<&str>) {
+        let Some(note) = prefill.note.as_ref() else { return };
+        let Some(public_id) = surface.terminal_public_id() else { return };
+        let Some(target) = self.resource_surface_for_terminal(public_id) else { return };
+        let (title, body) = lost_agent_notice(&note.harness, cause);
+        if let Err(error) = self.post_notification_as(
+            &Actor::Daemon,
+            title,
+            body,
+            NotificationLevel::Info,
+            Some(target),
+            NotificationSource::Daemon,
+        ) {
+            eprintln!("cmux-tui: could not post the agent resume notice: {error:#}");
+        }
+    }
+}
+
+/// The title and body of the notice that `harness`'s agent ended while cmux
+/// restarted and was resumed; `cause` names the stop ("SIGTERM from
+/// loginwindow").
+#[cfg(unix)]
+fn lost_agent_notice(harness: &str, cause: Option<&str>) -> (String, String) {
+    let name = harness_program(harness);
+    let why = cause.map(|cause| format!(" ({cause})")).unwrap_or_default();
+    (
+        format!("{name} resumed"),
+        format!(
+            "{name} ended while cmux restarted{why}. cmux started its session again in this tab."
+        ),
+    )
+}
+
+/// Who stopped the previous owner daemon: the newest `daemon_signal` line
+/// of the loss log beside `host_root`
+/// (`terminal_loss_log::record_daemon_signal`), when it is at most
+/// [`OWNER_STOP_WINDOW_MS`] before `now_ms`.
+#[cfg(unix)]
+fn last_owner_stop(host_root: &Path, now_ms: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let log = host_root.parent()?.join(crate::terminal_loss_log::LOSS_LOG_FILE);
+    let mut file = std::fs::File::open(log).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(64 * 1024))).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    owner_stop_in(&String::from_utf8_lossy(&bytes), now_ms)
+}
+
+/// [`last_owner_stop`] on the log's text: "SIGTERM from loginwindow".
+#[cfg(unix)]
+fn owner_stop_in(text: &str, now_ms: u64) -> Option<String> {
+    let line = text
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|line| line["event"] == "daemon_signal")?;
+    let at_ms = line["at_ms"].as_u64()?;
+    if at_ms > now_ms || now_ms - at_ms > OWNER_STOP_WINDOW_MS {
+        return None;
+    }
+    let signal = match line["signal"].as_i64()? {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        15 => "SIGTERM",
+        _ => "a signal",
+    };
+    let sender = line["sender"]["name"]
+        .as_str()
+        .filter(|name| !name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control));
+    Some(match sender {
+        Some(name) => format!("{signal} from {name}"),
+        None => signal.to_owned(),
+    })
+}
+
 /// A freed shell's last command, typed on its new prompt without Return, so
 /// the person runs it again with one key. One line only: a command with a
 /// newline (a heredoc, a pasted script) would run its first lines by itself.
@@ -495,6 +707,12 @@ pub(in crate::mux) fn resume_command_on(
         }
         "codex" | "muse" => {
             argv.extend(["resume".to_string(), session_id.to_string()]);
+            argv.extend(flags);
+        }
+        "opencode" => {
+            // `opencode --session <id>`, the line opencode itself prints at
+            // its exit ("Continue opencode -s ses_...").
+            argv.extend(["--session".to_string(), session_id.to_string()]);
             argv.extend(flags);
         }
         "antigravity" => {
