@@ -314,6 +314,10 @@ path = "tests/test_dead_code_stripping.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_default_render_guard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_defaults_guard.py"
 lane = "linux-guard"
 

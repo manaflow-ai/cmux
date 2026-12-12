@@ -56,6 +56,8 @@ The gates, each the same invocation as its push-time job:
                   seconds instead of after the compile; a finding BASE shares is a note
   palette coverage  scripts/ci/palette_coverage_gate.py --base BASE: scripts/cmux-next/palette-coverage.py on the merge;
                   fails only on a CLI, menu or right-click action without a palette entry that BASE does not miss
+  default render  scripts/ci/default_render_guard.py --base BASE --head MERGE: a moved sidebar preference or toggle or
+                  choice tunable default comes with its line in the DefaultRenderBaselineTests baseline (native.txt)
   settings catalog keys  scripts/ci/settings_catalog_keys.py --root MERGE --base-rev BASE: a settings schema text key
                   missing from the catalog fails only when BASE does not already miss it (a base red is a note)
   verify-local    scripts/ci/fast_gate_verify_local.py --base BASE --merge MERGE: each scripts/verify-local.py check
@@ -612,6 +614,10 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         # with BASE from git objects (NOW's code_shape.palette_coverage read 4 for hours on 2026-11-28 because
         # nothing ran palette-coverage.py before a merge).
         ("palette coverage", [py, "-I", "scripts/ci/palette_coverage_gate.py", "--base", base, "--repo", str(repo)]),
+        # Every pull request, git objects only (about a second): a change that moves a sidebar preference or a toggle or
+        # choice tunable default updates native.txt (DefaultRenderBaselineTests) in the same change. Eight pull
+        # requests from 2026-11-27 to 12-03 did not; the Swift test was red on the base already and stopped none.
+        ("default render", [py, "-I", "scripts/ci/default_render_guard.py", "--base", base, "--head", merge]),
         # Every pull request: ci.yml's Fast static checks (verify-local.py) skips feat-cmux-next pull requests, so a
         # package group, string catalog or Xcode project break showed up only after the merge (hosted#738). Runs the
         # verify-local checks whose own declared inputs changed; a failure BASE shares is a note.

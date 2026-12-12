@@ -49,6 +49,7 @@ scripts/ci/cmux_next_fast_gates.py
 scripts/ci/fast_gate_webviews_checks.py
 scripts/ci/fast_gate_verify_local.py
 scripts/ci/palette_coverage_gate.py
+scripts/ci/default_render_guard.py
 scripts/web_lint_prepush.py
 scripts/measure/tests/empty-array-bash32.test.py
 scripts/ci/crash_ratchet_compare.py
