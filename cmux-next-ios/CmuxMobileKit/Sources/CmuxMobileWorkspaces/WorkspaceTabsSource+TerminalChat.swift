@@ -135,7 +135,7 @@ extension WorkspaceTabsSource {
             agentName: harness == "codex" ? "Codex" : "Claude", cwd: tab.subtitle ?? workspace.directory,
             workspaceTitle: workspace.title, macName: macName, branch: workspace.branch,
             status: tab.agentStatus.map { $0 == .waiting ? .waiting : .running } ?? .idle,
-            macID: workspace.macID, acpmuxSessionID: chatSession))
+            macID: workspace.macID, acpmuxSessionID: chatSession), pinned: workspace.isPinned || tab.isPinned)
     }
 
     /// The chat face needs a chat no chat of the Mac is: ask the Mac for its View Only chat, once
