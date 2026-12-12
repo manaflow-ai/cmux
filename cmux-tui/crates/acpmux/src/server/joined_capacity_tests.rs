@@ -36,7 +36,8 @@ fn an_unknown_or_overloaded_reading_is_never_more_free_than_the_box() {
     let c = capacity_from("studio", &busy).unwrap();
     assert_eq!(c.free_vcpu, 0.0);
     assert_eq!(c.free_mem_gib, 64.0);
-    let unknown = Reading { cpu_busy_pct: None, ram_free_fraction: None, disk_free: None, ..studio() };
+    let unknown =
+        Reading { cpu_busy_pct: None, ram_free_fraction: None, disk_free: None, ..studio() };
     let c = capacity_from("studio", &unknown).unwrap();
     assert_eq!(c.free_vcpu, 12.0);
     assert_eq!(c.free_mem_gib, 0.0, "no meter sample is no free memory");

@@ -55,10 +55,7 @@ fn a_calm_host_is_within_budget() {
 fn the_incident_is_over_on_every_count_and_says_so_in_one_line() {
     let v = evaluate("cosmic-gray", &incident(), Some(900.0), &Budget::default());
     assert!(!v.ok);
-    assert_eq!(
-        v.over,
-        ["CPU 99% busy >= 90%", "memory pressure warn", "swap +900 MB/min"]
-    );
+    assert_eq!(v.over, ["CPU 99% busy >= 90%", "memory pressure warn", "swap +900 MB/min"]);
     assert_eq!(
         v.warning.as_deref(),
         Some(

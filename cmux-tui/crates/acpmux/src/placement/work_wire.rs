@@ -20,10 +20,10 @@
 //! With the switch off nothing here runs.
 
 use super::command_shadow::Shape;
-use cmux_host_budget::{cpu_busy, parse_proc_stat_cpu};
 use super::work_place::{
     self, Class, Host, Machines, Place, Policy, Reason, Verdict, Work, WorkVm,
 };
+use cmux_host_budget::{cpu_busy, parse_proc_stat_cpu};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -105,7 +105,9 @@ pub fn sample(probe: &dyn Probe, os: Os) -> Host {
             }
         }
         Os::Mac => {
-            if let Some(c) = probe.run("ps", &["-A", "-o", "%cpu"]).as_deref().and_then(ps_busy_cores) {
+            if let Some(c) =
+                probe.run("ps", &["-A", "-o", "%cpu"]).as_deref().and_then(ps_busy_cores)
+            {
                 host.busy_cores = c.min(host.ncpu);
             }
             if let Some(m) = probe.run("vm_stat", &[]).as_deref().and_then(vm_stat_free_gib) {

@@ -52,7 +52,10 @@ pub(crate) fn capacity_from(host: &str, r: &Reading) -> Option<Capacity> {
     };
     let cpus = r.cpus.max(1) as f64;
     // Busy CPUs, from the percent: no load average anywhere.
-    let load = r.cpu_busy_pct.filter(|b| b.is_finite() && *b >= 0.0).map_or(0.0, |b| cpus * b.min(100.0) / 100.0);
+    let load = r
+        .cpu_busy_pct
+        .filter(|b| b.is_finite() && *b >= 0.0)
+        .map_or(0.0, |b| cpus * b.min(100.0) / 100.0);
     let mem = r.ram_total as f64 / GIB;
     let fraction = r.ram_free_fraction.filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0);
     // The hub takes 1 to 128 characters; a longer name is cut on a character boundary.

@@ -136,18 +136,11 @@ fn calm_samples_is_at_least_one() {
 fn the_dispatch_sources_pressure_replaces_the_sampled_one() {
     let sampled = serde_json::to_value(verdict(13.0, NORMAL, 0.5, 70.0)).unwrap();
     assert_eq!(sampled["formula"]["pressure"], "normal");
-    assert_eq!(
-        sampled["over"],
-        serde_json::json!(["CPU 98% busy >= 90%", "swap +70 MB/min"])
-    );
+    assert_eq!(sampled["over"], serde_json::json!(["CPU 98% busy >= 90%", "swap +70 MB/min"]));
     let newer = with_pressure(&sampled, "warn").unwrap();
     assert_eq!(
         newer["over"],
-        serde_json::json!([
-            "CPU 98% busy >= 90%",
-            "swap +70 MB/min",
-            "memory pressure warn"
-        ])
+        serde_json::json!(["CPU 98% busy >= 90%", "swap +70 MB/min", "memory pressure warn"])
     );
     assert_eq!(newer["pressure"], "warn");
     let critical = with_pressure(&newer, "critical").unwrap();
@@ -204,7 +197,8 @@ fn a_logical_core_budget_says_cores() {
         formula: Formula { cores: "logical".into(), ..Formula::default() },
         ..Budget::default()
     };
-    let sample = crate::Sample { cpu_busy: Some(0.98), logical_cpus: 15, ..crate::Sample::default() };
+    let sample =
+        crate::Sample { cpu_busy: Some(0.98), logical_cpus: 15, ..crate::Sample::default() };
     let v = crate::evaluate("x", &sample, None, &budget);
     assert_eq!(v.over, ["CPU 98% busy >= 90%"]);
 }

@@ -430,15 +430,3 @@ pub(crate) fn swap() -> Option<(u64, u64)> {
     None
 }
 
-/// The 1, 5 and 15 minute load averages.
-#[cfg(unix)]
-pub(crate) fn load() -> Option<[f64; 3]> {
-    let mut l = [0f64; 3];
-    // SAFETY: a writable array of the three entries asked for.
-    (unsafe { libc::getloadavg(l.as_mut_ptr(), 3) } == 3).then_some(l)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn load() -> Option<[f64; 3]> {
-    None
-}

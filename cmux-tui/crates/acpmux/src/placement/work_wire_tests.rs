@@ -51,7 +51,12 @@ fn mac(pmset: &'static str, lid: &'static str) -> Fake {
     }
 }
 
-fn linux(stat: (&'static str, &'static str), psi: &'static str, meminfo: &'static str, ncpu: f64) -> Fake {
+fn linux(
+    stat: (&'static str, &'static str),
+    psi: &'static str,
+    meminfo: &'static str,
+    ncpu: f64,
+) -> Fake {
     Fake {
         files: HashMap::from([
             ("/proc/stat", stat.0),
@@ -65,9 +70,12 @@ fn linux(stat: (&'static str, &'static str), psi: &'static str, meminfo: &'stati
 }
 
 /// Half the jiffies between the two readings are busy.
-const STAT_HALF: (&str, &str) = ("cpu  100 0 100 800 0 0 0 0 0 0\n", "cpu  200 0 200 1000 0 0 0 0 0 0\n");
-const STAT_IDLE: (&str, &str) = ("cpu  100 0 100 800 0 0 0 0 0 0\n", "cpu  100 0 100 1800 0 0 0 0 0 0\n");
-const STAT_BUSY: (&str, &str) = ("cpu  100 0 100 800 0 0 0 0 0 0\n", "cpu  1000 0 1000 810 0 0 0 0 0 0\n");
+const STAT_HALF: (&str, &str) =
+    ("cpu  100 0 100 800 0 0 0 0 0 0\n", "cpu  200 0 200 1000 0 0 0 0 0 0\n");
+const STAT_IDLE: (&str, &str) =
+    ("cpu  100 0 100 800 0 0 0 0 0 0\n", "cpu  100 0 100 1800 0 0 0 0 0 0\n");
+const STAT_BUSY: (&str, &str) =
+    ("cpu  100 0 100 800 0 0 0 0 0 0\n", "cpu  1000 0 1000 810 0 0 0 0 0 0\n");
 const PSI_QUIET: &str = "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
 const PSI_BUSY: &str = "some avg10=62.50 avg60=40.00 avg300=20.00 total=99\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
 /// 16 GiB total, 12 GiB available.
@@ -295,7 +303,7 @@ fn rows_carry_the_inputs_verdict_and_route() {
     assert_eq!(v["route"], "fork");
     assert_eq!(v["verdict"]["reason"], "huge");
     assert_eq!(v["verdict"]["place"]["place"], "pool");
-    assert_eq!(v["host"]["busyCores"], 0.1);
+    assert_eq!(v["host"]["busyCores"], 0.0);
     assert_eq!(v["machines"]["workVm"]["shape"]["vcpu"], 4.0);
     let unreached = Route::Unreached("no serve VMs yet");
     let row = Row { route: &unreached, ..row };

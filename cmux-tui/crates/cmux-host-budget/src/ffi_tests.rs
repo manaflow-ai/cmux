@@ -83,7 +83,8 @@ fn the_level_for_a_verdict_is_a_number() {
 
 #[test]
 fn given_numbers_and_this_host_are_judged() {
-    let input = br#"{"host":"x","sample":{"cpu_busy":0.95,"logical_cpus":15},"swap_mb_per_min":null}"#;
+    let input =
+        br#"{"host":"x","sample":{"cpu_busy":0.95,"logical_cpus":15},"swap_mb_per_min":null}"#;
     // SAFETY: readable bytes.
     let judged = take(unsafe { cmux_host_budget_judge_json(input.as_ptr(), input.len()) }).unwrap();
     assert!(judged.contains(r#""cpu_limit_pct":90.0"#), "{judged}");

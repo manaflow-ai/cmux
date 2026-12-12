@@ -199,7 +199,9 @@ fn a_linux_probe_reads_as_room_full_or_unknown() {
         )
     };
     assert_eq!(linux_headroom(&probe("cpu  110 0 110 1780 0 0 0 0 0 0")), Headroom::Room);
-    let Headroom::Full(over) = linux_headroom(&probe("cpu  900 0 900 800 0 0 0 0 0 0")) else { panic!() };
+    let Headroom::Full(over) = linux_headroom(&probe("cpu  900 0 900 800 0 0 0 0 0 0")) else {
+        panic!()
+    };
     assert!(over[0].starts_with("CPU 100% busy >= 90%"), "{over:?}");
     assert_eq!(linux_headroom("@nproc\n\n@stat\nx\n"), Headroom::Unknown);
     assert_eq!(linux_headroom("sh: nproc: not found"), Headroom::Unknown);

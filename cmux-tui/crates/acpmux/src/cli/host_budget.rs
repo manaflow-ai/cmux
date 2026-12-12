@@ -11,7 +11,8 @@ pub(crate) fn host_pressure_line(p: &Value) -> Option<String> {
         return Some(warning.to_owned());
     }
     let limit = p.get("cpu_limit_pct").and_then(Value::as_f64)?;
-    let busy = p.get("cpu_busy_pct").and_then(Value::as_f64).map_or("?".into(), |b| format!("{b:.0}"));
+    let busy =
+        p.get("cpu_busy_pct").and_then(Value::as_f64).map_or("?".into(), |b| format!("{b:.0}"));
     Some(format!(
         "within budget: CPU {busy}% busy < {limit}% ({} {} cores), memory pressure {}",
         p.get("cores").and_then(Value::as_u64).unwrap_or(0),
