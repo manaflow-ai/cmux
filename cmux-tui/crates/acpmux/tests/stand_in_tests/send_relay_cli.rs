@@ -24,7 +24,9 @@ fn scratch(tag: &str) -> PathBuf {
     // Short: the socket path must stay under the macOS limit.
     let dir = std::env::temp_dir().join(format!("amx-rly-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(project(&dir));
     fs::create_dir_all(dir.join("p")).unwrap();
+    fs::create_dir_all(project(&dir)).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     let relay = dir.join("relay");
     fs::write(
@@ -57,6 +59,13 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
+/// The CLI's implicit session folder, beside the state folder so the product guard accepts it.
+fn project(dir: &Path) -> PathBuf {
+    let mut name = dir.file_name().unwrap_or_default().to_owned();
+    name.push("-p");
+    dir.with_file_name(name)
+}
+
 fn cli_with(dir: &Path, args: &[&str], stdin: Option<&str>) -> Output {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::StandIn, &[]);
     cmd.args(args)
@@ -65,7 +74,7 @@ fn cli_with(dir: &Path, args: &[&str], stdin: Option<&str>) -> Output {
         .env("ACPMUX_SEND_CLASS", "stale-inherited-class")
         .env_remove("ACPMUX_FROM")
         .env_remove("ACPMUX_SESSION_ID")
-        .current_dir(dir.join("p"))
+        .current_dir(project(&dir))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -105,6 +114,7 @@ impl Drop for Shutdown<'_> {
     fn drop(&mut self) {
         let _ = cli(self.0, &["daemon", "shutdown", "--end-agents"]);
         let _ = fs::remove_dir_all(self.0);
+        let _ = fs::remove_dir_all(project(self.0));
     }
 }
 
@@ -149,7 +159,7 @@ fn a_target_nobody_here_resolves_goes_to_the_relay_and_a_session_here_never_does
     let count = relayed(&dir).len();
 
     // Text only: --attach to such a target is refused, and nothing is relayed.
-    fs::write(dir.join("p/notes.md"), b"# notes\n").unwrap();
+    fs::write(project(&dir).join("notes.md"), b"# notes\n").unwrap();
     let attach = cli(&dir, &["send", "--no-wait", "far/coordinator", "x", "--attach", "notes.md"]);
     assert_eq!(attach.status.code(), Some(2), "{}", text(&attach));
     assert!(String::from_utf8_lossy(&attach.stderr).contains("text only"), "{}", text(&attach));
@@ -190,12 +200,17 @@ fn a_stalled_relay_is_killed_at_the_send_deadline_with_its_process_group() {
     )
     .unwrap();
 
+    // Keep daemon startup outside the send's one-second relay deadline. The assertion below is
+    // about killing the stalled relay process group, not about racing a cold daemon start.
+    let started = cli(&dir, &["daemon", "start"]);
+    assert!(started.status.success(), "daemon start: {}", text(&started));
+
     let mut command = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[]);
     command
         .args(["send", "--timeout", "1", "far/coordinator", "hello"])
         .env("ACPMUX_HOME", &dir)
         .env("ACPMUX_LOGIN_ENV", "0")
-        .current_dir(dir.join("p"))
+        .current_dir(project(&dir))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -245,7 +260,7 @@ fn w5s_a_subagents_relayed_send_names_the_subagent_as_a_label() {
             .env_remove("ACPMUX_FROM")
             .env_remove("ACPMUX_CALLER_SUBAGENT")
             .envs(env.iter().filter(|(_, v)| !v.is_empty()))
-            .current_dir(dir.join("p"))
+            .current_dir(project(&dir))
             .stdin(Stdio::null());
         // The name reaches the relay as it is, from `ACPMUX_FROM` here or from `--from`: the
         // daemon's check of a `--from` name (`hub/digest.rs`) runs only on a send it takes, never
@@ -490,7 +505,7 @@ fn write_kept_listing(dir: &Path) {
 
 /// What a stall leg lists: plain `ls` with no kept listing (waits the far budget), `ls --machine
 /// local` (no far reads), or plain `ls` with a kept listing (served, no wait).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     Cold,
     Local,
@@ -521,6 +536,11 @@ fn stall_leg(dir: &Path, label: &str, runs: usize, hogs: usize, mode: Mode) -> L
     let mut outcomes = std::collections::BTreeMap::<String, usize>::new();
     for n in 0..runs * 2 {
         let json_out = n % 2 == 1;
+        // The first cold miss leaves a marker that later calls report as "no answer yet" while
+        // the detached refresh owns the relay lease. This test intentionally reuses one daemon
+        // and home across mode legs, so derive the expected diagnostic from that persisted state
+        // instead of treating each leg's first call as a fresh home.
+        let cold_miss_before = mode == Mode::Cold && !dir.join("relay-ls-cache.missed").exists();
         let args: &[&str] = match (mode, json_out) {
             (Mode::Local, true) => &["--json", "ls", "--machine", "local"],
             (Mode::Local, false) => &["ls", "--all", "--machine", "local"],
@@ -548,7 +568,8 @@ fn stall_leg(dir: &Path, label: &str, runs: usize, hogs: usize, mode: Mode) -> L
             }
         } else {
             let want = match mode {
-                Mode::Cold => Some("not read within 1.5s; not listed"),
+                Mode::Cold if cold_miss_before => Some("not read within 0.6s; not listed"),
+                Mode::Cold => Some("no answer yet, refreshing; not listed"),
                 Mode::Local => None,
                 Mode::Warm => Some("from the last listing, refreshing"),
             };
