@@ -106,7 +106,7 @@ public nonisolated struct DevFrameStats: Equatable, Sendable {
 
     /// The nearest-rank percentile of an ascending list.
     static func percentile(_ sorted: [Double], _ p: Double) -> Double {
-        let rank = Int((p * Double(sorted.count)).rounded(.up))
+        let rank = (p * Double(sorted.count)).rounded(.up).saturatedInteger(Int.self) ?? 0
         let offset = min(sorted.count - 1, max(0, rank - 1))
         return sorted.dropFirst(offset).first ?? 0
     }
