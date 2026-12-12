@@ -1257,6 +1257,14 @@ mark {
   --accounts-mark-width: var(--page-size-20);
 }
 
+.accounts-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .accounts-mark {
   display: inline-flex;
   flex: none;

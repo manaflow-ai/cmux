@@ -2905,6 +2905,61 @@
   align-items: center;
 }
 
+:root[data-settings-look="refined"] .settings [data-card="cmux-account"] .accounts-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (min-width: 641px) {
+  /* Align Active Team's selector edge-to-edge with the Account action buttons directly above it. */
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] > .rows {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    column-gap: var(--look-row-gap);
+  }
+
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] > .rows > .row {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    align-content: center;
+  }
+
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] > .rows > .row > .row-main {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    align-items: center;
+    column-gap: inherit;
+  }
+
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] > .rows > .row > .accounts-body {
+    grid-column: 1 / -1;
+  }
+
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] .accounts-row .row-control {
+    justify-self: end;
+    max-width: none;
+    margin-left: 0;
+  }
+
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] .accounts-teams .row-control {
+    width: 100%;
+    max-width: none;
+    margin-left: 0;
+  }
+
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] .accounts-teams .row-control > .select,
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] .accounts-teams .row-control .ui-select,
+  :root[data-settings-look="refined"] .settings [data-card="cmux-account"] .accounts-teams .row-control .ui-select-button {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
 :root[data-settings-look="refined"] .settings .accounts-service-icon {
   width: 32px;
   height: 32px;
