@@ -47,7 +47,6 @@ struct PageFactory {
         PageConnectionWatch(page: page, store: services.machines.local.store).start()
         return page
     }
-
     /// The Stashed Tabs page (``StashPageProvider``): the daemon's `stash.list` and `stash.import`
     /// through the relay, restore and delete in the app. `route` `#/import` opens its OneTab box.
     func stashWebPage(route: String?) -> PageWebView? {
@@ -59,7 +58,6 @@ struct PageFactory {
         PageConnectionWatch(page: page, store: services.machines.local.store).start()
         return page
     }
-
     /// The Feed page (plans/cmux-next/feed-page.md) on `route` (`#/needs-you` for Chief Home, `#/inbox` for the Feed top page); nil only when the page resources
     /// are missing. `cmux.feed.` goes to the daemon's feed client through the page relay, `cmux.app.` runs the page's actions (open an item, a
     /// GitHub action, Settings), `cmux.settings.hub.` (with Chief's `hub`) its integrations hub approval cards.
@@ -73,7 +71,6 @@ struct PageFactory {
         PageConnectionWatch(page: page, store: services.machines.local.store).start()
         return page
     }
-
     var integrationsHub: SettingsIntegrationsHub { SettingsIntegrationsHub(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, answerApproval: HubApprovalAnswer.poster(auth: services.cloud.auth) { [weak services] in services.map { !$0.registry.disabledFeatures.contains(.cloud) && $0.cloud.mayCallCloud } ?? false }) } // Settings > Integrations and Chief's cards; answers carry the Cloud bearer
     /// The App Store page (react-pages.md 3, apps-web-DESIGN.md) on `route` (`#/discover?app=<id>`,
     /// `#/installed`); nil only when the page resources are missing.
@@ -89,7 +86,6 @@ struct PageFactory {
         PageConnectionWatch(page: page, store: services.machines.local.store).start()
         return page
     }
-
     /// The App Store's `cmux.apps.*` calls: the daemon relay behind the native consent card of
     /// ``AppsPageConfirmations`` (the card reads the listing first so it can name the scopes). The
     /// App Store page and the `app.install` / `app.remove` actions (CLI, palette, MCP) share it, so
@@ -107,7 +103,6 @@ struct PageFactory {
             return AppsPageConfirmations().confirmation(op: op, params: params, detail: detail, fromPage: fromPage)
         }
     }
-
     /// The Cloud app page (cmux.cloud) with the machine list layout from Debug Settings. Its
     /// namespace runs on the Cloud app server through the local daemon (``CloudPageProvider``);
     /// sign-in and sign-out run the app's own account flow after the native sheet.
@@ -125,7 +120,6 @@ struct PageFactory {
         if let page { PageConnectionWatch(page: page, store: services.machines.local.store).start() }
         return page
     }
-
     /// The Cloud page's provider for `cloud`: the Cloud app server's ops through the credential relay.
     static func cloudProvider(cloud account: CloudService) -> CloudPageProvider {
         CloudPageProvider(op: account.appOps,
@@ -136,7 +130,6 @@ struct PageFactory {
                                                              team: account?.auth.teamID, signInBackend: account?.configuration.signInBackendLine)
                           })
     }
-
     /// Settings' engine options: WebKit, so an open claims the pool's painted spare (``PageWebKitReason/pooledInstantOpen``).
     static let settingsEngineOptions = PageEngineOptions(requiresWebKit: .pooledInstantOpen)
 

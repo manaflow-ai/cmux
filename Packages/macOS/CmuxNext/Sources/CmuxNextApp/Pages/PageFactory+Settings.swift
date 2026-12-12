@@ -2,11 +2,9 @@ import AppKit; import CmuxNextAccounts; import CmuxNextActions; import CmuxNextA
 import CmuxNextCloudUI; import CmuxNextDaemon; import CmuxNextDaemonService; import CmuxNextDesign; import CmuxNextHistoryPages; import CmuxNextHomeEngine; import CmuxNextKeys
 import CmuxNextMacScreen; import CmuxNextPages; import CmuxNextRemoteLocalhostService; import CmuxNextServer; import CmuxNextSettings; import CmuxNextSettingsWindow; import CmuxNextSidebarActions
 import CmuxNextTerminal; import CmuxNextUpdater; import Foundation; import UniformTypeIdentifiers; import CmuxNextMobileHost; import CmuxNextWebUpdates
-
 extension PageFactory {
     private func makeSettingsPageParts() -> (SettingsPageProvider, AppPageNativeProvider, [PageRoute], SettingsBackdropThumbnails)? {
-        guard let settings = services.settings else { return nil }
-        let native = AppPageNativeProvider(services: services, page: .settings)
+        guard let settings = services.settings else { return nil }; let native = AppPageNativeProvider(services: services, page: .settings)
         let provider = makeSettingsProvider(settings: settings, native: native)
         let museumArt = configureSettingsAppearance(provider: provider, settings: settings)
         let routes = makeSettingsRoutes(provider: provider, native: native, museumArt: museumArt)
@@ -18,8 +16,7 @@ extension PageFactory {
             museum: museumArt,
             iconPNG: { [weak services] icon in
                 await SettingsIconAssets.png(icon, owner: services?.machines.local)
-            })
-        return (provider, native, routes, dynamicResources)
+            }); return (provider, native, routes, dynamicResources)
     }
 
     private func makeSettingsProvider(settings: SettingsController, native: AppPageNativeProvider) -> SettingsPageProvider {
