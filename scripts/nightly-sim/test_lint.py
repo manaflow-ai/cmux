@@ -126,7 +126,7 @@ def test_script_path_is_resolved_from_the_step_working_directory():
             "uses": "actions/checkout@v6",
         }, {
             "name": "Check webviews bindings",
-            "working-directory": "${{ env.WEB_SOURCE_ROOT }}/webviews",
+            "working-directory": "${{ github.workspace }}/webviews",
             "run": "node scripts/check-duplicate-bindings.mjs",
         })
         assert not [f for f in lint.lint(w, root, None) if f["rule"] == "script-missing"]
