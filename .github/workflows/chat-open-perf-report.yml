@@ -56,11 +56,6 @@ env:
 
 jobs:
   ci-infra-overlay:
-    # A newer event's run cancels this fetch like the job it feeds, in a group of its own with that job's label-event
-    # split (tests/test_ci_pr_runs_cancel_superseded.py: a superseded run holds no runner).
-    concurrency:
-      group: chat-open-perf-report-overlay-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: chat-open-perf-report

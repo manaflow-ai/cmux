@@ -32,11 +32,6 @@ jobs:
     # never runs on pull_request_target), so it never fetches it either: the overlay's fetch jobs hold a deploy key
     # and an owned Linux label (tests/test_ci_fork_runner_routing.py).
     if: ${{ github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository }}
-    # A newer event's run cancels this fetch like the job it feeds, in a group of its own with that job's label-event
-    # split (tests/test_ci_pr_runs_cancel_superseded.py: a superseded run holds no runner).
-    concurrency:
-      group: merge-freeze-overlay-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok' && format('-label-{0}', github.run_id) || '' }}
-      cancel-in-progress: true
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: merge-freeze
