@@ -1583,8 +1583,9 @@ export type AcpmuxSnapshot = {
   /** First request past its progress threshold while the socket stayed open. */
   daemonWaitingSince?: number;
   /// Origin acpmux names in `initialize` (`_meta.acpmux.origin`): `remote` gets Web rules (no
-  /// Codex/opencode, remoteEditing.ts); `unknown` is an older acpmux. Unset in fixtures.
-  origin?: "local" | "remote" | "peer" | "unknown";
+  /// Codex/opencode, remoteEditing.ts). `pending` awaits initialize. `unknown` is a reply without a usable origin.
+  /// Unset in fixtures.
+  origin?: "local" | "remote" | "peer" | "pending" | "unknown";
   /// Connection takes the folder trust answer despite being `remote`: the app's wire to another
   /// machine lists `acp.trust.set` (cx-1bhjj); acpmux never does, so remote browsers can't answer.
   answersTrust?: boolean;
