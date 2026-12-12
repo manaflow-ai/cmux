@@ -37,8 +37,8 @@ extension SidebarBridge {
     /// Machine `machineID`'s link for an agent pane's composer strip: the header's same word (a link on its way reads connected).
     static func paneLink(_ machineID: String, in machines: MachineRegistry) -> AgentPaneMachineLink.State? {
         machineHeader(machineID, in: machines).map {
-            let status: SidebarMachine.Status = SidebarPlaceholderGrace.isOnItsWay($0.status) ? .connected : $0.status
-            return AgentPaneMachineLink.State(machine: machineID, link: status.linkState.rawValue, words: status.words, status: $0.status.rawValue, detail: $0.status.linkState == .offline && machines.sshSession(machineID)?.autoConnect == false ? RemoteStrings.chatHostDisconnected($0.name) : nil) // a host the person disconnected: the chat names it and its Connect
+            let status: SidebarMachine.Status = SidebarPlaceholderGrace.isOnItsWay($0.status) ? .connected : $0.status, held = $0.status.linkState == .offline && machines.sshSession(machineID)?.autoConnect == false
+            return AgentPaneMachineLink.State(machine: machineID, link: status.linkState.rawValue, words: status.words, status: $0.status.rawValue, detail: held ? RemoteStrings.chatHostDisconnected($0.name) : nil, personDisconnected: held) // a host the person disconnected: the chat names it and its Connect
         }
     }
 

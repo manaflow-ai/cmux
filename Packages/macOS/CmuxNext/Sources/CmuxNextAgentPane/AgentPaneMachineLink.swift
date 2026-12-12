@@ -24,14 +24,19 @@ public final class AgentPaneMachineLink {
         public var detail: String?
         /// When the app next connects an ended link on its own (``EndedLinkRetry``); nil when none is due.
         public var retryAt: Date?
+        /// The person disconnected this machine (an SSH host whose Disconnect stands): only the person connects it
+        /// again, and the page says `detail` (which names it and its Connect) at once.
+        public var personDisconnected: Bool
 
-        public init(machine: String, link: String, words: String, status: String? = nil, detail: String? = nil, retryAt: Date? = nil) {
+        public init(machine: String, link: String, words: String, status: String? = nil, detail: String? = nil, retryAt: Date? = nil,
+                    personDisconnected: Bool = false) {
             self.machine = machine
             self.link = link
             self.words = words
             self.status = status
             self.detail = detail
             self.retryAt = retryAt
+            self.personDisconnected = personDisconnected
         }
 
         var json: CmuxNextSettings.JSONValue {
@@ -40,6 +45,7 @@ public final class AgentPaneMachineLink {
             if let detail { object["detail"] = .string(detail) }
             // Epoch ms, as the page reads it (machineLink.ts `retryAt`).
             if let retryAt { object["retryAt"] = .number((retryAt.timeIntervalSince1970 * 1000).rounded()) }
+            if personDisconnected { object["personDisconnected"] = .bool(true) }
             return .object(object)
         }
 

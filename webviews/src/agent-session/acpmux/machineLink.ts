@@ -10,6 +10,8 @@ export type MachineLink = {
   status?: string;
   detail?: string;
   retryAt?: number;
+  /// The person disconnected this machine (an SSH host whose Disconnect stands): `detail` names it and its Connect.
+  personDisconnected?: true;
 };
 
 let current: MachineLink | null = null;
@@ -23,7 +25,8 @@ export function setMachineLink(value: unknown): void {
     next?.words === current?.words &&
     next?.status === current?.status &&
     next?.detail === current?.detail &&
-    next?.retryAt === current?.retryAt
+    next?.retryAt === current?.retryAt &&
+    next?.personDisconnected === current?.personDisconnected
   )
     return;
   current = next;
@@ -44,6 +47,7 @@ export function readMachineLink(value: unknown): MachineLink | null {
     ...(status ? { status } : {}),
     ...(detail ? { detail } : {}),
     ...(retryAt !== undefined ? { retryAt } : {}),
+    ...(raw.personDisconnected === true ? { personDisconnected: true as const } : {}),
   };
 }
 

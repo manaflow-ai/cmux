@@ -99,13 +99,13 @@ test("a machine the person disconnected is said at once in the app's words, whic
   const link: PeerLink = { machine: "build-box", link: "offline" };
   const words = "You disconnected build-box. Connect it in the sidebar to use this chat.";
   try {
-    setMachineLink({ machine: "ssh-1", link: "offline", words: "Offline", status: "offline", detail: words });
+    setMachineLink({ machine: "ssh-1", link: "offline", words: "Offline", status: "offline", detail: words, personDisconnected: true });
     await act(async () => root!.render(<MachineLinkStatus link={link} look="bare" quietMs={10_000} />));
     expect(container.querySelector("[data-said]")).not.toBeNull();
     expect(container.querySelector(".acpmux-machine-link-state")?.textContent).toBe(words);
     expect(container.querySelector(".acpmux-machine-link-name")?.textContent).toBe("");
-    // No reason from the app (a link that dropped on its own): quiet until the bound, as before.
-    setMachineLink({ machine: "ssh-1", link: "offline", words: "Offline", status: "offline" });
+    // A reason the person did not cause (a link that dropped, a Cloud stage failure): quiet until the bound, as before.
+    setMachineLink({ machine: "ssh-1", link: "offline", words: "Offline", status: "offline", detail: "stage failed" });
     await act(async () => root!.render(<MachineLinkStatus link={{ ...link }} look="bare" quietMs={10_000} />));
     expect(container.querySelector("[data-said]")).toBeNull();
   } finally {

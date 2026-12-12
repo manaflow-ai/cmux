@@ -25,7 +25,7 @@ public nonisolated enum TerminalStreamTrace {
 
     /// The last printable characters of `data` (where a numbered line ends), so a trace line places the output.
     public static func tail(_ data: Data) -> String {
-        String(decoding: data.suffix(28), as: UTF8.self).map { $0.isASCII && !$0.isNewline && $0 != "\u{1b}" ? $0 : "." }
+        String(decoding: data.suffix(28), as: UTF8.self).map { (0x20..<0x7f).contains($0.asciiValue ?? 0) ? $0 : "." }
             .reduce(into: "") { $0.append($1) }
     }
 }

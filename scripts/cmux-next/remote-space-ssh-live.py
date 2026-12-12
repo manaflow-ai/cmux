@@ -976,28 +976,35 @@ class LaunchLinkHold:
     never raced: without it a fast link listed the host before the first sample (rs-int-17 run 7: UNVERIFIED)."""
 
     def __init__(self, old_pid):
-        self.old_pid, self.stopped, self.done = old_pid, [], threading.Event()
+        self.old_pid, self.stopped, self.argv, self.done = old_pid, [], {}, threading.Event()
+        self.lock = threading.Lock()
         self.thread = threading.Thread(target=self.hold, daemon=True)
         self.thread.start()
 
     def hold(self):
-        while not self.done.wait(0.05):  # the scan interval of the rig's own watcher thread
+        while not self.done.wait(0.05):  # the rig's own watcher thread: how often it looks for a new ssh
             if app.pid == self.old_pid:
                 continue
             for _, r in link_ssh(descendants(app.pid)):
-                if r[0] not in self.stopped:
+                with self.lock:
+                    if self.done.is_set() or r[0] in self.argv:
+                        continue
                     try:
                         os.kill(r[0], signal.SIGSTOP)
                         self.stopped.append(r[0])
+                        self.argv[r[0]] = r[2]
                     except ProcessLookupError:
                         pass
 
     def release(self):
-        self.done.set()
+        """Continues every ssh it stopped whose pid still runs the same command, whatever its parent is now (the app
+        may have ended its carrier, or crashed): none stays stopped, and a reused pid is never signalled."""
+        with self.lock:
+            self.done.set()
         self.thread.join(5)
-        live = {r[0] for _, r in link_ssh(descendants(app.pid))}
-        for pid in self.stopped:
-            if pid in live:
+        for pid, argv in self.argv.items():
+            now = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout.strip()
+            if now and now == argv.strip():
                 try:
                     os.kill(pid, signal.SIGCONT)
                 except ProcessLookupError:
@@ -2158,9 +2165,10 @@ def removed_host():
     Space page's bind) and holds the run's window W1, Space B is bound by its default session only (`room update`) and
     holds W2, made by New Window in Space B, whose only workspace is a new one there (a window with no workspace in
     another Space, which has no Space to fall back to). W3 is a window of another Space instance (New Window) in Space C
-    of its instance, bound to the host, holding only a host workspace. After the Forget, within 30 s, W1 leaves for a
-    Space of This Mac that shows a workspace, W2 does the same or closes with its last workspace, and W3 leaves for its
-    own instance's first Space or closes; no window selects or draws one of This Mac in A, B or C; a switch into A is
+    of its instance, bound to the host, holding a host workspace and its workspace of This Mac moved into C (so it has no
+    Space to fall back to and does not close). After the Forget, within 30 s, W1 leaves for a Space of This Mac that
+    shows a workspace, W2 does the same or closes with its last workspace, and W3 leaves for its own instance's first
+    Space (W3 closing: UNVERIFIED); no window selects or draws one of This Mac in A, B or C; a switch into A is
     refused. Then the
     app quits keeping its sessions and launches: no open window is in A, B or C, W1 (W2 and W3 unless closed) is back, and a
     switch into A is still refused. Last, the host comes back through the product's own add path (`remote.connect`, as T1), never a
@@ -2231,33 +2239,36 @@ def removed_host():
                       w1_row={k: row_of(w1).get(k) for k in ("space", "selected", "workspaces")},
                       w2_row={k: row_of(w2).get(k) for k in ("space", "selected", "workspaces")}, **evidence)
     # W3 (round 18): a window of another Space instance in a Space of the host. New Window starts an instance with its
-    # own first Space S3; `room create` with W3 in front puts Space C in that instance (W3 entering C proves it: a switch
-    # into another instance's Space leaves the window where it is). W3's workspace in S3 is closed once W3 shows a host
-    # workspace in C, so W3 holds nothing in another Space: after the Forget it must leave C for a Space of its own
-    # instance (S3, a new workspace of This Mac there), or close with its last workspace; never stay in C because the
-    # Space it was sent to (the Default Space, the main instance's) shows in another window.
+    # own first Space S3; the app's New Space with W3 in front puts Space C in that instance (the CLI's `room create`
+    # writes the daemon's record only: the main instance; W3 entering C proves it, since a switch into another
+    # instance's Space leaves the window where it is). W3's workspace of This Mac moves from S3 into C (Move to Space:
+    # a pin to C) once W3 is in C, bound to the host, so after the Forget W3 still holds a workspace
+    # (it does not close with its last one, as W2 does) and none that another Space lists: no Space to fall back to, so
+    # the removed host's Space sends it away (`spaceAway`). It must leave C for a Space of its own instance (S3, never
+    # the Default Space of the main instance, where a switch shows that Space in another window and leaves W3 in C), and
+    # C never shows it a workspace of This Mac. W3 closing instead leaves the instance case not exercised: UNVERIFIED.
     before3 = set(window_ids())
     act("newWindow")
-    w3 = wait(lambda: next(iter(set(window_ids()) - before3 - {w2}), None), "the R16 window of a new instance", 30)
+    w3 = wait(lambda: next(iter(set(window_ids()) - before3), None), "the R16 window of a new instance", 30)
     s3 = row_of(w3).get("space") if w3 else None
     s3_workspaces = list((w3 and wait(lambda: row_of(w3).get("workspaces"), "W3's first workspace", 20)) or [])
     evidence.update(w3=w3, space_s3=s3, w3_front=bool(w3) and bring_to_front(w3))
     name_c = f"rs-proof-removed-c {opts.tag} {RUN}"
-    cli(["room", "create", "--name", name_c])
+    evidence["w3_new_space"] = str(act("space.new", {"name": name_c}) if front_window() == w3 else "W3 not in front")[:200]
     c = wait(lambda: find_space(name_c), "the R16 Space c", 20)
     if not w3 or not s3 or s3 in (a, b, "default") or not c or cli(["room", c, "update", "--default-session", real])[0] != 0:
         return record("reconnect", "R16", "UNVERIFIED", why="New Window made no window in a Space of its own, or Space C could not be made or bound",
                       w3_row={k: row_of(w3).get(k) for k in ("space", "selected", "workspaces")} if w3 else None, space_c=c, **evidence)
     evidence["space_c"] = c
     act("space.switch", {"space": c}, target={"kind": "window", "id": w3})
-    if not wait(lambda: in_host(w3, c), "W3 shows a host workspace in C", 60):
-        return record("reconnect", "R16", "UNVERIFIED", why="W3 did not show a host workspace in C (C is not in W3's Space instance)",
+    if not wait(lambda: row_of(w3).get("space") == c, "W3 in C", 30):
+        return record("reconnect", "R16", "UNVERIFIED", why="W3 did not enter C (C is not in W3's Space instance)",
                       w3_row={k: row_of(w3).get(k) for k in ("space", "selected", "workspaces")}, **evidence)
-    for w in s3_workspaces:
-        act("closeWorkspace", {"confirm": True}, target={"kind": "workspace", "id": w}, focus=False)
-    alone3 = lambda: not [x for x in row_of(w3).get("workspaces") or [] if x not in host_keys()]  # noqa: E731
-    if not wait(lambda: alone3() and in_host(w3, c), "W3 holds only host workspaces, in C", 30):
-        return record("reconnect", "R16", "UNVERIFIED", why="W3 still holds a workspace of another Space, or left C",
+    evidence["w3_moved"] = [str(act("workspace.moveToSpace", {"space": c}, target={"kind": "workspace", "id": w}, focus=False))[:160]
+                            for w in s3_workspaces]
+    kept3 = lambda: row_of(w3).get("space") == c and all(w in (row_of(w3).get("workspaces") or []) for w in s3_workspaces)  # noqa: E731
+    if not wait(kept3, "W3 in C, holding its moved workspace", 30):
+        return record("reconnect", "R16", "UNVERIFIED", why="W3 left C or lost its workspace of This Mac on the move to C",
                       w3_row={k: row_of(w3).get(k) for k in ("space", "selected", "workspaces")}, **evidence)
     bring_to_front(w1)
     forgot = act("remote.forget", {"confirm": True}, target={"kind": "machine", "id": row.get("id")}, focus=False)
@@ -2278,7 +2289,7 @@ def removed_host():
     w2_closed, w3_closed = w2 not in window_ids(), w3 not in window_ids()
     landed = last.get(w1, {}).get("selected") in keys_here and (w2_closed or last.get(w2, {}).get("selected") in keys_here) \
         and (w3_closed or last.get(w3, {}).get("selected") in keys_here)
-    evidence.update(w2_closed_with_its_workspaces=w2_closed, w3_closed_with_its_workspaces=w3_closed,
+    evidence.update(w2_closed_with_its_workspaces=w2_closed, w3_closed=w3_closed,
                     w3_last={k: last.get(w3, {}).get(k) for k in ("space", "selected", "shows")})
     evidence.update(left=left, landed_on_this_mac=landed, this_mac_in_removed=bad[:4], last=list(last.values()),
                     waiting=sum(1 for x in samples if x["shows"] == "connecting"))
@@ -2315,6 +2326,9 @@ def removed_host():
         if made_here in window_ids():
             bring_to_front(made_here) and act("closeWindow")
     bring_to_front(w1)
+    if ok and w3_closed:
+        return record("reconnect", "R16", "UNVERIFIED", why="W3 closed at the Forget although it held a workspace of This Mac: the "
+                      "other instance's leave (spaceAway) was not exercised", **evidence)
     check("reconnect", "R16", ok, **evidence)
 
 
@@ -2367,26 +2381,36 @@ def r15_ends(term, terminal_id, tag):
     get the lines), its output stream's end offset and tail, and the clients attached to it (is the app's view
     attached); the app's view of the pane (attach phase, link, its numbers in viewport and scrollback) and the input
     journal's attach transitions of its surface (opened, replay, ended, reconnect)."""
+    try:  # evidence only: a reply of another shape never costs R15 its verdict
+        return r15_ends_read(term, terminal_id, tag)
+    except Exception as error:  # noqa: BLE001
+        return {"error": repr(error)[:300]}
+
+
+def r15_ends_read(term, terminal_id, tag):
+    def as_json(text, kind):
+        try:
+            value = json.loads(text or "null")
+        except ValueError:
+            return kind()
+        return value if isinstance(value, kind) else kind()
     host_lines = [int(n) for n in re.findall(rf"{re.escape(tag)}-(\d{{6}})", host_cli(["terminal", terminal_id, "screen", "read", "--lines", "400"]))]
-    try:
-        out = json.loads(host_cli(["--json", "terminal", terminal_id, "output", "read", "--max-bytes", "200"]) or "{}")
-    except ValueError:
-        out = {}
-    try:
-        clients = json.loads(host_cli(["--json", "client", "list"]) or "[]")
-    except ValueError:
-        clients = []
+    end = as_json(host_cli(["--json", "terminal", terminal_id, "output", "read", "--after", "end", "--max-bytes", "1"]), dict).get("end_offset")
+    end = int(end) if str(end).isdigit() else None  # the CLI writes the offset as a string
+    after = str(max(0, end - 200)) if isinstance(end, int) else "0"  # the stream's last 200 bytes, not its oldest
+    out = as_json(host_cli(["--json", "terminal", terminal_id, "output", "read", "--after", after, "--max-bytes", "200"]), dict)
+    clients = [c for c in as_json(host_cli(["--json", "client", "list"]), list) if isinstance(c, dict)]
     pane = next((p for w in rpc("debug.surfaces", {"text": False}).get("windows") or [] for p in w.get("panes") or []
                  if p.get("selected_tab") == term), {})
-    surface = str(pane.get("surface") or pane.get("surface_id") or "")
+    names = [x for x in (terminal_id, str(pane.get("terminal_id") or "")) if x]  # the journal names the terminal, not the surface dict
     journal = [e for e in (rpc("debug.journal", {"last": 400}).get("entries") or [])
-               if "attach" in json.dumps(e) and (not surface or surface in json.dumps(e))][-24:]
+               if "attach" in json.dumps(e) and any(x in json.dumps(e) for x in names)][-24:]
     view = r15_numbers(term, tag, scrollback=False)
     return {"host": {"first": host_lines[:1], "last": host_lines[-1:], "count": len(host_lines),
-                     "end_offset": out.get("end_offset"), "tail": str(out.get("text") or "")[-60:],
+                     "end_offset": end, "tail": str(out.get("text") or "")[-60:],
                      "clients_attached": [c.get("id") for c in clients if terminal_id in (c.get("attached_terminal_ids") or [])],
                      "clients": len(clients)},
-            "app": {"attach": pane.get("attach"), "link": pane.get("link"), "surface": surface or None,
+            "app": {"attach": pane.get("attach"), "link": pane.get("link"), "surface": str(pane.get("surface"))[:400],
                     "viewport_last": view[-1:], "pane": {k: pane.get(k) for k in ("terminal_id", "host_pid", "status", "connection") if k in pane}},
             "journal": journal}
 
@@ -2443,7 +2467,7 @@ terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this ch
         if not program_pid:
             return record("reconnect", "R15", "UNVERIFIED", why="the program did not start in the host terminal", tab=term,
                           text=terminal_text(term)[-400:])
-        if not wait(lambda: len(r15_numbers(term, tag)) >= 20, "numbered lines in the app", 30):
+        if not wait(lambda: len(r15_numbers(term, tag, scrollback=False)) >= 20, "numbered lines in the app", 30):
             return record("reconnect", "R15", "UNVERIFIED", why="the app showed no numbered lines before the restart",
                           text=terminal_text(term)[-400:])
         found, rows = session_daemons()
@@ -2467,6 +2491,7 @@ terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this ch
             return record("reconnect", "R15", "UNVERIFIED", why="the daemon was not ended (its argv changed, or the kill failed)",
                           pid=daemon_pid, argv=argv, reply=killed)
         kill_at, paused_at = int(killed[1]), int(killed[2])
+        S.setdefault("r15_started", killed_at)  # the stream trace's start, kept even when a later step raises
         links = []
 
         def restarted():
@@ -2484,8 +2509,9 @@ terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this ch
         server_after = serving() if serving else None
         truth = [int(n) for n in ssh(f"cat {shlex.quote(files['truth'])}").split() if n.isdigit()]
         last = truth[-1] if truth else None
-        S.setdefault("r15_started", killed_at)
-        shown_last = wait(lambda: last is not None and last in r15_numbers(term, tag), "the app shows the last line", 60) if back else None
+        # Polls read the viewport (the last line shows there); the whole scrollback is read once, after (a scrollback
+        # read of every pane holds the main actor and each surface's lock: polled, it would load the path it measures).
+        shown_last = wait(lambda: last is not None and last in r15_numbers(term, tag, scrollback=False), "the app shows the last line", 60) if back else None
         nums, after = r15_numbers(term, tag), tab_row(term) or {}
         ends = r15_ends(term, before.get("terminal") or "", tag)  # both ends, after the wait (where a missing line stopped)
         surfaces = [p for w in rpc("debug.surfaces", {"text": False}).get("windows") or [] for p in w.get("panes") or []
@@ -2554,7 +2580,7 @@ try:
             verdict = results.get(("reconnect", "R15"), ("UNVERIFIED",))[0]
             loop.append(verdict)
             note("R15 loop", run=i + 1, of=opts.r15_loop, verdict=verdict)
-            if verdict == "FAIL":
+            if verdict == "FAIL" or loop[-2:] == ["UNVERIFIED", "UNVERIFIED"]:  # a FAIL, or the host not coming back
                 break
         results[("reconnect", "R15")] = ("FAIL" if "FAIL" in loop else "PASS" if loop and all(v == "PASS" for v in loop) else "UNVERIFIED", {})
         note("R15 loop result", verdicts=loop)

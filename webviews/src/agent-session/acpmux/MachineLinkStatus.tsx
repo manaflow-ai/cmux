@@ -22,8 +22,8 @@ export type MachineLinkLook = "dot" | "words" | "named" | "bare";
 /// asks acpmux to redial it on its own (`onReconnect`, on the shared backoff, autoRetry.ts): no
 /// Reconnect button, since redialing is no one's decision (Leo, 2026-11-22: "vacuous decisions like
 /// that should be just done"). A reason acpmux knows (a refused sign-in, an update, this Mac's
-/// network) is said. A chat on this Mac draws nothing (`link` null). A machine the app says is down
-/// with its reason (`detail`: an SSH host the person disconnected) says the app's words at once,
+/// network) is said. A chat on this Mac draws nothing (`link` null). A machine the person disconnected
+/// (the app's `personDisconnected`: an SSH host whose Disconnect stands) says the app's `detail` at once,
 /// which name the computer and where its Connect is: the app connects it again only when the person
 /// asks (R13: a chat's reconnect undid the Disconnect).
 ///
@@ -45,7 +45,8 @@ export function MachineLinkStatus({
 }) {
   const t = useT();
   const app = useMachineLink();
-  const disconnected = link !== null && link.link === "offline" && !link.stuck && app?.link === "offline" ? app.detail : undefined;
+  const disconnected =
+    link !== null && link.link === "offline" && !link.stuck && app?.personDisconnected ? app.detail : undefined;
   useLinkRedial(link, onReconnect);
   // Automatic connecting/reconnecting never needs a progress line (Leo, 2026-11-16: "pls no messages
   // like this"). An offline link is said only after the existing ten-second bound. A refused sign-in
