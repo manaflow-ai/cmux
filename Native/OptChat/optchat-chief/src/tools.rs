@@ -96,7 +96,7 @@ impl Memory for OptChat {
 
 /// The Chief tools a turn another person started may call only with
 /// some arguments (`approval::CHIEF_TOOLS`, by their socket names).
-const TURN_GATED: [&str; 23] = [
+const TURN_GATED: [&str; 24] = [
     "send",
     "reply",
     "react",
@@ -109,6 +109,7 @@ const TURN_GATED: [&str; 23] = [
     "profile",
     "remember",
     "automation",
+    "obligation",
     "recall",
     "follow_up",
     "follow_ups",
@@ -256,6 +257,32 @@ pub trait Orchestrator: Send + Sync {
     fn automation(&self, call: crate::automations::AutomationCall) -> Result<String, String> {
         let _ = call;
         Err("this Chief host runs no automations".into())
+    }
+    /// `obligation(action, ...)` (brain/obligations.rs): the ledger of reds
+    /// and asks, each with one owner and a clock.
+    fn obligation(
+        &self,
+        call: crate::brain::obligations::ObligationCall,
+    ) -> Result<String, String> {
+        let _ = call;
+        Err("this Chief host keeps no obligations".into())
+    }
+    /// `spawn` on `topic`: a live subagent that holds the topic is told the
+    /// tasks (it joins); a named lane or hold refuses; else the spawn starts
+    /// and its first subagent holds the topic.
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_on_topic(
+        &self,
+        topic: &str,
+        tasks: Vec<String>,
+        cwd: Option<String>,
+        effort: Option<String>,
+        place: Option<String>,
+        harness: Option<String>,
+        model: Option<String>,
+    ) -> Result<String, String> {
+        let _ = topic;
+        self.spawn_with_route(tasks, cwd, effort, place, harness, model)
     }
     /// `follow_up`, `follow_ups`, `check_ins`, `nothing`, `ask` (check_in.rs).
     fn wake_tool(&self, call: WakeCall) -> Result<String, String> {
@@ -821,6 +848,18 @@ pub fn command(tool: &str, args: &[&str]) -> Result<Command, String> {
             }
             _ => return Ok(Command::Usage(usage(tool))),
         },
+        ("obligation", []) => Call::parse("obligation", &serde_json::json!({"action": "list"})),
+        ("obligation", ["done", key]) => Call::parse(
+            "obligation",
+            &serde_json::json!({"action": "done", "key": key}),
+        ),
+        ("obligation", [args]) => match serde_json::from_str::<Value>(args) {
+            Ok(v @ Value::Object(_)) => Call::parse("obligation", &v),
+            _ if *args == "list" => {
+                Call::parse("obligation", &serde_json::json!({"action": "list"}))
+            }
+            _ => return Ok(Command::Usage(usage(tool))),
+        },
         ("watch", []) => Call::parse("watch", &serde_json::json!({})),
         ("watch", ["--cancel", id]) => Call::parse("watch", &serde_json::json!({"cancel": id})),
         ("watch", [args]) if args.trim_start().starts_with('{') => {
@@ -954,6 +993,8 @@ pub fn usage(tool: &str) -> String {
             "automation" =>
                 "[list] | pause|resume|delete|run ID | '{\"action\": \"add\", \"name\": \"...\", \"prompt\": \"...\", \"cron\": \"0 9 * * *\"}' | '{\"action\": \"add\", \"prompt\": \"...\", \"event\": \"agent_done\"}'",
             "recall" => "WORDS...",
+            "obligation" =>
+                "[list] | done KEY | '{\"action\": \"claim\", \"key\": \"...\", \"owner\": \"a3|LANE\", \"minutes\": 240}' | '{\"action\": \"hold\", \"key\": \"...\", \"minutes\": 60, \"why\": \"...\"}'",
             "follow_up" =>
                 "'{\"note\": \"...\", \"at\": \"2026-11-20T09:00\"}' (or \"in\": \"2h\"; \"loop\", \"for_person\")",
             "follow_ups" => "['{\"cancel\": \"fu_...|all\"}']",
@@ -1101,6 +1142,9 @@ pub enum Call {
         harness: Option<String>,
         /// The model they run on; None: the harness's.
         model: Option<String>,
+        /// The obligation it works (brain/obligations.rs): a live subagent
+        /// that holds it is told the task instead of a new one starting.
+        topic: Option<String>,
     },
     Tell {
         id: String,
@@ -1151,6 +1195,8 @@ pub enum Call {
     /// `automation` (brain/automations.rs): scheduled and event-triggered
     /// tasks.
     Automation(crate::automations::AutomationCall),
+    /// `obligation` (brain/obligations.rs): the red and ask ledger.
+    Obligation(crate::brain::obligations::ObligationCall),
     /// `cloud_workspace` (cloud_workspace.rs): a Cloud machine and its
     /// workspace for a task.
     CloudWorkspace(crate::cloud_workspace::Request),
@@ -1323,6 +1369,12 @@ impl Call {
                             .collect()
                     }
                 };
+                let topic = args
+                    .get("topic")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned);
                 Ok(Call::Spawn {
                     tasks,
                     cwd,
@@ -1330,6 +1382,7 @@ impl Call {
                     place,
                     harness,
                     model,
+                    topic,
                 })
             }
             "tell" => {
@@ -1413,6 +1466,9 @@ impl Call {
             }
             "control" => ControlCall::parse(args).map(Call::Control),
             "automation" => crate::automations::AutomationCall::parse(args).map(Call::Automation),
+            "obligation" => {
+                crate::brain::obligations::ObligationCall::parse(args).map(Call::Obligation)
+            }
             "cloud_workspace" => {
                 let text = |key: &str| {
                     args.get(key)
@@ -1507,6 +1563,7 @@ impl Call {
             | Call::Remember { .. }
             | Call::Control(_)
             | Call::Automation(_)
+            | Call::Obligation(_)
             | Call::CloudWorkspace(_)
             | Call::Peers
             | Call::ZoomAgent { .. }
@@ -1549,8 +1606,12 @@ impl Call {
                 place,
                 harness,
                 model,
+                topic,
             } => {
                 let mut v = json!({"tool": "spawn", "tasks": tasks});
+                if let Some(topic) = topic {
+                    v["topic"] = json!(topic);
+                }
                 if let Some(harness) = harness {
                     v["harness"] = json!(harness);
                 }
@@ -1605,6 +1666,7 @@ impl Call {
             Call::Remember { text } => json!({"tool": "remember", "text": text}),
             Call::Control(c) => c.to_json(),
             Call::Automation(c) => c.to_json(),
+            Call::Obligation(c) => c.to_json(),
             Call::CloudWorkspace(r) => {
                 let mut v = json!({"tool": "cloud_workspace", "title": r.title});
                 if let Some(size) = &r.size {
@@ -2129,11 +2191,12 @@ fn connection(conn: UnixStream, served: &Served) {
                         | Call::MemoryFile(_)
                         | Call::Control(_)
                         | Call::Automation(_)
+                        | Call::Obligation(_)
                         | Call::CloudWorkspace(_)
                         | Call::Profile { .. }
                         | Call::Chiefs { .. },
                     ) if subagent => Err(
-                        "subagents have no spawn, cloud_workspace, react, reply, send, transcript, stop, sleep, follow_up, follow_ups, check_ins, nothing, ask, watch, remember, memory files, control, automation, profile or chiefs"
+                        "subagents have no spawn, cloud_workspace, react, reply, send, transcript, stop, sleep, follow_up, follow_ups, check_ins, nothing, ask, watch, remember, memory files, control, automation, obligation, profile or chiefs"
                             .to_owned(),
                     ),
                     // `chiefs` only for this host's own turn: the turn key the
@@ -2201,9 +2264,15 @@ fn connection(conn: UnixStream, served: &Served) {
                         place,
                         harness,
                         model,
-                    }) => match &served.orchestrator {
-                        Some(o) => o.spawn_with_route(tasks, cwd, effort, place, harness, model),
-                        None => Err("this Chief host runs no subagents".to_owned()),
+                        topic,
+                    }) => match (&served.orchestrator, topic) {
+                        (Some(o), None) => {
+                            o.spawn_with_route(tasks, cwd, effort, place, harness, model)
+                        }
+                        (Some(o), Some(topic)) => {
+                            o.spawn_on_topic(&topic, tasks, cwd, effort, place, harness, model)
+                        }
+                        (None, _) => Err("this Chief host runs no subagents".to_owned()),
                     },
                     Ok(Call::Tell {
                         id,
@@ -2275,6 +2344,10 @@ fn connection(conn: UnixStream, served: &Served) {
                     Ok(Call::Automation(call)) => match &served.orchestrator {
                         Some(o) => o.automation(call),
                         None => Err("this Chief host runs no automations".to_owned()),
+                    },
+                    Ok(Call::Obligation(call)) => match &served.orchestrator {
+                        Some(o) => o.obligation(call),
+                        None => Err("this Chief host keeps no obligations".to_owned()),
                     },
                     Ok(Call::CloudWorkspace(request)) => match &served.orchestrator {
                         Some(o) => o.cloud_workspace(&request),
@@ -2414,6 +2487,14 @@ pub fn ask_browse(path: &Path) -> Result<String, String> {
 /// `optchat-chief memory redescribe`: asks the running host to describe
 /// again the images these note lines name; returns its `{started, refused}`
 /// JSON.
+/// `optchat-chief obligations …`: the running host's ledger answers.
+pub fn ask_obligation(
+    path: &Path,
+    call: &crate::brain::obligations::ObligationCall,
+) -> Result<String, String> {
+    ask_json(path, &call.to_json())
+}
+
 pub fn ask_redescribe(path: &Path, notes: &[u64]) -> Result<String, String> {
     ask_json(path, &json!({"tool": "redescribe", "messages": notes}))
 }

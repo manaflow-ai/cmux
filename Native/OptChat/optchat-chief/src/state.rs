@@ -120,6 +120,15 @@ pub struct HostState {
     /// outcome no Chief post has told the person yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub untold: Vec<Untold>,
+    /// The obligation ledger (brain/obligations.rs): every red and ask the
+    /// Chief holds, each waiting for exactly one owner with a clock.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub obligations: Vec<Obligation>,
+    /// The shell command whose JSON (`{"reds": [...]}`, as `tools/now status
+    /// --breakage --json` prints) feeds the ledger on each pass; None: the
+    /// `CHIEF_OBLIGATION_FEED` environment variable, else no feed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obligation_feed: Option<String>,
     /// The loop guard refuses the Chief's messages in its conversation
     /// (`agent_budget`, brain/budget_hold.rs): set by a refusal, cleared by
     /// the person's next message or a Chief message the owner takes. While
@@ -396,7 +405,7 @@ impl SubRecord {
 
     /// Its task goes on: it runs, or has a report that starts a turn, or it
     /// waits on its own background work.
-    fn still_works(&self) -> bool {
+    pub(crate) fn still_works(&self) -> bool {
         self.waiting()
             || (self.status != SubStatus::Reported
                 && !(self.status == SubStatus::Done && self.stopped))
@@ -1516,6 +1525,36 @@ mod security_tests {
         assert!(resume_again.requires_approval);
         assert!(spawn_again.requires_approval);
     }
+}
+
+/// One red or ask the Chief owes an owner (brain/obligations.rs).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Obligation {
+    /// What it is about, unique in the ledger: a NOW key
+    /// (`ci:cmux:nightly`), an ask's id or a spawn's topic.
+    pub key: String,
+    /// Where it came from: `now-red`, `leo-ask`, `feed-slo`,
+    /// `start-failed`, `manual` or `spawn`.
+    pub source: String,
+    /// One line on what is wrong or asked.
+    pub text: String,
+    /// Who holds it: a subagent id (`a12`, live while it works) or a named
+    /// lane (live until `lease_until_ms`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// When a named owner's claim lapses (ms since the epoch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_until_ms: Option<u64>,
+    /// A dated hold's reason; it lapses at `lease_until_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<String>,
+    /// When it is due for a turn if nobody holds it (ms since the epoch).
+    pub due_ms: u64,
+    /// When it joined the ledger (ms since the epoch).
+    pub since_ms: u64,
+    /// `[overdue]` turns started for it since it last had an owner.
+    #[serde(default)]
+    pub tries: u32,
 }
 
 /// A finished subagent whose outcome the person has not been told yet

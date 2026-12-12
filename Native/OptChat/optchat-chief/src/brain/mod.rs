@@ -41,6 +41,7 @@ mod inbox;
 pub mod media;
 mod memory;
 mod mux_ack;
+pub mod obligations;
 mod outbox;
 mod outcome_ledger;
 mod previews;
@@ -194,6 +195,8 @@ pub enum Input {
         /// holds, read off the brain thread: a spawn never gives one of them
         /// (a deleted memory restarts the counter while the old sessions stay).
         taken: Vec<u64>,
+        /// `spawn(topic)`: its first subagent holds that obligation.
+        topic: Option<String>,
         reply: Sender<Result<crate::subagents::SpawnPlan, String>>,
     },
     /// A queued subagent's launch, saved in its record.
@@ -384,6 +387,19 @@ pub enum Input {
         call: crate::automations::AutomationCall,
         reply: Sender<Result<String, String>>,
     },
+    /// `obligation` (brain/obligations.rs): the model tool and the owner CLI.
+    Obligation {
+        call: obligations::ObligationCall,
+        reply: Sender<Result<String, String>>,
+    },
+    /// A `spawn` on a topic asks who holds it (brain/obligations.rs).
+    ObligationTopic {
+        topic: String,
+        task: String,
+        reply: Sender<obligations::TopicHolder>,
+    },
+    /// The obligation feed's pass came back.
+    ObligationFeed(Result<Vec<obligations::FeedRed>, String>),
     /// chief.automation.list / chief.automation.update from Home.
     Automations {
         request: AutomationsRequest,
@@ -1273,6 +1289,10 @@ pub struct Brain {
     orphan_wait: Option<Instant>,
     /// When a turn an upstream error cut may run again (None: now).
     resume_at: Option<Instant>,
+    /// When the obligation feed runs next (ms since the epoch; None: now).
+    obligation_feed_at: Option<u64>,
+    /// The obligation feed runs now (brain/obligations.rs).
+    obligation_feed_running: bool,
     /// The waits before such a turn runs again (`turns::UPSTREAM_RESUME_BACKOFF`).
     upstream_backoff: Vec<std::time::Duration>,
     /// How often a turn cut by a network error checks the model endpoint.
@@ -1479,6 +1499,8 @@ impl Brain {
             cut_ran: false,
             refused_in_row: 0,
             resume_at: None,
+            obligation_feed_at: None,
+            obligation_feed_running: false,
             orphan_wait: None,
             upstream_backoff: turns::UPSTREAM_RESUME_BACKOFF.to_vec(),
             network_poll: crate::auto_resume::NETWORK_POLL,
@@ -1839,6 +1861,7 @@ impl Brain {
                 self.next_unanswered_due(),
                 self.next_reply_due(),
                 self.next_outcome_due(),
+                self.next_obligation_due(),
                 self.next_check_in(),
                 self.next_cloud_tick(),
             ]
@@ -1913,6 +1936,8 @@ impl Brain {
         self.fire_automations_at(now_ms());
         self.fire_reply_checks_at(now_ms());
         self.fire_outcome_checks_at(now_ms());
+        self.fire_obligation_feed_at(now_ms());
+        self.fire_obligations_at(now_ms());
         self.fire_check_in();
         self.fire_cloud_checks_if_due();
         let now = (self.clock)();
@@ -1960,6 +1985,7 @@ impl Brain {
                 harness,
                 machines,
                 taken,
+                topic,
                 reply,
             } => {
                 // `cloud:SIZE`: on the cloud, at that VM size.
@@ -1998,6 +2024,9 @@ impl Brain {
                     });
                 if let Ok(plan) = &plan {
                     self.spawned_in_turn(&plan.ids);
+                    if let (Some(topic), Some(first)) = (topic.as_deref(), plan.ids.first()) {
+                        self.obligation_spawned(topic, first);
+                    }
                 }
                 let _ = reply.send(plan);
             }
@@ -2126,6 +2155,13 @@ impl Brain {
             Input::Automation { call, reply } => {
                 let _ = reply.send(self.automation(call));
             }
+            Input::Obligation { call, reply } => {
+                let _ = reply.send(self.obligation(call));
+            }
+            Input::ObligationTopic { topic, task, reply } => {
+                let _ = reply.send(self.obligation_topic(&topic, &task));
+            }
+            Input::ObligationFeed(result) => self.obligation_feed_done(result),
             Input::Automations { request, reply } => {
                 let _ = reply.send(self.automations_control(request));
             }

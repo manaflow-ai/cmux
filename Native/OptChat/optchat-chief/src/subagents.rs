@@ -42,6 +42,13 @@ use serde_json::{Value, json};
 
 use crate::acpmux::{AgentPort, SessionSpec, TurnSignal};
 use crate::brain::Input;
+
+thread_local! {
+    /// The topic of the `spawn` this socket thread runs (`spawn_on_topic`):
+    /// its first SpawnRegister hands it to the brain, which gives the row
+    /// to the first subagent.
+    static SPAWN_TOPIC: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
 use crate::tools::Orchestrator;
 use crate::trace::Trace;
 use crate::workspaces::Workspaces;
@@ -2547,6 +2554,7 @@ impl Orchestrator for Spawner {
                 .or_else(|| self.pinned.then(|| self.settings.harness.clone())),
             machines: self.machine_table(),
             taken: self.taken_ids(),
+            topic: SPAWN_TOPIC.with(|t| t.borrow_mut().take()),
             reply,
         })?;
         let plan = answer
@@ -2794,6 +2802,58 @@ impl Orchestrator for Spawner {
         answer
             .recv()
             .map_err(|_| "the Chief host is stopping".to_owned())?
+    }
+
+    fn obligation(
+        &self,
+        call: crate::brain::obligations::ObligationCall,
+    ) -> Result<String, String> {
+        let (reply, answer) = channel();
+        self.to_brain(Input::Obligation { call, reply })?;
+        answer
+            .recv()
+            .map_err(|_| "the Chief host is stopping".to_owned())?
+    }
+
+    fn spawn_on_topic(
+        &self,
+        topic: &str,
+        tasks: Vec<String>,
+        cwd: Option<String>,
+        effort: Option<String>,
+        place: Option<String>,
+        harness: Option<String>,
+        model: Option<String>,
+    ) -> Result<String, String> {
+        use crate::brain::obligations::TopicHolder;
+        let (reply, answer) = channel();
+        self.to_brain(Input::ObligationTopic {
+            topic: topic.to_owned(),
+            task: tasks.first().cloned().unwrap_or_default(),
+            reply,
+        })?;
+        match answer
+            .recv()
+            .map_err(|_| "the Chief host is stopping".to_owned())?
+        {
+            TopicHolder::Joined(id) => {
+                let message = format!(
+                    "More on your topic {topic} (one owner per topic: you):\n{}",
+                    tasks.join("\n\n")
+                );
+                self.tell_with(&id, &message, None, true)
+                    .map(|told| format!("joined {id}: it already holds {topic}, so it was told the task and nothing new started. {told}"))
+            }
+            TopicHolder::Held(why) => Err(format!(
+                "spawn: {topic} is {why}; nothing started (`obligation` list shows its owner)"
+            )),
+            TopicHolder::Open => {
+                SPAWN_TOPIC.with(|t| *t.borrow_mut() = Some(topic.to_owned()));
+                let started = self.spawn_with_route(tasks, cwd, effort, place, harness, model);
+                SPAWN_TOPIC.with(|t| t.borrow_mut().take());
+                started
+            }
+        }
     }
 
     fn automation(&self, call: crate::automations::AutomationCall) -> Result<String, String> {

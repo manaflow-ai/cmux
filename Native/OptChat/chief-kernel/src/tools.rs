@@ -8,12 +8,13 @@ use crate::prompt::{
     ASK_DESCRIPTION, AUTOMATION_DESCRIPTION, CHECK_INS_DESCRIPTION, CLOUD_WORKSPACE_DESCRIPTION,
     CONTROL_DESCRIPTION, DATE_DESCRIPTION, ESCALATE_AUTH_DESCRIPTION, FOLLOW_UP_DESCRIPTION,
     FOLLOW_UPS_DESCRIPTION, MCP_DESCRIPTION, MEMORY_FORGET_DESCRIPTION, MEMORY_PATH_HELP,
-    MEMORY_READ_DESCRIPTION, MEMORY_WRITE_DESCRIPTION, NOTHING_DESCRIPTION, PEER_TELL_DESCRIPTION,
-    PEERS_DESCRIPTION, REACT_DESCRIPTION, RECALL_DESCRIPTION, REMEMBER_DESCRIPTION,
-    REPLY_DESCRIPTION, SEND_DESCRIPTION, SEND_LATER_DESCRIPTION, SLEEP_DESCRIPTION,
-    SPAWN_CWD_DESCRIPTION, SPAWN_DESCRIPTION, SPAWN_HARNESS_DESCRIPTION, SPAWN_MODEL_DESCRIPTION,
-    SPAWN_SIDEBAR_DESCRIPTION, STOP_DESCRIPTION, TELL_DESCRIPTION, TRANSCRIPT_DESCRIPTION,
-    VERSION_DESCRIPTION, WATCH_DESCRIPTION, ZOOM_AGENT_DESCRIPTION, ZOOM_DESCRIPTION,
+    MEMORY_READ_DESCRIPTION, MEMORY_WRITE_DESCRIPTION, NOTHING_DESCRIPTION, OBLIGATION_DESCRIPTION,
+    PEER_TELL_DESCRIPTION, PEERS_DESCRIPTION, REACT_DESCRIPTION, RECALL_DESCRIPTION,
+    REMEMBER_DESCRIPTION, REPLY_DESCRIPTION, SEND_DESCRIPTION, SEND_LATER_DESCRIPTION,
+    SLEEP_DESCRIPTION, SPAWN_CWD_DESCRIPTION, SPAWN_DESCRIPTION, SPAWN_HARNESS_DESCRIPTION,
+    SPAWN_MODEL_DESCRIPTION, SPAWN_SIDEBAR_DESCRIPTION, SPAWN_TOPIC_DESCRIPTION, STOP_DESCRIPTION,
+    TELL_DESCRIPTION, TRANSCRIPT_DESCRIPTION, VERSION_DESCRIPTION, WATCH_DESCRIPTION,
+    ZOOM_AGENT_DESCRIPTION, ZOOM_DESCRIPTION,
 };
 
 /// Shortest and longest Send Later delay of `send` (the owner's horizon is a
@@ -42,6 +43,11 @@ pub const WATCHES_KEPT: usize = 8;
 pub const AUTOMATION_NAME_MAX: usize = 80;
 /// Longest automation prompt.
 pub const AUTOMATION_PROMPT_MAX: usize = 4000;
+/// The `obligation` tool's actions (optchat-chief brain/obligations.rs).
+const OBLIGATION_ACTIONS: &[&str] = &["list", "add", "claim", "hold", "done", "feed"];
+/// Where an obligation row came from.
+const OBLIGATION_SOURCES: &[&str] = &["now-red", "leo-ask", "feed-slo", "start-failed", "manual"];
+
 /// The `automation` tool's actions.
 pub const AUTOMATION_ACTIONS: [&str; 6] = ["add", "list", "pause", "resume", "delete", "run"];
 /// The events an automation can wait for.
@@ -168,7 +174,7 @@ pub fn tool_list(subagent: bool, allows: &dyn Fn(&str) -> bool) -> Value {
     }
     if !subagent && allows("spawn") {
         list.push(json!({"name": "spawn", "description": SPAWN_DESCRIPTION,
-         "inputSchema": {"type": "object", "properties": {"tasks": {"type": "array", "items": text, "minItems": 1}, "cwd": {"type": "string", "minLength": 1, "description": SPAWN_CWD_DESCRIPTION}, "effort": {"type": "string", "enum": EFFORTS, "description": "How hard they think; by default, as hard as you."}, "place": {"type": "string", "minLength": 1, "description": "Override automatic placement with here/local/mac (this Mac), cloud (also cloud:small|medium|large), or a paired machine name."}, "harness": {"type": "string", "minLength": 1, "description": SPAWN_HARNESS_DESCRIPTION}, "model": {"type": "string", "minLength": 1, "description": SPAWN_MODEL_DESCRIPTION}, "sidebar": {"type": "string", "enum": ["auto", "user", "chief"], "description": SPAWN_SIDEBAR_DESCRIPTION}}, "required": ["tasks"], "additionalProperties": false}}));
+         "inputSchema": {"type": "object", "properties": {"tasks": {"type": "array", "items": text, "minItems": 1}, "cwd": {"type": "string", "minLength": 1, "description": SPAWN_CWD_DESCRIPTION}, "effort": {"type": "string", "enum": EFFORTS, "description": "How hard they think; by default, as hard as you."}, "place": {"type": "string", "minLength": 1, "description": "Override automatic placement with here/local/mac (this Mac), cloud (also cloud:small|medium|large), or a paired machine name."}, "harness": {"type": "string", "minLength": 1, "description": SPAWN_HARNESS_DESCRIPTION}, "model": {"type": "string", "minLength": 1, "description": SPAWN_MODEL_DESCRIPTION}, "sidebar": {"type": "string", "enum": ["auto", "user", "chief"], "description": SPAWN_SIDEBAR_DESCRIPTION}, "topic": {"type": "string", "minLength": 1, "maxLength": 120, "description": SPAWN_TOPIC_DESCRIPTION}}, "required": ["tasks"], "additionalProperties": false}}));
     }
     if !subagent && allows("tell") {
         list.push(json!({"name": "tell", "description": TELL_DESCRIPTION,
@@ -276,6 +282,17 @@ pub fn tool_list(subagent: bool, allows: &dyn Fn(&str) -> bool) -> Value {
             "event": {"type": "string", "enum": AUTOMATION_EVENTS, "description": "add, an event instead of cron: agent_done (one of your subagents finished). Each event fires it once."},
             "match": {"type": "string", "minLength": 1, "description": "agent_done: only subagents whose title has this text."}},
           "additionalProperties": false}}));
+        list.push(json!({"name": "obligation", "description": OBLIGATION_DESCRIPTION,
+         "inputSchema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": OBLIGATION_ACTIONS, "description": "list (default): every open row and its owner; add: a new row; claim: name its owner; hold: a dated hold; done: close it; feed: the command polled for reds."},
+            "key": {"type": "string", "minLength": 1, "maxLength": 120, "description": "add, claim, hold, done: the row's key, e.g. the red's or the ask's id."},
+            "text": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "add: what is owed, standing alone."},
+            "source": {"type": "string", "enum": OBLIGATION_SOURCES, "description": "add: where it came from (default manual)."},
+            "owner": {"type": "string", "minLength": 1, "description": "claim: your subagent (a<N>) or a named live lane that now holds it."},
+            "minutes": {"type": "integer", "minimum": 1, "maximum": 10080, "description": "claim: the owner's lease (default 240); hold: how long until it is due again."},
+            "why": {"type": "string", "minLength": 1, "maxLength": 300, "description": "hold: why it waits."},
+            "command": {"type": "string", "description": "feed: a shell command printing `now status --breakage --json`; empty turns the feed off."}},
+          "additionalProperties": false}}));
         let path = json!({"type": "string", "minLength": 1, "maxLength": 80, "description": MEMORY_PATH_HELP});
         list.push(json!({"name": "memory_read", "description": MEMORY_READ_DESCRIPTION,
          "inputSchema": {"type": "object", "properties": {"path": path}, "required": ["path"], "additionalProperties": false}}));
@@ -328,6 +345,7 @@ const ONCE: &[&str] = &[
     "sleep",
     "watch",
     "automation",
+    "obligation",
     "profile",
     "chiefs",
     "move",
@@ -343,6 +361,7 @@ const HOST_ONLY: &[&str] = &[
     "move",
     "watch",
     "automation",
+    "obligation",
     "mcp",
     "recall",
     "memory_read",

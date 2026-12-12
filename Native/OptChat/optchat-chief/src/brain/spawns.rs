@@ -2268,6 +2268,7 @@ impl Brain {
                     .unwrap_or_default();
                 self.note_finished(&id, &report, policy.as_deref());
             }
+            self.obligation_owner_finished(&id);
             let source = Source::Spawn(SpawnRef {
                 spawn: spawn.to_owned(),
                 subs: vec![(id.clone(), floor)],
