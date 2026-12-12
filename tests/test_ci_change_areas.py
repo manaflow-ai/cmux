@@ -2822,12 +2822,19 @@ def test_helper_a_test_only_unrouted_workflows_run_names_reaches_no_lane() -> No
         "tests/test-execution.toml": 'version = 1\n[[test]]\npath = "tests/test_unrouted.py"\nlane = "macos-shell"\n',
     }
     assert helper_areas(macos_lane) is None
-    # A test a routed job names, or that something else runs, still fails open.
-    run_by_a_script = {**unrouted_test, "scripts/run-it.sh": "python3 tests/test_unrouted.py\n"}
+    # A test a routed job names, or that something else runs, still fails open. The script has a caller
+    # of no known role (a Makefile): a script nothing in the tree runs is a runner people start by hand,
+    # a dead end like the unrouted workflow.
+    run_by_a_script = {
+        **unrouted_test,
+        "scripts/run-it.sh": "python3 tests/test_unrouted.py\n",
+        "Makefile": "test:\n\tbash scripts/run-it.sh\n",
+    }
     assert helper_areas(run_by_a_script) is None
     run_by_a_python_script = {
         **unrouted_test,
         "scripts/run_it.py": 'import subprocess\nsubprocess.run(["python3", "tests/test_unrouted.py"])\n',
+        "Makefile": "test:\n\tpython3 scripts/run_it.py\n",
     }
     assert helper_areas(run_by_a_python_script) is None
     # A scripts/ Python file that names the test only in a comment or docstring
