@@ -9958,12 +9958,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     lit: litSplits,
   } = useHeaderState();
   // The moves the chat's right-click menu offers now; the composer's picker offers the same.
-  // cmux Cloud off by release flag: no Move to Cloud; Bring Back Local stays, so a chat already on Cloud can come home.
+  // cmux Cloud off by release flag: keep both transfer directions out of every menu until Cloud is enabled again.
   const offloads = useMemo(
-    () =>
-      (["move", "bringBack"] as const).filter(
-        (kind) => moves.includes(CONNECT_ACTIONS[kind]) && (cloudRelease || kind !== "move"),
-      ),
+    () => (["move", "bringBack"] as const).filter((kind) => cloudRelease && moves.includes(CONNECT_ACTIONS[kind])),
     [moves, cloudRelease],
   );
   // Auto's arrival line, for the page it was decided on; its move only while the chat offers it.

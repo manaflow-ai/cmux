@@ -12,13 +12,13 @@ afterEach(() => setExperimentSwitches({}));
 const machines = { signedIn: true, loaded: true, machines: [{ id: "m1", name: "lane-1", stage: "running" }] };
 const inference = { "cmux.cloud": { inference: { state: "available", offer: [] } } };
 
-test("cmux Cloud off by release flag: no Cloud machines, places or Move to Cloud", () => {
+test("cmux Cloud off by release flag: no Cloud machines, places or transfer directions", () => {
   expect(cloudMachinesFromReply(machines)).toHaveLength(1);
   expect(gatedPlaceModes(["local", "cloud"], true)).toEqual(["local", "cloud"]);
   setExperimentSwitches({ cloudRelease: false });
   expect(cloudMachinesFromReply(machines)).toEqual([]);
   expect(gatedPlaceModes(["local", "cloud"], true)).toEqual([]);
-  expect(offloadsOf([CONNECT_ACTIONS.move, CONNECT_ACTIONS.bringBack])).toEqual(["bringBack"]);
+  expect(offloadsOf([CONNECT_ACTIONS.move, CONNECT_ACTIONS.bringBack])).toEqual([]);
 });
 
 test("included inference off by release flag: the page hears no offer and asks no consent", async () => {
