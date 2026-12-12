@@ -66,7 +66,7 @@ async fn a_slow_startup_that_ends_within_the_wait_is_waited_for() {
         tokio::time::sleep(NEW_SESSION_STARTUP_WAIT / 2).await;
         finisher.spawn_ready.send_replace(true);
     });
-    hub.wait_spawn_ready_within(NEW_SESSION_STARTUP_WAIT, "no session was created")
+    hub.wait_spawn_ready_within(NEW_SESSION_STARTUP_WAIT)
         .await
         .expect("a slow startup is waited for");
 }
@@ -133,9 +133,9 @@ async fn a_prompt_waits_for_its_own_chats_adoption_not_another_hosts() {
 #[test]
 fn the_error_says_what_each_phase_is_doing() {
     let wait = std::time::Duration::from_secs(1);
-    let adopting = super::startup::startup_wait_error("adopting", wait, "no session was created");
+    let adopting = super::startup::startup_wait_error("adopting", wait);
     assert!(adopting.message.contains("reattaching the agent hosts"), "{}", adopting.message);
     assert!(adopting.message.contains("no session was created"), "{}", adopting.message);
-    let store = super::startup::startup_wait_error("loading-store", wait, "no session was created");
+    let store = super::startup::startup_wait_error("loading-store", wait);
     assert!(store.message.contains("session index"), "{}", store.message);
 }

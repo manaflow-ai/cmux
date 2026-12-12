@@ -69,7 +69,7 @@ pub use reaction_wake::{JudgeAsk, ReactionJudge};
 pub use replies::{REACTIONS, reaction, tapback};
 pub use steer::STEER_DEADLINE;
 pub use transcript::{TRANSCRIPT_DEFAULT, TRANSCRIPT_MAX};
-pub use turns::{stuck_notice, stuck_notice_for};
+pub use turns::stuck_notice;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -1095,8 +1095,6 @@ pub struct Brain {
     settle_status: Option<Arc<crate::settle_status::SettleStatus>>,
     /// A Chief that is not the default: a compactor fault is also its message.
     compactor_messages: bool,
-    /// The harness the compactor runs on (`None` for the direct Messages API route).
-    compactor_harness: Option<String>,
     /// The compactor fault shown now came from a stuck line
     /// (`compactor_stuck`).
     stuck_fault: bool,
@@ -1396,7 +1394,6 @@ impl Brain {
             settle_clock: None,
             settle_status: None,
             compactor_messages: false,
-            compactor_harness: None,
             stuck_fault: false,
             probe_fault: false,
             turn_clock: None,
@@ -1510,12 +1507,6 @@ impl Brain {
     /// home the app does not watch for `state/compactor.json`).
     pub fn with_compactor_messages(mut self, on: bool) -> Brain {
         self.compactor_messages = on;
-        self
-    }
-
-    /// The acpmux harness the compactor runs on (`None` for the direct API route).
-    pub fn with_compactor_harness(mut self, harness: Option<String>) -> Brain {
-        self.compactor_harness = harness;
         self
     }
 
@@ -2167,14 +2158,7 @@ impl Brain {
     /// (a Codex Chief that compacts on Claude Code) still posts its notice.
     fn compactor_status(&mut self, status: Result<(), String>) {
         let status = match status {
-            Err(text)
-                if crate::harness_gate::turn_agent_missing(&text, self.turn_harness())
-                    || crate::harness_gate::turn_agent_signed_out(
-                        &text,
-                        self.turn_harness(),
-                        self.compactor_harness(),
-                    ) =>
-            {
+            Err(text) if crate::harness_gate::turn_agent_missing(&text, self.turn_harness()) => {
                 (self.log)(&text);
                 Ok(())
             }
@@ -2196,11 +2180,6 @@ impl Brain {
         self.turn_engine
             .as_ref()
             .map_or(self.settings.harness.as_str(), |e| e.harness.as_str())
-    }
-
-    /// The harness the compactor runs on (`None` for the direct API route).
-    pub(super) fn compactor_harness(&self) -> Option<&str> {
-        self.compactor_harness.as_deref()
     }
 
     /// A stuck line's notice (`Input::CompactorStuck`): posted like the

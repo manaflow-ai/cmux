@@ -35,7 +35,7 @@ pub(super) const LIST_TAIL: u64 = 1 << 10;
 const START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Who a background task starts as: a workflow's stable id, or the Claude Code subagent
-/// (`{id, type}`, plain words) whose MCP call starts it, and its retry key (`bg_key.rs`).
+/// (`{id, type}`, plain words) whose MCP call starts it.
 struct BgSpawn<'a> {
     fixed_id: Option<&'a str>,
     subagent: Option<Value>,
@@ -43,7 +43,6 @@ struct BgSpawn<'a> {
     tool_call_id: Option<String>,
     /// Its CPU class (`bg_start`'s `class`): a filler task's scope runs at `CPUWeight=idle`.
     class: crate::session_budget::TaskClass,
-    key: Option<&'a str>,
 }
 
 /// Whose tasks a list or a stop acts on. Incident 2026-11-14: a Claude Code subagent listed
@@ -111,7 +110,7 @@ impl Hub {
     /// subagent's Bash would (`cli::sender::SUBAGENT_ENV`), so an `acpmux send` in it names that
     /// subagent, and its end goes to that subagent while it runs (`bg_notify.rs`). With
     /// `tool_call_id` (the Bash call acpmux's hook rewrote), the process registry lists the task
-    /// under that call (`bg_registry.rs`). A `key` (`idempotencyKey`) names one task (`bg_key.rs`).
+    /// under that call (`bg_registry.rs`).
     #[allow(clippy::too_many_arguments)]
     pub async fn bg_start(
         self: &Arc<Self>,
@@ -124,9 +123,8 @@ impl Hub {
         subagent: Option<Value>,
         tool_call_id: Option<String>,
         class: crate::session_budget::TaskClass,
-        key: Option<&str>,
     ) -> Result<Value, RpcError> {
-        let spawn = BgSpawn { fixed_id: None, subagent, tool_call_id, class, key };
+        let spawn = BgSpawn { fixed_id: None, subagent, tool_call_id, class };
         self.bg_start_as(session, command, cwd, spawn, description, notify, result_line).await
     }
 
@@ -145,8 +143,7 @@ impl Hub {
         notify: bool,
         result_line: bool,
     ) -> Result<Value, RpcError> {
-        let class = Default::default();
-        let spawn = BgSpawn { fixed_id, subagent, tool_call_id: None, class, key: None };
+        let spawn = BgSpawn { fixed_id, subagent, tool_call_id: None, class: Default::default() };
         self.bg_start_as(session, command, cwd, spawn, description, notify, result_line).await
     }
 
@@ -160,13 +157,10 @@ impl Hub {
         notify: bool,
         result_line: bool,
     ) -> Result<Value, RpcError> {
-        let BgSpawn { fixed_id, subagent, tool_call_id, class, key } = spawn;
+        let BgSpawn { fixed_id, subagent, tool_call_id, class } = spawn;
         if command.trim().is_empty() {
             return Err(RpcError::invalid_params("command is empty"));
         }
-        super::bg_key::check(key)?;
-        // As a spawn, it waits for the login PATH, bounded (exit 127s, 2026-11-11: `bg_key.rs`).
-        self.wait_spawn_ready_within(super::bg_key::BG_STARTUP_WAIT, super::bg_key::UNDONE).await?;
         // One start at a time: a purge's stop sees every task.
         let _one = self.bg_starts.lock().await;
         // A chat stopped before a restart is Closed with no closing flag: both count.
@@ -187,11 +181,6 @@ impl Hub {
             return Err(RpcError::invalid_params(format!("{} is not a folder", cwd.display())));
         }
         let dir = self.bg_dir(session);
-        // A retry of a start that went through (its caller timed out first) is that task.
-        let keyed = key.map(super::bg_key::keyed_id);
-        if let Some(answer) = super::bg_key::retried(&dir, keyed.as_deref(), command, &cwd) {
-            return answer;
-        }
         if let Some(id) = fixed_id {
             if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
                 return Err(RpcError::invalid_params("invalid stable task id"));
@@ -217,7 +206,6 @@ impl Hub {
         let uuid = uuid::Uuid::now_v7().simple().to_string();
         let id = fixed_id
             .map(str::to_owned)
-            .or(keyed)
             .unwrap_or_else(|| format!("bg-{}", uuid.get(20..).unwrap_or(&uuid)));
         if fixed_id.is_some() {
             use std::io::Write as _;
@@ -909,10 +897,6 @@ pub(super) fn bg_view_with(
         // The harness tool call that started it (the Bash call acpmux's hook rewrote); null: none.
         "toolCallId": r.tool_call_id,
     });
-    let exit = r.exit_code.filter(|_| state == "exited");
-    if let Some(name) = bg_run::exit_not_found(dir, &r.id, exit, segments) {
-        view.set("commandNotFound", json!(name));
-    }
     if r.result_line {
         let end = bg_run::read_output_at(dir, &r.id, None, LIST_TAIL, segments).unwrap_or_default();
         let text = String::from_utf8_lossy(&end.data);

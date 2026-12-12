@@ -1,4 +1,4 @@
-//! The hub owns each session, its child agent, its event log, and the clients' fan-out.
+//! The hub owns every session, its child agent, its event log, and the clients' fan-out channel.
 //! Method groups live in sibling files: `peers` (remote daemons), `lifecycle` (spawn, resume,
 //! fork), `permissions` (agent requests and policy), `turns` (prompt, cancel, config), `transfer`
 //! (export, import), `views` (summaries), `handoff` (a reviewed first message to another harness),
@@ -38,7 +38,7 @@ mod asks_below;
 mod atomic_json;
 mod audit_entries;
 pub(crate) mod audit_log;
-// A foreground shell still running after 5 min goes to the background (Claude Code).
+// A foreground shell still running after five minutes goes to the background (Claude Code).
 mod auto_background;
 // Idle chats leave this machine on their own while it stays over budget (`autoEvacuate`).
 pub(crate) mod auto_evacuate;
@@ -58,7 +58,6 @@ mod bg_folder;
 #[cfg(all(test, unix))]
 mod bg_folder_bench;
 mod bg_handoff;
-mod bg_key;
 mod bg_notify;
 mod bg_registry;
 mod bg_tasks;
@@ -334,7 +333,7 @@ mod move_interrupts;
 pub(crate) mod plan_first;
 pub(crate) mod prefetch;
 pub mod presence;
-/// `presence.live` followed into the presence table (RFD 0141 opt-in, off by default).
+/// `presence.live` followed into the presence table (RFD 0141 Live opt-in, off by default).
 pub(crate) mod presence_setting;
 mod processes;
 mod profile_respawn;

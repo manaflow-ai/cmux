@@ -5,7 +5,7 @@
 //! quiet wait the host logs and retries; only a setup error or a request
 //! error that repeats on every try posts the notice, named by its class.
 
-use optchat_chief::brain::{stuck_notice, stuck_notice_for};
+use optchat_chief::brain::stuck_notice;
 use optchat_core::NodeId;
 use optchat_host::{Failure, Status};
 
@@ -146,12 +146,8 @@ fn a_stuck_clear_leaves_the_probes_notice() {
     assert_eq!(retracts(&h), 1);
 }
 
-/// A notice harness whose Chief turns run on `turn_harness` and compactor on `compactor_harness`.
-fn turns_with_compactor(
-    turn_harness: &str,
-    compactor_harness: Option<&str>,
-    state: &std::path::Path,
-) -> Harness {
+/// A notice harness whose Chief turns run on `turn_harness`.
+fn turns_on(turn_harness: &str, state: &std::path::Path) -> Harness {
     let dir = tempfile::tempdir().unwrap();
     let settings = optchat_chief::brain::Settings {
         harness: turn_harness.to_owned(),
@@ -168,20 +164,11 @@ fn turns_with_compactor(
         settings,
         std::sync::Arc::new(|_: &str| {}),
     );
-    h.brain = h
-        .brain
-        .with_compactor_messages(true)
-        .with_compactor_harness(compactor_harness.map(str::to_owned))
-        .with_settle_status(optchat_chief::settle_status::SettleStatus::new(
-            &state.join("state/settle.json"),
-        ));
+    h.brain = h.brain.with_compactor_messages(true).with_settle_status(
+        optchat_chief::settle_status::SettleStatus::new(&state.join("state/settle.json")),
+    );
     h.connect();
     h
-}
-
-/// A notice harness whose Chief turns run on `turn_harness`.
-fn turns_on(turn_harness: &str, state: &std::path::Path) -> Harness {
-    turns_with_compactor(turn_harness, Some("claude"), state)
 }
 
 /// What the compactor probe said on a clean Mac (first-run findings, macOS 26 VM): Claude Code
@@ -237,88 +224,5 @@ fn a_missing_compactor_agent_the_turns_do_not_use_keeps_the_notice() {
         )
         .is_some(),
         "a stuck line for it posts its notice"
-    );
-}
-
-/// When the Chief's turns run on Claude and Claude's OAuth session expired (or is signed out),
-/// Chief cannot answer either — posting "Chief memory summaries are paused. The Chief still
-/// answers." is false and noisy. A Chief running on Codex still keeps the notice because its
-/// turns still answer while the Claude compactor is paused.
-#[test]
-fn a_signed_out_turn_agent_posts_no_compactor_memory_notice() {
-    let expired = "The memory compactor cannot build summaries (acpmux route: the compactor model: Failed to authenticate: OAuth session expired and could not be refreshed). Replies go on and read the lines it cannot summarize unsummarized (a turn waits at most 10 s on compaction) until it can.";
-
-    let claude_dir = tempfile::tempdir().unwrap();
-    let claude_fault = claude_dir.path().join("state/compactor.json");
-    let mut claude_chief = turns_on("claude", claude_dir.path());
-    claude_chief
-        .brain
-        .step(Input::CompactorStatus(Err(expired.to_owned())));
-    claude_chief.settle_posts();
-    assert!(
-        !claude_fault.exists(),
-        "no misleading memory notice when Chief's own agent is signed out"
-    );
-    assert!(sends(&claude_chief).is_empty(), "{:?}", sends(&claude_chief));
-    assert_eq!(
-        stuck_notice_for(
-            &status(
-                LINE,
-                "setup error: Failed to authenticate: OAuth session expired and could not be refreshed"
-            ),
-            "claude",
-            Some("claude"),
-        ),
-        None
-    );
-
-    // A Claude Chief whose compactor runs on Codex still keeps the notice: the Codex compactor's
-    // auth failure does not stop Claude turns from answering.
-    let split_dir = tempfile::tempdir().unwrap();
-    let split_fault = split_dir.path().join("state/compactor.json");
-    let mut split_chief = turns_with_compactor("claude", Some("codex"), split_dir.path());
-    split_chief
-        .brain
-        .step(Input::CompactorStatus(Err(expired.to_owned())));
-    split_chief.settle_posts();
-    assert!(
-        split_fault.exists(),
-        "a different compactor harness's auth failure must keep the memory notice"
-    );
-    assert!(
-        stuck_notice_for(
-            &status(
-                LINE,
-                "setup error: Failed to authenticate: OAuth session expired and could not be refreshed"
-            ),
-            "claude",
-            Some("codex"),
-        )
-        .is_some()
-    );
-
-    // An API Error: 503 with auth wording is a transient outage, not a sign-out.
-    let outage_dir = tempfile::tempdir().unwrap();
-    let outage_fault = outage_dir.path().join("state/compactor.json");
-    let mut outage_chief = turns_with_compactor("claude", Some("claude"), outage_dir.path());
-    outage_chief.brain.step(Input::CompactorStatus(Err(
-        "The memory compactor cannot build summaries (acpmux route: API Error: 503: Failed to authenticate: OAuth session expired).".to_owned(),
-    )));
-    outage_chief.settle_posts();
-    assert!(
-        outage_fault.exists(),
-        "a 503 outage must not be suppressed as a sign-out"
-    );
-
-    let codex_dir = tempfile::tempdir().unwrap();
-    let codex_fault = codex_dir.path().join("state/compactor.json");
-    let mut codex_chief = turns_on("codex", codex_dir.path());
-    codex_chief
-        .brain
-        .step(Input::CompactorStatus(Err(expired.to_owned())));
-    codex_chief.settle_posts();
-    assert!(
-        codex_fault.exists(),
-        "a Codex Chief still answers while its Claude compactor is paused"
     );
 }

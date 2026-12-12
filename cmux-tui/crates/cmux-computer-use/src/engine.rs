@@ -758,7 +758,12 @@ impl Engine {
                 let window = self.window(need(args, "window_id")?)?;
                 let app = self.app_of(&window);
                 self.authorize(&config, ctx, Access::Observe, Some(&app), false)?;
-                self.show_look(ctx, Some(&window.id), Some(window.frame));
+                self.cursor.show(CursorEvent::Look {
+                    session: ctx.session.clone(),
+                    label: ctx.label.clone(),
+                    at: Some(center(&window.frame)),
+                    rect: Some(window.frame),
+                });
                 let max_nodes = args
                     .get("max_nodes")
                     .and_then(Value::as_u64)
@@ -1182,7 +1187,6 @@ impl Engine {
     ) -> Result<TargetApp, ToolOutput> {
         let app = self.app_of(window);
         self.authorize(config, ctx, Access::Act, Some(&app), delivery == Delivery::Foreground)?;
-        self.cursor.set_target_window(&ctx.session, Some(&window.id));
         self.sync_menu_policy(config);
         // Background input meets the person's own only where theirs goes:
         // foreground input is system-wide; keys posted to an app reach its key
@@ -1888,11 +1892,12 @@ impl Engine {
             }
         };
         if look {
-            let wid = match &target {
-                CaptureTarget::Window(id) => Some(id.as_str()),
-                CaptureTarget::Display(_) => None,
-            };
-            self.show_look(ctx, wid, look_rect);
+            self.cursor.show(CursorEvent::Look {
+                session: ctx.session.clone(),
+                label: ctx.label.clone(),
+                at: look_rect.as_ref().map(center),
+                rect: look_rect,
+            });
         }
         // Denied, protected and Never apps never reach an agent's screenshot.
         // Where the display capture can leave whole processes out (macOS:

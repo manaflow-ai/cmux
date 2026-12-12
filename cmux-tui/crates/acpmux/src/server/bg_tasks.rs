@@ -90,8 +90,6 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
             // The Bash call acpmux's hook rewrote into this start (`bg_hook.rs`): the process
             // registry lists the task under it.
             let tool_call = str_param(params, "toolCallId").map(str::to_owned);
-            // The caller's retry key: a start it retries after a timeout is one task.
-            let key = str_param(params, "idempotencyKey");
             hub.bg_start(
                 &session,
                 command,
@@ -102,7 +100,6 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
                 subagent,
                 tool_call,
                 class,
-                key,
             )
             .await
         }

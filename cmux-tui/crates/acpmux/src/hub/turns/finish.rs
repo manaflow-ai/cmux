@@ -361,13 +361,6 @@ impl Hub {
                 Some(&session.read_meta(|m| m.cwd.clone())),
                 dead && !signed_out,
             );
-            // Drop any prewarmed processes for this harness so a retry after re-signing in
-            // (including on macOS Keychain, which the pool auth fingerprint cannot observe)
-            // never picks up a process warmed under the expired session.
-            if signed_out || crate::recovery::auth_kind(&e.message).is_some() {
-                let harness = session.read_meta(|m| m.harness.clone());
-                self.pool_evict_harness(&harness);
-            }
             // After the agent's own reason: its fallback could not take the turn, and why.
             super::fallback_start::say_fallback(e);
         }

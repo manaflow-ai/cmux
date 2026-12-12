@@ -39,19 +39,6 @@ fn a_tasks_outcome_is_one_line_and_a_status() {
     assert_eq!(ok, ("Background command finished: build (exit 0)".to_owned(), "ok"));
     let bad = view(json!({"state": "exited", "exitCode": 2, "command": "x"}));
     assert_eq!(bad, ("Background command finished: x (exit 2)".to_owned(), "failed"));
-    // Exit 127 is a command the shell did not find, named when the output names it.
-    let missing = view(json!({"state": "exited", "exitCode": 127, "command": "cmux-ci test",
-        "commandNotFound": "cmux-ci"}));
-    assert_eq!(
-        missing,
-        (
-            "Background command finished: cmux-ci test (exit 127: command not found: cmux-ci)"
-                .to_owned(),
-            "failed"
-        )
-    );
-    let unnamed = view(json!({"state": "exited", "exitCode": 127, "command": "x"}));
-    assert_eq!(unnamed.0, "Background command finished: x (exit 127: a command was not found)");
     let killed = view(json!({"state": "killed", "signal": 9, "command": "x"}));
     assert_eq!(killed, ("Background command killed: x (signal 9)".to_owned(), "failed"));
     assert_eq!(view(json!({"state": "stopped", "command": "x"})).1, "failed");
@@ -59,23 +46,6 @@ fn a_tasks_outcome_is_one_line_and_a_status() {
     let long = label(None, &"a".repeat(500));
     assert_eq!(long.chars().count(), LABEL_MAX);
     assert!(long.ends_with('…'));
-}
-
-/// A shell's "not found" line names its command, the last one when there are several:
-/// bash (with and without a line number), zsh and dash; other lines name none.
-#[test]
-fn a_not_found_line_names_its_command() {
-    let named = |text: &str| not_found_command(text);
-    assert_eq!(named("bash: line 1: cmux-ci: command not found").as_deref(), Some("cmux-ci"));
-    assert_eq!(named("bash: glaeda-gh: command not found\n").as_deref(), Some("glaeda-gh"));
-    assert_eq!(named("zsh: command not found: lane-gh").as_deref(), Some("lane-gh"));
-    assert_eq!(named("sh: 1: router-review: not found").as_deref(), Some("router-review"));
-    let two = "bash: line 1: a: command not found\nok\nbash: line 2: b: command not found\n";
-    assert_eq!(named(two).as_deref(), Some("b"));
-    assert_eq!(named("bash: line 1: `bun: command not found").as_deref(), Some("bun"));
-    assert_eq!(named("test 3 failed: file not found"), None);
-    assert_eq!(named("error: config: not found"), None);
-    assert_eq!(named("FAILED tests/x.py\nexit 127"), None);
 }
 
 /// Rotation keeps the newest two segments, named by their start, and a read by whole-output
