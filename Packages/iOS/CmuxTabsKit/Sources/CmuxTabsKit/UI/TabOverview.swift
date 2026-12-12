@@ -763,9 +763,9 @@ struct TabOverview<Source: TabsDataSource>: View {
                 .menuStyle(.button)
                 .buttonStyle(.plain)
             } else {
-                Button { if let first = options.first { onNewTab(first) } } label: { plusGlyph }
+                // With no option, (+) stays and a tap says why (`TabsDataSource.newTabUnavailable`).
+                Button { if let first = options.first { onNewTab(first) } else { source.newTabUnavailable() } } label: { plusGlyph }
                     .buttonStyle(.plain)
-                    .disabled(options.isEmpty)
             }
         }
         .accessibilityLabel(options.count > 1 ? "New" : "New Tab")

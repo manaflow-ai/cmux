@@ -58,20 +58,6 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: ios-internal-nightly
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
-  # The plain cmux record's twin (com.cmux.app, the AppStore configuration, internal TestFlight testers only):
-  # every INTERNAL build, however it started (the trigger's plan, a person's or an agent's dispatch, iPhone
-  # YOLO), starts .github/workflows/ios-cmux-testflight.yml for the same sha and base. Never for App Review
-  # (`submittable`). INTERNAL's head rules on the twin's own runs (ios_internal_builder.py twin): a head it
-  # already built, is building or failed under 6 h ago is not started again. Never fails this run: the cmux lane
-  # never turns INTERNAL red. Repository variable IOS_CMUX_TESTFLIGHT=0 turns it off. Aziz, 2026-12-05: "make
-  # sure it has the latest one and that CI for it is set up just exactly like INTERNAL ios".
   cmux-testflight:
     name: Start the cmux (com.cmux.app) TestFlight build of this commit
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' && inputs.submittable != true && format('{0}', vars.IOS_CMUX_TESTFLIGHT) != '0'
@@ -85,7 +71,6 @@ jobs:
     permissions:
       actions: write
       contents: read
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the builder branch (trusted script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -104,13 +89,6 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
           permission-contents: read
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Start the cmux TestFlight build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -123,6 +101,7 @@ jobs:
     name: Archive (unsigned, no secrets)
     # !cancelled(): a failed picker leaves its outputs empty and the archive takes the fallback.
     if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
+    # It holds no secret (the signer stamps the Sentry DSN and uploads the dSYMs), so it names no environment.
     # The archive states what it needs, cmux-mac and xcode-27.2, and the fleet scheduler (cmuxterm-hq build-fleet
     # internal/sched grant.go: GrantMac, Mac.canRun) places it on a Mac that has that Xcode, at the job's own size.
     # It asks for xcode-27.2, not plain cmux-mac: plain cmux-mac (#49326) also took 26.6-only Macs (cmux8s, cmux10s),
@@ -204,7 +183,7 @@ jobs:
           set -euo pipefail
           # macOS has no coreutils timeout (run 46372386099 on glaeda-5: "timeout:
           # command not found", so every fetch failed at once); perl's alarm bounds it.
-          command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
+          command -v timeout >/dev/null || timeout() { perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$@"; }
           mirror="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           if [[ -L "$mirror" || -L "$mirror/objects" || ! -d "$mirror/objects" ||
                 ! -f "$mirror/HEAD" || ! -f "$mirror/glaeda-verified" ||
@@ -236,7 +215,7 @@ jobs:
             fetched=""
             for wait in 0 5; do
               sleep "$wait"
-              if perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 45 "${gh[@]}" fetch --no-tags --no-recurse-submodules \
+              if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 45 "${gh[@]}" fetch --no-tags --no-recurse-submodules \
                    --depth=1 --filter=blob:none origin "$SHA"; then
                 fetched=1
                 break
@@ -247,7 +226,7 @@ jobs:
             trap 'rm -f "$alternates"' EXIT
             printf '%s\n' "$(cd "$mirror/objects" && pwd -P)" > "$alternates"
             # Blobs in the mirror resolve locally; GitHub sends only the rest.
-            perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 100 "${gh[@]}" checkout -q --detach "$SHA"
+            perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 100 "${gh[@]}" checkout -q --detach "$SHA"
             needed=$(git ls-files -s -t | awk '$1 == "H" && $2 != "160000" { print $3 }' | sort -u)
             rm -f "$alternates"
             # Copy the checked-out blobs the mirror holds into this job's pack.
@@ -284,7 +263,7 @@ jobs:
           set -euo pipefail
           # macOS has no coreutils timeout (run 46372386099 on glaeda-5: "timeout:
           # command not found", so every fetch failed at once); perl's alarm bounds it.
-          command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
+          command -v timeout >/dev/null || timeout() { perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$@"; }
           src="$GITHUB_WORKSPACE/${{ steps.source.outputs.remote }}"
           cd "$src"
           git init -q .
@@ -297,7 +276,7 @@ jobs:
               echo "::warning::fetch of $SHA stalled or failed; asking again in $wait s"
               sleep "$wait"
             fi
-            if perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
+            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
                  -c "http.https://github.com/.extraheader=$auth" \
                  fetch --no-tags --prune --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"; then
               fetched=1
@@ -389,12 +368,8 @@ jobs:
           CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && '0' || '1' }}
           MARKETING: ${{ steps.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ steps.stamp.outputs.build_number }}
-          # Sentry (cmux-next-ios/docs/OBSERVABILITY.md, "Sentry"): the iPhone project's DSN into the build and the
-          # dSYM upload. Unset secrets are empty: the app then builds with Sentry off and no dSYMs are uploaded.
-          CMUX_SENTRY_DSN: ${{ secrets.CMUX_IOS_SENTRY_DSN }}
-          SENTRY_AUTH_TOKEN: ${{ secrets.CMUX_IOS_SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: ${{ vars.CMUX_IOS_SENTRY_ORG }}
-          SENTRY_PROJECT: ${{ vars.CMUX_IOS_SENTRY_PROJECT }}
+          # No Sentry secret here: this job builds a dispatched sha's code on a shared Mac with no environment. The
+          # signer (upload, the release environment) stamps the DSN into the bundle and uploads the dSYMs.
         run: |
           set -euo pipefail
           root="$HOME/cmux-mobile-builds"
@@ -479,22 +454,12 @@ jobs:
       contents: read
     outputs:
       ref: ${{ steps.asc.outputs.ref }}
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the builder branch (trusted script)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      # A failure here only widens the note's range lookup to the run history;
-      # it must not fail the run (the trigger reads run conclusions).
       - name: Read the commit the newest processed build records
         id: asc
         continue-on-error: true
@@ -543,14 +508,6 @@ jobs:
           # The work tree is the script only; the next step fetches the
           # history git log reads over base..sha.
           sparse-checkout: scripts/ci
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      # A failed note never stops the upload: the signer then sends the first line only.
       - name: Write the note
         timeout-minutes: 10
         continue-on-error: true
@@ -598,7 +555,7 @@ jobs:
   # happens only here, on the ephemeral signer with the release environment; the archive job holds no secret.
   upload:
     name: Sign, validate, upload to cmux INTERNAL
-    needs: [ci-infra-overlay, archive]
+    needs: [archive]
     if: ${{ !cancelled() && needs.archive.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }} # ephemeral signer (Blacksmith is trusted like hosted); the signing key stays off owned machines
     timeout-minutes: 35  # its own 30; it starts after the archive job
@@ -685,20 +642,6 @@ jobs:
           fi
           echo "$dir" >> "$GITHUB_PATH"
           "$bin" --version
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      # Reads this run's artifact list every 5 s; returns when the archive artifact is finalized, fails on
-      # the archive job's failure marker. The note then gets 90 s. Before the key and the certificate, so
-      # the keychain's idle lock starts after the wait. A JavaScript step, so the wait has the job's
-      # runtime token (the artifact service download-artifact uses, outside the repository's shared REST
-      # budget; run 46284261962 lost 20 min to HTTP 403 job-list reads), and no REST read at all.
-      # github-script hands its environment to the child process only, never to $GITHUB_ENV, and no
-      # signing material exists yet.
       - name: Wait for the archive
         timeout-minutes: 5  # the archive is already handed off: the note's 90 s grace and the list's lag
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -787,6 +730,13 @@ jobs:
         id: upload
         env:
           CMUX_MOBILE_CI_ASC: "1"
+          # Sentry (cmux-next-ios/docs/OBSERVABILITY.md, "Sentry"): testflight-build.sh --from-archive stamps the
+          # iPhone project's DSN into the unsigned bundle before it signs, and uploads the archive's dSYMs. Unset
+          # secrets are empty: the app then ships with Sentry off and no dSYMs are uploaded.
+          CMUX_SENTRY_DSN: ${{ secrets.CMUX_IOS_SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.CMUX_IOS_SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.CMUX_IOS_SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.CMUX_IOS_SENTRY_PROJECT }}
           # The profiles that list CI's certificate (paths from the step above;
           # the names are for the script's messages; verify/rich-push.md).
           CMUX_MOBILE_PROFILE_NAME: cmux Internal Distribution CI
@@ -874,6 +824,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
     uses: ./.github/workflows/ios-review-gate.yml
     with:
       ref: ${{ inputs.sha }}

@@ -2,7 +2,6 @@
 //! from any prompt or answer in its harness's store, not only its title and folder, and answers
 //! with the message and a snippet around the words. Local socket only. Synthetic temp homes only.
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::chats::ChatSources;

@@ -423,9 +423,9 @@ PARTS = [
                  "scripts/measure/graceful-swap-fleet.sh", "scripts/measure/graceful-swap.py",
                  "webviews/dev-server/hotSwapTiming.ts",
                  *[f"scripts/cmux-next/{m}" for m in (
-                     "bench_launch.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py",
-                     "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py", "tag_teardown.py",
-                     "thread_wakes.py", "vmmap_regions.py")]]},
+                     "bench_launch.py", "bench_memory.py", "build_names.py", "chat_renderer_crash.py",
+                     "diff_tab_cells.py", "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py",
+                     "tag_teardown.py", "thread_wakes.py", "vmmap_regions.py")]]},
     # Goal infinite-tabs-flat: the app with 500 browser tabs, 200 workspaces and 100 chats, all but the front workspace
     # hibernated, over the same app empty (scripts/measure/infinite-tabs-cron.py over bench_infinite_tabs.py;
     # infinite_tabs.mac.*, report-only). NOW's infinite_tabs_memory_vs_empty_mac came only from a person's
@@ -1164,6 +1164,9 @@ def webui_rows(rows, prefix="webui."):
                                 "budget": r.get("target") if isinstance(r.get("target"), (int, float)) else None,
                                 "floor": floor,
                                 "measure_version": r["version"] if isinstance(r.get("version"), int) else DIFF_LEGACY_VERSION}
+        if known_speed(r.get("speed")):
+            # The host-speed canary's ms while the row's bench ran (webviews/bench/hostLoad.ts): speed_skipped.
+            out[f"webui.{name}"]["speed"] = r["speed"]
         named = row_sources(r)
         if named:
             out[f"{prefix}{name}"]["sources"] = named
@@ -1372,6 +1375,50 @@ def refresh_skipped(rows, base_rows, refresh_ms, base_refresh_ms):
     reference run (dropped frames: it got faster), or one of the two is not known."""
     return sorted(n for n, r in rows.items() if frame_sensitive(n, r) and n in base_rows
                   and not comparable(n, r, base_rows[n], refresh_ms, base_refresh_ms))
+
+
+# A time row is judged only against values measured on a runner about as fast: the shared Linux runner's hosts run
+# the same code 1.2x to 2.6x apart while the contention probe reads 1 (cmux#24569: a bisect step that changed no web
+# code was judged bad on rows whose code no commit of the range touched). The canary (webviews/bench/hostLoad.ts)
+# times a fixed piece of work around each bench; a row whose canary differs from its baseline's by more than
+# SPEED_TOLERANCE is measured, not judged. No one factor fits every row (the same slow host cost one row 1.17x and
+# another 1.9x), so such a row is not scaled.
+# Measured on 4 runners, 8 readings each (2026-11-16, cmux#44255): the hosts are two kinds, a canary of 5.0 to 5.7 ms
+# on two and 34 to 42 ms on the other two (one reading 23), with agent_activity.groups.snapshot.1000 at 0.15 to 0.18
+# ms on the first kind and 0.18 to 0.24 ms on the second. Readings of one kind are within 1.25x of each other and
+# the kinds are over 4x apart, so 1.5x tells them apart from either side.
+SPEED_TOLERANCE = 0.5
+# Off-speed tip measurements in a row, all at one speed, after which a row with an open regression is rebased too
+# (rebase_shifted_rows): REF_RUNS in a row happen by chance on a fleet of two kinds of host, this many do not (1 in
+# a million at even odds), and without an end a fleet that changed for good holds the regression open for ever.
+OPEN_SPEED_RUNS = 4 * REF_RUNS
+
+
+def known_speed(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
+def same_speed(a, b):
+    """Two canary times within SPEED_TOLERANCE of each other. An unknown one (a row or a baseline from before rows
+    carried it, a bench with no canary) is not known to differ."""
+    return not (known_speed(a) and known_speed(b)) or max(a, b) <= min(a, b) * (1 + SPEED_TOLERANCE)
+
+
+def baseline_speed(history):
+    """The canary time of a row's reference (pure): the median over its last REF_RUNS good values, None unless most
+    of them carry one (a baseline of values from before the canary has no known speed, and one value that has it
+    says nothing of the others')."""
+    window = [e for e in history or [] if isinstance(e, dict) and isinstance(e.get("p95"), (int, float))][-REF_RUNS:]
+    speeds = [e["speed"] for e in window if known_speed(e.get("speed"))]
+    return _median(speeds) if speeds and 2 * len(speeds) > len(window) else None
+
+
+def speed_skipped(rows, base_rows):
+    """The time rows find_regressions leaves out (measured, not judged): their runner was faster or slower than the
+    one their reference was measured on, by the canary. A slower host must not open a regression or move a bisect
+    range, a faster one must not close one, and neither value belongs in the baseline."""
+    return sorted(n for n, r in rows.items() if r.get("unit", "ms") == "ms" and n in base_rows
+                  and not same_speed(r.get("speed"), base_rows[n].get("speed")))
 
 
 def target_of(name, row, refresh_ms):
@@ -1602,6 +1649,8 @@ def find_regressions(rows, base_rows, refresh_ms, base_refresh_ms, budgets_mod):
     over its target, with base None and why NO_REFERENCE: it has no culprit range, but it is not a silent pass."""
     skipped = (set(refresh_skipped(rows, base_rows, refresh_ms, base_refresh_ms)) | set(os_changed(rows, base_rows))
                | set(version_changed(rows, base_rows)))
+    # A row measured another way is rebased, whatever the runner's speed; any other is judged only at its baseline's.
+    skipped |= set(speed_skipped(rows, base_rows))
     rows = {n: r for n, r in rows.items() if n not in skipped and not REPORT_ONLY_ROW_RE.match(base_row(n))}
     listed = [{"name": n, "p95": r["p95"], "floor": row_floor(n, r)} for n, r in rows.items()]
     worse = {r["name"]: r for r in budgets_mod.compare(listed, {n: b["p95"] for n, b in base_rows.items() if b.get("p95") is not None})}
@@ -3856,6 +3905,48 @@ def unfinished_parts(entry, limit=8):
     return "; ".join(shown) + (f"; and {len(parts) - limit} more" if len(parts) > limit else "")
 
 
+# The stage a finished measurement died in (death_stage), in pipeline order: a tie between two stages names the earlier
+# one. Each is matched against a part's failed_why; a reason none matches is the part's own failure ("part").
+DEATH_STAGES = (
+    ("tree", re.compile(r"no published cmux-tui tree")),
+    ("build", re.compile(r"build_failed|its app build failed|" + BUILD_NEVER_RAN_RE.pattern)),
+    ("launch", re.compile(re.escape(LAUNCH_DEAD_MARK))),
+    ("host", re.compile(r"no measure host took")),
+    ("gave-way", re.compile("|".join(re.escape(m) for m in GOAL_GIVE_WAY_MARKS))),
+    ("bound", re.compile(r"reached its bound")),
+    ("runner", re.compile(r"runner left no result")),
+)
+
+
+def death_stage(entry):
+    """The one stage a finished measurement's unfinished parts died in (pure): each failed part's reason (failed_why) is
+    classed by DEATH_STAGES, else "part" (its own run failed), and the stage holding the most parts is named, with its
+    most common reason. {"stage", "parts", "of", "why"}, or None when every part finished.
+
+    2026-11-29: perf-cron red 38 h with 17 tip measurements ended incomplete; each listed 2 to 47 unfinished parts and
+    their reasons, none said why the measurement died: 8 of them lost every Mac part to one upstream cause (no
+    published cmux-tui tree, a build failure, a goal give-way), read only by counting reasons by hand (idea w49-08)."""
+    parts = [p for p in entry.get("failed_parts") or [] if isinstance(p, str)]
+    if not parts:
+        return None
+    why = entry.get("failed_why") if isinstance(entry.get("failed_why"), dict) else {}
+    build_why = str(why.get("build") or "")
+    order = [name for name, _ in DEATH_STAGES] + ["part"]
+    by_stage = {}
+    for p in parts:
+        reason = own = str(why.get(p) or p)
+        if own == "build_failed" and build_why and build_why != "build_failed":
+            reason = build_why  # a part skipped for the build died where the build did
+        stage = next((name for name, rx in DEATH_STAGES if rx.search(reason)), "part")
+        if stage == "part" and (p == "build" or own == "build_failed"):
+            stage = "build"  # the build's own failure (a compiler error, a step exit), and the parts it took along
+        by_stage.setdefault(stage, []).append(reason)
+    stage = max(by_stage, key=lambda s: (len(by_stage[s]), -order.index(s)))
+    reasons = by_stage[stage]
+    common = max(set(reasons), key=lambda r: (reasons.count(r), -reasons.index(r)))
+    return {"stage": stage, "parts": len(reasons), "of": len(parts), "why": common[:200]}
+
+
 def incomplete_streak(state):
     """The newest tip measurements in a row that ran and ended incomplete, oldest first (bisect steps and abandoned
     ones between them are left out; a good, regressed or first one ends the streak). From 2026-11-11 to 11-13 every
@@ -3868,6 +3959,20 @@ def incomplete_streak(state):
             break
         streak.append(entry)
     return streak[::-1]
+
+
+def streak_deaths(streak):
+    """The stages the streak's measurements died in (died_at, else death_stage for an entry stored before it), most
+    common first, as "build 3, tree 2 (newest: no published cmux-tui tree of ... for 2 h)"; '' for none (pure)."""
+    deaths = [e.get("died_at") if isinstance(e.get("died_at"), dict) else death_stage(e) for e in streak]
+    deaths = [d for d in deaths if d]
+    if not deaths:
+        return ""
+    counts = {}
+    for d in deaths:
+        counts[d["stage"]] = counts.get(d["stage"], 0) + 1
+    ranked = sorted(counts, key=lambda s: -counts[s])
+    return ", ".join(f"{s} {counts[s]}" for s in ranked) + f" (newest: {deaths[-1]['stage']}: {deaths[-1]['why'][:120]})"
 
 
 def streak_parts(streak):
@@ -4000,6 +4105,13 @@ def issue_body(state, repo, now):
             lines += ["", f"Not compared: {len(last['refresh_skipped'])} frame row(s) ran at another display refresh than "
                           f"their last good value ({', '.join(last['refresh_skipped'][:8])}"
                           + (", ..." if len(last["refresh_skipped"]) > 8 else "") + ")."]
+        if last.get("speed_skipped"):
+            lines += ["", f"Not compared: {len(last['speed_skipped'])} time row(s) ran on a runner over "
+                          f"{1 + SPEED_TOLERANCE:g}x faster or slower than their baseline's, by the host-speed "
+                          f"canary ({', '.join(last['speed_skipped'][:8])}"
+                          + (", ..." if len(last["speed_skipped"]) > 8 else "") + "). They open and clear nothing and "
+                          f"stay out of the baseline; {REF_RUNS} such tip measurements in a row rebase a row "
+                          f"({OPEN_SPEED_RUNS} when its regression is open)."]
     rebases = [x for x in state.get("rebases") or [] if isinstance(x, dict)][-5:]
     if rebases:
         lines += ["", "Rebases (a row measured another way starts a new reference and is not compared; a regression open "
@@ -4024,6 +4136,7 @@ def issue_body(state, repo, now):
                       + (f"the last {len(streak)} tip measurement(s) each ran and ended incomplete"
                          + (f", every one without {', '.join(streak_parts(streak))}" if streak_parts(streak) else "")
                          + " (a part that does not finish keeps a measurement from counting)."
+                         + (f" Died at: {streak_deaths(streak)}." if streak_deaths(streak) else "")
                          if streak else
                          "no measure host had idle time, a nightly or dev build kept waiting for a Mac, the commits did not "
                          "build, the regressed rows' parts kept failing, or the tick failed.")]
@@ -4115,7 +4228,8 @@ def remember_good(state, rows, refresh_ms, t, prev_good=None, sha=None):
         prev = ((prev_good or {}).get("rows") or {}).get(name) or {}
         if not h and isinstance(prev.get("p95"), (int, float)) and prev_good.get("measured_at"):
             h.append({"at": prev_good["measured_at"], "p95": prev["p95"]})
-        h.append({"at": row_measured_at(state, name, sha, t), "p95": r["p95"], **({"sha": sha} if is_sha(sha) else {})})
+        h.append({"at": row_measured_at(state, name, sha, t), "p95": r["p95"], **({"sha": sha} if is_sha(sha) else {}),
+                  **({"speed": r["speed"]} if known_speed(r.get("speed")) else {})})
         hist[name] = [e for e in h if (_history_time(e) or since) >= since][-HISTORY_MAX:]
 
 
@@ -4153,6 +4267,12 @@ def reference_rows(state, t):
     for name, r in ((state.get("last_good") or {}).get("rows") or {}).items():
         ref = row_reference(hist.get(name), t)
         out[name] = r if ref is None or r.get("p95") is None else {**r, "p95": ref, "last_good_p95": r["p95"]}
+        if ref is not None:
+            # The reference is a median over runs, so its runner speed is too (speed_skipped), not the last run's.
+            out[name] = {k: v for k, v in out[name].items() if k != "speed"}
+            speed = baseline_speed(hist.get(name))
+            if speed is not None:
+                out[name]["speed"] = speed
     return out
 
 
@@ -4248,7 +4368,7 @@ def name_culprit(state, group, named, subject, t):
     return True
 
 
-def bisect_step(state, cur, part_rows, regs):
+def bisect_step(state, cur, part_rows, regs, off_speed=()):
     """Fold a bisect step into the culprit range it searched (pure). part_rows: the rows the step measured AND could
     compare (a frame row on another display refresh than its reference is not judged). A step is one run of its
     commit: a row's run is bad when the row regressed in it (the candidate rule: worse than its reference by more than
@@ -4258,7 +4378,10 @@ def bisect_step(state, cur, part_rows, regs):
     is, so the next step runs the same commit. After BISECT_MAX_RUNS runs without a decision the commit is within
     noise and skipped (`git bisect skip`), as is a run that judged none of the range's rows (the commit did not build,
     a part failed or yielded, or the display refresh differed). bad: a row of the range is bad at the commit; good:
-    every row is good there. Returns (verdict, note): 'bad', 'good', 'again', 'skip' or 'gone'."""
+    every row is good there. If the only rows not judged are off_speed (their
+    runner was faster or slower than the baseline's, speed_skipped), the commit itself is fine: the verdict is 'retry'
+    once per commit (the next step measures it again; the second such step skips it), so a fleet that changed speed
+    for good cannot hold the bisect on one commit. Returns (verdict, note): 'bad', 'good', 'again', 'retry', 'skip' or 'gone'."""
     key = cur.get("bisect_range") or {}
     group = [r for r in state.get("regressions") or [] if same_range(r.get("range"), key)]
     if not group:
@@ -4280,10 +4403,16 @@ def bisect_step(state, cur, part_rows, regs):
         v = commit_verdict(runs) if runs else AGAIN
         per_row[r["name"]] = NOISE if v == AGAIN and tries >= BISECT_MAX_RUNS else v
     verdict = "skip" if len(unmeasured) == len(names) else group_verdict(list(per_row.values()))
+    if verdict == "skip" and unmeasured and set(unmeasured) <= set(off_speed) \
+            and not any(sha in (r["range"].get("retried") or []) for r in group):
+        verdict = "retry"
     counts = "; ".join(f"{name} {sum(runs)} of {len(runs)} bad" for name, runs in
                        sorted((r["name"], r["range"]["runs"][sha]) for r in group) if runs)
     for r in group:
         rng = r["range"]
+        if verdict == "retry":
+            rng.setdefault("retried", []).append(sha)
+            continue
         if verdict == AGAIN:
             continue
         rng.pop("runs", None)
@@ -4296,6 +4425,9 @@ def bisect_step(state, cur, part_rows, regs):
             rng["skip"].append(sha)
     rng = group[0]["range"]
     where = f"range now {rng['good'][:11]}...{rng['bad'][:11]}"
+    if verdict == "retry":
+        return verdict, (f"not judged, {', '.join(unmeasured[:6])} ran on a runner of another speed than the "
+                         f"baseline's; measured again; {where}")
     if verdict == "skip":
         return verdict, f"skipped, {', '.join(unmeasured[:6])} not measured; {where}"
     if verdict == AGAIN:
@@ -4317,7 +4449,7 @@ def rebase_rows(state, part_rows, names, t):
         if r is None or r.get("p95") is None:
             continue
         rows[name] = r
-        hist[name] = [{"at": iso(t), "p95": r["p95"]}]
+        hist[name] = [{"at": iso(t), "p95": r["p95"], **({"speed": r["speed"]} if known_speed(r.get("speed")) else {})}]
         rebased.append(name)
     if rebased:
         state["last_good"] = {**good, "rows": rows}
@@ -4341,6 +4473,33 @@ def rebase_faster_rows(state, part_rows, skipped, refresh_ms, t):
         if now and not (then and now >= then):
             faster.append(name)
     return rebase_rows(state, part_rows, faster, t)
+
+
+def rebase_shifted_rows(state, part_rows, off_speed, sha, t, keep=()):
+    """Count each off-speed row's tip measurement (state['off_speed'], consecutive: finish_measurement ends a row's
+    streak when it is judged again) and rebase (rebase_rows) each row not judged for REF_RUNS tip measurements in a
+    row that all ran at this one's speed: the fleet moved, the old reference will never be measured again, and a row
+    nothing judges is a regression nothing sees. Its history restarts from those REF_RUNS values. Returns the rebased
+    names. A row in keep (an open regression's) takes OPEN_SPEED_RUNS: on a fleet of two kinds of host REF_RUNS runs
+    in a row on the other kind happen by chance, and that must not close a regression unjudged; until then it stays
+    open, listed as not measured again."""
+    held = state.setdefault("off_speed", {})
+    shifted = []
+    for name in sorted(off_speed):
+        r = part_rows.get(name)
+        if r is None or not isinstance(r.get("p95"), (int, float)):
+            continue
+        streak = [v for v in held.get(name) or [] if isinstance(v, dict)][-(OPEN_SPEED_RUNS - 1):]
+        streak.append({"at": iso(t), "p95": r["p95"], "speed": r.get("speed"), **({"sha": sha} if is_sha(sha) else {})})
+        held[name] = streak
+        need = OPEN_SPEED_RUNS if name in keep else REF_RUNS
+        if len(streak) >= need and all(known_speed(v.get("speed")) and same_speed(v["speed"], r.get("speed"))
+                                       for v in streak[-need:]):
+            shifted.append(name)
+    rebased = rebase_rows(state, part_rows, shifted, t)
+    for name in rebased:
+        state["row_history"][name] = held.pop(name)[-REF_RUNS:]
+    return rebased
 
 
 def worse_than(reg, p95, ref, regression):
@@ -4512,6 +4671,9 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
                   for n in failed}
     if failed_why:
         entry["failed_why"] = failed_why
+    died = death_stage(entry)
+    if died:
+        entry["died_at"] = died  # the one stage it died in, for the issue and NOW's perf-cron red (death_stage)
     # The parts that ran and failed (not those never run): part_order puts them after the stale parts next time.
     entry["ran_failed"] = [n for n in failed if cur["parts"][n].get("state") == "failed"]
     if any(cur["parts"][n].get("state") == "build_failed" for n in failed):
@@ -4535,9 +4697,12 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
     skipped = set(refresh_skipped(part_rows, base_rows, refresh_ms, good_refresh))
     versioned = set(version_changed(part_rows, base_rows)) - skipped
     moved = (set(os_changed(part_rows, base_rows)) | versioned) - skipped
-    judged = {n: r for n, r in part_rows.items() if n not in skipped and n not in moved}
+    # A time row from a runner faster or slower than its baseline's: like a frame row on another display, it opens
+    # and clears nothing and stays out of the baseline (a row measured another way is rebased instead).
+    off_speed = set(speed_skipped(part_rows, base_rows)) - skipped - moved
+    judged = {n: r for n, r in part_rows.items() if n not in skipped and n not in moved and n not in off_speed}
     if cur["kind"] == "bisect":
-        entry["status"], entry["note"] = bisect_step(state, cur, judged, regs)
+        entry["status"], entry["note"] = bisect_step(state, cur, judged, regs, off_speed)
         return "narrowed" if entry["status"] in ("good", "bad") else "skipped"
     state["last_tried"] = {"sha": cur["sha"], "at": iso(t), "run_url": run_url,
                            **({"failed_parts": failed, "failed_why": failed_why} if failed else {})}
@@ -4546,7 +4711,7 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
         return "empty"
     record = {"sha": cur["sha"], "measured_at": iso(t), "rows": part_rows, "refresh_ms": refresh_ms, "host": host,
               "macos": macos, "run_url": run_url, "failed_parts": failed,
-              "refresh_skipped": sorted(skipped)}
+              "refresh_skipped": sorted(skipped), "speed_skipped": sorted(off_speed)}
     row_ok = state.setdefault("row_ok", {})
     if not good:
         state["last_good"] = record
@@ -4584,11 +4749,25 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
             notes.append(note_list("rebased on a measurement version change, not judged", by_version))
         if set(closed) - set(by_version):
             notes.append(note_list("rebased on a macOS change, not judged", sorted(set(closed) - set(by_version))))
-    all_rebased = set(rebased) | set(os_rebased)
+    # A streak is of tip measurements in a row: any measurement of the row that is not off-speed ends it, a rebase
+    # (measurement version, macOS, refresh) too, or its values of before the rebase would become the new baseline.
+    for name in [n for n in state.get("off_speed") or {} if n in part_rows and n not in off_speed]:
+        state["off_speed"].pop(name)
+    shifted = rebase_shifted_rows(state, part_rows, off_speed, cur["sha"], t, keep=open_names)
+    if shifted:
+        record["speed_rebased"] = shifted
+        record["speed_skipped"] = sorted(off_speed - set(shifted))
+        closed = sorted(n for n in shifted if n in open_names)
+        if closed:
+            notes.append(note_list(f"rebased on a runner speed change ({OPEN_SPEED_RUNS} tip measurements in a row "
+                                   "at another speed), not judged", closed))
+    all_rebased = set(rebased) | set(os_rebased) | set(shifted)
     if all_rebased:
         # Every rebase goes into the issue (lead 2026-10-24), also one of an incomplete measurement (not `last`).
         kinds = [("measurement version or part args", sorted(set(os_rebased) & versioned)),
-                 ("macOS", sorted(set(os_rebased) - versioned)), ("display refresh", sorted(rebased))]
+                 ("macOS", sorted(set(os_rebased) - versioned)), ("display refresh", sorted(rebased)),
+                 (f"runner speed ({REF_RUNS} tip measurements in a row at another one, {OPEN_SPEED_RUNS} for a "
+                  "regressed row)", shifted)]
         log = state.setdefault("rebases", [])
         log += [{"at": iso(t), "sha": cur["sha"], "run_url": run_url, "why": why, "rows": rows,
                  "closed": sorted(n for n in rows if n in open_names)} for why, rows in kinds if rows]
@@ -4615,7 +4794,10 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
     mac_ran = {mac_host(n) for n in part_rows} - {None}
     linux_classes = linux_part_classes(part_rows)
     for name in list(state.get("pending") or {}):
-        unjudged = name not in judged and row_host(name) in ran_here and part_for_row(name) in done_parts
+        # A row not judged for its runner's speed was not judged by its host's fault: its streak waits, as it does
+        # for a part that failed.
+        unjudged = (name not in judged and name not in off_speed and row_host(name) in ran_here
+                    and part_for_row(name) in done_parts)
         gone = bool(mac_ran) and bool(mac_host(name)) and host_gone(state, mac_host(name), t)
         class_changed = linux_class_changed(name, linux_classes)
         if unjudged or gone or class_changed:
@@ -4639,17 +4821,31 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
         if not isinstance(p95, (int, float)):
             regressions.append(prev)
             continue
-        streak = [v for v in prev.get("recovering") or [] if isinstance(v, dict)]
-        streak.append({"sha": cur["sha"], "p95": p95, "at": iso(t), "run_url": run_url})
+        # A recovery streak is of one runner speed (same_speed): a regression opened before the canary has a baseline
+        # of no known speed, so values of either kind of host judge it, and a value of the other kind neither ends
+        # nor fills this one's streak. One the slow kind alone shows closes on RECOVER_RUNS fast values in a row; a
+        # real one is worse on both kinds and stays open (cmux#47368, cmux#24569).
+        kept = [v for v in prev.get("recovering") or [] if isinstance(v, dict)]
+        streak = [v for v in kept if same_speed(v.get("speed"), judged[name].get("speed"))]
+        others = [v for v in kept if v not in streak]
+        streak.append({"sha": cur["sha"], "p95": p95, "at": iso(t), "run_url": run_url,
+                       **({"speed": judged[name]["speed"]} if known_speed(judged[name].get("speed")) else {})})
         if len(streak) < RECOVER_RUNS:
             # Its newest reading, so the probe and NOW read this run's value, not the one it was detected at.
-            regressions.append({**prev, "recovering": streak, "last_p95": p95, "last_at": iso(t)})
+            regressions.append({**prev, "recovering": others + streak, "last_p95": p95, "last_at": iso(t)})
         else:
             closing[name] = streak[:-1]
     for r in [r for r in regs if r["name"] in old] + confirmed:
         prev = old.get(r["name"])
         # Judged against the reference it was confirmed against (judging_rows) until it closes.
         r["ref"] = prev["ref"] if prev and isinstance(prev.get("ref"), (int, float)) else r.get("ref", r.get("base"))
+        if prev:
+            # A worse value ends only its own runner speed's recovery streak (see the recovery loop above).
+            now_speed = (part_rows.get(r["name"]) or {}).get("speed")
+            others = [v for v in prev.get("recovering") or [] if isinstance(v, dict) and known_speed(now_speed)
+                      and known_speed(v.get("speed")) and not same_speed(v["speed"], now_speed)]
+            if others:
+                r["recovering"] = others
         if prev and prev.get("range"):
             r["range"], r["first_bad"] = prev["range"], prev.get("first_bad")
         else:
@@ -4669,7 +4865,8 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
     for name, values in closing.items():
         # The earlier runs of a closing regression's recovery are good values too, older than this one.
         h = hist.get(name) if isinstance(hist.get(name), list) else []
-        hist[name] = h + [{"at": v.get("at"), "p95": v["p95"], **({"sha": v["sha"]} if is_sha(v.get("sha")) else {})}
+        hist[name] = h + [{"at": v.get("at"), "p95": v["p95"], **({"sha": v["sha"]} if is_sha(v.get("sha")) else {}),
+                           **({"speed": v["speed"]} if known_speed(v.get("speed")) else {})}
                           for v in values if isinstance(v.get("p95"), (int, float))]
     state["last_good"] = {**state["last_good"], "rows": {**(state["last_good"].get("rows") or {}), **accepted}}
     remember_good(state, accepted, refresh_ms, t, good, sha=cur["sha"])
@@ -4712,7 +4909,9 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
         entry["note"] = (f"{len(missing)} regressed row(s) not measured again (part(s) {', '.join(parts)}"
                          + (f"; failed: {', '.join(failed)}" if failed else "")
                          + (f"; on another display refresh: {', '.join(sorted(set(missing) & skipped)[:6])}"
-                            if set(missing) & skipped else "") + ")")
+                            if set(missing) & skipped else "")
+                         + (f"; on a runner of another speed: {', '.join(sorted(set(missing) & off_speed)[:6])}"
+                            if set(missing) & off_speed else "") + ")")
         return "still"
     if failed:
         # Rows of the parts that ran are judged (a regression of theirs opens, one they measured within its
