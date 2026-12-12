@@ -6,6 +6,7 @@ use cmux_json::JsonSet as _;
 mod host_build;
 mod host_load;
 mod reserve_shadow;
+mod status_share;
 mod update_turns;
 
 pub(crate) use host_build::{
@@ -499,8 +500,18 @@ impl Hub {
 
     /// `enforcement` with the daemon's default policy (unknown only while
     /// the configuration is being written).
-    pub(super) fn session_enforcement(&self, m: &SessionMeta) -> Value {
-        enforcement(m, self.config.try_read().ok().map(|c| c.permission_policy))
+    pub(crate) fn session_enforcement(&self, m: &SessionMeta) -> Value {
+        let mut report = enforcement(m, self.config.try_read().ok().map(|c| c.permission_policy));
+        // Build, Plan and custom OpenCode agents are independent of the chat's approvals.
+        // Older daemons do not speak these two synthetic permission modes.
+        if m.family.as_deref().unwrap_or(&m.harness) == "opencode"
+            && !m.remote_origin
+            && !m.restricted
+            && matches!(report.get("policy").and_then(Value::as_str), Some("ask" | "approve-all"))
+        {
+            report.set("openCodeAccess", Value::Bool(true));
+        }
+        report
     }
 
     /// The session whose agent started this one, as the chat lists fold it (`spawnedBy`): its
@@ -1095,6 +1106,16 @@ impl Hub {
         let mut extras: Vec<(&'static str, Value)> = Vec::with_capacity(24);
         extras.push(("qualifiedSessionId", Value::String(receipt.qualified_id())));
         extras.push(("sessionReceipt", receipt.to_value()));
+        // Peers need the placement to list terminal chats. Do not export any
+        // other session environment, or mistake a terminal ID for a tab ID.
+        if let Some(workspace) = m.session_env.get("CMUX_WORKSPACE_ID") {
+            extras.push(("workspaceId", json!(workspace)));
+        }
+        if let Some(tab) = m.session_env.get("CMUX_TAB_ID")
+            && let Some(link) = crate::workspace_roster::tab_link(tab)
+        {
+            extras.push(("tab_link", Value::String(link)));
+        }
         // Where its journal's own recovery at the end begins, while it ends the journal: the
         // owner restores a copy past it from there, however far `lastSeq` is (review of #37284
         // at 8b5f3063, F2: a recovery as long as the copy was past it hid the copy).
@@ -1201,7 +1222,9 @@ impl Hub {
         let mut v = self.session_summary(session);
         // Its permission modes (`permission_modes.rs`): the phone's Mode picker reads them.
         v.set("modes", super::permission_modes::of_session(&m).unwrap_or(Value::Null));
-        v.set("configOptions", m.config_options.as_deref().cloned().unwrap_or(Value::Null));
+        let mut options = m.config_options.as_deref().cloned().unwrap_or(Value::Null);
+        super::muse_effort::options(&m, &mut options);
+        v.set("configOptions", options);
         v.set("models", m.models.clone().unwrap_or(Value::Null));
         v.set("agentInfo", m.agent_info.clone().unwrap_or(Value::Null));
         v.set("agentCapabilities", m.agent_capabilities.clone().unwrap_or(Value::Null));
@@ -1286,7 +1309,13 @@ impl Hub {
         })
     }
 
+    /// `_acpmux/status`'s reply, shared by the callers that ask together and never older than
+    /// the request (`views/status_share.rs`).
     pub async fn status(&self) -> Value {
+        status_share::of(self).run(|| self.status_built()).await
+    }
+
+    async fn status_built(&self) -> Value {
         let loading = !self.store_loaded() || !self.startup_complete();
         let low = self
             .config
@@ -1326,6 +1355,8 @@ impl Hub {
             agents.map_or((Value::Null, Value::Null), |(l, o)| (json!(l), json!(o)));
         let stuck: Vec<Value> = sessions
             .iter()
+            // Read in place: a whole `SessionMeta` clone per live chat on every status was most
+            // of this scan, and nearly no chat is stuck.
             .filter_map(|s| {
                 let m = s.meta_shared();
                 let (reason, since, error) = (m.status != SessionStatus::Closed)

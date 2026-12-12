@@ -87,6 +87,20 @@ struct EveryBrowserDetectionTests {
         #expect(chrome.profiles.allSatisfy { $0.availability(of: .cookies) == .available })
     }
 
+    @Test func chromeDataUsesNameLookupWhenBundleIDLookupFails() throws {
+        let home = try Home()
+        try home.chromium("\(Self.support)/Google/Chrome")
+        let chrome = URL(filePath: "/Applications/Google Chrome.app", directoryHint: .isDirectory)
+        let environment = ImportEnvironment(
+            homeDirectory: home.url,
+            locateApp: { _ in nil },
+            locateAppNamed: { $0 == "Google Chrome" ? chrome : nil }
+        )
+
+        let source = try #require(BrowserSourceDetector(environment: environment).detect().first { $0.browser == .chrome })
+        #expect(source.appURL == chrome)
+    }
+
     @Test func operaKeepsItsProfileInTheDataFolder() throws {
         let home = try Home()
         try home.chromium("\(Self.support)/com.operasoftware.Opera", profiles: [""])

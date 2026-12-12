@@ -9,12 +9,14 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import tempfile
 import time
 import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent.parent / "loop.py"
 spec = importlib.util.spec_from_file_location("cmux_loop_lease", SCRIPT)
@@ -309,6 +311,40 @@ class UnreachableHost(unittest.TestCase):
         self.fake({"down"})
         with self.assertRaises(loop.subprocess.CalledProcessError):
             loop.remote("down", ["status"], check=True)
+
+
+class RemotePrebuildPreemption(unittest.TestCase):
+    def test_only_the_matching_background_process_yields(self):
+        invocation = "python3 /Users/cmux/.cache/cmux-loop/loop-0123456789abcdef.py remote prebuild --slot b --pr 80436"
+        cases = (
+            ("prebuild pr/80436", invocation, 234, True),
+            ("lease active", invocation, 234, False),
+            ("prebuild pr/111", invocation, 234, False),
+            ("prebuild pr/80436", invocation, 499, False),
+            ("prebuild pr/80436", f"echo {invocation}", 234, False),
+            ("prebuild pr/80436", invocation.replace("remote prebuild", "remote push"), 234, False),
+        )
+        for owner, command, actual_pgid, should_stop in cases:
+            with self.subTest(owner=owner, command=command, pgid=actual_pgid), tempfile.TemporaryDirectory() as tmp:
+                state = {"busy": True, "owner": owner, "busy_pid": 123, "busy_pgid": 234}
+                fake_os = argparse.Namespace(getpgid=lambda p: 77 if p == 0 else actual_pgid,
+                                             kill=mock.Mock(), killpg=mock.Mock())
+                with (
+                    mock.patch.object(loop, "load_state", return_value=state),
+                    mock.patch.object(loop, "run", return_value=argparse.Namespace(stdout=command)),
+                    mock.patch.object(loop, "descendants", return_value=[345, 123]),
+                    mock.patch.object(loop, "os", fake_os),
+                ):
+                    result = loop.preempt_keep_warm({"lock": Path(tmp) / "slot.lock"}, wait_s=1)
+                if should_stop:
+                    self.assertEqual(result, "stopped keep-warm build 123")
+                    self.assertEqual(fake_os.kill.call_args_list,
+                                     [mock.call(345, signal.SIGTERM), mock.call(123, signal.SIGTERM)])
+                    fake_os.killpg.assert_called_once_with(234, signal.SIGTERM)
+                else:
+                    self.assertIsNone(result)
+                    fake_os.kill.assert_not_called()
+                    fake_os.killpg.assert_not_called()
 
 
 if __name__ == "__main__":

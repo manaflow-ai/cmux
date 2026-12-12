@@ -16,8 +16,7 @@ on:
     paths:
       - ".github/workflows/classic-api-guard.yml"
       - "config/iroh/managed-relay-catalog.json"
-      - "scripts/ci/classic-auto-deploy.json"
-      - "scripts/ci/classic_api_guard.py"
+      - "scripts/ci/**"
       - "web/app/api/**"
       - "web/app/authorize/**"
       - "web/app/env.ts"

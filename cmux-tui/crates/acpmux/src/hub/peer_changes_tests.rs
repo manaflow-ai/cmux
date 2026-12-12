@@ -265,3 +265,36 @@ fn an_asks_change_never_folds_into_a_later_one() {
     let rows = hub.remote_sessions.read();
     assert_eq!(rows.find_mux(&p.name, "s4").unwrap().1.summary.updated_ms(), 33);
 }
+
+/// Deterministic benchmark of `Hub::apply_session_changes` writer-lock hold time across 2,000
+/// sessions (4 peers x 500 sessions) in `CHANGES_PER_HOLD` (256) batches.
+#[test]
+fn bench_apply_session_changes_2000_sessions() {
+    let (hub, peers) = linked();
+    let mut hold_us = Vec::new();
+    for turn in [2, 10, 20] {
+        let mut notices = round(&peers, turn).into_iter().peekable();
+        while notices.peek().is_some() {
+            let chunk: Vec<_> = notices.by_ref().take(CHANGES_PER_HOLD).collect();
+            let start = std::time::Instant::now();
+            let applied = hub.apply_session_changes(chunk);
+            hold_us.push(start.elapsed().as_micros());
+            assert!(!applied.is_empty());
+        }
+    }
+    hold_us.sort_unstable();
+    let p50 = hold_us[hold_us.len() / 2];
+    let p95 = hold_us[(hold_us.len() * 95 / 100).min(hold_us.len() - 1)];
+    let max = *hold_us.last().unwrap();
+    let total: u128 = hold_us.iter().sum();
+    eprintln!(
+        "BENCH apply_session_changes sessions={} batch={} holds={} p50_ms={:.3} p95_ms={:.3} max_ms={:.3} total_ms={:.3}",
+        PEERS * ROWS,
+        CHANGES_PER_HOLD,
+        hold_us.len(),
+        p50 as f64 / 1_000.0,
+        p95 as f64 / 1_000.0,
+        max as f64 / 1_000.0,
+        total as f64 / 1_000.0,
+    );
+}

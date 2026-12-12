@@ -76,6 +76,7 @@ struct Hot {
     pending: u64,
     last_seen: Option<u64>,
     stale: bool,
+    roster_placement: bool,
     /// Its `(mux.parent, mux.handle)` tags.
     pair: Option<(Box<str>, Box<str>)>,
     /// Neither a side chat nor started by another chat's agent
@@ -118,6 +119,7 @@ impl Hot {
             pending: number("pendingPermissions").unwrap_or_default(),
             last_seen: number("lastSeen"),
             stale: summary.get("stale") == Some(&Value::Bool(true)),
+            roster_placement: summary["workspaceId"].is_string() || summary["tab_link"].is_string(),
             pair: pair_of(summary),
             top_level: crate::session_order::top_level_summary(summary),
             usage_stats: summary
@@ -399,6 +401,10 @@ impl PeerRow {
 
     pub fn peer(&self) -> Option<&str> {
         self.hot.peer.as_deref()
+    }
+
+    pub(super) fn has_roster_placement(&self) -> bool {
+        self.hot.roster_placement
     }
 
     pub fn agent_session_id(&self) -> Option<&str> {

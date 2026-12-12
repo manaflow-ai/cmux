@@ -143,6 +143,16 @@ def main() -> int:
         if needed not in paths:
             failures.append(f"{SEED} does not reseed when {needed} changes")
 
+    key_code = "\n".join(
+        l for l in (ROOT / KEY_SCRIPT).read_text(encoding="utf-8").splitlines() if not l.lstrip().startswith("#")
+    )
+    if "GITHUB_WORKSPACE" in key_code:
+        failures.append(f"{KEY_SCRIPT} still keys stripped third-party output on GITHUB_WORKSPACE (elastic slot miss)")
+    if not re.search(r"cargo_home=.*CARGO_HOME.*sha256sum", key_code):
+        failures.append(f"{KEY_SCRIPT} must hash CARGO_HOME into cargo_home")
+    if 'prefix="app-store-shelf-cargo-v2-$cargo_home-"' not in key_code:
+        failures.append(f"{KEY_SCRIPT} must use prefix=\"app-store-shelf-cargo-v2-$cargo_home-\"")
+
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:

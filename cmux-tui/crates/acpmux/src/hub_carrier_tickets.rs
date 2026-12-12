@@ -298,10 +298,15 @@ impl TicketCache {
     /// after [`PREMINT_UNSUPPORTED_WAIT`].
     pub async fn premint_until(self: Arc<Self>, alive: std::sync::Weak<()>) {
         loop {
+            crate::pause_quiet::awake().await;
             if alive.upgrade().is_none() {
                 return;
             }
-            let wait = match self.inner.connects().await {
+            let got = tokio::select! {
+                res = self.inner.connects() => res,
+                () = crate::pause_quiet::entered() => continue,
+            };
+            let wait = match got {
                 Ok(Some(answers)) => {
                     let life = answers
                         .iter()
@@ -316,7 +321,10 @@ impl TicketCache {
                 Ok(None) => PREMINT_UNSUPPORTED_WAIT,
                 Err(_) => PREMINT_RETRY,
             };
-            tokio::time::sleep(wait).await;
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = crate::pause_quiet::entered() => continue,
+            }
         }
     }
 }

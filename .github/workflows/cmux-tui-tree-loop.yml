@@ -29,11 +29,16 @@ concurrency:
 
 permissions: {}
 
+# Loads the gh-call log in every job (tests/test_ci_api_call_log_bootstrap.py; the value is ci.yml's).
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   # RFD 0284: this workflow starts on an event of its own, where no caller uploads cmux-infra's scripts/ci at
   # ci-stable; this job uploads it, so the lay step below runs ci-stable, not cmux's own copy.
   # Guard: tests/test_ci_infra_overlay_steps.py.
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-tree-loop
@@ -49,7 +54,45 @@ jobs:
       actions: write
       contents: read
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out feat-cmux-next from the host's git mirror
+        id: mirror
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: feat-cmux-next
+          sparse: |
+            scripts/ci
+            scripts/cmux-next
+            cmux-tui
+          keep-git: true
+          persist-credentials: false
+      - name: Drop a partial mirror checkout before falling back
+        if: steps.mirror-action.outputs.ready == 'true' && steps.mirror.outputs.served != 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' .git/objects/info/alternates; then rm -rf -- .git; fi
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        if: steps.mirror.outputs.served != 'true'
         with:
           ref: feat-cmux-next
           fetch-depth: 1
@@ -136,3 +179,9 @@ jobs:
             [[ "$st" == completed ]] && { echo "::warning::run $run ended without publishing tree $key"; break; }
             (( $(date +%s) - start < 80 * 60 )) || { echo "::warning::tree $key not published in 80 min"; break; }
           done
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi

@@ -31,16 +31,16 @@ final class SuggestionRowView: NSView {
     private var iconKind: IconName?
     /// The match shown now.
     private(set) var suggestion: BrowserSuggestion
-    /// The site icon of a page row (Chrome draws each match's favicon), from
+    /// The site icon of a row that names a site (Chrome draws each match's favicon), from
     /// the address bar (`AddressBarView.rowFavicon`). Nil: kind glyphs only.
-    var faviconSource: ((URL) async -> NSImage?)?
+    var faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)?
     /// The page whose icon shows (or loads) now, and the load.
     private var faviconURL: URL?
     private(set) var faviconTask: Task<Void, Never>?
     /// True while the row draws a site icon instead of its kind glyph.
     private(set) var showsFavicon = false
 
-    init(suggestion: BrowserSuggestion, faviconSource: ((URL) async -> NSImage?)? = nil) {
+    init(suggestion: BrowserSuggestion, faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? = nil) {
         self.suggestion = suggestion
         self.faviconSource = faviconSource
         super.init(frame: .zero)
@@ -98,9 +98,11 @@ final class SuggestionRowView: NSView {
             showsFavicon = false
             iconKind = nil
             if let page, let source = faviconSource {
+                // The typed address shows only an icon its site already has: its host may be half typed (never fetched).
+                let fetching = suggestion.kind != .navigate
                 // task-owner: this row; cancelled when the row shows another page.
                 faviconTask = Task { [weak self] in
-                    let image = await source(page)
+                    let image = await source(page, fetching)
                     guard !Task.isCancelled, let self, self.faviconURL == page, let image else { return }
                     self.showFavicon(image)
                 }
@@ -159,12 +161,11 @@ final class SuggestionRowView: NSView {
         }
     }
 
-    /// Rows that name a known web page show its site icon: history,
-    /// bookmarks and open tabs. The typed address keeps its globe (Chrome
-    /// too), so a half-typed host is never fetched; searches, answers and
-    /// extension rows keep their glyph.
+    /// Rows that name a web site show its site icon: history, bookmarks, open tabs and the typed address
+    /// (Leo 2026-12-12: "we need to probably be having more favicons in our browser search results").
+    /// Searches, answers and extension rows keep their glyph.
     static func showsSiteIcon(_ suggestion: BrowserSuggestion) -> Bool {
-        guard [.history, .bookmark, .switchToTab].contains(suggestion.kind),
+        guard [.history, .bookmark, .switchToTab, .navigate].contains(suggestion.kind),
               let scheme = suggestion.url.scheme?.lowercased() else { return false }
         return scheme == "http" || scheme == "https"
     }

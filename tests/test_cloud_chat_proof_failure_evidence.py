@@ -372,7 +372,9 @@ print("2026-11-29 15:17:20.1 E  cmux DEV ccp-test[9:1] [com.cmuxterm.app.next:la
 
 
 class CloudChatProofHungAppTests(unittest.TestCase):
-    def test_running_app_that_never_answers_says_where_it_waits(self) -> None:
+    sample_body = FAKE_SAMPLE
+
+    def run_hung_app(self) -> dict:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             app = tmp_path / "cmux DEV ccp-test.app"
@@ -390,14 +392,15 @@ class CloudChatProofHungAppTests(unittest.TestCase):
             home = tmp_path / "home"
             (home / "Library/Logs/DiagnosticReports").mkdir(parents=True)
             tools = {}
-            for name, body in (("open", FAKE_RUNNING_OPEN), ("log", FAKE_PID_LOG), ("sample", FAKE_SAMPLE)):
+            for name, body in (("open", FAKE_RUNNING_OPEN), ("log", FAKE_PID_LOG), ("sample", self.sample_body)):
                 tools[name] = tmp_path / name
                 tools[name].write_text(body)
                 tools[name].chmod(0o755)
             evidence = tmp_path / "evidence.json"
             env = {**os.environ, "HOME": str(home), "CMUX_PROOF_LOG_TOOL": str(tools["log"]),
                    "CMUX_PROOF_OPEN_TOOL": str(tools["open"]), "CMUX_PROOF_SAMPLE_TOOL": str(tools["sample"]),
-                   "CMUX_PROOF_READY_TIMEOUT": "3"}
+                   "CMUX_PROOF_READY_TIMEOUT": "3",
+                   "CMUX_PROOF_LAUNCH_STALL_WINDOW": "1"}
             # Its own process group, so the fake app it launches (which can outlive it) is stopped by that group's id.
             proof = subprocess.Popen(
                 [sys.executable, "-I", str(PROOF), "--app", str(app), "--tag", "ccp-test", "--prompt", CONTEXT,
@@ -413,14 +416,34 @@ class CloudChatProofHungAppTests(unittest.TestCase):
                 except (ProcessLookupError, PermissionError):
                     pass  # the group is gone, or only zombies are left in it (macOS answers EPERM)
                 proof.wait()
-            steps = {step["step"]: step for step in json.loads(evidence.read_text())["steps"]}
-            state = steps["launched app ready"]
-            self.assertTrue(state["app_pids"], state)
-            self.assertRegex(state["stderr"], r"^no answer in 3s: \d+ of \d+ probes timed out \(the last: timed out after \d+s\)$")
-            self.assertIn("waiting on the daemon", state["app_log"]["lines"][0])
-            graph = state["main_thread_sample"]["lines"]
-            self.assertIn("waitForDaemonHandshake", graph[-1])
-            self.assertFalse(any("Thread_2" in line or "thread_start" in line for line in graph), graph)
+            return {step["step"]: step for step in json.loads(evidence.read_text())["steps"]}
+
+    def test_running_app_that_never_answers_says_where_it_waits(self) -> None:
+        steps = self.run_hung_app()
+        self.assertNotIn("relaunch after launch stall", steps)
+        state = steps["launched app ready"]
+        self.assertTrue(state["app_pids"], state)
+        self.assertRegex(state["stderr"], r"^no answer in 3s: \d+ of \d+ probes timed out \(the last: timed out after \d+s\)$")
+        self.assertIn("waiting on the daemon", state["app_log"]["lines"][0])
+        graph = state["main_thread_sample"]["lines"]
+        self.assertIn("waitForDaemonHandshake", graph[-1])
+        self.assertFalse(any("Thread_2" in line or "thread_start" in line for line in graph), graph)
+
+
+STALLED_SAMPLE = FAKE_SAMPLE.replace("waitForDaemonHandshake", "-[NSApplication init]")
+
+
+class CloudChatProofStalledLaunchTests(CloudChatProofHungAppTests):
+    """Run 48815776180: the app sat in NSApplication init on a CoreServices file-cache lock and never bound its socket."""
+    sample_body = STALLED_SAMPLE
+
+    def test_running_app_that_never_answers_says_where_it_waits(self) -> None:
+        steps = self.run_hung_app()
+        relaunch = steps["relaunch after launch stall"]
+        self.assertEqual(relaunch["exit"], 0)
+        self.assertIn("NSApplication init", relaunch["main_thread_sample"]["lines"][-1])
+        self.assertEqual(steps["stop the stalled launch"]["exit"], 0)
+        self.assertNotEqual(steps["launched app ready"]["exit"], 0)  # this fake app never answers, even relaunched
 
 
 if __name__ == "__main__":
@@ -483,7 +506,8 @@ class CloudChatProofLaunchFailureTests(unittest.TestCase):
                 tools[name].chmod(0o755)
             evidence = tmp_path / "evidence.json"
             env = {**os.environ, "HOME": str(home), "CMUX_PROOF_LOG_TOOL": str(tools["log"]),
-                   "CMUX_PROOF_OPEN_TOOL": str(tools["open"]), "CMUX_PROOF_READY_TIMEOUT": "1"}
+                   "CMUX_PROOF_OPEN_TOOL": str(tools["open"]), "CMUX_PROOF_READY_TIMEOUT": "1",
+                   "CMUX_PROOF_LAUNCH_STALL_WINDOW": "1"}
             done = subprocess.run(
                 [sys.executable, "-I", str(PROOF), "--app", str(app), "--tag", "ccp-test", "--prompt", CONTEXT,
                  "--agent", "claude", "--cloud-backend", "staging", "--expected-api-origin",

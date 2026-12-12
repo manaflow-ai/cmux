@@ -41,8 +41,10 @@ SESSION = "glaeda-session-std-xcode-26.6"
 RUNNER_POOLS = json.loads((ROOT / ".github" / "runners.json").read_text(encoding="utf-8"))["pools"]
 FALLBACK = RUNNER_POOLS["macos_26"]["members"][0]
 # The controller's GUI grant as a workflow writes it, and the stand-in the shared evaluator returns for it.
-GUI_GRANT_EXPR = """fromJSON('["cmux-mac","cmux-gui-ready"]')"""
-GUI_GRANT = "cmux-mac+cmux-gui-ready"
+# 2026-12-11: the grant's cmux-mac,cmux-gui-ready set had no carrier for 375+ min (5 jobs, ci-label-watch "dead"; also
+# 292 min on 12-09), so GUI jobs ask RFD 0185's mac-gui, which live GUI-session runners carry.
+GUI_GRANT_EXPR = "'mac-gui'"
+GUI_GRANT = "mac-gui"
 
 
 def evaluate_runs_on(expression: str, context: dict):

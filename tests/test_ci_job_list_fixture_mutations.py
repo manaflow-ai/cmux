@@ -653,5 +653,35 @@ class PreFixMutation(unittest.TestCase):
         self.assertEqual(PreFixReader.secret_names(inherited["jobs"]["a"]), set())
 
 
+class ExpressionTokenCacheTests(unittest.TestCase):
+    def test_repeated_expression_reuses_tokens_without_sharing_mutable_lists(self):
+        workflow_jobs._cached_token_spans.cache_clear()
+        self.addCleanup(workflow_jobs._cached_token_spans.cache_clear)
+        expression = "  format('it''s }} {0}', vars.NAME) && inputs.runner  "
+        original = workflow_jobs._token_spans(expression)
+        self.assertEqual(workflow_jobs.context_reads(expression, "vars"), ["NAME"])
+        self.assertEqual(workflow_jobs.context_reads(expression, "inputs"), ["runner"])
+        for token in original:
+            self.assertEqual(expression[token.start:token.end], token.text)
+        expected = original[:]
+        original.clear()
+        self.assertEqual(workflow_jobs._token_spans(expression), expected)
+        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().misses, 1)
+        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().hits, 3)
+        changed = expression.replace("vars.NAME", "vars.OTHER")
+        self.assertEqual(workflow_jobs.context_reads(changed, "vars"), ["OTHER"])
+        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().misses, 2)
+
+    def test_malformed_expressions_keep_raising_without_cached_verdicts(self):
+        workflow_jobs._cached_token_spans.cache_clear()
+        self.addCleanup(workflow_jobs._cached_token_spans.cache_clear)
+        for expression in ("vars.NAME + 1", "'unterminated"):
+            for _ in range(2):
+                with self.assertRaises(workflow_jobs.Unreadable):
+                    workflow_jobs.context_reads(expression, "vars")
+        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().currsize, 0)
+        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().misses, 4)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

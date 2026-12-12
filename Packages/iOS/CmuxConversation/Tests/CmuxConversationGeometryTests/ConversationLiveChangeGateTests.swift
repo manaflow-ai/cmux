@@ -216,4 +216,63 @@ import Testing
         let released = gate.release()
         #expect(released == .live(insertedRowIDs: ["a"], sentByMe: false))
     }
+
+    @Test func aBurstLandsOnceAFrame() {
+        var gate = ConversationLiveChangeGate()
+        // The first arrival applies at once and spends the frame.
+        let first = gate.hold(.live(insertedRowIDs: ["a"], sentByMe: false))
+        #expect(!first)
+        gate.spendFrame()
+        // The rest of the burst waits, merged in order.
+        for id in ["b", "c", "d"] {
+            let held = gate.hold(.live(insertedRowIDs: [id], sentByMe: false))
+            #expect(held)
+        }
+        let typing = gate.hold(.typing)
+        #expect(typing)
+        let frame = gate.beginFrame()
+        #expect(frame == .live(insertedRowIDs: ["b", "c", "d"], sentByMe: false))
+        #expect(!gate.isFrameSpent)
+        // A frame with nothing waiting ends the pacing: arrivals apply at once again.
+        let idle = gate.beginFrame()
+        #expect(idle == nil)
+        let next = gate.hold(.live(insertedRowIDs: ["e"], sentByMe: false))
+        #expect(!next)
+    }
+
+    @Test func myOwnChangesNeverWaitForAFrame() {
+        var gate = ConversationLiveChangeGate()
+        gate.spendFrame()
+        let mine = gate.hold(.live(insertedRowIDs: ["mine"], sentByMe: true))
+        #expect(!mine)
+        let reset = gate.hold(.reset)
+        #expect(!reset)
+        let page = gate.hold(.appended)
+        #expect(!page)
+    }
+
+    @Test func aFrameLeavesWhatADragHolds() {
+        var gate = ConversationLiveChangeGate()
+        gate.spendFrame()
+        gate.beginDragging()
+        let held = gate.hold(.live(insertedRowIDs: ["a"], sentByMe: false))
+        #expect(held)
+        // The frame begins under the finger: the change stays for the lift.
+        let frame = gate.beginFrame()
+        #expect(frame == nil)
+        let lift = gate.endDragging()
+        #expect(lift == .live(insertedRowIDs: ["a"], sentByMe: false))
+    }
+
+    @Test func aLiftInsideASpentFrameLeavesTheChangeForTheFrame() {
+        var gate = ConversationLiveChangeGate()
+        gate.beginDragging()
+        let held = gate.hold(.live(insertedRowIDs: ["a"], sentByMe: false))
+        #expect(held)
+        gate.spendFrame()
+        let lift = gate.endDragging()
+        #expect(lift == nil)
+        let frame = gate.beginFrame()
+        #expect(frame == .live(insertedRowIDs: ["a"], sentByMe: false))
+    }
 }

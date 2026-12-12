@@ -199,7 +199,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         // ChiefHome.swift / ConversationViewController.swift:121, a Chief's history on its way (5 s); first, before
         // any other place keeps the mock Chief's transcript (a kept one shows at once).
         Place(id: "chief-history-loading", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-slow-history"], settle: 1, hold: 3),
-        // ChiefLiveBubble.swift:289, the Chief at work (its typing indicator).
+        // The Chief at work: a live run shows as the conversation's typing bubble.
         Place(id: "chief-working", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-live"], settle: 5, hold: 4),
         // Chief chat sending: a message sent, the Chief's reply on its way (the conversation's typing bubble).
         Place(id: "chief-sending", args: ["-cmux-mobile-demo", "chief-open"], env: ["CMUX_MOBILE_CHIEF_TYPING_SECONDS": "30"],
@@ -210,7 +210,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
                 { tap(app.buttons["conversation.composer.send"], "send") },
             ])
         },
-        // ChiefLiveBubble.swift, the main Chief at work on the Chief tab's root (no conversation pushed).
+        // The main Chief at work on the Chief tab's root (no conversation pushed): the same typing bubble.
         Place(id: "chief-root-working", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-chief-live"], settle: 5, hold: 4) { app in
             wait(app.textViews["conversation.composer.text"], "the Chief tab's composer", timeout: 30)
         },

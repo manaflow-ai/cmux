@@ -54,6 +54,8 @@ struct AcpmuxHomeIsolationTests {
         #expect(tagged.home.path == own.path)
         #expect(tagged.socketPath == own.appendingPathComponent("acpmux.sock").path)
         #expect(tagged.childEnvironment["ACPMUX_HOME"] == own.path)
+        #expect(AcpmuxEnvironment.daemonRouteEnvironment(
+            build: Self.build("28978-chief-zoom-base"), environment: inherited, userHome: Self.user, uid: 501).isEmpty)
         let otherBuild = Self.build("other").acpmuxHome(userHome: Self.user).path
         let fromOther = try Self.resolve(tag: "28978-chief-zoom-base",
                                          ["ACPMUX_HOME": otherBuild, "ACPMUX_SOCKET": otherBuild + "/acpmux.sock"])
@@ -70,9 +72,12 @@ struct AcpmuxHomeIsolationTests {
     }
 
     @Test func anExplicitHomeAndSocketPairStillWins() throws {
-        let pair = try Self.resolve(tag: "t", ["ACPMUX_HOME": "/h", "ACPMUX_SOCKET": "/s.sock"])
+        let environment = ["ACPMUX_HOME": "/h", "ACPMUX_SOCKET": "/s.sock"]
+        let pair = try Self.resolve(tag: "t", environment)
         #expect(pair.home.path == "/h")
         #expect(pair.socketPath == "/s.sock")
+        #expect(AcpmuxEnvironment.daemonRouteEnvironment(
+            build: Self.build("t"), environment: environment, userHome: Self.user, uid: 501) == environment)
     }
 
     @Test func aDaemonOfAnotherHomeIsNotThisAppsDaemon() throws {

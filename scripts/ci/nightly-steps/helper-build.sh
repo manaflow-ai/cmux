@@ -42,7 +42,15 @@ echo "Ghostty CLI helper cache: ${HELPER_CACHE_HIT:-false}" | tee -a "$GITHUB_ST
 # mirror with curl first (scripts/ci/seed-zig-package-archives.sh, as zig-fetch-all.sh does for the source
 # archive): Zig then unpacks each package from p/<hash>.tar.gz with no network, and checks its hash. Best effort:
 # a package the seed cannot place is left for Zig, as before.
-if [[ "${HELPER_CACHE_HIT:-false}" != true && "${CMUX_ZIG_SEED:-1}" != 0 ]]; then
+# NEXT's helper performs verified local cache lookup before it fetches packages on a real miss.
+# Older main/build-source snapshots do not contain that implementation. Retain their eager seed
+# and the caller's explicit prefetch-disable fallback; never assume the overlay implies a new helper.
+helper_prefetches=false
+if [[ "${CMUX_GHOSTTY_HELPER_PREFETCH:-1}" != 0 ]] &&
+  grep -Fq 'prefetch_ghostty_packages "$zig_bin"' scripts/build-ghostty-cli-helper.sh; then
+  helper_prefetches=true
+fi
+if [[ "$helper_prefetches" != true && "${HELPER_CACHE_HIT:-false}" != true && "${CMUX_ZIG_SEED:-1}" != 0 ]]; then
   zig_cache="${ZIG_GLOBAL_CACHE_DIR:-}"
   if [[ -z "$zig_cache" ]]; then
     zig_cache="$("${CMUX_ZIG:-zig}" env 2>/dev/null | sed -n 's/.*global_cache_dir"\{0,1\} *[:=] *"\([^"]*\)".*/\1/p' | head -1)" || zig_cache=""

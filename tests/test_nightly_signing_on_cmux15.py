@@ -81,7 +81,9 @@ class SigningOnCmux15Test(unittest.TestCase):
         # republish-nightly-deltas and nightly-next-deltas off the signers to the shared Mac nightly pool;
         # seven (eight less the hedge) since #78479, when the hedge left the signers (signing_runner.SIGNING_JOBS from the cmux-infra pin).
         # Eight: #79999 returned generate-nightly-deltas and nightly-next-deltas to the signer; #78479 moved nightly-next-hedge off it.
-        self.assertEqual(len(JOBS), 8)
+        # Seven since cmux#80769: publish-nightly publishes from the one-job secret Linux VM, off the signer.
+        self.assertEqual(len(JOBS), 7)
+        self.assertNotIn("publish-nightly", JOBS)
         self.assertNotIn(REPUBLISH, JOBS)
         self.assertNotIn("nightly-next-hedge", JOBS)
         rng = random.Random(15)

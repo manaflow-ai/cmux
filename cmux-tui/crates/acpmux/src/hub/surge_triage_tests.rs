@@ -623,6 +623,7 @@ async fn distinct_topics_while_the_receiver_is_busy_coalesce_into_one_paced_dige
     let busy = DigestPace {
         running: Some(("an earlier digest".into(), std::time::Instant::now())),
         period: slow,
+        last_sent: None,
     };
     hub.surge_digest_pace.lock().unwrap().insert(s.id.clone(), busy);
     // Three distinct actionable topics, one per 30-second pass, while the chat's earlier digest

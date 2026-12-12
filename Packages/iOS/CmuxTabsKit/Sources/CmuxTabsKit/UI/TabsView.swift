@@ -105,6 +105,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var stripDrawerToken = 0
     /// A tapped chip the page is sliding to.
     @State private var stripTapTarget: Int?
+    /// The dock has opened (`dockWakeDelay`): the pages beside the one on screen take in what they
+    /// skipped (`TabsKitContentContext.isOffScreen`) after the frame that opened the dock, which
+    /// already copies the screen and lays the dock out.
+    @State private var dockPagesAwake = false
+    private static var dockWakeDelay: Duration { .milliseconds(300) }
     /// The strip's finger is moving the page (`stripMoved`), until the release it ends with
     /// (`stripReleased`), or the strip going before it (`endStranded`).
     @State private var stripDragging = false
@@ -252,7 +257,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                            safeLeading: safeLeading, safeTrailing: safeTrailing)
     }
 
-    var body: some View {
+    /// The screen's layers, with the modifiers that place them.
+    @ViewBuilder private var screenStack: some View {
         let layout = toolbarLayout
         ZStack(alignment: .topLeading) {
             overview
@@ -464,6 +470,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .coordinateSpace(.named(TabsScreenSpace.name))
         .gesture(ZoomPinchGesture { handlePinch($0) })
         .overlay(alignment: .topLeading) { StripProbeLabel() }
+    }
+
+    /// `screenStack` with the handlers of the strip, the dock, the grid and the active tab.
+    private var screenWithTabEvents: some View {
+        screenStack
         .onReceive(NotificationCenter.default.publisher(for: TabsKitStripProbe.pickNotification)) { note in
             guard StripProbe.shared != nil, let id = note.userInfo?["option"] as? String,
                   let option = source.newTabOptions.first(where: { $0.id == id }) else { return }
@@ -480,6 +491,16 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // The dock's stills follow the pane's tabs, and are drawn only between gestures.
         .onChange(of: quickPreviewPlan, initial: true) { _, plan in syncQuickPreviews(plan) }
         .onChange(of: quickPreviewsHeld, initial: true) { _, held in quickPreviews.held = held }
+        .onChange(of: quickSlide.phase == .docking) { _, docking in
+            guard docking else { return dockPagesAwake = false }
+            Task { @MainActor in
+                // After the dock's opening frames, which copy the screen and lay the dock out
+                // (pacing, not synchronization: a release before this wakes the pages itself,
+                // since the phase is then no longer `.docking`).
+                try? await Task.sleep(for: Self.dockWakeDelay)
+                dockPagesAwake = quickSlide.phase == .docking
+            }
+        }
         // A strip gesture whose view went before it ended (the grid opened by a second finger, the
         // address field taking the bar) ends here, the one place that outlives both views.
         .onChange(of: strandedStripGestures, initial: true) { _, stranded in endStranded(stranded) }
@@ -542,6 +563,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
             if let old, old == staticCardID { source.resumeLiveContent(old) }
             staticCardID = source.showStaticCard(for: new) ? new : nil
         }
+    }
+
+    // `body` is three pieces, each type-checked on its own: as one expression (the screen's
+    // stack and every modifier on it) the compiler gave up on it ("unable to type-check this
+    // expression in reasonable time", ios-sim-linux-build run 48996955262).
+    var body: some View {
+        screenWithTabEvents
         .onAppear {
             zoomDriver.onSettle = { phase in
                 if phase == .page {
@@ -687,6 +715,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if id != activeID {
             context.isInteractive = false
             context.isActivePage = false
+            // Beside the page on screen, the row is not moving and the dock is closed: nothing of
+            // it is drawn, and nothing can bring it on screen before this changes. The dock opens
+            // over stills, so its pages wake once it has opened (`dockPagesAwake`), not in the
+            // frames that open it; any other quick slide wakes them at once.
+            let quickSliding = quickSlide.phase != .idle && (quickSlide.phase != .docking || dockPagesAwake)
+            context.isOffScreen = TabsKitDevSwitch.pausesHiddenPages && !chrome.swiping && !quickSliding && stripTapTarget == nil
         }
         return context
     }

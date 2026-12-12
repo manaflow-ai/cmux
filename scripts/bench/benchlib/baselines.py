@@ -54,6 +54,9 @@ REGRESSED, PASSED, NO_BASELINE, NO_MEASURE = "regressed", "within-baseline", "no
 # Every repeat more than THRESHOLD over the base's median on this same runner (no nightly baseline for this
 # machine class): a notice, never a red.
 BASE_REGRESSED = "slower-than-base"
+# Every repeat more than THRESHOLD over the nightly baseline, but the base on this same runner is as slow (the head
+# is within THRESHOLD of the base's median): the runner is slow, not the change. A notice, never a red.
+RUNNER_SLOW = "over-nightly-base-too"
 
 
 def base() -> str:

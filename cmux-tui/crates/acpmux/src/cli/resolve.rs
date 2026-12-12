@@ -16,6 +16,43 @@ pub(crate) async fn control_id(client: &crate::client::Client, key: &str) -> Res
     Ok(id)
 }
 
+/// A purge names one machine's copy, but a chat that moved leaves its id on the machines it passed
+/// through, and a purge there has reached the copy that is running (2026-12-10: purging the closed
+/// source record deleted the moved chat on its new host). Two machines holding the id: refuse, list
+/// them, and name `--all-hosts` as the way to mean it.
+pub(crate) async fn refuse_shared_purge(
+    client: &crate::client::Client,
+    key: &str,
+    routed: &str,
+) -> Result<()> {
+    let bare = routed.rsplit_once('/').map_or(routed, |(_, id)| id);
+    let reply = client.request(method::MUX_RESOLVE, json!({"query": bare})).await?;
+    let cards = reply["matches"].as_array().map(Vec::as_slice).unwrap_or_default();
+    match shared_hosts(cards) {
+        Some(hosts) => Err(AppError::new(
+            Code::Usage,
+            "purge_shared_id",
+            format!(
+                "{key:?} is a session id held on {} machines: {}; a purge there can delete the \
+                 copy that is running. Nothing was deleted; add --all-hosts to delete it anyway",
+                hosts.len(),
+                hosts.join(", ")
+            ),
+        )
+        .into()),
+        None => Ok(()),
+    }
+}
+
+/// The hosts of `resolve` cards when more than one machine holds the session, else None.
+pub(crate) fn shared_hosts(cards: &[Value]) -> Option<Vec<String>> {
+    let mut hosts: Vec<String> =
+        cards.iter().filter_map(|c| c["host"].as_str()).map(str::to_owned).collect();
+    hosts.sort();
+    hosts.dedup();
+    (hosts.len() > 1).then_some(hosts)
+}
+
 /// The stable id from this daemon’s own or mirrored list, and whether its row is current.
 pub(crate) async fn control_route(
     client: &crate::client::Client,
@@ -42,8 +79,20 @@ pub(crate) async fn control_route(
 /// The one session of `resolve`'s cards a control command acts on: the one live card, else (none
 /// live) the one closed card; several are refused (`hub/key_route.rs`).
 fn one_match<'a>(query: &str, matches: &'a [Value]) -> Result<&'a Value, AppError> {
-    let live: Vec<&Value> = matches.iter().filter(|s| s["status"] != "closed").collect();
-    let choices: Vec<&Value> = if live.is_empty() { matches.iter().collect() } else { live };
+    // `HOST/NAME` names that host's copy. A chat that moved leaves its id on each machine it
+    // passed through, and `resolve` answers with every copy; taking "the one live card" then chose
+    // the running copy on another machine, so `session stop --purge SOURCE/NAME` deleted the
+    // chat on the machine it runs on (2026-12-10).
+    let named = query
+        .split_once('/')
+        .map(|(host, _)| host)
+        .filter(|h| matches.iter().any(|s| s["host"].as_str() == Some(*h)));
+    let matches: Vec<&Value> = match named {
+        Some(host) => matches.iter().filter(|s| s["host"].as_str() == Some(host)).collect(),
+        None => matches.iter().collect(),
+    };
+    let live: Vec<&Value> = matches.iter().copied().filter(|s| s["status"] != "closed").collect();
+    let choices: Vec<&Value> = if live.is_empty() { matches } else { live };
     match choices.as_slice() {
         [] => Err(AppError::no_session(query)),
         [session] => Ok(session),
@@ -203,3 +252,25 @@ fn model(v: &Value) -> String {
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "resolve_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_cli))]
+mod shared_purge_tests {
+    use super::*;
+
+    /// The 2026-12-10 case: the chat's id on the machine it left and on the one it runs on.
+    #[test]
+    fn two_hosts_holding_one_id_are_listed() {
+        let cards = [
+            json!({"host": "source-box", "status": "closed", "sessionId": "01a2"}),
+            json!({"host": "target-box", "status": "idle", "sessionId": "01a2"}),
+        ];
+        assert_eq!(shared_hosts(&cards), Some(vec!["source-box".into(), "target-box".into()]));
+    }
+
+    #[test]
+    fn one_host_is_not_shared() {
+        let cards = [json!({"host": "a"}), json!({"host": "a"})];
+        assert_eq!(shared_hosts(&cards), None);
+        assert_eq!(shared_hosts(&[]), None);
+    }
+}

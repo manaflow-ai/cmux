@@ -50,7 +50,7 @@ public nonisolated struct ImportScanner: Sendable {
     /// Every source found, browsers first in the order people most often come from.
     public func scan() -> [ImportFinding] {
         var findings = browsers()
-        let others: [() -> ImportFinding?] = [claudeCode, codex, classic, conductor, iterm2, ghostty]
+        let others: [() -> ImportFinding?] = [claudeCode, codex, classic, iterm2, ghostty]
         for source in others {
             if shouldStop() { break }
             if let found = source() { findings.append(found) }
@@ -198,20 +198,6 @@ public nonisolated struct ImportScanner: Sendable {
         guard classicAvailability != .unavailable else { return nil }
         return ImportFinding(id: "cmux.classic", kind: .cmuxClassic, name: "cmux Classic",
                              count: classicAvailability == .alreadyImported ? 0 : nil)
-    }
-
-    /// Conductor's workspaces, one folder each under `~/conductor/workspaces/<repo>`, when its
-    /// database or that folder is here. Folder listings only, and only folders count (a file left
-    /// there is no workspace): what each one becomes is the import's dry run
-    /// (`conductor_import.plan`), read when the person presses Import.
-    func conductor() -> ImportFinding? {
-        let database = home.appending(path: "Library/Application Support/com.conductor.app/conductor.db")
-        let root = home.appending(path: "conductor/workspaces", directoryHint: .isDirectory)
-        let workspaces = subfolders(root).reduce(0) { total, repo in
-            total + subfolders(root.appending(path: repo, directoryHint: .isDirectory)).count
-        }
-        guard workspaces > 0 || size(database) > 0 else { return nil }
-        return ImportFinding(id: "agents.conductor", kind: .conductor, name: "Conductor", count: workspaces)
     }
 
     /// Ghostty's config: cmux terminals read it as it is, so it is listed as already in use.

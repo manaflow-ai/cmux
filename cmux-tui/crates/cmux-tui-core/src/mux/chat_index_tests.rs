@@ -59,8 +59,9 @@ fn a_row_has_every_listed_field_with_pinned_and_unread_from_acpmux() {
             "machine": "mini", "cwd": "/src/cmux", "project": "cmux", "parent": null,
             "step": "Running tests", "error": "Credit balance too low",
             "since_ms": "900", "updated_ms": "1000", "created_ms": "500",
-            "pull_requests": ["https://github.com/o/r/pull/7"], "branch": "fix/upload",
+            "pull_requests": ["https://github.com/o/r/pull/7"],
             "family": null, "usage": null, "limits": null,
+            "branch": "fix/upload",
             "preview": null,
         })
     );

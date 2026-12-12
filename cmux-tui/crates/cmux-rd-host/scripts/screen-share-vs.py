@@ -1827,6 +1827,18 @@ def app_bundle_id(app):
         return plistlib.load(f).get("CFBundleIdentifier")
 
 
+def app_named_socket(app):
+    """The control socket APP's own LSEnvironment names (CMUX_NEXT_SOCKET_PATH, which LaunchIdentity reads):
+    a side copy (scripts/cmux-next/side-instance.sh) listens there, not at its bundle id's path. [] when none."""
+    import plistlib
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+            path = (plistlib.load(f).get("LSEnvironment") or {}).get("CMUX_NEXT_SOCKET_PATH")
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return []
+    return [path] if isinstance(path, str) and path else []
+
+
 def app_call(paths, method, params=None, timeout=60):
     """One request on the app's control socket (the socket the `cmux` CLI uses): its result, or
     {"error"}. Needs an automation-mode socket (CMUX_NEXT_SOCKET_MODE=automation)."""
@@ -2044,7 +2056,7 @@ def cmd_app(args):
     """On the viewing Mac: launch the app (`open -n`), call its control socket, locate the marker
     on the main display, or read its stage ledger log. Prints one JSON line."""
     app = os.path.expanduser(args.app)
-    paths = app_socket_paths(app_bundle_id(app), os.path.expanduser("~"))
+    paths = app_named_socket(app) + app_socket_paths(app_bundle_id(app), os.path.expanduser("~"))
     out = {}
     if args.action == "rpc":
         out = app_call(paths, args.method, json.loads(args.params or "{}"))

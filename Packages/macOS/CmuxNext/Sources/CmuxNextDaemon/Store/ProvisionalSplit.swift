@@ -36,12 +36,22 @@ import Foundation
 
     /// A snapshot that holds a pending split's daemon pane counts as its `pane-added`: a split not
     /// replied to yet can see its pane only through a resync snapshot, and must still settle when
-    /// an event closes that pane later (``paneGone(_:in:)``).
+    /// an event closes that pane later (``paneGone(_:in:)``). For a conversation split, its first
+    /// daemon tab also reports as created so view state and reveals rekey immediately.
     static func noteDaemonPanes(in store: DaemonStore) {
         guard !store.intentLog.isEmpty else { return }
         for entry in store.intentLog.entries {
-            guard let provisional = entry.kind.provisionalPane, daemonPane(provisional, in: store) != nil else { continue }
+            guard let provisional = entry.kind.provisionalPane, let pane = daemonPane(provisional, in: store) else { continue }
             store.intentLog.noteDaemonPane(provisional.paneID)
+            if case .splitPane = entry.kind, let wanted = provisional.tab,
+               let tab = pane.tabs.first, !ProvisionalTab.isProvisional(surface: tab.surface),
+               entry.createdSurface != tab.surface {
+                store.intentLog.noteCreated(entry.transaction, surface: tab.surface)
+                if !entry.closeWhenCreated {
+                    let id = wanted.tabResourceID?.rawValue ?? ""
+                    store.intentLog.noteCreatedToReport(id, page: wanted.conversation?.page != nil, tab: tab)
+                }
+            }
         }
     }
 

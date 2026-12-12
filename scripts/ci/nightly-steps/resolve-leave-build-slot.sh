@@ -87,6 +87,15 @@ if [[ -n "${IN_SLOT:-}" && -n "${BUILD_SHA:-}" ]] &&
   fi
   exit 0
 fi
+if [[ -n "${IN_SLOT:-}" && "${PREBUILT_APP:-}" == 1 ]]; then
+  # nightly-next-build already compiled the Release app off-signer (~19 min) and lines 79-89 above confirmed the
+  # live feeds neither contain BUILD_SHA nor a newer descendant. Yielding here when nightly-next moved to a newer
+  # (not-yet-built) commit threw away finished compiles and caused 100% self-starvation (2026-12-11). Sign and
+  # publish now; if a newer build finishes publishing first, publish-nightly's recheck still enforces latest-wins.
+  echo "::notice title=Prebuilt app ready::nightly-next-build already compiled $TIP_SHA; signing and publishing instead of yielding"
+  echo "superseded=false" >> "$GITHUB_OUTPUT"
+  exit 0
+fi
 current="$(next_head)"
 if moved "$current" && [[ -n "${LOOP_RETRY:-}" || "${SUPERSEDE_SKIP:-}" == 1 ]]; then
   leave "$current"
@@ -140,15 +149,16 @@ minutes_since() { python3 -c 'import datetime as d,sys; print(int((d.datetime.no
 minutes_between() { python3 -c 'import datetime as d,sys; t=lambda v: d.datetime.fromisoformat(v.replace("Z","+00:00")); print(int((t(sys.argv[2])-t(sys.argv[1])).total_seconds()//60))' "$1" "$2" 2>/dev/null; }
 stale=""
 if [[ -n "${IN_SLOT:-}" ]]; then
-  # The wait at the slot: from this run's resolve job's end (nightly-next-one queued then) to nightly-next-one's
-  # start (the group admitted it and a runner took it). A retry's age was already counted before the slot; here only
-  # the slot wait counts, so a run admitted at once builds at once. Not up to now: the job's own runner set-up and
-  # checkout are not a wait behind another build. Retry 46215755555 of b9665b95 (2026-11-29) was admitted at once at
-  # 02:33:47 on the signer Mac, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" at 02:44 and left the free
-  # Mac; with its own retry counted as building, main's tick promoted nothing and no build started until 02:55.
-  # With no start time in the answer (an older reading), it counts to now as before.
+  # The wait at the slot: from the latest prerequisite completion (resolve, signer pick, or off-signer
+  # nightly-next-build) to nightly-next-one's start (the group admitted it and a runner took it). Measuring from
+  # resolve alone counted nightly-next-build's ~19 min compile as "slot wait", marking every build stale and
+  # causing 100% yields whenever nightly-next moved during compile (2026-12-11). A retry's age was already counted
+  # before the slot; here only the slot wait counts, so a run admitted at once builds at once. Not up to now: the
+  # job's own runner set-up and checkout are not a wait behind another build. Retry 46215755555 of b9665b95
+  # (2026-11-29) was admitted at once at 02:33:47 on the signer Mac, spent 9.6 min in "Set up runner", read
+  # "waited 10 min at the slot" at 02:44 and left the free Mac. With no start time in the answer, it counts to now.
   if slot="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
-      --jq '[(.jobs[] | select(.name == "resolve-nightly-cmux-tui-client") | .completed_at), (.jobs[] | select(.name == "nightly-next-one" and .started_at != null) | .started_at)] | join(" ")' 2>/dev/null)"; then
+      --jq '[(([.jobs[] | select(.name == "resolve-nightly-cmux-tui-client" or .name == "nightly-next-build" or .name == "pick-nightly-next-signer") | .completed_at | select(. != null)] | max) // empty), (.jobs[] | select(.name == "nightly-next-one" and .started_at != null) | .started_at)] | join(" ")' 2>/dev/null)"; then
     read -r ended admitted _ < <(printf '%s\n' "$slot") || true
     waited=""
     if [[ -n "${admitted:-}" ]]; then waited="$(minutes_between "$ended" "$admitted" || true)"; else waited="$(minutes_since "${ended:-}" || true)"; fi
@@ -167,8 +177,14 @@ elif created="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-
   && (( waited >= ${YIELD_STALE_MINUTES:-5} )); then
   stale="a push run that waited $waited min for the build slot"
 fi
+# A fresh admission already has its verdict. A feature-tip read can only
+# influence a stale run; avoid another API request on the signer or resolver.
+if [[ -z "$stale" ]]; then
+  echo "superseded=false" >> "$GITHUB_OUTPUT"
+  exit 0
+fi
 tip="$(gh_bounded api "repos/$REPOSITORY/git/ref/heads/feat-cmux-next" --jq .object.sha 2>/dev/null || true)"
-if [[ -z "$stale" || ! "$tip" =~ ^[0-9a-f]{40}$ || "$tip" == "$TIP_SHA" ]]; then
+if [[ ! "$tip" =~ ^[0-9a-f]{40}$ || "$tip" == "$TIP_SHA" ]]; then
   echo "superseded=false" >> "$GITHUB_OUTPUT"
   exit 0
 fi

@@ -290,7 +290,7 @@ def build_local_appcast_xml(
     return xml_text
 
 
-def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[str, Any]:
+def build_seed_session(fixture_root: Path, *, now: float | None = None, codex_session_id: str | None = None, agy_conversation_id: str | None = None) -> dict[str, Any]:
     """Create a Classic v1 snapshot with split terminals, browser tabs and a Dock."""
     api_dir = fixture_root / "api"
     worker_dir = fixture_root / "worker"
@@ -322,6 +322,17 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
             # Keep this in the lab fixture so an import cannot silently turn an
             # agent terminal into a generic GUI/chat surface.
             term["agent"] = agent
+            session_id = agent["sessionId"]
+            codex = agent["kind"] == "codex"
+            command = "codex resume" if codex else "agy --conversation"
+            term["wasAgentRunning"] = True
+            term["resumeBinding"] = {
+                "kind": agent["kind"], "source": "agent-hook", "checkpointId": session_id,
+                "command": f"{command} {session_id}", "cwd": str(folder),
+                "launchFlavor": {"kind": "local"}, "autoResume": True,
+                "environment": {"CODEX_HOME": str(Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser().resolve())} if codex else {},
+                "updatedAt": time.time() if now is None else now,
+            }
         return {
             **panel(pid, "terminal"),
             "directory": str(folder),
@@ -343,7 +354,10 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
     p_web = fixture_id("panel-term-web")
     p_b3 = fixture_id("panel-browser-docs")
     p_dock = fixture_id("dock-browser")
-    agent_session = fixture_id("codex-session")
+    # A resume ID is only meaningful when it belongs to a real Codex session in
+    # the same CODEX_HOME. Never manufacture one: that creates a terminal that
+    # looks resumable but can only print "No saved session found".
+    agent_session = str(uuid.UUID(codex_session_id)) if codex_session_id else None
 
     ws_terminals = {
         "stableId": fixture_id("classic-lab-ws-terminals"),
@@ -380,12 +394,12 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
             ),
             term_panel(
                 p_worker, worker_dir, "worker",
-                "\x1b[36m$\x1b[0m codex resume\r\nclassic-agent-scrollback",
-                {
+                "\x1b[36m$\x1b[0m echo classic-worker\r\nclassic-worker",
+                ({
                     "kind": "codex",
                     "sessionId": agent_session,
                     "workingDirectory": str(worker_dir),
-                },
+                } if agent_session else None),
             ),
             term_panel(p_scripts, scripts_dir, "scripts"),
         ],
@@ -441,7 +455,11 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
             },
         },
         "panels": [
-            term_panel(p_web, web_dir, "web-dev"),
+            term_panel(
+                p_web, web_dir, "web-dev",
+                agent=({"kind": "antigravity", "sessionId": str(uuid.UUID(agy_conversation_id)),
+                        "workingDirectory": str(web_dir)} if agy_conversation_id else None),
+            ),
             browser_panel(p_b3, "https://docs.github.com/"),
         ],
     }
@@ -513,6 +531,7 @@ def extract_expected_from_classic_session(session_data: dict[str, Any]) -> list[
     seen_keys: set[str] = set()
     for win in session_data.get("windows") or []:
         manager = win.get("tabManager") or {}
+        group_names = {g["id"]: g["name"] for g in manager.get("workspaceGroups") or [] if g.get("id") and g.get("name")}
         for ws in manager.get("workspaces") or []:
             if ws.get("cloudVM") is not None:
                 continue
@@ -568,6 +587,8 @@ def extract_expected_from_classic_session(session_data: dict[str, Any]) -> list[
                     "terminals": terminals,
                     "browsers": browsers,
                     "agents": agents,
+                    "custom_title": ws.get("customTitle"),
+                    "group_name": group_names.get(ws.get("groupId")),
                     "pane_count": _layout_pane_count(ws.get("layout")),
                 }
             )
@@ -646,6 +667,7 @@ def evaluate_migration(
     classic_sha_after: str | None = None,
     next_config: dict[str, Any] | None = None,
     daemon_agents: dict[str, Any] | None = None,
+    daemon_personal: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compare expected classic workspaces/terminals/browsers against NEXT ledger & live daemon."""
     checks: list[dict[str, Any]] = []
@@ -726,7 +748,12 @@ def evaluate_migration(
             by_name.setdefault(wname, []).append(w)
 
     workspace_reports: list[dict[str, Any]] = []
+    personal = (daemon_personal or {}).get("data") or {}
+    groups = {g["id"]: g.get("name") for g in personal.get("groups") or []}
+    placements = {(w.get("session_id"), w.get("workspace_key")): w.get("group")
+                  for w in personal.get("workspaces") or []}
     for exp in expected_workspaces:
+        check_start = len(checks)
         key = exp.get("key")
         name = exp["name"]
         entry = ledger_ws.get(key) if key else None
@@ -747,6 +774,16 @@ def evaluate_migration(
             workspace_reports.append({"name": name, "ok": False, "missing": True})
             continue
 
+        if exp.get("custom_title"):
+            actual_title = matched.get("name") or matched.get("title")
+            add(f"title:{name}", actual_title == exp["custom_title"], f"actual={actual_title!r}")
+        if "group_name" in exp:
+            placement = (daemon_tree.get("data", daemon_tree).get("registry_id"), matched.get("key"))
+            group_id = placements.get(placement, matched.get("group"))
+            group_name = groups.get(group_id)
+            add(f"group:{name}", bool(personal) and group_name == exp["group_name"]
+                and (group_id is None or group_name is not None),
+                f"expected={exp['group_name']!r} actual={group_name!r}")
         if duplicates > 1:
             add(f"no_duplicates:{name}", False, f"found {duplicates} workspaces named {name!r}")
         else:
@@ -793,20 +830,16 @@ def evaluate_migration(
                 len(pty_tabs) >= len(expected_agents),
                 f"expected={len(expected_agents)} pty_tabs={len(pty_tabs)}",
             )
-            if daemon_agents is not None:
-                raw_agents = (daemon_agents.get("data") or {}).get("agents") if isinstance(daemon_agents.get("data"), dict) else daemon_agents.get("agents")
-                raw_agents = raw_agents if isinstance(raw_agents, list) else []
-                sessions = {
-                    str(item.get("session") or item.get("session_id") or item.get("agent_session_id"))
-                    for item in raw_agents if isinstance(item, dict)
-                }
-                for agent in expected_agents:
-                    sid = str(agent.get("session_id") or "")
-                    add(
-                        f"agent_resume:{name}:{sid[:8]}",
-                        sid in sessions,
-                        "agent session metadata present" if sid in sessions else "agent list has no comparable session id",
-                    )
+            records = ((daemon_agents or {}).get("data") or {}).get("agents") or []
+            for agent in expected_agents:
+                sid = agent["session_id"]
+                surfaces = {t["surface"] for t in pty_tabs if t.get("surface") is not None
+                            and _normalize_dir(t.get("cwd") or "") == _normalize_dir(agent["working_directory"])}
+                live = any(item.get("surface") in surfaces and item.get("agent_session_id") == sid
+                           and item.get("source") == "hook" and item.get("state") in ("idle", "working", "blocked")
+                           for item in records)
+                add(f"agent_resume:{name}:{sid[:8]}", live,
+                    "live hook on matching terminal" if live else "no live hook on matching terminal")
 
         exp_browsers = exp["browsers"]
 
@@ -869,16 +902,7 @@ def evaluate_migration(
                 "terminals_actual": len(actual_term_cwds),
                 "browsers_expected": len(exp_browsers),
                 "browsers_actual": len(actual_urls),
-                "ok": (
-                    (not key or ledger_ok)
-                    and duplicates <= 1
-                    and term_count_ok
-                    and not missing_cwds
-                    and browser_count_ok
-                    and not missing_urls
-                    and (not expected_panes or actual_panes == expected_panes)
-                    and (not expected_agents or len(actual_terminal_tabs) >= len(expected_agents))
-                ),
+                "ok": all(check["ok"] for check in checks[check_start:]),
             }
         )
 
@@ -1302,12 +1326,12 @@ def backup_real_state(lab_dir: Path, *, backup_session: bool, backup_migration: 
     return manifest
 
 
-def seed_classic_session(lab_dir: Path, *, fresh_next_state: bool = True) -> dict[str, Any]:
+def seed_classic_session(lab_dir: Path, *, fresh_next_state: bool = True, codex_session_id: str | None = None, agy_conversation_id: str | None = None) -> dict[str, Any]:
     lab_dir.mkdir(parents=True, exist_ok=True)
     backup_real_state(lab_dir, backup_session=True, backup_migration=fresh_next_state)
 
     fixture_root = lab_dir / "fixture-dirs"
-    session = build_seed_session(fixture_root)
+    session = build_seed_session(fixture_root, codex_session_id=codex_session_id, agy_conversation_id=agy_conversation_id)
     sess_path = classic_session_path()
     sess_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = sess_path.with_suffix(".json.tmp")
@@ -1452,6 +1476,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         classic_sha_after=sha_after,
         next_config=next_cfg,
         daemon_agents=daemon_agents,
+        daemon_personal=query_daemon_command(sock, "list-personal") if sock else None,
     )
     print_report(report, as_json=args.json)
     return 0 if report["ok"] else 1
@@ -1465,7 +1490,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     state = prepare_lab(args)
 
     if args.seed:
-        seed_classic_session(lab_dir, fresh_next_state=not args.keep_next_state)
+        seed_classic_session(lab_dir, fresh_next_state=not args.keep_next_state, codex_session_id=args.codex_session_id, agy_conversation_id=args.agy_conversation_id)
     elif not args.keep_next_state:
         backup_real_state(lab_dir, backup_session=True, backup_migration=True)
         mig = next_migration_dir()
@@ -2040,6 +2065,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_run.add_argument("--seed", action="store_true", help="Back up real classic session and seed sample terminals & browser tabs")
     sp_run.add_argument("--keep-next-state", action="store_true", help="Do not clear/back up existing com.cmuxterm.app NEXT migration ledger")
     sp_run.add_argument("--json", action="store_true", help="Print verification report as JSON")
+    sp_run.add_argument("--agy-conversation-id", help="Real agy conversation ID for the web terminal")
+    sp_run.add_argument("--codex-session-id", help="Real Codex session ID to bind to the seeded terminal; omit to test plain terminals")
 
     sp_sw_c = sub.add_parser("switch-classic", help="Stop stable cmux, swap lab app to Classic 0.65.2, and launch")
     sp_sw_c.add_argument("--fresh", action="store_true", help="Reset v2.0 onboarding & NEXT migration ledger before switching")
@@ -2067,6 +2094,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp_seed = sub.add_parser("seed", help="Back up real classic session and write sample terminals + browser tabs")
     sp_seed.add_argument("--keep-next-state", action="store_true", help="Keep existing NEXT migration ledger")
+    sp_seed.add_argument("--agy-conversation-id", help="Real agy conversation ID for the web terminal")
+    sp_seed.add_argument("--codex-session-id", help="Real Codex session ID to bind to the seeded terminal")
 
     sp_ver = sub.add_parser("verify", help="Verify migrated terminals & browser tabs in live cmux NEXT daemon")
     sp_ver.add_argument("--classic-session", help="Override path to classic session JSON")
@@ -2118,7 +2147,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_menubar(args)
     if args.command == "seed":
         stop_stable_cmux_instances()
-        seed_classic_session(Path(args.lab_dir).expanduser().resolve(), fresh_next_state=not args.keep_next_state)
+        seed_classic_session(Path(args.lab_dir).expanduser().resolve(), fresh_next_state=not args.keep_next_state, codex_session_id=args.codex_session_id, agy_conversation_id=args.agy_conversation_id)
         return 0
     if args.command == "run":
         return cmd_run(args)

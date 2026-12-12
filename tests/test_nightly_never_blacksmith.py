@@ -114,7 +114,8 @@ def sample(source: str, rng: random.Random) -> dict:
         "github.event_name": rng.choice(("push", "schedule", "workflow_dispatch")),
     }
     context["github.ref_name"] = context["github.ref"].removeprefix("refs/heads/")
-    for ref in set(REF.findall(source)):
+    # sorted: a set's order follows the process's hash salt, so the seeded rng would draw a different context per run.
+    for ref in sorted(set(REF.findall(source))):
         leaf = ref.rsplit(".", 1)[-1]
         if ref in VARS:
             context[ref] = rng.choice(VARS[ref])

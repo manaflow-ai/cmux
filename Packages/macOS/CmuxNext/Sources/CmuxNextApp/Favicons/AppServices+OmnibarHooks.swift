@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextBookmarks
 import CmuxNextBrowser
+import CmuxNextFavicons
 import CmuxNextSettings
 import Foundation
 
@@ -22,12 +23,16 @@ extension AppServices {
         display.manageSearchEngines = { [weak self] in
             try? self?.settingsWindow.show(section: .browser, setting: BrowserOmnibarSetting.searchEnginePath.joined(separator: "."))
         }
-        // The icon an open tab of the site shows, else the site's /favicon.ico, fetched as this tab
-        // fetches icons (its profile; a Chromium tab through its own request context).
-        entry.state.rowFavicon = { [weak self, weak tab = entry.tab] url in
-            guard let self, let tab, let origin = BookmarkURL.faviconKey(for: url),
-                  let address = URL(string: siteFaviconAddress(origin: origin)) else { return nil }
-            return await tab.fetchFavicon(address)
+        // A row's site icon (Leo 2026-12-12: "we need to probably be having more favicons in our browser search results"):
+        // the one known for its site (the favicon cache, the origin's kept icon), else, when `fetching`, the store's own
+        // fetch as this tab fetches icons (its failure memory included), awaited. Never fetched for the typed address.
+        entry.state.rowFavicon = { [weak self, weak entry] url, fetching in
+            guard let self, let entry, let origin = BookmarkURL.faviconKey(for: url) else { return nil }
+            let address = siteFaviconAddress(origin: origin), profile = browserProfiles.engineProfile(forTab: entry.key)
+            let face = { self.favicons.face(for: address, profile: profile, tab: entry.tab, origin: origin,
+                                            persist: !self.cache.browserTabs.isIncognitoTab(entry.key), fetching: fetching) }
+            if face() == nil { await favicons.pendingFetch(address, profile: profile)?.value }
+            return face().map { NSImage(cgImage: $0.cgImage, size: .zero) }
         }
     }
 }

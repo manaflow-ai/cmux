@@ -96,5 +96,39 @@ extension AgentChatSpillTests {
         let page = AgentChatSpillTests.store()
         AgentChatSpillTests.fill(page, count: 300)
         #expect(page.turns.count == 300)
+
+        // A list whose page is off screen (a tab beside the one on screen) does no work there, so
+        // the store keeps the window for it, turn by turn as they arrive: nothing is lost, and the
+        // newest turn is the one a chat shown throughout has.
+        let beside = AgentChatSpillTests.store()
+        defer { beside.spill?.reset() }
+        beside.boundsMemoryOffScreen(memoryPressure: pressure)
+        let besideList = NSObject()
+        beside.shown(by: besideList)
+        beside.rests(besideList, window: .newest)
+        for index in 0..<300 { AgentChatSpillTests.fill(beside, count: 1, from: index) }
+        #expect(beside.turns.count <= AgentChatStore.windowTrigger, "a chat beside the one on screen keeps the on-screen window")
+        #expect(beside.turns.count + beside.turnsOnDisk == 300, "every turn is in memory or on disk")
+        #expect(beside.turns.last?.id == chat.turns.last?.id, "its newest turn is the shown chat's")
+        // On screen again: the window is the list's to keep.
+        beside.wakes(besideList)
+        let held = beside.turns.count
+        for index in 300..<500 { AgentChatSpillTests.fill(beside, count: 1, from: index) }
+        #expect(beside.turns.count == held + 200)
+
+        // Resting on older history: the turns around the reader stay, the far older ones go.
+        let reading = AgentChatSpillTests.store()
+        defer { reading.spill?.reset(); reading.newerSpill?.reset() }
+        reading.boundsMemoryOffScreen(memoryPressure: pressure)
+        let readingList = NSObject()
+        reading.shown(by: readingList)
+        AgentChatSpillTests.fill(reading, count: 400)
+        reading.rests(readingList, window: .around(first: "t300", last: "t305"))
+        for index in 400..<700 { AgentChatSpillTests.fill(reading, count: 1, from: index) }
+        let kept = reading.shownTurns.map(\.id)
+        print("offscreen-reader: shown \(kept.count), in memory \(reading.turns.count), older on disk \(reading.turnsOnDisk), newer on disk \(reading.newerOnDisk)")
+        #expect(kept.first == "t\(300 - AgentChatStore.windowKeep)", "the reader keeps the turns just above them")
+        #expect(kept.contains("t300") && kept.contains("t305"), "the turns the reader was on stay")
+        #expect(reading.turns.count < 700 - 200, "the far turns are on disk")
     }
 }

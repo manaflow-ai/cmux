@@ -45,8 +45,16 @@ if [[ -n "$installed_key" ]]; then
   fi
   published_by="$(sed -n 's/^publishedBy=//p' < <(printf '%s\n' "$out") | head -1)"
   if [[ "$published_by" != "$INSTALLED" ]]; then
-    echo "::error title=tree marker::installed tree $installed_key was published by ${published_by:-nobody}, but this build installed the client of $INSTALLED; nothing is published"
-    exit 1
+    # RC universal builds may reuse tree/<key>/universal.json whose publisher differs from the
+    # arm64-only tree/<key>/source.json commit; verify the attested universal marker before failing.
+    univ_out="$(CMUX_TUI_TREE_REQUIRE_X86_64=1 bash "$here/scripts/cmux-next/pin-cmux-tui.sh" verify-key "$installed_key" 2>/dev/null || true)"
+    univ_commit="$(sed -n 's/^commit=//p' < <(printf '%s\n' "$univ_out") | head -1)"
+    if [[ "$univ_commit" == "$INSTALLED" ]]; then
+      published_by="$univ_commit"
+    else
+      echo "::error title=tree marker::installed tree $installed_key was published by ${published_by:-nobody}, but this build installed the client of $INSTALLED; nothing is published"
+      exit 1
+    fi
   fi
   if [[ "$installed_key" == "$KEY" ]]; then
     echo "tree $KEY is published by $INSTALLED, the client this build installed; no commit-marker wait is needed"

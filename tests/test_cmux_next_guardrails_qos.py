@@ -4,16 +4,15 @@
 Not on CI (Lawrence 2026-10-23: no new CI gates, lifted 2026-11-18): run it yourself after a change to the rule:
 python3 tests/test_cmux_next_guardrails_qos.py
 """
+import os
 import importlib.util
 from pathlib import Path
 import sys
 import unittest
 
 _HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("cmux_next_guardrails_suite", _HERE / "test_cmux_next_guardrails.py")
-suite = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = suite
-_spec.loader.exec_module(suite)
+sys.path.insert(0, os.path.dirname(str(_HERE / "test_cmux_next_guardrails.py")))
+import test_cmux_next_guardrails as suite  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
 guardrails = suite.guardrails
 KIT = suite.KIT
 

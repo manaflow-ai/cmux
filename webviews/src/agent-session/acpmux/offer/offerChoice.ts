@@ -9,6 +9,7 @@
 // rendered."
 import { createContext, useContext } from "react";
 import type { AcpmuxSnapshot, AcpmuxSessionOffer } from "../model";
+import { isEffortOption } from "../heldOptions";
 import { sessionModels } from "../modelCatalog";
 
 type Summary = AcpmuxSnapshot["summary"];
@@ -48,9 +49,7 @@ export function useOfferDefaults(): OfferDefaults | undefined {
 
 /// The defaults of the chat `summary` describes.
 export function offerDefaults(summary: Summary | undefined, catalog: Catalog): OfferDefaults {
-  const effort = summary?.configOptions?.find(
-    (option) => option.category === "thought_level" || option.id === "effort" || option.id === "reasoning_effort",
-  );
+  const effort = summary?.configOptions?.find(isEffortOption);
   const unavailable = new Set(
     (catalog.find((harness) => harness.id === summary?.harness)?.models ?? [])
       .filter((model) => model.unavailable)

@@ -10,12 +10,17 @@ extension AgentPaneView {
     ///
     /// - Parameter turnId: The acpmux turn id from the link.
     public func revealTurn(_ turnId: String) {
+        let openedSubagent = AgentPaneShownSubagent(reveal: turnId, session: model.sessionId)
+        if let openedSubagent { model.shownSubagent = openedSubagent }
         guard model.hasHandshake else {
             model.pendingRevealTurn = turnId
             return
         }
         guard let data = try? JSONSerialization.data(withJSONObject: turnId, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
               let json = String(data: data, encoding: .utf8) else { return }
-        deliver([.revealTurn(turnId)], scripts: ["window.cmuxAcpmuxBridge?.revealTurn?.(\(json));"])
+        let toneArg = openedSubagent
+            .flatMap { SubagentTabTitles.shared.tone(of: $0.subagent, of: $0.session) }
+            .map { ", \($0)" } ?? ""
+        deliver([.revealTurn(turnId)], scripts: ["window.cmuxAcpmuxBridge?.revealTurn?.(\(json)\(toneArg));"])
     }
 }

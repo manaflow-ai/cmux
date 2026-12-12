@@ -80,6 +80,12 @@ fn union_lines(base: &str, ours: &str, theirs: &str) -> String {
     out
 }
 
+/// A generated index (MEMORY.md, INDEX-all.md, at any depth): rebuilt from the notes on every
+/// host, so a conflict on it never keeps a side copy.
+pub fn generated_index(path: &str) -> bool {
+    matches!(path.rsplit('/').next(), Some("MEMORY.md" | "INDEX-all.md"))
+}
+
 /// The name our side of a conflict is kept under, beside the file: `NAME.conflict-HOST-UNIX.EXT`
 /// (`notes/a.md` -> `notes/a.conflict-lane-1-1795569895.md`). `host` is cut to one plain name
 /// part, so it never adds a folder to the path.

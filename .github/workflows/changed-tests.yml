@@ -92,18 +92,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: changed-tests
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   changed-tests:
     name: Changed test files run
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 45
-    needs: ci-infra-overlay
     steps:
       - name: Checkout routing inputs
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -118,13 +110,8 @@ jobs:
             /scripts/cmux-next/**/*.py
             /tests/test-execution.d/
             /tests/**/*.py
+            /.gitmodules
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Look for test paths in the complete diff
         id: candidates
         run: |
@@ -159,21 +146,6 @@ jobs:
         if: steps.candidates.outputs.full == 'true'
         run: python3 tests/test_ci_changed_tests_full_tree.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      # A changed copied test runs at the same ci-infra/stable commit as the scripts it tests, never cmux's older
-      # copy (tests/test_ci_changed_tests_lay_copied_tests.py; cmux#79738), unless cmux-infra staged the pull
-      # request's exact bytes of it: the overlay job leaves that copy out (scripts/ci/staged_tests.py).
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: tests
       # `gh run rerun --failed` reruns this job alone and reuses attempt 1's overlay artifacts, so a ci-stable advance
       # or a newly staged test copy never reached the rerun (2026-12-10, cmux#79289). A rerun re-resolves
       # ci-infra/stable here: the checkout's tests come back to the commit's bytes, then the current copies are laid,
@@ -201,33 +173,7 @@ jobs:
           cp -a "$d/scripts/ci/." scripts/ci/
           cp -a "$d/tests/." tests/
           echo "attempt $GITHUB_RUN_ATTEMPT: laid ci-infra/stable $(git -C "$d" rev-parse --short=12 HEAD) (cmux-infra $(head -c 12 "$d/.cmux-infra-sha" 2>/dev/null)) over attempt 1's overlay"
-      # The copied-test artifact contains cmux-infra's versions of shared guard tests. Keep those for unchanged paths,
-      # but never let it replace a test changed by this pull request before the changed-tests check runs it.
-      - name: Restore changed test files from the pull request
-        if: ${{ !cancelled() && steps.candidates.outputs.full == 'true' }}
-        run: |
-          set -euo pipefail
-          while IFS= read -r path; do
-            case "$path" in
-              tests/*)
-                git cat-file -e "HEAD:$path" 2>/dev/null || continue
-                git checkout -- "$path"
-                ;;
-            esac
-          done < "$RUNNER_TEMP/changed-tests-paths"
-      # A changed test the ci-stable copy replaced runs that copy, not the edit: say so, with the one command that
-      # lets the edit run (scripts/ci/staged_tests.py stage). Notices only; the run's verdict is the tests'.
-      - name: Name each test edit a ci-stable copy replaced
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          while IFS= read -r f; do
-            case "$f" in tests/*) ;; *) continue ;; esac
-            [ -f "$f" ] || continue
-            if ! git diff --quiet HEAD -- "$f" 2>/dev/null; then
-              echo "::warning file=$f::this pull request's edit of $f is replaced by ci-stable's copy (cmux-infra cmux/tests). To run your version, stage it from a cmux-infra checkout: python3 cmux/scripts/ci/staged_tests.py stage --pr $PR_NUMBER --open; land that, then push or rerun"
-            fi
-          done < "$RUNNER_TEMP/changed-tests-paths"
+
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route
         run: |

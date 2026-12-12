@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// Where an install of `name` goes, read from ``CLIPathCheck``: `cmux` goes
@@ -58,6 +59,14 @@ public nonisolated enum CLIInstallReport: Equatable, Sendable {
     case offerDangling(entry: String, target: String)
     /// At launch: `entry` runs another cmux app's CLI, from `bundle`.
     case offerOther(entry: String, bundle: String, classic: Bool)
+
+    /// Whether `bundleID` may show the once-per-channel CLI install toast at launch: shipping builds only,
+    /// never Debug compiles, DEV/tagged-staging builds, side instances (`*.side-*`), or unbundled processes.
+    public static func allowsLaunchOffer(bundleID: String?, isDebugBuild: Bool) -> Bool {
+        guard !isDebugBuild, let bundleID, !bundleID.isEmpty else { return false }
+        return !BuildIdentity(bundleID: bundleID, bundledTag: nil).needsBuildSpace
+            && !OtherAppContainers.isSideInstance(bundleID: bundleID)
+    }
 
     /// The launch offer for `check`, with its button and whether that button
     /// replaces; nil when `cmux` already runs this app or is not a cmux app's

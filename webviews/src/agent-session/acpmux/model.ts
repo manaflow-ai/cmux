@@ -443,6 +443,8 @@ export type QueuedPrompt = {
 /// `width`/`height` are its natural size when recorded, so the thumbnail is shaped before loading.
 export type PromptImage = {
   id: string;
+  /// Stable composer attachment identity preserved across acpmux echo so the <img> node does not remount.
+  attachmentId?: string;
   mimeType: string;
   name?: string;
   width?: number;
@@ -1559,6 +1561,7 @@ export type AcpmuxSnapshot = {
       hint: string;
     };
     enforcement?: Enforcement;
+    openCodeAccess?: boolean;
     modes?: {
       availableModes: { id: string; name?: string; description?: string }[];
       currentModeId?: string;

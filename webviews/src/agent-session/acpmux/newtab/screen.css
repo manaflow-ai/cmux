@@ -1688,6 +1688,18 @@ html:root :is(.nt-composer > .nt-composer-surface, .nt-popover.nt-composer-surfa
   height: var(--acpmux-composer-control);
   margin: var(--uc-bar-top) 0 0;
 }
+/* A quiet row that its last step still leaves too long for the room between + and the mic (barWrap.ts) takes a
+   line of its own under them, so nothing spills out of the card (Leo, 2026-12-08: "new tab page's composer gets
+   messed up with its attachments and the permissions icon moving off"). Its shield's glyph stands on +'s centre,
+   as the chat's quiet row puts it under its box; its model ends at the bar's inset, as the mic's column does. */
+:root .nt-screen .nt-input[data-split][data-row-wrap] {
+  grid-template-rows: auto calc(var(--uc-bar-top) + var(--acpmux-composer-control)) var(--uc-bar-h);
+  grid-template-areas: "field field field" "plus . pick" "chips chips chips";
+}
+:root .nt-screen .nt-input[data-split][data-row-wrap] > .nt-foot {
+  margin-inline: calc(var(--uc-bar-inline) + var(--acpmux-composer-control) / 2 - var(--uc-chip-pad) - var(--acpmux-shield-box) / 2)
+    var(--uc-bar-inline);
+}
 :root .nt-screen .nt-foot > * { flex: 1; min-width: 0; }
 :root .nt-screen .nt-foot .acpmux-composer-foot {
   margin: 0;

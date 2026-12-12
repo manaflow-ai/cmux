@@ -105,7 +105,15 @@ impl Hub {
     async fn retention_loop(hub: std::sync::Weak<Self>, wake: Arc<tokio::sync::Notify>) {
         {
             let mut last: Option<std::time::Instant> = None;
-            let mut pressure = store_pressure::PressureClock::default();
+            // The pass clock outlives the daemon: kept in memory only, every start measured at
+            // once and began the backoff again at CHECK_EVERY. A developer Mac whose disk sat
+            // under the free floor from files acpmux does not hold, 2026-12-08..10: 45 starts,
+            // 310 passes that freed nothing, 4.6 h of walking the store, where the backoff
+            // allows about 60.
+            let clock_file = hub.upgrade().and_then(|hub| hub.pressure_clock_path());
+            let mut pressure = clock_file
+                .as_deref()
+                .map_or_else(Default::default, store_pressure::PressureClock::load);
             let mut archive = store_pressure::ArchivePressure::default();
             loop {
                 {
@@ -174,6 +182,9 @@ impl Hub {
                             }
                         };
                         pressure.measured(std::time::Instant::now(), still_over, freed);
+                        if let Some(path) = &clock_file {
+                            pressure.save(path);
+                        }
                         false
                     } else {
                         true

@@ -73,6 +73,14 @@ done
 # runners since 2026-11-29), never below SDK 26. A literal 26 fails every release
 # built with that pin, as it failed CI's release-build on main (#79526).
 sign_section="$(job_section "$RELEASE_FILE" "build-sign-notarize")"
+# The signing job gets one immutable ci-stable overlay. A duplicated download
+# repeats artifact/network work and can overwrite scripts/ci in a reused runner
+# immediately before signing, which made this release lane slower and flaky.
+overlay_lays="$(grep -Fc '      - name: Lay ci-stable scripts/ci (RFD 0284)' <<<"$sign_section")"
+if [ "$overlay_lays" -ne 1 ]; then
+  echo "FAIL: release build-sign-notarize must lay ci-stable scripts/ci exactly once, got $overlay_lays" >&2
+  exit 1
+fi
 if [[ "$sign_section" == *'[[ "$SDK_VERSION" == 26.* ]]'* ]]; then
   echo "FAIL: release.yml must verify the SDK major of the Xcode it selected, not a literal 26" >&2
   exit 1

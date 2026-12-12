@@ -451,6 +451,50 @@ def blobs(repo, specs):
     return texts
 
 
+def promisor_remote(repo):
+    """The remote a partial clone fetches its missing objects from, or None for a full clone."""
+    out = subprocess.run(["git", "-C", repo, "config", "--get-regexp", r"^remote\..*\.promisor$"],
+                         capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        key, _, value = line.partition(" ")
+        if value.strip().lower() in ("true", "1", "yes", "on"):
+            return key[len("remote."):-len(".promisor")]
+    return None
+
+
+def prefetch_swift_blobs(repo, head, timeout=240):
+    """In a partial clone, fetch the Swift blobs at `head` that `git grep` is about to read, all in one fetch.
+
+    `git grep REV` reads a missing blob with a lazy fetch of its own, one round trip per blob: on the hot-verify
+    plan job's blob:none checkout that is about 20,000 fetches, and cmux#77485's plan ran out its 600 s with no
+    output (run 48878995249, 2026-12-12; the same plan takes 26 s in a full clone). Best effort: a failed or slow
+    fetch leaves grep to fetch lazily, as before. Returns how many blobs it asked for."""
+    remote = promisor_remote(repo)
+    if not remote:
+        return 0
+    tree = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "-z", head], capture_output=True)
+    swift = set()
+    for entry in tree.stdout.split(b"\0"):
+        meta, _, path = entry.partition(b"\t")
+        fields = meta.split()
+        if len(fields) == 3 and fields[1] == b"blob" and path.endswith(b".swift"):
+            swift.add(fields[2].decode())
+    if not swift:
+        return 0
+    listed = subprocess.run(["git", "-C", repo, "rev-list", "--objects", "--no-walk", "--missing=print", head],
+                            capture_output=True, text=True)
+    missing = sorted({line[1:].split()[0] for line in listed.stdout.splitlines() if line.startswith("?")} & swift)
+    if not missing:
+        return 0
+    try:
+        subprocess.run(["git", "-C", repo, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
+                        "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin", remote],
+                       stdin=_file_input("\n".join(missing) + "\n"), capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        pass
+    return len(missing)
+
+
 def classify_range(repo, base, head):
     def git(*args):
         return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True,
@@ -491,6 +535,7 @@ def classify_range(repo, base, head):
     users = {name: set() for name in names}
     grep_complete = True
     if users:
+        prefetch_swift_blobs(repo, head)
         with _file_input("\n".join(users)) as patterns:
             result = subprocess.run(["git", "-C", repo, "grep", "-z", "-o", "-w", "-F", "-f", "-", head, "--", "*.swift"],
                                     stdin=patterns, capture_output=True, text=True, errors="replace")
