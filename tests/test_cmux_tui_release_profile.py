@@ -297,11 +297,18 @@ class BuildProfileSourceTest(unittest.TestCase):
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
         calls = {name: job.get("with") or {} for name, job in jobs.items()
                  if isinstance(job, dict) and job.get("uses") == BUILD_PACKAGE}
-        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-linux-retry", "build-windows"])
+        self.assertEqual(sorted(calls), [
+            "build", "build-darwin-fallback", "build-darwin-fallback-intel", "build-intel",
+            "build-linux", "build-linux-retry", "build-windows",
+        ])
         keyed = profiles()
         # A fallback or retry builds the targets its plan found missing, under the same profile.
-        planned_targets = {"build-darwin-fallback": "${{ needs.darwin-fallback-plan.outputs.target_set }}",
-                           "build-linux-retry": "${{ needs.linux-retry-plan.outputs.target_set }}"}
+        planned_targets = {
+            "build-darwin-fallback": "${{ needs.darwin-fallback-plan.outputs.target_set }}",
+            "build-darwin-fallback-intel": "${{ needs.darwin-fallback-plan-intel.outputs.target_set }}",
+            "build-intel": "macos-x86_64",
+            "build-linux-retry": "${{ needs.linux-retry-plan.outputs.target_set }}",
+        }
         for name, inputs in calls.items():
             for key in BUILD_DEFINING:
                 if key not in inputs:
