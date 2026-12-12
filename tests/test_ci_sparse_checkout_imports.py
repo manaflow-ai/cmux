@@ -203,6 +203,11 @@ def imported_names(source: str) -> set[tuple[int, str]]:
             # `from pkg import mod` / `from . import mod` may name a submodule.
             prefix = f"{module}." if module else ""
             names.update((node.level, prefix + alias.name) for alias in node.names if alias.name != "*")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_load":
+            # CI entry points load same-directory siblings through importlib so they can run under
+            # python -I. A literal loader name is a static sibling dependency just like import.
+            if len(node.args) == 1 and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                names.add((0, node.args[0].value))
     return names
 
 
@@ -679,6 +684,20 @@ class SparseCheckoutActionTests(unittest.TestCase):
 
 
 class SparseCheckoutImportTests(unittest.TestCase):
+    def test_smoke_checkouts_carry_the_app_copy_imports_without_the_overlay(self) -> None:
+        smoke = "scripts/ci/fresh_home_launch_smoke.py"
+        imports = set(import_closure(smoke, ROOT))
+        self.assertIn("scripts/ci/apfs_clone.py", imports)
+        checkouts = [
+            (workflow, job, entries)
+            for workflow, job, _, entries in non_cone_sparse_steps(ROOT)
+            if workflow in {"nightly-next-launch-smoke.yml", "stable-next.yml"} and smoke in entries
+        ]
+        self.assertEqual(len(checkouts), 3, "expected Nightly plus both Stable smoke checkouts")
+        for workflow, job, entries in checkouts:
+            with self.subTest(workflow=workflow, job=job):
+                self.assertEqual(imports - checked_out(entries, imports, ROOT), set())
+
     def test_workflows_list_every_imported_ci_module(self) -> None:
         steps = list(non_cone_sparse_steps(ROOT))
         self.assertTrue(steps, "expected at least one non-cone sparse checkout in .github/workflows")

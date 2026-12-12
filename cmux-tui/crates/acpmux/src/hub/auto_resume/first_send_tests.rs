@@ -39,7 +39,7 @@ fake.main()
 "#;
 
 async fn chat(name: &str, cloud_token: bool) -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let dir = std::env::temp_dir().join(format!("acpmux-first-send-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -94,7 +94,7 @@ async fn past_the_wait() {
 
 async fn handoff_chat() -> (Arc<Hub>, Arc<Session>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {
             "argv": ["python3", "-c", WRAPPER, fake, dir.path().join("once"), dir.path().join("route")],

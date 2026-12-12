@@ -44,7 +44,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: agent-pane-acpmux-cache
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   save:
     name: Save the acpmux cargo build

@@ -49,9 +49,16 @@ on:
 permissions:
   contents: read
 
-# One run at a time: every run signs in to the same account and names its Mac the same.
+# One group per ref under test, not one for the fleet. GitHub keeps one pending run per group and a newer run
+# cancels the pending one with no reason given: under the old fleet-wide group every run waited for the one
+# before it and a third run silently cancelled the second (#78245's move proof, run 48532955384, 2026-12-10).
+# Runs on different refs may overlap: each is its own ephemeral VM, its own password sign-in (its own session,
+# which its teardown ends; the staging account already holds 100+ Macs' sessions, and cloud-chat-proof.yml's
+# staging job and ios-e2e.yml sign in to it per run), and its Mac's name and machine id carry the run id and
+# attempt (cmux_next_pair_e2e.py rig_run_mark), so one run's phone never picks another run's Mac by name.
+# Detector: tests/test_cmux_next_pair_e2e_guards.py PairE2EConcurrentRuns.
 concurrency:
-  group: cmux-next-pair-e2e-vm
+  group: cmux-next-pair-e2e-vm-${{ inputs.ref || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -63,7 +70,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-pair-e2e-vm
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   pair-e2e:
     if: github.repository == 'manaflow-ai/cmux'
@@ -206,6 +214,8 @@ jobs:
         timeout-minutes: 110
         env:
           PAIR_WORDS: ${{ inputs.words }}
+          # This run's own Mac name and machine id on the shared account (cmux_next_pair_e2e.py rig_run_mark).
+          CMUX_PAIR_E2E_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi

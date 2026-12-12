@@ -42,7 +42,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-link-ffi-cache-seed
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # Cheap on every push: a blobless sparse checkout, the key (git objects only) and a lookup. The FFI inputs changed
   # 5 times over 150 feat-cmux-next commits (2026-11-24), so almost every run ends here.
@@ -299,7 +300,7 @@ jobs:
     concurrency:
       group: ios-link-ffi-cache-seed-r2-${{ github.ref }}-${{ needs.key.outputs.key }}
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     steps:

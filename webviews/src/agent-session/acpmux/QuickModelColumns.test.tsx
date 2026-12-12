@@ -220,6 +220,9 @@ function Harness({
             : { current: session.current ?? "claude-Opus" }),
         ...(session.signIn ? { signIn: session.signIn } : {}),
         onModel() {},
+        onModelEffort(_id, value) {
+          calls.efforts.push(value);
+        },
         inlineEffort: true,
         ...(auth
           ? {
@@ -234,19 +237,23 @@ function Harness({
               },
             }
           : {}),
-        effort: {
-          levels: [
-            { id: "low", name: "Low" },
-            { id: "medium", name: "Medium", recommended: true },
-            { id: "high", name: "High" },
-            ...(startEffort === "ultracode" ? [{ id: "ultracode", name: "Ultracode" }] : []),
-          ],
-          current: effort,
-          onPick(value) {
-            calls.efforts.push(value);
-            setEffort(value);
-          },
-        },
+        ...(session.noEffort
+          ? {}
+          : {
+              effort: {
+                levels: [
+                  { id: "low", name: "Low" },
+                  { id: "medium", name: "Medium", recommended: true },
+                  { id: "high", name: "High" },
+                  ...(startEffort === "ultracode" ? [{ id: "ultracode", name: "Ultracode" }] : []),
+                ],
+                current: effort,
+                onPick(value) {
+                  calls.efforts.push(value);
+                  setEffort(value);
+                },
+              },
+            }),
         // The session reports Fast later: the switch must show the pick before it does.
         fast: {
           checked: session.fastOn === true,
@@ -312,6 +319,7 @@ type Session = {
   accountSignIn?: ChatAccounts["signIn"];
   listFamily?: (family: string) => Promise<ChatAccountList> | ChatAccountList;
   noSessionId?: boolean;
+  noEffort?: boolean;
   failSwitch?: boolean;
   signInCtx?: Partial<SignIn>;
   signIn?: string;
@@ -1181,7 +1189,7 @@ test("the inline accounts view lists active and other accounts, and Add account 
   expect(names).toEqual(["Max", "CLI login", "Work key"]);
   const add = panel.querySelector<HTMLElement>(".acpmux-cols-add")!;
   expect(add.querySelector(".acpmux-cols-name")?.textContent).toBe("Add another Claude account");
-  expect(add.querySelector(".acpmux-cols-add-hint")?.textContent).toBe("Browser, token, or key");
+  expect(add.querySelector(".acpmux-cols-add-hint")?.textContent).toBe("Browser, CLI, or API key");
   const opened = watchLinks();
   await click(add);
   // Add account renders inline inside the model picker with no modal dialog and no jump to Settings.
@@ -1231,14 +1239,14 @@ test("accounts live inline inside the model picker with a compact footer trigger
   expect(frame.dataset.panel).toBe("models");
   expect(accountsPanel()).toBeNull();
   expect(document.querySelector(".acpmux-cols-card")).toBeNull();
-  // Multi-account footer shows account count and chevron with no split + Add account button.
+  // The footer reads the same at any account count: the account with a chevron, then + Add account.
   const foot = profileFooter()!;
   expect(foot.querySelector(".acpmux-cols-profile-harness")?.textContent).toBe("Claude");
   expect(foot.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("Max");
-  expect(foot.querySelector(".acpmux-cols-profile-count")?.textContent).toBe("3 accounts");
+  expect(foot.querySelector(".acpmux-cols-profile-count")).toBeNull();
   expect(foot.querySelector(".acpmux-cols-profile-chev")).not.toBeNull();
   expect(foot.querySelector(".acpmux-cols-profile-meta")).toBeNull();
-  expect(popup().querySelector(".acpmux-cols-profile-add")).toBeNull();
+  expect(popup().querySelector(".acpmux-cols-profile-add")).not.toBeNull();
   await click(foot);
   expect(frame.dataset.panel).toBe("accounts");
   expect(popup().contains(accountsPanel()!)).toBe(true);
@@ -1255,7 +1263,7 @@ test("single-account footer splits active account from a direct + Add account bu
   const trigger = profileFooter()!;
   expect(trigger.querySelector(".acpmux-cols-profile-harness")?.textContent).toBe("Claude");
   expect(trigger.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("CLI login");
-  expect(trigger.querySelector(".acpmux-cols-profile-chev")).toBeNull();
+  expect(trigger.querySelector(".acpmux-cols-profile-chev")).not.toBeNull();
   expect(foot.querySelector(".acpmux-cols-profile-divider")).not.toBeNull();
   const directAdd = foot.querySelector<HTMLButtonElement>(".acpmux-cols-profile-add")!;
   expect(directAdd).not.toBeNull();
@@ -1414,6 +1422,59 @@ test("the chat's sign-in never shows on another harness's tab (#63167)", async (
   await openCard();
   expect(cardWho().name).not.toContain("SR2");
   expect(cardWho().detail).toBe("Codex");
+});
+
+test("on a chat, another harness's accounts list every account of that harness, and a pick sets its default", async () => {
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    listFamily: (family) => ({
+      family,
+      active: "codex-5",
+      scope: "family",
+      builtins: { codex: { email: "work@cmux.dev", signedIn: true, enabled: false } },
+      accounts: [
+        { id: "codex-3", name: "ChatGPT", kind: "direct-subscription", email: "work@cmux.dev", signedIn: true },
+        { id: "codex-5", name: "ChatGPT 2", kind: "direct-subscription", email: "home@cmux.dev", signedIn: true },
+      ],
+    }),
+  });
+  await click(tab("Codex"));
+  await openCard();
+  expect(calls.listFamilyCalls).toEqual(["codex"]);
+  const rows = () =>
+    [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].map(
+      (row) => `${row.querySelector(".acpmux-cols-name")?.textContent}${row.hasAttribute("data-current") ? " *" : ""}`,
+    );
+  expect(rows()).toEqual(["home@cmux.dev *", "work@cmux.dev"]);
+  await click(
+    [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].find((row) =>
+      row.textContent?.includes("work@cmux.dev"),
+    )!,
+  );
+  expect(calls.defaults).toEqual(["codex:codex-3"]);
+  expect(calls.routes).toEqual([]);
+});
+
+test("on a chat, another harness's accounts show only the loading row until its list arrives", async () => {
+  let arrive: (list: ChatAccountList) => void = () => {};
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    listFamily: () => new Promise<ChatAccountList>((resolve) => (arrive = resolve)),
+  });
+  await click(tab("Codex"));
+  await openCard();
+  expect(accountsPanel()!.querySelector("[data-current]")).toBeNull();
+  expect(accountsPanel()!.querySelectorAll(".acpmux-cols-acct-row")).toHaveLength(0);
+  expect(accountsPanel()!.querySelector(".acpmux-cols-note")?.textContent).toBe("…");
+  await act(async () =>
+    arrive({
+      family: "codex",
+      active: "codex-5",
+      scope: "family",
+      accounts: [{ id: "codex-5", name: "ChatGPT", kind: "direct-subscription", email: "home@cmux.dev" }],
+    }),
+  );
+  expect(accountsPanel()!.querySelector("[data-current] .acpmux-cols-name")?.textContent).toBe("home@cmux.dev");
 });
 
 test("a bound route still names the account; the default row stays the harness login (#63167)", async () => {
@@ -2578,6 +2639,17 @@ test("New Tab lists and switches family accounts via listFamily and setDefault w
   expect(calls.routes).toEqual([]);
   expect(calls.defaults).toEqual(["codex:personal-codex"]);
   expect(accountsPanel()).toBeNull();
+  // The footer names the picked account at once, and the rows keep their order while the menu
+  // stays open: only the check moves.
+  expect(profileFooter()!.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("Personal Codex");
+  await openCard();
+  const rows = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")];
+  expect(rows.map((row) => row.querySelector(".acpmux-cols-name")?.textContent)).toEqual([
+    "Work Codex",
+    "CLI login",
+    "Personal Codex",
+  ]);
+  expect(rows[2]!.hasAttribute("data-current")).toBe(true);
 });
 
 test("active added route or activeFamilyRoutes prevents signed-out built-in note from marking codex-app-server unsigned", async () => {
@@ -2709,7 +2781,7 @@ test("signed-out Codex with in-place signIn opens AddAccountPanel instead of ste
   expect(terminalLogins).toBe(0);
 });
 
-test("subscription rows show formatted plan or Subscription instead of OAuth", async () => {
+test("subscription rows show no plan line (not the plan, Subscription or OAuth)", async () => {
   await openMenu([claude, codex], "medium", undefined, {
     family: "claude",
     accounts: {
@@ -2723,11 +2795,38 @@ test("subscription rows show formatted plan or Subscription instead of OAuth", a
     },
   });
   await openCard();
-  const activeSub = accountsPanel()!.querySelector("[data-current] .acpmux-cols-acct-sub")?.textContent;
-  expect(activeSub).toBe("Claude Ultra");
+  // The plan stays in Settings > Models; the picker lists accounts by email only.
+  expect(accountsPanel()!.querySelector("[data-current] .acpmux-cols-acct-sub")).toBeNull();
+  expect(accountsPanel()!.textContent).not.toContain("Claude Ultra");
   const subRow = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].find(
     (row) => row.querySelector(".acpmux-cols-name")?.textContent === "sub@cmux.dev",
   );
-  expect(subRow?.querySelector(".acpmux-cols-acct-sub")?.textContent).toBe("Subscription");
+  expect(subRow?.querySelector(".acpmux-cols-acct-sub")).toBeNull();
+  expect(accountsPanel()!.textContent).not.toContain("Subscription");
   expect(accountsPanel()!.textContent).not.toContain("OAuth");
+});
+
+test("running model keeps its catalog reasoning levels when the session has not reported effort yet", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Gemini 4 Neon", { efforts: ["low", "medium", "high", "xhigh"] })],
+    more: [],
+  };
+  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    noEffort: true,
+    landsPicks: true,
+  });
+  expect(tune().querySelector(".acpmux-cols-none")).toBeNull();
+  expect(levels().map((choice) => choice.name)).toEqual(["Low", "Medium", "High", "Extra High"]);
+  // Clicking a fallback level still lands through onModelEffort while the live effort option is absent.
+  const highRow = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].find(
+    (node) => node.querySelector(".acpmux-cols-name")?.textContent === "High",
+  )!;
+  await click(highRow);
+  expect(calls.efforts).toEqual(["high"]);
 });

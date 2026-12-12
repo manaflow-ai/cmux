@@ -98,7 +98,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: machine-vault-e2e
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   e2e:
     if: github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-vault'

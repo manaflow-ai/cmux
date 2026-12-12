@@ -70,6 +70,16 @@ def cause_key(job: str, step: str, klass: str) -> str:
     return f"{klass}|{job}|{step}"
 
 
+def job_url(job: dict, run: dict) -> str:
+    """Return a direct job link, retaining a useful fallback for compact API rows."""
+    direct = str(job.get("html_url") or "").strip()
+    if direct:
+        return direct
+    job_id = job.get("id")
+    run_url = str(run.get("html_url") or "").rstrip("/")
+    return f"{run_url}/job/{job_id}" if job_id and run_url else ""
+
+
 def first_failure(jobs: list[dict]) -> tuple[dict | None, str]:
     """The job and step that failed first (by start time), skipping jobs that only report a failure."""
     reporters = re.compile(r"report|close-nightly-failure|fixit|retry-nightly-next|wake-", re.I)
@@ -149,7 +159,8 @@ def status(repo: str, gh: Gh = gh_json, text: Gh = gh_text, now: datetime | None
         except subprocess.CalledProcessError:
             lines = []
         klass = classify(job["name"], step, "\n".join(lines))
-        out["blocker"] = {"run": run["html_url"], "sha": run["head_sha"], "job": job["name"], "step": step,
+        out["blocker"] = {"run": run["html_url"], "job_url": job_url(job, run), "sha": run["head_sha"],
+                          "job": job["name"], "step": step,
                           "runner": job.get("runner_name") or "", "class": klass, "errors": lines,
                           "key": cause_key(job["name"], step, klass),
                           "culprit": culprit(klass, published, run["head_sha"]) if published else {}}
@@ -172,7 +183,8 @@ def render(s: dict) -> str:
         c = b["culprit"]
         who = (f"{c['short']} by {c['author']} ({c['date']}): {c['subject']}" if "short" in c
                else f"{c.get('commits')} commits {c.get('range')} by {', '.join(c.get('authors', [])[:6])}")
-        lines += [f"blocker: {b['class']}: {b['job']} / {b['step'] or '(no step)'} on {b['runner'] or '?'} in {b['run']}",
+        lines += [f"blocker: {b['class']}: {b['job']} / {b['step'] or '(no step)'} on {b['runner'] or '?'} in {b['run']}"
+                  f" (job {b.get('job_url') or '?'})",
                   *[f"  {e}" for e in b["errors"]], f"culprit: {who} ({c.get('why', '')})"]
     else:
         lines.append("blocker: none (no failed nightly-next run since the last publication)")

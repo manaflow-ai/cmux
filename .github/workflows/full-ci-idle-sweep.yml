@@ -41,7 +41,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: full-ci-idle-sweep
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   sweep:
     name: Clear stale full-ci from idle lane pull requests

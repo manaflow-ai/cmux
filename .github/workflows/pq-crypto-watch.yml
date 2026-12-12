@@ -30,7 +30,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: pq-crypto-watch
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   watch:
     # The push only registers this workflow for dispatch (.github/post-merge-checks.json): the watch runs on a

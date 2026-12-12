@@ -138,8 +138,30 @@ pub(super) fn shutdown_daemon(
         end_terminals || !keep_layout,
         "bad request: keep_layout requires end_terminals"
     );
-    let actual_identity =
-        mux.begin_daemon_handoff(client, DaemonHandoffRequest::fenced(pid, generation, force))?;
+    // Where to send the listening socket once the handoff commits
+    // (`takeover.rs`); a stop or an older caller leaves it unset. Set before
+    // the reservation: a first request never meets the reservation first.
+    #[cfg(unix)]
+    super::takeover::trace::mark("request");
+    #[cfg(unix)]
+    let reserved =
+        super::takeover::reserve(mux, client, hand_listener_to.filter(|_| !end_terminals));
+    #[cfg(not(unix))]
+    let _ = hand_listener_to;
+    #[cfg(unix)]
+    super::takeover::trace::mark("reserved");
+    let actual_identity = match mux
+        .begin_daemon_handoff(client, DaemonHandoffRequest::fenced(pid, generation, force))
+    {
+        Ok(identity) => identity,
+        Err(error) => {
+            #[cfg(unix)]
+            if reserved {
+                super::takeover::cancelled(mux);
+            }
+            return Err(error);
+        }
+    };
     // The reservation refuses every new client from here on, so what the
     // check sees stays true until the stop (stop_if_idle.rs).
     if if_idle && let Err(busy) = super::stop_if_idle::check(mux, client) {
@@ -147,12 +169,8 @@ pub(super) fn shutdown_daemon(
         return Err(busy);
     }
     mux.control_clients().set_daemon_handoff_restart(client, restart);
-    // Where to send the listening socket once the handoff commits
-    // (`takeover.rs`); a stop or an older caller leaves it unset.
     #[cfg(unix)]
-    super::takeover::set_target(mux, hand_listener_to.filter(|_| !end_terminals));
-    #[cfg(not(unix))]
-    let _ = hand_listener_to;
+    super::takeover::trace::mark("begun");
     // The fenced handoff reservation is held, so no second shutdown
     // can start while the hosts end. A failure releases it and keeps
     // this daemon serving.

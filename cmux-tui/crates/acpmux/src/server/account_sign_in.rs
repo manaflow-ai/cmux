@@ -40,7 +40,9 @@
 //!   login); for Antigravity and OpenCode, which keep one login and list no accounts, their own
 //!   store as `agent_login` reads it (Antigravity's Google token or a Gemini key; OpenCode's
 //!   `auth.json`), with no `account` or `label`. A store that cannot be read counts as not signed
-//!   in. `ways`: how the family signs in, best first ([`SIGN_IN_WAYS`]).
+//!   in. Codex with no signed-in account is still `ready`, with `route` saying how, when it runs
+//!   through a route of its own (the sr2 wrapper, a `model_provider` with its credential:
+//!   [`routed`], cmux#79890). `ways`: how the family signs in, best first ([`SIGN_IN_WAYS`]).
 //!
 //! Who may ask: exactly who may run an agent's sign-in here (`agent_login::allowed`, one rule for
 //! both): this machine's unix socket and its app, and the owner's own peer daemon (the person's
@@ -72,6 +74,12 @@ use crate::rpc::{RpcError, method};
 
 #[cfg(all(test, acpmux_tests_server))]
 mod tests;
+
+/// The account lifecycle recorded around [`handle`], and the methods that read it.
+pub(super) mod lifecycle;
+mod state;
+/// Sign-ins and sign-outs made outside cmux, pushed as account changes.
+pub(super) mod watch;
 
 /// The methods `handle` answers.
 pub(super) const METHODS: &[&str] = &[
@@ -1152,7 +1160,12 @@ async fn readiness(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
             (Some(cli), Agent::Antigravity | Agent::OpenCode) => Some(own_sign_in(hub, cli, agent)),
             _ => None,
         };
-        providers.push(provider(family, found.is_some(), own, &rows));
+        let answer = provider(family, found.is_some(), own, &rows);
+        let route = match (&found, agent) {
+            (Some(cli), Agent::Codex) => crate::harness_health::codex_route(&cli.program, &cli.env),
+            _ => None,
+        };
+        providers.push(routed(answer, route.as_deref()));
     }
     Ok(json!({ "providers": providers }))
 }
@@ -1170,6 +1183,21 @@ fn own_sign_in(hub: &Hub, cli: &Cli, agent: Agent) -> bool {
         }
         _ => login::signed_in_at(agent, &cli.store(agent)),
     }
+}
+
+/// A family that no account signs in but that runs through a working route of its own is
+/// `ready` with that `route` and no `account` (cmux#79890): Codex through the sr2 wrapper, or a
+/// `model_provider` with its credential (`harness_health::codex_route`, the rule the harness
+/// check shares). `codex login status` says "Not logged in" there while Codex works, so Chief
+/// and first run must not send the person to sign in. Any other answer stays as it is.
+pub fn routed(mut answer: Value, route: Option<&str>) -> Value {
+    if let Some(route) = route
+        && answer.get("state").and_then(Value::as_str) == Some("signInRequired")
+    {
+        answer["state"] = json!("ready");
+        answer["route"] = json!(route);
+    }
+    answer
 }
 
 /// One family's readiness: `notInstalled`, `signInRequired`, or `ready` with the default

@@ -32,7 +32,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: tui-publish-npm
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   validate-version:
     # This workflow's launcher publish deliberately omits --tag so the version

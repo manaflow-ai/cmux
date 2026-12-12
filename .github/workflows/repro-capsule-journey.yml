@@ -38,7 +38,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: repro-capsule-journey
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # A workflow sweep that reaches this only through workflow files skips its heavy jobs (self-edit-sweep.yml,
   # scripts/ci/self_edit_sweep.py); a pull request under 10 changed files or with full-ci never starts the gate.
@@ -54,7 +55,7 @@ jobs:
   replay:
     needs: self-edit
     if: ${{ !cancelled() && needs.self-edit.outputs.run != 'false' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }}  # frozen-label: LINUX_RUNNER (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-4x16') }}  # frozen-label: LINUX_RUNNER (#54437)
     environment:
       name: cmux-next-vm-image-dev
       deployment: false

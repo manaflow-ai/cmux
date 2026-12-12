@@ -42,7 +42,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: pool-build-path
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   app-ffi:
     name: app FFI workspace compiles

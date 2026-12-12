@@ -40,7 +40,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-machine-rollout-step
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   step:
     name: step the Cloud machine channel's rollout share

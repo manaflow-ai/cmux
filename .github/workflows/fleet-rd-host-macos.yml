@@ -73,7 +73,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: fleet-rd-host-macos
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   coalesce:
     if: github.repository == 'manaflow-ai/cmux'

@@ -49,7 +49,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: vault-edge-e2e
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   e2e:
     # The own-path push registers the workflow; only a dispatch creates test resources.

@@ -97,7 +97,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-devbox-image-rebake
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   rebake:
     # One canonical branch: the Freestyle account and the devbox-rebake/* PRs

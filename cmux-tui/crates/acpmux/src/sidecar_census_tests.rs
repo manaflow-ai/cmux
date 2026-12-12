@@ -318,6 +318,89 @@ fn a_standalone_installs_helper_lets_a_linked_leader_end() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A Codex session from Homebrew's cask (`/opt/homebrew/bin/codex` ->
+/// `.../Caskroom/codex/<version>/bin/codex`, `codex-package.json` beside `bin`), and the same
+/// install after a healer renamed the running binary (`bin/codex` -> `codex.heal-<new>`, the
+/// leader still running `codex.heal-<old>`): its `codex-code-mode-host` is the harness's own, so
+/// the idle session ends. Before, neither was: 17 idle sessions stayed resident on one Mac against
+/// a cap of 16, and `session pause` refused each `not_idle` for its helper.
+#[test]
+fn a_package_installs_helper_lets_a_cask_or_healed_leader_end() {
+    let servers = from_json(Some(&json!({
+        "acpmux": {"command": "/home/u/.local/bin/acpmux", "args": ["acpmux-mcp"]},
+    })));
+    let (root, _) = node_on_path();
+    let root = std::fs::canonicalize(&root).unwrap();
+    let install = root.join("Caskroom/codex/0.175.0");
+    let bin = install.join("bin");
+    let shared = root.join("homebrew-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    let (old, new) = ("codex.heal-20261209T191405Z", "codex.heal-20261210T175524Z");
+    for name in ["codex-code-mode-host", old, new] {
+        std::fs::write(bin.join(name), "").unwrap();
+    }
+    std::fs::write(install.join("codex-package.json"), r#"{"entrypoint": "bin/codex"}"#).unwrap();
+    let link = shared.join("codex");
+    std::os::unix::fs::symlink(bin.join("codex"), &link).unwrap();
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    let helper = format!("{}/codex-code-mode-host --listen grpc+stdio://", bin.display());
+    let idle = vec![under(11, 10, "/home/u/.local/bin/acpmux acpmux-mcp"), under(12, 10, &helper)];
+    // The leader by the link it was started from: `exe` the file it runs (`bin/codex`, or the
+    // older heal copy the link no longer names), `exec` the link as the kernel recorded it.
+    let run = |found: &[Under], exe: &Path| {
+        let split = |pid: u32| {
+            if pid == 10 {
+                return Some(Identity {
+                    exe: exe.to_path_buf(),
+                    argv: vec![text(&link), "-c".into(), "agents.max_depth=16".into()],
+                    cwd: None,
+                    exec: Some(link.clone()),
+                });
+            }
+            let line = found.iter().find(|p| p.pid == pid)?.args.as_str();
+            Some(identity(line.split(' ').map(str::to_owned).collect()))
+        };
+        classify(found, 10, &servers, None, split)
+    };
+
+    // The cask as installed: `bin/codex` is the program.
+    std::fs::write(bin.join("codex"), "").unwrap();
+    assert!(matches!(run(&idle, &bin.join("codex")), Census::Clear));
+    // Healed: `bin/codex` links to the newer copy while the leader runs the older one.
+    std::fs::remove_file(bin.join("codex")).unwrap();
+    std::os::unix::fs::symlink(new, bin.join("codex")).unwrap();
+    assert!(matches!(run(&idle, &bin.join(old)), Census::Clear));
+
+    // What runs under the helper, a helper beside the link, or another program beside the
+    // leader's still keeps it up.
+    let beside_link = format!("{}/codex-code-mode-host", shared.display());
+    std::fs::write(&beside_link, "").unwrap();
+    std::fs::write(bin.join("other-code-mode-host"), "").unwrap();
+    for extra in [
+        under(13, 12, "/usr/bin/node /tmp/sandbox.js"),
+        under(13, 10, &beside_link),
+        under(13, 10, &format!("{}/other-code-mode-host", bin.display())),
+    ] {
+        let mut found = idle.clone();
+        found.push(extra);
+        assert!(
+            matches!(run(&found, &bin.join(old)), Census::Busy { pid: 13, .. }),
+            "{:?}",
+            found.last()
+        );
+    }
+
+    // Without the package's manifest the folder is any `bin`: its `codex-*` is not the harness's.
+    std::fs::remove_file(install.join("codex-package.json")).unwrap();
+    assert!(matches!(run(&idle, &bin.join(old)), Census::Busy { pid: 12, .. }));
+    assert!(!package_install(&bin.join(old)));
+    assert!(!package_install(&link));
+    assert_eq!(program_stem(old), "codex");
+    assert_eq!(program_stem("codex"), "codex");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The relayed harness and its helpers are told by exact argv and the kernel's executable, as
 /// servers are: a child that names itself the native program or a helper (`exec -a`) is
 /// neither, a leader is a launcher only when it runs the interpreter its argv names (a bare

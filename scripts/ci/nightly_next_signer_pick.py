@@ -310,6 +310,42 @@ def failed_last(jobs: Sequence[Mapping[str, Any]], names: Sequence[str]) -> set[
     return {host for host, conclusion in seen.items() if conclusion == "failure"}
 
 
+# CORRUPT_WORKSPACE_STEP: nightly-next-one's "Refuse a corrupt runner workspace" step fails when the signer's reused
+# workspace lost its tree or index (2026-12-10: ten runs in a row went to it and failed at scripts/ci). Such a
+# host is not a slower choice, like a failed last build, but a broken one: it is left out of the pick and the hedge
+# for CORRUPT_WORKSPACE_QUARANTINE_SECONDS after that failure, by which time the runner hook's reset and the fleet's
+# runner-workspace-guard sweep (every 10 min) have rebuilt or moved the workspace. When every signer is quarantined,
+# the pick keeps them all, as before (a quarantine never leaves the nightly with no signer).
+CORRUPT_WORKSPACE_STEP = "Refuse a corrupt runner workspace"
+CORRUPT_WORKSPACE_QUARANTINE_SECONDS = 60 * 60
+
+
+def corrupt_workspace_hosts(jobs: Sequence[Mapping[str, Any]], names: Sequence[str],
+                            now: dt.datetime) -> dict[str, str]:
+    """{host: runner} for the hosts whose newest finished nightly-next-one (jobs newest first) failed at
+    CORRUPT_WORKSPACE_STEP within CORRUPT_WORKSPACE_QUARANTINE_SECONDS."""
+    seen: set[str] = set()
+    out: dict[str, str] = {}
+    for job in jobs:
+        if job.get("name") != ONE_JOB or job.get("status") != "completed" or not job.get("runner_name"):
+            continue
+        host = holder_host(job, names)
+        if not host or host in seen:
+            continue
+        seen.add(host)
+        steps = job.get("steps") if isinstance(job.get("steps"), list) else []
+        if not any(isinstance(s, Mapping) and s.get("name") == CORRUPT_WORKSPACE_STEP
+                   and s.get("conclusion") == "failure" for s in steps):
+            continue
+        try:
+            done = dt.datetime.fromisoformat(str(job.get("completed_at")).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            done = now  # no time: count it as just now
+        if 0 <= (now - done).total_seconds() <= CORRUPT_WORKSPACE_QUARANTINE_SECONDS:
+            out[host] = str(job.get("runner_name"))
+    return out
+
+
 def recent_release_hosts(jobs: Sequence[Mapping[str, Any]], now: dt.datetime) -> set[str]:
     """Hosts whose newest completed signer job reports a recent on-host Release build."""
     seen: set[str] = set()
@@ -657,6 +693,16 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         if low_disk:
             print(f"nightly-next signer pick: under {DISK_FLOOR_GB:g} GB free, picked last: {', '.join(sorted(low_disk))}")
         warm = recent_release_hosts(done, now or dt.datetime.now(dt.timezone.utc))
+        corrupt = corrupt_workspace_hosts(recent, [str(r.get("name") or "") for r in runners],
+                                          now or dt.datetime.now(dt.timezone.utc))
+        if corrupt:
+            kept = [r for r in runners if member(str(r.get("name") or "")) not in corrupt]
+            if any(signers(kept).get(host) for host in signer_hosts(kept)):
+                print("::warning title=nightly-next signer pick::quarantined for a corrupt runner workspace: "
+                      + ", ".join(f"{host} ({name})" for host, name in sorted(corrupt.items())))
+                runners = kept
+            else:
+                print("nightly-next signer pick: every signer has a corrupt-workspace failure; keeping them all")
         long_drains = long_drain_runners(runners, holders, own, get)
         chosen = pick(runners, holders, set(sick) | set(overloaded) | set(low_disk), pending, warm=warm,
                       long_drains=long_drains)

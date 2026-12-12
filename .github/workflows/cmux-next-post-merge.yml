@@ -107,10 +107,11 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-post-merge
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   plan:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     # The read App's key lives in ci-routing-agent, which serves the base; elsewhere (a drill branch) the mint
     # finds no key and the reads fall back to GITHUB_TOKEN.
@@ -352,6 +353,7 @@ jobs:
       actions: write
       contents: read
       issues: write
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
 
   # The fast tier's full run of its cargo and script entries (note-559): a pull request runs only the entries its
   # change reaches. Its Swift entries run in pr-pipeline-mac (ci/steps.toml mac-fast-tier).
@@ -364,6 +366,7 @@ jobs:
       only: ${{ needs.plan.outputs.only }}
     permissions:
       contents: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
 
   # tooling-tests' full run: a pull request runs only the steps its changed files reach by name.
   tooling-tests:
@@ -507,7 +510,7 @@ jobs:
   judge-early:
     needs: [plan, drill, ghosttykit-release-check, swift-acpmux-protocol, tooling-tests, rust-workspaces, cmux-tui-windows-check, gallery-health, fast-tier, cmux-tui-sdks, pr-pipeline-mac, web]
     if: ${{ !cancelled() && inputs.mode != 'probe' && needs.plan.result == 'success' && format('{0}', vars.POST_MERGE_EARLY_JUDGE) == '1' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 70  # the judge waits up to 65 min for a spent rate limit's reset (post_merge_batch.py budgets)
     # The read App's key lives in ci-routing-agent, which serves the base; elsewhere (a drill branch) the mint
     # finds no key and the reads fall back to GITHUB_TOKEN.
@@ -685,7 +688,9 @@ jobs:
     # A probe's judge also runs when its plan job died (a lost runner: drill-8 probe run 44980687386): it then
     # sees no verdict and dispatches the same probe again, so the bisect goes on instead of stopping.
     if: ${{ !cancelled() && (needs.plan.result == 'success' || inputs.mode == 'probe') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # The runner policy requires every judge to declare its container mode, including the host-native empty mode.
+    container: ${{ '' }}
     timeout-minutes: 70  # the judge waits up to 65 min for a spent rate limit's reset (post_merge_batch.py budgets)
     # The read App's key lives in ci-routing-agent, which serves the base; elsewhere (a drill branch) the mint
     # finds no key and the reads fall back to GITHUB_TOKEN.
@@ -885,7 +890,7 @@ jobs:
   revert:
     needs: judge
     if: ${{ !cancelled() && needs.judge.outputs.culprit != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 25
     # The routing App's key lives in ci-routing-agent, which serves the base; a drill branch opens
     # its revert with GITHUB_TOKEN instead (that pull request starts no CI, which a drill needs not).

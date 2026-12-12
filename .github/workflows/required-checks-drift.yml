@@ -56,7 +56,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: required-checks-drift
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   reconcile:
     name: Reconcile required checks with GitHub

@@ -40,7 +40,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: publish-extension-examples
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   publish:
     name: publish extension examples

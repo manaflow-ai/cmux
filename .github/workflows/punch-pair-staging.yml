@@ -35,7 +35,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: punch-pair-staging
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   pair:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next'

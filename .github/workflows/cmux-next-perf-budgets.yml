@@ -131,7 +131,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-perf-budgets
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   blacksmith-mac:
     name: manual GUI perf (${{ inputs.tip_sha && inputs.tip_sha || 'none' }})
@@ -515,12 +516,14 @@ jobs:
     needs: plan
     # Its own gateway label only (see the top of this file); unset, this job is skipped.
     if: ${{ needs.plan.outputs.action == 'part' && needs.plan.outputs.part != '' && vars.CI_PERF_CRON_GATEWAY != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_PERF_CRON_GATEWAY (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     permissions:
       contents: read
     # The plan sizes both timeouts from the part's run_seconds (perf-cron.py part_minutes: fleet-check, the
     # queue, the run, the artifact and slack for the step; 5 more for the cleanup step that cancels a step
     # left running). A job GitHub kills writes no result, so a too-short timeout would re-run the part every tick.
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: ${{ fromJSON(needs.plan.outputs.job_minutes || '50') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -735,18 +738,7 @@ jobs:
       - name: Install Playwright browsers
         if: ${{ startsWith(matrix.part, 'web-ui') }}
         working-directory: webviews
-        run: |
-          set -euo pipefail
-          # Perf runners keep the browser libraries in their image and grant no root. Avoid
-          # --with-deps in that case: it needlessly enters apt and fails before the bench starts.
-          # The probe remains the source of truth for this decision.
-          missing="$($GITHUB_WORKSPACE/scripts/ci/playwright-apt-deps.sh missing webkit)"
-          if [[ -n "$missing" ]]; then
-            ./node_modules/.bin/playwright install --with-deps webkit
-          else
-            ./node_modules/.bin/playwright install webkit
-          fi
-          "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
 
       # The measured commit's own benches; the perf cron script from the branch tip judges them.
       - name: Fetch the perf cron script of the branch tip

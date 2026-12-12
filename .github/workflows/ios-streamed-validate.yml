@@ -28,7 +28,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-streamed-validate
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   validate:
     # The dev bundle, dogfood login, and agent OAuth token belong only to this

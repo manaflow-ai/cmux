@@ -24,10 +24,12 @@ host_root=""
 build_root="$PWD"
 derived_data=build-universal
 nightly_host_root_take() {
-  local workspace="$PWD" root="${CMUX_NIGHTLY_HOST_ROOT:-/Users/Shared/cmux-build-fleet/xcode/nightly-next}"
+  local default_root="/Users/Shared/cmux-build-fleet/xcode/nightly-next"
+  [[ "${BUILD_TRACK:-}" == rc ]] && default_root="/Users/Shared/cmux-build-fleet/xcode/rc"
+  local workspace="$PWD" root="${CMUX_NIGHTLY_HOST_ROOT:-$default_root}"
   local status=0 head
   # A cold measurement run (DECIDE_COLD_CACHE_DISABLE) builds on nothing kept.
-  [[ "${BUILD_TRACK:-}" == nightly-next && "${CMUX_NIGHTLY_HOST_BUILD_ROOT:-}" == 1 && -z "${DECIDE_COLD_CACHE_DISABLE:-}" ]] || return 0
+  [[ ("${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc) && "${CMUX_NIGHTLY_HOST_BUILD_ROOT:-}" == 1 && -z "${DECIDE_COLD_CACHE_DISABLE:-}" ]] || return 0
   if ! { mkdir -p "$root" && exec 9>>"$root/lock"; }; then
     echo "::notice title=nightly host build root::cannot open $root/lock; building in this slot's own tree"
     return 0
@@ -40,7 +42,7 @@ nightly_host_root_take() {
   fi
   head="$(git rev-parse HEAD)"
   # The host's last built commit may be another slot's; bring its objects here so the clean rules
-  # can diff against it (nightly_build_state.py). A failed fetch only means a clean build.
+  # can name what changed since it (nightly_build_state.py change_note). A failed fetch changes only that note.
   if git -C "$root/src" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     git -c core.hooksPath=/dev/null fetch --no-recurse-submodules -q --no-tags "$root/src" "+HEAD:refs/nightly-host/last-built" 2>/dev/null || true
   fi

@@ -40,7 +40,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: main-compile-probe
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   compile:
     name: Compile ${{ inputs.sha }}

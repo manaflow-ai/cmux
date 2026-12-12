@@ -45,7 +45,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: web-bundle-matrix
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   matrix:
     if: github.repository == 'manaflow-ai/cmux'
@@ -170,11 +171,14 @@ jobs:
     needs: matrix
     if: ${{ !cancelled() && needs.matrix.result != 'skipped' }}
     name: web bundle matrix status and fix
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds a statuses, contents and pull-requests write App token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: holds a statuses, contents and pull-requests write App token
     environment:
       name: ci-routing-agent
       deployment: false
     timeout-minutes: 10
+    env:
+      # gh_http's bound: post_commit_status.py's rate-limit wait gives up, named, before the job's timeout.
+      GH_HTTP_DEADLINE_S: "540"
     permissions:
       contents: read
     steps:

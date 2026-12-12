@@ -46,7 +46,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: vm-image-rootfs-export
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   export:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch'

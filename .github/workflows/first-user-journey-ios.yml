@@ -42,7 +42,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: first-user-journey-ios
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   route:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -218,7 +219,7 @@ jobs:
           echo "SIM=$udid" >> "$GITHUB_ENV"
           xcrun simctl io "$udid" recordVideo --codec h264 --force "$OUT/journey.mp4" > "$RAW/video.log" 2>&1 &
           video=$!
-          perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 2400 xcodebuild test-without-building -xctestrun "$xctestrun" \
+          perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 2400 xcodebuild test-without-building -xctestrun "$xctestrun" \
             -destination "id=$udid,arch=arm64" -resultBundlePath "$RAW/journey.xcresult" \
             -only-testing:CmuxMobileAppUITests/FirstUserJourneyUITests \
             -test-timeouts-enabled YES -maximum-test-execution-time-allowance 420 \

@@ -145,6 +145,9 @@ mod link_v2_serve;
 #[cfg(test)]
 #[path = "list_fit_tests.rs"]
 mod list_fit_tests;
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "list_flight_tests.rs"]
+mod list_flight_tests;
 #[cfg(test)]
 #[path = "list_follow_link_tests.rs"]
 mod list_follow_link_tests;
@@ -2210,6 +2213,11 @@ use delivery::deliver;
 
 fn str_param<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
     params.get(key).and_then(Value::as_str)
+}
+
+/// Starts the watch that pushes sign-ins made outside cmux (`account_sign_in/watch.rs`).
+pub(crate) fn start_account_watch(hub: &Arc<Hub>) {
+    account_sign_in::watch::start(hub);
 }
 
 pub(crate) fn session_key(params: &Value) -> Result<&str, RpcError> {

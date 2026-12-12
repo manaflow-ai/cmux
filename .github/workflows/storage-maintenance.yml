@@ -44,7 +44,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: storage-maintenance
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   actions-artifacts:
     name: Prune expired build artifacts

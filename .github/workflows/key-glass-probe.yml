@@ -37,7 +37,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: key-glass-probe
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   probe:
     name: Key to glass (LAN direct, relay)

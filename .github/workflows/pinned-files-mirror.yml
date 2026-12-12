@@ -34,7 +34,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: pinned-files-mirror
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   mirror:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}

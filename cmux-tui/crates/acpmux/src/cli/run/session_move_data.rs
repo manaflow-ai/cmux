@@ -929,6 +929,7 @@ impl Data {
         let source_top = plain_top(source_top)?;
         let target_top = plain_top(target_top)?;
         if manifest(source_ssh, source_top).await?.as_deref() != Some(self.manifest.as_slice()) {
+            // retry-prompt-ok: a lane move copies data between hosts; re-running it is the operator's choice
             bail!("lane-data registration changed before the freeze; retry the move");
         }
         validate(source_ssh, source_top, &self.roots).await?;

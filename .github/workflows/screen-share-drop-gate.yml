@@ -47,7 +47,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: screen-share-drop-gate
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   drop-gate:
     name: screen share recovers after 10 s and 60 s drops

@@ -38,7 +38,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-testbox-warmup
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   cmux-tui-rust:
     env:
@@ -356,7 +357,7 @@ jobs:
           ghostty_next_head_sha="$(git -C ghostty-next rev-parse HEAD)"
           [[ "$SOURCE_SHA" == "$(git rev-parse HEAD)" ]] || exit 1
           [[ "$ghostty_next_gitlink_sha" == "$ghostty_next_head_sha" ]] || exit 1
-          [[ -z "$(git status --porcelain=v1 --untracked-files=normal)" ]] || exit 1
+          [[ -z "$(git status --porcelain=v1 --untracked-files=normal -- . ':(exclude)scripts/ci')" ]] || exit 1
           [[ -z "$(git -C ghostty-next status --porcelain=v1 --untracked-files=normal)" ]] || exit 1
           pushd cmux-tui >/dev/null
           cargo metadata --locked --no-deps --format-version 1 > "$RUNNER_TEMP/cmux-tui-cargo-metadata.json"
@@ -436,9 +437,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ -z "$(git status --porcelain=v1 --untracked-files=normal)" ]] || {
+          # The laid ci-stable scripts/ci (RFD 0284) is not hydration's doing (tests/test_ci_overlay_not_committed.py).
+          [[ -z "$(git status --porcelain=v1 --untracked-files=normal -- . ':(exclude)scripts/ci')" ]] || {
             echo "::error::source became dirty during hydration" >&2
-            git status --short >&2
+            git status --short -- . ':(exclude)scripts/ci' >&2
             exit 1
           }
           [[ -z "$(git -C ghostty-next status --porcelain=v1 --untracked-files=normal)" ]] || {

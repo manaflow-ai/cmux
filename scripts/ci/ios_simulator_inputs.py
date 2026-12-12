@@ -18,6 +18,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_http  # noqa: E402
+
 
 _PATH_DEPENDENCY = re.compile(r"\.package\(\s*(?:name:\s*\"[^\"]*\"\s*,\s*)?path:\s*\"([^\"]+)\"")
 _PROJECT_PACKAGE = re.compile(r"\brelativePath\s*=\s*([^;]+);")
@@ -135,8 +138,8 @@ def last_green(argv: list[str]) -> int:
     if token:
         headers["Authorization"] = f"Bearer {token}"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
-            runs = json.load(response).get("workflow_runs") or []
+        _, body, _ = gh_http.request(urllib.request.Request(url, headers=headers), 30, raise_errors=True)
+        runs = json.loads(body).get("workflow_runs") or []
     except (OSError, ValueError) as error:
         print(f"last-green: {error}", file=sys.stderr)
         return 1

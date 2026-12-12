@@ -35,7 +35,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: seed-swiftpm-manifests
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   seed:
     if: github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/main'

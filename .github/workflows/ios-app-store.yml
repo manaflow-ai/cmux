@@ -43,7 +43,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-app-store
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # The commit of main this run ships, resolved once: the source archive and the
   # upload build the same commit even when main moves during the run.

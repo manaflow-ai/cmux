@@ -2,6 +2,7 @@ import CmuxNextApps
 import CmuxNextCompat
 public import CmuxNextControl
 public import CmuxNextDaemon
+import CmuxNextFirstPartyPages
 public import Foundation
 import os
 

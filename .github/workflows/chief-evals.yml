@@ -41,7 +41,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: chief-evals
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   evals:
     name: evals${{ github.event_name == 'pull_request' && ' (advisory)' || '' }}

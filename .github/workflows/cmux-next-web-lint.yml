@@ -26,7 +26,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-web-lint
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # One run per 30-minute window on the feat-cmux-next tip (base-coalesce.yml), not one per merge: the window's first
   # push lints every commit since the last run (needs.coalesce.outputs.base, where it read event.before) and

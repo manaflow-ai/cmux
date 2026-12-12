@@ -48,8 +48,6 @@ EXEMPT = {
         "runs the relay TLS verifier under Xcode 16.2 / Swift 6, below the "
         "floor on purpose",
     ("remote-daemon.yml", "remote-daemon-macos-tests"): "Go only; no Xcode",
-    ("auto-journey.yml", "nightly-journal-recovery"):
-        "unpacks a published NIGHTLY and drives it with Bun, Node and the Claude CLI; builds nothing, no Xcode",
     ("acpmux-harness-parity-nightly.yml", "parity-fleet"):
         "submits a fleet-client step that times each harness raw and through acpmux on a quiet fleet Mac; builds nothing here, no Xcode",
     ("chat-move-nightly-readback.yml", "readback-fleet"):
@@ -245,6 +243,7 @@ def is_macos(job: str) -> bool:
     if "matrix." in target:
         matrix = re.search(r"^    strategy:\n((?:      .*\n?|\s*\n)+)", job, re.M)
         target += matrix.group(1) if matrix else ""
+    target = re.sub(r"fromJSON\(vars\.CI_LINUX_SPLIT[^)]*\)\[[^\]]+\]", "", target)
     return "macos" in target.lower()
 
 

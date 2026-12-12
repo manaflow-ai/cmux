@@ -45,7 +45,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: fixit-handoff
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   find:
     if: ${{ (vars.FIXIT_HANDOFF || '1') != '0' && github.ref_name == 'feat-cmux-next' }}

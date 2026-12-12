@@ -54,7 +54,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: git-mirror-bundle
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   probe:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}

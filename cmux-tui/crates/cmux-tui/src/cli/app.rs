@@ -56,6 +56,7 @@ mod open_link;
 mod options;
 mod page;
 mod passkey;
+mod perf;
 mod perf_doctor;
 mod phone;
 mod published;
@@ -207,9 +208,9 @@ pub(super) enum AppCommand {
         params: Value,
         seconds: u64,
     },
-    /// `app perf doctor`: the perf probes, stalls, layout work and per-process CPU and memory over one
-    /// window, in one report (app/perf_doctor.rs).
-    PerfDoctor(perf_doctor::Command),
+    /// `app perf doctor` (app/perf_doctor.rs): the perf probes, stalls, layout work and per-process
+    /// CPU and memory over one window; `app perf compare|ab|sim`, the loop around it (app/perf.rs).
+    Perf(perf::Command),
     /// `mac_screen.replay` + `.state` polls (app/mac_screen_replay.rs).
     MacScreenReplay(mac_screen_replay::Replay),
     /// `app chat memory`: `agent.chat.memory` pids, read here (app/chat_memory.rs).
@@ -391,7 +392,7 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "perf") => {
             chat_perf::parse(rest)?
         }
-        ("app", Some("perf")) => perf_doctor::parse(rest)?,
+        ("app", Some("perf")) => perf::parse_app(rest)?,
         // `mac_screen.replay`: a recording in a hostless tab, then Decode/Present.
         ("app", Some("mac-screen-replay")) => mac_screen_replay::parse(rest)?,
         ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "memory") => {
@@ -1006,6 +1007,7 @@ fn run_command(global: &GlobalArgs, command: AppCommand) -> Ran {
     match &command {
         AppCommand::Version => return Ran::Done(version::run(global)),
         AppCommand::Nightly(command) => return Ran::Done(nightly::run(global, command)),
+        AppCommand::Perf(cmd) if cmd.local() => return Ran::Done(perf::run(global, cmd)),
         AppCommand::Live(command) => {
             let command =
                 live::routed(command, global.socket.as_deref(), global.session.as_deref());
@@ -1165,9 +1167,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::ChatPerf { params, seconds } => {
             return Ran::Done(chat_perf::run(global, stream, params, seconds));
         }
-        AppCommand::PerfDoctor(command) => {
-            return Ran::Done(perf_doctor::run(global, stream, &command));
-        }
+        AppCommand::Perf(command) => return Ran::Done(perf::run_on(global, stream, &command)),
         AppCommand::MacScreenReplay(replay) => {
             return Ran::Done(mac_screen_replay::run(global, stream, replay));
         }
@@ -1536,9 +1536,17 @@ pub(super) fn socket_path(global: &GlobalArgs) -> Result<PathBuf, String> {
     let identity = AppIdentity::detect(|key| std::env::var(key).ok(), exe.as_deref());
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let Some(flag) = explicit_daemon_route(global) else {
-        // No app here (ssh, copied `cmux`): the sole answering NIGHTLY.
+        // No app here (ssh, copied `cmux`): the sole answering NIGHTLY. So too a `cmux` in no
+        // bundle whose environment names a NIGHTLY build whose socket is not there.
+        let bundled = AppIdentity::from_bundle(exe.as_deref()).is_some();
         return identity
-            .map(|identity| identity.control_socket(&home))
+            .map(|identity| {
+                let own = identity.control_socket(&home);
+                if fallback_socket::stands_in(&identity, bundled, &own) {
+                    return fallback_socket::nightly(&home).unwrap_or(own);
+                }
+                own
+            })
             .or_else(|| fallback_socket::nightly(&home))
             .ok_or_else(|| messages.no_app.to_owned());
     };

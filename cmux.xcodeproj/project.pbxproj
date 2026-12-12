@@ -419,6 +419,7 @@
 				"$(SRCROOT)/scripts/cmux-next/check-daemon-capabilities.sh",
 				"$(SRCROOT)/cmux-tui",
 				"$(CMUX_NEXT_TUI_BIN)",
+				"$(CMUX_NEXT_TUI_BIN_READY)",
 				"$(CMUX_TUI_CLIENT_LOCAL)",
 				"$(CMUX_NEXT_APP_HOST_BIN)",
 				"$(CMUX_NEXT_CLOUD_SERVER_BIN)",

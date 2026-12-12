@@ -55,7 +55,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-rd-windows
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   host:
     name: Windows capture and encode selftest${{ github.event_name == 'pull_request' && ' (advisory)' || '' }}
@@ -403,6 +404,16 @@ jobs:
             echo 'existing=false' >> "$GITHUB_OUTPUT"
           fi
 
+      # Laid before the join: the DNS restore below must be the step right after it
+      # (tests/test_ci_macos_tailnet_keeps_dns.py), and the download needs no tailnet.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tailnet.outputs.existing == 'false'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+
       - name: Join the CI tailnet on a fresh runner
         if: steps.tailnet.outputs.existing == 'false'
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
@@ -416,13 +427,6 @@ jobs:
           # (ios-e2e.yml run 46603788832). The Windows peer is found by `tailscale ip`.
           args: --accept-dns=false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.tailnet.outputs.existing == 'false'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       # The action sets a Mac's DNS to 100.100.100.100 whatever --accept-dns says
       # (scripts/ci/macos-tailnet-keep-dns.sh): put the runner's own back.
       - name: Give the runner back its own DNS

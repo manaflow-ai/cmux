@@ -17,7 +17,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ci-v2-scheduler-smoke
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   linux:
     # The scheduler grants this exact label to this run and attempt. A

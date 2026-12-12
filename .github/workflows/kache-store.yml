@@ -32,7 +32,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: kache-store
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   bucket:
     if: github.ref == 'refs/heads/feat-cmux-next'

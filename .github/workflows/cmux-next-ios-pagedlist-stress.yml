@@ -90,10 +90,12 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.event_name != 'pull_request' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-ios-pagedlist-stress
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   stress:
     # A fork's pull request gets no owned Mac; it runs on a dispatch from a maintainer.
@@ -188,7 +190,7 @@ jobs:
         run: |
           set +e
           set -uo pipefail
-          perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 7500 \
+          perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 7500 \
             bash scripts/ci/cmux-next-ios-sim.sh test ui=PagedListStressUITests "device=$STRESS_DEVICE"
           code=$?
           echo "xcodebuild and the step exited $code (hitch assertions included; the gate decides)" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -209,7 +211,7 @@ jobs:
         run: |
           # The suite's exit code is kept and returned after its lines are copied (no errexit).
           set +e -uo pipefail
-          perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 5100 \
+          perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 5100 \
             bash scripts/ci/cmux-next-ios-sim.sh test ui=WorkspacesStressUITests "device=$STRESS_DEVICE"
           code=$?
           echo "WorkspacesStressUITests exited $code" | tee -a "$GITHUB_STEP_SUMMARY"

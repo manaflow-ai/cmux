@@ -144,7 +144,7 @@ open(os.path.join(d, "meta"), "w").write(f"{rc}\n{cli}\n{src}\n")
 PY
     rc="$(sed -n 1p "$d/meta")"; cli="$(sed -n 2p "$d/meta")"; src="$(sed -n 3p "$d/meta")"
   else
-    (eval "$("$side" cli-env "$name")"; cd / && perl -e 'alarm shift; exec @ARGV' 35 "$cli" --json auth token) \
+    (eval "$("$side" cli-env "$name")"; cd / && perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 35 "$cli" --json auth token) \
       >"$d/auth-token.out" 2>"$d/auth-token.err"; rc=$?
     src="copy cli-env (no daemon running yet)"
   fi

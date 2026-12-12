@@ -211,6 +211,32 @@ impl ApiClient {
         Err(ApiError::Status { status: status.as_u16(), body: body.chars().take(512).collect() })
     }
 
+    /// `GET /v1/diagnostics/timeline`: whether the service grants this account
+    /// the verbose session timeline (docs/OBSERVABILITY.md "Session timeline").
+    pub async fn timeline_granted(&self) -> Result<bool, ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::GET, "/v1/diagnostics/timeline")
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        let body: serde_json::Value =
+            Self::check(response).await?.json().await.map_err(|e| ApiError::Http(e.to_string()))?;
+        Ok(body.get("granted").and_then(serde_json::Value::as_bool).unwrap_or(false))
+    }
+
+    /// `POST /v1/diagnostics/telemetry`: one batch of telemetry records.
+    pub async fn post_telemetry(&self, batch: &serde_json::Value) -> Result<(), ApiError> {
+        self.find_proxy().await;
+        let response = self
+            .request(reqwest::Method::POST, "/v1/diagnostics/telemetry")
+            .json(batch)
+            .send()
+            .await
+            .map_err(|e| ApiError::Http(e.to_string()))?;
+        Self::check(response).await.map(|_| ())
+    }
+
     /// `GET /v1/ice`.
     pub async fn ice(&self) -> Result<IceConfig, ApiError> {
         self.find_proxy().await;

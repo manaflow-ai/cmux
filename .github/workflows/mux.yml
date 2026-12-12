@@ -35,7 +35,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: mux
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   test:
     name: mux bun test

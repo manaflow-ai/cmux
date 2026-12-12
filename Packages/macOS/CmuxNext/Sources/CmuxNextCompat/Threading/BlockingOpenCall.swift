@@ -26,6 +26,7 @@ public struct BlockingOpenCall: Sendable, Equatable {
     /// thread is suspended. A call that opened or closed between the loads reads as ``none``.
     public static func current() -> BlockingOpenCall {
         #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
+        guard BlockingViolationTable.isEnabledForProcess else { return .none }
         let table = BlockingViolationTable.shared  // never a test's scoped table: this is the real main thread
         let before = table.openFileID.load(ordering: .acquiring)
         let packed = table.openPacked.load(ordering: .acquiring)

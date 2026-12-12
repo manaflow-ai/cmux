@@ -17,6 +17,7 @@
 # line: openssl reads the PKCS#12 on stdin and the password from the
 # environment, and the signer reads the PEM and the API key JSON by path.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 [[ $# -eq 1 ]] || { echo "usage: $0 <dmg-path>" >&2; exit 2; }
 DMG="$1"

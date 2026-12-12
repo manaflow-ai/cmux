@@ -51,7 +51,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: gateway-e2e
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   e2e:
     # A name of its own: CI runners size a job's memory from the past runs of the same repo and job name, and

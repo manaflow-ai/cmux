@@ -3,8 +3,6 @@
 //! package managers run here; no npm, registry or installed CLI is touched.
 #![cfg(unix)]
 
-use crate::daemon_env;
-
 use acpmux::harness_health::channel::{Channel, Install, detect, update_plan};
 use acpmux::harness_health::{HarnessHealth, HealthService};
 use serde_json::json;

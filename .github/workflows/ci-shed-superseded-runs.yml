@@ -40,7 +40,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ci-shed-superseded-runs
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   shed:
     name: Shed queued runs on superseded heads

@@ -27,7 +27,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-dev-daily
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # Picks sign's runner (scripts/ci/signing_runner.py): the Blacksmith macOS label whose queue moves, and the other
   # size for a re-run. Never an owned Mac: the side lane's minis run pull request jobs as the same macOS user, so DEV
@@ -398,7 +399,7 @@ jobs:
     concurrency:
       group: cmux-next-dev-daily
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: holds signing material
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds signing material
     timeout-minutes: 15
     permissions:
       contents: write

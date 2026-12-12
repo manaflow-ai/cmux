@@ -390,7 +390,7 @@ extension CEFRuntime {
         shim.closeAll()
         pump?.pumpNow()
         shutdownProgressed()
-        if shutdownSequence?.phase != .readyToShutdown {
+        if shutdownSequence?.phase != .readyToShutdown, timeout > .zero {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 shutdownWaiter = continuation
                 shutdownTimeout = Task { @MainActor [weak self] in

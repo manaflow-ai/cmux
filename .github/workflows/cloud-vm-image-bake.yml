@@ -300,7 +300,10 @@ jobs:
           [ "$MODE" = bake ] && [ -z "$ROLL" ] && [ -z "$KEEP" ] || refuse "a canary is mode bake, never a roll, never kept"
           [[ "$PR" =~ ^[0-9]+$ ]] || refuse "canary_pr must be a PR number"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || refuse "canary_head_sha must be a full commit sha"
-          git fetch --no-recurse-submodules --no-tags --depth=1 origin "+refs/pull/$PR/head:refs/canary/head"
+          # An open PR GitHub left with no refs/pull/N/head (5 of 9097 on 2026-12-09) is fetched by its head commit.
+          pr_src="refs/pull/$PR/head"
+          timeout 60 git ls-remote --exit-code -q origin "$pr_src" > /dev/null 2>&1 || pr_src="$HEAD_SHA"
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "+$pr_src:refs/canary/head"
           [ "$(git rev-parse refs/canary/head)" = "$HEAD_SHA" ] || refuse "PR #$PR moved past $HEAD_SHA; the run for its new head tests that"
           payload=(
             images/cmux-vm/inputs.lock.json

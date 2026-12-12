@@ -65,7 +65,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: mobile-worker-prod-deploy
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   deploy-prod:
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'

@@ -922,7 +922,10 @@ fn part_of(who: &crate::agent_host::tree::Identity, harness_programs: &[String])
     let beside = harness_programs.iter().map(Path::new).any(|h| {
         let program = Path::new(program);
         program.parent() == h.parent()
-            && named(h).zip(named(program)).is_some_and(|(h, p)| p.starts_with(&format!("{h}-")))
+            && named(h).zip(named(program)).is_some_and(|(h, p)| {
+                let stem = program_stem(&h);
+                p.starts_with(&format!("{stem}-"))
+            })
     });
     beside && runs_file(who, program)
 }
@@ -952,7 +955,31 @@ fn native_leader(who: &crate::agent_host::tree::Identity) -> Option<String> {
     if npm_install(&exe).is_some() {
         return Some(program.clone());
     }
-    standalone_install(&exe).then(|| exe.to_string_lossy().into_owned())
+    (standalone_install(&exe) || package_install(&exe)).then(|| exe.to_string_lossy().into_owned())
+}
+
+/// The program's own name without what a rename appends: `codex` for `codex.heal-<stamp>`,
+/// `codex.stuck-<stamp>` or `codex.prev`. A healer copies a hung
+/// binary to `codex.heal-<stamp>` and points the link at it, so the running leader's executable
+/// is that copy while its `codex-code-mode-host` keeps its own name.
+fn program_stem(name: &str) -> &str {
+    name.split_once('.').map_or(name, |(stem, _)| stem)
+}
+
+/// Whether the canonical `exe` is a program of a Codex package install, told by the install
+/// itself, not by where it is: `<install>/bin/<program>` with `<install>/<stem>-package.json`,
+/// the manifest Codex's package layout writes beside `bin` (`codex-package.json`, naming
+/// `bin/codex` its entrypoint). Homebrew's cask (`.../Caskroom/codex/<version>/`) and Codex's
+/// own installer both lay it out so; a shared `bin` has no such manifest. Before, a leader
+/// installed by the cask had no helpers: its idle `codex-code-mode-host` was other work, so no
+/// idle cask Codex session ever hibernated (17 idle sessions stayed resident on one Mac against a
+/// cap of 16, `session pause` refusing each `not_idle`).
+fn package_install(exe: &Path) -> bool {
+    let Some(bin) = exe.parent() else { return false };
+    let Some(name) = exe.file_name().and_then(|n| n.to_str()) else { return false };
+    let manifest = format!("{}-package.json", program_stem(name));
+    bin.file_name().is_some_and(|n| n == "bin")
+        && bin.parent().is_some_and(|install| install.join(&manifest).is_file())
 }
 
 /// Whether the canonical `exe` is a program of Codex's standalone install:

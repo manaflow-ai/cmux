@@ -44,7 +44,8 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: customize-prompts-cold-model
-      public: true
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   prompts:
     if: github.repository_owner == 'manaflow-ai'
