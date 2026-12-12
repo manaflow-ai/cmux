@@ -38,6 +38,8 @@ ATTEMPTS = 4
 # than 60 s (03:33:31Z to past 03:34:34Z). Synthetic probe run 45749419308's perf-tabs-handoff upload gave up at the
 # old 60 s window, and tabs-keep-speed paged "state could not be read". Waiting is cheap next to a failed job.
 HANDOFF_WINDOW = 300.0
+# Reads can recover without risking a duplicate write.
+READ_HANDOFF_WINDOW = 120.0
 # The caller's step has a timeout (the download steps of ci-web.yml: 3 minutes), and a retry window longer than it
 # is killed mid-retry with only warnings logged (cmux#46677, run 48798336944: HTTP 502 for 192 s against this 300 s
 # window and a 180 s step; the bundle directory stayed empty and later steps blamed the PR). INPUT_MAX_WAIT_SECONDS
@@ -131,7 +133,7 @@ def handoff_error(e: BaseException) -> bool:
     return isinstance(e, urllib.error.URLError) and isinstance(e.reason, ConnectionRefusedError)
 
 
-def retrying(what: str, fn, others: bool = True, attempts: int = ATTEMPTS):
+def retrying(what: str, fn, others: bool = True, attempts: int = ATTEMPTS, handoff_window: float = HANDOFF_WINDOW):
     """fn() with `attempts` tries on a network error or a 5xx (others=False: none); a 4xx is the answer.
 
     A 503 or a refused connection is retried for up to HANDOFF_WINDOW seconds: the fleet controller re-execs on
@@ -147,7 +149,7 @@ def retrying(what: str, fn, others: bool = True, attempts: int = ATTEMPTS):
             if handoff_error(e):
                 now = time.monotonic()
                 if deadline is None:
-                    deadline = now + HANDOFF_WINDOW
+                    deadline = now + handoff_window
                     if budget_end is not None:
                         deadline = min(deadline, budget_end)
                 if now >= deadline:
@@ -155,7 +157,7 @@ def retrying(what: str, fn, others: bool = True, attempts: int = ATTEMPTS):
                 handoffs += 1
                 delay = min(2 ** (handoffs - 1), 8, deadline - now)
                 note("warning", f"{what}: {e} (the controller is starting or handing off), retrying for up to "
-                                f"{HANDOFF_WINDOW:.0f} s")
+                                f"{handoff_window:.0f} s")
             else:
                 attempt += 1
                 if not others or attempt >= attempts or (isinstance(e, urllib.error.HTTPError) and e.code < 500):
@@ -191,7 +193,8 @@ def endpoint(token: str, body: dict) -> dict:
     try:
         # A put is retried only when the controller did not take it (handoff_error): it records the name when it
         # signs, so a retry after a lost answer would get 409 (a name is written once per run attempt).
-        return retrying(f"{body.get('op')} {body.get('name', '')}".strip(), call, others=body.get("op") != "put")
+        return retrying(f"{body.get('op')} {body.get('name', '')}".strip(), call, others=body.get("op") != "put",
+                        handoff_window=READ_HANDOFF_WINDOW if body.get("op") in ("get", "list", "blob-get") else HANDOFF_WINDOW)
     except urllib.error.HTTPError as e:
         detail = e.read().decode(errors="replace").strip()
         raise LookupError(e.code, detail) from None
@@ -335,7 +338,7 @@ def extract(get_url: str, dest: Path, name: str, missing_ok: bool = False) -> in
                 while chunk := res.read(1 << 20):
                     fh.write(chunk)
         try:
-            retrying(f"download {name}", get)
+            retrying(f"download {name}", get, handoff_window=READ_HANDOFF_WINDOW)
         except urllib.error.HTTPError as e:
             if e.code == 404 and missing_ok:
                 note("warning", f"artifact {name} was signed for but never uploaded; skipped")

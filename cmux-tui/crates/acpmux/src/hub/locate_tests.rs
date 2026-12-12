@@ -20,6 +20,30 @@ fn ids(found: &[&Value]) -> Vec<String> {
     found.iter().map(|s| s["sessionId"].as_str().unwrap().to_owned()).collect()
 }
 
+/// A tab row's link names the harness profile (`claude-opus`), not the family.
+#[test]
+fn workspace_roster_links_minted_under_the_harness_resolve() {
+    let rows = vec![json!({"sessionId":"m9","family":"claude","harness":"claude-opus",
+        "agentSessionId":"n9"})];
+    for text in
+        ["cmux://agent/claude-opus/n9", "cmux://agent/claude/n9", "cmux://agent/claude-opus/m9"]
+    {
+        assert_eq!(ids(&by_link(&rows, &link(text), "local").unwrap()), ["m9"], "{text}");
+    }
+    assert!(by_link(&rows, &link("cmux://agent/codex/n9"), "local").map_or(true, |f| f.is_empty()));
+}
+
+#[test]
+fn workspace_roster_reply_links_survive_native_id_assignment() {
+    let mut rows = rows();
+    let early = link("cmux://agent/claude/m1");
+    assert_eq!(ids(&by_link(&rows, &early, "local").unwrap()), ["m1"]);
+    rows.push(json!({"sessionId":"hb/m4", "peer":"hb","family":"claude","agentSessionId":"m1"}));
+    assert_eq!(ids(&by_link(&rows, &early, "local").unwrap()), ["hb/m4"]);
+    let peer = link("cmux://agent/claude/m4");
+    assert_eq!(ids(&by_link(&rows, &peer, "local").unwrap()), ["hb/m4"]);
+}
+
 #[test]
 fn a_link_finds_its_harness_session_on_the_host_it_names_first() {
     let rows = rows();
@@ -447,4 +471,44 @@ fn a_closed_answerer_name_reaches_its_newest_live_turn_on_its_host() {
     let live = json!({"sessionId": "01a6", "name": "chief", "status": "ready"});
     assert_eq!(stand_in(&rows, &[&live, &rows[3]], "chief", None), None);
     assert_eq!(stand_in(&rows, &[], "nobody", None), None);
+}
+
+/// The Chief app runs each turn in a session tagged `session.reply_to=chief` and leaves it
+/// resting; this machine's own `chief` session is closed. `chief` was refused as ambiguous
+/// between peers' Chiefs, and an old turn name the seed maps to `chief` was no session, because
+/// the lookup never built the resting turn's row (`may_name_own` read names only) (2026-12-11).
+#[test]
+fn a_name_whose_session_is_closed_reaches_its_resting_tagged_turn_here() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("reply-to.seed.json"), r#"{"optchat-6b68ac4a-*": "chief"}"#)
+        .unwrap();
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    *hub.reply_to.lock().unwrap() = crate::reply_to::Table::at(Some(dir.path().to_path_buf()));
+    let add = |id: &str, name: &str, status: &str, reply_to: Option<&str>| {
+        let mut meta = json!({
+            "schema": crate::store::META_SCHEMA, "id": id, "name": name, "harness": "claude",
+            "family": "claude", "cwd": "/tmp", "status": status, "createdAt": 1, "updatedAt": 1
+        });
+        if let Some(target) = reply_to {
+            meta["tags"] = json!({ crate::reply_to::TAG: {"value": target} });
+        }
+        hub.insert_test_session(serde_json::from_value(meta).unwrap());
+    };
+    add("01-chief", "chief", "closed", None);
+    add("02-turn", "optchat-6b68ac4a-3000", "closed", Some("chief"));
+    add("03-turn", "optchat-6b68ac4a-3272", "idle", Some("chief"));
+    add("04-other", "notes", "idle", None);
+    let own = crate::pairing::machine_name();
+    let id = |query: &str| {
+        hub.locate(query, false, true)
+            .map(|r| r["session"]["sessionId"].as_str().unwrap_or_default().to_owned())
+            .unwrap_or_else(|e| format!("error: {}", e.message))
+    };
+    assert_eq!(id("chief"), "03-turn", "a bare name");
+    assert_eq!(id(&format!("{own}/chief")), "03-turn", "this host's name");
+    assert_eq!(id("optchat-6b68ac4a-1876"), "03-turn", "an old turn name, by the seed");
+    assert!(id("optchat-7777").starts_with("error"), "a name nothing answers for");
+    add("05-boss", "boss", "idle", None);
+    add("06-turn", "boss-turn-9", "idle", Some("boss"));
+    assert_eq!(id("boss"), "05-boss", "a live session of that name answers itself");
 }

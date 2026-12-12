@@ -92,6 +92,7 @@ fn agy_logs() -> std::path::PathBuf {
 }
 
 /// The log folder a test's stand-in agy writes to, in place of the person's store.
+// test-hook-allow: holds no hook; a path every test that sets it sets to the same per-process folder (get_or_insert), and none clears it
 #[cfg(test)]
 pub(in crate::hub) static AGY_LOGS_FOR_TEST: std::sync::Mutex<Option<std::path::PathBuf>> =
     std::sync::Mutex::new(None);
@@ -132,7 +133,7 @@ fn port_in_log(text: &str) -> Option<u16> {
             let (_, rest) = line.split_once("listening on random port at ")?;
             rest.trim_end().strip_suffix(" for HTTP")?.trim().parse().ok()
         })
-        .last()
+        .next_back()
 }
 
 /// Whether a Connect JSON POST of `body` to [`CANCEL_ONE`] on `127.0.0.1:port` is answered 200.

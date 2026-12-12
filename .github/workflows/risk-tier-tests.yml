@@ -34,6 +34,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/risk_tier.py
+            scripts/ci/ci_process_tree.py
             tests/test_risk_tier.py
             tests/git_fixture_env.py
             tests/fleet_test_host.py

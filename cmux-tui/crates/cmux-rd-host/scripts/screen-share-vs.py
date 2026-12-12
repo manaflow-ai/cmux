@@ -1812,16 +1812,31 @@ def app_socket_paths(bundle_id, home):
         old = f"/tmp/cmux-debug-{app_slug(bundle[len(APP_DEBUG_BUNDLE) + 1:])}.sock"
     if old is None and bundle == APP_DEBUG_BUNDLE:
         old = "/tmp/cmux-debug.sock"
-    if old is None:
-        return [os.path.join(home, ".local/state/cmux/cmux.sock")]
-    moved = os.path.join(home, ".local/state/cmux", old[len("/tmp/"):])
-    return [moved, old] if len(moved.encode()) <= 103 else [old]
+    # NEXT's own state folder (since 11-24), then the /tmp link, then classic's folder, where an app
+    # from before the move put it (ControlSocketPath.stateDirectoryBefore). A stale socket left in
+    # the classic folder must not come first: the app-viewer leg waited 120 s on one (12-11).
+    fits = lambda path: len(path.encode()) <= 103  # sun_path
+    name = "cmux.sock" if old is None else old[len("/tmp/"):]
+    next_, before = (os.path.join(home, ".local/state", d, name) for d in ("cmux-next", "cmux"))
+    return [path for path in (next_, old, before) if path and (path == old or fits(path))]
 
 
 def app_bundle_id(app):
     import plistlib
     with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
         return plistlib.load(f).get("CFBundleIdentifier")
+
+
+def app_named_socket(app):
+    """The control socket APP's own LSEnvironment names (CMUX_NEXT_SOCKET_PATH, which LaunchIdentity reads):
+    a side copy (scripts/cmux-next/side-instance.sh) listens there, not at its bundle id's path. [] when none."""
+    import plistlib
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+            path = (plistlib.load(f).get("LSEnvironment") or {}).get("CMUX_NEXT_SOCKET_PATH")
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        return []
+    return [path] if isinstance(path, str) and path else []
 
 
 def app_call(paths, method, params=None, timeout=60):
@@ -2041,7 +2056,7 @@ def cmd_app(args):
     """On the viewing Mac: launch the app (`open -n`), call its control socket, locate the marker
     on the main display, or read its stage ledger log. Prints one JSON line."""
     app = os.path.expanduser(args.app)
-    paths = app_socket_paths(app_bundle_id(app), os.path.expanduser("~"))
+    paths = app_named_socket(app) + app_socket_paths(app_bundle_id(app), os.path.expanduser("~"))
     out = {}
     if args.action == "rpc":
         out = app_call(paths, args.method, json.loads(args.params or "{}"))

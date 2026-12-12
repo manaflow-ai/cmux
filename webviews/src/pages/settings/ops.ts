@@ -1024,7 +1024,13 @@ export type ModelsState = {
   /** Null without a team. */
   members: { ownConnections: boolean; chooseRunout: boolean; canEdit: boolean } | null;
   /** `attempt`: a Continue with ChatGPT sign-in awaiting the browser; `error`: last failure code (`access_denied`, `no_chatgpt_account`, ...). */
-  chatgpt: { attempt: string | null; error: string | null };
+  chatgpt: {
+    attempt: string | null;
+    error: string | null;
+    target?: string | null;
+    actual?: string | null;
+    expected?: string | null;
+  };
   chatgptDevice?: ChatGPTDeviceState;
   deviceProvider?: ModelDeviceProvider;
   deviceRegion?: string | null;
@@ -1065,7 +1071,7 @@ export type ModelsRun =
   | { action: "enable"; id: string; on: boolean }
   | { action: "rename"; id: string; instance: string | null; name: string }
   | { action: "remove"; id: string; instance: string | null }
-  | { action: "connectChatGPT"; id?: string }
+  | { action: "connectChatGPT"; id?: string; servesCloud?: boolean }
   | { action: "cancelChatGPT" }
   | {
       action: "connectChatGPTDevice";

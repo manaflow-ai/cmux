@@ -129,6 +129,8 @@ public nonisolated struct DeviceListing: Equatable, Sendable, Decodable {
 
     public var network: Network
     public var devices: [Device]
+    /// Cloud screen hosts excluded from the CLI list. Older CLIs omit this field.
+    public var cloudHubDeviceIDs: Set<String>?
     public var available: [Available]
     public var invites: [Invite]
 

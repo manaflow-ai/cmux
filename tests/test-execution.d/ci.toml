@@ -215,10 +215,6 @@ path = "tests/test_ci_checkout_widens_sparse.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_sparse_checkout_cone_paths.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_classify_failures.py"
 lane = "linux-guard"
 
@@ -262,6 +258,10 @@ path = "tests/test_ci_cmux_tui_tree_targets.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_compile_output_cache.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_compile_preflight.py"
 lane = "linux-guard"
 
@@ -271,6 +271,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_compile_test_plan.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_compile_ts_runner_fits.py"
 lane = "linux-guard"
 
 [[test]]
@@ -758,11 +762,6 @@ path = "tests/test_ci_linux_runs_on_no_variable.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_dict_literals_no_repeated_keys.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dict_literals_no_repeated_keys.py"
-
-[[test]]
 path = "tests/test_ci_linux_single_size.py"
 lane = "linux-guard"
 
@@ -955,6 +954,10 @@ lane = "linux-guard"
 path = "tests/test_ci_overflow_pick_reads_pool.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). #30878 registered it as linux-guard with no ci-guards.yml step, which reddened tooling-tests on every pull request. Checks that no Linux runs-on picks a fixed Blacksmith size where the live pool (RUNNER_POOLS.linux) would pick; run python3 tests/test_ci_overflow_pick_reads_pool.py yourself after changing a Linux runs-on or the pool picker (about 2 s, no build)."
+
+[[test]]
+path = "tests/test_ci_overlay_not_committed.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_overmac_shell.py"
@@ -1584,9 +1587,8 @@ path = "tests/test_ci_sparse_cargo_path_deps.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_github_refs_wasm_sparse.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_github_refs_wasm_sparse.py"
+path = "tests/test_ci_sparse_checkout_cone_paths.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_sparse_checkout_imports.py"
@@ -1801,6 +1803,11 @@ path = "tests/test_ci_warm_sources.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_warm_target_elastic_claim.py"
+lane = "manual"
+reason = "Its docstring's lane (#78543 added it unregistered, which made the helper walk send scripts/ci/machine-channel-warm-target.sh's every reader to every area); run python3 tests/test_ci_warm_target_elastic_claim.py yourself after changing machine-channel-warm-target.sh pool-dir (no build, about 1 s)."
+
+[[test]]
 path = "tests/test_ci_web_bundles_compiler_cache.py"
 lane = "linux-guard"
 
@@ -1914,8 +1921,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_next_safe_storage_keys.py"
 lane = "linux-guard"

@@ -4,7 +4,7 @@
 # try-pr.sh opens pull requests in one by default (docs/cmux-next/hot-reload.md, "Try a pull request").
 #
 #   side-instance.sh make NAME [--from APP] [--label TEXT] [--live-code] [--neutral-shell] [--swap BUILD]
-#                         [--customize] [--keep-icon] [--fresh]
+#                         [--customize] [--keep-icon] [--fresh] [--bundle-env KEY=VALUE]
 #                                   copy APP (default /Applications/cmux NEXT.app, refused when built
 #                                   over 7 days ago; --from takes any build) as NAME; remade
 #                                   from another app, it clears the state of the identity it replaces.
@@ -22,6 +22,8 @@
 #                                   Every copy shows the SIM icon (side-icon/AppIcon-Side.icns: a dark tile
 #                                   with an amber SIM band) so it is never taken for the real app in the Dock or
 #                                   the app switcher; --keep-icon keeps the original's icon (a look of the icon)
+#                                   --bundle-env KEY=VALUE: set an app launch environment value in the copy's
+#                                   LSEnvironment before its ad hoc seal (the bundle value wins over `open --env`)
 #                                   --fresh: a from-zero Mac for the copy, so onboarding shows what a new person
 #                                   sees (Leo, 2026-12-07: "my things are already configured / how do we get a
 #                                   from-zero state of stuff"). Each make is a new bundle id (no TCC grant, no
@@ -529,6 +531,38 @@ finally: os.close(fd)
 PY
 }
 
+# side_manifest PID: ROOT/NAME/side-copy.json, what launched the copy: the checkout it serves, the agent session that
+# launched it, its pid and its dev server port, so a cleanup pass can quit a copy whose checkout is gone and whose
+# session has ended: without it, copies with no web-slot/dev-server.tree ran for hours after their checkouts were
+# removed. The checkout is CMUX_SIDE_CHECKOUT, else the
+# try_repo `cmux app try` recorded in hot-verify.json, else the git top level of the caller's folder.
+side_manifest() {
+  local checkout="${CMUX_SIDE_CHECKOUT:-}"
+  [[ -n "$checkout" ]] || checkout="$(python3 -I -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("try_repo") or "")
+except Exception: print("")' "$dir/hot-verify.json" 2>/dev/null || true)"
+  [[ -n "$checkout" ]] || checkout="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  python3 -I - "$dir/side-copy.json" "$name" "$1" "$checkout" "$dir/web-slot/dev-server.tree" <<'PY' 2>/dev/null || true
+import json, os, sys, time
+path, name, pid, checkout, tree = sys.argv[1:6]
+session = next((os.environ[k] for k in ("CMUX_AGENT_ID", "ACPMUX_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")
+                if os.environ.get(k)), "")
+port = None
+try:
+    t, _, p = open(tree, encoding="utf-8").read().strip().rpartition(":")
+    port = int(p) if p.isdigit() else None
+    checkout = checkout or t
+except OSError:
+    pass
+doc = {"schema": 1, "instance": name, "pid": int(pid), "checkout": os.path.realpath(checkout) if checkout else "",
+       "session": session, "port": port, "launched_at": int(time.time())}
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    f.write(json.dumps(doc, sort_keys=True) + "\n")
+os.replace(tmp, path)
+PY
+}
+
 # Ends this copy's park display: the pid park_start recorded, only while it is still a park display.
 park_stop() {
   local pid
@@ -543,7 +577,7 @@ park_stop() {
 case "$cmd" in
   make)
     # SIDE_INSTANCE_DEFAULT_APP: a stand-in for tests (tests/test_side_instance_stale_default.py).
-    from="${SIDE_INSTANCE_DEFAULT_APP:-/Applications/cmux NEXT.app}" label="cmux $name" live="" neutral="" swap="" own_customize="" keep_icon="" fresh=""
+    from="${SIDE_INSTANCE_DEFAULT_APP:-/Applications/cmux NEXT.app}" label="cmux $name" live="" neutral="" swap="" own_customize="" keep_icon="" fresh="" bundle_env=()
     chosen=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
@@ -555,6 +589,9 @@ case "$cmd" in
         --keep-icon) keep_icon=1; shift ;;
         --fresh) fresh=1; shift ;;
         --swap) [[ $# -ge 2 ]] || usage 1; swap="$2"; shift 2 ;;
+        --bundle-env)
+          [[ $# -ge 2 && "$2" =~ ^[A-Z_][A-Z_0-9]*= ]] || die "--bundle-env needs KEY=VALUE"
+          bundle_env+=("$2"); shift 2 ;;
         *) usage 1 ;;
       esac
     done
@@ -723,6 +760,12 @@ PY
     if [[ -n "$swap" ]]; then
       "$(dirname "${BASH_SOURCE[0]}")/swap-binary.sh" place "$app" "$swap" || die "the swap into $name failed"
     fi
+    if [[ "${#bundle_env[@]}" -gt 0 ]]; then
+      for entry in "${bundle_env[@]}"; do
+        key="${entry%%=*}"; value="${entry#*=}"
+        plist_set "$plist" "LSEnvironment:$key" "$value"
+      done
+    fi
     # The seal covers Info.plist (and a swapped binary): re-signed ad hoc, as every copy that has to launch is
     # (lib/adhoc-seal.sh), with the original's unrestricted entitlements only: the copy starts signed out.
     entitlements="$dir/entitlements.plist"
@@ -843,6 +886,7 @@ PY
     [[ -n "$launched" ]] || { park_stop; die "$name did not start"; }
     echo "$launched" >"$dir/pid"
     side_log launch "pid=$launched" "placement=$placement"
+    side_manifest "$launched"
     if [[ -n "$budget" ]]; then
       "$budget" record --name "$name" --kind side --app "$app" --pid "$launched" \
         --stop-argv "[\"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")\", \"stop\", \"$name\"]" \

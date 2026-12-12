@@ -363,6 +363,10 @@ path = "tests/test_cmux_next_pr_merge_tree.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_pr_swift_suites.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_prepush_gate.py"
 lane = "linux-guard"
 
@@ -406,6 +410,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_route_replay.py"
 
 [[test]]
+path = "tests/test_cmux_next_safe_storage_keys.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_same_tree_failed.py"
 lane = "linux-guard"
 
@@ -423,10 +431,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_tab_switch_gate.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_next_pr_swift_suites.py"
 lane = "linux-guard"
 
 [[test]]

@@ -2,5 +2,26 @@
 # scripts/ci/test_execution_registry.py says how the registry is split and read.
 
 [[test]]
+path = "tests/test_bench_baselines.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_bench_claude_vs_acpmux.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_bench_control_socket.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_bench_coverage_map.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_bench_hooks_guard.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_bench_hooks_guard.py"
+
+[[test]]
+path = "tests/test_bench_relevance_map.py"
 lane = "linux-guard"

@@ -4512,15 +4512,13 @@ button.menu-disclosure {
   font-size: var(--text-caption);
 }
 
-/* Two columns: Plans, and API keys as a two-column grid. Each column scrolls on its own under its caption, and
-   fades at an edge with more rows past it. A search that leaves one group gives it the whole width. */
+/* Plans and their keys move together, including when the picker opens near a screen edge. */
 .models-picker-scroll.models-picker-columns {
   display: grid;
   flex: 1 1 auto;
-  grid-template-columns: 13rem minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-content: start;
   column-gap: var(--ds-space-1);
-  overflow: hidden;
 }
 
 .models-picker-columns:not(:has(> .models-picker-column + .models-picker-column)) {
@@ -4535,10 +4533,8 @@ button.menu-disclosure {
 }
 
 .models-picker-column-scroll {
-  flex: 1 1 auto;
-  min-block-size: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
 }
 
