@@ -70,6 +70,8 @@ mod paste_link;
 mod picker;
 mod picks_hold;
 pub mod render;
+#[cfg(test)]
+mod test_alloc;
 pub use menu::{Menu, MenuAction};
 #[cfg(all(test, unix))]
 mod answering_tests;
@@ -82,6 +84,8 @@ pub mod markdown;
 mod recovery_tests;
 pub mod scroll;
 mod session_ops;
+mod sessions;
+pub use sessions::Sessions;
 pub mod shimmer;
 pub mod skills;
 #[cfg(test)]
@@ -165,7 +169,7 @@ pub struct App {
     pub(crate) scope: cmux_scope::Scope,
     pub(crate) client: Arc<Client>,
     pub(crate) tx: mpsc::UnboundedSender<AppMsg>,
-    pub sessions: Vec<Value>,
+    pub sessions: Sessions,
     pub selected: usize,
     pub transcripts: HashMap<String, Transcript>,
     pub(crate) details: HashMap<String, Value>,
@@ -276,6 +280,8 @@ pub struct App {
     pub sidebar_nav: Vec<SidebarNav>,
     pub sidebar_nav_pos: usize,
     pub sidebar_offset: usize,
+    /// The sidebar's grouped list, kept between frames (render/sidebar.rs).
+    pub(crate) sidebar_layout: render::SidebarLayout,
     pub toast: Option<(String, Instant)>,
     pub(crate) last_click: Option<(Instant, u16, u16, u8)>,
     pub(crate) pointer_shape: bool,
@@ -954,7 +960,8 @@ pub(crate) mod interaction_tests {
         app.sessions = vec![
             json!({"sessionId": "steers", "status": "running", "steering": true}),
             json!({"sessionId": "stops", "status": "running", "steering": false}),
-        ];
+        ]
+        .into();
         app.selected = app.drafts.len();
         assert!(app.selected_supports_steer(), "a steering session does not offer steer");
         app.selected = app.drafts.len() + 1;
@@ -970,7 +977,8 @@ pub(crate) mod interaction_tests {
             json!({"sessionId": "steers", "status": "running", "steering": true}),
             json!({"sessionId": "stops", "status": "running", "steering": false}),
             json!({"sessionId": "idle", "status": "idle", "steering": true}),
-        ];
+        ]
+        .into();
         async fn sent(
             app: &mut App,
             requests: &mut mpsc::UnboundedReceiver<Value>,
@@ -1033,7 +1041,7 @@ pub(crate) mod interaction_tests {
     async fn lagged_recovery_replays_from_each_transcript_cursor() {
         let (mut app, mut requests) = app().await;
         let id = "test-session";
-        app.sessions = vec![json!({"sessionId": id})];
+        app.sessions = vec![json!({"sessionId": id})].into();
         app.selected = 0;
         app.attached.insert(id.into());
         let mut transcript = Transcript::default();
@@ -1187,7 +1195,7 @@ pub(crate) mod interaction_tests {
             }
         }
         app.drafts.clear();
-        app.sessions = vec![json!({"sessionId":"test-session","harness":"fake","cwd":root})];
+        app.sessions = vec![json!({"sessionId":"test-session","harness":"fake","cwd":root})].into();
         app.selected = 0;
         let mut transcript = Transcript::default();
         transcript.available_commands = vec!["compact".into(), "review".into()];

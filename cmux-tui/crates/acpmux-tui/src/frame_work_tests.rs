@@ -24,7 +24,7 @@ fn frame(terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>, app: &
 async fn sidebar_at(n: usize) -> FrameWork {
     let (mut app, _requests) = interaction_tests::app().await;
     app.drafts.clear();
-    app.sessions = (0..n).map(session).collect();
+    app.sessions = (0..n).map(session).collect::<Vec<_>>().into();
     app.selected = 0;
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).unwrap();
     frame(&mut terminal, &mut app);
@@ -36,7 +36,7 @@ async fn transcript_at(n: usize) -> FrameWork {
     let (mut app, _requests) = interaction_tests::app().await;
     app.drafts.clear();
     let id = "test-session";
-    app.sessions = vec![json!({"sessionId": id, "name": "one"})];
+    app.sessions = vec![json!({"sessionId": id, "name": "one"})].into();
     app.selected = 0;
     let mut transcript = Transcript::default();
     for i in 0..n {
@@ -80,14 +80,9 @@ fn the_transcript_draws_only_its_visible_rows() {
     .unwrap();
 }
 
-/// Baseline: the sidebar copies every session's JSON, filters and groups them all, and builds an
-/// entry for each, every frame (and every 80 ms tick while a turn runs, run.rs).
+/// The sidebar keeps its grouped layout between frames (render/sidebar.rs `SidebarLayout`): a frame
+/// with nothing changed reads no session and builds no line, at any number of sessions.
 #[test]
-fn the_sidebar_is_a_known_whole_list_draw() {
-    contract(
-        "acpmux sidebar",
-        Expect::Grows("fix in lane visible-only-ios-rust-lists, then flip to Expect::Flat"),
-        sizes(sidebar_at),
-    )
-    .unwrap();
+fn the_sidebar_draws_only_its_visible_rows() {
+    contract("acpmux sidebar", Expect::Flat, sizes(sidebar_at)).unwrap();
 }
