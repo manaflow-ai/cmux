@@ -6360,7 +6360,7 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-          ref: &published-source-ref ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           filter: blob:none
           sparse-checkout: |
             scripts
@@ -8651,14 +8651,14 @@ jobs:
         timeout-minutes: 3
         uses: *mirror-checkout
         with:
-          ref: *published-source-ref
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           sparse: scripts
           keep-git: true
       - name: Checkout the scripts at the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with:
-          ref: *published-source-ref
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
           sparse-checkout: scripts
       - *ensure-gh
@@ -8720,12 +8720,12 @@ jobs:
         timeout-minutes: 3
         uses: *mirror-checkout
         with:
-          ref: *published-source-ref
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
       - name: Checkout the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout # v6.1.0
         with:
-          ref: *published-source-ref
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-sign-release-notes-1.md
       - *wait-through-github-api-rate-l
@@ -8835,13 +8835,13 @@ jobs:
         timeout-minutes: 3
         uses: *mirror-checkout
         with:
-          ref: *published-source-ref
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           sparse: scripts/ci
       - name: Checkout the build's CI scripts
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with:
-          ref: *published-source-ref
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
           sparse-checkout: scripts/ci
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-release-notes-3.md
