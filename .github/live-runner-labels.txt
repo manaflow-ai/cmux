@@ -10,8 +10,8 @@ cmux-need-quiet-m
 cmux-need-gate-control
 cmux-need-secret-repair
 cmux-need-secret
-cmux-has-netem
 cmux-has-docker
+cmux-has-netem
 cmux-lane-host-linux
 cmux-lawrence-2
 cmux-linux
