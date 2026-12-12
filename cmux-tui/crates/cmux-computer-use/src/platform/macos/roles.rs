@@ -949,6 +949,27 @@ pub fn press_error_falls_back(code: i32) -> bool {
     matches!(code, -25201 | -25205 | -25206)
 }
 
+/// `PROC_FLAG_PA_SUSP` (<sys/proc_info.h>): the kernel suspended the process
+/// for resource starvation.
+pub const PROC_FLAG_PA_SUSP: u32 = 0x1000;
+
+/// Whether a process's `pbi_flags` say the kernel suspended it (pure).
+pub fn paused_by_kernel(pbi_flags: u32) -> bool {
+    pbi_flags & PROC_FLAG_PA_SUSP != 0
+}
+
+/// Why a paused app answers no accessibility call (pure). On swap
+/// exhaustion macOS suspends the biggest app whose pcontrol is suspend (every
+/// AppKit app) and logs "memorystatus: suspending NAME [PID] due to swap
+/// exhaustion"; the task stays suspended until something resumes it, so
+/// every AX message times out with cannot complete (-25204) while `sample`
+/// shows an idle main thread (2026-12-12: NIGHTLY and NEXT DEV both).
+pub fn paused_app_message(pid: i32) -> String {
+    format!(
+        "the app (pid {pid}) is paused by macOS for swap exhaustion (memorystatus), so it answers no accessibility call; free memory, then resume it with Resume in the \"out of application memory\" dialog or, as root, proc_clear_vmpressure({pid})"
+    )
+}
+
 /// Why a disabled background menu item must not be made available (pure):
 /// in a launch list (Services, Open With, Share, Recent Items, Quick
 /// Actions) or unplaced; under an open command (Open Recent); titled open
