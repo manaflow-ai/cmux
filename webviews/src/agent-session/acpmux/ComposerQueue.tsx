@@ -329,6 +329,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   leavingNow.current = leaving;
   // acpmux's next snapshot reflects a successful Send now, but the action must vanish right after the queue_edit reply so a second click cannot resend.
   const [sentNow, setSentNow] = useState<ReadonlySet<string>>(new Set());
+  // Keep a Send now request single-flight. The ref closes the click-to-render gap; state disables the
+  // mounted action while the bridge answers. Its presentation is captured at click time so a running
+  // turn changing underneath the pointer cannot make the label blink between Send now and Stop & send.
+  const [sendingNow, setSendingNow] = useState<ReadonlySet<string>>(new Set());
+  const sendingNowNow = useRef(new Set<string>());
+  const sendNowPresentationNow = useRef(
+    new Map<string, { label: string; title: string | undefined; interrupt: boolean }>(),
+  );
   const queueing = useQueueing();
   const [editing, setEditingId] = useState<string>();
   // The open edit as the latest render saw it, for calls settling later.
@@ -881,17 +889,41 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // reads it (`dequeued`); otherwise the turn stops and it runs next (`steer`, decided on the agent's
   // `steering`). Hiding it as leaving showed nothing until it ran (live run 2026-10-14). An acpmux
   // older than `steer` refuses: the row sends `send_now`, unless the edit may have applied.
+  const sendNowLabel = t(!running ? "steer.sendNow" : canSteer ? "composer.queueSteer" : "composer.queueStopAndSend");
+  const sendNowTitle = willStopTurn
+    ? t(hasRunningSubagents ? "composer.queueStopAndSendSubagentsTooltip" : "composer.queueStopAndSendTooltip")
+    : undefined;
+  const sendNowPresentationFor = (entry: QueuedEntry) =>
+    sendNowPresentationNow.current.get(entry.id) ?? {
+      label: sendNowLabel,
+      title: sendNowTitle,
+      interrupt: willStopTurn,
+    };
   const sendNow =
     onChange &&
     ((entry: QueuedEntry) => {
-      if (entry.next || sentNow.has(entry.id)) return;
-      void onChange(entry.id, { op: "steer" })
+      if (entry.next || sentNow.has(entry.id) || sendingNowNow.current.has(entry.id)) return;
+      const presentation = sendNowPresentationFor(entry);
+      sendingNowNow.current.add(entry.id);
+      sendNowPresentationNow.current.set(entry.id, presentation);
+      setSendingNow((current) => new Set(current).add(entry.id));
+      void Promise.resolve()
+        .then(() => onChange(entry.id, { op: "steer" }))
         .catch((error: unknown) => (mayHaveReachedAcpmux(error) ? false : onChange(entry.id, { op: "send_now" })))
         .then((ok) => {
-          if (!ok) return;
-          setSentNow((current) => new Set(current).add(entry.id));
+          if (ok) setSentNow((current) => new Set(current).add(entry.id));
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          sendingNowNow.current.delete(entry.id);
+          sendNowPresentationNow.current.delete(entry.id);
+          setSendingNow((current) => {
+            if (!current.has(entry.id)) return current;
+            const next = new Set(current);
+            next.delete(entry.id);
+            return next;
+          });
+        });
     });
   const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !sentNow.has(entry.id));
   queueActions.current = {
@@ -1202,22 +1234,19 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           },
         ]
       : [];
-  const sendNowLabel = t(!running ? "steer.sendNow" : canSteer ? "composer.queueSteer" : "composer.queueStopAndSend");
-  const sendNowTitle = willStopTurn
-    ? t(hasRunningSubagents ? "composer.queueStopAndSendSubagentsTooltip" : "composer.queueStopAndSendTooltip")
-    : undefined;
-  const menu = (entry: QueuedEntry, index: number): ContextMenuItem[] =>
-    theirs(entry)
+  const menu = (entry: QueuedEntry, index: number): ContextMenuItem[] => {
+    const presentation = sendNowPresentationFor(entry);
+    return theirs(entry)
       ? []
       : whileOwnersHold([
           ...(canSendNow(entry)
             ? [
-                willStopTurn
-                  ? item("steer", sendNowLabel, "⌘↩", () => sendNow?.(entry), true)
+                presentation.interrupt
+                  ? item("steer", presentation.label, "⌘↩", () => sendNow?.(entry), true)
                   : {
                       id: "steer",
-                      ariaLabel: sendNowLabel,
-                      label: sendNowLabel,
+                      ariaLabel: presentation.label,
+                      label: presentation.label,
                       onSelect: () => sendNow?.(entry),
                     },
               ]
@@ -1253,30 +1282,33 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               ]
             : []),
         ]);
+  };
   // Row actions: Steer (or Stop & send when the harness cannot steer mid-turn), the pencil (take
   // back into the composer), and the trash, each icon named by tooltip. Plain glyphs, soft pill on
   // hover. The rest (Edit in place, side chat, Turn off queueing, moves) is in the right-click menu.
   const actions = (entry: QueuedEntry) => {
     if (theirs(entry)) return null;
+    const presentation = sendNowPresentationFor(entry);
     return (
       <span className="acpmux-queued-actions" ref={revealControls}>
         {canSendNow(entry) && (
           // Stop & send says what it stops (ui/Tooltip); Steer and Send now need no tooltip. Disabled, not
           // dropped, so the button stays mounted as a turn starts or ends under the pointer.
           // tooltip-allow: it says what Stop & send stops (the running turn, its subagents), which its words do not
-          <Tooltip label={sendNowTitle} disabled={sendNowTitle === undefined}>
+          <Tooltip label={presentation.title} disabled={presentation.title === undefined}>
             <button
               type="button"
               className="acpmux-queued-action acpmux-queued-steer"
               data-action="steer"
-              data-interrupt={willStopTurn || undefined}
-              aria-label={sendNowLabel}
-              aria-keyshortcuts={willStopTurn ? "Meta+Enter" : undefined}
+              data-interrupt={presentation.interrupt || undefined}
+              aria-label={presentation.label}
+              aria-keyshortcuts={presentation.interrupt ? "Meta+Enter" : undefined}
+              disabled={sendingNow.has(entry.id)}
               onClick={() => sendNow?.(entry)}
             >
               <Icon name="composer.steer" size={14} />
-              <span>{sendNowLabel}</span>
-              {willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
+              <span>{presentation.label}</span>
+              {presentation.interrupt && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
             </button>
           </Tooltip>
         )}
