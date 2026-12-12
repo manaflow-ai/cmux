@@ -550,9 +550,13 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
         allowed = {"actions": "write", "contents": "read", "issues": "write"}
         self.assertEqual(self.workflow.get("permissions"), {})
         for name, job in self.jobs.items():
-            if name == "pick" and legacy_placement:
-                self.assertEqual(workflow_jobs.resolve(job).environment,
-                                 {"name": "${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}"})
+            if name == "pick":
+                if legacy_placement:
+                    self.assertEqual(workflow_jobs.resolve(job).environment,
+                                     {"name": "${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}"})
+                else:
+                    self.assertIsNone(workflow_jobs.resolve(job).environment, name)
+                # Pick has its own exact read-only permissions assertion below.
                 continue
             self.assertIsNone(workflow_jobs.resolve(job).environment, name)
             for scope, level in (job.get("permissions") or {}).items():

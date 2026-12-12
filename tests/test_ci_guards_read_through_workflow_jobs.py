@@ -36,6 +36,7 @@ import sys
 import unittest
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
@@ -177,7 +178,10 @@ def _key(node: ast.AST) -> str | None:
 
 def raw_reads(source: str) -> list[tuple[int, str]]:
     """(line, the read as written) for every raw job-field read and job copy in one file's source."""
-    tree = ast.parse(source)
+    return _raw_reads_tree(ast.parse(source))
+
+
+def _raw_reads_tree(tree: ast.AST) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
     for scope in [tree, *(node for node in ast.walk(tree) if isinstance(node, _SCOPES))]:
         nodes = list(_scope_nodes(scope))
@@ -242,8 +246,12 @@ _KEY_METHODS = frozenset({"get", "pop", "setdefault"})
 
 def raw_runs_on_reads(source: str) -> list[tuple[int, str]]:
     """(line, the read as written) for every read of the key runs-on, from any object, in one file's source."""
+    return _raw_runs_on_reads_tree(ast.parse(source))
+
+
+def _raw_runs_on_reads_tree(tree: ast.AST) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(tree):
         if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) \
                 and isinstance(node.slice, ast.Constant) and node.slice.value == RUNS_ON:
             found.append((node.lineno, _text(node)))
@@ -263,11 +271,16 @@ def runs_on_files() -> list[Path]:
 
 
 def runs_on_failures(files: Iterable[Path]) -> list[str]:
+    return _runs_on_findings(
+        (path.relative_to(ROOT).as_posix(), raw_runs_on_reads(path.read_text(encoding="utf-8")))
+        for path in files
+    )
+
+
+def _runs_on_findings(observations: Iterable[tuple[str, list[tuple[int, str]]]]) -> list[str]:
     out = []
     reading = set()
-    for path in files:
-        name = path.relative_to(ROOT).as_posix()
-        reads = raw_runs_on_reads(path.read_text(encoding="utf-8"))
+    for name, reads in observations:
         if reads:
             reading.add(name)
         if name in RUNS_ON_READERS:
@@ -279,6 +292,20 @@ def runs_on_failures(files: Iterable[Path]) -> list[str]:
             for name in sorted(RUNS_ON_READERS - reading)]
     out += [f"RUNS_ON_READERS may only shrink; {name} is new" for name in sorted(RUNS_ON_READERS - RUNS_ON_READERS_CEILING)]
     return out
+
+
+def repository_findings() -> tuple[list[str], list[str]]:
+    """Read and parse each repository source once for the two independent rules."""
+    raw = []
+    routes = []
+    tests = set(python_files())
+    for path in runs_on_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if path in tests and path.name != "workflow_jobs.py":
+            raw.extend((path.relative_to(TESTS).as_posix(), line, read)
+                       for line, read in _raw_reads_tree(tree))
+        routes.append((path.relative_to(ROOT).as_posix(), _raw_runs_on_reads_tree(tree)))
+    return failures(raw), _runs_on_findings(routes)
 
 
 def matrix_audit_failures() -> list[str]:
@@ -298,9 +325,45 @@ def matrix_audit_failures() -> list[str]:
     return out
 
 
+class RepositoryFindingTests(unittest.TestCase):
+    def test_shared_scan_matches_independent_rules_and_reads_each_source_once(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tests = root / "tests"
+            ci = root / "scripts" / "ci"
+            tests.mkdir()
+            ci.mkdir(parents=True)
+            (tests / "test_fixture.py").write_text(
+                "def route(job):\n    return job['env'], job.get('runs-on')\n", encoding="utf-8")
+            (tests / "workflow_jobs.py").write_text(
+                "def route(job):\n    return job['runs-on']\n", encoding="utf-8")
+            (ci / "route.py").write_text("value = route.get('runs-on')\n", encoding="utf-8")
+            with mock.patch.object(sys.modules[__name__], "ROOT", root), \
+                 mock.patch.object(sys.modules[__name__], "TESTS", tests):
+                expected = failures(tree_reads(python_files())), runs_on_failures(runs_on_files())
+                with mock.patch.object(ast, "parse", wraps=ast.parse) as parse:
+                    self.assertEqual(repository_findings(), expected)
+                    self.assertEqual(parse.call_count, 3)
+                self.assertTrue(expected[0])
+                self.assertTrue(any("scripts/ci/route.py" in finding for finding in expected[1]))
+                (ci / "route.py").write_text("value = 1\n", encoding="utf-8")
+                self.assertFalse(any("scripts/ci/route.py" in finding for finding in repository_findings()[1]))
+
+
 class GuardsReadThroughWorkflowJobs(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._repository_snapshot = None
+
+    @classmethod
+    def repository_snapshot(cls):
+        if cls._repository_snapshot is None:
+            cls._repository_snapshot = tuple(tuple(rows) for rows in repository_findings())
+        return cls._repository_snapshot
+
     def test_no_guard_reads_a_job_field_raw(self) -> None:
-        self.assertEqual(failures(tree_reads(python_files())), [])
+        self.assertEqual(list(self.repository_snapshot()[0]), [])
 
     def test_every_audited_matrix_is_still_unresolved(self) -> None:
         self.assertEqual(matrix_audit_failures(), [])
@@ -317,7 +380,7 @@ class GuardsReadThroughWorkflowJobs(unittest.TestCase):
         self.assertEqual([line for line, _ in raw_reads(source)], [2, 4, 6, 7, 8, 9, 10])
 
     def test_no_file_but_workflow_jobs_reads_runs_on_raw(self) -> None:
-        found = runs_on_failures(runs_on_files())
+        found = list(self.repository_snapshot()[1])
         self.assertEqual(found, [], "\n" + "\n".join(found))
 
     def test_a_raw_runs_on_read_from_any_name_is_named(self) -> None:
