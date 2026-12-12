@@ -57,6 +57,10 @@ path = "tests/test_agent_instructions.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_agent_pane_live_state.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_agent_scan_guard.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Guards that agent hooks refuse find/rg/du walks of ~, / and the worktree farm (cmux#74402). Run it yourself: python3 tests/test_agent_scan_guard.py"
