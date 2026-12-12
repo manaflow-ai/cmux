@@ -1034,7 +1034,11 @@ def chat_after():
         json.dump(done, f, indent=1)
     text = (done.get("lastAssistant") or {}).get("text") or ""
     ticks = [int(n) for n in re.findall(r"tick-(\d+)", text)]
-    check("chat", "C4", ticks == list(range(1, S["ticks"] + 1)) and "RSPROOF-DONE" in text and S.get("chat_working_at_drop"),
+    complete = ticks == list(range(1, S["ticks"] + 1)) and "RSPROOF-DONE" in text
+    if complete and S.get("chat_working_at_drop") is False:  # rs-int-17 run 6: the turn ended 2 s before the drop
+        return record("chat", "C4", "UNVERIFIED", why="the turn had ended before the link drop: the drop was not reached mid-turn",
+                      ticks=len(ticks), tail=text[-160:], working_at_drop=False)
+    check("chat", "C4", complete and S.get("chat_working_at_drop"),
           ticks=len(ticks), first_gap=next((i + 1 for i, n in enumerate(ticks) if n != i + 1), None), tail=text[-160:],
           working_at_drop=S.get("chat_working_at_drop"), log=str(chat("acp_log", pane=pane, limit=5))[:400])
     before = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
