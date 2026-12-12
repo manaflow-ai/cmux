@@ -88,19 +88,19 @@ extension SidebarListViewComponents {
         }
     }
 
-    /// The rows a frame gives a held group's card while parked row views wait for them: such a row takes its view,
-    /// it makes none.
+    /// The rows a frame gives a held group's card while row views wait for them: such a row takes its view, it
+    /// makes none.
     static let cardRowsPerFrame = 4
 
     /// One frame's rows of the card past its cut, ahead of its landing: one, and up to `cardRowsPerFrame` while
-    /// parked workspace row views wait (a row then takes one and makes none), so a card whose rows wait in the pool
-    /// has them a few frames after its lift and a drop soon after it makes no row view. False when no row of the
-    /// card waits.
+    /// workspace row views wait (parked ones, spares, the ones made at idle: a row then takes one and makes none),
+    /// so a card whose rows wait in the pool has them a few frames after its lift and a drop soon after it makes
+    /// no row view. False when no row of the card waits.
     private func showCardRows(_ block: SidebarLiftBlockView) -> Bool {
         let depth = SidebarListLift.landingDepth(self)
         guard block.showNext(above: depth) else { return false }
         var shown = 1
-        while shown < Self.cardRowsPerFrame, rowPool.parkedWorkspaceRows > 0, block.showNext(above: depth) { shown += 1 }
+        while shown < Self.cardRowsPerFrame, rowPool.holdsWorkspaceRowView, block.showNext(above: depth) { shown += 1 }
         return true
     }
 
