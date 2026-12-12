@@ -7066,7 +7066,14 @@ jobs:
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/resolve-leave-build-slot.sh"
       - name: Pack the one-job build source for the shelf
         id: one-source-pack
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        # The shelf reads only the resolver's source_artifact and can start before this job.
+        # Keep the extra pack for reruns, dispatches and builds without a matching prebuild.
+        if: >-
+          inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT &&
+          !(github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' &&
+            github.run_attempt == '1' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha == github.sha &&
+            needs.nightly-next-build.result == 'success' && needs.nightly-next-build.outputs.source_sha == github.sha &&
+            needs.nightly-next-build.outputs.app_sha256 != '')
         timeout-minutes: 5
         run: bash scripts/ci/nightly-source.sh pack "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
       - name: Upload the one-job build source for the shelf
