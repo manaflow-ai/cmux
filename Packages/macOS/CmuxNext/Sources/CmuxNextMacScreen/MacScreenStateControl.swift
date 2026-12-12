@@ -41,6 +41,8 @@ import CmuxNextSettings
 /// none yet: then `tabs` is empty and `hub` null), so the socket answers while the main thread is busy.
 /// No credential, no device address, no pixel of the screen. Nothing here connects, disconnects or
 /// sends input: those stay the person's clicks in the pane (and `debug.mac_screen` in DEV builds).
+/// An agent's screenshot and input on a tab the person connected are `mac_screen.frame` and
+/// `mac_screen.input` (MacScreenAgentControl.swift).
 extension MacScreenPages {
     /// The methods every build registers. The CLI's `app mac-screens` reads the first
     /// (`MAC_SCREENS_METHOD` in cmux-tui's cli/app.rs; a test holds the two equal).
@@ -77,6 +79,8 @@ extension MacScreenPages {
                 return await replayAnswer(call.params)
             },
         ])
+        // `cmux rd screenshot|click|type|key` on a tab the person opened (MacScreenAgentControl.swift).
+        registerAgent(on: router)
     }
 
     /// `tab` names the tab by its provider key or its store tab id (`cmux tab` commands' id).
