@@ -22,12 +22,30 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
         String(localized: "classicImport.preview.consentTitle", defaultValue: "Import from classic cmux?",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
-    public static var consentData: String {
-        String(localized: "classicImport.preview.consentData", defaultValue: "Import your settings, shortcuts, palette history, terminal configuration and saved workspaces.",
+    /// The consent prompt's rows: what an import brings, before any classic file is read (so no counts yet).
+    public static var rowWorkspaces: String {
+        String(localized: "classicImport.preview.rowWorkspaces", defaultValue: "Workspaces, with their splits and tabs",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
-    public static var consentEffects: String {
-        String(localized: "classicImport.preview.consentEffects", defaultValue: "Opening saved workspaces can reconnect SSH hosts, load pages and resume agent chats.",
+    public static var rowTerminals: String {
+        String(localized: "classicImport.preview.rowTerminals", defaultValue: "Terminals in their folders, with their scrollback",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    public static var rowAgents: String {
+        String(localized: "classicImport.preview.rowAgents", defaultValue: "Agent sessions, resumed in their terminals",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    public static var rowPages: String {
+        String(localized: "classicImport.preview.rowPages", defaultValue: "Browser tabs and SSH hosts",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    public static var rowSettings: String {
+        String(localized: "classicImport.preview.rowSettings", defaultValue: "Settings, shortcuts and palette history",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    /// The reassurance under the rows: importing reads classic, never changes it.
+    public static var untouched: String {
+        String(localized: "classicImport.preview.untouched", defaultValue: "Classic cmux stays as it is.",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var title: String {
@@ -41,32 +59,51 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
         String(localized: "classicImport.preview.notNow", defaultValue: "Not Now", table: "ImportSuggestions", bundle: .localizedModule)
     }
 
-    /// The prompt's lines for this save of classic app `app` (as its Dock names it). At launch the last line says
-    /// where the import waits.
-    public func lines(app: String, savedAt: Date, classicRunning: Bool, atLaunch: Bool) -> [String] {
-        typealias S = Self
-        let effects = (browserTabs + filePages > 0 ? [S.pagesLoad] : [])
-            + (sshWorkspaces > 0 ? [S.hostsConnect] : []) + (agentChats > 0 ? [S.chatsResume] : [])
-        var lines = [summary(app: app, savedAt: savedAt, classicRunning: classicRunning),
-                     effects.isEmpty ? S.opensAsSaved : String(format: S.opensAsSavedDoing, ListFormatter.localizedString(byJoining: effects))]
-        if classicRunning { lines.append(String(format: S.stillOpen, app)) }
-        if skippedCloudVMs > 0 { lines.append(S.cloudVMsSkipped(skippedCloudVMs)) }
-        if cleanup > 0 { lines.append(S.interruptedClose(cleanup)) }
-        if atLaunch { lines.append(S.later) }
-        return lines
+    /// One row of what a save brings: its words and its SF Symbol.
+    public struct Row: Equatable, Sendable {
+        public var title: String
+        public var symbol: String
     }
 
-    /// "8 workspaces, 2 browser tabs and 1 agent chat from cmux, saved today at 1:47 PM." Workspaces always (a
-    /// run may only replace interrupted ones); the rest only when there are some.
-    public func summary(app: String, savedAt: Date, classicRunning: Bool) -> String {
+    /// The consent prompt's rows, before any classic file is read.
+    public static var consentRows: [Row] {
+        [Row(title: rowWorkspaces, symbol: "square.grid.2x2"), Row(title: rowTerminals, symbol: "terminal"),
+         Row(title: rowAgents, symbol: "arrow.clockwise"), Row(title: rowPages, symbol: "globe"),
+         Row(title: rowSettings, symbol: "gearshape")]
+    }
+
+    /// What this save brings, one row a kind, a count of zero never shown (workspaces always: a run may only
+    /// replace interrupted ones).
+    public var rows: [Row] {
         typealias S = Self
-        let parts = [S.workspaces(workspaces)]
-            + (browserTabs > 0 ? [S.browserTabs(browserTabs)] : []) + (filePages > 0 ? [S.filePages(filePages)] : [])
-            + (sshWorkspaces > 0 ? [S.sshWorkspaces(sshWorkspaces)] : []) + (agentChats > 0 ? [S.agentChats(agentChats)] : [])
+        return [Row(title: S.workspaces(workspaces), symbol: "square.grid.2x2")]
+            + (agentChats > 0 ? [Row(title: S.agentSessions(agentChats), symbol: "arrow.clockwise")] : [])
+            + (browserTabs + filePages > 0 ? [Row(title: S.browserTabs(browserTabs + filePages), symbol: "globe")] : [])
+            + (sshWorkspaces > 0 ? [Row(title: S.sshWorkspaces(sshWorkspaces), symbol: "network")] : [])
+    }
+
+    /// The line over the rows: where and when classic saved them.
+    public func saved(app: String, savedAt: Date, classicRunning: Bool) -> String {
         let format = classicRunning
-            ? String(localized: "classicImport.preview.summaryAutosaved", defaultValue: "%1$@ from %2$@, autosaved %3$@.", table: "ImportSuggestions", bundle: .localizedModule)
-            : String(localized: "classicImport.preview.summarySaved", defaultValue: "%1$@ from %2$@, saved %3$@.", table: "ImportSuggestions", bundle: .localizedModule)
-        return String(format: format, ListFormatter.localizedString(byJoining: parts), app, S.savedWhen(savedAt))
+            ? String(localized: "classicImport.preview.savedFromAutosaved", defaultValue: "From %1$@, autosaved %2$@.", table: "ImportSuggestions", bundle: .localizedModule)
+            : String(localized: "classicImport.preview.savedFrom", defaultValue: "From %1$@, saved %2$@.", table: "ImportSuggestions", bundle: .localizedModule)
+        return String(format: format, app, Self.savedWhen(savedAt))
+    }
+
+    /// The notes under the rows: only the cautions that apply, then that classic is left as it is, and at launch
+    /// where the import waits.
+    public func notes(app: String, classicRunning: Bool, atLaunch: Bool) -> [String] {
+        typealias S = Self
+        var notes: [String] = []
+        if classicRunning { notes.append(String(format: S.stillOpen, app)) }
+        if skippedCloudVMs > 0 { notes.append(S.cloudVMsSkipped(skippedCloudVMs)) }
+        if cleanup > 0 { notes.append(S.interruptedClose(cleanup)) }
+        return notes + [S.reassurance(atLaunch: atLaunch)]
+    }
+
+    /// "Classic cmux stays as it is." and, at launch, where the import waits, as one line.
+    public static func reassurance(atLaunch: Bool) -> String {
+        atLaunch ? untouched + " " + later : untouched
     }
 
     /// "today at 1:47 PM", "yesterday at 9:05 AM", else "Nov 3, 2026 at 1:47 PM", inside a sentence.
