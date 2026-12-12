@@ -944,6 +944,10 @@ fn hostname() -> String {
     }
 }
 
+#[path = "computer_use_host/iphone.rs"]
+mod iphone;
+pub(crate) use iphone::{IPHONE_BLUETOOTH_WAIT, IPHONE_MIRRORING_WAIT};
+
 #[cfg(all(test, unix))]
 #[path = "computer_use_host/tests.rs"]
 mod tests;
