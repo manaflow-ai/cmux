@@ -463,7 +463,7 @@ public final class WorkspaceSync {
             return
         }
         let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID),
-                                          known: Self.pagedBefore(macID))
+                                          known: Self.pagedBefore(macID), since: Self.heldCursor(macID))
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -480,6 +480,9 @@ public final class WorkspaceSync {
         let replies: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>
         /// The setup asked for the list's first page (`prepare`'s `pages`), not the whole tree.
         var paged = false
+        /// The setup asked what changed past this cursor instead (`prepare`'s `since`): the Mac's
+        /// rows are already held, from the channel before.
+        var since: WorkspaceProjection.ListCursor?
         /// What the setup declared the phone as: the list's own channel declares the same.
         var deviceID = ""
         var deviceName = ""
@@ -531,9 +534,14 @@ public final class WorkspaceSync {
     /// list asked is its first page: at most 64 KiB whatever the Mac holds, so the setup answers
     /// as fast for 1,000 workspaces as for 10, and the list draws its first rows from it while
     /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
+    ///
+    /// With `since` (the cursor of the rows this Mac's list still holds from the channel before,
+    /// `heldCursor`), the list asked is what changed past it: a reconnect then costs the changed
+    /// rows, not the list. A Mac that cannot answer it says so in a few bytes (`since_stale`, a new
+    /// daemon run's epoch) and the list is read as pages (`bind`).
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
-        compressed: Bool? = nil,
+        since: WorkspaceProjection.ListCursor? = nil, compressed: Bool? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
@@ -543,13 +551,18 @@ public final class WorkspaceSync {
         let client = DaemonClient(channel: channel, orderedEvents: true, compressed: compressed ?? !channelArgs().isEmpty)
         await client.start()
         let startedAt = ContinuousClock.now
+        var list: [String: Any] = pages ? Self.firstPageParams(known: known ?? true) : [:]
+        if let since { list = ["since": since.params, "limit": Self.wholeListPageLimit] }
+        // Sent as bytes made here: the dictionary does not cross into the task.
+        let listParams: Data = (try? JSONSerialization.data(withJSONObject: list)) ?? Data("{}".utf8)
         let replies = Task.detached { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
+            let list: [String: Any] = (try? JSONSerialization.jsonObject(with: listParams)) as? [String: Any] ?? [:]
             let replies = await client.requestsOrdered([
                 ("set-client-info", Self.clientInfo(deviceID: deviceID, deviceName: deviceName)),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
                 ("list-agents", [:]),
-                ("list-workspaces", pages ? Self.firstPageParams(known: known ?? true) : [:]),
+                ("list-workspaces", list),
             ], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
@@ -560,7 +573,7 @@ public final class WorkspaceSync {
             _ = await replies.value
             return ContinuousClock.now - startedAt
         }
-        return Prepared(client: client, replies: replies, paged: pages, deviceID: deviceID, deviceName: deviceName,
+        return Prepared(client: client, replies: replies, paged: pages, since: since, deviceID: deviceID, deviceName: deviceName,
                         startedAt: startedAt, answered: answered)
     }
 
@@ -573,6 +586,9 @@ public final class WorkspaceSync {
         stopUpdates()
         let oldClient = client
         initializing = true
+        // The rows the line before left, when they are this Mac's: a setup that asked what changed
+        // past their cursor merges its answer into them (below).
+        let before: WorkspaceProjection? = self.macID == macID ? projection : nil
         projection = WorkspaceProjection()
         let projection = projection
         activity = [:]
@@ -697,7 +713,30 @@ public final class WorkspaceSync {
             // A whole tree past the frame cap came as `too_large` (a Mac that makes snapshots): read as pages.
             let tooLarge: Bool = !prepared.paged && Self.isTooLarge(listed)
             let listAsked = ContinuousClock.now
-            let snapshot = prepared.paged || tooLarge ? try await firstList(listed, pages: setup.pages || tooLarge, from: client) : listed
+            let snapshot: Data
+            if let asked = prepared.since {
+                // The setup asked what changed since the channel before: merged into the rows held,
+                // the list is whole with no page read. A Mac that could not answer (`since_stale`:
+                // it restarted, or more changed than it keeps), or rows that do not add up, read it
+                // as pages from the first.
+                var caught: WorkspaceProjection.CaughtUp = .stale
+                if let before {
+                    caught = await Self.merged(listed, from: asked, into: before, macID: macID, ms: setupMs, at: "bind", always: true)
+                } else {
+                    Self.noteCursor(nil, macID: macID)
+                }
+                guard self.client === client, !Task.isCancelled else {
+                    await closeFailedClient(client)
+                    return
+                }
+                if case .whole(let merged, _) = caught {
+                    snapshot = merged
+                } else {
+                    snapshot = try await firstList(nil, pages: setup.pages, from: client)
+                }
+            } else {
+                snapshot = prepared.paged || tooLarge ? try await firstList(listed, pages: setup.pages || tooLarge, from: client) : listed
+            }
             Self.listLog.notice("workspaces bind: whole list ms=\(Self.milliseconds(since: listAsked), privacy: .public) bytes=\(snapshot.count, privacy: .public) since_setup_ms=\(Self.milliseconds(since: prepared.startedAt), privacy: .public)")
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
@@ -708,10 +747,12 @@ public final class WorkspaceSync {
                                                   previous: previous,
                                                   agents: agents, activity: activity, arrangement: arrangement)
             loads.mark(macID: macID, .applyEnd)
+            let cursorNow = await projection.cursor
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
                 return
             }
+            Self.noteCursor(cursorNow, macID: macID)
             // Setup subscribed before its list. Replay every setup event;
             // reply arrival is not a watermark for the captured snapshot.
             discardBeforeSnapshot()
@@ -1335,11 +1376,11 @@ public final class WorkspaceSync {
 
     /// The line's first list when its setup asked for the first page (`Prepared.paged`): the pages
     /// after `first`, each part handed on as it comes (`onFirstRows`), joined into the whole tree.
-    private func firstList(_ first: Data, pages: Bool, from client: DaemonClient) async throws -> Data {
+    private func firstList(_ first: Data?, pages: Bool, from client: DaemonClient) async throws -> Data {
         // The Mac does not page (an older build runs there): a whole tree it answered anyway (it
         // ignored the `limit`) is the list; a refusal of the field is read again as one reply.
         guard pages else {
-            if let whole = Page(first), whole.next == nil { return first }
+            if let first, let whole = Page(first), whole.next == nil { return first }
             return try await client.requestReceiving("list-workspaces").data
         }
         // Typed one by one: the one-expression form crashed the compiler's type checker on iOS
@@ -1538,24 +1579,45 @@ public final class WorkspaceSync {
                     let reader = listPages(for: client)
                     // Pages cut from one snapshot when the Mac says it makes them (`snapshotList`).
                     let snapshots: Bool = daemonCapabilities?.contains(Self.snapshotCapability) == true
+                    // A phone that holds the Mac's rows and a place in its changes asks what changed
+                    // past it (`catchUp`): a few rows, not the whole list again.
+                    let caught: WorkspaceProjection.CaughtUp = snapshots ? try await catchUp(client, projection) : .stale
+                    guard self.client === client, !Task.isCancelled else {
+                        await endListPages(reader.lane)
+                        return
+                    }
                     let reply: Data
-                    do {
-                        reply = try await Self.wholeList(params: params, pages: listsPages, snapshots: snapshots, resume: resume,
-                                                         macID: macID, window: Self.listWindow, saved: saved,
-                                                         firstRows: firstRows, request: reader.page)
+                    var unchanged = false
+                    switch caught {
+                    case .unchanged:
+                        unchanged = true
+                        reply = Data()
                         await endListPages(reader.lane)
-                    } catch {
+                    case .whole(let merged, _):
+                        reply = merged
                         await endListPages(reader.lane)
-                        throw error
+                    case .stale:
+                        do {
+                            reply = try await Self.wholeList(params: params, pages: listsPages, snapshots: snapshots, resume: resume,
+                                                             macID: macID, window: Self.listWindow, saved: saved,
+                                                             firstRows: firstRows, request: reader.page)
+                            await endListPages(reader.lane)
+                        } catch {
+                            await endListPages(reader.lane)
+                            throw error
+                        }
+                        unchanged = sendsKnown && Self.isUnchanged(reply)
                     }
                     guard self.client === client, !Task.isCancelled else { return }
-                    if sendsKnown, Self.isUnchanged(reply) {
+                    if unchanged {
                         let next = await projection.rearrange(arrangement)
+                        let cursorNow = await projection.cursor
                         guard self.client === client, !Task.isCancelled else { return }
                         snapshotSequence = coveredThrough
                         if reloadArrangement { arrangementSequence = arrangementCoveredThrough }
                         discardBeforeSnapshot()
                         lastError = nil
+                        Self.noteCursor(cursorNow, macID: macID)
                         if let next {
                             dropPendingPublication()
                             tree = next
@@ -1571,6 +1633,7 @@ public final class WorkspaceSync {
                     let next = try await projection.reset(snapshot: reply, macID: macID,
                                                           previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [], agents: agents,
                                                           activity: activity, arrangement: arrangement)
+                    let cursorNow = await projection.cursor
                     guard self.client === client, !Task.isCancelled else { return }
                     snapshotSequence = coveredThrough
                     if reloadArrangement { arrangementSequence = arrangementCoveredThrough }
@@ -1578,6 +1641,7 @@ public final class WorkspaceSync {
                     dropPendingPublication()
                     tree = next
                     lastError = nil
+                    Self.noteCursor(cursorNow, macID: macID)
                     onTree?(next)
                     runs.finish()
                 } catch {

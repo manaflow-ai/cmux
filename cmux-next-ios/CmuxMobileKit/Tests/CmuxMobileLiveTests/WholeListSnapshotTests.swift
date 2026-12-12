@@ -141,7 +141,9 @@ import Testing
         // The catch-up changed nothing: the tree holds the snapshot's revision, and no page fields.
         let data = Self.data(reply)
         #expect(data["tree_revision"] as? String == "rev7")
-        for key in ["next", "total", "snapshot", "page_tree_revision", "epoch", "seq"] { #expect(data[key] == nil) }
+        for key in ["next", "total", "snapshot", "page_tree_revision"] { #expect(data[key] == nil) }
+        // The catch-up's cursor stays: the next list asks only what changed past it.
+        #expect(data["epoch"] as? String == "e" && data["seq"] as? Int == 5)
         let tree = try DaemonTree(reply: reply, macID: "mac")
         #expect(tree.workspaces.count == 40)
     }
