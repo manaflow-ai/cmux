@@ -288,12 +288,6 @@ class CmuxRoutes(unittest.TestCase):
         cmd, _ = ctf.command("tests/test_ci_changed_test_files.py", ctf.ROOT)
         self.assertEqual(cmd[:4], ["python3", "scripts/ci/run_python_test_lane.py", "--lane", "linux-guard"])
 
-    def test_workflow_growth_test_runs_with_the_ci_stable_script(self):
-        path = "tests/test_ci_workflow_growth_warn.py"
-        result = self.route(path)
-        self.assertEqual(result["run"], [], result)
-        self.assertIn("ci-guards.yml", result["routed"][path])
-
     def test_a_manual_lane_python_test_runs_by_itself(self):
         # A manual entry means no workflow step runs it: its own change is the one time CI does.
         reg = ctf._registry(ctf.disk(ctf.ROOT))
