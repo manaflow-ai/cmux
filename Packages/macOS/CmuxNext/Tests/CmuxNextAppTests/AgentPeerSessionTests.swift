@@ -151,9 +151,10 @@ struct AgentSessionOpenTargetTests {
         #expect(ambiguous?.contains("cx3-s10-dots") == true && ambiguous != unknown)
     }
 
-    /// A host this Mac mirrors no chat of keeps its host: the tab's host check refuses it with its own reason.
-    @Test func aHostThatIsNoPeerStaysAsGiven() throws {
-        let target = try Self.store().tabSession("anything", host: "session-host-a", localHost: "this-mac")
-        #expect(target.session == "anything" && target.host == "session-host-a")
+    /// A host that is no peer, no Chief and not this Mac is refused before anything is made, naming the peers
+    /// (it used to stay as given, for the tab's host check to refuse with "open it without a host").
+    @Test func aHostThatIsNoPeerIsRefusedNamingThePeers() {
+        let refusal = Self.refusal { _ = try Self.store().tabSession("anything", host: "session-host-a", localHost: "this-mac") }
+        #expect(refusal?.contains("session-host-a") == true && refusal?.contains("Choose one of") == true, "\(refusal ?? "nil")")
     }
 }

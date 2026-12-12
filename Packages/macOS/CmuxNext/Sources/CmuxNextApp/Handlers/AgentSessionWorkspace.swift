@@ -48,7 +48,7 @@ enum AgentSessionWorkspace {
         }
         let target: (session: String, host: String?)
         do {
-            target = try AgentLaneStore.shared.tabSession(request.session, host: request.host, localHost: context.services.agentTabs.localHost)
+            target = try AgentLaneStore.shared.tabSession(request.session, host: request.host, localHost: context.services.agentTabs.localHost, chiefHost: context.services.agentTabs.chiefHost)
         } catch { throw ActionFailure(message: error.description) }
         context.services.registry.track(result: try answering(session: target.session, name: request.name, defaultName: request.defaultName, key: request.key, cwd: request.cwd,
                                                               host: target.host, group: request.group, top: request.top, focus: invocation.allowsViewChange, parent: parent, services: context.services))
