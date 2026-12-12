@@ -185,6 +185,13 @@ if sys.argv[1:3] == ["remote-probe", "--json"]:
 if sys.argv[1:2] != ["remote-link"]:
     sys.exit(2)
 note("link")
+# A host whose daemon restarts: the next link start waits for the new daemon (the test opens
+# the gate once it serves), as `remote-link` waits for the daemon it starts. One link only.
+gate = os.path.join(here, "daemon-gate")
+if os.path.exists(gate):
+    with open(gate) as opened:
+        opened.read(1)
+    os.unlink(gate)
 # A slow host: the link's start takes longer than a redial wave and the old 2 s freshness.
 if os.path.exists(os.path.join(here, "slow")):
     time.sleep(3)
@@ -602,15 +609,28 @@ async fn a_stopping_daemon_costs_no_resume_attempt() {
     let runtime = start(host.options()).await;
     let mut sessions = runtime.subscribe_sessions();
     await_ready(&host).await;
-    // The next daemon already serves (the next remote start reaches it), so each remote start
-    // after the mark is one the client chose.
-    let (second, _second_clients) = host.serve("daemon-b.sock", lease).await;
+    // The next link start waits at this gate until the next daemon serves, as a link start on
+    // a host waits for the daemon it starts.
+    let gate = host.path("daemon-gate");
+    let made = std::process::Command::new("mkfifo").arg(&gate).status().unwrap();
+    assert!(made.success(), "mkfifo failed");
     let mark = host.log().len();
 
-    // The first daemon stops: it ends its sessions as a stopping runtime does, then goes.
+    // The first daemon stops: it ends its sessions as a stopping runtime does, then goes, and
+    // the next daemon serves on the same state folder.
     first_daemon.end_sessions(Duration::from_secs(1)).await;
     drop(first_clients);
     first.shutdown().await.unwrap();
+    drop(first_daemon);
+    let (second, _second_clients) = host.serve("daemon-b.sock", lease).await;
+    let opened = tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        fs::OpenOptions::new().write(true).open(&gate)?.write_all(b"1")
+    });
+    match tokio::time::timeout(HANG_GUARD, opened).await {
+        Ok(joined) => joined.unwrap().unwrap(),
+        Err(_) => panic!("no link start after the daemon stopped; ssh runs: {:?}", host.log()),
+    }
     if tokio::time::timeout(HANG_GUARD, sessions.changed()).await.is_err() {
         panic!("no new session after the daemon stopped; ssh runs: {:?}", host.log());
     }
