@@ -8006,14 +8006,15 @@ a.cv-sha:focus-visible {
   color: var(--agent-on-accent, light-dark(#fff, #141413));
   font-weight: 500;
   box-shadow: none;
-  transition: background-color 120ms ease-out, transform 80ms ease-out;
+  transition: background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out);
 }
 .acpmux-render-card-head .acpmux-render-card-run:hover {
   background: color-mix(in srgb, var(--agent-text) 80%, transparent);
   color: var(--agent-on-accent, light-dark(#fff, #141413));
 }
+/* Held: the hover look with a deeper fill, no shrink (design/pressed-state.md). */
 .acpmux-render-card-head .acpmux-render-card-run:active {
-  transform: scale(0.98);
+  background: color-mix(in srgb, var(--agent-text) 70%, transparent);
 }
 .acpmux-render-card-head .acpmux-render-card-run > svg {
   margin-left: 1px;
@@ -8753,7 +8754,7 @@ article.acpmux-row {
    selected words in the bubble (Lawrence, 2026-12-04). Hovered, the row's own controls are on top;
    anywhere it draws nothing, the gap target under it still takes the pointer. */
 article.acpmux-row:hover {
-  z-index: 1;
+  z-index: var(--layer-raised);
 }
 /* A row mounted away from the view (conversation/offscreenRows.ts): the page skips its contents
    until it comes near the viewport, its box as high as the transcript placed it (the row's inline
