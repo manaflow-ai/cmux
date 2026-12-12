@@ -47,6 +47,7 @@ mod apps_list;
 mod apps_place;
 #[cfg(unix)]
 mod apps_run;
+mod args;
 #[cfg(unix)]
 mod attention;
 #[cfg(unix)]
@@ -433,6 +434,7 @@ use std::borrow::Cow;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
+pub(super) use args::{GlobalArgs, OutputMode};
 use command::{CommandPlan, ParsedCommand};
 use screen_help::SCREEN_HELP;
 use topology_help::{PANE_HELP, TAB_HELP, TERMINAL_HELP, WORKSPACE_HELP};
@@ -597,30 +599,6 @@ fn unknown_remote_action(args: &[String]) -> Option<i32> {
         // every scope (docs/cli-conventions.md in cmuxterm-hq).
         2,
     ))
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum OutputMode {
-    #[default]
-    Human,
-    Json,
-    JsonLines,
-    Quiet,
-}
-
-#[derive(Clone, Debug, Default)]
-pub(super) struct GlobalArgs {
-    pub socket: Option<PathBuf>,
-    pub session: Option<String>,
-    pub machine: Option<String>,
-    /// The cmux app's control socket, for the scopes the app owns.
-    pub app_socket: Option<PathBuf>,
-    /// `--idempotency-key`: the key a failed mutation printed, reused so a
-    /// retry cannot apply the change twice.
-    pub idempotency_key: Option<String>,
-    /// `--all-sessions`: a list runs on every local session (cli/federation.rs).
-    pub all_sessions: bool,
-    pub output: OutputMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
