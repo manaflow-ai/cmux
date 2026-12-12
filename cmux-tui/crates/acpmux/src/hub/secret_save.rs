@@ -12,8 +12,12 @@
 //!   never sees half a file and the file is never readable by others. A folder it creates is 0700.
 //! - The value must be one line (an env file has no other kind); a value with spaces or quotes is
 //!   single-quoted, as a shell `source` and dotenv readers take it.
-//! - The agent gets the file and a fingerprint (the first 8 hex digits of its SHA-256), never the
-//!   value: enough to tell two pastes apart, too short to confirm a guess against.
+//! - The agent gets the file and a fingerprint, never the value: 8 hex digits of SHA-256 over a key
+//!   this daemon draws at start and never shows, then the value. It tells two pastes apart while
+//!   the daemon runs; without the key it confirms no guess, however short the value.
+//! - Two saves to one file take turns (a lock per daemon), so neither loses the other's line. The
+//!   file ends 0600 whatever its mode was. A value with a `'` is written double-quoted when that
+//!   needs no escape, else shell-quoted (`'\''`), which a shell reads back but a dotenv parser may not.
 
 use sha2::{Digest, Sha256};
 use std::io::Write as _;
@@ -54,6 +58,19 @@ pub(super) fn check_save_to(raw: &str, home: Option<&Path>) -> Result<PathBuf, S
     if !path.starts_with(home) || path == home {
         return Err(format!("saveTo must be a file inside {}", home.display()));
     }
+    // The folders on the way, as the file system resolves them: a symlinked folder inside the
+    // home folder (`~/link -> /elsewhere`) must not carry the file out of it.
+    let real_home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let mut existing = path.parent();
+    while let Some(dir) = existing {
+        if let Ok(real) = std::fs::canonicalize(dir) {
+            if !real.starts_with(&real_home) {
+                return Err(format!("{} leads outside {}", dir.display(), home.display()));
+            }
+            break;
+        }
+        existing = dir.parent();
+    }
     match std::fs::symlink_metadata(&path) {
         Ok(meta) if meta.file_type().is_symlink() => {
             Err(format!("{} is a symlink: name the file itself", path.display()))
@@ -88,18 +105,36 @@ pub(super) fn clean_hint(raw: &str) -> String {
         .to_owned()
 }
 
-/// What the agent gets instead of the value.
+/// What the agent gets instead of the value: keyed by [`fingerprint_key`], so it confirms no guess.
 pub(super) fn fingerprint(value: &str) -> String {
-    let digest = Sha256::digest(value.as_bytes());
+    let mut hash = Sha256::new();
+    hash.update(fingerprint_key());
+    hash.update(value.as_bytes());
+    let digest = hash.finalize();
     let hex: String = digest[..4].iter().map(|b| format!("{b:02x}")).collect();
-    format!("sha256:{hex}")
+    format!("fp:{hex}")
 }
+
+/// This daemon's fingerprint key: 32 random bytes drawn once, never written anywhere.
+fn fingerprint_key() -> &'static [u8] {
+    static KEY: std::sync::OnceLock<Zeroizing<Vec<u8>>> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let nonce = super::person::new_nonce();
+        Zeroizing::new(Sha256::digest(nonce.as_bytes()).to_vec())
+    })
+}
+
+/// One save at a time, so two cards that name one file never lose a line.
+static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// `value` as an env file writes it: bare when it is plain, else single-quoted.
 fn quoted(value: &str) -> Zeroizing<String> {
     let plain = |c: char| c.is_ascii_alphanumeric() || "_-.:/+@=,%".contains(c);
     if value.chars().all(plain) {
         return Zeroizing::new(value.to_owned());
+    }
+    if value.contains('\'') && !value.contains(['"', '\\', '$', '`']) {
+        return Zeroizing::new(format!("\"{value}\""));
     }
     Zeroizing::new(format!("'{}'", value.replace('\'', r"'\''")))
 }
@@ -120,6 +155,7 @@ pub(super) fn save(path: &Path, home: &Path, name: &str, value: &str) -> Result<
     // Checked again at write time: the file may have become a symlink since the ask.
     let path = check_save_to(&path.to_string_lossy(), Some(home))?;
     let dir = path.parent().ok_or("saveTo has no folder")?;
+    let _turn = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt as _;

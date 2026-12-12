@@ -606,20 +606,20 @@ impl Hub {
 
     /// Writes `value` into open secret card `secret_id`'s `saveTo` file, when it has one, before
     /// the card is answered: a file that cannot be written leaves the card open (the person can
-    /// try again or decline). The error names the file, never the value.
+    /// try again or decline). The error names the file, never the value. Returns the file written.
     pub async fn save_card_value(
         &self,
         session: &Session,
         secret_id: &str,
         value: &Zeroizing<String>,
-    ) -> Result<(), RpcError> {
+    ) -> Result<Option<String>, RpcError> {
         let (file, name) = {
             let map = self.secrets.pending.lock().unwrap_or_else(|e| e.into_inner());
             match map.get(secret_id).filter(|p| p.session == session.id) {
                 Some(Pending { save_to: Some(file), keep_as: Some((name, _)), .. }) => {
                     (file.clone(), name.clone())
                 }
-                _ => return Ok(()),
+                _ => return Ok(None),
             }
         };
         let home = self
@@ -630,11 +630,12 @@ impl Hub {
             .await
             .map_err(|e| RpcError::internal(format!("saving the secret: {e}")))?
             .map_err(|e| RpcError::invalid_params(format!("the secret was not saved: {e}")))?;
+        let saved = file.to_string_lossy().into_owned();
         let mut map = self.secrets.pending.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(p) = map.get_mut(secret_id).filter(|p| p.session == session.id) {
-            p.saved = Some(file.to_string_lossy().into_owned());
+            p.saved = Some(saved.clone());
         }
-        Ok(())
+        Ok(Some(saved))
     }
 
     /// The home folder a card's `saveTo` stays inside.

@@ -412,7 +412,7 @@ async fn secrets_a_card_with_save_to_writes_the_file_and_the_value_is_nowhere_el
         .unwrap();
     let granted = reply(&mut agent, asked).await.unwrap();
     assert_eq!(granted["savedTo"], file.to_string_lossy().as_ref(), "{granted}");
-    assert!(granted["fingerprint"].as_str().is_some_and(|f| f.starts_with("sha256:")), "{granted}");
+    assert!(granted["fingerprint"].as_str().is_some_and(|f| f.starts_with("fp:")), "{granted}");
     assert!(!granted.to_string().contains(FAKE_APP_TOKEN), "the agent got the value: {granted}");
 
     // The file holds it, readable by its owner only.

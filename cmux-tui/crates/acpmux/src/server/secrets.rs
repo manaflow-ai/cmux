@@ -157,13 +157,23 @@ async fn handle(
             }
             // Saved to the card's file (`saveTo`) and kept before the card is answered: a file or a
             // store that refuses leaves the card open.
-            if let Some(value) = &value {
-                hub.save_card_value(&session, id, value).await?;
-            }
+            let saved = match &value {
+                Some(value) => hub.save_card_value(&session, id, value).await?,
+                None => None,
+            };
+            // A save already on disk when the answer then fails stays there: the error says so,
+            // so the person knows where their value is.
+            let said = |e: RpcError| match &saved {
+                Some(file) => RpcError::invalid_params(format!(
+                    "{} (the value was already written to {file})",
+                    e.message
+                )),
+                None => e,
+            };
             if let (Some(key), Some(value)) = (keep_as, &value) {
-                hub.keep_card_value(&session, id, key, value).await?;
+                hub.keep_card_value(&session, id, key, value).await.map_err(said)?;
             }
-            hub.submit_secret(&session, id, value)?;
+            hub.submit_secret(&session, id, value).map_err(said)?;
             Ok(json!({}))
         }
         _ => {

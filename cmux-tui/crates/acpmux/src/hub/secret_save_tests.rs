@@ -36,6 +36,11 @@ fn save_to_stays_a_plain_file_inside_home() {
     {
         std::os::unix::fs::symlink("/etc/hosts", h.join("link.env")).unwrap();
         assert!(check_save_to("~/link.env", Some(&h)).is_err());
+        // A symlinked folder on the way out of home is refused too.
+        let outside = home("outside");
+        std::os::unix::fs::symlink(&outside, h.join("linkdir")).unwrap();
+        assert!(check_save_to("~/linkdir/x.env", Some(&h)).is_err());
+        assert!(check_save_to("~/linkdir/new/x.env", Some(&h)).is_err());
     }
 }
 
@@ -67,7 +72,10 @@ fn save_replaces_its_line_keeps_the_rest_and_is_private() {
     // A value a shell would split is quoted; a second save replaces, never appends.
     save(&path, &h, "SLACK_APP_TOKEN", "it's a b").unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.ends_with("SLACK_APP_TOKEN='it'\\''s a b'\n"), "{text}");
+    assert!(text.ends_with("SLACK_APP_TOKEN=\"it's a b\"\n"), "{text}");
+    save(&path, &h, "SLACK_APP_TOKEN", "it's $x").unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.ends_with("SLACK_APP_TOKEN='it'\\''s $x'\n"), "{text}");
     assert_eq!(text.matches("SLACK_APP_TOKEN=").count(), 1);
     // No temp file is left beside it.
     let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
@@ -91,6 +99,11 @@ fn a_new_folder_is_private_and_the_fingerprint_is_short() {
         assert_eq!(mode, 0o700);
     }
     let print = fingerprint(FAKE);
-    assert!(print.starts_with("sha256:") && print.len() == 15, "{print}");
+    assert!(print.starts_with("fp:") && print.len() == 11, "{print}");
     assert!(!print.contains(&FAKE[..6]));
+    // Keyed: not the plain SHA-256 of the value, so a guess cannot be checked against it.
+    let plain: String =
+        Sha256::digest(FAKE.as_bytes())[..4].iter().map(|b| format!("{b:02x}")).collect();
+    assert_ne!(print, format!("fp:{plain}"));
+    assert_eq!(print, fingerprint(FAKE));
 }
