@@ -604,7 +604,11 @@ impl Hub {
                         // person's own prompt still gets the read-only refusal, with Take Over.
                         let name = session.read_meta(|m| m.name.clone());
                         return (registered && retried_client(client)).then(|| {
-                            Err(unless_archived(session, &name, unreached_error(&name, why.as_ref())))
+                            Err(unless_archived(
+                                session,
+                                &name,
+                                unreached_error(&name, why.as_ref()),
+                            ))
                         });
                     }
                 }
