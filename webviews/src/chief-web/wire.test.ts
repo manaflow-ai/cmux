@@ -54,8 +54,23 @@ const head = {
   ],
 };
 const welcome = (user = "user_sam") => ({ t: "welcome", principal: { user } });
-const message = (seq: number, body: string, author = "agent_chief", clientId = `client_${seq}`) => ({
-  id: `msg_${seq}`,
+const message = (
+  seq: number,
+  body: string,
+  author = "agent_chief",
+  clientId = `client_${seq}`,
+  id = `msg_${seq}`,
+): {
+  id: string;
+  conversation: string;
+  seq: number;
+  author: string;
+  client_msg_id: string;
+  parts: { type: string; text: string }[];
+  created_at: string;
+  retracted_at?: string;
+} => ({
+  id,
   conversation: identity.mainConversationId,
   seq,
   author,
@@ -241,6 +256,26 @@ test("delete, retract and edit change existing rows without inventing new messag
   } as (typeof next.effects.writes)[number]);
   await socket.frame(next);
   expect(r.rows().map((row) => [row.id, row.text])).toEqual([["msg_3", "Edited"]]);
+  r.client.stop();
+});
+
+test("a replayed client message stays one row and a retraction removes its canonical receipt", async () => {
+  const r = setup();
+  const socket = await r.ready([message(1, "Prompt", "user_sam", "send-key", "msg_original")]);
+  expect(r.rows().map((row) => row.id)).toEqual(["msg_original"]);
+  await socket.frame(event(6, [message(2, "Prompt", "user_sam", "send-key", "msg_replay")]));
+  expect(r.rows().map((row) => [row.id, row.text])).toEqual([["msg_original", "Prompt"]]);
+  expect(r.accepted).toEqual(["send-key"]);
+  await socket.frame(
+    event(7, [
+      {
+        ...message(3, "Prompt", "user_sam", "send-key", "msg_retract"),
+        retracted_at: "2026-12-11T18:00:00Z",
+      },
+    ]),
+  );
+  expect(r.rows()).toEqual([]);
+  expect(r.accepted).toEqual(["send-key"]);
   r.client.stop();
 });
 

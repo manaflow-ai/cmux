@@ -7,7 +7,8 @@
 #   scripts/measure/live-code-swiftui-probe.sh OUT
 #   cmux-ci run --script scripts/measure/live-code-swiftui-probe.sh --ref SHA --display --class light --arg OUT
 set -euo pipefail
-out="$(mkdir -p "${1:?usage: live-code-swiftui-probe.sh OUT}" && cd "$1" && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"  # measure_out_dir: never an empty OUT
+out="$(measure_out_dir live-code-swiftui-probe.sh "${1:-}")" || exit 2
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 xcrun swiftc -swift-version 5 -parse-as-library -O "$here/live-code-swiftui-probe.swift" -o "$out/probe"
 : >"$out/result.jsonl"

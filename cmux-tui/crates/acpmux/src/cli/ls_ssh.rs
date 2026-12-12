@@ -222,14 +222,14 @@ fn cached_read(path: &Path, deadline: Instant, read: impl FnOnce() -> Listing) -
 
 /// One peer's listing over ssh, by `deadline`.
 fn read(destination: &str, deadline: Instant) -> Result<Vec<Value>, String> {
-    let argv = crate::cli::hosts::ssh_argv(destination, SCRIPT).map_err(|e| e.to_string())?;
+    let argv = crate::hosts::ssh_argv(destination, SCRIPT).map_err(|e| e.to_string())?;
     let mut cmd = cmux_process::Command::new("ssh");
     cmd.args(argv);
     let limit = deadline.saturating_duration_since(Instant::now());
     if limit.is_zero() {
         return Err("the ssh listing reached its deadline".into());
     }
-    let done = crate::cli::owned_child::owned(&mut cmd, None, limit, "the ssh listing")
+    let done = crate::owned_child::owned(&mut cmd, None, limit, "the ssh listing")
         .map_err(|e| e.to_string())?;
     if !done.status.success() {
         let stderr = String::from_utf8_lossy(&done.stderr);
@@ -237,7 +237,7 @@ fn read(destination: &str, deadline: Instant) -> Result<Vec<Value>, String> {
         return Err(format!(
             "exited {}: {}",
             done.status.code().unwrap_or(1),
-            crate::cli::output::short(last, 160)
+            crate::output::short(last, 160)
         ));
     }
     parse(&done.stdout)
@@ -254,7 +254,7 @@ fn parse(stdout: &[u8]) -> Result<Vec<Value>, String> {
     Ok(rows
         .iter()
         .filter(|r| r.get("sessionId").and_then(Value::as_str).is_some())
-        .take(crate::cli::send_relay::LS_MAX_ROWS)
+        .take(crate::send_relay::LS_MAX_ROWS)
         .cloned()
         .collect())
 }

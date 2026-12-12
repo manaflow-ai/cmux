@@ -19,6 +19,10 @@ import Testing
         TunableStore.shared.register([AgentPaneTunables.pointerInspector.descriptor])
         TunableStore.shared.set(AgentPaneTunables.pointerInspector.key, .bool(true))
         defer { TunableStore.shared.set(AgentPaneTunables.pointerInspector.key, nil) }
+        // The row is in the menu only with Settings > Developer's Point at Element in Menus on.
+        let wasInMenus = DesignSettings.shared.pointAtElementInMenus
+        DesignSettings.shared.pointAtElementInMenus = true
+        defer { DesignSettings.shared.pointAtElementInMenus = wasInMenus }
         let services = AppServices(environment: AppEnvironment.current([:]))
         let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(URL(filePath: "/dev/null"))))
         services.agentTabs.views["tab_inspect"] = chat

@@ -117,9 +117,9 @@ pub fn of_send(
     walk: impl FnOnce() -> Chain,
 ) -> (Option<String>, Option<Value>) {
     let on_purpose =
-        named.is_some() || env(crate::cli::sender::FROM_ENV).is_some_and(|v| !v.trim().is_empty());
+        named.is_some() || env(crate::sender_env::FROM_ENV).is_some_and(|v| !v.trim().is_empty());
     let claim = if on_purpose { None } else { detect(env, walk) };
-    (named.or_else(|| crate::cli::sender::implicit(env, host)), claim)
+    (named.or_else(|| crate::sender::implicit(env, host)), claim)
 }
 
 /// [`of_this_process`] over `env`, with `walk` read only when needed.

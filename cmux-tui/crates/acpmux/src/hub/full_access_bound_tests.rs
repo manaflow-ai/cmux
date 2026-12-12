@@ -60,7 +60,7 @@ fn each_form_of_full_access_is_found() {
 /// probe looks.
 #[tokio::test]
 async fn an_off_ends_a_probe_though_an_unset_follows_it() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config =
         serde_json::from_value(json!({"harnesses": {"fake": {"argv": ["python3", fake]}}}))
             .unwrap();
@@ -529,7 +529,7 @@ async fn a_left_hosts_read_back_takes_a_blank_session_id_for_no_session() {
 /// and `fails_over` or not.
 async fn two_chats_on(env: &[&str], fails_over: bool) -> (Arc<Hub>, Arc<Session>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut argv = vec!["/usr/bin/env"];
     argv.extend(env);
     argv.extend(["python3", fake]);

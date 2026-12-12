@@ -68,7 +68,7 @@ class ResolveTest(unittest.TestCase):
                 env["RESET_IN"] = str(reset_in)
             import time
             env["JOB_END_EPOCH"] = str(int(time.time()) + job_left)
-            proc = subprocess.run(["bash", "-e", "-c", STEP["run"]], env=env, capture_output=True, text=True)
+            proc = subprocess.run(["bash", "-e", "-c", STEP["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.sleeps = [int(x) for x in (tmp / "sleeps").read_text().split()] if (tmp / "sleeps").exists() else []
             return proc, out.read_text(), summary.read_text(), (tmp / "tokens").read_text().split()
 

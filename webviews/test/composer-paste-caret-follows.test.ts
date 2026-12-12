@@ -9,7 +9,7 @@
 // follow the chip's size as it changes, in the frame it changes.
 //
 // Each case pastes (as the Edit menu's Paste does) and samples every painted frame
-// (support/paintedFrames.ts) from the paste until the preview has loaded and the person typed on:
+// (support/renderedFrames.ts) from the paste until the preview has loaded and the person typed on:
 // - the read answers at once;
 // - the read is held, so the chip's loading box draws first and its preview later.
 //
@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { installPaintedFrames } from "./support/paintedFrames";
+import { installRenderedFrames } from "./support/renderedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
@@ -77,6 +78,10 @@ await requireBrowserLane("composer-paste-caret-follows.test.ts", async () => {
     const page = await browser!.newPage({
       viewport: { width: 900, height: 640 },
     });
+    // Frame waits and geometry capture have separate jobs: waits run after paint;
+    // immutable geometry is captured during rendering, before a later task can change it.
+    await installPaintedFrames(page);
+    await installRenderedFrames(page);
     await page.addInitScript(() => {
       const state = window as ProbeWindow;
       let release = () => {};
@@ -102,7 +107,6 @@ await requireBrowserLane("composer-paste-caret-follows.test.ts", async () => {
     await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, {
       timeout: 120_000,
     });
-    await installPaintedFrames(page);
     await page.evaluate(() => (window as any).cmuxAcpmuxDebug.selectSession("mock-session"));
     await page.locator(COMPOSER_EDITOR).waitFor();
     return page;
@@ -130,30 +134,35 @@ await requireBrowserLane("composer-paste-caret-follows.test.ts", async () => {
       const state = window as ProbeWindow;
       const frames: Frame[] = [];
       state.__frames = frames;
-      state.__stopFrames = window.cmuxAfterPaint(() => {
-        const field = document.querySelector(prompt);
-        if (!field) return true;
-        const node = [...field.querySelectorAll<HTMLElement>("[data-inline-attachment]")]
-          .map((element) => element.getBoundingClientRect())
-          .find((rect) => rect.width > 0);
-        const line = field.querySelector(".acpmux-md-caret-line");
-        const bar = document.querySelector<HTMLElement>(".acpmux-md-caret");
-        let caret: number | undefined;
-        if (line) {
-          if (bar && !bar.hidden) caret = bar.getBoundingClientRect().left;
-        } else {
-          const selection = document.getSelection();
-          const rects = selection?.rangeCount ? selection.getRangeAt(0).getClientRects() : undefined;
-          const rect = rects?.[rects.length - 1];
-          if (rect) caret = rect.left;
-        }
-        frames.push({
-          chip: node && { left: node.left, right: node.right },
-          caret,
-          drawn: !!line,
-        });
-        return true;
-      });
+      state.__stopFrames = window.cmuxFrameSnapshots<Frame | undefined>(
+        () => {
+          const field = document.querySelector(prompt);
+          if (!field) return undefined;
+          const node = [...field.querySelectorAll<HTMLElement>("[data-inline-attachment]")]
+            .map((element) => element.getBoundingClientRect())
+            .find((rect) => rect.width > 0);
+          const line = field.querySelector(".acpmux-md-caret-line");
+          const bar = document.querySelector<HTMLElement>(".acpmux-md-caret");
+          let caret: number | undefined;
+          if (line) {
+            if (bar && !bar.hidden) caret = bar.getBoundingClientRect().left;
+          } else {
+            const selection = document.getSelection();
+            const rects = selection?.rangeCount ? selection.getRangeAt(0).getClientRects() : undefined;
+            const rect = rects?.[rects.length - 1];
+            if (rect) caret = rect.left;
+          }
+          return {
+            chip: node && { left: node.left, right: node.right },
+            caret,
+            drawn: !!line,
+          };
+        },
+        (frame) => {
+          if (frame) frames.push(frame);
+          return true;
+        },
+      );
       const data = new DataTransfer();
       data.items.add(state.__shot!);
       const paste = new ClipboardEvent("paste", {
