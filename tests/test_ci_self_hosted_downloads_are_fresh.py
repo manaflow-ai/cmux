@@ -12,8 +12,14 @@ exact-files check fails on a stale file, or a publish step ships it. Only these 
   files under its `path`, the workspace when it has none), unless `clean: false`. Only a checkout that runs
   whenever the download does counts: one with no `if:`, the download's own `if:`, or one the download's `if:`
   requires as a top-level `&&` operand; and no `continue-on-error`, unless a retry checkout of the same path
-  follows under `if: steps.<id>.outcome == 'failure'`. A checkout into `path: tooling` cleans `tooling`, not
-  `dist`.
+  follows under `if: steps.<id>.outcome == 'failure'` (a chain of retries: the last one, under `&&` of every
+  earlier try's failure, may not continue on error; the chain runs under the first try's `if:`). A checkout into
+  `path: tooling` cleans `tooling`, not `dist`;
+- a workspace directory the host-mirror checkout (`./.github/actions/mirror-checkout`, with an `id`) cleaned: it
+  empties its path and sets `served` to true, so it counts under `steps.<id>.outputs.served == 'true'`, and with
+  its caller's actions/checkout on `served != 'true'` the pair runs whenever;
+- the workspace the pool mirror checkout step (reset, `clean -ffdx`, else empty the workspace) cleaned, with the
+  actions/checkout under the complementary `if:` (`A && B` and `!A || !B`): one of the two always ran.
 
 Every download-artifact step of a job on a self-hosted selector must write to one of them. Hosted and Blacksmith
 runners are one-shot VMs and are not held to this.
@@ -119,6 +125,86 @@ def strip_parens(expression: str) -> str:
     return expression
 
 
+def disjuncts(expression: str) -> list[str]:
+    """The top-level `||` operands of an expression, each without its enclosing parentheses; [expression] when
+    it has none (a top-level `&&` makes it one operand)."""
+    parts, depth, quote, start, i = [], 0, False, 0, 0
+    expression = strip_parens(expression)
+    while i < len(expression):
+        c = expression[i]
+        if c == "'":
+            quote = not quote
+        elif not quote and c == "(":
+            depth += 1
+        elif not quote and c == ")":
+            depth -= 1
+        elif not quote and depth == 0 and expression.startswith("&&", i):
+            return [expression]
+        elif not quote and depth == 0 and expression.startswith("||", i):
+            parts.append(expression[start:i])
+            start = i + 2
+            i += 1
+        i += 1
+    parts.append(expression[start:])
+    return [strip_parens(part) for part in parts]
+
+
+def negates(first: str, second: str) -> bool:
+    """`!X` and `X`, or `X == 'v'` and `X != 'v'` (one operand each, no `&&` or `||` inside)."""
+    first, second = strip_parens(first), strip_parens(second)
+    for a, b in ((first, second), (second, first)):
+        if a.startswith("!") and not a.startswith("!=") and strip_parens(a[1:]) == b and len(disjuncts(b)) == 1 \
+                and len(conjuncts(b)) == 1:
+            return True
+    for a, b in ((first, second), (second, first)):
+        if " == " in a and a.count(" == ") == 1 and "!=" not in a and a.replace(" == ", " != ") == b:
+            return True
+    return False
+
+
+def complementary(first: str, second: str) -> bool:
+    """One of two steps under these conditions always runs: `!A || !B` and `A && B` (De Morgan, each operand negated
+    by `!` or by `==`/`!=`), or `A` and `!A`. The pool-mirror pair writes its checkout this way (the pool VM's mirror
+    step on a pool pull request, actions/checkout everywhere else)."""
+    if not first or not second:
+        return False
+    for a, b in ((first, second), (second, first)):
+        ors, ands = disjuncts(a), conjuncts(b)
+        if len(ors) != len(ands):
+            continue
+        left = list(ands)
+        for operand in ors:
+            match = next((other for other in left if negates(operand, other)), None)
+            if match is None:
+                break
+            left.remove(match)
+        else:
+            return True
+    return False
+
+
+# The pool mirror checkout (a `run:` step on the pool VMs) empties the whole workspace before it writes the commit:
+# on a reused .git `git reset --hard` and `git clean -ffdx`, and when either fails, or on a fresh .git, it removes
+# every entry. A run step counts as that checkout only with all three and in the workspace itself.
+POOL_MIRROR_CLEANS = ('cd "$GITHUB_WORKSPACE"', "git reset -q --hard || ! git clean -ffdxq; then reuse=fresh",
+                      "find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +")
+
+
+def pool_mirror_checkout(step: Mapping[str, Any]) -> bool:
+    run = str(step.get("run", ""))
+    return (all(part in run for part in POOL_MIRROR_CLEANS) and not step.get("continue-on-error")
+            and str(step.get("working-directory", "")).strip() in ("", "${{ github.workspace }}"))
+
+
+MIRROR_CHECKOUT = "./.github/actions/mirror-checkout"
+
+
+def mirror_checkout(uses: str) -> bool:
+    """The host-mirror checkout action: on served=true its path holds the commit and nothing else (it clears the path,
+    then extracts or moves the checkout in); otherwise its caller's actions/checkout on `served != 'true'` runs."""
+    return uses.strip() == MIRROR_CHECKOUT
+
+
 def runs_whenever(checkout_if: str, download_if: str) -> bool:
     """A checkout under `checkout_if` ran whenever a download under `download_if` runs: it has no condition, the
     same one, or one the download's condition requires as a top-level `&&` operand."""
@@ -136,7 +222,8 @@ def stale_downloads(job: Mapping[str, Any]) -> list[str]:
     """The download-artifact steps of one job whose output directory can hold an earlier job's files."""
     found = []
     cleaned: list[tuple[str, str]] = []  # (directory under the workspace, the `if:` its checkout ran under)
-    may_fail: dict[str, str | None] = {}  # id of a cleaning checkout with continue-on-error -> its directory
+    # id of a cleaning checkout with continue-on-error -> (its directory, the `if:` the chain it starts ran under)
+    may_fail: dict[str, tuple[str, str]] = {}
     for step in job.get("steps") or []:
         if not isinstance(step, dict):
             continue
@@ -146,27 +233,38 @@ def stale_downloads(job: Mapping[str, Any]) -> list[str]:
             directory = workspace_relative(str(options.get("path", "")))
             if directory is None or not cleans(options):
                 continue
+            when = condition(step)
+            # A retry of checkouts that may fail (`if: steps.<id>.outcome == 'failure'`, `&&` over each earlier try
+            # of the chain): it runs when they all failed, so the chain ran under the first try's `if:`.
+            tries = [re.fullmatch(r"steps\.([A-Za-z0-9_-]+)\.outcome == 'failure'", part) for part in conjuncts(when)] \
+                if when else []
+            chain = {may_fail.get(m.group(1)) for m in tries} if tries and all(tries) else set()
+            if len(chain) == 1 and None not in chain and next(iter(chain))[0] == directory:
+                when = next(iter(chain))[1]
             if step.get("continue-on-error"):  # it may fail and leave the directory as it was
-                if step.get("id") and not condition(step):
-                    may_fail[str(step["id"])] = directory
+                if step.get("id"):
+                    may_fail[str(step["id"])] = (directory, when)
             else:
-                when = condition(step)
-                # The retry of a checkout that may fail (`if: steps.<id>.outcome == 'failure'`): one of the two
-                # cleaned the directory, or the job failed here.
-                retry = re.fullmatch(r"steps\.([A-Za-z0-9_-]+)\.outcome == 'failure'", when)
-                if retry and may_fail.get(retry.group(1)) == directory:
-                    when = ""
+                # One of the chain's tries cleaned the directory, or the job failed here.
                 cleaned.append((directory, when))
+        elif mirror_checkout(uses):
+            # The host-mirror checkout empties its path before it writes the commit, and says so with served=true;
+            # it runs under its own `if:`, so served is 'true' only when it ran and cleaned.
+            directory = workspace_relative(str(options.get("path", "")))
+            if directory is not None and step.get("id"):
+                cleaned.append((directory, f"steps.{step['id']}.outputs.served == 'true'"))
+        elif pool_mirror_checkout(step):
+            cleaned.append(("", condition(step)))
         elif uses.startswith("actions/download-artifact"):
             path = str(options.get("path", "")).strip()
             if FRESH_PATH.match(path):
                 continue
             target = workspace_relative(path)
             when = condition(step)
-            if target is not None and any(
-                    runs_whenever(ran_if, when) and (not directory or target == directory
-                                                         or target.startswith(directory + "/"))
-                    for directory, ran_if in cleaned):
+            covering = [ran_if for directory, ran_if in cleaned if target is not None
+                        and (not directory or target == directory or target.startswith(directory + "/"))]
+            if any(runs_whenever(ran_if, when) for ran_if in covering) or any(
+                    complementary(a, b) for i, a in enumerate(covering) for b in covering[i + 1:]):
                 continue
             found.append(f"{step.get('name') or uses}: path {path or '(the workspace)'!r}")
     return found
@@ -283,6 +381,40 @@ class SelfHostedDownloads(unittest.TestCase):
         kept = [{"uses": CHECKOUT, "with": {"clean": False}}, steps[1]]
         self.assertEqual(len(problems({"w.yml": fixture(POOL, kept)})), 1)
 
+    def test_the_complementary_pool_mirror_pair_cleans_the_workspace(self) -> None:
+        # RFD 0284's "Lay ci-stable scripts/ci" downloads after the pool-mirror pair: actions/checkout off the pool VMs,
+        # the mirror step (reset, clean -ffdx, else empty the workspace) on them. One of the two always ran.
+        pool = "github.event_name == 'pull_request' && startsWith(runner.name, 'cmux-runner-pool-')"
+        other = "github.event_name != 'pull_request' || !startsWith(runner.name, 'cmux-runner-pool-')"
+        mirror_run = ('cd "$GITHUB_WORKSPACE"\nreuse=reused\n  if ! git reset -q --hard || ! git clean -ffdxq; then '
+                      'reuse=fresh; fi\nif [[ $reuse == fresh ]]; then\n  find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +\nfi')
+        checkout = {"uses": CHECKOUT, "if": "${{ " + other + " }}"}
+        mirror = {"name": "Pool mirror: Checkout", "if": "${{ " + pool + " }}", "run": mirror_run}
+        lay = {"uses": DOWNLOAD, "if": "github.event_name == 'pull_request' && inputs.sha == ''",
+               "with": {"pattern": "ci-infra-overlay-*", "path": "scripts/ci"}}
+        self.assertEqual(problems({"w.yml": fixture(POOL, [checkout, mirror, lay])}), [])
+        # Either half alone leaves the other case's scripts/ci as an earlier job left it.
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, lay])})), 1)
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [mirror, lay])})), 1)
+        # Conditions that are not each other's negation leave a case neither covers.
+        partial = dict(mirror, **{"if": "${{ " + pool + " && env.POOL_MIRROR == '1' }}"})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, partial, lay])})), 1)
+        # A mirror step that does not empty the workspace, or that may fail and go on, cleans nothing.
+        unclean = dict(mirror, run=mirror_run.replace("git clean -ffdxq", "git status"))
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, unclean, lay])})), 1)
+        tolerant = dict(mirror, **{"continue-on-error": True})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, tolerant, lay])})), 1)
+        # A checkout with clean: false is no half of the pair.
+        kept = dict(checkout, **{"with": {"clean": False}})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [kept, mirror, lay])})), 1)
+
+    def test_complementary_reads_de_morgan_pairs_only(self) -> None:
+        self.assertTrue(complementary("a == 'x' && !b", "a != 'x' || b"))
+        self.assertTrue(complementary("!a", "a"))
+        self.assertFalse(complementary("a == 'x' && b", "a != 'x'"))
+        self.assertFalse(complementary("a == 'x' || b", "a != 'x' || !b"))
+        self.assertFalse(complementary("", "a"))
+
     def test_only_the_directory_a_checkout_cleaned_is_fresh(self) -> None:
         # #40846 F3: a checkout into `tooling` leaves the workspace's `dist` as an earlier job left it.
         download = {"uses": DOWNLOAD, "with": {"name": "a", "path": "dist"}}
@@ -319,6 +451,38 @@ class SelfHostedDownloads(unittest.TestCase):
         self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, either])})), 1)
         other = dict(both, **{"if": "env.A != 'true' && steps.p.outputs.ok"})
         self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, other])})), 1)
+
+    def test_the_host_mirror_checkout_and_its_fallback_clean_the_workspace(self) -> None:
+        # The mirror-checkout action clears its path and sets served=true; actions/checkout runs on served != 'true'.
+        lay = {"uses": DOWNLOAD, "with": {"pattern": "ci-infra-overlay-*", "path": "scripts/ci"}}
+        mirror = {"id": "mirror-1", "if": "steps.mirror-action.outputs.ready == 'true'", "continue-on-error": True,
+                  "uses": "./.github/actions/mirror-checkout"}
+        fallback = {"if": "steps.mirror-1.outputs.served != 'true'", "uses": CHECKOUT}
+        self.assertEqual(problems({"w.yml": fixture(POOL, [mirror, fallback, lay])}), [])
+        # Neither half alone, a fallback on another condition, or a fallback that keeps files, cleans.
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [mirror, lay])})), 1)
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [fallback, lay])})), 1)
+        other = dict(fallback, **{"if": "steps.mirror-1.outputs.sha != 'true'"})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [mirror, other, lay])})), 1)
+        kept = dict(fallback, **{"with": {"clean": False}})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [mirror, kept, lay])})), 1)
+        # A fallback that may fail counts with its retry, which inherits the fallback's condition.
+        tolerant = dict(fallback, **{"id": "checkout", "continue-on-error": True})
+        retry = {"if": "steps.checkout.outcome == 'failure'", "uses": CHECKOUT}
+        self.assertEqual(problems({"w.yml": fixture(POOL, [mirror, tolerant, retry, lay])}), [])
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [mirror, tolerant, lay])})), 1)
+
+    def test_a_retry_chain_counts_only_when_its_last_try_cannot_fail_on(self) -> None:
+        download = {"uses": DOWNLOAD, "with": {"name": "a", "path": "dist"}}
+        first = {"uses": CHECKOUT, "id": "checkout", "continue-on-error": True}
+        second = {"uses": CHECKOUT, "id": "checkout-retry", "if": "steps.checkout.outcome == 'failure'",
+                  "continue-on-error": True}
+        third = {"uses": CHECKOUT, "if": "steps.checkout.outcome == 'failure' && steps.checkout-retry.outcome == 'failure'"}
+        self.assertEqual(problems({"w.yml": fixture(POOL, [first, second, third, download])}), [])
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [first, second, download])})), 1)
+        # A retry of a try that cleaned another path is no retry of this one.
+        tooling = dict(first, **{"with": {"path": "tooling"}})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [tooling, dict(third, **{"if": "steps.checkout.outcome == 'failure'"}), download])})), 1)
 
     def test_a_checkout_that_may_fail_counts_only_with_its_retry(self) -> None:
         download = {"uses": DOWNLOAD, "with": {"name": "a", "path": "dist"}}
