@@ -383,11 +383,11 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             // Setup's two moments, held (`-cmux-mobile-setup-moment`): the arrival after a sign-in,
             // and the finish, with the Mac that allowed the phone and without one.
             Scene(group: g, id: "moment-arrival", args: Self.firstRun + Self.moment("arrival"), env: Self.mock, signedIn: false, settle: 3) { app in
-                C.wait(app.buttons["setup.intro.continue"], "intro under the arrival")
+                C.wait(C.any(app, "setup.arrival"), "the arrival moment")
             },
             Scene(group: g, id: "moment-arrival-ax-text", args: Self.firstRun + Self.moment("arrival") + Self.axText, env: Self.mock,
                   signedIn: false, settle: 3) { app in
-                C.wait(app.buttons["setup.intro.continue"], "intro under the arrival")
+                C.wait(C.any(app, "setup.arrival"), "the arrival moment")
             },
             Scene(group: g, id: "moment-finish-mac", args: Self.at("pairMac", Self.approval("allowed") + Self.moment("finish")), env: Self.mock,
                   signedIn: false, settle: 3),

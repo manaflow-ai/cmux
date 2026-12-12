@@ -103,11 +103,12 @@ public struct SetupFlow: View {
         self.planPage = planPage
         // `greets`: the person signed in during this launch, so setup opens on the arrival
         // moment. A launch that resumes setup (already signed in) opens on its page.
-        var greets = greets
         #if DEBUG
-        if Self.heldMoment == "arrival" { greets = true }
+        let opensGreeting = greets || Self.heldMoment == "arrival"
+        #else
+        let opensGreeting = greets
         #endif
-        _arrival = State(initialValue: greets ? .showing : .gone)
+        _arrival = State(initialValue: opensGreeting ? .showing : .gone)
         self.steps = steps
         self.auth = auth
         self.store = store
@@ -161,11 +162,17 @@ public struct SetupFlow: View {
         .tint(theme.colors.label.color)
         // The first page holds its entrance until the arrival moment lifts.
         .environment(\.onboardingStageHeld, arrival == .showing)
+        // A moment over the page is the screen: the page under it is not read or reached.
+        .accessibilityHidden(arrival == .showing || finishCopy != nil)
         .overlay {
             if arrival != .gone {
                 OnboardingMoment(kind: .arrival,
-                                 copy: .arrival(name: auth.user?.name, email: auth.user?.email),
-                                 leaving: arrival == .leaving)
+                                 copy: .arrival(name: auth.greetingName, email: auth.user?.email),
+                                 leaving: arrival == .leaving,
+                                 tapped: liftArrival)
+                    // Sign-in's keyboard is still going down under it (the email route): laid out
+                    // above the keyboard, the moment slid as the keyboard went.
+                    .ignoresSafeArea(.keyboard)
                     .accessibilityIdentifier("setup.arrival")
             }
         }
@@ -176,17 +183,43 @@ public struct SetupFlow: View {
                     .accessibilityIdentifier("setup.finish")
             }
         }
-        .task {
-            #if DEBUG
-            // A held moment (captures) stays up: the arrival never lifts, the finish never ends setup.
-            if Self.heldMoment == "arrival" { return }
-            if Self.heldMoment == "finish" {
-                finishCopy = .finish(readyMac: approvals().filter { $0.state == .allowed }.map(\.name).min())
-                return
+        // The arrival's own length: it stays `arrivalHold`, lifts over `arrivalLift`, and is gone.
+        // Tied to the view, so a sign-out in the middle ends it.
+        .task(id: arrival) {
+            switch arrival {
+            case .showing:
+                #if DEBUG
+                // A held moment (captures) stays up until a tap.
+                if Self.heldMoment == "arrival" { return }
+                #endif
+                try? await Task.sleep(for: arrivalStay)
+                guard !Task.isCancelled else { return }
+                liftArrival()
+            case .leaving:
+                try? await Task.sleep(for: Self.arrivalLift)
+                guard !Task.isCancelled else { return }
+                arrival = .gone
+            case .gone:
+                break
             }
-            #endif
-            await liftArrival()
         }
+        // The finish's own length, then setup ends. Tied to the view: a sign-out while it shows
+        // ends it, and setup is not marked done for the next account.
+        .task(id: finishCopy) {
+            guard finishCopy != nil else { return }
+            #if DEBUG
+            if Self.heldMoment == "finish" { return }
+            #endif
+            try? await Task.sleep(for: reduceMotion ? .milliseconds(900) : Self.finishHold)
+            guard !Task.isCancelled else { return }
+            finish()
+        }
+        #if DEBUG
+        .task {
+            // A held finish (captures) comes up at once and never ends setup.
+            if Self.heldMoment == "finish" { finishCopy = .finish(readyMac: readyMac) }
+        }
+        #endif
         .onChange(of: steps, initial: true) { _, steps in plan = steps }
         #if DEBUG
         .onChange(of: DemoDirector.shared.serial) {
@@ -211,29 +244,33 @@ public struct SetupFlow: View {
         #endif
     }
 
-    /// The arrival moment stays `arrivalHold`, then lifts over `arrivalLift` while the page
-    /// under it starts its entrance. The waits are the moment's own length, not synchronization.
-    private func liftArrival() async {
-        guard arrival == .showing else { return }
-        try? await Task.sleep(for: reduceMotion ? .milliseconds(1100) : Self.arrivalHold)
-        guard !Task.isCancelled else { return }
-        withAnimation(reduceMotion ? theme.motion.snap.animation : theme.motion.gentle.animation) { arrival = .leaving }
-        try? await Task.sleep(for: Self.arrivalLift)
-        arrival = .gone
+    /// How long the arrival stays before it lifts by itself. VoiceOver reads the greeting and
+    /// the account through first.
+    private var arrivalStay: Duration {
+        if UIAccessibility.isVoiceOverRunning { return .milliseconds(4000) }
+        return reduceMotion ? .milliseconds(1100) : Self.arrivalHold
     }
+
+    /// The arrival moment lifts (by itself after its hold, or at a tap) while the page under it
+    /// starts its entrance.
+    private func liftArrival() {
+        guard arrival == .showing else { return }
+        withAnimation(reduceMotion ? theme.motion.snap.animation : theme.motion.gentle.animation) { arrival = .leaving }
+        AccessibilityNotification.ScreenChanged().post()
+    }
+
+    /// The Mac that allowed this iPhone, for the finish moment's line.
+    private var readyMac: String? { approvals().filter { $0.state == .allowed }.map(\.name).min() }
 
     /// Setup's last page is done: the finish moment comes up over it, stays `finishHold`, and
     /// then setup ends (the root fades Home in over the moment). A second call changes nothing.
     private func finishWithMoment() {
         guard finishCopy == nil else { return }
-        let ready = approvals().filter { $0.state == .allowed }.map(\.name).min()
+        theme.haptics.success()
         withAnimation(reduceMotion ? theme.motion.snap.animation : theme.motion.smooth.animation) {
-            finishCopy = .finish(readyMac: ready)
+            finishCopy = .finish(readyMac: readyMac)
         }
-        Task {
-            try? await Task.sleep(for: reduceMotion ? .milliseconds(900) : Self.finishHold)
-            finish()
-        }
+        AccessibilityNotification.ScreenChanged().post()
     }
 
     #if DEBUG
@@ -390,7 +427,7 @@ public struct SetupFlow: View {
 /// A setup page (SPEC 5.5, "One stage"). Two shapes:
 /// - a symbol page (the default): a 40 pt symbol, the title under it, the content, all
 ///   centered as one block;
-/// - a hero page (`subtitle` given, or `heroPage`): the heading at the top (`OnboardingHeading`),
+/// - a hero page (`subtitle` given): the heading at the top (`OnboardingHeading`),
 ///   then the hero and the content centered in the room under it, as on the tour.
 /// The actions sit 24 pt above the account footer on both. The page arrives in order:
 /// heading, hero, content (`onboardingReveal`); the actions are there from the first frame, so a
@@ -398,7 +435,6 @@ public struct SetupFlow: View {
 struct SetupPage<Header: View, Content: View, Actions: View>: View {
     let title: LocalizedStringKey
     var subtitle: LocalizedStringKey?
-    var heroPage = false
     @ViewBuilder let header: () -> Header
     @ViewBuilder let content: () -> Content
     @ViewBuilder let actions: () -> Actions
@@ -406,7 +442,7 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if heroPage || subtitle != nil { hero } else { symbol }
+            if subtitle != nil { hero } else { symbol }
             VStack(spacing: 10) { actions() }
                 .padding(.top, 12)
                 .padding(.bottom, 24)
@@ -911,6 +947,11 @@ private struct NotificationsStep: View {
         } content: {
             EmptyView()
         } actions: { actions }
+            // Back from a page after this one: the choice can be made again.
+            .onDisappear {
+                asking = false
+                confirmed = false
+            }
             #if DEBUG
             .onChange(of: DemoDirector.shared.serial) {
                 if DemoDirector.shared.command == .setupNotNow { next() }
@@ -927,7 +968,7 @@ private struct NotificationsStep: View {
                 .accessibilityHidden(confirmed)
             if confirmed {
                 OnboardingConfirmed(title: "Notifications on")
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                     .accessibilityIdentifier("setup.notifications.confirmed")
             }
         }

@@ -287,6 +287,14 @@ public final class CmuxMobileAuthModel {
                     reviewDemo: Self.isReviewDemoAccount(email: user.primaryEmail, serverFlag: user.demonstrationContentEnabled))
     }
 
+    /// The name the account itself carries, for a greeting: nil when it has none (`user.name` then
+    /// falls back to the address, or to "cmux user", neither of which is a name to greet by).
+    public var greetingName: String? {
+        if isMock { return user?.name }
+        guard let name = coordinator?.currentUser?.displayName?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return nil }
+        return name
+    }
+
     /// The App Review demo account (App Store Connect's demo account field). Its inbox is a public
     /// Mailinator one, so anyone can already sign in to it; matching its address gives it the demo
     /// with no server step. Stack's read-only `cmuxReviewDemoContent` metadata turns it on for

@@ -8,6 +8,9 @@ import XCTest
 ///
 /// - email: the code step's last character verifies, and setup opens (default and accessibility text);
 /// - a provider row (Google; Apple and GitHub end in the same `CmuxMobileAuthModel.signIn(with:)`);
+///   setup opens on its arrival moment (the chevron, "Welcome, Aziz.", the account): that is the screen
+///   these routes judge, held (`-cmux-mobile-setup-moment arrival`) so the meter's run ends on it;
+/// - the arrival lifting by itself into setup's first page, and at a tap, the page still once it is in;
 /// - a returning account (setup done) by email and by provider, into Home;
 /// - sign-out from Settings, back to Welcome.
 ///
@@ -47,6 +50,16 @@ final class SignInHandoffUITests: XCTestCase {
         for look in ["light", "dark"] { providerRoute(look, setupDone: false) }
     }
 
+    /// The arrival moment after a sign-in lifts by itself: setup's first page is there, usable and still.
+    @MainActor func testArrivalLiftsIntoSetupByItself() {
+        for look in ["dark", "light"] { arrivalRoute(look, taps: false) }
+    }
+
+    /// A tap on the arrival lifts it at once.
+    @MainActor func testATapLiftsTheArrival() {
+        arrivalRoute("dark", taps: true)
+    }
+
     @MainActor func testProviderHandsOffToHomeForAReturningAccount() {
         providerRoute("light", setupDone: true)
     }
@@ -59,7 +72,8 @@ final class SignInHandoffUITests: XCTestCase {
 
     @MainActor private func emailRoute(_ look: String, setupDone: Bool, largeType: Bool = false) {
         let name = "email\(setupDone ? "-returning" : "")\(largeType ? "-ax" : "")-\(look)"
-        let app = launch(look, signedIn: false, setupDone: setupDone, largeType: largeType, extra: ["-cmux-mobile-email", "someone@example.com"])
+        let app = launch(look, signedIn: false, setupDone: setupDone, largeType: largeType,
+                         extra: ["-cmux-mobile-email", "someone@example.com"] + (setupDone ? [] : Self.heldArrival))
         defer { app.terminate() }
         let checkEmail = app.staticTexts["Check your email"]
         XCTAssertTrue(checkEmail.waitForExistence(timeout: 40), "\(name): the code step\n\(app.debugDescription)")
@@ -78,7 +92,7 @@ final class SignInHandoffUITests: XCTestCase {
         pause(0.8)
         mark("\(name): the code's last character")
         field.typeText("2")
-        let arrived = setupDone ? app.tabBars.firstMatch : app.buttons["setup.intro.continue"]
+        let arrived = setupDone ? app.tabBars.firstMatch : arrival(in: app)
         let meter = meterRun(app, name)
         XCTAssertTrue(arrived.waitForExistence(timeout: 10), "\(name): signed in, \(setupDone ? "Home" : "setup")\n\(app.debugDescription)")
         XCTAssertFalse(checkEmail.exists, "\(name): the code step is gone once \(setupDone ? "Home" : "setup") is there")
@@ -91,19 +105,65 @@ final class SignInHandoffUITests: XCTestCase {
 
     @MainActor private func providerRoute(_ look: String, setupDone: Bool) {
         let name = "provider\(setupDone ? "-returning" : "")-\(look)"
-        let app = launch(look, signedIn: false, setupDone: setupDone)
+        let app = launch(look, signedIn: false, setupDone: setupDone, extra: setupDone ? [] : Self.heldArrival)
         defer { app.terminate() }
         let google = app.buttons["Continue with Google"]
         XCTAssertTrue(google.waitForExistence(timeout: 40), "\(name): Welcome\n\(app.debugDescription)")
         pause(3.5)  // the welcome's intro settles
         mark("\(name): Continue with Google")
         google.tap()
-        let arrived = setupDone ? app.tabBars.firstMatch : app.buttons["setup.intro.continue"]
+        let arrived = setupDone ? app.tabBars.firstMatch : arrival(in: app)
         let meter = meterRun(app, name)
         XCTAssertTrue(arrived.waitForExistence(timeout: 10), "\(name): signed in\n\(app.debugDescription)")
         XCTAssertFalse(google.exists, "\(name): Welcome is gone once the next screen is there")
         judge(name, meter: meter, app: app, arrived: arrived, home: setupDone)
     }
+
+    /// Sign-in with nothing held: the arrival shows the account, then lifts (by itself after its hold, or
+    /// at a tap) and setup's first page is there, its Continue reachable, nothing moving once it is in.
+    @MainActor private func arrivalRoute(_ look: String, taps: Bool) {
+        let name = "arrival-\(taps ? "tap" : "lifts")-\(look)"
+        let app = launch(look, signedIn: false, setupDone: false, meter: false, extra: taps ? Self.heldArrival : [])
+        defer { app.terminate() }
+        let google = app.buttons["Continue with Google"]
+        XCTAssertTrue(google.waitForExistence(timeout: 40), "\(name): Welcome\n\(app.debugDescription)")
+        pause(3.5)  // the welcome's intro settles
+        google.tap()
+        let moment = arrival(in: app)
+        let next = app.buttons["setup.intro.continue"]
+        XCTAssertTrue(moment.waitForExistence(timeout: 10), "\(name): the arrival moment\n\(app.debugDescription)")
+        XCTAssertEqual(moment.label, "Welcome, Aziz. Signed in as aziz@example.com", "\(name): the arrival greets the account")
+        XCTAssertFalse(next.exists, "\(name): the page under the arrival is not reachable while it shows")
+        mark("\(name): the arrival")
+        if taps {
+            pause(2.5)
+            XCTAssertTrue(moment.exists, "\(name): a held arrival stays until the tap")
+            moment.tap()
+        }
+        XCTAssertTrue(next.waitForExistence(timeout: taps ? 2 : 6), "\(name): setup's first page after the arrival\n\(app.debugDescription)")
+        XCTAssertTrue(app.staticTexts["Your terminals"].waitForExistence(timeout: 2), "\(name): the tour's first heading")
+        pause(2.0)  // the lift and the page's entrance
+        XCTAssertFalse(moment.exists, "\(name): the arrival is gone")
+        XCTAssertTrue(next.isHittable, "\(name): Continue is reachable")
+        let settled = XCUIScreen.main.screenshot()
+        pause(1.2)
+        let later = XCUIScreen.main.screenshot()
+        if let a = HandoffPixels(settled.image, width: 118), let b = HandoffPixels(later.image, width: 118) {
+            XCTAssertLessThan(a.distance(b), 1.0, "\(name): the first page changed after it settled")
+        }
+        let shot = XCTAttachment(screenshot: later)
+        shot.name = "\(name)-first-page"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// Setup's arrival moment, one accessibility element while it shows.
+    @MainActor private func arrival(in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["setup.arrival"].firstMatch
+    }
+
+    /// Holds setup's arrival moment on screen (it lifts at a tap only).
+    private static let heldArrival = ["-cmux-mobile-setup-moment", "arrival"]
 
     @MainActor private func signOutRoute(_ look: String) {
         let name = "sign-out-\(look)"
@@ -131,8 +191,8 @@ final class SignInHandoffUITests: XCTestCase {
 
     /// Judges the meter's frames (see the class comment), the main thread's holds (`HandoffStalls`), and
     /// that the arrived screen stays put after. `home`: the screen that arrives is Home, whose mock
-    /// content may move once there, and whose warm-ups wait for the motion (`ScreenHandoff`); setup's first
-    /// page and Welcome have nothing moving of their own, so they must not change once settled.
+    /// content may move once there, and whose warm-ups wait for the motion (`ScreenHandoff`); setup's
+    /// arrival moment (held) and Welcome have nothing moving of their own, so they must not change once settled.
     /// `slides`: the screen being left slides away (the email sheet) rather than fading, so how much of the
     /// next screen shows can dip as the sheet's own content passes over it, and `receded` is not judged.
     @MainActor private func judge(_ name: String, meter: MeterRun?, app: XCUIApplication, arrived: XCUIElement, home: Bool,
@@ -189,7 +249,7 @@ final class SignInHandoffUITests: XCTestCase {
     // MARK: Helpers
 
     @MainActor private func launch(_ look: String, signedIn: Bool, setupDone: Bool, largeType: Bool = false,
-                                   extra: [String] = []) -> XCUIApplication {
+                                   meter: Bool = true, extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -198,9 +258,9 @@ final class SignInHandoffUITests: XCTestCase {
         // their spinners show, and the action that starts them has returned before they end.
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH_DELAY"] = String(Self.mockDelay)
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
-                                "-cmux-mobile-handoff-meter",
                                 "-cmuxMobile.setupComplete", setupDone ? "YES" : "NO",
                                 "-cmuxMobile.settings.appearance", look]
+        if meter { app.launchArguments.append("-cmux-mobile-handoff-meter") }
         if largeType { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
         app.launchArguments += extra
         app.launch()

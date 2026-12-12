@@ -49,7 +49,8 @@ enum OnboardingDemoScript {
         }
         await step(.setupContinue, then: 2.4)
         await step(.setupPickTeam(index: 0), then: 2.2)
-        await step(.setupNotNow, then: 2.0)
+        // The finish moment (1.25 s), then Home fading in and a beat on it.
+        await step(.setupNotNow, then: 3.6)
     }
 }
 #endif

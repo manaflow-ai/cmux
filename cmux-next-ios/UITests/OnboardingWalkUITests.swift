@@ -40,12 +40,14 @@ final class OnboardingWalkUITests: XCTestCase {
         shot("01-welcome")
         google.tap()
 
-        // The arrival moment is up over the intro for about 1.5 s, then lifts by itself.
+        // The arrival moment is the screen for about 1.5 s, then lifts by itself: the tour is under it.
+        let arrival = app.descendants(matching: .any)["setup.arrival"].firstMatch
+        XCTAssertTrue(arrival.waitForExistence(timeout: 20), "the arrival moment\n\(app.debugDescription)")
+        pause(0.4)
+        shot("02-arrival")
         let tour = app.scrollViews["setup.intro.tour"].firstMatch
         XCTAssertTrue(tour.waitForExistence(timeout: 20), "intro\n\(app.debugDescription)")
-        pause(0.7)
-        shot("02-arrival")
-        pause(2.6)
+        pause(1.8)
         shot("02-intro-terminal")
         // A swipe to the second page, then Continue page by page; Continue on the last page
         // (where Skip hides) leaves the strip.

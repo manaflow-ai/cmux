@@ -162,9 +162,12 @@ public struct OnboardingMomentCopy: Equatable, Sendable {
 
 /// Setup's two moments, each the chevron and two lines on the page's background:
 /// - arrival, after sign-in: the mark the welcome ended on, the person's name, the account.
-///   It lifts by itself (`leaving`) and the first page's entrance plays under it.
+///   It comes in still, under the root's change of screen (T48: the screen that arrives holds
+///   still while it comes in). It lifts by itself, or at a tap (`tapped`), and the first page's
+///   entrance plays under it (`leaving`).
 /// - finish, after the last page: the mark blooms with one ring, then Home fades in over it.
-/// Touches pass through, so neither ever holds a tap.
+/// While one is up it is the screen: it takes every touch (the page under it is unseen, or
+/// done), and VoiceOver reads it as one element. Once it is leaving, touches reach the page.
 struct OnboardingMoment: View {
     enum Kind { case arrival, finish }
 
@@ -172,6 +175,8 @@ struct OnboardingMoment: View {
     let copy: OnboardingMomentCopy
     /// The moment is going: it fades while the mark grows a little.
     var leaving = false
+    /// A tap on the arrival: the person is ready, lift now.
+    var tapped: () -> Void = {}
     @State private var shown = false
     @State private var ring = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -187,7 +192,7 @@ struct OnboardingMoment: View {
                     .font(theme.type.welcomeTitle)
                     .foregroundStyle(theme.colors.label)
                     .padding(.top, 28)
-                    .onboardingReveal(1, shown: shown)
+                    .onboardingReveal(1, shown: shown || kind == .arrival)
                 if let subtitle = copy.subtitle {
                     Text(subtitle)
                         .font(theme.type.rowSubtitle)
@@ -195,7 +200,7 @@ struct OnboardingMoment: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .padding(.top, 8)
-                        .onboardingReveal(2, shown: shown)
+                        .onboardingReveal(2, shown: shown || kind == .arrival)
                 }
             }
             .multilineTextAlignment(.center)
@@ -206,16 +211,16 @@ struct OnboardingMoment: View {
             .blur(radius: leaving && !reduceMotion ? 4 : 0)
         }
         .opacity(leaving ? 0 : 1)
-        .allowsHitTesting(false)
-        // The arrival passes over a page that is already usable: VoiceOver hears its title and
-        // stays on the page. The finish is the screen until Home: one element, read as it shows.
+        .contentShape(Rectangle())
+        .onTapGesture { if kind == .arrival { tapped() } }
+        .allowsHitTesting(!leaving)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([copy.title, copy.subtitle].compactMap { $0 }.joined(separator: " "))
-        .accessibilityHidden(kind == .arrival)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityHidden(leaving)
         .onAppear {
             shown = true
             ring = true
-            if kind == .arrival { AccessibilityNotification.Announcement(copy.title).post() }
         }
     }
 

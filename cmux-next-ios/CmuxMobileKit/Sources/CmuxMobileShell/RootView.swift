@@ -178,9 +178,9 @@ public struct RootView: View {
                             useAllowedMac: { live?.focusAllowedMac() },
                             planPage: setupPlanPage
                         ) {
+                            // The success haptic is the finish moment's, as it comes up (`SetupFlow`).
                             setupComplete = true
                             setupFinished = true
-                            theme.haptics.success()
                         }
                     case .shell:
                         ShellView(store: store, auth: auth, settings: settings, sidebar: sidebar, live: live, options: options, kept: shellModel)
