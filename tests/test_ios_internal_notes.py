@@ -461,7 +461,7 @@ class WorkflowTests(unittest.TestCase):
         # started with the run: jobs 146323554333, 146342343518) and waits only for the note's hand-off.
         head = upload.split("steps:")[0]
         # ci-infra-overlay (RFD 0284) is a fetch that ends long before the archive.
-        self.assertRegex(head, r"\n    needs: (archive|\[ci-infra-overlay, archive\])\n")
+        self.assertRegex(head, r"\n    needs: (archive|\[archive\]|\[ci-infra-overlay, archive\])\n")
         self.assertIn("needs.archive.result == 'success'", head)
         self.assertIn("scripts/ci/ios_internal_wait_handoff.py", upload)
         wait = upload.index("name: Wait for the archive")
