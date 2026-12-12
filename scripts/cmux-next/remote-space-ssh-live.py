@@ -2083,7 +2083,7 @@ def removed_host():
     if linked():
         act("remote.disconnect", target={"kind": "machine", "id": (machine() or {}).get("id")})
         wait(lambda: not linked(), "offline before R16", 30)
-    window = S.get("main_window") or next((w.get("id") for w in rpc("debug.focus").get("windows") or [] if w.get("is_key")), None)
+    window = S.get("main_window") or (rpc("debug.windows").get("recency") or [None])[0] or next(iter(window_ids()), None)
 
     def waiting_in_new_space(label):
         """A new Space bound to the host by its default session, entered by the run's window; (space, None) once the
