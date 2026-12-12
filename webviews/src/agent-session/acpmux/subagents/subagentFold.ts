@@ -1154,7 +1154,7 @@ export class SubagentFold {
       this.noteActivity(agent, event.at);
     // Optional fields may be removed explicitly when a resumed harness stops reporting them: omitted
     // fields stay unchanged, but `null` must not leave stale values.
-    for (const key of ["model", "effort", "lastMessage"] as const) {
+    for (const key of ["model", "effort", "permissionMode", "lastMessage"] as const) {
       if (!Object.prototype.hasOwnProperty.call(change, key)) continue;
       if (change[key] === null) delete agent[key];
       else {
