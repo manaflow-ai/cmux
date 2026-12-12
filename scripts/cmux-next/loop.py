@@ -2796,7 +2796,7 @@ def remote_apply(args) -> int:
         if lease and owner not in NOT_USE_OWNERS:
             touch_lease(p)  # the push's end is use: the idle bound counts from here, not from its start
         if out.get("ok") and out.get("rung") in UI_LEDGER_RUNGS:
-            ui_ledger(out["total_s"], f"loop push {out['rung']}, slot {args.slot}")
+            ui_ledger(out["total_s"], f"loop push {out['rung']}, slot {args.slot}", out["rung"], out.get("phases"))
     print(json.dumps(out))
     if out.get("needs_clean"):
         return EXIT_CLEAN
@@ -2811,12 +2811,20 @@ UI_LEDGER = Path(os.environ.get("LOOP_UI_LEDGER", Path.home() / ".local/state/sp
 UI_LEDGER_RUNGS = ("swift-live", "web-live", "swift-web-live")
 
 
-def ui_ledger(seconds: float, source: str) -> None:
+def ui_ledger(seconds: float, source: str, rung: str | None = None, phases: dict | None = None) -> None:
+    """One row per shown push. `rung` names the series (swift-live, web-live, swift-web-live) and `phases` the
+    stage seconds the push already measured (patch, web_server, web, web_fresh, launch, swap), so one slow row
+    says which stage was slow (a 26.4 s web-live row could not be split)."""
     try:
         UI_LEDGER.parent.mkdir(parents=True, exist_ok=True)
         at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        row = {"at": at, "seconds": round(float(seconds), 3), "source": source}
+        if rung:
+            row["rung"] = rung
+        if phases:
+            row["phases"] = {k: v for k, v in phases.items() if isinstance(v, (int, float))}
         with UI_LEDGER.open("a") as fh:
-            fh.write(json.dumps({"at": at, "seconds": round(float(seconds), 3), "source": source}) + "\n")
+            fh.write(json.dumps(row) + "\n")
     except OSError:
         pass
 
