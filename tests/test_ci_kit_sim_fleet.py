@@ -101,7 +101,7 @@ class Fake:
                 "ARTIFACT": "kit-sim-fleet-products-1-1", "SIM_PUBLIC": str(self.dir / "ios_sim_public.py"),
                 **env}
         full.pop("ACTIONS_ID_TOKEN_REQUEST_URL", None)
-        done = subprocess.run(["bash", "-e", str(SCRIPT), command], env=full, capture_output=True, text=True,
+        done = subprocess.run([os.environ.get("CMUX_TEST_BASH", "bash"), "-e", str(SCRIPT), command], env=full, capture_output=True, text=True,
                               timeout=60)
         outputs = dict(line.split("=", 1) for line in self.output.read_text().splitlines() if "=" in line)
         return done, outputs
