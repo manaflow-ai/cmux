@@ -33,6 +33,7 @@ jobs:
   ci-infra-overlay:
     # An issue an outsider opens starts no overlay fetch: the overlay's fetch job holds a deploy key and an owned
     # Linux label (tests/test_ci_fork_runner_routing.py). triage then runs the default branch's own scripts/ci.
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'issues' || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: auto-triage

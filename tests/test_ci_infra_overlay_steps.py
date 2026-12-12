@@ -143,7 +143,7 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
         if job_name == JOB:
             if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets", "if"}:
                 out.append(f"{name}:{JOB} is not a bare call of {REUSABLE}")
-            elif job.get("if") != overlay_if(doc) and not scheduled(doc) and not stand_in(doc):
+            elif job.get("if") != overlay_if(doc, name) and not scheduled(doc) and not stand_in(doc) and name not in HAND_IF:
                 out.append(f"{name}:{JOB} if is not overlay_if(): run python3 tests/test_ci_infra_overlay_steps.py --write")
             continue
         tree, laid = False, False
@@ -215,6 +215,17 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
 NOT_EVENT_ONLY = re.compile(r"\b(always|cancelled|failure|success)\s*\(|\b(needs|steps|matrix|env|job|strategy|runner|secrets)\.")
 
 
+# Overlay jobs whose `if` is written by hand, and why (the generator and the check leave them alone).
+HAND_IF: dict[str, str] = {
+    # An issue or pull_request_target event an outsider starts takes no overlay fetch: the fetch job holds a deploy
+    # key and an owned label (#79944, tests/test_ci_fork_runner_routing.py).
+    "auto-triage.yml": "outsider gate",
+    # Its dependents read needs (always()), so overlay_if() would drop the job's repository gate a fork run needs
+    # (#81306).
+    "nightly-interaction-latency.yml": "repository gate",
+}
+
+
 def _needs(job: dict) -> list[str]:
     needs = job.get("needs") or []
     return [needs] if isinstance(needs, str) else list(needs)
@@ -240,8 +251,34 @@ def stand_in(doc: dict) -> bool:
     return False
 
 
-def overlay_if(doc: dict) -> str | None:
-    """The overlay job's `if`: the OR of its direct dependents' event-only `if`s, or None (always runs)."""
+def label_guard(name: str | None) -> str | None:
+    """The label-event guard tests/test_ci_label_events_skip_full_ci.py requires on every job of a GUARDED workflow
+    (#81182): without it every unrelated label event on a feat-cmux-next pull request starts the overlay fetch."""
+    if name is None:
+        return None
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import test_ci_label_events_skip_full_ci as labels  # noqa: PLC0415 (a sibling test owns the guard text)
+    if name not in labels.GUARDED:
+        return None
+    return labels.guard(labels.GUARDED[name], "pull_request_target" if name in labels.TARGET_EVENT else "pull_request")
+
+
+def overlay_if(doc: dict, name: str | None = None) -> str | None:
+    """The overlay job's `if`: the OR of its direct dependents' event-only `if`s (None: always runs), and the
+    workflow's label guard when it has one (label_guard)."""
+    derived = _dependents_if(doc)
+    want = label_guard(name)
+    if want is None:
+        return derived
+    if derived is None:
+        return "${{ " + want + " }}"
+    inner = derived[3:-2].strip()
+    if inner == want or inner.endswith(f") && {want}") or inner.endswith(f" && {want}") and inner.count("||") == want.count("||"):
+        return derived
+    return "${{ (" + inner + ") && " + want + " }}"
+
+
+def _dependents_if(doc: dict) -> str | None:
     jobs = {k: j for k, j in (doc.get("jobs") or {}).items() if isinstance(j, dict)}
     direct = [j for n, j in jobs.items() if n != JOB and JOB in _needs(j)]
     if JOB not in jobs or not direct:
@@ -274,9 +311,9 @@ def write_overlay_ifs() -> list[str]:
         doc = yaml.safe_load(text)
         job = (doc.get("jobs") or {}).get(JOB) if isinstance(doc, dict) else None
         m = head.search(text)
-        if not isinstance(job, dict) or not m or job.get("if") == overlay_if(doc) or scheduled(doc) or stand_in(doc):
+        if not isinstance(job, dict) or not m or job.get("if") == overlay_if(doc, p.name) or scheduled(doc) or stand_in(doc) or p.name in HAND_IF:
             continue
-        want = overlay_if(doc)
+        want = overlay_if(doc, p.name)
         # comment lines above the job's `if` (a Why: line) stay above the written one
         lead = re.match(r"(?:    #.*\n)*", text[m.end():]).group(0)
         body = re.sub(r"\A    if: .*\n", "", text[m.end() + len(lead):])
