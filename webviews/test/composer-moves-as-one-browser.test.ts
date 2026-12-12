@@ -227,7 +227,10 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
     console.log(
       `MOVES_AS_ONE ${JSON.stringify({ label, frames: log.length, split: verdict.split, rowsMoved: moved, splits: verdict.splits.slice(0, 6) })}`,
     );
-    return { frames: log.length, ...verdict };
+    // No reply streams during these edits. A chase on the shipped thread can lag the
+    // field monotonically and evade a split detector, so also check the independent offset.
+    const chase = Math.max(0, ...(tracks.get("dbg.threadY") ?? []).map((y) => Math.abs(y ?? 0)));
+    return { frames: log.length, chase, ...verdict };
   };
   const pasteImage = (page: Page) =>
     page.evaluate(async () => {
@@ -329,6 +332,7 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         for (const result of results) {
           expect(result.frames).toBeGreaterThan(20);
           expect(result.splits).toEqual([]);
+          if (list === "shipped") expect(result.chase).toBeLessThan(0.5);
         }
       });
 });

@@ -65,15 +65,17 @@ export function followFieldHeight(
 ) {
   const prior = rows.style.transform;
   const suffix = prior && prior !== "none" ? ` ${prior}` : "";
+  let y = start;
   const update = () => {
     const height = field.getBoundingClientRect().height;
     const progress = from === to ? 1 : (height - from) / (to - from);
-    const y = start + (end - start) * progress;
+    y = start + (end - start) * progress;
     rows.style.transform = `translateY(${y}px)${suffix}`;
   };
   update();
   return {
     update,
+    offset: () => y,
     cancel() {
       rows.style.transform = prior;
     },

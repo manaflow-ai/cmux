@@ -1536,7 +1536,11 @@ function TranscriptView({
   /// than jumping by what landed above (the live line, a steer under its new footer).
   const tailGlide = useRef<TailGlide>(undefined);
   if (tailGlide.current == null) tailGlide.current = createTailGlide();
-  /// A row in view and its layout top (box less the chase's translate) as of the last followed pass;
+  // A field edit owns both the layout pass reserving its room and the offset between
+  // that layout and the current frame. Neither is incoming text for the chase to follow.
+  const fieldTakingRoom = useRef(false);
+  const fieldMove = useRef<FieldFollower>(undefined);
+  /// A row in view and its layout top (box less the thread's offsets) as of the last followed pass;
   /// the next pass measures how far the seen rows moved from it.
   const chaseAnchor = useRef<{ id: string; top: number } | undefined>(undefined);
   /// Jump to latest landed: what streams on keeps the latest row over the bottom stack (the chase
@@ -1614,14 +1618,15 @@ function TranscriptView({
     // With no computed style (a DOM with no layout) it is the chase's own offset.
     const drawnBy = () => {
       const view = thread.current?.ownerDocument.defaultView;
-      if (!thread.current || typeof view?.getComputedStyle !== "function") return chase.outstanding();
+      const fieldOffset = fieldMove.current?.offset() ?? 0;
+      if (!thread.current || typeof view?.getComputedStyle !== "function") return fieldOffset + chase.outstanding();
       const translate = view.getComputedStyle(thread.current).translate;
-      if (!translate || translate === "none") return 0;
+      if (!translate || translate === "none") return fieldOffset;
       // A one-component translate ("10px") moves x only: y is 0.
       const parts = translate.trim().split(/\s+/);
-      if (parts.length < 2) return 0;
+      if (parts.length < 2) return fieldOffset;
       const y = Number.parseFloat(parts[1]!);
-      return Number.isFinite(y) ? y : 0;
+      return fieldOffset + (Number.isFinite(y) ? y : 0);
     };
     const rowOf = (id: string) =>
       thread.current?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(id)}"]`) ?? undefined;
@@ -1928,7 +1933,6 @@ function TranscriptView({
     // Rows follow the field height sampled by the dock observer. Only room allocation
     // renders the transcript, once per growth. See list/listDockMotion.ts for the other lists.
     let growth: { field: HTMLElement; detail: FieldGrowthDetail } | undefined;
-    let rowsMove: FieldFollower | undefined;
     // perf-hot: no render in the key's frame composer-field-growth. When the view follows
     // and overflows, defer the room update to the idle lane after landing or until another
     // change needs it. The render cost the growth its frames under load.
@@ -1940,14 +1944,14 @@ function TranscriptView({
       // The room first: a rise whose room waits holds nothing the chase can carry.
       takeRoom();
       const rows = thread.current;
-      const move = rowsMove;
+      const move = fieldMove.current;
       // The thread's one motion (motionTransaction.ts) stops where drawn too, handed to the chase.
       const held = rows ? threadTransaction(rows) : undefined;
       if (held?.active()) followChase.current?.carry(rows!, held.freeze());
       if (!rows || (!move && stackMoves.size === 0)) return;
       const before = rows.getBoundingClientRect().top;
       move?.cancel();
-      rowsMove = undefined;
+      fieldMove.current = undefined;
       for (const one of stackMoves) one.cancel();
       stackMoves.clear();
       followChase.current?.carry(rows, before - rows.getBoundingClientRect().top);
@@ -1959,12 +1963,15 @@ function TranscriptView({
         return growth.detail.to - growth.field.getBoundingClientRect().height;
       growth = undefined;
       // A motion cut short (Reduce Motion on, chat left) lands the rows with the field.
-      rowsMove?.cancel();
-      rowsMove = undefined;
+      fieldMove.current?.cancel();
+      fieldMove.current = undefined;
       return 0;
     };
     const take = () => {
       noteQueue();
+      // toGrow releases the follower on its final frame. The layout that replaces
+      // that offset still belongs to this edit, including a deferred room update.
+      const edit = growth !== undefined && !growth.detail.outside;
       const rest = toGrow();
       const drawn = over();
       const next = drawn > 0 ? drawn + rest : 0;
@@ -1982,14 +1989,20 @@ function TranscriptView({
         Math.abs(nextHeight - dockHeightRef.current) >= 0.5 ||
         Math.abs(nextCard - dockCardRef.current) >= 0.5 ||
         noticeChanged
-      )
-        flushSync(() => {
-          setDockSpace(next);
-          setDockHeight(nextHeight);
-          setDockCard(nextCard);
-          setDockTray(nextTray);
-          setDockNotice(nextNotice);
-        });
+      ) {
+        fieldTakingRoom.current = edit;
+        try {
+          flushSync(() => {
+            setDockSpace(next);
+            setDockHeight(nextHeight);
+            setDockCard(nextCard);
+            setDockTray(nextTray);
+            setDockNotice(nextNotice);
+          });
+        } finally {
+          fieldTakingRoom.current = false;
+        }
+      }
     };
     // The stack changed height on its own (an ask came or left, the trust question answered over the permission card): the room takes the new height at once, and the rows it moved start where drawn and glide home on the fold's clock, one move for all rows (as the field's growth does). A move the room did not make (tray, notice, card holds) has no delta and plays nothing. A second change mid-glide adds its own move (composite add), so rows never jump.
     // An ask folding or resizing on the fold's clock (trust question folding out, a permission card's full command: `clipFold` marks the box) moves the stack frame by frame: the room takes each frame's height and the rows ride with it. A glide on top would trail the stack's edge by a fold.
@@ -2015,7 +2028,7 @@ function TranscriptView({
           });
         return;
       }
-      rowsMove?.update();
+      fieldMove.current?.update();
       const rows = thread.current;
       const ownClock = ownClockMoved();
       // The field's own frames while its room waits for it to land (`deferred`): the rows ride it, and nothing renders. Anything else that moved, or a resize once the field landed, takes the room now.
@@ -2026,9 +2039,9 @@ function TranscriptView({
           growth.field.isConnected &&
           Math.abs(growth.field.getBoundingClientRect().height - growth.detail.to) < 0.5
         ) {
-          const move = rowsMove;
+          const move = fieldMove.current;
           pageLanes().idle(roomKey, () => {
-            if (rowsMove === move && deferred) takeRoom();
+            if (fieldMove.current === move && deferred) takeRoom();
           });
           return;
         }
@@ -2077,15 +2090,15 @@ function TranscriptView({
       const rows = thread.current;
       if (!rows) return take();
       const before = rows.getBoundingClientRect().top;
-      rowsMove?.cancel();
-      rowsMove = undefined;
+      fieldMove.current?.cancel();
+      fieldMove.current = undefined;
       take();
       if (!growth) return;
       const { field, detail } = growth;
       const from = field.getBoundingClientRect().height;
       const delta = before - rows.getBoundingClientRect().top;
       if (Math.abs(delta) >= 0.5 && from !== detail.to)
-        rowsMove = followFieldHeight(rows, field, { from, to: detail.to }, delta, 0);
+        fieldMove.current = followFieldHeight(rows, field, { from, to: detail.to }, delta, 0);
     }
     /// Whether the room this growth makes moves the rows up by exactly `rise` px, so the rows can ride that far on the compositor and the room wait for the field to land: the view follows its latest row, overflows already (taking the room scrolls it to the end by as much), and the stack stays inside the view.
     const riseFirst = (rise: number) => {
@@ -2149,22 +2162,28 @@ function TranscriptView({
         const whole = detail.to - start;
         const prior = liftedBefore.current;
         const rise = Math.round(-prior) - Math.round(-prior - whole);
-        if (!detail.outside && !tx?.active() && stackMoves.size === 0 && (!rowsMove || deferred) && riseFirst(whole)) {
+        if (
+          !detail.outside &&
+          !tx?.active() &&
+          stackMoves.size === 0 &&
+          (!fieldMove.current || deferred) &&
+          riseFirst(whole)
+        ) {
           const top = rows.getBoundingClientRect().top;
           let drawn = 0;
-          if (rowsMove) {
-            rowsMove.cancel();
+          if (fieldMove.current) {
+            fieldMove.current.cancel();
             drawn = top - rows.getBoundingClientRect().top;
           }
           deferred = { from: start };
-          rowsMove = followFieldHeight(rows, target, detail, drawn, -rise);
+          fieldMove.current = followFieldHeight(rows, target, detail, drawn, -rise);
           return;
         }
         // Else as it always played: the room takes the end height now and the rows go home from where they are drawn.
         deferred = undefined;
         const before = rows.getBoundingClientRect().top;
-        rowsMove?.cancel();
-        rowsMove = undefined;
+        fieldMove.current?.cancel();
+        fieldMove.current = undefined;
         take();
         // Where the rows lie against where they were drawn: they start there and go home.
         const delta = before - rows.getBoundingClientRect().top;
@@ -2175,7 +2194,7 @@ function TranscriptView({
           tx.move(delta, "field");
           return;
         }
-        rowsMove = followFieldHeight(rows, target, detail, delta, 0);
+        fieldMove.current = followFieldHeight(rows, target, detail, delta, 0);
       });
     };
     dock.addEventListener(FIELD_GROWTH_EVENT, grew);
@@ -2197,7 +2216,8 @@ function TranscriptView({
       deferred = undefined;
       growth = undefined;
       if (waitedForGrowth) cancelAnimationFrame(waitedForGrowth);
-      rowsMove?.cancel();
+      fieldMove.current?.cancel();
+      fieldMove.current = undefined;
       for (const move of stackMoves) move.cancel();
       freezeGrowthRise.current = () => {};
     };
@@ -5322,7 +5342,11 @@ function TranscriptView({
         // Read only in a send's window: one style read per pass for at most SEND_RISE_MS.
         const sendLands = sendWindow && !(sendRiseMs(node) > 0);
         const cardCleared = dockCard < box.dockCard && box.dockSpace - dockSpace <= box.dockCard - dockCard + 0.5;
-        const dockMoved = box.dockSpace !== dockSpace && !((sendWindow || cardCleared) && dockSpace < box.dockSpace);
+        // Deleting a line looks like a cleared card. Letting the stream chase this
+        // shrink moved rows for another 300 ms after a 60 ms field animation.
+        const dockMoved =
+          fieldTakingRoom.current ||
+          (box.dockSpace !== dockSpace && !((sendWindow || cardCleared) && dockSpace < box.dockSpace));
         const now = performance.now();
         if (unmeasured || box.height !== height || box.width !== width || (!chasing && box.dockSpace !== dockSpace)) {
           resizedAt.current = now;
