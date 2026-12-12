@@ -1,7 +1,10 @@
+import AppKit
 import CmuxNextActions
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
+import CmuxNextCompat
 import CmuxNextControl
+import CmuxNextDesign
 import CmuxNextFocusUI
 @testable import CmuxNextSettings
 import Foundation
@@ -192,11 +195,13 @@ import Testing
         return (tool.path, root)
     }
 
+    private static let grantedAccess = ScreenCaptureAccess(preflight: { true }, request: { true })
+
     @Test func aTakenPickerImageIsAPNGKeptUnderChatUploads() async throws {
         let stub = try Self.stub("printf 'PNGDATA' > \"$last\"")
         defer { try? FileManager.default.removeItem(at: stub.root) }
         let folders = ChatUploadFolders(root: stub.root.appendingPathComponent("uploads"))
-        let outcome = await ScreenshotToChat(folders: folders, executable: stub.tool).take(.picker)
+        let outcome = await ScreenshotToChat(folders: folders, executable: stub.tool, access: Self.grantedAccess).take(.picker)
         guard case .taken(let file, let bytes) = outcome else { Issue.record("not taken: \(outcome)"); return }
         #expect(bytes == 7)
         #expect(file.path.hasPrefix(folders.root.path), "kept under Chat Uploads, whose expiry covers it")
@@ -209,15 +214,153 @@ import Testing
         let esc = try Self.stub("exit 1")
         defer { try? FileManager.default.removeItem(at: esc.root) }
         let folders = ChatUploadFolders(root: esc.root.appendingPathComponent("uploads"))
-        #expect(await ScreenshotToChat(folders: folders, executable: esc.tool).take(.picker) == .cancelled)
+        #expect(await ScreenshotToChat(folders: folders, executable: esc.tool, access: Self.grantedAccess).take(.picker) == .cancelled)
         let left = (try? FileManager.default.contentsOfDirectory(atPath: folders.root.path)) ?? []
         #expect(left.isEmpty, "no empty upload folder left behind")
 
         let failed = try Self.stub("echo 'could not create image from rect' >&2; exit 1")
         defer { try? FileManager.default.removeItem(at: failed.root) }
-        let outcome = await ScreenshotToChat(folders: folders, executable: failed.tool).take(.picker)
+        let outcome = await ScreenshotToChat(folders: folders, executable: failed.tool, access: Self.grantedAccess).take(.picker)
         guard case .failed(let reason) = outcome else { Issue.record("not failed: \(outcome)"); return }
         #expect(reason.contains("could not create image"))
+    }
+
+    // MARK: Screen Recording permission (#77123)
+
+    @Test func missingScreenRecordingAsksMacOSAndSkipsSpawningScreencapture() async throws {
+        let stub = try Self.stub("printf 'PNGDATA' > \"$last\"")
+        defer { try? FileManager.default.removeItem(at: stub.root) }
+        let folders = ChatUploadFolders(root: stub.root.appendingPathComponent("uploads"))
+        let requested = Mutex(0)
+        let access = ScreenCaptureAccess(
+            preflight: { false },
+            request: { requested.withLock { $0 += 1 }; return false }
+        )
+        let outcome = await ScreenshotToChat(folders: folders, executable: stub.tool, access: access).take(.picker)
+        #expect(outcome == .permissionDenied)
+        #expect(requested.withLock { $0 } == 1, "asks macOS for Screen Recording permission before giving up")
+        #expect(!FileManager.default.fileExists(atPath: stub.root.appendingPathComponent("args").path),
+                "does not launch screencapture when Screen Recording is off")
+        #expect(!FileManager.default.fileExists(atPath: folders.root.path),
+                "no upload folder created when Screen Recording is off")
+    }
+
+    @Test func screenRecordingGrantedDuringRequestProceedsWithCapture() async throws {
+        let stub = try Self.stub("printf 'PNGDATA' > \"$last\"")
+        defer { try? FileManager.default.removeItem(at: stub.root) }
+        let folders = ChatUploadFolders(root: stub.root.appendingPathComponent("uploads"))
+        let requested = Mutex(0)
+        let access = ScreenCaptureAccess(
+            preflight: { false },
+            request: { requested.withLock { $0 += 1 }; return true }
+        )
+        let outcome = await ScreenshotToChat(folders: folders, executable: stub.tool, access: access).take(.picker)
+        guard case .taken(_, let bytes) = outcome else { Issue.record("not taken: \(outcome)"); return }
+        #expect(bytes == 7)
+        #expect(requested.withLock { $0 } == 1)
+    }
+
+    @Test func screencaptureFailureAfterRevokedPermissionReportsPermissionDenied() async throws {
+        let failed = try Self.stub("echo 'could not create image from rect' >&2; exit 1")
+        defer { try? FileManager.default.removeItem(at: failed.root) }
+        let folders = ChatUploadFolders(root: failed.root.appendingPathComponent("uploads"))
+        let preflightCalls = Mutex(0)
+        let access = ScreenCaptureAccess(
+            preflight: {
+                preflightCalls.withLock { count in
+                    count += 1
+                    return count == 1
+                }
+            },
+            request: { false }
+        )
+        let outcome = await ScreenshotToChat(folders: folders, executable: failed.tool, access: access).take(.picker)
+        #expect(outcome == .permissionDenied)
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: folders.root.path)) ?? []
+        #expect(left.isEmpty, "no empty upload folder left behind")
+    }
+
+    @Test func actionPermissionDeniedShowsActionableNoticeWithoutDuplicateGenericToast() async throws {
+        let registry = ActionRegistry.standard()
+        var fallbackNotices: [String] = []
+        registry.remoteFailureObserver = { _, notice in fallbackNotices.append(notice) }
+        var prompted = 0
+        let box = Box()
+        CaptureToChat(
+            take: { box.picks.append($0); return .permissionDenied },
+            attach: { box.attached.append(($0, $1)) },
+            session: { _ in nil },
+            source: "com.cmuxterm.app.next",
+            onPermissionDenied: { prompted += 1; return true }
+        ).bind(into: registry)
+
+        _ = registry.perform(CaptureToChat.action)
+        try await Self.until { prompted == 1 }
+        #expect(prompted == 1, "surfaces the actionable Screen Recording prompt")
+        #expect(fallbackNotices.isEmpty, "does not stack a generic 'did not apply: The screen capture failed.' toast")
+        #expect(box.attached.isEmpty)
+    }
+
+    @Test func actionPermissionDeniedFallsBackToPermissionMessageWhenNoWindowShowsToast() async throws {
+        let registry = ActionRegistry.standard()
+        var fallbackNotices: [String] = []
+        registry.remoteFailureObserver = { _, notice in fallbackNotices.append(notice) }
+        CaptureToChat(
+            take: { _ in .permissionDenied },
+            attach: { _, _ in },
+            session: { _ in nil },
+            source: "com.cmuxterm.app.next",
+            onPermissionDenied: { false }
+        ).bind(into: registry)
+
+        _ = registry.perform(CaptureToChat.action)
+        try await Self.until { !fallbackNotices.isEmpty }
+        let notice = try #require(fallbackNotices.first)
+        #expect(notice.contains("Screen & System Audio Recording"))
+        #expect(!notice.contains(ScreenshotToChat.failedMessage))
+    }
+
+    @Test func controlMethodReturnsPermissionDeniedErrorWhenScreenRecordingIsOff() async throws {
+        let capture = CaptureToChat(
+            take: { _ in .permissionDenied },
+            attach: { _, _ in },
+            session: { _ in nil },
+            source: "com.cmuxterm.app.next"
+        )
+        do {
+            _ = try await capture.respond(to: [:])
+            Issue.record("expected permission_denied error")
+        } catch let error as ControlError {
+            #expect(error.code == "permission_denied")
+            #expect(error.message == ScreenshotToChat.permissionDeniedMessage)
+        }
+    }
+
+    @Test func permissionDeniedToastOffersOpenSystemSettingsAndNeverOffersDontShowAgain() {
+        let toast = ScreenshotToChat.permissionDeniedToast()
+        #expect(toast.id == ScreenshotToChat.permissionToastID)
+        #expect(toast.action?.title == ScreenshotToChat.openSettingsTitle)
+        #expect(toast.hasRealAction)
+        #expect(!toast.offersNeverShow)
+        #expect(toast.tone == .error)
+        #expect(toast.message.contains("Screen & System Audio Recording"))
+        #expect(toast.message.contains("reopen"))
+        #expect(ScreenCaptureAccess.settingsURL?.absoluteString
+            == "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+    }
+
+    @Test func presentPermissionDeniedShowsActionableToastAndOpensSystemSettings() {
+        let toasts = CmuxToastCenter()
+        var opened = 0
+        let access = ScreenCaptureAccess(preflight: { false }, request: { false }, openSettings: { opened += 1 })
+        #expect(!ScreenshotToChat.presentPermissionDenied(in: nil, toasts: toasts, access: access, noActivate: true))
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        #expect(ScreenshotToChat.presentPermissionDenied(in: window, toasts: toasts, access: access, noActivate: true))
+        #expect(toasts.toasts(in: window).map(\.id) == [ScreenshotToChat.permissionToastID])
+        #expect(toasts.runAction(id: ScreenshotToChat.permissionToastID, in: window))
+        #expect(opened == 1)
     }
 
     private static func until(_ condition: @MainActor () -> Bool) async throws {

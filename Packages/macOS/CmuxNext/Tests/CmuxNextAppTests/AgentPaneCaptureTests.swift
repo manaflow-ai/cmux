@@ -1,4 +1,7 @@
+import AppKit
 @testable import CmuxNextAgentPane
+import CmuxNextCompat
+import CmuxNextDesign
 import Foundation
 import Testing
 
@@ -154,5 +157,67 @@ struct AgentPaneCaptureTests {
         let answer = AgentPaneCapture.keepRecording(made.file, taken: Self.taken, in: made.folder)
         #expect(answer["cancelled"] as? Bool == true)
         #expect(answer["path"] == nil)
+    }
+
+    private actor NoHost: AgentPaneHostProviding {
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+    }
+
+    @MainActor @Test func composerCaptureWithScreenRecordingOffAsksMacOSAndShowsActionableSettingsToast() async throws {
+        let markerName = "ran.marker"
+        let stub = try Self.stub("touch \"$(dirname \"$0\")/\(markerName)\"; exit 1")
+        defer { try? FileManager.default.removeItem(at: stub.root) }
+        let model = AgentPaneModel(host: NoHost(), sessionId: "capture-permission")
+        model.transport.gestures.record()
+
+        let requested = Mutex(0)
+        var openedSettings = 0
+        let toasts = CmuxToastCenter()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        var shownHandle: CmuxToastHandle?
+        model.onToast = { toast in
+            let handle = toasts.show(toast, in: window)
+            shownHandle = handle
+            return handle
+        }
+
+        let access = ScreenCaptureAccess(
+            preflight: { false },
+            request: { requested.withLock { $0 += 1 }; return false },
+            openSettings: { openedSettings += 1 }
+        )
+
+        let reply = await AgentPaneCapture.reply(to: "screen", in: model, access: access, executable: stub.tool)
+        #expect(requested.withLock { $0 } == 1)
+        #expect(!FileManager.default.fileExists(atPath: stub.root.appendingPathComponent(markerName).path),
+                "does not launch screencapture when Screen Recording is off")
+        let error = try #require(reply["error"] as? [String: Any])
+        #expect(error["code"] as? String == "capture.permission_denied")
+        #expect(error["message"] as? String == ScreenshotToChat.permissionDeniedMessage)
+        let handle = try #require(shownHandle)
+        #expect(handle.toast.id == ScreenshotToChat.permissionToastID)
+        #expect(handle.toast.action?.title == ScreenshotToChat.openSettingsTitle)
+        handle.runAction()
+        #expect(openedSettings == 1, "clicking Open System Settings opens Privacy_ScreenCapture")
+    }
+
+    @MainActor @Test func composerCaptureVideoWithScreenRecordingOffPromptsInsteadOfGenericFailure() async throws {
+        let stub = try Self.stub("exit 1")
+        defer { try? FileManager.default.removeItem(at: stub.root) }
+        let model = AgentPaneModel(host: NoHost(), sessionId: "record-permission")
+        model.transport.gestures.record()
+
+        var shownToast: CmuxToast?
+        model.onToast = { toast in
+            shownToast = toast
+            return nil
+        }
+        let access = ScreenCaptureAccess(preflight: { false }, request: { false }, openSettings: {})
+
+        let reply = await AgentPaneCapture.reply(to: "video", in: model, access: access, executable: stub.tool)
+        let error = try #require(reply["error"] as? [String: Any])
+        #expect(error["code"] as? String == "capture.permission_denied")
+        #expect(shownToast?.id == ScreenshotToChat.permissionToastID)
     }
 }

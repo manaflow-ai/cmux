@@ -194,7 +194,7 @@ public final class AgentPaneModel {
     @ObservationIgnored var onToastAvoidance: (() -> Void)?
     /// Shows the page's feedback as a native toast (`pane.toast`); the view shows it in its window. Nil:
     /// the page draws it itself.
-    @ObservationIgnored var onToast: ((CmuxToast) -> Void)?
+    @ObservationIgnored var onToast: ((CmuxToast) -> CmuxToastHandle?)?
     /// The page's floating glass the App draws under the page.
     @ObservationIgnored public let hostGlass = AgentPaneHostGlass()
     /// Declarative native controls published by the page for the shared tab row.

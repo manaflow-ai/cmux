@@ -465,8 +465,8 @@ public final class AgentPaneView: NSView {
         installSessionInfo()
         model.onToastAvoidance = { [weak self] in self?.toastAvoidanceMoved() }
         model.onToast = { [weak self] toast in
-            guard let window = self?.window else { return }
-            CmuxToastCenter.shared.show(toast, in: window)
+            guard let window = self?.window else { return nil }
+            return CmuxToastCenter.shared.show(toast, in: window)
         }
         installHostGlass()
     }

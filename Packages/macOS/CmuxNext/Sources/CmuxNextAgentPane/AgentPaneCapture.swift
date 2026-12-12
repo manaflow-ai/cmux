@@ -31,13 +31,25 @@ enum AgentPaneCapture {
     /// A Retina capture over the cap is scaled to this longest side first, then sent as JPEG.
     nonisolated static let maxSide = 2560
 
-    @MainActor static func reply(to mode: String?, in model: AgentPaneModel) async -> [String: Any] {
+    @MainActor static func reply(to mode: String?, in model: AgentPaneModel,
+                                 access: ScreenCaptureAccess = .system,
+                                 executable: String = tool) async -> [String: Any] {
         guard let mode, let pick = Pick(rawValue: mode) else { return AgentPaneModel.unsupported("composer.capture") }
         // The screen goes to the agent: only a click in the pane starts a capture.
         guard model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
-        if pick == .video { return await recordReply() }
+        guard access.ensureGranted() else {
+            logger.notice("composer.capture: Screen Recording permission is off")
+            presentPermissionDenied(in: model, access: access)
+            return AgentPaneReply.failure(code: "capture.permission_denied", message: ScreenshotToChat.permissionDeniedMessage)
+        }
+        if pick == .video { return await recordReply(in: model, access: access, executable: executable) }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-capture-\(UUID().uuidString).png")
-        if case .failed(let reason) = await capture(window: pick == .window, to: file) {
+        if case .failed(let reason) = await capture(window: pick == .window, to: file, executable: executable) {
+            if access.indicatesPermissionDenied(stderr: reason) {
+                logger.notice("composer.capture: Screen Recording permission denied: \(reason, privacy: .public)")
+                presentPermissionDenied(in: model, access: access)
+                return AgentPaneReply.failure(code: "capture.permission_denied", message: ScreenshotToChat.permissionDeniedMessage)
+            }
             logger.error("composer.capture: screencapture failed: \(reason, privacy: .public)")
             return AgentPaneReply.failure(code: "capture.failed", message: AgentPaneModel.captureFailedMessage)
         }
@@ -57,9 +69,16 @@ enum AgentPaneCapture {
 
     /// Record Screen…: the toolbar's recording, kept in ``recordingsFolder``; a still from the
     /// toolbar answers as Attach Screenshot's does; nothing written (Esc, the toolbar closed) cancels.
-    @MainActor private static func recordReply() async -> [String: Any] {
+    @MainActor private static func recordReply(in model: AgentPaneModel,
+                                               access: ScreenCaptureAccess,
+                                               executable: String) async -> [String: Any] {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-recording-\(UUID().uuidString).mov")
-        if case .failed(let reason) = await capture(arguments: arguments(for: .video, to: file), to: file) {
+        if case .failed(let reason) = await capture(arguments: arguments(for: .video, to: file), to: file, executable: executable) {
+            if access.indicatesPermissionDenied(stderr: reason) {
+                logger.notice("composer.capture: Screen Recording permission denied: \(reason, privacy: .public)")
+                presentPermissionDenied(in: model, access: access)
+                return AgentPaneReply.failure(code: "capture.permission_denied", message: ScreenshotToChat.permissionDeniedMessage)
+            }
             logger.error("composer.capture: screen recording failed: \(reason, privacy: .public)")
             return AgentPaneReply.failure(code: "capture.failed", message: AgentPaneModel.captureFailedMessage)
         }
@@ -68,6 +87,10 @@ enum AgentPaneCapture {
             Self.keepRecording(file, taken: taken, in: Self.recordingsFolder())
         }.value
         return AgentPaneReply.success(value)
+    }
+
+    @MainActor private static func presentPermissionDenied(in model: AgentPaneModel, access: ScreenCaptureAccess) {
+        model.onToast?(ScreenshotToChat.permissionDeniedToast())?.onAction = { access.openSettings() }
     }
 
     /// Where recordings are kept: ~/Movies/cmux, the person's to find, send and share.
