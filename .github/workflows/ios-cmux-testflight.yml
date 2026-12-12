@@ -115,6 +115,7 @@ jobs:
             scripts/ci
             # The next step runs this local action again; this checkout replaces the copy brought above.
             .github/actions/mirror-checkout/action.yml
+            /.gitmodules
           sparse-checkout-cone-mode: false
       # The built commit's project.yml, read as data: its AppStore MARKETING_VERSION is the version floor.
       - name: Check out the built commit's project.yml (host git mirror)
@@ -137,6 +138,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             cmux-next-ios/project.yml
+            /.gitmodules
             scripts/ci/deadline_http.py
             scripts/ci/ios_cmux_testflight.py
           sparse-checkout-cone-mode: false
