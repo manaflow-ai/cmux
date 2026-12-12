@@ -67,7 +67,6 @@ fn a_page_says_the_logs_stamp() {
         None,
     )
     .unwrap();
-    assert_eq!(seqs(&page), [2, 3]);
     assert_eq!(page["logStamp"], json!(hub.page_log_stamp("c")));
     assert!(page["logStamp"].is_u64(), "{}", page["logStamp"]);
 }

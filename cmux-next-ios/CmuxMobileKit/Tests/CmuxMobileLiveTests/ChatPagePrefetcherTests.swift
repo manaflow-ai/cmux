@@ -142,7 +142,7 @@ import Testing
         ahead.attached(rig.chat, anchor: anchor, reset: true)
         await Self.waitUntil { ahead.state == .whole }
 
-        let befores = rig.asked.map(\.before)
+        let befores = rig.asked.map { $0.before }
         #expect(befores.first == anchor)
         #expect(befores == befores.sorted(by: >), "bottom to top: each page is the one before the last")
         #expect(Set(befores).count == befores.count, "no page is asked for twice")
@@ -178,7 +178,7 @@ import Testing
         second.readerCame()
         second.attached(rig.chat, anchor: anchor, reset: true)
         await Self.waitUntil { second.state == .whole }
-        let again = rig.asked.dropFirst(before).map(\.before)
+        let again = rig.asked.dropFirst(before).map { $0.before }
         #expect(again.first == stoppedAt, "the first page asked for is the one that failed")
         #expect(again.allSatisfy { $0 <= (stoppedAt ?? 0) }, "nothing on disk is read again")
         #expect(await rig.seqsOnDisk(below: anchor) == Array(1 ..< anchor))
@@ -372,7 +372,7 @@ import Testing
             let reply = try await ahead.page(before: anchor)
             #expect(reply["hasMore"] == .bool(true))
         }
-        #expect(rig.asked.map(\.before) == [anchor, anchor])
+        #expect(rig.asked.map { $0.before } == [anchor, anchor])
         #expect(rig.asked.allSatisfy { $0.maxBytes == 256 * 1024 })
         #expect(ahead.state == .idle)
         #expect(await rig.cache.bytesOnDisk() == 0)

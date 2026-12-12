@@ -202,11 +202,7 @@ final class ChatPagePrefetcher {
         }
         runs += 1
         let run = runs
-        task = Task { [weak self] in
-            await self?.run()
-            // A loop that `forget` or a constrained close ended leaves the one started since alone.
-            if let self, self.runs == run { self.task = nil }
-        }
+        task = Task { [weak self] in await self?.run(run) }
     }
 
     /// What holds the next page now.
@@ -216,7 +212,11 @@ final class ChatPagePrefetcher {
         return now.hold
     }
 
-    private func run() async {
+    private func run(_ run: Int) async {
+        // Cleared as the loop ends, in the same turn as its last state: an attach right after
+        // starts a new one. A loop that `forget` or a constrained close ended leaves the one
+        // started since alone.
+        defer { if runs == run { task = nil } }
         var pace = ChatPrefetchPace()
         var failedAt: (before: Int, tries: Int)?
         while !Task.isCancelled, open, let chat, let anchor {
