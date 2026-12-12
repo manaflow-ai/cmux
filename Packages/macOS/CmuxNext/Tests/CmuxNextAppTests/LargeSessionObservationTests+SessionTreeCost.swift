@@ -20,18 +20,21 @@ extension LargeSessionObservationTests {
     private static func chatStore(_ count: Int) -> DaemonStore {
         let store = DaemonStore()
         _ = store.apply(.connected(DaemonIdentity(generation: "tree-cost"), generationChanged: true))
-        store.apply(snapshot: DaemonTree(workspaces: (1...count).map { workspace -> WorkspaceSnapshot in
-            let base = UInt64(workspace) * 10
-            var chat = TabSnapshot(surface: SurfaceID(rawValue: base), tabResourceID: ResourceID(rawValue: "tab_\(workspace)_0"),
-                                   kind: .conversation, title: "chat \(workspace)", browserRenderer: "frontend")
-            chat.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: LargeSessionFixture.host,
-                                                                                  session: treeSession(workspace), harness: nil))
-            let pane = PaneSnapshot(id: PaneID(rawValue: base + 1), resourceID: ResourceID(rawValue: "pane_\(workspace)"), tabs: [chat])
-            let screen = ScreenSnapshot(id: ScreenID(rawValue: UInt64(workspace)), layout: .leaf(pane.id), panes: [pane])
-            return WorkspaceSnapshot(id: WorkspaceHandle(rawValue: UInt64(workspace)), key: nil,
-                                     resourceID: ResourceID(rawValue: "ws_\(workspace)"), name: "w\(workspace)", screens: [screen])
-        }))
+        store.apply(snapshot: DaemonTree(workspaces: (1...count).map { chatWorkspace($0) }))
         return store
+    }
+
+    /// Workspace `workspace` with one agent chat, session `session` (default `s-<w>`).
+    private static func chatWorkspace(_ workspace: Int, session: String? = nil) -> WorkspaceSnapshot {
+        let base = UInt64(workspace) * 10
+        var chat = TabSnapshot(surface: SurfaceID(rawValue: base), tabResourceID: ResourceID(rawValue: "tab_\(workspace)_0"),
+                               kind: .conversation, title: "chat \(workspace)", browserRenderer: "frontend")
+        chat.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: LargeSessionFixture.host,
+                                                                              session: session ?? treeSession(workspace), harness: nil))
+        let pane = PaneSnapshot(id: PaneID(rawValue: base + 1), resourceID: ResourceID(rawValue: "pane_\(workspace)"), tabs: [chat])
+        let screen = ScreenSnapshot(id: ScreenID(rawValue: UInt64(workspace)), layout: .leaf(pane.id), panes: [pane])
+        return WorkspaceSnapshot(id: WorkspaceHandle(rawValue: UInt64(workspace)), key: nil,
+                                 resourceID: ResourceID(rawValue: "ws_\(workspace)"), name: "w\(workspace)", screens: [screen])
     }
 
     private static func treeLane(_ session: String, _ state: AgentActivityLane.State) -> AgentActivityLane {
@@ -96,6 +99,53 @@ extension LargeSessionObservationTests {
         print("session-tree-cost workspaces=\(count) change=chat-session list_models_walked=\(listWalk) models_mapped=\(mapped) by_step=\(work.byStep.sorted { $0.key < $1.key })")
         #expect(listWalk == 0, "one chat's change walked \(listWalk) listed workspaces of \(count)")
         #expect(mapped == 1, "one chat's change mapped \(mapped) workspaces")
+    }
+
+    /// A Cmd-N at 200 and 2,000 workspaces: a new workspace with no agent chat joins the list, and one whose chat is
+    /// another session's closes it again. Neither changes what the tree shows, so neither walks the session in the
+    /// tree's pass (each walked every listed workspace, in the press's main-thread turn of a test build's first
+    /// Cmd-N after launch). A workspace that comes with an agent chat still reaches the tree.
+    @Test(.timeLimit(.minutes(3)), arguments: [200, 2_000])
+    func aNewWorkspaceWithNoAgentChatDoesNotWalkTheSessionTree(workspaces count: Int) async throws {
+        let store = Self.chatStore(count)
+        let saved = DesignSettings.shared.sidebarSections
+        DesignSettings.shared.sidebarSections.sessionTree = true
+        defer { DesignSettings.shared.sidebarSections = saved }
+        let tree = SidebarSessionTree(defaults: UserDefaults(suiteName: "tree-new-\(UUID().uuidString)")!, showsStarted: true)
+        let lanes = AgentLaneStore()
+        for workspace in 1...count { lanes.set(Self.treeSession(workspace), Self.treeLane(Self.treeSession(workspace), .working)) }
+        lanes.live = true
+        let feed = SidebarSessionTreeFeed(recordedParents: AgentSessionParents(defaults: nil))
+        let work = ObservationWork()
+        ObservationWork.$current.withValue(work) {
+            feed.start(workspaces: { [store] in store.workspaces }, localHost: LargeSessionFixture.host,
+                       lanes: lanes, remote: RemoteAgentSessionLinks(), tree: tree)
+        }
+        await LargeSessionFixture.until { tree.state?.states.count == count }
+        try #require(tree.state?.states.count == count)
+        await LargeSessionFixture.drainMain()
+
+        // A Cmd-N: one empty workspace at the top of the list.
+        work.reset()
+        var snapshots = (1...count).map { Self.chatWorkspace($0) }
+        snapshots.insert(WorkspaceSnapshot(id: WorkspaceHandle(rawValue: UInt64(count + 1)), key: nil,
+                                           resourceID: ResourceID(rawValue: "ws_new"), name: "new", screens: []), at: 0)
+        store.apply(snapshot: DaemonTree(workspaces: snapshots))
+        await LargeSessionFixture.until { store.workspaces.count == count + 1 }
+        await LargeSessionFixture.drainMain()
+        let walked = work.byStep["SidebarSessionTree.pass", default: 0]
+        print("session-tree-cost workspaces=\(count) change=new-empty-workspace pass_workspaces_walked=\(walked)")
+        #expect(walked == 0, "a new workspace with no agent chat walked \(walked) workspaces of \(count) in the tree's pass")
+        #expect(tree.state?.states.count == count, "the tree changed for a workspace with no agent chat")
+
+        // A workspace with an agent chat still reaches the tree.
+        let session = Self.treeSession(count + 2)
+        lanes.set(session, Self.treeLane(session, .input))
+        snapshots.insert(Self.chatWorkspace(count + 2, session: session), at: 0)
+        store.apply(snapshot: DaemonTree(workspaces: snapshots))
+        await LargeSessionFixture.until { tree.state?.states.count == count + 1 }
+        #expect(tree.state?.states.count == count + 1, "a new workspace with an agent chat did not reach the tree")
+        #expect(feed.workspaces(showing: [session]).count == 1)
     }
 
     /// One workspace's state set in the live tree is what a write of the whole tree with that state gives: the same
