@@ -196,3 +196,36 @@ async fn a_watch_on_a_short_chat_reads_it_whole() {
     collect(&hub, &mut watch, &session.id).await.unwrap();
     assert!(!watch.cursors[&session.id].jumped);
 }
+
+/// A delayed first collection must still see the turn that was running when the
+/// watch was armed, even when a newer turn has started in the meantime.
+#[tokio::test]
+async fn a_delayed_long_chat_watch_keeps_completions_after_arming() {
+    let (hub, session, mut watch) = final_watch();
+    hub.append(&session, "mux", "turn_started", json!({"turnId": "old"}));
+    for n in 0..(WATCH_JUMP_MIN + 50) {
+        said(&hub, &session, &format!("old {n}"));
+    }
+    hub.append(&session, "mux", "turn_result", json!({"turnId": "old", "status": "completed"}));
+    hub.append(&session, "mux", "turn_started", json!({"turnId": "armed"}));
+    watch.cursors.insert(session.id.clone(), seed(&hub, &session.id, None));
+
+    said(&hub, &session, "FINAL report");
+    hub.append(&session, "mux", "turn_result", json!({"turnId": "armed", "status": "completed"}));
+    hub.append(&session, "mux", "turn_started", json!({"turnId": "later"}));
+    said(&hub, &session, "unrelated");
+    hub.append(&session, "mux", "turn_result", json!({"turnId": "later", "status": "completed"}));
+
+    let (found, _) = collect(&hub, &mut watch, &session.id).await.unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found.iter().any(|row| row.contains("FINAL report")), "{found:?}");
+    assert!(watch.cursors.get(&session.id).is_some_and(|c| c.jumped));
+    let (found, _) = collect(&hub, &mut watch, &session.id).await.unwrap();
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn newest_turn_request_uses_the_exclusive_arming_bound() {
+    let page = newest_turn_page("chat", 401);
+    assert_eq!(page.get("beforeSeq"), Some(&json!(401)));
+}
