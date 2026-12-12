@@ -6,15 +6,13 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new() -> Self {
-        Self::new_in(&std::env::temp_dir()).unwrap()
+        Self::new_in(&std::env::temp_dir())
     }
 
-    fn new_in(base: &Path) -> io::Result<Self> {
-        fs::create_dir_all(base)?;
-        let root =
-            fs::canonicalize(base)?.join(format!("acpmux-bwrap-test-{}", uuid::Uuid::now_v7()));
-        fs::create_dir(&root)?;
-        Ok(Self(root))
+    fn new_in(base: &Path) -> Self {
+        let root = base.join(format!("acpmux-bwrap-test-{}", uuid::Uuid::now_v7()));
+        fs::create_dir_all(&root).unwrap();
+        Self(fs::canonicalize(root).unwrap())
     }
 
     /// A fixture for a test that plans against this host's real `/proc/self/mountinfo`: in the
@@ -35,22 +33,16 @@ impl Fixture {
         if let Some(home) = std::env::var_os("HOME") {
             bases.push(PathBuf::from(home).join(".cache"));
         }
-        // Elastic runners can bind all three paths above into the job from the cache volume.
-        // Try the system's persistent temporary directory, which can be on a separate mount.
-        bases.push(PathBuf::from("/var/tmp"));
         let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap();
         let mut refusals = Vec::new();
         for base in bases {
-            let probe = match Self::new_in(&base) {
-                Ok(probe) => probe,
-                Err(why) => {
-                    refusals.push(format!("{}: {why}", base.display()));
-                    continue;
-                }
-            };
+            let probe = Self::new_in(&base);
             let paths = probe.create_paths();
             match plan(&paths, &[], &mountinfo, &strings(&["true"])) {
-                Ok(_) => return Self::new_in(&base).unwrap(),
+                Ok(_) => {
+                    drop(probe);
+                    return Self::new_in(&base);
+                }
                 Err(why) => refusals.push(format!("{}: {why}", base.display())),
             }
         }

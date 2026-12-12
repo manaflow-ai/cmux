@@ -1765,15 +1765,5 @@ class SeedSelectionTest(unittest.TestCase):
                                  "-p", MODULE.HACK, "--all-targets"]])
 
 
-class ClippyWorkflowTests(unittest.TestCase):
-    def test_rc_clippy_uses_one_cold_build_budget(self) -> None:
-        workflow = Path(__file__).resolve().parents[1] / "workflows/cmux-tui-spec.yml"
-        clippy = workflow.read_text(encoding="utf-8").split("\n  clippy:\n", 1)[1]
-        settings = clippy.split("\n    steps:\n", 1)[0]
-        self.assertIn("timeout-minutes: &clippy-job-minutes ", settings)
-        self.assertIn("startsWith(github.base_ref, 'rc/')", settings)
-        self.assertIn("CLIPPY_JOB_MINUTES: *clippy-job-minutes", settings)
-
-
 if __name__ == "__main__":
     unittest.main()
