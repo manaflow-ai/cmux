@@ -57,7 +57,8 @@ function go({ entry, variant, search }: Address, replace = false): void {
   } as never);
 }
 
-const TEAM_FEED_URL = "https://cmux-lawrences-mac-mini.tail137216.ts.net:8443/feed/";
+/** The team review feed. Private: VITE_CMUX_TEAM_FEED_URL names it; unset, the link is hidden. */
+const TEAM_FEED_URL: string | undefined = import.meta.env?.VITE_CMUX_TEAM_FEED_URL || undefined;
 
 /** Small, durable handoff actions: copy the exact shell route and jump to the shared review feed. */
 function GalleryLinks({ address }: { address: Address }) {
@@ -83,9 +84,11 @@ function GalleryLinks({ address }: { address: Address }) {
       <button type="button" onClick={copy} aria-live="polite">
         {copied ? "Copied" : "Copy link"}
       </button>
-      <a href={TEAM_FEED_URL} target="_blank" rel="noreferrer">
-        Team feed
-      </a>
+      {TEAM_FEED_URL && (
+        <a href={TEAM_FEED_URL} target="_blank" rel="noreferrer">
+          Team feed
+        </a>
+      )}
     </div>
   );
 }
