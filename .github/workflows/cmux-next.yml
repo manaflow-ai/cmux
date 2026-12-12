@@ -3920,7 +3920,7 @@ jobs:
       # Why: note-49
       - name: Fingerprint this job's inputs
         id: reuse-key
-        if: ${{ vars.CI_NEXT_JOB_REUSE == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: &job-reuse-enabled-same-repo ${{ vars.CI_NEXT_JOB_REUSE == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
         run: |
           python3 -I scripts/ci/job_input_fingerprint.py swift-test \
@@ -4120,11 +4120,11 @@ jobs:
           exit 1
 
       - name: Install the restored web bundles
-        if: ${{ (steps.web-bundle-r2.outputs.cache-hit == 'true' || steps.web-bundle-cache.outputs.cache-hit == 'true' || steps.web-bundle-artifact.outcome == 'success') && steps.reuse.outputs.hit != 'true' }}
+        if: &web-bundle-restore-present ${{ (steps.web-bundle-r2.outputs.cache-hit == 'true' || steps.web-bundle-cache.outputs.cache-hit == 'true' || steps.web-bundle-artifact.outcome == 'success') && steps.reuse.outputs.hit != 'true' }}
         run: scripts/cmux-next/build-web-bundles.sh --from web-bundles-out
 
       - name: Build the web bundles
-        if: ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: &web-bundle-build-on-miss ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
         run: scripts/cmux-next/build-web-bundles.sh
 
       - name: Build package and tests
@@ -4274,7 +4274,7 @@ jobs:
           CATALOG: ${{ steps.actions.outputs.catalog }}
           SETTINGS: ${{ steps.settings.outcome }}
           # Why: note-514
-          AUTOFIXED_OK: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_PR_AUTOFIX_PUSH == '1' }}
+          AUTOFIXED_OK: &autofixed-ok-identical ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_PR_AUTOFIX_PUSH == '1' }}
         run: bash -e scripts/ci/cmux-next-steps/swift-test-generated-verdict.sh
 
       # Why: 2026-11-24-swift-test-14.md, note-238
@@ -4296,11 +4296,11 @@ jobs:
       # Why: note-54
       - &record-this-pass-for-the-same-inputs-step
         name: Record this pass for the same inputs
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: &reuse-generated-eligible ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *reuse-generated-eligible
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -4457,7 +4457,7 @@ jobs:
       # Why: 2026-11-25-daemon-reuse.md
       - name: Fingerprint this job's inputs
         id: reuse-key
-        if: ${{ vars.CI_NEXT_JOB_REUSE == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *job-reuse-enabled-same-repo
         continue-on-error: true
         run: |
           python3 -I scripts/ci/job_input_fingerprint.py daemon-test \
@@ -4622,12 +4622,12 @@ jobs:
       - *fail-when-the-built-web-bundles-could-no-step
 
       - name: Install the restored web bundles
-        if: ${{ (steps.web-bundle-r2.outputs.cache-hit == 'true' || steps.web-bundle-cache.outputs.cache-hit == 'true' || steps.web-bundle-artifact.outcome == 'success') && steps.reuse.outputs.hit != 'true' }}
+        if: *web-bundle-restore-present
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh --from "$GITHUB_WORKSPACE/web-bundles-out"
 
       - name: Build the web bundles
-        if: ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: *web-bundle-build-on-miss
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh
 
@@ -4792,7 +4792,7 @@ jobs:
           CATALOG: ${{ steps.actions.outputs.catalog }}
           SETTINGS: ${{ steps.settings.outcome }}
           # Why: note-515
-          AUTOFIXED_OK: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_PR_AUTOFIX_PUSH == '1' }}
+          AUTOFIXED_OK: *autofixed-ok-identical
         run: bash -e scripts/ci/cmux-next-steps/daemon-test-give-the-generated-files-verdict.sh
 
       # Why: 2026-11-24-swift-test-14.md, note-263
@@ -4815,7 +4815,7 @@ jobs:
       - *record-this-pass-for-the-same-inputs-step
 
       - name: Save the pass
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *reuse-generated-eligible
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -5030,7 +5030,7 @@ jobs:
           ACTIONS: ${{ steps.actions.outcome }}
           CATALOG: ${{ steps.actions.outputs.catalog }}
           SETTINGS: ${{ steps.settings.outcome }}
-          AUTOFIXED_OK: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_PR_AUTOFIX_PUSH == '1' }}
+          AUTOFIXED_OK: *autofixed-ok-identical
         run: bash scripts/ci/cmux-next-steps/generated-files-linux.sh verdict
       # Why: note-263
       - name: Stop this job's acpmux daemons and remove its home
@@ -5140,7 +5140,7 @@ jobs:
       # Why: note-61
       - name: Fingerprint this job's inputs
         id: reuse-key
-        if: ${{ vars.CI_NEXT_JOB_REUSE == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *job-reuse-enabled-same-repo
         continue-on-error: true
         run: |
           python3 -I scripts/ci/job_input_fingerprint.py generated-files --base-rev HEAD^1 \
@@ -5302,12 +5302,12 @@ jobs:
       - *fail-when-the-built-web-bundles-could-no-step
 
       - name: Install the restored web bundles
-        if: ${{ (steps.web-bundle-r2.outputs.cache-hit == 'true' || steps.web-bundle-cache.outputs.cache-hit == 'true' || steps.web-bundle-artifact.outcome == 'success') && steps.reuse.outputs.hit != 'true' }}
+        if: *web-bundle-restore-present
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh --from "$GITHUB_WORKSPACE/web-bundles-out"
 
       - name: Build the web bundles
-        if: ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: *web-bundle-build-on-miss
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh
 
@@ -5409,7 +5409,7 @@ jobs:
           ACTIONS: ${{ steps.actions.outcome }}
           CATALOG: ${{ steps.actions.outputs.catalog }}
           SETTINGS: ${{ steps.settings.outcome }}
-          AUTOFIXED_OK: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_PR_AUTOFIX_PUSH == '1' }}
+          AUTOFIXED_OK: *autofixed-ok-identical
         run: bash scripts/ci/cmux-next-steps/generated-files-linux.sh verdict
 
       # Why: 2026-11-24-swift-test-14.md, note-278
@@ -5713,7 +5713,7 @@ jobs:
       # Why: note-66
       - name: Fingerprint this job's inputs
         id: reuse-key
-        if: ${{ vars.CI_NEXT_JOB_REUSE == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *job-reuse-enabled-same-repo
         continue-on-error: true
         run: |
           python3 -I scripts/ci/job_input_fingerprint.py release-compile \
@@ -6233,7 +6233,7 @@ jobs:
         run: scripts/cmux-next/scheme-fleet.sh take
       # Why: 2026-11-24-cmux-scheme-compile-3.md, note-310
       - name: Fetch the same-tree cmux-tui
-        if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
+        if: &dev-fallback-no-fleet-app ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
         timeout-minutes: 50
         env:
           # Why: note-311
@@ -6245,19 +6245,19 @@ jobs:
         run: scripts/cmux-next/pin-cmux-tui.sh fetch
 
       - name: Install Rust (diff sidecar)
-        if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
+        if: *dev-fallback-no-fleet-app
         run: ./scripts/install-rust-ci.sh
 
       # Why: note-313
       - name: Install Go for the embedded tailnet archive
-        if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
+        if: *dev-fallback-no-fleet-app
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: daemon/remote/go.mod
           cache: false
 
       - name: Build in-tree acpmux for the app bundle
-        if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
+        if: *dev-fallback-no-fleet-app
         env:
           CMUX_NEXT_ACPMUX_ARCHS: arm64
           # Why: 2026-12-11-acpmux-tree-cache-read-only.md
@@ -6268,7 +6268,7 @@ jobs:
       # Why: 2026-11-24-cmux-scheme-compile-4.md, note-75
       - name: Source key of the web bundles
         id: web-bundle-key
-        if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
+        if: *dev-fallback-no-fleet-app
         continue-on-error: true
         run: |
           rm -rf web-bundles-out
@@ -6330,20 +6330,20 @@ jobs:
 
       # Why: 2026-12-11-moved-comment-2.md
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
+        if: *dev-fallback-no-fleet-app
         shell: bash
         continue-on-error: true
         env: { TOOLCHAIN_R2_ALL: "1" }
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
-        if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
+        if: *dev-fallback-no-fleet-app
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with: *bun-with
 
       # Why: note-316
       - name: Give this job its own bun
-        if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
+        if: *dev-fallback-no-fleet-app
         run: scripts/cmux-next/private-bun.sh
 
       - name: Read the build tree's Node pin
