@@ -44,3 +44,40 @@ fn settled_deliveries_and_receipts_are_kept_within_their_bounds() {
     assert!(!book.deliveries.contains_key("d-0"), "the oldest leaves");
     assert!(!book.deliveries.contains_key("mesh:0"));
 }
+
+/// 2026-12-01: deliveries open on their peer had no bound (4,875 held 18 MB beside the capped
+/// settled ones, each a request tree for up to 30 days). Past the bound the ones handed over
+/// longest ago stop being open, stay delivered, and leave with the settled ones.
+#[test]
+fn open_deliveries_are_kept_within_their_bound() {
+    let now = crate::store::now_ms();
+    let mut book = Book::default();
+    let total = MAX_OPEN_ON_PEER * 2;
+    for n in 0..total {
+        let mut d = delivery(n);
+        d.state = State::Delivered;
+        d.open_on_peer = true;
+        d.created_at = now - (total - n) as u64;
+        d.updated_at = d.created_at;
+        book.deliveries.insert(d.id.clone(), d);
+    }
+    // Every change is one more open delivery: the bound holds however many come.
+    for n in total..total + 3 * MAX_OPEN_ON_PEER {
+        let mut d = delivery(n);
+        d.state = State::Delivered;
+        d.open_on_peer = true;
+        d.created_at = now;
+        d.updated_at = now;
+        book.deliveries.insert(d.id.clone(), d);
+        book.changed_one(&format!("d-{n}"));
+        let open = book.deliveries.values().filter(|d| d.open_on_peer).count();
+        assert!(open <= MAX_OPEN_ON_PEER + MAX_OPEN_ON_PEER / 10 + 1, "{open} open at {n}");
+        assert!(
+            book.deliveries.len() <= 2 * (MAX_OPEN_ON_PEER + MAX_OPEN_ON_PEER / 10) + 1,
+            "{} kept",
+            book.deliveries.len()
+        );
+    }
+    assert!(!book.deliveries.contains_key("d-0"), "the oldest leaves");
+    assert!(book.deliveries.contains_key(&format!("d-{}", total + 3 * MAX_OPEN_ON_PEER - 1)));
+}
