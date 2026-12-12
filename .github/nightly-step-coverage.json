@@ -1586,6 +1586,9 @@
         "Pick an idle xl builder for an Intel RC": {
           "nightly_only": "selects an idle Intel builder for RC compilation; pull requests do not run the nightly RC route"
         },
+        "Mint the Intel RC xl-pick token": {
+          "nightly_only": "mints the routing App token used to select an Intel RC builder; pull requests do not run the nightly RC route"
+        },
         "Mint the owned-pool routing token": {
           "nightly_only": "mints a glaeda-route GitHub App token from GLAEDA_ROUTE_APP_KEY, only on nightly-next push and dispatch runs (any attempt) with owned pools on; its guard is checked by tests/test_nightly_build_runner.py"
         },
