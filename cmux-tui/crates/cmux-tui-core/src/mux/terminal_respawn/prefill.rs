@@ -56,6 +56,61 @@ const PROMPT_WAIT: Duration = Duration::from_secs(10);
 /// Output quiet this long after the first byte counts as a prompt.
 const QUIET: Duration = Duration::from_millis(400);
 
+/// Import uses the same empty-prompt and foreground checks as a daemon restart.
+/// A saved session supplies only data for a known CLI, never an executable or arguments.
+fn classic_prefill(agent: &cmux_classic_import::model::Agent, enabled: bool) -> Option<Prefill> {
+    use cmux_classic_import::model::{TerminalResume, terminal_resume};
+    let id = &agent.session_id;
+    // Gemini also accepts a history index or "latest", neither identifies a fixed session.
+    if !resumable_session_id(id)
+        || id.starts_with('-')
+        || matches!(id.as_str(), "." | "..")
+        || (agent.harness == "gemini"
+            && (id.eq_ignore_ascii_case("latest") || id.bytes().all(|b| b.is_ascii_digit())))
+    {
+        return None;
+    }
+    let mut launch = AgentLaunch::default();
+    if let Some(folder) = &agent.account_directory {
+        let key = crate::workspace_registry::relaunch_store::account_env_key(&agent.harness)?;
+        if !folder.starts_with('/') || folder.len() > 4096 {
+            return None;
+        }
+        launch.env.push((key.to_string(), folder.clone()));
+    }
+    let text = match terminal_resume(&agent.harness)? {
+        TerminalResume::Native => resume_command(&agent.harness, id, Some(&launch))?,
+        TerminalResume::Prefix(prefix) => format!("{prefix} {id}"),
+    };
+    Some(Prefill { kind: Prefilled::Harness, text, run: enabled && agent.auto_resume, note: None })
+}
+
+impl Mux {
+    /// Schedule only after the workspace's done record commits. A replay never starts it again.
+    pub(crate) fn resume_classic_terminal(
+        &self,
+        workspace: &str,
+        id: crate::SurfaceId,
+        agent: &cmux_classic_import::model::Agent,
+    ) {
+        if self.surface_workspace_key(id).as_deref() != Some(workspace) {
+            return;
+        }
+        let Some(surface) = self.surface(id) else { return };
+        let Some(prefill) = classic_prefill(agent, crate::user_settings::resume_agents()) else {
+            return;
+        };
+        let started = std::thread::Builder::new().name("classic-resume".into()).spawn(move || {
+            if let Err(why) = prefill.type_on_prompt(&surface, || {}) {
+                eprintln!("cmux-tui: classic terminal resume skipped: {why}");
+            }
+        });
+        if let Err(error) = started {
+            eprintln!("cmux-tui: classic terminal resume failed: {error}");
+        }
+    }
+}
+
 /// A command to type on the new prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::mux) struct Prefill {
@@ -93,7 +148,8 @@ impl Prefill {
     ) -> Result<(), &'static str> {
         let deadline = Instant::now() + PROMPT_WAIT;
         let Ok(mut seen) = surface.terminal_stream_revision() else { return Err("terminal_ended") };
-        let mut output = false;
+        let mut output =
+            surface.try_with_terminal(|term| term.cursor_is_at_prompt()).unwrap_or(false);
         loop {
             let now = Instant::now();
             if now >= deadline {
