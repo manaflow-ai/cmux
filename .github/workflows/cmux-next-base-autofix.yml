@@ -195,6 +195,9 @@ env:
 
 jobs:
   ci-infra-overlay:
+    # Its own repair push starts nothing, this caller included (test_every_job_skips_its_own_repair_push).
+    if: >-
+      ${{ !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-base-autofix
