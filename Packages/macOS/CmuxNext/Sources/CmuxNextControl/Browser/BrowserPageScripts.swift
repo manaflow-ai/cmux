@@ -27,7 +27,6 @@ enum BrowserPageScripts {
         """
     }
 
-
     /// Playwright-style locators beside CSS: `text=Label` (substring, case-insensitive; `text="Label"` exact),
     /// `role=button[name="Save"]` (name substring; `name="Save" exact` for the whole name), and an `eN` ref that,
     /// once its element left the DOM, re-resolves from the role and name the snapshot recorded
@@ -137,7 +136,6 @@ enum BrowserPageScripts {
         return { value: true, at: cmuxAt(el) };
         """)
     }
-
 
     /// Focuses the element and puts the caret at its end; answers its rect. What a keyed `type` starts from.
     static func focusForTyping(_ selector: String) -> String {
