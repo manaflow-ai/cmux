@@ -17,9 +17,9 @@ enum InstantClose {
         }.map { ($0, WindowProfiles.visible(windows.registry.members(of: $0.state.id), profile: $0.state.profileID, machines: machines)) } : []
         let hidden = ids.filter { ClosingWorkspaces.shared.begin($0, among: room) }
         guard !hidden.isEmpty else { return [] }
-        // Preserve the pre-close order. ClosingWorkspaces hides the rows before
-        // repairSelections runs; reconstructing the old order afterward can
-        // make a last-row close fall back to the first surviving workspace.
+        for row in PendingWorkspaceRows.shared.rows where hidden.contains(row.id) { PendingWorkspaceRows.shared.remove(row.id) } // its create's stand-in draws for a workspace the window does not list: kept, it stood in the closed row's place until the daemon had closed it
+        // Preserve the pre-close order. ClosingWorkspaces hides the rows before repairSelections runs; reconstructing the
+        // old order afterward can make a last-row close fall back to the first surviving workspace.
         // A shown docked workspace that closes hands the window back to its stage, never a sidebar neighbor (WindowDocks+Close).
         let state = controller.state
         let stage = state.docks.successor(closing: hidden, shown: state.workspaceID, previous: state.stageWorkspaceID, recency: state.workspaceRecency, listed: room)
