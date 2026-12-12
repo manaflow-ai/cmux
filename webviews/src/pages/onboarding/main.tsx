@@ -2,12 +2,9 @@ import "../shared/desktop";
 import "../shared/transientMaterial";
 import { createRoot } from "react-dom/client";
 import { UiProvider, languageDirection } from "../../ui/UiProvider";
-import { createPageClient, type PageClient } from "../shared/pageClient";
+import { createPageClient } from "../shared/pageClient";
 import { renderLocalized } from "../shared/localizedRoot";
 import { createStrings, type Strings, type StringTable } from "../shared/i18n";
-import { MockOnboardingProvider } from "./mockProvider";
-import { OnboardingPage } from "./Onboarding";
-import { OnboardingStore } from "./store";
 import { ImmersiveOnboardingRoot, type ImmersivePayload } from "./immersive/ImmersiveOnboarding";
 import "../../ui/ui.css";
 import "../shared/pageBase.css";
@@ -22,31 +19,12 @@ const shipped = (globalThis as { __cmuxStrings?: StringTable }).__cmuxStrings;
 const loadStrings = async (): Promise<StringTable> =>
   shipped?.en ? shipped : ((await import("./generated/strings.json")).default as StringTable);
 
-export function mountOnboarding(
-  root: HTMLElement,
-  client: PageClient | null = defaultClient(),
-  table: StringTable = shipped?.en ? shipped : { en: {} },
-): OnboardingStore {
-  const store = new OnboardingStore(client);
-  renderLocalized(createRoot(root), table, (strings) => (
-    <UiProvider container={root} dir={languageDirection(strings.language)}>
-      <OnboardingPage store={store} strings={strings} />
-    </UiProvider>
-  ));
-  void store.start();
-  return store;
-}
-
-/** `?mock` (optionally `?mock=importData` or `?mock=computerUse`) runs the page on fixtures. */
-function defaultClient(): PageClient | null {
-  const params = new URLSearchParams(location.search);
-  return createPageClient(
-    params.has("mock") ? () => new MockOnboardingProvider(params.get("mock") || "agents") : undefined,
-  );
-}
 const root = document.getElementById("root");
 if (root && document.documentElement.dataset.cmuxPage === "onboarding") {
-  const client = defaultClient();
+  const host = createPageClient();
+  const mock = new URLSearchParams(location.search).get("mock");
+  // Local preview only. The host bridge always takes precedence over the mock query.
+  const client = host ?? (mock !== null ? new (await import("./mockProvider")).MockOnboardingProvider(mock || "agents") : null);
   const probe = client ? await client.call("cmux.onboarding.state", {}).catch(() => null) : null;
   if (client && probe && typeof probe === "object" && (probe as { immersive?: boolean }).immersive === true) {
     const reactRoot = createRoot(root);
@@ -66,6 +44,7 @@ if (root && document.documentElement.dataset.cmuxPage === "onboarding") {
       });
     }
   } else {
-    mountOnboarding(root, client, await loadStrings());
+    const [{ mountClassicOnboarding }, table] = await Promise.all([import("./mountClassicOnboarding"), loadStrings()]);
+    mountClassicOnboarding(root, client, table);
   }
 }
