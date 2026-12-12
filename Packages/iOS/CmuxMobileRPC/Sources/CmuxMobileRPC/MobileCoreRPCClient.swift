@@ -155,7 +155,10 @@ public final class MobileCoreRPCClient: MobileSyncing, Sendable {
             makeIndependentEventByteStream: independentEventFactory,
             diagnosticTransport: route.kind.diagnosticTransportKind,
             transportConnectObserver: transportConnectObserver,
-            initialTransportSessionPurpose: sessionPurpose
+            initialTransportSessionPurpose: sessionPurpose,
+            isTransportAdmissionClosed: { [lifecycleGate] in
+                lifecycleGate.isRetired
+            }
         )
     }
 

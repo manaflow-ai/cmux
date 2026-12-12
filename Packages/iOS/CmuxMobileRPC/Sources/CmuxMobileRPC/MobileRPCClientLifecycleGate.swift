@@ -111,6 +111,12 @@ final class MobileRPCClientLifecycleGate: Sendable {
         return connection
     }
 
+    /// Whether ``retire()`` has run. The session reads it before asking the
+    /// shared route registry for admission.
+    var isRetired: Bool {
+        state.withLock { $0.retired }
+    }
+
     func retire() {
         let waiters = state.withLock { state in
             state.retired = true

@@ -56,6 +56,14 @@ struct TestMobileSyncRuntime: MobileSyncRuntime {
 
 struct MissingTestStackAccessToken: Error {}
 
+/// A factory a retired client must never reach.
+struct RetiredRouteTransportFactory: CmxByteTransportFactory {
+    func makeTransport(for route: CmxAttachRoute) throws -> any CmxByteTransport {
+        Issue.record("A retired client must not allocate a transport")
+        return ReleasableConnectTransport()
+    }
+}
+
 /// Async-safe one-shot boolean flag used to observe task progress in tests.
 actor AsyncFlag {
     private var value = false
