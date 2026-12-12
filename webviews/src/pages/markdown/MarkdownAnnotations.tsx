@@ -1,22 +1,19 @@
 // Annotations in the markdown viewer (Lucas, 2026-12-03: every surface behaves and looks as a reply's
-// annotations do): select words, "Add to chat", comment. The annotation joins the draft of the chat
-// that opened the file (the host's `cmux.markdown.annotate`), and the chat's draft comes back as the
-// `annotations` page command, so this page's markers are always the chat's: sent or removed there,
-// they leave here. The shared overlay (annotations/AnnotationOverlay.tsx) draws it all.
+// annotations do): select words, "Add to chat", comment. The page keeps them until they are sent
+// (Lucas, 2026-12-06: "for markdown we don't show them in the chat, we only send them"): the send dock,
+// which spawns under the first one, or one annotation's Send hands them to a pane as one message. The
+// shared overlay (annotations/AnnotationOverlay.tsx) draws it all.
 import { useState } from "react";
 import { AnnotationOverlay, type AnnotationLabels, type AnnotationSurface } from "../../annotations/AnnotationOverlay";
-import {
-  annotationElementOf,
-  annotationOffset,
-  annotationRange,
-  annotationText,
-  unionOf,
-  visibleRects,
-} from "../../annotations/annotationAnchor";
+import { annotationElementOf, annotationOffset, unionOf, visibleRects } from "../../annotations/annotationAnchor";
 import type { Strings } from "../shared/i18n";
 import { newViewerAnnotationId, useViewerOverlayStore } from "../../annotations/viewerAnnotationStore";
+import { ViewerSendDock } from "../../annotations/ViewerSendDock";
+import type { SendTargets } from "../../annotations/sendTargets";
+import { useViewerSend } from "../../annotations/useViewerSend";
 import { type FileAnnotation, fileAnnotations } from "./fileAnnotationStore";
 import { L } from "./strings";
+import { SKIP, findRange } from "./markdownAnchor";
 import "../../annotations/viewerAnnotations.css";
 
 type Candidate = { rect: DOMRect; text: string; startOffset: number; endOffset: number; lines?: [number, number] };
@@ -38,27 +35,11 @@ export type MarkdownAnnotationHost = {
       | { op: "remove"; id: string }
       | { op: "send"; annotation: FileAnnotation },
   ): void;
+  /** The send dock's targets; null with no host. */
+  sendTargets(): Promise<SendTargets | null>;
+  /** Sends `annotations` to target `id` (undefined: the routing's) as one message; true when it went. */
+  sendAll(id: string | undefined, annotations: readonly FileAnnotation[]): Promise<boolean>;
 };
-
-/** Text inside the document that is the viewer's chrome, never counted. */
-const SKIP = '[contenteditable="false"], button, .cmux-comment-marker';
-
-/** The annotation's words now: at its offsets when they still read the same, else the same words
- *  nearest those offsets (an edit above moved them), else nothing. */
-function findRange(root: Element, annotation: FileAnnotation): Range | undefined {
-  const { startOffset, endOffset } = annotation.source;
-  const at = annotationRange(root, SKIP, startOffset, endOffset);
-  const same = (range: Range | undefined) => range && squash(range.toString()) === squash(annotation.text);
-  if (same(at)) return at;
-  const text = annotationText(root, SKIP);
-  const wanted = annotation.text;
-  let best = -1;
-  for (let index = text.indexOf(wanted); index !== -1; index = text.indexOf(wanted, index + 1))
-    if (best === -1 || Math.abs(index - startOffset) < Math.abs(best - startOffset)) best = index;
-  return best === -1 ? undefined : annotationRange(root, SKIP, best, best + wanted.length);
-}
-
-const squash = (text: string) => text.replace(/\s+/g, " ").trim();
 
 function markdownSurface(host: MarkdownAnnotationHost): AnnotationSurface<FileAnnotation, Candidate> {
   return {
@@ -95,6 +76,7 @@ function markdownSurface(host: MarkdownAnnotationHost): AnnotationSurface<FileAn
     },
     watched: () => ({ root: host.root() }),
     keeps: (target) => Boolean(host.root()?.contains(target)),
+    scroller: () => host.scroller(),
   };
 }
 
@@ -134,5 +116,21 @@ export function MarkdownAnnotations({ host, strings }: { host: MarkdownAnnotatio
     cancel: strings.t(L.annotationCancel),
     save: strings.t(L.annotationSave),
   };
-  return <AnnotationOverlay enabled surface={surface} store={store} labels={labels} />;
+  const { overlayStore, dock } = useViewerSend({ store, surface, scroller: host.scroller, sendAll: host.sendAll });
+  return (
+    <>
+      <AnnotationOverlay enabled surface={surface} store={overlayStore} labels={labels} />
+      <ViewerSendDock
+        {...dock}
+        labels={{
+          send: strings.t(L.annotationSend),
+          sendTo: strings.t(L.annotationSendTo),
+          count: (count) => strings.format(L.annotationCount, String(count)),
+          move: strings.t(L.annotationMove),
+          failed: strings.t(L.annotationSendFailed),
+        }}
+        loadTargets={host.sendTargets}
+      />
+    </>
+  );
 }

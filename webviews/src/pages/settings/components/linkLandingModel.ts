@@ -8,6 +8,10 @@ import { useEffect, useRef, useState } from "react";
 export const LINK_TARGET_WAIT_MS = 4_000;
 /** How long the spotlight highlight stays before fading out. */
 export const LINK_HIGHLIGHT_MS = 2_600;
+/** How long a landed target is held in view while the page above it is still growing. */
+export const LINK_HOLD_MS = LINK_TARGET_WAIT_MS;
+/** What the person does that ends the hold: the scroll is theirs from then on. */
+const HOLD_RELEASES = ["wheel", "pointerdown", "keydown", "touchstart"] as const;
 /** Smooth fade-out window (slightly longer than --cmux-motion-large 240ms) before attributes clear. */
 const SPOTLIGHT_FADE_MS = 280; // motion-allow: a timer that clears attributes after the CSS fade, not a duration anything plays
 
@@ -41,6 +45,7 @@ export function useLinkLanding(
     let landed: HTMLElement | null = null;
     let spotlightHost: HTMLElement | null = null;
     let dismissed = false;
+    let stopHold = () => {};
 
     const removeDismissListeners = () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
@@ -82,6 +87,29 @@ export function useLinkLanding(
       dismiss();
     };
 
+    // Cards above the target draw what they read after it lands (Settings > Cloud's Environment
+    // Vault opens on one Loading row), and WebKit has no scroll anchoring (`overflow-anchor`), so the
+    // target slid out of view: Change default size… opened Cloud without Default Machine Size on
+    // screen. While the page settles the target is scrolled back each time the page's size changes,
+    // until the person wheels, clicks or presses a key, or LINK_HOLD_MS passes.
+    const hold = (element: HTMLElement) => {
+      if (typeof ResizeObserver !== "function" || !(root instanceof Element)) return;
+      const block: ScrollLogicalPosition = scroll || !element.hasAttribute("data-row-key") ? "start" : "center";
+      const observer = new ResizeObserver(() => {
+        if (element.isConnected) element.scrollIntoView?.({ block });
+      });
+      observer.observe(root);
+      const release = () => stopHold();
+      const until = setTimeout(release, LINK_HOLD_MS);
+      for (const type of HOLD_RELEASES) document.addEventListener(type, release, { capture: true, passive: true });
+      stopHold = () => {
+        observer.disconnect();
+        clearTimeout(until);
+        for (const type of HOLD_RELEASES) document.removeEventListener(type, release, true);
+        stopHold = () => {};
+      };
+    };
+
     const land = (): boolean => {
       const element = linkTargetElement(root, target);
       if (!element) return false;
@@ -89,12 +117,13 @@ export function useLinkLanding(
       spotlightHost = element.closest<HTMLElement>(".section");
       // A card scrolls itself to the top once its rows draw (its `reveal` prop) and a newly focused
       // SettingRow (.row[data-row-key]) centers itself via revealRow. Non-SettingRow targets (such
-      // as BackgroundShelf or ChiefPetCard) and repeat clicks on an already-focused row scroll here.
+      // as BackgroundShelf) and repeat clicks on an already-focused row scroll here.
       if (scroll) {
         element.scrollIntoView?.({ block: "start" });
       } else if (element.hasAttribute("data-row-key") && (!element.classList.contains("row") || sameTargetRepeat)) {
         element.scrollIntoView?.({ block: "center" });
       }
+      hold(element);
       element.setAttribute("data-link-target", "");
       spotlightHost?.setAttribute("data-spotlight", "active");
       document.addEventListener("pointerdown", onPointerDown, true);
@@ -105,6 +134,7 @@ export function useLinkLanding(
     };
 
     const cleanup = () => {
+      stopHold();
       clearTimeout(cleared);
       clearTimeout(fadeOut);
       removeDismissListeners();

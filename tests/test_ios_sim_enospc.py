@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A full disk in a cmux-next-ios-sim.sh step is the host's fault: no verdict, exit 75 (scripts/ci/ios_sim_enospc.py).
 
-2026-12-04: on cmux10s-mac-mini a UI test's app install found no space and xcodebuild retried it for 3490 s, then the
+2026-12-04: on a fleet mini a UI test's app install found no space and xcodebuild retried it for 3490 s, then the
 step failed as the commit's. The watch stops such a step at a full disk, and cleanup turns its exit into 75 with "No
 space left on device" in the summary, the build-fleet controller's no-verdict exit and disk_full class.
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -29,7 +30,7 @@ import ios_sim_enospc  # noqa: E402
 
 TOOL = ROOT / "scripts" / "ci" / "ios_sim_enospc.py"
 SIM = ROOT / "scripts" / "ci" / "cmux-next-ios-sim.sh"
-# The cmux10s-mac-mini install failure, as xcodebuild logged it (2026-12-04, ios-live cmux10s/3, ui-test.log).
+# That mini's install failure, as xcodebuild logged it (2026-12-04, ios-live slot 3, ui-test.log).
 CMUX10S = ("IDELaunchReport: Launching CmuxMobileApp Finished with error: App installation failed: Unable to Install "
            "“cmux”\nFailure Reason: This app can’t be installed because there isn’t enough storage. "
            "Delete one or more apps, or manage your storage in Settings.\nDomain: MIInstallerErrorDomain\n")
@@ -136,9 +137,13 @@ class Watch(unittest.TestCase):
 
     def start(self) -> tuple[subprocess.Popen, int, subprocess.Popen]:
         (self.tmp / "kid").unlink(missing_ok=True)
-        step = subprocess.Popen(["bash", "-c", "trap 'exit 143' TERM; sleep 300 & echo $! >\"$0/kid\"; "
+        step = subprocess.Popen(["bash", "-c", "trap 'echo cleanup; read -r release; exit 143' TERM; "
+                                 "sleep 300 & echo $! >\"$0/kid\"; "
                                  "while :; do sleep 0.1; done", str(self.tmp)],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.addCleanup(step.stdin.close)
+        self.addCleanup(step.stdout.close)
+        self.addCleanup(step.wait, timeout=5)
         self.addCleanup(lambda: step.poll() is None and step.kill())
         for _ in range(50):
             kid = self.tmp / "kid"
@@ -150,7 +155,7 @@ class Watch(unittest.TestCase):
         env = dict(os.environ, PYTHONPATH=str(self.tmp / "site"), FAKE_FREE_FILE=str(self.free))
         # Not -I: the sitecustomize that fakes statvfs is on PYTHONPATH.
         watch = subprocess.Popen([sys.executable, str(TOOL), "watch", "--dir", str(self.work), "--pid", str(step.pid),
-                                  "--interval", "0.2", "--grace", "2"], stderr=subprocess.PIPE, text=True, env=env)
+                                  "--interval", "0.2", "--grace", "2"], stderr=subprocess.PIPE, text=True, env=env, stdin=subprocess.DEVNULL)
         self.addCleanup(lambda: watch.poll() is None and watch.kill())
         return step, int((self.tmp / "kid").read_text()), watch
 
@@ -173,9 +178,18 @@ class Watch(unittest.TestCase):
 
     def ask(self, watch: subprocess.Popen) -> tuple[int, str]:
         """The cleanup's ask: SIGTERM, then the exit status."""
+        self.assertIsNone(watch.poll(), "the watch exited before cleanup asked")
         watch.send_signal(signal.SIGTERM)
         _, err = watch.communicate(timeout=30)
         return watch.returncode, err
+
+    def wait_for_cleanup(self, step: subprocess.Popen, kid: int) -> None:
+        # The real step is still alive during its trap. Keep the fixture alive until the watch replies too.
+        poller = select.poll()
+        poller.register(step.stdout, select.POLLIN)
+        self.assertTrue(poller.poll(20_000), "the step did not enter its TERM trap")
+        self.assertEqual(step.stdout.readline(), "cleanup\n")
+        self.assert_gone(kid)
 
     def test_a_line_on_a_nearly_full_volume_stops_the_step_and_the_verdict_waits_for_cleanup(self) -> None:
         step, kid, watch = self.start()
@@ -183,11 +197,10 @@ class Watch(unittest.TestCase):
         time.sleep(1)
         self.assertIsNone(step.poll(), "a full-disk line on a volume with room: the step runs on")
         self.free.write_text(str(300 << 20))
+        self.wait_for_cleanup(step, kid)
+        rc, err = self.ask(watch)
+        step.stdin.close()
         self.assertEqual(step.wait(timeout=20), 143)
-        self.assert_gone(kid)
-        # The step is in its cleanup now (here: gone). The watch stays until asked, and says 28 then, not 143.
-        time.sleep(0.5)
-        rc, err = self.ask(watch) if watch.poll() is None else (watch.wait(), watch.stderr.read())
         self.assertEqual(rc, ios_sim_enospc.FULL, err)
         self.assertIn("stopped the step. No space left on device", err)
 
@@ -196,10 +209,11 @@ class Watch(unittest.TestCase):
         # (the space came back), and the verdict was lost. The watch keeps it for the cleanup's ask.
         step, kid, watch = self.start()
         self.free.write_text(str(10 << 20))
-        self.assertEqual(step.wait(timeout=20), 143)
-        self.assert_gone(kid)
+        self.wait_for_cleanup(step, kid)
         self.free.write_text(str(50 << 30))  # cleanup freed the space
-        rc, err = self.ask(watch) if watch.poll() is None else (watch.wait(), watch.stderr.read())
+        rc, err = self.ask(watch)
+        step.stdin.close()
+        self.assertEqual(step.wait(timeout=20), 143)
         self.assertEqual(rc, ios_sim_enospc.FULL, err)
         self.assertIn("MiB free on the volume", err)
 

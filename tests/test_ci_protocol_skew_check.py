@@ -205,6 +205,35 @@ class SkewTests(unittest.TestCase):
         self.assertIn("gains attending, and that relay refuses keys it does not know (already on the base)",
                       out.getvalue())
 
+    def test_a_new_protocol_equality_gate_fails_anywhere(self) -> None:
+        base = self.base(strips=True)
+        self.repo.commit({"cmux-tui/crates/x/src/hello.rs": "if hello.version != PROTOCOL_VERSION { refuse() }\n",
+                          "workers/presence/src/plane.ts": "if (value.v !== CONTROL_PROTOCOL_VERSION) return false\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("cmux-tui/crates/x/src/hello.rs:1", out)
+        self.assertIn("workers/presence/src/plane.ts:1", out)
+        self.assertIn("RFD 0246 rule 2", out)
+
+    def test_a_range_a_same_build_peer_and_a_test_pass(self) -> None:
+        base = self.base(strips=True)
+        self.repo.commit({"cmux-tui/crates/x/src/hello.rs":
+                          "if !(PROTOCOL_MIN..=PROTOCOL_VERSION).contains(&v) { refuse() }\n"
+                          "if v >= PROTOCOL_MIN { ok() }\n"
+                          "// compat: same-build the sidecar ships inside the app bundle\n"
+                          "if request.version != PROTOCOL_VERSION { refuse() }\n"
+                          "// a peer at `!= PROTOCOL_VERSION` used to be refused\n",
+                          "cmux-tui/crates/x/src/hello_tests.rs": "assert!(v == PROTOCOL_VERSION);\nif v == PROTOCOL {}\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 0, out)
+
+    def test_a_gate_already_on_the_base_is_not_judged(self) -> None:
+        self.repo.commit({"web/model.ts": "if (r.protocol_version !== CONNECTIVITY_PROTOCOL_VERSION) return null\n"})
+        base = self.base(strips=True)
+        self.repo.commit({"web/model.ts": "if (r.protocol_version !== CONNECTIVITY_PROTOCOL_VERSION) return null\nx()\n"})
+        code, out = self.run_gate(base)
+        self.assertEqual(code, 0, out)
+
     def test_an_unchanged_tree_passes(self) -> None:
         base = self.base(strips=False)
         self.repo.commit({"README.md": "x"})

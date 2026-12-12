@@ -15,7 +15,7 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
     /// The chrome is a New Tab page's row (``NewTabOmnibarRow``): it keeps room for the pinned extensions it cannot run.
     var isNewTabRow = false
     /// The row is a pane's own field for tabs with none (a terminal, a chat): it shows no toolbar buttons.
-    private var fieldOnly = false
+    private(set) var fieldOnly = false
     /// The pane's offer; nil: the pane has no row for the field.
     private var offer: PaneTabRowFieldOffer?
     /// The pane whose offer the field holds.
@@ -148,6 +148,10 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
         let fades = group.layer?.animationKeys()?.contains { $0.hasPrefix("navigation.slide.") } ?? false
         if navigationShows || !fades { group.isHidden = !navigationShows }
         applyFill()
+        chrome.syncToolbarChromeTheme(animated: false)
+        chrome.updateColors()
+        OmnibarStyle.refreshToolbarButtonCorners(in: chrome)
+        chrome.addressBar.pill.refresh(animated: false)
         chrome.density.reapply()
         chrome.needsLayout = true
         // A New Tab page places its row at the row's height, which follows where the field sits.

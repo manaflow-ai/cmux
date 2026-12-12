@@ -27,6 +27,9 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var startedAt: Date?
     public var endedAt: Date?
     public var errorText: String?
+    /// What stopped the turn, as acpmux's `turn_result` names it (`stopCause`, hub/stop_cause.rs):
+    /// the fold says "You stopped after" only for `person` (``MacTurnFold/label(_:_:calls:cause:)``).
+    public var stopCause: String?
     /// The model request is being retried (attempt, of at most), while the turn runs.
     public var retry: Retry?
     /// Tool calls drawn by something else (the subagent row that a spawn call started).
@@ -242,6 +245,9 @@ public final class AgentChatStore {
     /// That page comes off this phone's disk. A page the Mac reads goes in before every turn held,
     /// so the newer side pages while it is on its way (a slow link never stops a scroll down).
     @ObservationIgnored private var isPoppingEarlier = false
+    /// The older page being read is the Mac's: it is not on this phone, in memory or on its disk
+    /// (the transcript's top spinner shows at once for it, `ChatEdgeSpinners`).
+    public var isLoadingEarlierFromMac: Bool { isLoadingEarlier && !isPoppingEarlier }
     /// The main actor's time spent putting older pages in, in all (the scroll-up bench reads it
     /// per frame: a page that lands costs the frame it lands in).
     @ObservationIgnored public private(set) var earlierApplyTime: Duration = .zero
@@ -586,12 +592,45 @@ public final class AgentChatStore {
     /// applies them first, so the order of events never changes.
     @ObservationIgnored private var pendingChunks: [AgentSessionEvent] = []
     @ObservationIgnored private var chunkFlush: Task<Void, Never>?
+    /// The views that show this chat to a person reading it now: on screen, the app active and the
+    /// view at its newest row (``AgentChatTranscript``). A store can show in more than one view.
+    @ObservationIgnored private var readers: Set<AnyHashable> = []
+    /// Someone reads this chat now. While it holds, what arrives counts as seen and the source tells
+    /// its Mac (``AgentSessionSource/markSeen()``), so the Mac draws no "new since" line for what
+    /// was read on this phone.
+    public var reading: Bool { !readers.isEmpty }
+
+    /// `reader` (a view showing this chat) starts or stops reading it.
+    public func setReading(_ on: Bool, by reader: AnyHashable) {
+        let was = reading
+        if on { readers.insert(reader) } else { readers.remove(reader) }
+        if reading, !was { source.markSeen() }
+        if !reading, was { source.stoppedReading() }
+        if reading != was {
+            Self.perfEvent("chat.reading", reading ? "on" : "off")
+            if reading { Self.perfCount("chat.markSeenSent", 1) }
+        }
+    }
     /// Waits for the next display frame. nil applies every event at once (tests, macOS).
     @ObservationIgnored var nextFrame: (@MainActor () async -> Void)? = AgentChatStore.defaultNextFrame
     /// Coalesced applies (tests: one per frame, not one per chunk).
     @ObservationIgnored private(set) var chunkFlushes = 0
 
     func receive(_ event: AgentSessionEvent) {
+        #if DEBUG
+        // Measurement only (the developer performance dashboard): what reaches the chat while nobody
+        // reads it (a page beside the one on screen) stays unseen on the Mac, a change of the chat's
+        // status (a turn finished, a permission asked) is marked with who read it.
+        let statusBefore = summary.status
+        defer {
+            Self.perfCount(reading ? "chat.eventsRead" : "chat.eventsUnread", 1)
+            if summary.status != statusBefore {
+                Self.perfEvent("chat.status", "\(statusBefore)->\(summary.status) reading=\(reading) shown=\(isShown)")
+            }
+        }
+        #endif
+        // Read as it arrives: the person is at the newest row (the source sends each seq once).
+        defer { if reading { source.markSeen(); Self.perfCount("chat.markSeenSent", 1) } }
         guard let nextFrame, Self.isTextChunk(event) else {
             flushChunks()
             apply(event)
@@ -1212,12 +1251,13 @@ public final class AgentChatStore {
         case .queuePaused(let paused, let reason):
             queuePaused = paused
             queuePauseReason = paused ? reason : nil
-        case .turnResult(let turnId, let status, let errorText, let at):
+        case .turnResult(let turnId, let status, let errorText, let at, let stopCause):
             mutateTurn(turnId) { turn in
                 turn.retry = nil
                 turn.status = status
                 turn.endedAt = at
                 turn.errorText = errorText
+                turn.stopCause = stopCause
                 for index in turn.items.indices {
                     switch turn.items[index] {
                     case .tool(var call) where call.isRunning:
@@ -1426,15 +1466,26 @@ public final class AgentChatStore {
         loadEarlier()
     }
 
+    /// `CMUX_MOBILE_STRESS_DISK_DELAY_MS=N` (DEBUG): a page off this phone's disk takes that long, so
+    /// the bench can see what a slow disk read shows.
+    private static func benchDiskDelay() async {
+        #if DEBUG
+        if let ms = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_DISK_DELAY_MS"].flatMap(Int.init), ms > 0 {
+            try? await Task.sleep(for: .milliseconds(ms))
+        }
+        #endif
+    }
+
     /// The reader reached the oldest turn shown: the source reads the page before it.
     public func loadEarlier() {
-        guard hasEarlierHistory, !isLoadingEarlier else { return }
+        guard hasEarlierHistory, !isLoadingEarlier, !isSeeking else { return }
         isLoadingEarlier = true
         // Turns this phone spilled are newer than anything the Mac has not sent yet: they come
         // back first, from disk, and only then does the Mac read further back.
         if let spill, turnsOnDisk > 0 {
             isPoppingEarlier = true
             Task { @MainActor [weak self] in
+                await Self.benchDiskDelay()
                 let page = await spill.pop()
                 self?.restoreSpilled(page)
             }
@@ -1602,7 +1653,7 @@ public final class AgentChatStore {
         case .userMessage(_, _, let turnId, _, _):
             inSpilledTurn = spilledTurnIDs.contains(turnId) || newerSpilledIDs.contains(turnId)
             return inSpilledTurn
-        case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _), .turnSeq(let turnId, _),
+        case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _, _), .turnSeq(let turnId, _),
              .promptSeq(let turnId, _), .promptFrom(let turnId, _), .backgroundEnd(let turnId, _):
             return spilledTurnIDs.contains(turnId) || newerSpilledIDs.contains(turnId)
         case .update:
@@ -1637,14 +1688,53 @@ public final class AgentChatStore {
     /// The lists showing this chat now (`ChatTranscriptList`), held weakly: a list that goes
     /// stops counting. Such a list keeps the window itself, knowing where the reader is.
     @ObservationIgnored private var viewers: [WeakViewer] = []
-    private struct WeakViewer { weak var owner: AnyObject? }
+    private struct WeakViewer {
+        weak var owner: AnyObject?
+        /// Set while the list's page is off screen (`rests`): the store keeps this window for it.
+        var resting: OffScreenWindow?
+    }
+
+    /// The turns a list whose page is off screen needs kept when it is shown again: it does no
+    /// work there (`AgentChatSurface.pageOffScreen`), so it cannot keep the window itself.
+    public enum OffScreenWindow: Equatable, Sendable {
+        /// The reader follows the newest turn: the on-screen window (`windowKeep` past `windowTrigger`).
+        case newest
+        /// The reader is in older history, on these turns: the turns around them stay
+        /// (`ChatTranscriptList.spillAroundReader`).
+        case around(first: String, last: String)
+        /// A list that never spills where its reader is: every turn stays, as while it shows.
+        case all
+    }
     /// Set by the store's owner (`boundsMemoryOffScreen`): a chat kept for a tab keeps the
     /// on-screen window while no list shows it. Off for the stores built for one page of
     /// history (`prependEarlier`), which must hold every turn they read.
     @ObservationIgnored private(set) var boundsOffScreen = false
 
     /// Whether a list shows this chat.
-    public var isShown: Bool { viewers.contains { $0.owner != nil } }
+    public var isShown: Bool { viewers.contains { $0.owner != nil && $0.resting == nil } }
+
+    /// `owner` still shows this chat but its page went off screen: from now until `wakes`, the
+    /// store keeps `window` itself with every turn that arrives, so a chat streaming in a tab
+    /// beside the one on screen holds no more than it would on screen.
+    public func rests(_ owner: AnyObject, window: OffScreenWindow) {
+        guard let index = viewers.firstIndex(where: { $0.owner === owner }) else { return }
+        viewers[index].resting = window
+        spillIfOffScreen()
+    }
+
+    /// `owner`'s page is on screen again: it keeps the window.
+    public func wakes(_ owner: AnyObject) {
+        guard let index = viewers.firstIndex(where: { $0.owner === owner }) else { return }
+        viewers[index].resting = nil
+    }
+
+    /// What the lists resting off screen need kept: nil when none rests (no list has this chat).
+    private var restingWindow: OffScreenWindow? {
+        let windows = viewers.compactMap { $0.owner == nil ? nil : $0.resting }
+        if windows.isEmpty { return nil }
+        if windows.contains(.all) { return .all }
+        return windows.first { $0 != .newest } ?? .newest
+    }
 
     /// `owner` (a transcript list) shows this chat from now on.
     public func shown(by owner: AnyObject) {
@@ -1676,14 +1766,30 @@ public final class AgentChatStore {
 
     /// The on-screen window (`ChatTranscriptList.spillIfResting`), for a chat no list shows.
     private func spillIfOffScreen() {
-        guard boundsOffScreen, turns.count > Self.windowTrigger, !isShown else { return }
-        spillOlder(keeping: Self.windowKeep)
+        guard boundsOffScreen, !isShown else { return }
+        switch restingWindow {
+        case nil, .newest:
+            guard turns.count > Self.windowTrigger else { return }
+            spillOlder(keeping: Self.windowKeep)
+        case .around(let first, let last):
+            // As the list does at rest for a reader in older history (`spillAroundReader`).
+            let shown = shownTurns
+            guard let top = shown.firstIndex(where: { $0.id == first }),
+                  let bottom = shown.lastIndex(where: { $0.id == last }) else { return }
+            if shown.endIndex - 1 - bottom > Self.newerTrigger { spillNewer(below: last) }
+            if top - shown.startIndex > Self.windowTrigger, top - Self.windowKeep > shown.startIndex {
+                spillOlder(keeping: 0, protecting: shown[top - Self.windowKeep].id)
+            }
+        case .all:
+            return
+        }
     }
 
     /// A memory warning, for a chat no list shows (the list's own handler covers the one on
     /// screen, keeping the turn the reader is on).
     func relieveMemoryPressureOffScreen() {
-        guard !isShown else { return }
+        // A list resting off screen in older history takes the warning itself, around its reader.
+        guard !isShown, restingWindow == nil || restingWindow == .newest else { return }
         spillOlder(keeping: Self.pressureKeep)
     }
 
@@ -1743,6 +1849,14 @@ public final class AgentChatStore {
     private static func perfCount(_ name: String, _ by: Double) {
         #if DEBUG
         NotificationCenter.default.post(name: Notification.Name("cmux.perf.count"), object: nil, userInfo: ["name": name, "by": by])
+        #endif
+    }
+
+    /// A marker on the developer performance dashboard's timeline (the transcript's
+    /// `ChatPerfSignal.event`, which is iOS only; this file also builds for the Mac's tests).
+    private static func perfEvent(_ name: String, _ detail: String) {
+        #if DEBUG
+        NotificationCenter.default.post(name: Notification.Name("cmux.perf.event"), object: nil, userInfo: ["name": name, "detail": detail])
         #endif
     }
 
@@ -1830,6 +1944,7 @@ public final class AgentChatStore {
         guard newerOnDisk > 0, !isLoadingNewer, !isPoppingEarlier, let newerSpill else { return }
         isLoadingNewer = true
         Task { @MainActor [weak self] in
+            await Self.benchDiskDelay()
             let page = await newerSpill.popBottom()
             self?.restoreNewer(page.reversed())
         }
@@ -1956,6 +2071,110 @@ public final class AgentChatStore {
         refreshEarlierHistory()
         refreshDerived()
         loadNewer()
+        return true
+    }
+
+    // MARK: Seek (a list as long as the whole chat, `ChatListLength`)
+
+    /// Whether the Mac still has turns before the oldest this phone has read.
+    public var earlierOnMac: Bool { sourceHasEarlier }
+    /// Every turn this phone has read and holds: in memory, and on disk either side of the window.
+    public var turnsSeen: Int { turns.count + turnsOnDisk + newerOnDisk }
+    /// A seek is moving turns between the two spills (`seek(toHeld:)`).
+    public private(set) var isSeeking = false
+
+    /// The reader went to a place far from the window, among the turns on this phone's disk (the
+    /// scroll indicator dragged, a fling into the room a list keeps for them): the window becomes
+    /// the page there. `place` counts the turns before it among the turns held on disk and in the
+    /// window (0: the oldest on disk). The turns between the old window and the new one change
+    /// sides on disk a page at a time, never through memory, and one page is read back. The page
+    /// starts at or before `place` (pages are whole). Whether it started.
+    @discardableResult
+    public func seek(toHeld place: Int) -> Bool {
+        guard !isLoadingEarlier, !isLoadingNewer, !isSeeking, gapFiller == nil else { return false }
+        var edge = newerEdge ?? turns.count
+        let older = turnsOnDisk
+        if place < older {
+            // Up: the window, then the newest of the older turns on disk, become newer history.
+            guard let spill else { return false }
+            if newerOnDisk == 0 {
+                // The newest turns stay in memory, with any running turn or open ask and all after it.
+                edge = max(0, turns.count - Self.liveKeep)
+                if let live = turns[..<edge].firstIndex(where: { turn in
+                    turn.status == .running || Self.openPermission(turn) != nil || Self.openQuestion(turn) != nil
+                }) {
+                    edge = live
+                }
+                guard edge < turns.count else { return false }
+                liveFirstID = turns[edge].id
+            }
+            let window = Array(turns[..<edge])
+            let newer = newerSpill ?? makeNewerSpill()
+            newerSpill = newer
+            newer.pushBottom(window.reversed())
+            diffs.forget(window)
+            let entries: [(id: String, completed: Bool)] = window.map { ($0.id, $0.status == .completed) }
+            newerSpilled.insert(contentsOf: entries, at: 0)
+            newerSpilledIDs.formUnion(window.map(\.id))
+            newerOnDisk += window.count
+            turns.removeFirst(edge)
+            isLoadingNewer = true
+            isSeeking = true
+            revision &+= 1
+            refreshDerived()
+            Task { @MainActor [weak self] in
+                let moved = await spill.moveTop(atLeast: older - place, toBottomOf: newer)
+                guard let self else { return }
+                let count = min(moved, self.spilledTurns.count)
+                let crossing = Array(self.spilledTurns.suffix(count))
+                self.spilledTurns.removeLast(count)
+                self.newerSpilled.insert(contentsOf: crossing, at: 0)
+                self.spilledTurnIDs.subtract(crossing.map(\.id))
+                self.newerSpilledIDs.formUnion(crossing.map(\.id))
+                self.turnsOnDisk = max(0, self.turnsOnDisk - moved)
+                self.newerOnDisk += moved
+                self.refreshEarlierHistory()
+                let page = await newer.popBottom()
+                self.isSeeking = false
+                self.restoreNewer(page.reversed())
+            }
+            return true
+        }
+        // Down: the window, then the oldest of the newer turns on disk, become older history.
+        let skip = place - older - edge
+        guard newerOnDisk > 0, let newerSpill, skip >= newerSpill.pageSize, skip < newerOnDisk else { return false }
+        let window = Array(turns[..<edge])
+        let spill = spill ?? makeSpill()
+        self.spill = spill
+        if turnsOnDisk == 0, !sourceHasEarlier { spilledFirstPrompt = window.first?.prompt ?? spilledFirstPrompt }
+        spill.push(window.reversed())
+        diffs.forget(window)
+        spilledTurns += window.map { ($0.id, $0.status == .completed) }
+        spilledTurnIDs.formUnion(window.map(\.id))
+        turnsOnDisk += window.count
+        turns.removeFirst(edge)
+        isLoadingNewer = true
+        isSeeking = true
+        revision &+= 1
+        refreshEarlierHistory()
+        refreshDerived()
+        Task { @MainActor [weak self] in
+            // Whole pages, short of the place: the page read back after them holds it.
+            let moved = await newerSpill.moveBottom(atLeast: skip - newerSpill.pageSize + 1, toTopOf: spill)
+            guard let self else { return }
+            let count = min(moved, self.newerSpilled.count)
+            let crossing = Array(self.newerSpilled.prefix(count))
+            self.newerSpilled.removeFirst(count)
+            self.spilledTurns += crossing
+            self.newerSpilledIDs.subtract(crossing.map(\.id))
+            self.spilledTurnIDs.formUnion(crossing.map(\.id))
+            self.newerOnDisk = max(0, self.newerOnDisk - moved)
+            self.turnsOnDisk += moved
+            self.refreshEarlierHistory()
+            let page = await newerSpill.popBottom()
+            self.isSeeking = false
+            self.restoreNewer(page.reversed())
+        }
         return true
     }
 
@@ -2488,5 +2707,30 @@ extension AgentChatStore {
     /// "Starting Claude…"; the Mac's default agent, not named yet, is "Starting chat…".
     public static func startingText(_ summary: AgentSessionSummary) -> String {
         summary.harness.isEmpty ? "Starting chat…" : "Starting \(summary.agentName)…"
+    }
+}
+
+/// One view's part in ``AgentChatStore/reading``: the store it reads (stopped when the view shows
+/// another store or goes away), and the rule for when a person reads a chat.
+@MainActor
+final class ChatReader {
+    private weak var store: AgentChatStore?
+
+    /// A person reads the chat: its view is on screen and is the page they look at (not a
+    /// neighbour page, the tab grid or a terminal's hidden chat face), nothing it presents covers
+    /// it (a sheet, a file preview), the app is active and the view is at its newest row.
+    nonisolated static func reads(onScreen: Bool, active: Bool, following: Bool, faceHidden: Bool, pageAway: Bool,
+                                  covered: Bool = false) -> Bool {
+        onScreen && active && following && !faceHidden && !pageAway && !covered
+    }
+
+    func show(_ store: AgentChatStore, reading: Bool) {
+        if let old = self.store, old !== store { old.setReading(false, by: ObjectIdentifier(self)) }
+        self.store = store
+        store.setReading(reading, by: ObjectIdentifier(self))
+    }
+
+    isolated deinit {
+        store?.setReading(false, by: ObjectIdentifier(self))
     }
 }

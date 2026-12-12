@@ -1,0 +1,21 @@
+{
+  "about": "A reply's table opened in a narrow split chat over a picture, then Escape (#76597: the chat drew through the panel, the title read Markdown, Escape left the panel open).",
+  "config": {"appearance": {"background": "dore-leviathan"}},
+  "window": "40,40,1180,820",
+  "chat": {"prompt": "surfaces-tour", "selector": ".acpmux-scroll .cv-table-block", "text": "Level"},
+  "steps": [
+    {"action": "splitRight"},
+    {"action": "focusLeft"},
+    {"page": "scroll", "selector": ".cv-table-block", "block": "center"},
+    {"shot": "1-chat"},
+    {"page": "hover", "selector": ".cv-table-block"},
+    {"page": "click", "selector": ".cv-table-block button[aria-label='Open table']"},
+    {"page": "wait", "selector": ".acpmux-artifact .cv-table", "timeout_ms": 10000},
+    {"record": "panel_title", "text": ".acpmux-artifact-title"},
+    {"record": "covers_attr", "count": ".acpmux-shell[data-artifact-covers]"},
+    {"shot": "2-open"},
+    {"key": "escape"},
+    {"record": "escape_closed", "count": ".acpmux-artifact", "until": 0, "timeout": 5},
+    {"shot": "3-escape"}
+  ]
+}

@@ -4,6 +4,27 @@ use super::Example;
 
 pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
+        "mac",
+        &[
+            ("List the folders other machines may read here", "acpmux mac grants"),
+            ("Stop one read grant at once", "acpmux mac revoke g-3f9a2c1d"),
+        ],
+    ),
+    (
+        "mac grants",
+        &[
+            ("List read grants and the asks waiting in the app", "acpmux mac grants"),
+            ("List them as JSON for a script", "acpmux mac grants --json"),
+        ],
+    ),
+    (
+        "mac revoke",
+        &[
+            ("Stop a read grant at once", "acpmux mac revoke g-3f9a2c1d"),
+            ("Drop a pending ask", "acpmux mac revoke ask-7b21e0c4"),
+        ],
+    ),
+    (
         "machine",
         &[
             ("Check every machine's health before remote work", "acpmux machine status"),

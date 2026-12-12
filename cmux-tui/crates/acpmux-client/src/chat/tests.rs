@@ -3,7 +3,7 @@ use crate::wire::{ChatDelta, HelloReply, Limits, OpenRow, QueueHead, ReplayMark,
 use serde_json::{Value, json};
 
 fn hello(limits: Limits) -> Vec<u8> {
-    Frame::json(FrameKind::Hello, &HelloReply { daemon_id: "d".into(), limits }).unwrap().encode()
+    Frame::json(FrameKind::Hello, &HelloReply::new("d", limits)).unwrap().encode()
 }
 
 fn ready_with(limits: Limits) -> Client<Value> {

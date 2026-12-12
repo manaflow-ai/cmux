@@ -419,7 +419,7 @@ impl Mux {
             journal_event_changed: Condvar::new(),
             reconnect_checkpoint_skip_reported: AtomicBool::new(false),
             journal_retention: Default::default(),
-            diagnostic_reporter: OnceLock::new(),
+            diagnostic_sinks: Default::default(),
             pending_diagnostics: Mutex::new(Vec::new()),
             #[cfg(test)]
             journal_segment_prepare_hook: Mutex::new(None),

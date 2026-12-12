@@ -46,8 +46,11 @@ import Testing
             // Lucas 2026-11-15: the tab's ratio on the button's own side, one shape at every density.
             #expect(chrome.reloadButton.layer?.cornerRadius == Metrics.buttonCornerRadius(proportionalTo: drawn),
                     "hover corner \(String(describing: chrome.reloadButton.layer?.cornerRadius))")
-            #expect(abs(OmnibarStyle.toolbarIconSize * DensityTokens.toolbarGlyphInkRatio
-                - Metrics.tokens.toolbarGlyphSize * DensityTokens.toolbarGlyphInkRatio) < 0.001)
+            let toolbarBoxes: [DensityPreset: CGFloat] = [
+                .ultraCompact: 18.5, .compact: 21.0, .cozy: 22.5, .comfortable: 24.0, .spacious: 26.5,
+            ]
+            #expect(OmnibarStyle.toolbarIconSize == toolbarBoxes[preset],
+                    "\(preset): toolbar icon box is \(OmnibarStyle.toolbarIconSize), want \(String(describing: toolbarBoxes[preset]))")
         }
     }
 
@@ -98,13 +101,12 @@ import Testing
         }
     }
 
-    /// tabs.patch (tab_close_button.cc): the x's hover is a rounded rect, not Chrome's circle: Helium's 14 pt square with
-    /// a 4 pt corner at Default (`HeliumTabCloseButtonTests` checks every density).
-    @Test func tabCloseHoverIsHeliumsRoundedSquare() {
+    /// The x's hover is a proportional rounded square matching workspace row controls (20 pt at Default).
+    @Test func tabCloseHoverIsWorkspaceRowRoundedSquare() {
         DensityTokens.$scoped.withValue(DensityPreset.cozy.tokens) {
             let metrics = TabStripMetrics.standard
-            // tab_close_button.cc: a 4 pt rounded square, the 14 pt visible square itself on a tab under 32 pt.
-            #expect(metrics.closePlateSide == 14 && metrics.closeCornerRadius == 4)
+            let side = Metrics.rowControlSize(rowHeight: metrics.tabHeight)
+            #expect(metrics.closePlateSide == side && metrics.closeCornerRadius == Metrics.buttonCornerRadius(proportionalTo: side))
             #expect(metrics.closeCornerRadius < metrics.closePlateSide / 2, "a rounded square, not a circle")
         }
     }

@@ -64,6 +64,7 @@ one move pool per push with the new-file rule (move_pools).
   scripts/cmux-next/guardrails.py                    # what HEAD adds over origin/feat-cmux-next
   scripts/cmux-next/guardrails.py --base A --head B   # exactly what B adds over A
   scripts/cmux-next/guardrails.py --list
+  scripts/cmux-next/guardrails.py --tree-hits quiet-write,store-scan   # a line rule's hits in the whole tree (base debt)
 """
 from __future__ import annotations
 
@@ -187,6 +188,7 @@ class Version:
     memo: dict = field(default_factory=dict)
     types: "GenericTypes | None" = None
     main_default: bool = True
+    observed: "ObservedTypes | None" = None  # the `@Observable` classes at that side's revision (quiet-write)
 
 
 @dataclass
@@ -208,18 +210,20 @@ class FileChange:
     base_anchors: set[int] = field(default_factory=set)
     head_main: bool = True
     base_main: bool = True
+    head_observed: "ObservedTypes | None" = None
+    base_observed: "ObservedTypes | None" = None
 
     @property
     def head(self) -> Version:
         changed = {a.number for a in self.added}
         return Version(self.path, self.head_lines, changed, changed | self.head_anchors, types=self.head_types,
-                       main_default=self.head_main)
+                       main_default=self.head_main, observed=self.head_observed)
 
     @property
     def base(self) -> Version:
         changed = {r.number for r in self.removed}
         return Version(self.path, self.base_lines, changed, changed | self.base_anchors, types=self.base_types,
-                       main_default=self.base_main)
+                       main_default=self.base_main, observed=self.base_observed)
 
 
 @dataclass
@@ -2077,6 +2081,13 @@ def unguarded_plist_read(version: Version, index: int) -> tuple[bool, list[int]]
     return not guarded, [j + 1 for j in window + list(range(index + 1, last + 1))]
 
 
+# default-closure-await: `name: Type = { ... await ... }` in a parameter list (a `let` or `var` with a closure value is a
+# statement, not a default argument, also one inside a closure argument of the same line). One line: a default closure
+# that awaits on a later line, or after a nested brace, is not seen.
+DEFAULT_CLOSURE_AWAIT = (r"^(?!\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:\w+\s+)*?(?:let|var)\b).*?(?<!let\s)(?<!var\s)\b\w+\s*:\s*"
+                         r"(?:(?!\b(?:let|var)\b)[^=;{])*=\s*\{[^{}]*\bawait\b")
+
+
 RULES = (
     Rule("unchecked-sendable", "`@unchecked Sendable` / `nonisolated(unsafe)` without a safety argument",
          "it switches off the data-race checker; without a written argument nobody can review it",
@@ -2159,6 +2170,20 @@ RULES = (
          "# plist-exists: <what made the file just above>",
          matcher_rule(Matcher(PLIST_PRINT, PLIST_ALLOW, unguarded_plist_read, shell_code, shell_escape_window)),
          scope=("scripts/", ".github/workflows/")),
+    Rule("default-closure-await", "An async closure that awaits, written as a default argument",
+         "the compiler copies a public function's default argument into every module that calls it, and that copy of "
+         "an async closure has lost its isolation and its hop back to the caller's actor (Swift 6.3.3 and 6.4.2 with "
+         "NonisolatedNonsendingByDefault, Debug and Release). The caller trusts a nonisolated(nonsending) callee to "
+         "return on the caller's actor and does not hop either, so a @MainActor function goes on on the cooperative "
+         "pool after the await: a data race, and a trap at the first isolation check (cmux NIGHTLY crashed at every "
+         "launch, #76652: `BrowserHostProvider.init`'s default `dial`). An internal function's default is not copied "
+         "today; the rule reads every access level, since `public` arrives later without a look at the defaults",
+         "make the parameter optional with `= nil` and build the default in the body: `self.dial = dial ?? { try await "
+         "... }` (a body is never copied); a default that is a function reference (`= Type.function`) is fine too. For "
+         "work that never runs on the caller's actor, say so in the stored type (`@concurrent`): the caller then hops "
+         "back itself",
+         "// default-closure-allow: <why this closure cannot leave its caller's actor>",
+         line_rule(DEFAULT_CLOSURE_AWAIT, "default-closure-allow:")),
     Rule("raw-observation", "A direct `withObservationTracking` outside the tracked wrappers",
          "the test that keeps a local change O(changed items) (NewTabWakesDoNotGrowWithSessionTests) counts only the "
          "trackings the wrappers arm (CmuxNextCompat `ObservationWakes`): an observer on a raw call can read the whole "
@@ -2322,6 +2347,727 @@ RULES = (
          scope=(APP,),
          net=True),
 )
+
+
+# ---------------------------------------------------------------- session-scale wakes (perf classes, 2026-12-03)
+# A session of about 1,200 workspaces kept its main thread busy in 95% of the samples while the person did nothing.
+# No one bug: a few classes of small mistakes, each in many places, all breaking one law: a change that touches one
+# item does work that grows with the session. These rules refuse the classes a line can show (scripts/cmux-next/
+# guardrails.py --tree-hits RULE lists today's hits; base debt never refuses, as for every line rule). The classes
+# no lexical rule can see are guarded by their effect: `ObservationWakes` (NewTabWakesDoNotGrowWithSessionTests) and
+# scripts/cmux-next/scale-interaction-bench.py (plans/cmux-next/main-thread-scheduling.md 1.4).
+#
+# The file is read as one string of code (observation_text: comments dropped, string contents blanked), so a
+# declaration, a closure or a condition may span lines.
+TYPE_OPENER = re.compile(r"(?<![\w.@])(?P<kw>class|struct|enum|actor|extension|protocol)\s+"
+                         r"(?!(?:func|var|let|subscript|init|deinit|override|static|final|private)\b)(?P<name>[A-Za-z_][\w.]*)")
+FUNCTION_HEAD = re.compile(r"(?<![\w.])(?:func\s+[^\s(<]+|init\s*[?!]?|deinit|subscript|get|set|didSet|willSet|_modify|_read)"
+                           r"(?![\w])")
+STORED_VAR = re.compile(r"(?<![\w.])var\s+(?P<name>[A-Za-z_]\w*)\s*(?::\s*(?P<type>[^={]+?))?\s*(?:=(?P<init>[^{]*?))?\s*"
+                        r"(?P<brace>\{)?\s*$")
+COLLECTION_TYPE = re.compile(r"^\s*(?:\[|(?:Swift\.)?(?:Set|Dictionary|Array|ContiguousArray|OrderedSet|OrderedDictionary)\s*<)")
+COLLECTION_INIT = re.compile(r"^\s*(?:\[|(?:Set|Dictionary|Array|ContiguousArray|OrderedSet|OrderedDictionary)\b"
+                             r"\s*(?:<[^>]*>)?\s*\()")
+OBSERVABLE_CLASS = re.compile(r"@Observable(?![\w])(?:\s+(?:@\w+(?:\([^()]*\))?|public|package|internal|private|"
+                              r"fileprivate|open|final|nonisolated))*\s+class\s+(?P<name>[A-Za-z_]\w*)")
+
+
+class TypeSpan(NamedTuple):
+    """One type or extension body in a file's code string: its keyword, its (last) name, the declaration's start,
+    the body's `{` and the position of its `}`."""
+    kw: str
+    name: str
+    head: int
+    brace: int
+    end: int
+
+
+def type_spans(text: ObservationText) -> list[TypeSpan]:
+    """Every type and extension body of TEXT, in source order (an `extension A.B` is named `B`)."""
+    code, spans = text.code, []
+    for match in TYPE_OPENER.finditer(code):
+        brace = code.find("{", match.end())
+        if brace < 0 or any(c in code[match.end():brace] for c in "};=") \
+                or (match.group("kw") == "class" and re.match(r"\s*(?:func|var|let)\b", code[match.end():])):
+            continue
+        spans.append(TypeSpan(match.group("kw"), match.group("name").rsplit(".", 1)[-1], match.start(), brace,
+                              matching(code, brace)))
+    return spans
+
+
+def innermost_type(spans: list[TypeSpan], pos: int) -> TypeSpan | None:
+    inner = None
+    for span in spans:
+        if span.brace < pos < span.end:
+            inner = span  # source order: a later span that holds POS is nested in the earlier one
+    return inner
+
+
+@functools.lru_cache(maxsize=16)
+def _brace_tree(code: str) -> tuple[list[int], list[int], list[int]]:
+    """Every `{` of CODE in order, the position of its `}` (len(code) when unclosed) and its parent's index (-1)."""
+    opens: list[int] = []
+    closes: list[int] = []
+    parent: list[int] = []
+    stack: list[int] = []
+    for match in re.finditer(r"[{}]", code):
+        if match.group() == "{":
+            parent.append(stack[-1] if stack else -1)
+            stack.append(len(opens))
+            opens.append(match.start())
+            closes.append(len(code))
+        elif stack:
+            closes[stack.pop()] = match.start()
+    return opens, closes, parent
+
+
+def enclosing_braces(code: str, pos: int, stop: int = 0) -> list[int]:
+    """The positions of the `{` blocks open at POS, innermost first (back to STOP). Every block that holds POS is
+    the last `{` before POS or one of its ancestors, so a lookup costs the nesting depth, not the file."""
+    opens, closes, parent = _brace_tree(code)
+    found, k = [], bisect.bisect_left(opens, pos) - 1
+    while k >= 0 and opens[k] >= stop:
+        if closes[k] >= pos:
+            found.append(opens[k])
+        k = parent[k]
+    return found
+
+
+def block_head(code: str, brace: int) -> str:
+    """The code before the `{` at BRACE back to the previous statement boundary (`{`, `}` or `;` outside brackets):
+    a declaration's signature, a control statement's condition or the call a trailing closure belongs to."""
+    depth, i = 0, brace - 1
+    while i >= 0:
+        c = code[i]
+        if c in ")]":
+            depth += 1
+        elif c in "([":
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and c in "{};":
+            break
+        i -= 1
+    return code[i + 1:brace]
+
+
+def enclosing_function(code: str, pos: int, stop: int = 0) -> tuple[int, str] | None:
+    """(the `{` of the function, initializer or accessor POS is in, its head), or None at type level."""
+    for brace in enclosing_braces(code, pos, stop):
+        head = block_head(code, brace)
+        if FUNCTION_HEAD.search(head) and not re.search(r"\b(?:if|guard|while|for|switch)\b", head.split("(")[0]):
+            return brace, head
+    return None
+
+
+def type_members(code: str, span: TypeSpan) -> list[tuple[int, str]]:
+    """(position, text) of each depth-1 statement of SPAN's body, attribute-only lines joined to the next."""
+    out, depth, start, pending = [], 0, span.brace + 1, ""
+    for i in range(span.brace + 1, span.end + 1):
+        c = code[i] if i < span.end else "\n"
+        if c in "{([":
+            depth += 1
+        elif c in "})]":
+            depth -= 1
+        if depth == 0 and (c in ";\n" or i == span.end):
+            statement = code[start:i].strip()
+            if statement:
+                if re.fullmatch(r"(?:@\w+(?:\([^()]*\))?\s*)+", statement):
+                    pending += statement + " "
+                else:
+                    out.append((start + len(code[start:i]) - len(code[start:i].lstrip()) - len(pending),
+                                pending + statement))
+                    pending = ""
+            start = i + 1
+    return out
+
+
+class ObservedStore(NamedTuple):
+    """An `@Observable` class: its name and its observed stored collections {name: position of the declaration}."""
+    name: str
+    collections: dict[str, int]
+
+
+def observed_stores(text: ObservationText) -> dict[str, ObservedStore]:
+    """{class name: ObservedStore} for each `@Observable` class TEXT declares."""
+    code, found = text.code, {}
+    spans = type_spans(text)
+    for match in OBSERVABLE_CLASS.finditer(code):
+        span = next((s for s in spans if s.head <= match.end() <= s.brace and s.name == match.group("name")), None)
+        if span is None:
+            continue
+        collections = {}
+        for pos, statement in type_members(code, span):
+            if "@ObservationIgnored" in statement or re.search(r"\b(?:static|class|lazy|let)\b(?!\s*\()",
+                                                                statement.split("var", 1)[0]):
+                continue
+            decl = STORED_VAR.search(statement.split("{", 1)[0] + ("{" if "{" in statement else ""))
+            if decl is None or not re.match(r"^(?:@\w+(?:\([^()]*\))?\s+|(?:public|package|internal|private|fileprivate|"
+                                            r"open|final|nonisolated)(?:\(set\))?\s+)*var\b", statement):
+                continue
+            body = statement.split("{", 1)[1] if "{" in statement else ""
+            if decl.group("brace") and decl.group("init") is None and not re.match(r"\s*(?:didSet|willSet)\b", body):
+                continue  # computed
+            kind, init = decl.group("type") or "", decl.group("init") or ""
+            if COLLECTION_TYPE.match(kind) or (not kind and COLLECTION_INIT.match(init)):
+                collections[decl.group("name")] = pos + statement.index(decl.group("name"), statement.index("var"))
+        found[span.name] = ObservedStore(span.name, collections)
+    return found
+
+
+class ObservedTypes:
+    """Which `@Observable` classes hold which observed stored collections, at one revision (the quiet-write rule).
+
+    KNOWN holds the classes the push's own files declare at that revision. A class an extension names that KNOWN
+    lacks is looked up once in the revision's `Name.swift` files (CLAUDE.md: one major type per file, named after
+    the type), as GenericTypes does; a class declared in a file of another name is not found (fail open).
+    """
+
+    def __init__(self, repo: Path | None, rev: str | None, texts: list[str], complete: bool = False):
+        self.repo, self.rev = repo, rev
+        self.texts = [text for text in texts if "@Observable" in text]
+        self.known: dict[str, ObservedStore] | None = None
+        self.complete = complete  # TEXTS hold every Sources file (--tree-hits): a name they lack is not looked up
+        self.looked: dict[str, ObservedStore | None] = {}
+        self.tree: list[str] | None = None
+
+    def get(self, name: str) -> ObservedStore | None:
+        if self.known is None:  # parsed on the first extension with a candidate write, not per push
+            self.known = {}
+            for text in self.texts:
+                self.known.update(observed_stores(observation_text(Version("", text.split("\n"), set()))))
+        if name in self.known or self.complete:
+            return self.known.get(name)
+        if name not in self.looked:
+            self.looked[name] = self.declared(name)
+        return self.looked[name]
+
+    def declared(self, name: str) -> ObservedStore | None:
+        if self.repo is None or self.rev is None:
+            return None
+        if self.tree is None:
+            self.tree = git(self.repo, "ls-tree", "-r", "--name-only", self.rev, "--", SOURCES, check=False).split("\n")
+        paths = [p for p in self.tree if p.rsplit("/", 1)[-1] == f"{name}.swift"]
+        for text in blobs(self.repo, [(self.rev, p) for p in paths]).values():
+            store = observed_stores(observation_text(Version("", text.split("\n"), set()))).get(name)
+            if store is not None:
+                return store
+        return None
+
+
+# ---- quiet-write (class A)
+# A write to an observed stored property notifies every observer that read it, whether or not the value changed:
+# `removeValue(forKey:)` of an absent key, `[key] = nil` of an absent key, `x = x.filter { }` that kept everything,
+# `removeAll(where:)` that matched nothing, `remove(_:)` of a missing member. Observation cannot tell; the write is
+# the wake (CloudFrontedChats.gone: 13% of the busy samples, every closed tab re-ran every sidebar row).
+QUIET_WRITE_ALLOW = re.compile(r"//\s*quiet-write-allow:\s*\S")
+QUIET_WRITE_LINE = re.compile(r"\.\s*(?:removeValue\s*\(\s*forKey|removeAll\s*\(\s*where|remove\s*\((?!\s*at\s*:))"
+                              r"|\]\s*=\s*nil\b|=\s*(?:self\s*\.\s*)?\w+\s*\.\s*filter\b")
+# A condition, or a loop over a sequence (`for key in gone`, where `gone` came from the collection): either reads it.
+CONDITION = re.compile(r"(?<![\w.])(?:if|guard|while|where|switch|for)\b(?P<cond>[^{]*)")
+RECEIVER = r"(?:(?<=self\.)|(?<=self\?\.)|(?<=self!\.)|(?<![\w.$]))"
+
+
+def quiet_writes(code: str, name: str, start: int, end: int) -> list[tuple[int, str, str]]:
+    """(position, kind, key text) of each write to the observed collection NAME of `self` in CODE[START:END] that may
+    change nothing. A toggle (`if xs.remove(x) == nil { xs.insert(x) }`) always changes it and is left out."""
+    out = []
+    head = RECEIVER + re.escape(name)
+    for match in re.finditer(head + r"\s*\.\s*(?P<call>removeValue\s*\(\s*forKey\s*:|removeAll\s*\(\s*where\s*:|"
+                             r"remove\s*\((?!\s*at\s*:))", code[:end]):
+        if match.start() < start:
+            continue
+        close = matching(code, code.index("(", match.start("call")))
+        after = code[close + 1:close + 200]
+        toggle = re.match(r"\s*==\s*nil\s*\{", after)
+        if toggle and re.search(RECEIVER + re.escape(name) + r"\s*\.\s*insert\s*\(", after[:matching(after, toggle.end() - 1)]):
+            continue
+        out.append((match.start(), match.group("call").split("(")[0].strip(), code[match.end():close].strip()))
+    for match in re.finditer(head + r"\s*\[", code[:end]):
+        if match.start() < start:
+            continue
+        close = matching(code, match.end() - 1)
+        if re.match(r"\s*=\s*nil\b", code[close + 1:close + 12]):
+            out.append((match.start(), "[key] = nil", code[match.end():close].strip()))
+    for match in re.finditer(head + r"\s*=\s*(?:self\s*\.\s*)?" + re.escape(name) + r"\s*\.\s*filter\b", code[:end]):
+        if match.start() >= start:
+            out.append((match.start(), "= filter", ""))
+    return out
+
+
+def just_added(code: str, name: str, body: int, pos: int, key: str) -> bool:
+    """Whether the function, between its `{` at BODY and POS, put KEY into NAME (`xs[key] = v`, `xs.insert(key)`): the
+    removal then undoes that write, so it changes the value (a `defer { busy.remove(key) }` after `busy.insert(key)`)."""
+    if not key:
+        return False
+    key = re.escape(key)
+    pattern = re.compile(RECEIVER + re.escape(name) + rf"\s*(?:\[\s*{key}\s*\]\s*=(?!=)\s*(?!nil\b)|\.\s*insert\s*\(\s*{key}\s*\))")
+    for match in pattern.finditer(code, body, pos):
+        # Only a write whose block holds the removal too: one in a sibling branch (`if on { xs.insert(x) } else {
+        # xs.remove(x) }`) did not run before it.
+        block = (enclosing_braces(code, match.start(), body) or [body])[0]
+        if matching(code, block) > pos:
+            return True
+    return False
+
+
+def quiet_write_guarded(code: str, name: str, body: int, pos: int) -> bool:
+    """Whether a condition between the function's `{` at BODY and POS reads NAME, or a local made from NAME there."""
+    before = code[body:pos]
+    names = {name}
+    for bound in re.finditer(r"\b(?:let|var)\s+(\w+)\s*(?::[^=]*)?=([^\n;]*)", before):
+        if re.search(rf"\b{re.escape(name)}\b", bound.group(2)):
+            names.add(bound.group(1))
+    reads = re.compile(r"\b(?:" + "|".join(re.escape(n) for n in names) + r")\b")
+    for match in CONDITION.finditer(before):
+        if reads.search(match.group("cond")):
+            return True
+    # The write is itself the else branch of a read: `x[k] == nil ? ... : write`, `cond && x.contains(k)`.
+    line_start = before.rfind("\n") + 1
+    return bool(re.search(r"(?:\?|&&|\|\|)", before[line_start:]) and reads.search(before[line_start:]))
+
+
+def shadowed(code: str, name: str, function: tuple[int, str] | None, pos: int) -> bool:
+    """Whether NAME at POS (no `self.`) is a local or a parameter of the enclosing function, not the property."""
+    if re.search(r"self\s*[?!]?\s*\.\s*$", code[max(0, pos - 8):pos]):
+        return False
+    if function is None:
+        return False
+    brace, head = function
+    if re.search(rf"[(,]\s*(?:\w+\s+)?{re.escape(name)}\s*:", head):
+        return True
+    return bool(re.search(rf"\b(?:let|var)\s+(?:\([^)]*\b)?{re.escape(name)}\b|\b{re.escape(name)}\s*(?:,\s*\w+\s*)*\bin\b",
+                          code[brace:pos]))
+
+
+def quiet_write_hits(version: Version) -> dict[int, list[int]]:
+    """{0-based line: 1-based context lines} for each write in VERSION to an observed stored collection of an
+    `@Observable` class (declared here, or found by ObservedTypes for an extension) that may change nothing: no
+    condition before it in its function reads the collection. Writes in `init` and `deinit` notify nobody."""
+    memo = version.memo.get("quiet-write")
+    if memo is not None:
+        return memo
+    hits: dict[int, list[int]] = {}
+    text = observation_text(version)
+    code = text.code
+    if not QUIET_WRITE_LINE.search(code):
+        version.memo["quiet-write"] = hits
+        return hits
+    local = observed_stores(text)
+    resolver = version.observed
+    for span in _spans(version):
+        if span.kw not in ("class", "extension"):
+            continue
+        if not QUIET_WRITE_LINE.search(code, span.brace, span.end):
+            continue
+        store = local.get(span.name) or (resolver.get(span.name) if span.kw == "extension" and resolver else None)
+        if store is None or not store.collections:
+            continue
+        for name, declared in store.collections.items():
+            for pos, kind, key in quiet_writes(code, name, span.brace, span.end):
+                if innermost_type(_spans(version), pos) is not span:
+                    continue
+                function = enclosing_function(code, pos, span.brace)
+                if function is None or re.search(r"(?<![\w.])(?:init|deinit)\b", function[1]) and not re.search(
+                        r"\bfunc\b", function[1]):
+                    continue
+                if shadowed(code, name, function, pos) or quiet_write_guarded(code, name, function[0], pos) \
+                        or just_added(code, name, function[0], pos, key):
+                    continue
+                context = [text.line(span.head) + 1, text.line(function[0]) + 1]
+                if span.name in local:  # the declaration and the line above it (an `@ObservationIgnored` a push drops)
+                    context += [text.line(declared) + 1, text.line(declared)]
+                hits.setdefault(text.line(pos), list(range(context[1], text.line(pos) + 1)) + context)
+    version.memo["quiet-write"] = hits
+    return hits
+
+
+def _spans(version: Version) -> list[TypeSpan]:
+    spans = version.memo.get("type-spans")
+    if spans is None:
+        spans = version.memo["type-spans"] = type_spans(observation_text(version))
+    return spans
+
+
+def quiet_observed_write(version: Version, index: int) -> tuple[bool, list[int]]:
+    context = quiet_write_hits(version).get(index)
+    return (context is not None, context or [])
+
+
+# ---- observable-generic (class C)
+# An `@Observable` class generic by its own parameters or by context (nested in a generic type, an extension of one or
+# a generic function): the macro's accessors pass `\.property` key paths to the registrar, and a key path through a
+# generic type is instantiated at run time on every access (`swift_getKeyPath`), not once as a static object. One such
+# class (ObservedMap, read per sidebar row) cost 10% of the busy main thread at 1,200 workspaces. The class is found as
+# generic-class-deinit finds it (swift_scope.generic_context).
+OBSERVABLE_GENERIC_ALLOW = re.compile(r"//\s*observable-generic-allow:\s*\S")
+ATTRIBUTES_ONLY = re.compile(rf"^\s*(?:{ATTRIBUTE}\s*)+$")
+
+
+def generic_observable(version: Version, index: int) -> tuple[bool, list[int]]:
+    """Whether line INDEX declares an `@Observable` class that is generic by itself or by context (and the 1-based
+    lines that make it so: its attribute lines and the generic declarations around it)."""
+    lines = version.lines
+    code = code_of(lines[index])
+    match = CLASS_DECL.search(code)
+    if match is None:
+        return False, []
+    keyword = match.start("kw")
+    attributes, j = code[:keyword], index - 1
+    while j >= 0 and (COMMENT_LINE.match(lines[j]) or ATTRIBUTES_ONLY.match(code_of(lines[j]))):
+        attributes = code_of(lines[j]) + " " + attributes
+        j -= 1
+    if not re.search(r"@Observable(?![\w])", attributes):
+        return False, []
+    if "generic" not in version.memo:
+        version.memo["generic"] = swift_scope.generic_names("\n".join(lines))
+    local, types = version.memo["generic"], version.types
+    own = GENERIC_TYPE.match(code, keyword) is not None
+    context = swift_scope.generic_context(lines, index, code[:keyword],
+                                          lambda name: name in local or (types is not None and name in types))
+    if not own and not context:
+        return False, []
+    return True, [number for number, _ in context] + list(range(j + 2, index + 2))
+
+
+# ---- per-call-formatter / hot-path-ffi (class D)
+# A formatter or a regular expression made per call: its init loads locale data or compiles the pattern each time (a
+# date formatter per Home row). A JSON encode, an FFI call and a JSON decode per call (`isNewTabPage` per sidebar row
+# per pass: 1.7%; WindowRules.call made a new encoder and decoder per call). The formatters are refused in any function
+# body (a `static let`, a stored property's initializer, an `init` and file scope make one per process or per
+# instance); the JSON coders and FFI rule calls, common in one-shot paths (500+ of each), only in a function marked
+# `// perf-hot:` or in a list row view (row_spans), the places a reader knows run per item.
+FORMATTER_ALLOW = re.compile(r"//\s*per-call-formatter-allow:\s*\S")
+FORMATTER = re.compile(r"(?<![\w.])(?:(?:DateFormatter|NumberFormatter|ISO8601DateFormatter|RelativeDateTimeFormatter|"
+                       r"DateComponentsFormatter|DateIntervalFormatter|ByteCountFormatter|MeasurementFormatter|ListFormatter|"
+                       r"PersonNameComponentsFormatter)\s*\(\s*\)|(?P<regex>NSRegularExpression\s*\(\s*pattern\s*:|Regex\s*\())")
+HOT_FFI_ALLOW = re.compile(r"//\s*hot-path-ffi-allow:\s*\S")
+HOT_FFI = re.compile(r"(?<![\w.])(?:JSONEncoder|JSONDecoder|PropertyListEncoder|PropertyListDecoder)\s*\(\s*\)"
+                     r"|(?<![\w.])\w*(?:FFI|Rules)\s*(?:\(\s*\))?\s*\.\s*(?:call|callData)\s*[(<]|\bWindowRules\s*\(\s*\)\s*\.")
+COMPUTED_HEAD = re.compile(r"(?<![\w.])var\s+\w+\s*:[^=]*$")
+
+
+def function_body_of(version: Version, pos: int) -> tuple[int, str] | None:
+    """The function, accessor or computed property whose body holds POS (an `init` or `deinit` counts as none: it runs
+    once per instance), or None at file or type level (a `static let`, a stored property's initializer)."""
+    code = observation_text(version).code
+    for brace in enclosing_braces(code, pos):
+        head = block_head(code, brace)
+        if re.search(r"(?<![\w.])(?:init\s*[?!]?\s*[(<]|deinit\b)", head) and not re.search(r"\bfunc\b", head):
+            return None
+        if (FUNCTION_HEAD.search(head) and not re.search(r"\b(?:if|guard|while|for|switch)\b", head.split("(")[0])) \
+                or COMPUTED_HEAD.search(head):
+            return brace, head
+    return None
+
+
+def literal_pattern(code: str, start: int, function: int) -> bool:
+    """Whether the regex built at START takes a pattern known when the code is written: a string literal, or a local
+    `let` bound to one in the function from FUNCTION on (a pattern from an argument cannot be made once)."""
+    paren = code.find("(", start)
+    arg = code[paren + 1:matching(code, paren)]
+    arg = re.sub(r"^\s*pattern\s*:\s*", "", arg).strip()
+    if re.match(r'^#*"', arg):
+        return True
+    name = re.match(r"^(\w+)\s*$", arg)
+    return bool(name and re.search(rf"\blet\s+{re.escape(name.group(1))}\s*(?::[^=]*)?=\s*#*\"", code[function:start]))
+
+
+def per_call_formatter(version: Version, index: int) -> tuple[bool, list[int]]:
+    """Whether line INDEX makes a formatter (or a regex from a known pattern) inside a function body."""
+    hits = version.memo.get("per-call-formatter")
+    if hits is None:
+        text = observation_text(version)
+        hits = {}
+        for match in FORMATTER.finditer(text.code):
+            function = function_body_of(version, match.start())
+            if function is None or (match.group("regex") and not literal_pattern(text.code, match.start(), function[0])):
+                continue
+            hits.setdefault(text.line(match.start()), [text.line(function[0]) + 1])
+        version.memo["per-call-formatter"] = hits
+    context = hits.get(index)
+    return (context is not None, context or [])
+
+
+def hot_path_ffi(version: Version, index: int) -> tuple[bool, list[int]]:
+    """Whether line INDEX (a JSON coder or an FFI rules call) is in a `// perf-hot:` function or a list row view (and the
+    1-based line of that marker or row declaration: a push that adds the marker around old code judges it)."""
+    spans = version.memo.get("hot-spans")
+    if spans is None:
+        spans = [(m.span, m.line) for m in perf_hot_markers(version.lines) if m.span is not None]
+        spans += [((first, last), first) for first, last in row_spans(version)]
+        version.memo["hot-spans"] = spans
+    for (first, last), marker in spans:
+        if first <= index + 1 <= last:
+            return True, [marker, first]
+    return False, []
+
+
+# ---- store-scan (class G)
+# A find by id over every workspace (or every tab of every workspace) of the store, where the store answers the same
+# question from its index: per sidebar row or per action it is O(session) each time (`allWorkspaces.first(where:)`,
+# `workspaces.flatMap(\.screens).first`). Only a find on the store's own collections (a `store.`, `machines.` or
+# `topology.` chain, or `workspaces` in DaemonStore itself) whose predicate compares an indexed key (`id`, `resourceID`,
+# `key`) or holds a tab or screen; a sidebar group's own list, a wire reply's list and an index position
+# (`firstIndex`) have no index and pass.
+STORE_SCAN_ALLOW = re.compile(r"//\s*store-scan-allow:\s*\S")
+STORE_SCAN_LINE = re.compile(r"\b(?:workspaces|allWorkspaces)\b")
+STORE_FIND = re.compile(r"\b(?P<name>workspaces|allWorkspaces)\b(?:\s*\(\s*\))?(?P<chain>(?:\s*\.\s*(?:lazy|values)\b|\s*\.\s*flatMap\s*"
+                        r"\(\s*\\\s*\.\s*(?:screens|panes|tabs)\s*\))*)\s*\.\s*(?P<op>first|last|contains|filter)\s*(?:\(\s*where\s*:\s*)?(?=\{)")
+STORE_OWNERS = frozenset({"store", "machines", "topology"})
+INDEXED_KEY = re.compile(r"\.\s*(?:id|resourceID|key)\b(?:\s*[?!]?\s*\.\s*rawValue)?\s*==|==\s*\$0\s*\.\s*(?:id|resourceID|key)\b|===")
+
+
+def store_scan_hits(version: Version) -> dict[int, list[int]]:
+    hits = version.memo.get("store-scan")
+    if hits is not None:
+        return hits
+    text = observation_text(version)
+    code, hits = text.code, {}
+    for match in STORE_FIND.finditer(code):
+        names = chain_names(code, match.start("name") + len(match.group("name")))
+        owner = names[1] if len(names) > 1 else None
+        in_store = owner is None and (innermost_type(_spans(version), match.start()) or TypeSpan("", "", 0, 0, 0)).name == "DaemonStore"
+        if not (owner in STORE_OWNERS or match.group("name") == "allWorkspaces" or in_store):
+            continue
+        brace = code.find("{", match.end() - 1)
+        predicate = code[brace:matching(code, brace)]
+        if not INDEXED_KEY.search(predicate) or re.search(r"\b\w*Groups\b", predicate):
+            continue
+        hits.setdefault(text.line(match.start()), [])
+    version.memo["store-scan"] = hits
+    return hits
+
+
+def store_scan(version: Version, index: int) -> tuple[bool, list[int]]:
+    return (index in store_scan_hits(version), [])
+
+
+# ---- item-shared-read (class B)
+# A per-item observation that reads a value every item shares: one write to it wakes every item (a per-workspace name
+# read falling back to `windows.active`, a per-workspace observer reading `registry.value.owner(of:)` for the per-key
+# `registry.owner(ofWorkspace:)`, a per-workspace reader reading the whole settings snapshot). Only the item closure of
+# `ObservedItems` / `ObservedItemsFeed` (CmuxNextCompat), where the code says the closure is per item, and only reads
+# that are shared by name: a settings `snapshot`, `windows.active`, a whole registry's `.value.<call>`, the session's
+# `workspaces` / `allWorkspaces`, each not reached through the item itself. Most per-item work calls a helper; a read
+# there is not seen (ObservationWakes is the guard).
+ITEM_SHARED_ALLOW = re.compile(r"//\s*item-shared-read-allow:\s*\S")
+ITEM_CLOSURE = re.compile(r"\bitem\s*:\s*\{")
+SHARED_READ = re.compile(r"\b(?P<name>snapshot|active|allWorkspaces|workspaces)\b(?!\s*:)|\.\s*(?P<value>value)\s*\.\s*\w+\s*\(")
+SHARED_LINE = re.compile(r"\b(?:snapshot|active|allWorkspaces|workspaces|value)\b")
+
+
+def item_shared_read_hits(version: Version) -> dict[int, list[int]]:
+    hits = version.memo.get("item-shared-read")
+    if hits is not None:
+        return hits
+    hits = {}
+    text = observation_text(version)
+    code = text.code
+    if "ObservedItems" in code:
+        for opener in ITEM_CLOSURE.finditer(code):
+            # Only an argument of an ObservedItems / ObservedItemsFeed call.
+            depth, j = 0, opener.start() - 1
+            while j >= 0:
+                if code[j] in ")]}":
+                    depth += 1
+                elif code[j] in "([{":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                j -= 1
+            if j < 0 or code[j] != "(" or not re.search(r"\bObservedItems(?:Feed)?\s*(?:<[^()]*>)?\s*$", code[max(0, j - 200):j]):
+                continue
+            brace = opener.end() - 1
+            end = matching(code, brace)
+            head = CLOSURE_HEAD.match(code[brace + 1:end])  # `^` would not match at a `pos` offset
+            params = set(re.findall(r"\w+", head.group().rsplit("in", 1)[0])) if head else set()
+            params |= {"$0", "$1"}
+            for read in SHARED_READ.finditer(code, brace, end):
+                at = read.start("value") if read.group("value") else read.start("name")
+                names = chain_names(code, at + len(read.group("value") or read.group("name")))
+                if any(n in params for n in names[1:]) or (read.group("name") == "active" and "windows" not in names[1:2]):
+                    continue
+                if read.group("name") == "snapshot" and not names[1:]:
+                    continue  # a local named `snapshot`
+                hits.setdefault(text.line(at), [text.line(opener.start()) + 1])
+    version.memo["item-shared-read"] = hits
+    return hits
+
+
+def item_shared_read(version: Version, index: int) -> tuple[bool, list[int]]:
+    context = item_shared_read_hits(version).get(index)
+    return (context is not None, context or [])
+
+
+# ---- nested-tracking (class E)
+# An observation tracking armed while another runs: Observation merges the inner access list into the outer one by
+# copying it, so a tracked build that rebuilds k items, each tracked on its own, costs O(k x what the outer read) and the
+# outer tracking also wakes on every field the inner ones read (the control snapshot publisher built each workspace's
+# titles inside its tracking: 4% of a busy main thread at 1,200 workspaces). Lexical only: an observation opener inside
+# an observation closure, or a call there to a function of the same file (bare, `self.` or `Self.`) that arms one. A
+# tracking armed by a function of another file is not seen: ObservationWakes and the bench measure it.
+NESTED_TRACKING_ALLOW = re.compile(r"//\s*nested-tracking-allow:\s*\S")
+NESTED_TRACKING_LINE = re.compile(r"\b(?:ObservationStream|ObservationLoop|withObservationTracking|track)\b|\w\s*\(")
+
+
+def nested_tracking_hits(version: Version) -> dict[int, list[int]]:
+    hits = version.memo.get("nested-tracking")
+    if hits is not None:
+        return hits
+    hits = {}
+    if version.path not in OBSERVATION_WRAPPERS:
+        text = observation_text(version)
+        code = text.code
+        spans = observation_closures(text)
+        if spans:
+            openers = [m.start() for m in OBSERVATION_OPENER.finditer(code)]
+            arming = set()
+            for match in re.finditer(r"\bfunc\s+(\w+)[^{]*\{", code):
+                end = matching(code, match.end() - 1)
+                if any(match.end() <= o < end for o in openers):
+                    arming.add(match.group(1))
+            calls = re.compile(r"(?:(?<![\w.])|(?<=self\.)|(?<=Self\.))(" + "|".join(map(re.escape, sorted(arming))) + r")\s*\(") \
+                if arming else None
+            for start, end, at in spans:
+                found = [o for o in openers if start <= o < end]
+                if calls is not None:
+                    found += [m.start() for m in calls.finditer(code, start, end)]
+                for pos in found:
+                    hits.setdefault(text.line(pos), [text.line(at) + 1])
+    version.memo["nested-tracking"] = hits
+    return hits
+
+
+def nested_tracking(version: Version, index: int) -> tuple[bool, list[int]]:
+    context = nested_tracking_hits(version).get(index)
+    return (context is not None, context or [])
+
+
+# ---- main-hop-per-item (class F)
+# One main-actor hop per item of a loop: N tasks queued for one change (1,200 `Task { @MainActor in }` from one shared
+# write staling 1,200 cache entries), each a turn of the main actor outside the scheduler. main-hop refuses a direct hop
+# in a UI target; this one refuses it in a loop body in any target, escapes included, since the count is the defect. A
+# `for await` loop (one hop per event, not per item) and a hop inside a callback the loop only registers pass.
+MAIN_HOP_LOOP_ALLOW = re.compile(r"//\s*main-hop-per-item-allow:\s*\S")
+LOOP_HOP = re.compile(r"(?<![\w.])Task(?:\.detached)?\s*(?:\([^{}]*\))?\s*\{\s*(?:\[[^\]]*\]\s*)?@MainActor\b|\bMainActor\.run\b")
+LOOP_HEAD = re.compile(r"^\s*(?:\w+\s*:\s*)?for\b(?!\s+(?:try\s+)?await\b)[^{]*\bin\b|\.\s*forEach\s*$")
+CONTROL_HEAD = re.compile(r"^\s*(?:\}\s*)?(?:if|else|guard|switch|case|default|do|catch|defer|repeat|while)\b|^\s*(?:\}\s*)?else\s*$"
+                          r"|^\s*$")
+
+
+def main_hop_per_item(version: Version, index: int) -> tuple[bool, list[int]]:
+    hits = version.memo.get("main-hop-per-item")
+    if hits is None:
+        text = observation_text(version)
+        code, hits = text.code, {}
+        for match in LOOP_HOP.finditer(code):
+            for brace in enclosing_braces(code, match.start()):
+                head = block_head(code, brace).strip()
+                if LOOP_HEAD.search(head):
+                    hits.setdefault(text.line(match.start()), [text.line(brace) + 1])
+                    break
+                if not CONTROL_HEAD.search(head):
+                    break  # a closure, a function or a type: the hop does not run once per item of an outer loop
+        version.memo["main-hop-per-item"] = hits
+    context = hits.get(index)
+    return (context is not None, context or [])
+
+
+def warning_rule(matcher: Matcher) -> Callable[[list[FileChange], collections.Counter], list[Added]]:
+    """MATCHER's new debt as warnings (WarnHit, defined with the blocking rules): a rule too often right to refuse."""
+    find = matcher_rule(matcher)
+
+    def warn(changes: list[FileChange], moved: collections.Counter) -> list[Added]:
+        return [WarnHit(h.path, h.number, h.text) for h in find(changes, moved)]
+    return warn
+
+
+PERF_RULES = (
+    Rule("quiet-write", "A write to an observed stored collection that may change nothing (`removeValue(forKey:)`, "
+         "`[key] = nil`, `removeAll(where:)`, `remove(_:)`, `x = x.filter { }` with no read of it first)",
+         "Observation notifies on the write, not on a change: removing an absent key re-runs every observer that read "
+         "the collection (CloudFrontedChats.gone's `fronts.removeValue(forKey:)` for a tab that fronted nothing: 13% "
+         "of a busy main thread at 1,200 workspaces, every closed tab re-ran every sidebar row)",
+         "read first and write only on a change: `if fronts[tab] != nil { fronts[tab] = nil }`, `guard let old = "
+         "fronts[tab] else { return }`, `let kept = xs.filter { }; if kept.count != xs.count { xs = kept }`; or keep "
+         "the collection `@ObservationIgnored` and observe a per-key cell (CmuxNextCompat `ObservedMap`) or a revision",
+         "// quiet-write-allow: <why this write always changes the value>",
+         matcher_rule(Matcher(QUIET_WRITE_LINE, QUIET_WRITE_ALLOW, quiet_observed_write))),
+    Rule("observable-generic", "An `@Observable` class generic by itself or by context (nested in a generic type, an "
+         "extension of one or a generic function)",
+         "every access to an observed property of a generic class makes its key path at run time "
+         "(`swift_getKeyPath`), not once: ObservedMap, read per sidebar row, cost 10% of a busy main thread at 1,200 "
+         "workspaces",
+         "make the observed class non-generic (a concrete class per use, or type-erased storage such as `AnyHashable` "
+         "keys behind a generic wrapper that is not `@Observable`), or keep the generic state `@ObservationIgnored` "
+         "and observe a non-generic revision or cell",
+         "// observable-generic-allow: <why no reader of it runs per item or per frame>",
+         matcher_rule(Matcher(CLASS_DECL, OBSERVABLE_GENERIC_ALLOW, generic_observable)),
+         scope=(SOURCES,)),
+    Rule("per-call-formatter", "A formatter (`DateFormatter()`, `ISO8601DateFormatter()`, `NumberFormatter()`, "
+         "`RelativeDateTimeFormatter()`, ...) or a regex from a fixed pattern made inside a function body",
+         "its init loads locale data or compiles the pattern on every call: a date formatter per Home row, per palette "
+         "item or per sidebar row runs that work per item per pass (the 1,200-workspace profile, 2026-12-03)",
+         "a Foundation format style, which is Sendable and cached by Foundation (`date.formatted(.iso8601)`, "
+         "`Date.FormatStyle`, `.relative(presentation:)`, `ByteCountFormatStyle`, `Duration.UnitsFormatStyle`); or "
+         "one instance: a `static let` (main actor in a UI target), or a cache keyed by the locale; a regex as a "
+         "literal (`/.../`) or a `static let`",
+         "// per-call-formatter-allow: <why this runs once (a menu action, an export)>",
+         matcher_rule(Matcher(FORMATTER, FORMATTER_ALLOW, per_call_formatter))),
+    Rule("hot-path-ffi", "A JSON coder or an FFI rules call (`*FFI.call`, `*Rules.call`, `WindowRules().x`) in a "
+         "`// perf-hot:` function or a list row view",
+         "a JSON encode, an FFI call and a JSON decode per call cost microseconds each and allocate: `isNewTabPage` did "
+         "that per sidebar row per pass (1.7% of a busy main thread at 1,200 workspaces), and WindowRules.call made a "
+         "new encoder and decoder per call",
+         "answer it once and keep the answer: a cache keyed by the input (`BrowserNewTabPage.answers`), a value computed "
+         "when the item changes, or a Swift port of the rule for the hot reader; coders as `static let`",
+         "// hot-path-ffi-allow: <why this call is not per item or per frame>",
+         matcher_rule(Matcher(HOT_FFI, HOT_FFI_ALLOW, hot_path_ffi))),
+    Rule("store-scan", "A find by id over every workspace or tab of the store (`store.workspaces.first { $0.id == x }`, "
+         "`allWorkspaces.first(where:)`, `workspaces.flatMap(\\.screens)...first`) where the store has an index",
+         "a find that walks the session costs O(session) each time it runs; per sidebar row or per tab title that is "
+         "O(session^2) per pass (the 1,200-workspace profile, 2026-12-03)",
+         "ask the index: `store.workspace(id:)`, `workspace(key:)`, `workspace(resourceID:)`, `workspace(holdingTab:)`, "
+         "`workspace(holding:)`, `tab(id:)`, `screen(id:)`, `pane(holding:)`, `location(of:)`, "
+         "`machines.workspace(id:)`, `topology.workspace(id:)`",
+         "// store-scan-allow: <why no index answers this (a position, a field the index does not key)>",
+         matcher_rule(Matcher(STORE_SCAN_LINE, STORE_SCAN_ALLOW, store_scan))),
+    Rule("item-shared-read", "A read of a value every item shares (a settings `snapshot`, `windows.active`, a whole "
+         "registry's `.value.<call>`, the session's `workspaces`) in an `ObservedItems` / `ObservedItemsFeed` item "
+         "closure",
+         "a per-item observation that reads a shared value wakes for every write to it, so one write re-runs every "
+         "item: at 1,200 workspaces a settings write, a window switch or a registry change mapped every row again "
+         "(the 2026-12-03 profile: a per-workspace reader read the whole settings snapshot)",
+         "read the shared value once in the list owner (or in its own `ObservationStream`) and pass it in; read the "
+         "per-key form (`registry.owner(ofWorkspace:)`, an `ObservedMap` key, one settings leaf) in the item closure",
+         "// item-shared-read-allow: <why a write to it must re-run every item>",
+         matcher_rule(Matcher(SHARED_LINE, ITEM_SHARED_ALLOW, item_shared_read))),
+    Rule("nested-tracking", "An observation tracking armed inside another one's closure (an `ObservationStream`, "
+         "`withObservationTracking` or `track(shape:)` in a tracked closure, or a call there to a function of the same "
+         "file that arms one)",
+         "Observation merges the inner access list into the outer one by copying it: a tracked build that tracks each "
+         "item it rebuilds costs O(rebuilt x read), and the outer tracking wakes on every field the inner ones read (the "
+         "control snapshot's per-workspace titles: 4% of a busy main thread at 1,200 workspaces)",
+         "build the inner values before the outer tracking (or after it, in the deferred work) and pass them in; the "
+         "outer closure reads only what it shows; per-item trackings live in `ObservedItems`, not inside a list's "
+         "tracking",
+         "// nested-tracking-allow: <why the inner tracking reads nothing the outer one reads>",
+         matcher_rule(Matcher(NESTED_TRACKING_LINE, NESTED_TRACKING_ALLOW, nested_tracking))),
+    # A warning, not a refusal: of the 5 hits in the tree on 2026-12-03, 2 loop over a list that does not grow with the
+    # session (the machines, the pages open at quit); a lexical rule cannot tell such a list from the workspaces.
+    Rule("main-hop-per-item", "A main-actor hop (`Task { @MainActor in`, `MainActor.run`) in the body of a `for` loop or "
+         "a `.forEach` closure (warning only)",
+         "one hop per item queues N main-actor turns for one change: 1,200 tasks for one shared write that staled 1,200 "
+         "cache entries (the control snapshot publisher, 2026-12-03), each a main-thread turn outside the scheduler's "
+         "budget",
+         "collect the items and hop once (`Task { @MainActor in for item in items { ... } }`, or one "
+         "`FrameBatchQueue.enqueue`); a callback that may fire per item coalesces with a flag "
+         "(`guard !hopQueued.exchange(true, ...) else { return }`, ControlWorkspaceInfoCache.scheduleStale)",
+         "// main-hop-per-item-allow: <what bounds the loop (a fixed list of a few)>",
+         warning_rule(Matcher(LOOP_HOP, MAIN_HOP_LOOP_ALLOW, main_hop_per_item))),
+)
+RULES += PERF_RULES
 
 
 # ---------------------------------------------------------------- main-blocking / thread-doc (PL-blocking)
@@ -3203,7 +3949,7 @@ def owner_route(repo: Path, ranges: list, listing=None, coordinator: str | None 
         if live.is_self(how):
             out.append(f"owner: {area} is held by {who} ({how}); you hold it, nobody told")
             continue
-        fallback = live.is_fallback(how)
+        fallback = live.is_fallback(how, who)
         if fallback:
             # No live holder: the pushing lane is the area's owner (Leo: "there are no boundaries"), so the
             # coordinator standing in hears nothing (the 2026-12-03 cmux34/fix-red-compile-verify-1203 sidebar flood).
@@ -3328,6 +4074,12 @@ def measure(repo: Path, base: str, head: str) -> tuple[list[tuple[Rule, list[Add
     if diff.strip() and not changes:
         warnings.append(("guardrails", "could not read this push's diff, so no rule ran on it (fail open); tell the "
                          "Performance Lead (PL-guardrails) with the output of: git diff -U0 " + f"{base} {head} | head"))
+    elif diff_proc.returncode:
+        # A diff that dies partway (a partial clone's blob fetch failing) parses to the files it printed: the rules
+        # would run on a part of the push and a whole-tree count (--sites) would read as debt paid down.
+        warnings.append(("guardrails", f"could not read all of this push's diff (git diff exited {diff_proc.returncode}),"
+                         " so the rules ran on part of it (fail open); retry the push, or tell the Performance Lead "
+                         "(PL-guardrails) with the output of: git diff -U0 " + f"{base} {head} | tail"))
     paths = sorted(changes)
     late = [p for p in paths if p not in set(early)]  # none unless git lists a path one way only
     if late:
@@ -3355,8 +4107,11 @@ def measure(repo: Path, base: str, head: str) -> tuple[list[tuple[Rule, list[Add
     except Exception as error:  # fail open for this reading only: the rules still judge the push's own files
         context_files, causes = [], {}
         warnings.append(("guardrails", check_failure("generic-signature context", error)))
+    head_observed = ObservedTypes(repo, head, [texts.get((head, p), "") for p in paths])
+    base_observed = ObservedTypes(repo, base, [texts.get((base, p), "") for p in paths])
     for change in [changes[p] for p in paths] + context_files:
         change.head_types, change.base_types = head_types, base_types
+        change.head_observed, change.base_observed = head_observed, base_observed
         change.head_main = main_by_default(change.path, head_targets)
         change.base_main = main_by_default(change.path, base_targets)
     files = [changes[p] for p in paths]
@@ -3667,6 +4422,62 @@ def run_push(repo: Path, ranges: list, ratchet: Ratchet | None = None) -> bool:
     return refused or refuse
 
 
+def tree_sites(repo: Path, head: str, rule_id: str) -> list[str]:
+    """Every site RULE_ID finds in HEAD's whole tree (base debt included), as `path:line: text`, sorted.
+
+    The rule judges what HEAD adds over the empty tree, so each count is the debt a slice of work pays down
+    (threading item 1, #25852: `--sites main-blocking` counts the main-thread blocking sites). A warning rule's
+    sites (maybe-main-blocking) count the same way."""
+    # The empty tree (git knows it without storing it), not a written empty commit: no loose objects.
+    empty = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "tree", "--stdin"], input=b"",
+                           capture_output=True, check=True).stdout.decode().strip()
+    found, warnings = measure(repo, empty, git(repo, "rev-parse", head).strip())
+    # measure() fails open (a warning) when the diff, the generic-signature context or this rule fails; a count
+    # that silently left the rule out would read as debt paid down, so the count fails closed instead.
+    failed = [text for source, text in warnings if source == "guardrails"
+              and text.startswith(("could not read", "generic-signature context", f"rule {rule_id} "))]
+    if failed:
+        raise SystemExit("guardrails --sites: no count, the rule did not run on the whole tree:\n" + "\n".join(failed))
+    refusals, _ = settle(found, [])
+    sites = [(h.path, h.number, h.text.strip()) for rule, hits in refusals if rule.id == rule_id for h in hits]
+    sites += [(h.path, h.number, h.text.strip()) for rule, hits in found if rule.id == rule_id
+              for h in hits if getattr(h, "warn", False) and not (isinstance(h, NetHit) and h.additive and h.excess <= 0)]
+    # Numeric line order (File.swift:34 before File.swift:161), sorted before formatting so a ':' in a path is fine.
+    return [f"{path}:{number}: {text}" for path, number, text in sorted(sites)]
+
+def tree_hits(repo: Path, rev: str, rule_ids: list[str]) -> dict[str, list[Added]]:
+    """{rule id: every hit of that line rule in the whole tree at REV} (`--tree-hits`): each file in the rule's scope
+    is judged as if a push added all of it, so the hits are the debt a push that rewrote it would add. Only for rules
+    judged per line (not app-size or app-type)."""
+    sha = git(repo, "rev-parse", rev).strip()
+    rules = {rule.id: rule for rule in RULES}
+    unknown = [r for r in rule_ids if r not in rules or rules[r].net]
+    if unknown:
+        raise SystemExit(f"guardrails: --tree-hits takes line rules only; not one: {', '.join(unknown)}")
+    scopes = sorted({prefix for r in rule_ids for prefix in rules[r].scope})
+    paths = [p for p in git(repo, "ls-tree", "-r", "--name-only", sha, "--", *scopes).splitlines() if p.endswith(".swift")]
+    texts = blobs(repo, [(sha, p) for p in paths] + [(sha, MANIFEST), (sha, THREADING_DOC)])
+    load_blocking_context(texts, sha)
+    targets = swift_scope.package_targets(texts.get((sha, MANIFEST), ""))
+    sources = [texts.get((sha, p), "") for p in paths]
+    types, observed = GenericTypes(repo, sha, sources), ObservedTypes(repo, sha, sources, complete=True)
+    out = {}
+    for rule_id in rule_ids:
+        rule = rules[rule_id]
+        changes = []
+        for path in paths:
+            if not path.startswith(rule.scope) or (sha, path) not in texts:
+                continue
+            lines = texts[(sha, path)].split("\n")
+            change = FileChange(path, lines, added=[Added(path, i + 1, line) for i, line in enumerate(lines)],
+                                is_new=True, head_types=types, base_types=types, head_observed=observed,
+                                base_observed=observed)
+            change.head_main = change.base_main = main_by_default(path, targets)
+            changes.append(change)
+        out[rule_id] = rule.find(changes, collections.Counter())
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo")
@@ -3675,10 +4486,35 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true", help="print the rules")
     parser.add_argument("--main-thread-counts", metavar="REV", nargs="?", const="HEAD",
                         help="print main-hop and blocking counts at REV (default HEAD) as JSON and exit")
+    parser.add_argument("--sites", metavar="RULE",
+                        help="print every site of RULE in HEAD's whole tree and their count (base debt included)")
+    parser.add_argument("--tree-hits", metavar="RULE[,RULE]",
+                        help="print every hit of the named line rules in the whole tree at --head (default HEAD) and "
+                             "exit: the debt base already has, which never refuses a push")
     args = parser.parse_args(argv)
+    if args.sites and (args.main_thread_counts or args.base or args.list or args.tree_hits):
+        parser.error("--sites judges HEAD's whole tree: it takes no --base, --list, --tree-hits or --main-thread-counts")
+    if args.tree_hits:
+        repo = Path(args.repo or git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+        found = tree_hits(repo, args.head, [r.strip() for r in args.tree_hits.split(",") if r.strip()])
+        for rule_id, hits in found.items():
+            for hit in hits:
+                print(f"{rule_id}\t{hit.path}:{hit.number}: {hit.text.strip()[:160]}")
+        for rule_id, hits in found.items():
+            print(f"guardrails: {rule_id}: {len(hits)} hit(s) in {len({h.path for h in hits})} file(s) at {args.head}")
+        return 0
     if args.main_thread_counts:
         repo = Path(args.repo or git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
         print(json.dumps(main_thread_counts(repo, args.main_thread_counts), indent=2))
+        return 0
+    if args.sites:
+        if args.sites not in {rule.id for rule in RULES}:
+            raise SystemExit(f"guardrails: no rule {args.sites} (--list prints them)")
+        repo = Path(args.repo or git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+        sites = tree_sites(repo, args.head, args.sites)
+        for site in sites:
+            print(site)
+        print(f"guardrails --sites {args.sites}: {len(sites)} at {git(repo, 'rev-parse', '--short=11', args.head).strip()}")
         return 0
     if args.list:
         for rule in RULES:

@@ -619,10 +619,25 @@ try {
         });
         await page.goto(urlFor(index));
         try {
-          await page.waitForFunction((text) => document.body.textContent?.includes(text), firstText, {
-            timeout: 180_000,
-            polling: "raf",
-          });
+          try {
+            await page.waitForFunction((text) => document.body.textContent?.includes(text), firstText, {
+              timeout: 180_000,
+              polling: "raf",
+            });
+          } catch (error) {
+            // The machine's network changed under the page (an interface came or went): Chromium fails the in-flight
+            // loads with ERR_NETWORK_CHANGED and the chat never loads, which failed a whole hour-long run and every
+            // ratio row with it. Load it again once; that load is not counted as the chat's own reload.
+            if (!said.some((line) => line.includes("ERR_NETWORK_CHANGED"))) throw error;
+            console.log(`  ${name}: chat ${index} saw ERR_NETWORK_CHANGED before it loaded; loading it again`);
+            said.length = 0;
+            loads = 0;
+            await page.goto(urlFor(index));
+            await page.waitForFunction((text) => document.body.textContent?.includes(text), firstText, {
+              timeout: 180_000,
+              polling: "raf",
+            });
+          }
         } catch (error) {
           // A chat never showed its newest answer: report what the page saw before failing.
           const seen = await page

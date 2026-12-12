@@ -1,3 +1,4 @@
+import CmuxNextDesign
 import Foundation
 
 /// `CLOUD_ENVIRONMENTS_ENABLED`, the launch flag for the composer's Cloud Environment chip
@@ -13,6 +14,10 @@ public nonisolated struct AgentPaneCloudEnvironmentsFlag: Sendable, Equatable {
         let value = (bundled?[Self.key] ?? environment[Self.key])?.trimmingCharacters(in: .whitespaces).lowercased()
         enabled = !(value == "0" || value == "false")
     }
+
+    /// Whether cmux Cloud's server release gate is open (``DesignSettings/releaseGate(_:)``): closed, no Cloud
+    /// machine, destination or Environment reaches a page.
+    @MainActor public static var cloudReleased: Bool { DesignSettings.shared.releaseGate("cloudRelease") }
 
     /// The running app's flag, read once: a launch flag does not change while the app runs.
     public static let current = AgentPaneCloudEnvironmentsFlag(

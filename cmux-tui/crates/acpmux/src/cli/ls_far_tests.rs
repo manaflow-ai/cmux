@@ -43,7 +43,7 @@ async fn a_stalled_relay_misses_its_budget_and_is_not_listed_without_a_cache() {
     assert!(relay.rows.is_empty());
     assert_eq!(
         relay.line(0).as_deref(),
-        Some("acpmux: other machines' sessions through sh: not read within 1.5s; not listed")
+        Some("acpmux: other machines' sessions through sh: not read within 0.6s; not listed")
     );
     assert_eq!(relay.json(7)["state"], "missing");
 }
@@ -180,7 +180,7 @@ async fn no_relay_no_remote() {
 
 #[test]
 fn budgets_read_as_seconds() {
-    assert_eq!(seconds(FAR_BUDGET), "1.5s");
+    assert_eq!(seconds(FAR_BUDGET), "0.6s");
     assert_eq!(seconds(Duration::from_secs(2)), "2s");
 }
 

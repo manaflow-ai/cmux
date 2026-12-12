@@ -288,6 +288,9 @@ impl HubCarrier {
             self.timings.keepalive,
             self.timings.kept_idle,
         );
+        if stages.fell_back {
+            mux.fell_back(kept_fallback::REHOME_FIRST);
+        }
         Ok((mux, said, stages))
     }
 
@@ -313,6 +316,11 @@ impl HubCarrier {
     /// One pass of [`Self::keep_reopening`]: every machine at once, each slot locked while its
     /// circuit opens, so a dial to that machine waits on this open rather than racing it.
     pub async fn reopen_closed(&self) -> usize {
+        // While this VM is pausing (`pause_quiet.rs`), never reopen closed dialer circuits:
+        // outbound handshakes mid-pause prep would leave sockets open to wake the frozen VM.
+        if crate::pause_quiet::quiet() {
+            return 0;
+        }
         // Machines with nothing kept go first, so the map is only those with something to keep.
         self.kept.prune();
         self.direct.kept.prune();
@@ -329,7 +337,14 @@ impl HubCarrier {
                 self.reopen(&daemon, lane, &slot).await
             }))
             .await;
-        opened.into_iter().filter(|opened| *opened).count()
+        // A live circuit on a fallback relay, due a try at moving back: one pass, beside the
+        // reopens (`hub_carrier_kept_fallback.rs`).
+        let moved =
+            futures::future::join_all(self.kept.to_rehome().into_iter().map(
+                |(daemon, lane, slot)| async move { self.rehome(&daemon, lane, &slot).await },
+            ))
+            .await;
+        opened.into_iter().chain(moved).filter(|opened| *opened).count()
     }
 
     pub(super) async fn reopen(

@@ -25,4 +25,11 @@ extension SidebarLayoutDocument {
     /// `layoutMigrationOps`. Recents adds nothing since All chats left the
     /// sidebar (cx-n0i9, `recentsMigrationOps`), so the flag changes no op.
     public nonisolated func layoutMigrationOps(offeringRecents: Bool) -> [SidebarLayoutOp] { layoutMigrationOps }
+
+    /// Removals of the items that name a home workspace (`homeRefs`): the Chief item stands for those, and with the
+    /// Chief off the sidebar one listed as a "home" row that a pin or a move stored here (Leo 2026-12-10). The Rust
+    /// planner's `stray_home_item_ops`; `SidebarStrayHome` runs it once per Mac.
+    public nonisolated func strayHomeItemOps(homeRefs: [LayoutItemRef]) -> [SidebarLayoutOp] {
+        homeRefs.isEmpty ? [] : SidebarLayoutReducer.plan(.strayHomeItems(self, homeRefs: homeRefs)).ops ?? []
+    }
 }

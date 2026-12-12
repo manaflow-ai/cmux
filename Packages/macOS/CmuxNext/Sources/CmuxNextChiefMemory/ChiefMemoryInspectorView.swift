@@ -1,5 +1,6 @@
 public import CmuxNextDesign
 public import SwiftUI
+import CmuxNextCompat
 
 /// The built-in Memory Inspector: what the Chief reads (its view), each
 /// line opened down to its messages, search, and the owner's edits,
@@ -17,6 +18,7 @@ public struct ChiefMemoryInspectorView: View {
     }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(spacing: 0) {
             header
             Divider()

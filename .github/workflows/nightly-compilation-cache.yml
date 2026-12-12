@@ -137,7 +137,6 @@ jobs:
           ./scripts/install-zig-ci.sh
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
           ./scripts/download-prebuilt-ghosttykit.sh
-
       - name: Build in-tree acpmux for the compilation cache
         if: steps.compilation-cache-restore.outputs.cache-hit != 'true'
         env:
@@ -224,7 +223,6 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.head_sha }}
           submodules: recursive
-
       - name: Prepare admission build paths
         run: bash scripts/ci/nightly-steps/refresh-test-admission-paths.sh
 

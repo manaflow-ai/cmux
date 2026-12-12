@@ -436,8 +436,13 @@ impl Hub {
             through.is_some() || before.is_some(),
         );
         // A mode of the chat's own harness is checked before anything is made; another
-        // harness's once it is up (`apply_fork_start`).
+        // harness's — or a `cloud-v2` fork whose model switches agents — once it is up
+        // (`apply_fork_start`).
+        let cloud_v2_model_switch = own_model.is_some()
+            && (parent_meta.harness == crate::config::CLOUD_V2_PROFILE
+                || parent_meta.family.as_deref() == Some(crate::config::CLOUD_V2_PROFILE));
         if target.is_none()
+            && !cloud_v2_model_switch
             && let Some(mode) = &start.mode
         {
             super::fork_subagent::check_mode(&parent_meta, mode)?;
@@ -1022,7 +1027,7 @@ impl Hub {
             config_options: parent_meta.config_options.clone().or_else(|| {
                 res.get("configOptions").cloned().filter(|v| !v.is_null()).map(Into::into)
             }),
-            models: parent_meta.models.clone(),
+            models: super::fork_model::fork_models(parent_meta.models.as_ref(), res.get("models")),
             permission_policy: parent_meta.permission_policy.clone(),
             policy_source: parent_meta.policy_source.clone(),
             title,
@@ -1151,8 +1156,6 @@ impl Hub {
             turn_cap_noticed: None,
             delegator: None,
             cold: None,
-            // A fork is a new chat: it takes the setting's default, not its source's Auto.
-            auto_session: None,
             fork_of_subagent: sub_copy.as_ref().map(|c| crate::store::SubagentForkOf {
                 session_id: session.id.clone(),
                 subagent_id: c.subagent_id.clone(),
@@ -1519,6 +1522,12 @@ impl Hub {
         if super::fork_cancel::cancelled() {
             return Err(super::fork_cancel::cancelled_refusal());
         }
+        let parent_family = parent_meta.family.as_deref().unwrap_or(&parent_meta.harness);
+        if target.as_ref().is_none_or(|target| target.family == parent_family) {
+            let (_, home) = crate::routes::places(&*self.config.read().await);
+            crate::routes::copy_chat_binding(&home, &session.id, &new.id)
+                .map_err(|e| RpcError::internal(format!("copying chat route binding: {e}")))?;
+        }
         new.fork_made();
         self.save_meta(&new);
         creation_guard.disarm();
@@ -1543,7 +1552,7 @@ impl Hub {
         } else if let Some(own) = own_model.as_ref().filter(|o| !o.spawn) {
             // A model change on the chat's own harness: up and on that model before the reply,
             // as a switch onto another harness is, or no fork.
-            if let Err(e) = self.start_on_model(&new, &own.model).await {
+            if let Err(e) = self.start_on_model(&new, own, &parent_meta).await {
                 return Err(self.close_refused(&new, e).await);
             }
             // Then the picked mode, over the one a new chat of that harness starts in.

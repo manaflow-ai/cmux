@@ -252,3 +252,19 @@ fn a_bundle_daemon_run_through_the_acpmux_symlink_is_acpmux() {
     assert!(is_acpmux_exe_of(retired, [started_as, resolved]));
     assert!(!is_acpmux_exe_of(Path::new("/bin/sleep"), [started_as, resolved]));
 }
+
+// The idle census's 3 s budget stretches with the load: a 15-core Mac at load ~195
+// (2026-12-07) took 1.8-2.6 s for `ps -axo` alone, so every idle pass missed a fixed 3 s and 532
+// of 2,000 idle refusals were "not known".
+#[test]
+fn the_census_budget_stretches_with_the_load_and_stops_at_the_cap() {
+    assert_eq!(stretched(S(3), None, 15), S(3), "an unreadable load: the base");
+    assert_eq!(
+        stretched(S(3), Some(4.0), 15),
+        S(3),
+        "under one runnable thread per core: the base"
+    );
+    assert_eq!(stretched(S(3), Some(45.0), 15), S(9));
+    assert_eq!(stretched(S(3), Some(195.0), 15), S(24), "at most 8x");
+    assert_eq!(stretched(S(3), Some(f64::NAN), 15), S(3));
+}

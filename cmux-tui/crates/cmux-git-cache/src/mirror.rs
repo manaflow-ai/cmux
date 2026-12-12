@@ -29,6 +29,8 @@ pub struct Mirrors {
     scope: Arc<cmux_scope::Scope>,
     /// Asks GitHub how big a repository is before its first fill (`expected_fill_bytes`).
     http: Option<reqwest::Client>,
+    /// Whether a first fill and a full repack wait for a quiet host (`quiet`, `Config::quiet_gate`).
+    quiet_gate: bool,
 }
 
 fn safe_component(s: &str) -> String {
@@ -445,9 +447,16 @@ const FILLED: &str = "cmux-filled";
 /// it already has, and from peers; everything else goes to upstream.
 const PARTIAL_ONLY: &str = "cmux-partial-only";
 /// One background full fill's bound; a fill cut here leaves what it already kept, and the next
-/// miss after `FILL_RETRY` starts another from there.
+/// miss after `fill_retry` starts another from there.
 const FILL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const FILL_RETRY: Duration = Duration::from_secs(10 * 60);
+/// The longest wait after fills that keep ending unfinished (`fill_retry`).
+const CUT_RETRY_MAX: Duration = Duration::from_secs(24 * 60 * 60);
+/// The longest bound a fill gets after fills that keep ending unfinished (`fill_timeout`).
+const FILL_TIMEOUT_MAX: Duration = Duration::from_secs(8 * 60 * 60);
+/// The marker that counts a mirror's fills in a row that ended unfinished (timed out or failed
+/// with room to spare). It outlives a restart of the cache, so a relaunch does not reset the wait.
+const FILL_CUTS: &str = "cmux-fill-cuts";
 /// How long a filled mirror's incremental fetch may hold a clone before it goes upstream.
 const SYNC_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// How long a clone's own sync fetch (from a peer, or a filled mirror's upstream increment) may run before
@@ -471,6 +480,61 @@ struct Fill {
     running: bool,
     /// The last fill was refused or stopped by the disk floor.
     no_room: bool,
+}
+
+/// How long after a fill starts the next one may start. A fill that ends unfinished for any other
+/// reason than the floor leaves nothing: its partial pack is cleared, so the next start downloads
+/// the whole repository again. On a heavily loaded Mac a first fill of manaflow-ai/cmux (about 4.3M
+/// objects, at the lowest priority) ran past its 30-minute bound every time, and each miss 10 min
+/// later started the same whole download again, for good: a near-full clone always running,
+/// unpacking into the cache and keeping the file-event daemon busy. Each fill cut in a row doubles
+/// the wait, up to `CUT_RETRY_MAX`; a finished fill resets it.
+fn fill_retry(no_room: bool, cuts: u32) -> Duration {
+    if no_room {
+        return NO_ROOM_RETRY;
+    }
+    FILL_RETRY.saturating_mul(1u32.checked_shl(cuts.min(16)).unwrap_or(u32::MAX)).min(CUT_RETRY_MAX)
+}
+
+/// How long a fill may run after `cuts` fills in a row ended unfinished. A fill cut mid-transfer
+/// keeps nothing: `git fetch` writes no part of a pack it has not finished, and `after_stop` clears
+/// the partial one. So a fill that needs longer than `FILL_TIMEOUT` on a loaded Mac never finished
+/// at a fixed bound, however long it waited between tries. Each cut doubles the bound, up to
+/// `FILL_TIMEOUT_MAX`, so a fill that makes any headway at the lowest priority finishes on a later
+/// try and its download is not paid again; a finished fill resets it.
+fn fill_timeout(cuts: u32) -> Duration {
+    FILL_TIMEOUT
+        .saturating_mul(1u32.checked_shl(cuts.min(16)).unwrap_or(u32::MAX))
+        .min(FILL_TIMEOUT_MAX)
+}
+
+/// The fills of `dir` in a row that ended unfinished (`FILL_CUTS`), 0 when none.
+fn fill_cuts(dir: &Path) -> u32 {
+    std::fs::read_to_string(dir.join(FILL_CUTS))
+        .ok()
+        .and_then(|t| t.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// When the last fill of `dir` that ended unfinished ended (`FILL_CUTS`' time).
+fn last_cut(dir: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(dir.join(FILL_CUTS)).ok()?.modified().ok()
+}
+
+/// Records how a fill of `dir` ended: a finished one clears the count, an unfinished one (not the
+/// floor's) adds one; the floor's own stop keeps its 6 h wait and leaves the count as it is.
+fn record_fill_end(dir: &Path, ok: bool, no_room: bool) -> u32 {
+    if ok {
+        let _ = std::fs::remove_file(dir.join(FILL_CUTS));
+        return 0;
+    }
+    let cuts = fill_cuts(dir);
+    if no_room || !dir.is_dir() {
+        return cuts;
+    }
+    let cuts = cuts.saturating_add(1);
+    let _ = std::fs::write(dir.join(FILL_CUTS), format!("{cuts}\n"));
+    cuts
 }
 
 /// Bytes the mirror's packs (and loose objects) hold now.
@@ -542,7 +606,19 @@ impl Mirrors {
             fills: Arc::new(Mutex::new(HashMap::new())),
             scope: Arc::new(cmux_scope::Scope::new("git-cache mirrors")),
             http: None,
+            quiet_gate: true,
         }
+    }
+
+    /// Whether heavy work waits for a quiet host (`Config::quiet_gate`).
+    pub fn with_quiet_gate(mut self, on: bool) -> Self {
+        self.quiet_gate = on;
+        self
+    }
+
+    /// This host as the heavy-work gate sees it: with the gate off, a host no one works at.
+    async fn host(gate: bool) -> crate::quiet::Host {
+        if gate { crate::quiet::Host::now().await } else { crate::quiet::Host::SERVER }
     }
 
     /// The client a first fill asks GitHub's API for the repository's size with.
@@ -593,6 +669,16 @@ impl Mirrors {
     /// Whether this machine clones the repository partially (`PARTIAL_ONLY`).
     pub fn partial_only(dir: &Path) -> bool {
         dir.join(PARTIAL_ONLY).is_file()
+    }
+
+    /// Drops the partial-only mark (`PARTIAL_ONLY`): the disk holds a full mirror after all.
+    pub fn unmark_partial_only(dir: &Path) {
+        if std::fs::remove_file(dir.join(PARTIAL_ONLY)).is_ok() {
+            eprintln!(
+                "git-cache: {} has room for a full mirror: partial-only mark dropped",
+                dir.display()
+            );
+        }
     }
 
     /// Marks the repository partial-only here (`PARTIAL_ONLY`); a filled mirror is left as it is.
@@ -681,6 +767,7 @@ impl Mirrors {
         peer_urls: &[String],
         authorization: Option<&[u8]>,
         wants: &[String],
+        sync_upstream: bool,
     ) -> bool {
         if Self::has_all(dir, wants).await {
             return true;
@@ -703,9 +790,21 @@ impl Mirrors {
                 return true;
             }
         }
-        Self::filled(dir)
-            && Self::fetch(git(), dir, upstream_url, authorization, "fetch upstream", CLONE_SYNC_LIMIT)
-                .await
+        // Only a whole clone waits for the mirror to fetch upstream first: its pack is large, so
+        // serving it here saves the download. A fetch with haves, a depth or a filter asks for a
+        // small pack: the mirror's own fetch of every ref is the slower of the two, so github.com
+        // answers it at once and the mirror fills behind it (`fill_later`).
+        sync_upstream
+            && Self::filled(dir)
+            && Self::fetch(
+                git(),
+                dir,
+                upstream_url,
+                authorization,
+                "fetch upstream",
+                CLONE_SYNC_LIMIT,
+            )
+            .await
             && Self::has_all(dir, wants).await
     }
 
@@ -819,8 +918,8 @@ impl Mirrors {
     }
 
     /// One background full fill of the mirror from upstream at the lowest CPU and I/O priority
-    /// (`nice -n 19`, `ionice -c 2 -n 7`), bounded by `FILL_TIMEOUT`, at most one per mirror and
-    /// one start per `FILL_RETRY`. Resumable: the fill negotiates from every pack the mirror
+    /// (`nice -n 19`, `ionice -c 2 -n 7`), bounded by `fill_timeout` (longer after each cut fill), at most one per mirror and
+    /// one start per `fill_retry` (longer after each cut fill). Resumable: the fill negotiates from every pack the mirror
     /// already kept or fetched, so a cut fill's next start fetches only what is still missing.
     /// The clone that asked never waits on it.
     pub fn fill_later(&self, dir: PathBuf, upstream_url: String, authorization: Option<Vec<u8>>) {
@@ -830,10 +929,17 @@ impl Mirrors {
         let now = std::time::Instant::now();
         {
             let mut fills = self.fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let cuts = fill_cuts(&dir);
             if let Some(f) = fills.get(&dir)
-                && (f.running
-                    || now.duration_since(f.started)
-                        < if f.no_room { NO_ROOM_RETRY } else { FILL_RETRY })
+                && (f.running || now.duration_since(f.started) < fill_retry(f.no_room, cuts))
+            {
+                return;
+            }
+            // A restart forgets `fills`; the count on disk keeps the wait after cut fills.
+            if cuts > 0
+                && let Some(at) = last_cut(&dir)
+                && std::time::SystemTime::now().duration_since(at).unwrap_or_default()
+                    < fill_retry(false, cuts)
             {
                 return;
             }
@@ -852,8 +958,21 @@ impl Mirrors {
         let keep_lock = self.keep_lock(&dir);
         let fills = self.fills.clone();
         let http = self.http.clone();
+        let gate = self.quiet_gate;
         self.scope.spawn_until_cancelled("fill mirror", async move {
             let mut refused = false;
+            // A first fill downloads and indexes the whole repository: on an interactive Mac it
+            // waits for a quiet host (`quiet`), and the wait is no cut fill.
+            if !Self::filled(&dir)
+                && let Err(why) = Self::host(gate).await.quiet()
+            {
+                eprintln!("git-cache: fill {} waits for a quiet host: {why}", dir.display());
+                let mut fills = fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(f) = fills.get_mut(&dir) {
+                    f.running = false;
+                }
+                return;
+            }
             let (ok, stopped_by_floor) = {
                 let _held = lock.lock().await;
                 let (n, bytes) = clear_partial_writes_older(&dir, STALE_PARTIAL);
@@ -913,7 +1032,7 @@ impl Mirrors {
                         &upstream_url,
                         authorization.as_deref(),
                         "fill",
-                        FILL_TIMEOUT,
+                        fill_timeout(fill_cuts(&dir)),
                     )
                     .await
                 } else {
@@ -923,13 +1042,13 @@ impl Mirrors {
                 if ok {
                     let _ = std::fs::write(dir.join(FILLED), b"");
                     Self::drop_kept_refs(&dir).await;
-                    let plan =
-                        if fresh { Consolidate::Full } else { consolidation(&pack_sizes(&dir)) };
+                    let host = Self::host(gate).await;
+                    let plan = after_fill(fresh, &host, &pack_sizes(&dir));
                     if plan != Consolidate::None {
                         // No keep writes while git rewrites the packs: a failed keep clears every
                         // partial write, the repack's own `.tmp-*` pack among them.
                         let _keeps = keep_lock.lock().await;
-                        Self::consolidate(&dir, plan).await;
+                        Self::consolidate(&dir, plan, host.bitmaps()).await;
                     }
                 }
                 (ok, fetched == Fetched::NoRoom)
@@ -949,6 +1068,16 @@ impl Mirrors {
                 now.elapsed().as_secs_f64()
             );
             let no_room = refused || stopped_by_floor;
+            let cuts = record_fill_end(&dir, ok, no_room);
+            if cuts > 0 && !no_room {
+                eprintln!(
+                    "git-cache: fill {} ended unfinished {cuts} times in a row: next try in {} min, \
+                     bounded at {} min",
+                    dir.display(),
+                    fill_retry(false, cuts).as_secs() / 60,
+                    fill_timeout(cuts).as_secs() / 60
+                );
+            }
             let mut fills = fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(f) = fills.get_mut(&dir) {
                 f.running = false;
@@ -1085,7 +1214,7 @@ impl Mirrors {
     /// clear the repack's `.tmp-*` pack mid-write. gcp-codex-lane-5, 2026-11-28 13:33: the only
     /// repack, spawned beside serving after the first fill, failed "unable to rename temporary
     /// file" and never ran again, and the mirror grew to 73 packs, 20.6 GiB.
-    async fn consolidate(dir: &Path, plan: Consolidate) {
+    async fn consolidate(dir: &Path, plan: Consolidate, bitmaps: bool) {
         let sizes = pack_sizes(dir);
         let largest = sizes.iter().copied().max().unwrap_or(0);
         // A repack writes its new pack beside the old ones before it drops them.
@@ -1102,7 +1231,10 @@ impl Mirrors {
         let mut cmd = low_priority_git();
         cmd.arg("-C").arg(dir);
         match plan {
-            Consolidate::Full => cmd.args(["repack", "-a", "-d", "-q", "--write-bitmap-index"]),
+            Consolidate::Full if bitmaps => {
+                cmd.args(["repack", "-a", "-d", "-q", "--write-bitmap-index"])
+            }
+            Consolidate::Full => cmd.args(["repack", "-a", "-d", "-q", "--no-write-bitmap-index"]),
             _ => cmd.args(["repack", "-d", "-q", "--geometric=2"]),
         };
         if status_ok_watched(cmd, "repack", FILL_TIMEOUT, Some(floor_watch(dir))).await {
@@ -1151,6 +1283,19 @@ fn consolidation(sizes: &[u64]) -> Consolidate {
     }
 }
 
+/// The rewrite after a finished fill. A server rewrites a first fill into one pack with a bitmap
+/// (`Full`). An interactive Mac does not: its first fill is already one pack, and rewriting every
+/// object of a 4.37M-object repository is the cost the person pays (`quiet`). There a needed
+/// `Full` runs only on a quiet host, and otherwise the increments are rolled up (`Geometric`),
+/// which rewrites only the small packs.
+fn after_fill(fresh: bool, host: &crate::quiet::Host, sizes: &[u64]) -> Consolidate {
+    let plan = if fresh && !host.interactive { Consolidate::Full } else { consolidation(sizes) };
+    if plan == Consolidate::Full && host.quiet().is_err() {
+        return if sizes.len() > MAX_PACKS { Consolidate::Geometric } else { Consolidate::None };
+    }
+    plan
+}
+
 /// Sizes of the mirror's `objects/pack/*.pack` files git may rewrite (no `.keep` beside them).
 fn pack_sizes(dir: &Path) -> Vec<u64> {
     let pack = dir.join("objects").join("pack");
@@ -1192,6 +1337,71 @@ mod tests {
         m.fill_later(dir.clone(), "http://127.0.0.1:9/never".to_owned(), None);
         assert!(!m.filling(&dir), "a partial-only repository started a full fill");
         assert!(!dir.join("objects").exists(), "a partial-only repository got a mirror");
+    }
+
+    #[test]
+    fn a_fill_cut_again_and_again_waits_longer_each_time() {
+        assert_eq!(fill_retry(false, 0), FILL_RETRY);
+        assert_eq!(fill_retry(false, 1), FILL_RETRY * 2);
+        assert_eq!(fill_retry(false, 3), FILL_RETRY * 8);
+        assert_eq!(fill_retry(false, 40), CUT_RETRY_MAX);
+        assert_eq!(fill_retry(true, 0), NO_ROOM_RETRY);
+        assert_eq!(fill_retry(true, 5), NO_ROOM_RETRY);
+    }
+
+    #[test]
+    fn a_fill_cut_again_and_again_gets_a_longer_bound_each_time() {
+        assert_eq!(fill_timeout(0), FILL_TIMEOUT);
+        assert_eq!(fill_timeout(1), FILL_TIMEOUT * 2);
+        assert_eq!(fill_timeout(2), FILL_TIMEOUT * 4);
+        assert_eq!(fill_timeout(40), FILL_TIMEOUT_MAX);
+    }
+
+    /// A first fill of a big repository on a loaded Mac took longer than `FILL_TIMEOUT` (cut at
+    /// 1,800-1,806 s again and again, its partial pack cleared each time). At a fixed bound it never
+    /// finished; with the bound read from the cut count on disk it finishes on its third try.
+    #[test]
+    fn a_fill_that_needs_longer_than_its_first_bound_finishes_on_its_third_try() {
+        let dir = tempfile::tempdir().unwrap();
+        let needs = Duration::from_secs(100 * 60);
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let ok = fill_timeout(fill_cuts(dir.path())) >= needs;
+            record_fill_end(dir.path(), ok, false);
+            if ok || tries == 10 {
+                break;
+            }
+        }
+        assert_eq!(tries, 3, "cut twice, finished on the third try");
+        assert_eq!(fill_cuts(dir.path()), 0, "a finished fill clears the count");
+        assert_eq!(fill_timeout(fill_cuts(dir.path())), FILL_TIMEOUT);
+    }
+
+    #[test]
+    fn the_cut_count_grows_per_cut_fill_and_a_finished_fill_clears_it() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(fill_cuts(dir.path()), 0);
+        assert_eq!(record_fill_end(dir.path(), false, false), 1);
+        assert_eq!(record_fill_end(dir.path(), false, false), 2);
+        // The floor's stop has its own 6 h wait and leaves the count alone.
+        assert_eq!(record_fill_end(dir.path(), false, true), 2);
+        assert_eq!(fill_cuts(dir.path()), 2);
+        assert!(last_cut(dir.path()).is_some());
+        assert_eq!(record_fill_end(dir.path(), true, false), 0);
+        assert_eq!(fill_cuts(dir.path()), 0);
+    }
+
+    #[tokio::test]
+    async fn a_mirror_whose_last_fill_was_cut_starts_no_fill_until_its_wait_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let m = Mirrors::new(root.path().to_owned());
+        let dir = m.dir("machine", "manaflow-ai/cmux");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A fill cut just now, as a cache restarted since would find it on disk.
+        record_fill_end(&dir, false, false);
+        m.fill_later(dir.clone(), "http://127.0.0.1:9/never".to_owned(), None);
+        assert!(!m.filling(&dir), "a fill started again right after one was cut");
     }
 
     #[test]
@@ -1247,6 +1457,99 @@ mod tests {
         assert_eq!(consolidation(&[17 * G, 5 * G]), Consolidate::Full);
     }
 
+    /// Leo's Mac, 2026-12-10: a finished first fill of manaflow-ai/cmux was followed by a full
+    /// repack with a bitmap over all 4.37M objects. On an interactive Mac a first fill is left as
+    /// the one pack it wrote; a needed full rewrite waits for a quiet host and rolls up only the
+    /// increments meanwhile. A server keeps its full repack with a bitmap.
+    #[test]
+    fn an_interactive_mac_never_rewrites_the_whole_repository_while_in_use() {
+        use crate::quiet::Host;
+        const G: u64 = 1 << 30;
+        const M: u64 = 1 << 20;
+        let busy = Host {
+            interactive: true,
+            user_idle: Some(Duration::ZERO),
+            load1: Some(38.5),
+            cpus: 15,
+        };
+        let quiet = Host {
+            interactive: true,
+            user_idle: Some(Duration::from_secs(3600)),
+            load1: Some(1.0),
+            cpus: 15,
+        };
+        // Before: every first fill ended in `repack -a -d --write-bitmap-index`.
+        assert_eq!(after_fill(true, &Host::SERVER, &[17 * G]), Consolidate::Full);
+        assert!(Host::SERVER.bitmaps());
+        // After, on a Mac: the first fill's one pack stays as written, busy or quiet.
+        assert_eq!(after_fill(true, &busy, &[17 * G]), Consolidate::None);
+        assert_eq!(after_fill(true, &quiet, &[17 * G]), Consolidate::None);
+        // A second copy of the repository: rewritten only once the Mac is quiet, without a bitmap.
+        assert_eq!(after_fill(false, &busy, &[17 * G, 17 * G]), Consolidate::None);
+        assert_eq!(after_fill(false, &quiet, &[17 * G, 17 * G]), Consolidate::Full);
+        assert!(!quiet.bitmaps());
+        // Many increments and a second copy on a busy Mac: only the small packs are rolled up.
+        let mut many = vec![17 * G, 6 * G];
+        many.extend(std::iter::repeat_n(50 * M, 20));
+        assert_eq!(after_fill(false, &busy, &many), Consolidate::Geometric);
+        // The increments alone roll up as before, busy or not.
+        let mut lane5 = vec![17 * G];
+        lane5.extend(std::iter::repeat_n(50 * M, 72));
+        assert_eq!(after_fill(false, &busy, &lane5), Consolidate::Geometric);
+    }
+
+    #[tokio::test]
+    async fn a_full_rewrite_without_bitmaps_leaves_one_pack_and_no_bitmap() {
+        let up = tempfile::tempdir().unwrap();
+        sh_git(up.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(up.path().join("a"), "a").unwrap();
+        sh_git(up.path(), &["add", "a"]);
+        sh_git(
+            up.path(),
+            &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "a"],
+        );
+        let mirror = tempfile::tempdir().unwrap();
+        sh_git(mirror.path(), &["init", "-q", "--bare"]);
+        let url = format!("file://{}", up.path().display());
+        sh_git(
+            mirror.path(),
+            &[
+                "-c",
+                "fetch.unpackLimit=1",
+                "fetch",
+                "-q",
+                url.as_str(),
+                "+refs/heads/*:refs/heads/*",
+            ],
+        );
+        std::fs::write(up.path().join("b"), "b").unwrap();
+        sh_git(up.path(), &["add", "b"]);
+        sh_git(
+            up.path(),
+            &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b"],
+        );
+        sh_git(
+            mirror.path(),
+            &[
+                "-c",
+                "fetch.unpackLimit=1",
+                "fetch",
+                "-q",
+                url.as_str(),
+                "+refs/heads/*:refs/heads/*",
+            ],
+        );
+        assert_eq!(packs(mirror.path()).len(), 2);
+        Mirrors::consolidate(mirror.path(), Consolidate::Full, false).await;
+        assert_eq!(packs(mirror.path()).len(), 1);
+        let bitmaps = std::fs::read_dir(mirror.path().join("objects/pack"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "bitmap"))
+            .count();
+        assert_eq!(bitmaps, 0);
+    }
+
     #[tokio::test]
     async fn a_consolidation_leaves_one_pack_and_counts_no_kept_one() {
         let up = tempfile::tempdir().unwrap();
@@ -1278,7 +1581,7 @@ mod tests {
         let n = packs(mirror.path()).len();
         assert!(n >= 3, "{n} packs");
         assert_eq!(pack_sizes(mirror.path()).len(), n);
-        Mirrors::consolidate(mirror.path(), Consolidate::Full).await;
+        Mirrors::consolidate(mirror.path(), Consolidate::Full, true).await;
         assert_eq!(packs(mirror.path()).len(), 1);
         assert_eq!(sh_git(mirror.path(), &["rev-list", "--count", "main"]), "4");
         // A pack with a `.keep` beside it is not counted as one git may rewrite.

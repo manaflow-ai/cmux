@@ -29,7 +29,7 @@ scripts/ios-live/ios-live lease release       # back at the base for the next ag
 | The phone's Rust (`cmux-next-ios/rust`) | `ios-live swap` | FFI rebuild first: minutes |
 | Rust behind the Mac's daemon or hostd | the daemon's live apply | ~3 s; the slot's app shows it |
 | Unit and UI tests, screenshots for a PR | `ios-live test MODE ARGS` (MODE `test`, `shots` or `build`) | the run's own minutes; no queue |
-| On a real iPhone | `cmux-next-ios/scripts/try.sh <PR>` from the Mac the phone is on ([TESTING-ON-YOUR-IPHONE.md](../cmux-next-ios/TESTING-ON-YOUR-IPHONE.md)); live Swift on a phone: `scripts/live-code/ios-device.sh` ([live-code.md](cmux-next/live-code.md)) | a signed install, or a Mac-signed patch for body edits |
+| On a real iPhone | `cmux-next-ios/scripts/review.sh --tag <task-slug>` from the task's worktree on the Mac the phone is on ([hand-off](../cmux-next-ios/CLAUDE.md#hand-off-command)); live Swift on a phone: `scripts/live-code/ios-device.sh` ([live-code.md](cmux-next/live-code.md)) | a signed install, or a Mac-signed patch for body edits |
 
 `swift` refuses a change it cannot patch (it names the functions, and a `some View` type change), and the app keeps
 running: use `swap` for that change. `ios-live undo [--all]` takes patches back.

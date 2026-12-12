@@ -1,4 +1,5 @@
 package import AppKit
+import CmuxNextCompat
 package import CmuxNextDaemonService
 import CmuxNextDesign
 import Observation
@@ -100,14 +101,21 @@ package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
     // MARK: Following the model
 
     private func follow(_ chain: Int) {
-        guard chain == generation, window != nil else { return }
-        withObservationTracking {
+        guard chain == generation, window != nil else {
+            if chain == generation { modelTracking = nil } // the card left its window: its end cancels it
+            return
+        }
+        modelTracking = CancellableTracking.track {
             update()
         } onChange: { [weak self] in
             // task-owner: one redraw per model change; ends when the card leaves its window
             Task { @MainActor [weak self] in self?.follow(chain) }
-        }
+        }.registration.held
     }
+
+    /// The armed tracking of the model: one at a time (a new chain's replaces the last one's), cancelled when the card
+    /// is released.
+    private var modelTracking: CancellableTracking.Held?
 
     /// Draws the model: the field (only when it differs, so typing keeps its caret), the role, Invite,
     /// the status line and the rows (rebuilt only when they or a running Remove changed).

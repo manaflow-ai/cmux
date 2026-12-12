@@ -65,6 +65,10 @@ import Testing
         session.resize(columns: 54, rows: 42)
         try await waitUntil { commands(daemon, "resize-surface").count == 1 }
         session.setClaimsSize(false)
+        // The release goes out on its own task (`releaseNow`), the claim through the outbox's: sent back to
+        // back, a loaded runner may run the claim first (Linux base red: [resize, resize, release]). Hidden until
+        // the Mac has the release, then shown: the order this test is about.
+        try await waitUntil { commands(daemon, "release-surface-size").count == 1 }
         session.setClaimsSize(true)
         try await waitUntil { commands(daemon, "resize-surface").count == 2 }
         // Released, then claimed: in that order.

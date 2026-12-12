@@ -207,6 +207,56 @@ struct NewTabLastPickTests {
         #expect(old.newChatModes == nil)
     }
 
+    /// A GitHub repository added as a project stays in the folder menu's recent list after a relaunch: the page
+    /// sends each add as `addedRepo` (addedRepos.ts), which changes no agent pick, and the New Tab context
+    /// (`lastPicks.addedRepos`) and a chat page's `newTab.cloudPick` carry the list back, newest first.
+    @Test func anAddedGitHubRepositoryOutlivesARelaunch() async throws {
+        let suite = "NewTabLastPickTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let memory = NewTabChoiceMemory(defaults: defaults)
+        let model = AgentPaneModel(host: NoHost(), allowsTabConversion: true)
+        model.onRememberNewTab = { memory.remember($0) }
+        _ = await Self.remember(model, ["agent": "claude", "model": "claude-opus-5-5"])
+        _ = await Self.remember(model, ["addedRepo": ["fullName": "austin/older", "private": false, "at": 1_000]])
+        _ = await Self.remember(model, ["addedRepo": ["fullName": "austin/new-thing", "private": true, "at": 2_000]])
+        // Picked again later: it moves to the front. An older add arriving late never moves it back.
+        _ = await Self.remember(model, ["addedRepo": ["fullName": "Austin/Older", "private": false, "at": 3_000]])
+        _ = await Self.remember(model, ["addedRepo": ["fullName": "austin/older", "private": false, "at": 500]])
+        // Not a repository name: refused.
+        _ = await Self.remember(model, ["addedRepo": ["fullName": "no-slash", "private": false, "at": 4_000]])
+        _ = await Self.remember(model, ["addedRepo": ["fullName": "a/b c", "private": false, "at": 4_000]])
+
+        let relaunched = NewTabChoiceMemory(defaults: defaults)
+        let expected: [AgentPaneLastPicks.AddedRepo] = [
+            .init(fullName: "Austin/Older", isPrivate: false, at: 3_000),
+            .init(fullName: "austin/new-thing", isPrivate: true, at: 2_000),
+        ]
+        #expect(relaunched.addedRepos == expected)
+        #expect(relaunched.picks?.global == .init(harness: "claude", model: "claude-opus-5-5"))
+
+        let page = AgentPaneNewTab(kind: .agent, lastAgent: relaunched.agent, lastPicks: relaunched.picks)
+        let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(page)) as? [String: Any])
+        let picks = try #require(json["lastPicks"] as? [String: Any])
+        let sent = try #require(picks["addedRepos"] as? [[String: Any]])
+        #expect(sent.map { $0["fullName"] as? String } == ["Austin/Older", "austin/new-thing"])
+        #expect(sent.map { $0["private"] as? Bool } == [false, true])
+
+        model.addedRepos = { relaunched.addedRepos }
+        model.newChatModes = { nil }
+        model.cloudAgentPick = { nil }
+        model.cloudPick = { nil }
+        let reply = await model.respond(to: AgentPaneRequest(body: ["method": "newTab.cloudPick", "params": [String: Any]()]))
+        let value = try #require(reply["value"] as? [String: Any])
+        let replied = try #require(value["addedRepos"] as? [[String: Any]])
+        #expect(replied.map { $0["fullName"] as? String } == ["Austin/Older", "austin/new-thing"])
+        #expect(replied.map { ($0["at"] as? NSNumber)?.doubleValue } == [3_000, 2_000])
+
+        // A blob from a build that kept no repositories still decodes.
+        let old = try JSONDecoder().decode(AgentPaneLastPicks.self, from: Data(#"{"folders":[]}"#.utf8))
+        #expect(old.addedRepos == nil)
+    }
+
     /// Every harness pick is the next New Tab's: one on the agent's own default model and one that
     /// names no model replace an older harness and model picked before them (a subrouter Claude
     /// profile came back as plain Claude Code on Cmd-N).

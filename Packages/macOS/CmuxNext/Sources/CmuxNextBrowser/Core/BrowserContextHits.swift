@@ -37,6 +37,16 @@ extension BrowserContextMenuItem {
             50192: "browser.selection.search", // IDC_CONTENT_CONTEXT_SEARCHWEBFORNEWTAB
         ]
 
+        /// Rows a browser tab's page menu leaves out. Create QR Code stays in the palette
+        /// (`browser.createQRCode`). Inspect opened DevTools on the element under the pointer; the cmux
+        /// rows after the engine's keep Developer Tools ▸ Inspect Element (the element picker). Print…
+        /// is cmux's own row, with Bookmark This Page and Share…, so the menu lists it once.
+        static let leftOut: Set<Int> = [
+            51034, // IDC_CONTENT_CONTEXT_GENERATE_QR_CODE
+            50162, // IDC_CONTENT_CONTEXT_INSPECTELEMENT
+            35003, // IDC_PRINT
+        ]
+
         /// The Chromium rows a cmux row replaces for `target`, by id, with
         /// the replacing action.
         static func replaced(for target: BrowserContextMenuTarget) -> [Int: String] {
@@ -64,9 +74,20 @@ extension BrowserContextMenuItem {
     /// or doubled separators. Extension, spelling, Inspect, canvas and every
     /// other row stay.
     public static func withoutHitItems(_ items: [BrowserContextMenuItem], for target: BrowserContextMenuTarget) -> [BrowserContextMenuItem] {
-        let dropped = ChromiumCommand.replaced(for: target)
+        leavingOut(Set(ChromiumCommand.replaced(for: target).keys), from: items)
+    }
+
+    /// Pure: the Chromium command ids a browser tab's page menu leaves out for every right-click (Create
+    /// QR Code, Inspect). Only the menu that ends with the cmux page rows drops them
+    /// (``BrowserContextMenuBuilder/present(_:in:leading:extra:leavingOut:)``): a popup, a sign-in window
+    /// and a tab with no host show Chromium's rows alone and keep them.
+    public static var leftOutChromiumRows: Set<Int> { ChromiumCommand.leftOut }
+
+    /// Pure: top-level `items` without the rows whose id is in `ids`, with no leading, trailing or
+    /// doubled separators.
+    public static func leavingOut(_ ids: Set<Int>, from items: [BrowserContextMenuItem]) -> [BrowserContextMenuItem] {
         var result: [BrowserContextMenuItem] = []
-        for item in items where !(item.kind != .separator && dropped[item.id] != nil) {
+        for item in items where !(item.kind != .separator && ids.contains(item.id)) {
             if item.kind == .separator, result.last.map({ $0.kind == .separator }) ?? true { continue }
             result.append(item)
         }

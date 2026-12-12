@@ -17,9 +17,11 @@ when that failed. This test holds
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -36,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/nightly-source.sh"
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 BUILD_SHA = "needs.resolve-nightly-cmux-tui-client.outputs.build_sha"
+SOURCE_ARTIFACT = "needs.resolve-nightly-cmux-tui-client.outputs.source_artifact"
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -104,6 +107,53 @@ class PackUnpack(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertFalse(out.exists() and "ok=true" in out.read_text())
         self.assertEqual(subprocess.run(["git", "config", "core.sparseCheckout"], cwd=ws).returncode, 1)
+        self.assertFalse((ws / ".git").exists(), "the .git the failed unpack made is removed")
+
+    def test_a_bad_pack_in_a_reused_workspace_leaves_no_partial_clone_setting(self) -> None:
+        pack, ws = self.pack("p4"), self.tmp / "ws4"
+        subprocess.run(["git", "clone", "-q", str(self.src), str(ws)], check=True)
+        (pack / "source.pack").write_bytes(b"not a pack")
+        done = self.run_script(str(pack / "unpack.sh"), "unpack", self.sha, str(pack), workspace=ws)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertTrue((ws / ".git").is_dir(), "a reused workspace keeps its history")
+        for key in ("core.sparseCheckout", "extensions.partialClone", "remote.origin.promisor",
+                    "remote.origin.partialclonefilter"):
+            self.assertEqual(subprocess.run(["git", "config", key], cwd=ws).returncode, 1, key)
+
+    def test_an_unpack_stopped_by_its_timeout_undoes_itself(self) -> None:
+        # The runner stops a step past timeout-minutes with SIGINT then SIGTERM to its process group;
+        # nightly 47451759537's unpack was stopped in index-pack and left a partial clone behind.
+        pack, ws = self.pack("p5"), self.tmp / "ws5"
+        shim, started = self.tmp / "bin", self.tmp / "index-pack-started"
+        shim.mkdir()
+        real = subprocess.run(["bash", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
+        (shim / "git").write_text(f'''#!/usr/bin/env bash
+if [[ "${{1:-}}" == index-pack ]]; then touch "{started}"; exec sleep 60; fi
+exec "{real}" "$@"
+''')
+        (shim / "git").chmod(0o755)
+        env = {**os.environ, "GITHUB_WORKSPACE": str(ws), "GIT_NO_LAZY_FETCH": "1",
+               "GITHUB_SERVER_URL": "https://example.invalid", "GITHUB_REPOSITORY": "o/r",
+               "PATH": f"{shim}:{os.environ['PATH']}"}
+        env.pop("GITHUB_OUTPUT", None)
+        proc = subprocess.Popen(["bash", str(pack / "unpack.sh"), "unpack", self.sha, str(pack)], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            for _ in range(200):
+                if started.exists():
+                    break
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(started.exists(), "the unpack reached index-pack")
+            os.killpg(proc.pid, signal.SIGTERM)
+            out, _ = proc.communicate(timeout=20)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("undoing the unpack", out)
+        self.assertFalse((ws / ".git").exists(), "the stopped unpack removes the .git it made")
 
 
 class Wiring(unittest.TestCase):
@@ -112,6 +162,8 @@ class Wiring(unittest.TestCase):
         consumers = 0
         for job_id, job in jobs.items():
             steps = job.get("steps") or []
+            guarded: set[str] = set()  # ids of build-ref checkouts that follow the unpack
+            primary = None
             for i, step in enumerate(steps):
                 uses = str(step.get("uses") or "")
                 ref = str((step.get("with") or {}).get("ref") or "")
@@ -119,17 +171,60 @@ class Wiring(unittest.TestCase):
                     continue
                 if str((step.get("with") or {}).get("submodules")) == "recursive":
                     continue  # the app builds also need every submodule; the fleet shim serves those
+                # A retry of a guarded checkout runs only when that one failed, so only when the unpack did not.
+                retry_of = next((g for g in guarded if str(step.get("if")) == f"steps.{g}.outcome == 'failure'"), None)
+                if retry_of:
+                    with self.subTest(job=job_id):
+                        primary_index, primary_id = primary or (-1, None)
+                        self.assertGreater(i, primary_index)
+                        self.assertTrue(primary_id)
+                        self.assertIn(f"steps.{primary_id}.outcome == 'failure'", str(step.get("if") or ""))
+                    continue
+                if step.get("id"):
+                    guarded.add(step["id"])
                 consumers += 1
+                before = steps[:i]
                 with self.subTest(job=job_id):
-                    self.assertEqual(steps[i - 1].get("id"), "nightly-source")
-                    self.assertEqual(steps[i - 2].get("id"), "nightly-source-get")
-                    self.assertIn("steps.nightly-source.outputs.ok != 'true'", str(step.get("if")))
+                    condition = str(step.get("if") or "")
+                    if primary is None:
+                        before = steps[:i]
+                        self.assertEqual(before[-1].get("id"), "nightly-source")
+                        self.assertEqual(before[-2].get("id"), "nightly-source-get")
+                        self.assertIn("steps.nightly-source.outputs.ok != 'true'", condition)
+                        primary = (i, step.get("id"))
+                    else:
+                        primary_index, primary_id = primary
+                        self.assertGreater(i, primary_index)
+                        self.assertTrue(primary_id)
+                        self.assertIn(f"steps.{primary_id}.outcome == 'failure'", condition)
         self.assertGreaterEqual(consumers, 9)
         resolve = jobs["resolve-nightly-cmux-tui-client"]["steps"]
         upload = next(s for s in resolve if s.get("name") == "Upload the build source")
-        self.assertEqual(upload["with"]["name"], "nightly-source-${{ steps.build.outputs.build_sha }}")
+        self.assertEqual(upload["with"]["name"], "${{ steps.source-name.outputs.name }}")
         download = next(s for s in jobs["verify-signed-nightly"]["steps"] if s.get("id") == "nightly-source-get")
-        self.assertEqual(download["with"]["name"], f"nightly-source-${{{{ {BUILD_SHA} }}}}")
+        self.assertEqual(download["with"]["name"], f"${{{{ {SOURCE_ARTIFACT} }}}}")
+
+    def test_download_and_upload_share_one_name(self) -> None:
+        # Nightly 48296630961: the pack was skipped (already published) but every consumer asked for
+        # nightly-source-<build_sha> anyway: "Artifact not found for name: nightly-source-c2dc35d7...".
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        resolve = jobs["resolve-nightly-cmux-tui-client"]
+        steps = {s.get("id"): s for s in resolve["steps"] if s.get("id")}
+        self.assertEqual(steps["source-upload"]["with"]["name"], "${{ steps.source-name.outputs.name }}")
+        self.assertEqual(steps["source-name"]["if"], "steps.source-pack.outcome == 'success'")
+        self.assertEqual(resolve["outputs"]["source_artifact"],
+                         "${{ steps.source-upload.outcome == 'success' && steps.source-name.outputs.name || '' }}")
+        downloads = 0
+        for job_id, job in jobs.items():
+            for step in job.get("steps") or []:
+                if step.get("id") != "nightly-source-get":
+                    continue
+                downloads += 1
+                with self.subTest(job=job_id):
+                    self.assertIn("resolve-nightly-cmux-tui-client", job.get("needs") or [])
+                    self.assertEqual(step["with"]["name"], f"${{{{ {SOURCE_ARTIFACT} }}}}")
+                    self.assertIn(f"{SOURCE_ARTIFACT} != ''", str(step.get("if")))
+        self.assertGreaterEqual(downloads, 9)
 
     def test_scripts_jobs_read_this_runs_scripts_before_any_checkout(self) -> None:
         # Run 46142021653: retry-nightly-next and report-nightly-failure fetched scripts/ci from github.com

@@ -102,6 +102,34 @@ fn env_exclude_removes_names_last_but_keeps_acpmux_wiring() {
     assert!(!has(crate::agent_env::EXCLUDE_MARKER));
 }
 
+#[test]
+fn a_session_exports_tool_identity_aliases() {
+    let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["/usr/bin/true"],
+        "family": "codex",
+        "env": {(crate::agent_env::EXCLUDE_MARKER): "CMUX_AGENT_*"}
+    }))
+    .unwrap();
+    let command = harness_command(
+        "codex",
+        &profile,
+        &std::env::temp_dir(),
+        None,
+        Some(("session-id", "lane")),
+    )
+    .unwrap();
+    let env: std::collections::BTreeMap<_, _> = command_env(&command).into_iter().collect();
+    assert_eq!(
+        env.get(crate::agent_tools::AGENT_SESSION_ENV).map(String::as_str),
+        Some("session-id")
+    );
+    assert_eq!(
+        env.get(crate::agent_tools::AGENT_SESSION_ID_ENV).map(String::as_str),
+        Some("session-id")
+    );
+    assert_eq!(env.get(crate::agent_tools::AGENT_HARNESS_ENV).map(String::as_str), Some("codex"));
+}
+
 /// A daemon started by a bounded command holds its `CMUX_DEADLINE`: an agent it starts
 /// must not, or the fleet's orphan reaper ends the agent once the bound passes.
 #[test]
@@ -116,6 +144,13 @@ fn an_agent_never_inherits_a_tool_calls_deadline() {
         .map(|(key, _)| key.to_string_lossy().into_owned())
         .collect();
     for key in CALL_BOUND_ENV {
+        assert!(removed.iter().any(|k| k == key), "{key} must be removed: {removed:?}");
+    }
+    for key in [
+        crate::agent_tools::AGENT_SESSION_ENV,
+        crate::agent_tools::AGENT_SESSION_ID_ENV,
+        crate::agent_tools::AGENT_HARNESS_ENV,
+    ] {
         assert!(removed.iter().any(|k| k == key), "{key} must be removed: {removed:?}");
     }
 }

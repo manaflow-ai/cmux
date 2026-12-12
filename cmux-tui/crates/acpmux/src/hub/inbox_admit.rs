@@ -366,7 +366,7 @@ impl Hub {
             accepted.set("resent", json!(true));
         }
         if held {
-            accepted.set(crate::cli::output::HELD_IN_INBOX, json!(true));
+            accepted.set(crate::rpc::HELD_IN_INBOX, json!(true));
         }
         // When the receiver is woken for it at the latest (module docs, "Deadlines"):
         // `acpmux send` and `send --status` print it.
@@ -607,7 +607,17 @@ impl Hub {
                             if stopping {
                                 inbox.due_now = true;
                             }
+                            // A probe of the account's rate limit is itself a turn while the
+                            // chat has a strike (`rate_hold.rs`). A notice must not steer a
+                            // second full-context request into the same limit. New messages wait
+                            // for the probe's end, then the next probe carries them or they go in
+                            // after the one that succeeds.
+                            let probing = session.rate_hold.strikes() > 0;
+                            if probing {
+                                inbox.due_now = true;
+                            }
                             if stopping
+                                || probing
                                 || !steers
                                 || turn
                                     .prompt_id
@@ -797,7 +807,7 @@ impl Hub {
 fn delivered(prompt_id: &str, held: bool) -> Value {
     let mut mux = json!({"promptId": prompt_id, "inbox": true, "status": "delivered"});
     if held {
-        mux.set(crate::cli::output::HELD_IN_INBOX, json!(true));
+        mux.set(crate::rpc::HELD_IN_INBOX, json!(true));
     }
     json!({"stopReason": Value::Null, "_meta": {"acpmux": mux}})
 }

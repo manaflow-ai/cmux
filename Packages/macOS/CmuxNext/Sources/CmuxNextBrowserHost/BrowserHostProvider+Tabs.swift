@@ -2,7 +2,6 @@ import CmuxNextBrowser
 import CmuxNextBrowserAutomation
 import CmuxNextCompat
 import Foundation
-import Observation
 
 /// What was last sent in `tab.access` for a tab: resent when the page URL
 /// or the access changes.
@@ -12,42 +11,89 @@ struct AccessKey: Hashable {
 }
 
 extension BrowserHostProvider {
-    /// Reads the tab list and every CEF tab's extension access under
-    /// Observation tracking, then sends what changed. Each tracking pass
-    /// fires once; a newer pass (or `refreshTabs`) makes older ones no-ops.
-    func observeTabs() {
+    /// Starts following the source's tabs for the link (``ProviderTabSource/followTabs(_:)``): takes every listed
+    /// tab now, then each change as the source reports it (``applyTabs(_:)``). Once per link: the source observes
+    /// each tab on its own, so nothing is observed for the provider while no host is linked.
+    func followTabs() {
         observation += 1
-        let pass = observation
-        let (tabs, access) = withObservationTracking {
-            readTabs()
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                // Counted as the wrappers count their wakes: this hop has the task-local values of the write that
-                // woke the pass, so a test sees which changes wake it (CmdTTabListReadersTests).
-                ObservationWakes.record(site: ObservationSite(fileID: #fileID, line: #line), instance: ObjectIdentifier(self))
-                guard self.observation == pass else { return }
-                self.observeTabs()
-            }
+        tabSource?.stopFollowingTabs()
+        let listed = tabSource?.followTabs { [weak self] delta in self?.applyTabs(delta) } ?? []
+        following = tabSource != nil
+        takeTabs(listed)
+    }
+
+    /// The listed tabs in list order: a pass over every tab (hello, `sendTabChanges`, tests), never per change.
+    var latestTabs: [ProviderTab] {
+        latest.values.sorted { latestOrder[$0.targetID, default: 0] < latestOrder[$1.targetID, default: 0] }
+    }
+
+    /// Stops following (the link dropped) and forgets the tabs: the next link reads them again.
+    func stopFollowingTabs() {
+        guard following else { return }
+        following = false
+        tabSource?.stopFollowingTabs()
+        latest = [:]
+        latestOrder = [:]
+        latestAccess = [:]
+    }
+
+    /// Every listed tab now, in list order: the tabs as the host should know them after a pass over the whole list.
+    private func takeTabs(_ listed: [ProviderListedTab]) {
+        latest = [:]
+        latestOrder = [:]
+        latestAccess = [:]
+        nextOrder = 0
+        for entry in listed { take(entry) }
+    }
+
+    /// One listed tab's facts now (and its access: the source's, else the access source's for a CEF tab).
+    private func take(_ entry: ProviderListedTab) {
+        let tab = entry.tab
+        latest[tab.targetID] = tab
+        if latestOrder[tab.targetID] == nil {
+            latestOrder[tab.targetID] = nextOrder
+            nextOrder += 1
         }
-        latestTabs = tabs
-        latestIndex = Dictionary(tabs.enumerated().map { ($0.element.targetID, $0.offset) }, uniquingKeysWith: { first, _ in first })
-        latestAccess = access
-        sendTabChanges()
+        latestAccess[tab.targetID] = tab.engine == .cef ? entry.access ?? accessSource?.access(forTab: tab.targetID) : nil
+    }
+
+    /// A change the followed source reported: the tabs that came or changed, then the ones that left. O(tabs of the
+    /// change): one page's title or load names that one tab, whatever the session holds.
+    func applyTabs(_ delta: ProviderTabDelta) {
+        guard following else { return }
+        // Each reported tab is counted (``ObservationWork``): one tab's change reports that tab only.
+        ObservationWork.visited(delta.changed.count + delta.gone.count, "BrowserHostProvider.tabs")
+        for entry in delta.changed { take(entry) }
+        for targetID in delta.gone {
+            latest[targetID] = nil
+            latestOrder[targetID] = nil
+            latestAccess[targetID] = nil
+        }
+        guard connection != nil else { return }
+        for entry in delta.changed {
+            sendListed(entry.tab)
+            announced[entry.tab.targetID] = entry.tab
+        }
+        sendCreatedWaiting()
+        for targetID in delta.gone where announced[targetID] != nil {
+            announced[targetID] = nil
+            send(.event(name: "tab.gone", payload: .object(["targetId": .string(targetID)])))
+            tabGone(targetID)
+        }
+        for entry in delta.changed { sendAccess(of: entry.tab) }
     }
 
     /// The listed tabs `targetIDs` changed a fact that is not observable (shown or hidden, the page under the tab):
-    /// reads those tabs only and sends what changed for them, in list order. No new tracking pass and no read of
-    /// another tab: a tab switch names two tabs, whatever the session holds. A full pass here ran 2 times in the
-    /// turn of each switch between two tabs of a pane (TAB SWITCH TAIL 2, 2026-11-10: 516 pages read and compared
-    /// and the access of 258 Chromium pages asked, each time, at 826 workspaces). A tab that the list does not hold
-    /// yet, or no longer holds, is left to the pass that follows the list (`observeTabs`).
+    /// reads those tabs only and sends what changed for them, in list order. No read of another tab: a tab switch
+    /// names two tabs, whatever the session holds. A full pass here ran 2 times in the turn of each switch between
+    /// two tabs of a pane (TAB SWITCH TAIL 2, 2026-11-10: 516 pages read and compared and the access of 258
+    /// Chromium pages asked, each time, at 826 workspaces). A tab that the list does not hold yet, or no longer
+    /// holds, is left to the source's report of the list (`applyTabs`).
     func readTabs(_ targetIDs: Set<String>) { // perf-hot: 0.1ms tab-switch (every show and hide of a tab)
-        guard let tabSource else { return }
-        for index in targetIDs.compactMap({ latestIndex[$0] }).sorted() {
-            let targetID = latestTabs[index].targetID
+        guard following, let tabSource else { return }
+        for targetID in targetIDs.filter({ latest[$0] != nil }).sorted(by: { latestOrder[$0, default: 0] < latestOrder[$1, default: 0] }) {
             guard let tab = tabSource.providerTab(targetID) else { continue }
-            latestTabs[index] = tab
+            latest[targetID] = tab
             latestAccess[targetID] = tab.engine == .cef ? accessSource?.access(forTab: targetID) : nil
             guard connection != nil else { continue }
             sendListed(tab)
@@ -56,47 +102,56 @@ extension BrowserHostProvider {
         }
     }
 
-    private func readTabs() -> ([ProviderTab], [String: ProviderTabAccess]) {
-        let tabs = tabSource?.providerTabs ?? []
-        var access: [String: ProviderTabAccess] = [:]
-        if let accessSource {
-            for tab in tabs where tab.engine == .cef { access[tab.targetID] = accessSource.access(forTab: tab.targetID) }
+    /// A change that names no tab (`refreshTabs()`): with a link, every listed tab read again and compared with what
+    /// the host knows (the first follow of a link reads them all).
+    func readAllTabs() {
+        guard connection != nil else { return }
+        guard following, let tabSource else {
+            followTabs()
+            return sendTabChanges()
         }
-        return (tabs, access)
+        observation += 1
+        let tabs = tabSource.providerTabs
+        takeTabs(tabs.map { ProviderListedTab(tab: $0, access: nil) })
+        sendTabChanges()
     }
 
     /// Sends `tab.announced`, `tab.navigated` (main frame) and `tab.gone`
     /// for the difference against what the host knows, then `tab.access`
-    /// for every CEF tab whose URL or access changed.
+    /// for every CEF tab whose URL or access changed. A pass over every tab: for a new link and `refreshTabs()`.
     func sendTabChanges() {
         guard connection != nil else { return }
-        var current: [String: ProviderTab] = [:]
-        for tab in latestTabs {
-            current[tab.targetID] = tab
-            sendListed(tab)
-        }
+        let tabs = latestTabs
+        for tab in tabs { sendListed(tab) }
+        let left = announced.keys.filter { latest[$0] == nil }
+        for tab in tabs { announced[tab.targetID] = tab }
         // A popup reported before its announce left (`reportTabCreated`): its event follows the announce of this
         // pass, in report order, and goes before the `tab.gone` below, so also a popup whose opener leaves in the
         // pass that announces it is reported (the host still knows the opener here; CDP's `Target.targetCreated`
-        // names its opener the same way, alive or not). It ends when the host no longer knows its opener, or when
-        // its tab will not be announced (closed, moved to incognito).
-        if !createdWaiting.isEmpty {
-            var waiting: [(child: String, opener: String)] = []
-            for entry in createdWaiting where announced[entry.opener] != nil && announced[entry.child] == nil {
-                if let tab = current[entry.child] {
-                    sendTabCreated(tab, openerTargetID: entry.opener)
-                } else if tabSource?.isDrivable(entry.child) == true {
-                    waiting.append(entry)
-                }
-            }
-            createdWaiting = waiting
-        }
-        for targetID in announced.keys where current[targetID] == nil {
+        // names its opener the same way, alive or not).
+        sendCreatedWaiting()
+        for targetID in left {
+            announced[targetID] = nil
             send(.event(name: "tab.gone", payload: .object(["targetId": .string(targetID)])))
             tabGone(targetID)
         }
-        announced = current
-        for tab in latestTabs { sendAccess(of: tab) }
+        for tab in tabs { sendAccess(of: tab) }
+    }
+
+    /// Popups reported before the child's announce (`createdWaiting`): each whose child the host now knows goes out
+    /// (`tab.created`), in report order. One ends when the host no longer knows its opener, or when its tab will not
+    /// be announced (closed, moved to incognito).
+    private func sendCreatedWaiting() {
+        guard !createdWaiting.isEmpty else { return }
+        var waiting: [(child: String, opener: String)] = []
+        for entry in createdWaiting where announced[entry.opener] != nil {
+            if let tab = announced[entry.child] {
+                sendTabCreated(tab, openerTargetID: entry.opener)
+            } else if tabSource?.isDrivable(entry.child) == true {
+                waiting.append(entry)
+            }
+        }
+        createdWaiting = waiting
     }
 
     /// Sends what changed for one listed tab against what the host knows of it: `tab.announced`, and
@@ -136,7 +191,6 @@ extension BrowserHostProvider {
     /// or a child that is never announced (incognito, another machine's):
     /// nothing goes out.
     public func reportTabCreated(targetID: String, openerTargetID: String) {
-        observeTabs()
         guard connection != nil, announced[openerTargetID] != nil else { return }
         guard let tab = announced[targetID] else {
             createdWaiting.removeAll { $0.child == targetID }

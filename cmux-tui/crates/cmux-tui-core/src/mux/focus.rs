@@ -112,7 +112,12 @@ impl Mux {
         if self.commit_ordinary_tab_selection(actor, selectors).is_err() {
             return;
         }
-        self.emit(MuxEvent::TreeChanged);
+        // Only the selection moved (the pane's active tab): its workspace's delta, no tree read.
+        let pane = self.with_state(|state| state.pane_of(surface));
+        match pane {
+            Some(pane) => self.emit_selection_changed_for_pane(pane),
+            None => self.emit(MuxEvent::TreeChanged),
+        }
     }
 
     /// Remember one client's reported focus for its own later reconnection.

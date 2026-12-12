@@ -83,11 +83,15 @@ public enum ActionTargetTitles {
         // A row a person can run past its reason (Sign In, then the action) says what the click does.
         // One with no note (it waits for cmux to finish starting) reads as an enabled row.
         let recovery = registry.personRecovery(for: id, invocation)
-        if let reason = recovery.map(\.note) ?? ActionTargetReasons.reason(for: id, invocation: invocation, in: registry),
-           recovery != nil || !Self.quietDisabledRows.contains(id) {
-            if #available(macOS 14.4, *) { item.subtitle = reason }
-            item.toolTip = reason
+        if let note = recovery?.note {
+            if #available(macOS 14.4, *) { item.subtitle = note }
+            item.toolTip = note
             hideShortcut(of: item)
+        } else if let reason = ActionTargetReasons.reason(for: id, invocation: invocation, in: registry),
+                  !Self.quietDisabledRows.contains(id) {
+            // Keep disabled right-click rows single-line with no prose subtitle (matching native macOS/Chrome);
+            // the refusal reason stays on hover tooltip and in CLI/MCP/palette.
+            item.toolTip = reason
         }
     }
 

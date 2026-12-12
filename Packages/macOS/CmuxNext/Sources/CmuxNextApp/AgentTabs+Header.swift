@@ -9,15 +9,12 @@ extension AgentTabStore {
     func wireHeader(_ model: AgentPaneModel, key provisional: String, machine: String? = nil) {
         let scoped = tabKey(provisional, machine: machine)
         let actions = AgentChatTabActions(tab: { [weak self] in self?.resolve(provisional, machine: scoped.machine) ?? provisional }, machine: scoped.machine.isEmpty ? nil : scoped.machine,
-                                          registry: { [weak self] in self?.actionRegistry }, files: { [weak self] in self?.openFiles?(self?.resolvedKey(scoped) ?? scoped, $0, $1) }, hidden: { [weak self] in guard let self else { return [] }; return CloudMove.hiddenMenuItems(self.record(for: self.resolvedKey(scoped))?.record) }, local: { [weak self] in self?.gitLinkScoped?(self?.resolvedKey(scoped) ?? scoped)?.isLocal == true }, openTool: { [weak self] kind, cwd in guard let self else { return false }; return self.openToolScoped?(self.resolvedKey(scoped), kind, cwd) ?? false }, cloudTerminal: { [weak self] cwd in guard let self else { return false }; return self.openCloudTerminalScoped?(self.resolvedKey(scoped), cwd) ?? false })
+                                          registry: { [weak self] in self?.actionRegistry }, files: { [weak self] in self?.openFiles?(self?.resolvedKey(scoped) ?? scoped, $0, $1) }, hidden: { [] }, local: { [weak self] in self?.gitLinkScoped?(self?.resolvedKey(scoped) ?? scoped)?.isLocal == true }, openTool: { [weak self] kind, cwd in guard let self else { return false }; return self.openToolScoped?(self.resolvedKey(scoped), kind, cwd) ?? false }, cloudTerminal: { _ in false })
         let toggles = AgentChatSplitToggles(), pullRequest = AgentChatPullRequest()
         let watch = AgentChatHeaderWatch(state: { [weak self] in
             guard let self else { return AgentPaneHeaderState() }
             let chat = resolve(provisional, machine: scoped.machine)
-            var state = toggles.headerState(chat: chat, store: record(for: resolvedKey(scoped))?.store, pullRequest: gitLinkScoped?(resolvedKey(scoped))?.isLocal == true ? pullRequest : nil)
-            state.placeData = placeState(resolvedKey(scoped)) // read here, so every step of a move pushes
-            state.evacuateData = evacuateState()
-            return state
+            return toggles.headerState(chat: chat, store: record(for: resolvedKey(scoped))?.store, pullRequest: gitLinkScoped?(resolvedKey(scoped))?.isLocal == true ? pullRequest : nil)
         }, push: { [weak self] state in
             guard let view = self?.existingView(provisional, machine: scoped.machine) else { return }
             AgentPaneHeaderState.push(state, to: view)
@@ -35,8 +32,9 @@ extension AgentTabStore {
             let chat = self?.resolve(provisional, machine: scoped.machine) ?? provisional
             toggles.toggle(id, cwd: cwd ?? self?.terminalFolder(of: chat, machine: scoped.machine, on: self?.daemon(for: scoped)), chat: chat, store: self?.record(for: self?.resolvedKey(scoped) ?? scoped)?.store, actions: actions)
         }, tabState: {
-            // The page reads the state when a chat opens; its changes are pushed.
-            watch.read()
+            // The page reads the state when a chat opens; its changes are pushed. A page read asks a stale pull request again.
+            defer { pullRequest.askIfStale() }
+            return watch.read()
         }, openSide: { [weak self] chat, fork in // the tracker (AgentSidePanes) asks RightColumnPlacement; the app opens there
             guard let self else { return }; AgentSidePanes.chat(chat).open(fork, chat: resolve(provisional, machine: scoped.machine), hooks: .init(pane: { [weak self] in self?.locateScoped(self?.resolvedKey(AgentTabKey(machine: scoped.machine, key: $0)) ?? AgentTabKey(machine: scoped.machine, key: $0)).map { "\(ObjectIdentifier($0.daemon).hashValue):\($0.pane.rawValue)" } }, column: { [weak self] in self?.rightColumnScoped(self?.resolvedKey(AgentTabKey(machine: scoped.machine, key: $0)) ?? AgentTabKey(machine: scoped.machine, key: $0)) ?? .init() }) { [weak self] _, _, created, finished in // openOnRight decides again in its turn (RightColumnTurns)
                 self?.openOnRight(of: provisional, machine: scoped.machine, splitRight: AgentSidePanes.chat(chat).takeSplitRight(fork), open: { [weak self] pane, daemon, split in guard let self else { throw CancellationError() }; return try open(in: pane, of: daemon, session: fork, split: split) }, created: { key, _ in created(key) }, finished: { _ in finished() }) ?? false })
@@ -99,11 +97,14 @@ extension AgentTabStore {
 
     private func openSubagent(_ agent: String, of session: String, focus: Bool, asked: Bool? = nil, beside provisional: String, machine: String? = nil) -> Bool { // the tracker (AgentSubagentPanes) decides; the app opens and moves the tab
         let source = resolve(provisional, machine: machine ?? "") // one tracker per source chat (AgentSubagentPanes.chat)
-        return AgentSubagentPanes.chat(session, source: source).open(agent, focus: focus, asked: asked, chat: provisional, hooks: .init(isOpen: { [weak self] key in self?.subagentTabIsBeside(source, key, machine: machine) ?? false }, focus: { [weak self] key, script in _ = self?.actionRegistry?.perform("tab.focus", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: self?.resolve(key, machine: machine ?? "") ?? key), arguments: script ? ["focus": .bool(true)] : [:], origin: script ? .script : .user).onMachine(machine)) },
+        return AgentSubagentPanes.chat(session, source: source).open(agent, focus: focus, asked: asked, chat: provisional, hooks: .init(isOpen: { [weak self] key in self?.subagentTabIsBeside(source, key, machine: machine) ?? false }, focus: { [weak self] key, script in _ = self?.actionRegistry?.perform("tab.focus", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: self?.resolve(key, machine: machine ?? "") ?? key), arguments: script ? ["focus": .bool(true)] : [:], origin: script ? .script : .user).onMachine(machine)) }, reveal: { [weak self] key, turn in guard let self else { return }; let resolved = resolve(key, machine: machine ?? ""); SubagentTabTitles.shared.bindIfUnbound(agent, of: session, toTab: resolved) { [weak self] in self?.locateScoped(AgentTabKey(machine: machine ?? "", key: $0)) != nil }; revealTurn(turn, in: resolved, machine: machine) },
             // An unfocused tab in the right column is selected there (shown, focus stays); in the chat's own pane it waits in the strip.
             // openOnRight decides again in its turn (RightColumnTurns): the decision that placed it is the one passed to created.
-            place: { [weak self] chat, _, created, finished in self?.openOnRight(of: chat, machine: machine, origin: focus ? .user : .script, open: { [weak self] pane, daemon, split in guard let self else { throw CancellationError() }; let tab = try open(in: pane, of: daemon, session: session, split: split); revealTurn(AgentSubagentPanes.reveal(agent), in: tab.key, machine: daemon.machineID); return tab }, // the reveal is on the tab before its first show (view(for:) adopts the spare from it), not once the store answered
-                created: { [weak self] key, decision in let scoped = AgentTabKey(machine: machine ?? "", key: key); created(key); SubagentTabTitles.shared.bind(agent, of: session, toTab: key) { [weak self] in self?.locateScoped(AgentTabKey(machine: scoped.machine, key: $0)) != nil }; if case .tab(.some) = decision, !focus { self?.selectInPaneScoped(scoped) } }, finished: finished) ?? false },
+            place: { [weak self] chat, _, created, finished in self?.openOnRight(of: chat, machine: machine, origin: focus ? .user : .script, open: { [weak self] pane, daemon, split in
+                guard let self else { throw CancellationError() }
+                return try open(in: pane, of: daemon, session: session, split: split, revealTurn: AgentSubagentPanes.reveal(agent))
+            },
+                created: { [weak self] key, decision in let scoped = AgentTabKey(machine: machine ?? "", key: key); created(key); SubagentTabTitles.shared.bindIfUnbound(agent, of: session, toTab: key) { [weak self] in self?.locateScoped(AgentTabKey(machine: scoped.machine, key: $0)) != nil }; if case .tab(.some) = decision, !focus { self?.selectInPaneScoped(scoped) } }, finished: finished) ?? false },
             column: { [weak self] in self?.rightColumnScoped(self?.tabKey($0, machine: machine) ?? AgentTabKey(machine: "", key: $0)) ?? .init() }, again: { [weak self] request in _ = self?.openSubagent(request.agent, of: session, focus: request.focus, asked: request.asked, beside: request.chat, machine: machine) }, watchUser: AgentSubagentPanes.watchUser)) }
 
     private func subagentTabIsBeside(_ source: String, _ candidate: String, machine: String? = nil) -> Bool { // AgentSubagentPanes.isBeside

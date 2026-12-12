@@ -18,9 +18,9 @@ extension RemoteTerminalService {
     /// `tab` shows no other machine's terminal (the caller opens one on
     /// `home`). A machine that is not connected refuses, never falls back
     /// to `home`: the user asked for a terminal on that machine.
-    func openTerminal(besides tab: TabModel?, in pane: PaneModel, home: DaemonService, cwd: String?) -> Bool {
+    func openTerminal(besides tab: TabModel?, in pane: PaneModel, home: DaemonService, cwd: String?, typing: String? = nil) -> Bool {
         guard let machine = machine(of: tab, home: home) else { return false }
-        if let failure = openTerminal(on: machine, in: pane, home: home, cwd: cwd) {
+        if let failure = openTerminal(on: machine, in: pane, home: home, cwd: cwd, typing: typing) {
             services.registry.refuse(failure: failure)
         }
         return true

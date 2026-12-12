@@ -129,7 +129,7 @@
     failed: "Not answered", resolve: "Resolve", addButton: "Add", delete: "Delete", cancel: "Cancel",
     saveButton: "Save", select: "Select", region: "Region", draw: "Draw", erase: "Erase", done: "Done",
     comment: "Comment", copy: "Copy", copyHTML: "Copy HTML", copySelector: "Copy Selector",
-    selectParent: "Select Parent", copied: "Copied",
+    selectParent: "Select Parent", copied: "Copied", sendButton: "Send", sendTo: "Send to", move: "Move",
   };
   // The number each pick's marker shows, by its selector: its number in the agent chat's annotations
   // (`setPinNumbers`), so a marker and the chat's chip agree. A pick the chat has not echoed yet
@@ -141,6 +141,44 @@
   // reply, with Resolve (`thread_resolve`). Both are posted only for a real key or click. Off, the
   // pick goes to the chat composer as a chip, as before.
   let sendAvailable = false;
+  // Send (Lucas, 2026-12-06: "we'll have a send button, which is Cmd Enter as a shortcut to send, and
+  // we'll also have a caret which allows us to decide where to send it to"): picks wait on the page
+  // until Send, then all go to one target. The app gives the targets (`setSendTargets`): the chat its
+  // routing picks (`sendDefault`), each visible chat and terminal of the workspace, and Chief.
+  // `sendTarget` is the one picked from the caret's menu, until design mode ends.
+  let sendTargets = [];
+  let sendDefault = null;
+  let sendTarget = null;
+  // The target menu's highlighted row (keyboard or pointer), -1 for none.
+  let targetActive = -1;
+  // A target list that came while the menu was open: applied when it closes, so no row moves under the
+  // pointer (Lucas, 2026-12-06: "sometimes there's also a jitter when opening it").
+  let pendingTargets = null;
+  // The dock's count in words (`configure`): `{sample: "{n} annotation(s)"}` per plural sample, read by
+  // the language's plural rule; English until then.
+  let countForms = null;
+  let countLocale = null;
+  const countLabel = (count) => {
+    if (countForms) {
+      try {
+        const rules = new Intl.PluralRules(countLocale || undefined);
+        const kind = rules.select(count);
+        const sample = Object.keys(countForms).find((key) => rules.select(Number(key)) === kind);
+        if (sample) return countForms[sample].replace("{n}", String(count));
+      } catch (_) {}
+    }
+    return `${count} ${count === 1 ? "annotation" : "annotations"}`;
+  };
+  // Asks the app for the targets at most once a second (the pointer coming to the dock asks too).
+  let targetsAskedAt = 0;
+  const askTargets = () => {
+    const now = Date.now();
+    if (now - targetsAskedAt < 1000) return;
+    targetsAskedAt = now;
+    try { handler?.postMessage({ type: "send_targets_requested" }); } catch (_) {}
+  };
+  // The dock where it was dragged (`{x, y}`, its top-left corner in the viewport), null for its home.
+  let dockPosition = null;
   const maxReplyCharacters = 8000;
   // The pick whose bubble is open: `{ reference, isNew }`, or null.
   let draft = null;
@@ -751,11 +789,46 @@
     };
   };
 
+  // The inner scroll containers that hold a viewport point, innermost first. A page that scrolls in an
+  // element (an app shell's main pane) leaves the window's scroll at 0, so a region also follows these.
+  const scrollersAt = (x, y) => {
+    const scrollers = [];
+    let node = elementUnderPoint(x, y);
+    while (node && node.nodeType === 1) {
+      if (node !== document.scrollingElement && node !== document.documentElement) {
+        const style = getComputedStyle(node);
+        const scrolls = (overflow, size, client) => /(auto|scroll|overlay)/.test(overflow) && size > client;
+        if (scrolls(style.overflowY, node.scrollHeight, node.clientHeight)
+            || scrolls(style.overflowX, node.scrollWidth, node.clientWidth)) scrollers.push(node);
+      }
+      node = node.parentElement || node.getRootNode?.().host || null;
+    }
+    return scrollers;
+  };
+
+  // The page offset of a region: the window's scroll plus each inner scroller's that holds it. Page
+  // points minus this offset are viewport points.
+  const regionScroll = (region) => {
+    let x = globalThis.scrollX || 0;
+    let y = globalThis.scrollY || 0;
+    for (const scroller of region?.scrollers || []) {
+      if (!scroller.isConnected) continue;
+      x += scroller.scrollLeft || 0;
+      y += scroller.scrollTop || 0;
+    }
+    return { x, y };
+  };
+
+  // A region's top-left corner in viewport coordinates.
+  const regionOrigin = (region) => {
+    const scroll = regionScroll(region);
+    return { x: region.pageX - scroll.x, y: region.pageY - scroll.y };
+  };
+
   // Annotation snapshots translate page-anchored regions to current viewport
   // coordinates while keeping a stable identity across scrolling.
   const regionSnapshotFor = (region) => {
-    const x = region.pageX - (globalThis.scrollX || 0);
-    const y = region.pageY - (globalThis.scrollY || 0);
+    const { x, y } = regionOrigin(region);
     const held = (region.elements || []).filter((element) => element.isConnected);
     const heldSelectors = held.map((element) => selectorsFor(element)[0]).filter(Boolean);
     return {
@@ -1246,6 +1319,9 @@
     const icon = (paths) => `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">${paths
       .map((d) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round"></path>`)
       .join("")}</svg>`;
+    const shared = (paths) => `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">${paths
+      .map((d) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>`)
+      .join("")}</svg>`;
     const bubbleSubmit = bubbleButton("submit", icon(["M5.25 12.169L9.638 16.557L18.75 7.444"]), () => finishDraft(true));
     const bubbleFooter = document.createElement("div");
     bubbleFooter.className = "footer";
@@ -1270,6 +1346,15 @@
       draw: icon(["M4.5 17.5C7 13.5 9 17 11 14S12.5 7 15 6S19 7.5 18.5 10"]),
       erase: icon(["M9 19.5H19.5", "M4.9 14.6L12.6 6.9C13.4 6.1 14.6 6.1 15.4 6.9L17.6 9.1C18.4 9.9 18.4 11.1 17.6 11.9L10.9 18.6H8.4L4.9 15.1C4.7 14.9 4.7 14.7 4.9 14.6Z"]),
       done: icon(["M7 7L17 17", "M17 7L7 17"]),
+      grip: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><g fill="currentColor"><circle cx="9" cy="6" r="1.6"></circle><circle cx="15" cy="6" r="1.6"></circle><circle cx="9" cy="12" r="1.6"></circle><circle cx="15" cy="12" r="1.6"></circle><circle cx="9" cy="18" r="1.6"></circle><circle cx="15" cy="18" r="1.6"></circle></g></svg>`,
+      caretUp: icon(["M8 14L12 10L16 14"]),
+      caretDown: icon(["M8 10L12 14L16 10"]),
+      check: icon(["M5.5 12.5L10 17L18.5 7.5"]),
+      // The menu rows' icons: the shared set's line icons (webviews cmuxIcons.json agent.chat,
+      // tab.terminal, agent.chief), as the markdown viewer's send menu draws them.
+      chat: shared(["M8 16.5L6.5 16.5C4.843 16.5 3.5 15.157 3.5 13.5L3.5 7.5C3.5 5.843 4.843 4.5 6.5 4.5L17.5 4.5C19.157 4.5 20.5 5.843 20.5 7.5L20.5 13.5C20.5 15.157 19.157 16.5 17.5 16.5L12 16.5L8 19.5Z", "M9.5 9L9.5 10.5M14.5 9L14.5 10.5"]),
+      terminal: shared(["M4.5 6L10.5 12L4.5 18M13 18L19.5 18"]),
+      chief: shared(["M4.5 16.5L3.5 6.5L8 10.5L12 4.5L16 10.5L20.5 6.5L19.5 16.5Z", "M5 19.5L19 19.5"]),
     };
     const dock = document.createElement("div");
     dock.className = "dock";
@@ -1322,7 +1407,51 @@
     const dockClose = dockButton("done", "esc", () => {
       try { handler?.postMessage({ type: "exit_requested" }); } catch (_) {}
     });
-    dock.append(dockSeparator, dockCount, dockClose);
+    // The handle moves the dock; a double click puts it back at the bottom's middle.
+    const dockGrip = document.createElement("button");
+    dockGrip.type = "button";
+    dockGrip.className = "grip";
+    dockGrip.innerHTML = dockIcons.grip;
+    dockGrip.addEventListener("pointerdown", startDockDrag);
+    dockGrip.addEventListener("mousedown", (event) => { event.preventDefault(); event.stopPropagation(); });
+    dockGrip.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); });
+    dockGrip.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dockPosition = null;
+      placeDock();
+    });
+    dock.insertBefore(dockGrip, dockSlide);
+    // Send and its caret: one blue pill, split by a hairline.
+    const dockSendGroup = document.createElement("span");
+    dockSendGroup.className = "sendgroup";
+    const dockSend = dockButton("done", "⌘↩", () => sendAll());
+    dockSend.className = "send";
+    dockSend.firstChild.replaceWith(document.createElement("span"));
+    dockSend.firstChild.className = "send-label";
+    // The keys after the word, quieter, as the markdown viewer's Send; its tip keeps only the target.
+    const dockSendKey = document.createElement("kbd");
+    dockSendKey.className = "send-key";
+    dockSendKey.setAttribute("aria-hidden", "true");
+    dockSendKey.textContent = "⌘↩";
+    dockSend.firstChild.after(dockSendKey);
+    dockSend.querySelector(".tip kbd")?.remove();
+    const dockCaret = dockButton("caretUp", "⌥↩", () => (targetMenuOpen() ? closeTargetMenu() : openTargetMenu(false)));
+    dockCaret.className = "caret";
+    dockCaret.setAttribute("aria-haspopup", "menu");
+    dockSendGroup.append(dockSend, dockCaret);
+    dock.append(dockSeparator, dockCount, dockSendGroup, dockClose);
+    // The caret's menu: where Send goes.
+    const targetMenu = document.createElement("div");
+    targetMenu.className = "menu targets";
+    targetMenu.setAttribute("role", "menu");
+    targetMenu.addEventListener("pointerleave", () => setTargetActive(-1));
+    // The dock and its send menu sit on the screen, not on the page: this layer follows the visual
+    // viewport (placeScreenLayer), so a pinch zoom never scales them or moves them off screen.
+    const screenLayer = document.createElement("div");
+    screenLayer.className = "screen";
+    screenLayer.append(targetMenu, dock);
+    dock.addEventListener("pointerenter", () => askTargets());
 
     // The right-click menu (react-grab's rows).
     const menu = document.createElement("div");
@@ -1373,7 +1502,7 @@
       threadLayer,
       bubble,
       menu,
-      dock,
+      screenLayer,
     );
     document.documentElement.appendChild(overlayHost);
     overlay = {
@@ -1383,7 +1512,9 @@
       pinLayer, pins: [], threadLayer, threadCards: [], bubble, bubbleNumber, bubbleWhat, field, bubbleHint,
       bubbleSubmit, bubbleDelete, bubbleCancel, bubbleSave,
       dock, dockSlide, dockButtons, dockCount, dockClose, menu, menuHead, menuButtons, boxOutlines: [],
+      dockGrip, dockSendGroup, dockSend, dockCaret, targetMenu, dockIcons, screenLayer,
     };
+    placeScreenLayer();
     // The slide starts under Select without sliding there.
     dockSlide.style.transition = "none";
     refreshDock();
@@ -1451,6 +1582,9 @@
       background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer; }
     .thread[data-state="sent"] .resolve, .thread[data-state="answered"] .resolve, .thread[data-state="failed"] .resolve { display: inline-block; }
     @keyframes cmux-pin-in { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
+    .screen { position: fixed; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; transform: scale(1);
+      pointer-events: none; }
+    .screen > * { pointer-events: auto; }
     .dock { position: fixed; left: 50%; bottom: 16px; display: flex; box-sizing: border-box; height: 40px; padding: 4px; gap: 2px;
       align-items: center; border-radius: 20px; background: rgba(254, 255, 255, 0.97); color: rgba(0, 0, 0, 0.72);
       -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
@@ -1471,8 +1605,36 @@
     .dock .slide { position: absolute; z-index: 0; left: 0; top: 4px; width: 32px; height: 32px; border-radius: 16px;
       background: rgb(10, 132, 255); will-change: transform; transition: transform 200ms cubic-bezier(0.645, 0.045, 0.355, 1); }
     .dock .sep { width: 1px; height: 16px; margin: 0 4px; background: rgba(0, 0, 0, 0.14); }
-    .dock .count { min-width: 24px; padding: 0 2px; text-align: center; font-weight: 600; line-height: 32px; font-variant-numeric: tabular-nums; }
+    .dock .count { padding: 0 8px 0 4px; font-weight: 600; line-height: 32px; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .dock .count[data-zero] { opacity: 0.45; }
+    .dock[data-moved] { bottom: auto; transform: none; animation: none; }
+    .dock .grip { width: 20px; border-radius: 10px; opacity: 0.55; cursor: grab; }
+    .dock .grip:active { scale: none; cursor: grabbing; }
+    .dock[data-dragging] .grip { cursor: grabbing; }
+    .dock .sendgroup { display: flex; height: 32px; margin-inline-start: 2px; border-radius: 16px; background: rgb(10, 132, 255);
+      color: rgb(255, 255, 255); transition: opacity 150ms ease; }
+    .dock .sendgroup[data-off] { opacity: 0.4; }
+    .dock .sendgroup button { color: rgb(255, 255, 255); }
+    .dock .send { width: auto; gap: 8px; padding: 0 12px 0 16px; border-radius: 16px 0 0 16px; font-size: 13px; font-weight: 500; line-height: 32px; }
+    .dock .send-key { font: inherit; opacity: 0.6; }
+    .dock .caret { width: 26px; border-radius: 0 16px 16px 0; box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.28); }
+    @media (hover: hover) and (pointer: fine) {
+      .dock .sendgroup button:hover, .dock .caret[aria-expanded="true"] { background: rgba(255, 255, 255, 0.14); color: rgb(255, 255, 255); }
+    }
+    .dock[data-below] .tip { bottom: auto; top: calc(100% + 10px); transform-origin: top center; }
+    .dock[data-menu] .tip, .dock[data-dragging] .tip { opacity: 0; }
+    /* The send menu, as the markdown viewer's (the shared menu grid): the 14 px icon 15 in from the
+       menu's edge, the name 6 after it, the check at the trailing edge; one neutral fill at a time: the
+       row under the pointer or keys, else the target Send goes to now. */
+    .targets { min-width: 220px; max-width: 300px; }
+    .targets .menu-head { padding: 4px 10px 6px; }
+    .targets button { gap: 6px; padding: 0 10px; }
+    .targets button:hover, .targets button[data-active] { background: rgba(0, 0, 0, 0.08); color: inherit; }
+    .targets:not(:has(button[data-active], button:hover)) button[aria-checked="true"] { background: rgba(0, 0, 0, 0.08); }
+    .targets .ico { display: flex; flex: none; color: rgba(0, 0, 0, 0.55); }
+    .targets .ico svg, .targets .check svg { width: 14px; height: 14px; }
+    .targets .name { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .targets .check { display: flex; width: 14px; flex: none; margin-left: auto; padding-left: 10px; box-sizing: content-box; }
     .tip { position: absolute; left: 50%; bottom: calc(100% + 10px); display: flex; gap: 6px; align-items: center; padding: 4px 8px;
       border-radius: 8px; background: rgba(30, 30, 30, 0.97); color: rgb(255, 255, 255); white-space: nowrap; pointer-events: none;
       box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2); opacity: 0; transform: translateX(-50%) scale(0.97); transform-origin: bottom center;
@@ -1502,6 +1664,9 @@
       .dock .sep { background: rgba(255, 255, 255, 0.16); }
       .menu-head { color: rgba(255, 255, 255, 0.5); }
       .menu hr { background: rgba(255, 255, 255, 0.12); }
+      .targets button:hover, .targets button[data-active],
+      .targets:not(:has(button[data-active], button:hover)) button[aria-checked="true"] { background: rgba(255, 255, 255, 0.1); }
+      .targets .ico { color: rgba(255, 255, 255, 0.6); }
       .tip { background: rgba(60, 60, 64, 0.98); }
     }
     @media (prefers-color-scheme: dark) and (hover: hover) and (pointer: fine) {
@@ -1526,7 +1691,7 @@
       .pin { animation: none; }
       .thread, .thread .state::before { animation: none; }
       .dock, .menu[data-open] { animation: none; }
-      .dock .slide, .dock button, .tip { transition: none; }
+      .dock .slide, .dock button, .tip, .dock .sendgroup { transition: none; }
       .dock button:active { scale: none; }
     }
   `;
@@ -1547,6 +1712,7 @@
     overlay.bubble.style.display = "none";
     overlay.dock.style.display = "none";
     overlay.menu.style.display = "none";
+    overlay.targetMenu.style.display = "none";
     overlay.shield.style.display = enabled && !captureHidden ? "block" : "none";
   };
 
@@ -1637,7 +1803,7 @@
         continue;
       }
       const rect = region
-        ? { left: region.pageX - (globalThis.scrollX || 0), top: region.pageY - (globalThis.scrollY || 0) }
+        ? (({ x, y }) => ({ left: x, top: y }))(regionOrigin(region))
         : element.getBoundingClientRect();
       const key = region ? `@annotation(${region.id})` : reference.baseline?.selector;
       const chatNumber = reference.added === false ? undefined : pinNumbers.get(key);
@@ -1721,9 +1887,9 @@
     overlay.bubble.style.display = "";
     const rect = region
       ? {
-        left: region.pageX - (globalThis.scrollX || 0),
-        top: region.pageY - (globalThis.scrollY || 0),
-        bottom: region.pageY - (globalThis.scrollY || 0) + region.height,
+        left: regionOrigin(region).x,
+        top: regionOrigin(region).y,
+        bottom: regionOrigin(region).y + region.height,
       }
       : element.getBoundingClientRect();
     const width = overlay.bubble.offsetWidth || 294;
@@ -1766,8 +1932,7 @@
         ? `0 0 0 4px ${colorWithAlpha(tint, 0.55)}`
         : "none";
       place(outline, {
-        x: region.pageX - (globalThis.scrollX || 0),
-        y: region.pageY - (globalThis.scrollY || 0),
+        ...regionOrigin(region),
         width: region.width,
         height: region.height,
       });
@@ -1777,8 +1942,6 @@
       overlay.regionInkPaths.push(path);
       overlay.regionInkSvg.append(path);
     }
-    const scrollX = globalThis.scrollX || 0;
-    const scrollY = globalThis.scrollY || 0;
     let hasVisibleInk = false;
     for (let index = 0; index < overlay.regionInkPaths.length; index += 1) {
       const path = overlay.regionInkPaths[index];
@@ -1789,10 +1952,11 @@
         continue;
       }
       path.setAttribute("stroke", selectionColor(region.colorIndex || 0));
+      const scroll = regionScroll(region);
       path.setAttribute(
         "points",
         region.pagePoints
-          .map((point) => `${point.x - scrollX},${point.y - scrollY}`)
+          .map((point) => `${point.x - scroll.x},${point.y - scroll.y}`)
           .join(" "),
       );
       path.style.display = "";
@@ -1803,11 +1967,10 @@
 
   const annotationInkPoints = () => {
     if (!pendingAnnotation) return marqueePoints;
-    const scrollX = globalThis.scrollX || 0;
-    const scrollY = globalThis.scrollY || 0;
+    const scroll = regionScroll(pendingAnnotation);
     return pendingAnnotation.pagePoints.map((point) => ({
-      x: point.x - scrollX,
-      y: point.y - scrollY,
+      x: point.x - scroll.x,
+      y: point.y - scroll.y,
     }));
   };
 
@@ -2336,9 +2499,12 @@
 
   // A click on `element`: it first settles the open bubble (a typed comment, or an edit, is kept;
   // an empty new pick is dropped), then opens the bubble for the element: its own when it is
-  // already a pick, else a new pick's.
-  const pickElement = (element) => {
+  // already a pick, else a new pick's. `extend` (Shift-click) selects several elements: the open
+  // bubble's pick stays, also with no comment, and the element is added at once with its bubble
+  // open for an optional comment; a Shift-click on a pick takes it out.
+  const pickElement = (element, extend = false) => {
     if (!element || element === overlayHost || overlayHost?.contains(element)) return snapshot();
+    if (extend) return extendSelection(element);
     if (draft) {
       if (referenceElement(draft.reference, false) === element) {
         try { overlay.field.focus({ preventScroll: true }); } catch (_) {}
@@ -2363,6 +2529,27 @@
     return snapshot();
   };
 
+  const extendSelection = (element) => {
+    if (draft) {
+      // A Shift-click on the open bubble's own pick takes it out, its typing too; on another
+      // element, the open bubble's pick stays, also with no comment.
+      if (referenceElement(draft.reference, false) === element) {
+        return draft.isNew ? finishDraft(false) : removeSelectionAt(selectedReferences.indexOf(draft.reference));
+      }
+      finishDraft(true);
+    }
+    // A pick whose element the page drew again is the same pick: matched by selector too.
+    const selector = selectorsFor(element)[0];
+    const index = selectedReferences.findIndex((reference) => reference.added !== false
+      && (reference.element === element || (selector && reference.baseline?.selector === selector)));
+    if (index >= 0) return removeSelectionAt(index);
+    selectElement(element, true, false);
+    const reference = selectedReferences[selectedReferences.length - 1];
+    if (!reference || reference.element !== element) return snapshot();
+    openDraft(reference, false);
+    return snapshot();
+  };
+
   // Keys while the bubble has focus: Return adds, Shift-Return is a new line, Escape cancels,
   // Delete on an emptied comment removes an added pick. None reaches the page.
   const onBubbleKey = (event) => {
@@ -2377,6 +2564,9 @@
       const selector = reference.baseline?.selector;
       if (sendAvailable && event.isTrusted && selector && reference.added) {
         try { handler?.postMessage({ type: "send_requested", selector }); } catch (_) {}
+      } else if (event.isTrusted) {
+        // Without threads, Command-Return keeps this comment and sends every pick (Send).
+        sendAll();
       }
     } else if (event.key === "Enter" && !event.shiftKey && !composing) {
       event.preventDefault();
@@ -2513,12 +2703,10 @@
 
   const annotationCaptureDescriptor = (id) => {
     if (!pendingAnnotation || pendingAnnotation.id !== String(id || "")) return null;
+    // The native capture checks the window's scroll; inner scrollers only move the stroke.
     const scrollX = globalThis.scrollX || 0;
     const scrollY = globalThis.scrollY || 0;
-    const viewportPoints = pendingAnnotation.pagePoints.map((point) => ({
-      x: point.x - scrollX,
-      y: point.y - scrollY,
-    }));
+    const viewportPoints = annotationInkPoints();
     return {
       id: pendingAnnotation.id,
       stroke_bounds: boundsForPoints(viewportPoints),
@@ -2623,6 +2811,7 @@
     if (overBubble(event)) return true;
     if (!overlay) return false;
     if (insideRect(overlay.dock.getBoundingClientRect(), event.clientX, event.clientY)) return true;
+    if (targetMenuOpen() && insideRect(overlay.targetMenu.getBoundingClientRect(), event.clientX, event.clientY)) return true;
     return Boolean(menuTarget) && insideRect(overlay.menu.getBoundingClientRect(), event.clientX, event.clientY);
   };
 
@@ -2640,11 +2829,10 @@
       const pin = overlay.pins[index];
       if (pin && pin.style.display !== "none" && insideRect(pin.getBoundingClientRect(), x, y)) return index;
     }
-    const scrollX = globalThis.scrollX || 0;
-    const scrollY = globalThis.scrollY || 0;
     for (let index = regionReferences.length - 1; index >= 0; index -= 1) {
       const region = regionReferences[index];
-      const rect = { left: region.pageX - scrollX, top: region.pageY - scrollY, width: region.width, height: region.height };
+      const origin = regionOrigin(region);
+      const rect = { left: origin.x, top: origin.y, width: region.width, height: region.height };
       rect.right = rect.left + rect.width;
       rect.bottom = rect.top + rect.height;
       if (insideRect(rect, x, y)) return selectedReferences.length + index;
@@ -2665,7 +2853,7 @@
     }
     const region = regionReferences[index - selectedReferences.length];
     return region ? {
-      x: region.pageX - (globalThis.scrollX || 0), y: region.pageY - (globalThis.scrollY || 0),
+      ...regionOrigin(region),
       width: region.width, height: region.height,
     } : null;
   };
@@ -2802,6 +2990,260 @@
     copyElement(element, action);
   };
 
+  // Takes the app's list (`setSendTargets`): the same list again changes nothing, so nothing redraws.
+  const applySendTargets = (value) => {
+    const list = Array.isArray(value?.targets) ? value.targets : [];
+    const next = list
+      .filter((target) => target && typeof target.id === "string" && target.id)
+      .slice(0, 24)
+      .map((target) => ({
+        id: target.id,
+        name: truncateMiddle(String(target.name || ""), 48),
+        kind: ["chat", "terminal", "chief"].includes(target.kind) ? target.kind : "chat",
+      }));
+    const fallback = typeof value?.default === "string" ? value.default : null;
+    if (fallback === sendDefault && JSON.stringify(next) === JSON.stringify(sendTargets)) return sendTargets.length;
+    sendTargets = next;
+    sendDefault = fallback;
+    if (sendTarget && !sendTargets.some((target) => target.id === sendTarget)) sendTarget = null;
+    refreshDock();
+    renderTargetMenu();
+    return sendTargets.length;
+  };
+
+  // ---- Send ----
+
+  // Where Send goes now: the target picked from the menu while the app still lists it, else the default.
+  const currentTarget = () =>
+    sendTargets.find((target) => target.id === sendTarget) || sendTargets.find((target) => target.id === sendDefault) || null;
+
+  // Sends every added pick (a region too) to the current target: an open bubble keeps its comment
+  // first. The app delivers and answers `sendFinished`; the picks leave the page only then. Only a
+  // pane the person picked is named: the app refuses it when it is gone, else uses its default.
+  const sendAll = () => {
+    if (draft) finishDraft(true);
+    closeTargetMenu();
+    if (!addedReferences().length && !addedRegions().length) return;
+    const picked = sendTargets.find((target) => target.id === sendTarget);
+    try { handler?.postMessage({ type: "send_all", target: picked ? picked.id : null }); } catch (_) {}
+  };
+
+  const targetMenuOpen = () => Boolean(overlay) && overlay.targetMenu.style.display === "block";
+
+  // The caret's menu: the targets, the current one checked, the default tagged, Chief last after a
+  // line. It opens over the dock, or under it when the dock is in the top half.
+  const openTargetMenu = (fromKeyboard) => {
+    createOverlay();
+    // The list was asked for when the pointer came to the dock; only a menu with none asks now.
+    if (!sendTargets.length) askTargets();
+    overlay.targetMenu.style.display = "block";
+    overlay.targetMenu.removeAttribute("data-open");
+    void overlay.targetMenu.offsetWidth;
+    overlay.targetMenu.setAttribute("data-open", "");
+    overlay.dockCaret.setAttribute("aria-expanded", "true");
+    overlay.dock.setAttribute("data-menu", "");
+    renderTargetMenu();
+    const current = currentTarget();
+    setTargetActive(fromKeyboard && current ? sendTargets.indexOf(current) : -1);
+  };
+
+  const closeTargetMenu = () => {
+    if (!targetMenuOpen()) return;
+    overlay.targetMenu.removeAttribute("data-open");
+    overlay.targetMenu.style.display = "none";
+    overlay.dockCaret.setAttribute("aria-expanded", "false");
+    overlay.dock.removeAttribute("data-menu");
+    targetActive = -1;
+    if (pendingTargets) {
+      const next = pendingTargets;
+      pendingTargets = null;
+      applySendTargets(next);
+    }
+  };
+
+  const renderTargetMenu = () => {
+    if (!targetMenuOpen()) return;
+    const menu = overlay.targetMenu;
+    menu.textContent = "";
+    const head = document.createElement("div");
+    head.className = "menu-head";
+    head.textContent = strings.sendTo;
+    menu.append(head);
+    const current = currentTarget();
+    sendTargets.forEach((target, index) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.setAttribute("role", "menuitemradio");
+      row.setAttribute("aria-checked", String(target === current));
+      row.dataset.index = String(index);
+      const part = (className, value, html) => {
+        const span = document.createElement("span");
+        span.className = className;
+        if (html) span.innerHTML = value; else span.textContent = value;
+        row.append(span);
+      };
+      // Lucas, 2026-12-06: the tab's name close to its icon, the check at the right, nothing else there.
+      part("ico", overlay.dockIcons[target.kind] || overlay.dockIcons.chat, true);
+      part("name", target.name || "");
+      part("check", target === current ? overlay.dockIcons.check : "", true);
+      row.addEventListener("pointerdown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      row.addEventListener("pointerenter", () => setTargetActive(index));
+      row.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        chooseTarget(index);
+      });
+      menu.append(row);
+    });
+    placeTargetMenu();
+  };
+
+  const placeTargetMenu = () => {
+    const menu = overlay.targetMenu;
+    const box = overlay.dockCaret.getBoundingClientRect();
+    const near = toScreen(box.left, box.top), far = toScreen(box.right, box.bottom);
+    const width = menu.offsetWidth, height = menu.offsetHeight;
+    const below = overlay.dock.hasAttribute("data-below");
+    const left = Math.max(8, Math.min(far.x + 4 - width, screenSize().width - width - 8));
+    const top = below ? far.y + 10 : near.y - height - 10;
+    menu.style.left = `${left}px`;
+    menu.style.top = `${Math.max(8, top)}px`;
+    menu.style.setProperty("--origin", `right ${below ? "top" : "bottom"}`);
+  };
+
+  const setTargetActive = (index) => {
+    targetActive = index;
+    for (const row of overlay.targetMenu.querySelectorAll("button")) {
+      row.toggleAttribute("data-active", Number(row.dataset.index) === index);
+    }
+  };
+
+  const chooseTarget = (index) => {
+    const target = sendTargets[index];
+    if (!target) return;
+    sendTarget = target.id === sendDefault ? null : target.id;
+    closeTargetMenu();
+    refreshDock();
+  };
+
+  // Send's keys: Command-Return sends, Option-Return opens the menu; in the menu ↑ ↓ move, Return or
+  // a digit picks, Escape closes. Only a real key counts: a page's own key events never send or pick.
+  // True when the key was Send's.
+  const onSendKey = (event) => {
+    const composing = event.isComposing || event.keyCode === 229;
+    if (composing || !event.isTrusted) return false;
+    if (targetMenuOpen()) {
+      const count = sendTargets.length;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (!count) return true;
+        const step = event.key === "ArrowDown" ? 1 : count - 1;
+        setTargetActive(targetActive < 0 ? (event.key === "ArrowDown" ? 0 : count - 1) : (targetActive + step) % count);
+        return true;
+      }
+      if (event.key === "Enter" && !event.metaKey && !event.altKey) {
+        if (targetActive >= 0) chooseTarget(targetActive); else closeTargetMenu();
+        return true;
+      }
+      if (/^[1-9]$/.test(event.key) && Number(event.key) <= count) return chooseTarget(Number(event.key) - 1), true;
+      if (event.key === "Escape") return closeTargetMenu(), true;
+    }
+    if (event.key !== "Enter" || event.shiftKey || editableTarget()) return false;
+    if ((event.metaKey || event.ctrlKey) && !event.altKey) return sendAll(), true;
+    if (event.altKey && !event.metaKey && !event.ctrlKey) {
+      if (targetMenuOpen()) closeTargetMenu(); else openTargetMenu(true);
+      return true;
+    }
+    return false;
+  };
+
+  // ---- The dock's place ----
+
+  // The screen layer covers the visual viewport at its scale undone. Inside it, `position: fixed`
+  // is relative to the layer (its transform makes it their containing block), so the dock keeps its
+  // size and its place on the screen through a pinch zoom.
+  const placeScreenLayer = () => {
+    if (!overlay) return;
+    const layer = overlay.screenLayer;
+    const viewport = globalThis.visualViewport;
+    if (!viewport || !(viewport.scale > 0)) return;
+    layer.style.left = `${viewport.offsetLeft}px`;
+    layer.style.top = `${viewport.offsetTop}px`;
+    layer.style.width = `${viewport.width * viewport.scale}px`;
+    layer.style.height = `${viewport.height * viewport.scale}px`;
+    layer.style.transform = `scale(${1 / viewport.scale})`;
+  };
+
+  // The screen layer's size, and a page point (clientX/Y, layout viewport) in its coordinates.
+  const screenSize = () => {
+    const viewport = globalThis.visualViewport;
+    if (!viewport || !(viewport.scale > 0)) return { width: globalThis.innerWidth || 0, height: globalThis.innerHeight || 0 };
+    return { width: viewport.width * viewport.scale, height: viewport.height * viewport.scale };
+  };
+  const toScreen = (x, y) => {
+    const viewport = globalThis.visualViewport;
+    if (!viewport || !(viewport.scale > 0)) return { x, y };
+    return { x: (x - viewport.offsetLeft) * viewport.scale, y: (y - viewport.offsetTop) * viewport.scale };
+  };
+
+  const onVisualViewportChange = () => {
+    placeScreenLayer();
+    if (dockPosition) placeDock();
+    if (targetMenuOpen()) placeTargetMenu();
+  };
+
+  // Puts the dock at `dockPosition` (kept inside the viewport), or back at its home; `data-below`
+  // says it is in the top half, so its tips and menu open under it.
+  const placeDock = () => {
+    if (!overlay) return;
+    const dock = overlay.dock;
+    if (!dockPosition) {
+      dock.removeAttribute("data-moved");
+      dock.removeAttribute("data-below");
+      dock.style.left = "";
+      dock.style.top = "";
+      return;
+    }
+    const width = dock.offsetWidth, height = dock.offsetHeight;
+    const screen = screenSize();
+    const x = Math.max(8, Math.min(dockPosition.x, screen.width - width - 8));
+    const y = Math.max(8, Math.min(dockPosition.y, screen.height - height - 8));
+    dock.setAttribute("data-moved", "");
+    dock.style.left = `${x}px`;
+    dock.style.top = `${y}px`;
+    const below = y + height / 2 < screen.height / 2;
+    dock.toggleAttribute("data-below", below);
+    overlay.dockCaret.firstChild.outerHTML = below ? overlay.dockIcons.caretDown : overlay.dockIcons.caretUp;
+  };
+
+  const startDockDrag = (event) => {
+    if (event.button !== 0 || !overlay) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeTargetMenu();
+    const dock = overlay.dock, grip = overlay.dockGrip;
+    const rect = dock.getBoundingClientRect();
+    const start = toScreen(event.clientX, event.clientY), corner = toScreen(rect.left, rect.top);
+    const offset = { x: start.x - corner.x, y: start.y - corner.y };
+    try { grip.setPointerCapture(event.pointerId); } catch (_) {}
+    dock.setAttribute("data-dragging", "");
+    const move = (next) => {
+      next.preventDefault();
+      next.stopPropagation();
+      const point = toScreen(next.clientX, next.clientY);
+      dockPosition = { x: point.x - offset.x, y: point.y - offset.y };
+      placeDock();
+    };
+    const end = () => {
+      dock.removeAttribute("data-dragging");
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", end);
+      grip.removeEventListener("pointercancel", end);
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", end);
+    grip.addEventListener("pointercancel", end);
+  };
+
   // The dock: its mode buttons pressed for `interactionMode`, the blue slide under the pressed one,
   // and the count of picks the chat has.
   const refreshDock = () => {
@@ -2819,8 +3261,19 @@
     overlay.dockClose.setAttribute("aria-label", strings.done);
     overlay.dockClose.querySelector(".tip-text").textContent = strings.done;
     const count = addedReferences().length + addedRegions().length;
-    overlay.dockCount.textContent = String(count);
+    overlay.dockCount.textContent = countLabel(count);
     overlay.dockCount.toggleAttribute("data-zero", count === 0);
+    overlay.dockSendGroup.toggleAttribute("data-off", count === 0);
+    overlay.dockSend.firstChild.textContent = strings.sendButton;
+    const target = currentTarget();
+    const sendTip = target ? `${strings.sendTo} ${target.name}` : strings.sendButton;
+    overlay.dockSend.setAttribute("aria-label", sendTip);
+    overlay.dockSend.querySelector(".tip-text").textContent = sendTip;
+    overlay.dockCaret.setAttribute("aria-label", strings.sendTo);
+    overlay.dockCaret.querySelector(".tip-text").textContent = strings.sendTo;
+    overlay.dockGrip.setAttribute("aria-label", strings.move);
+    overlay.dockGrip.title = strings.move;
+    if (dockPosition) placeDock();
     overlay.shield.style.cursor = interactionMode === "select" ? "default" : interactionMode === "erase" ? "pointer" : "crosshair";
   };
 
@@ -2978,6 +3431,11 @@
     event.stopPropagation();
     event.stopImmediatePropagation();
     if (event.button !== 0) return;
+    if (targetMenuOpen()) {
+      closeTargetMenu();
+      suppressClicksUntil = now() + 500;
+      return;
+    }
     if (menuTarget) {
       closeMenu();
       suppressClicksUntil = now() + 500;
@@ -3049,7 +3507,7 @@
     // Clicks always stack: every click opens a comment bubble for its element
     // (pickElement); an added pick leaves through its bubble or the chat.
     const candidate = targetAt(armed.x, armed.y);
-    if (candidate) pickElement(candidate);
+    if (candidate) pickElement(candidate, armed.shift);
   };
 
   const finalizeRegion = (rect, id, box = false) => {
@@ -3065,11 +3523,14 @@
       try { handler?.postMessage({ type: "annotation_cancelled", id }); } catch (_) {}
       return;
     }
-    const scrollX = globalThis.scrollX || 0;
-    const scrollY = globalThis.scrollY || 0;
+    // The region moves with every scroller under its center, the window's and an inner pane's.
+    const center = boundsForPoints(marqueePoints);
+    const scrollers = scrollersAt(center.x + center.width / 2, center.y + center.height / 2);
+    const scroll = regionScroll({ scrollers });
     pendingAnnotation = {
       id,
-      pagePoints: marqueePoints.map((point) => ({ x: point.x + scrollX, y: point.y + scrollY })),
+      scrollers,
+      pagePoints: marqueePoints.map((point) => ({ x: point.x + scroll.x, y: point.y + scroll.y })),
       colorIndex: colorSequence,
       box,
       elements: box ? elementsInBox(boxOf(marqueePoints)) : [],
@@ -3093,7 +3554,7 @@
     if ((globalThis.performance?.now?.() || 0) < suppressClicksUntil) return;
     if (interactionMode !== "select") return;
     const candidate = targetAt(event.clientX, event.clientY);
-    if (candidate) pickElement(candidate);
+    if (candidate) pickElement(candidate, event.shiftKey === true);
   };
 
   const blockPageGesture = (event) => {
@@ -3126,6 +3587,12 @@
   const onKeyDown = (event) => {
     if (!enabled || captureHidden) return;
     if (bubbleFocused()) return onBubbleKey(event);
+    if (onSendKey(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      return;
+    }
     if (event.key !== "Escape") {
       if (!draft && onShortcutKey(event)) {
         event.preventDefault();
@@ -3175,6 +3642,8 @@
     for (const name of bubbleTextEvents) document.addEventListener(name, onBubbleText, true);
     globalThis.addEventListener("scroll", scheduleOverlayRefresh, true);
     globalThis.addEventListener("resize", scheduleOverlayRefresh, true);
+    globalThis.visualViewport?.addEventListener("resize", onVisualViewportChange);
+    globalThis.visualViewport?.addEventListener("scroll", onVisualViewportChange);
     observer = new MutationObserver(onMutations);
     observer.observe(document.documentElement, {
       childList: true,
@@ -3210,6 +3679,8 @@
     for (const name of bubbleTextEvents) document.removeEventListener(name, onBubbleText, true);
     globalThis.removeEventListener("scroll", scheduleOverlayRefresh, true);
     globalThis.removeEventListener("resize", scheduleOverlayRefresh, true);
+    globalThis.visualViewport?.removeEventListener("resize", onVisualViewportChange);
+    globalThis.visualViewport?.removeEventListener("scroll", onVisualViewportChange);
     observer?.disconnect();
     observer = null;
     if (overlayFrame) cancelAnimationFrame(overlayFrame);
@@ -3233,6 +3704,7 @@
     destroy() {
       if (enabled || selectedReferences.length || regionReferences.length || edits.size || overlayHost) revision += 1;
       enabled = false;
+      sendTarget = null;
       removeListeners();
       restoreAll();
       selectedReferences.length = 0;
@@ -3270,9 +3742,22 @@
     configure(words) {
       for (const key of ["placeholder", "add", "save", "send", "sending", "sent", "answered", "failed", "resolve",
         "addButton", "delete", "cancel", "saveButton", "select", "region", "draw", "erase", "done", "comment", "copy",
-        "copyHTML", "copySelector", "selectParent", "copied"]) {
+        "copyHTML", "copySelector", "selectParent", "copied", "sendButton", "sendTo", "move"]) {
         if (typeof words?.[key] === "string" && words[key]) strings[key] = bounded(words[key], 120);
       }
+      // The count's words per plural sample (`{"1": "{n} annotation", "2": "{n} annotations"}`).
+      const forms = words?.countForms;
+      if (forms && typeof forms === "object") {
+        const kept = Object.entries(forms)
+          .filter(([key, value]) => /^[0-9]+$/.test(key) && typeof value === "string" && value.includes("{n}"))
+          .slice(0, 12)
+          .map(([key, value]) => [key, bounded(value, 120)]);
+        if (kept.length) countForms = Object.fromEntries(kept);
+      }
+      if (typeof words?.countLocale === "string" && /^[A-Za-z0-9_-]+$/.test(words.countLocale)) {
+        countLocale = words.countLocale.replaceAll("_", "-").slice(0, 32);
+      }
+      refreshDock();
       return snapshot();
     },
 
@@ -3383,6 +3868,28 @@
 
     removeSelection(selection) {
       return removeSelectionAt(selectionIndex(selection));
+    },
+
+    // Where Send can go: `{targets: [{id, name, kind}], default}`, kind `chat`, `terminal` or
+    // `chief`. A picked target the list no longer has falls back to the default.
+    setSendTargets(value) {
+      // An open menu keeps its rows: the list waits for it to close.
+      if (targetMenuOpen() && sendTargets.length) {
+        pendingTargets = value;
+        return sendTargets.length;
+      }
+      return applySendTargets(value);
+    },
+
+    // The app delivered (`ok`) the picks a `send_all` asked for: the ones at `selectors` leave the
+    // page; a pick added while the send ran stays for the next Send.
+    sendFinished(ok, selectors) {
+      if (ok !== true) return snapshot();
+      if (!Array.isArray(selectors)) return clearSelection();
+      for (const selector of selectors) {
+        if (typeof selector === "string") removeSelectionAt(selectionIndex(selector));
+      }
+      return snapshot();
     },
 
     // Whether Command-Return sends a pick to the agent as a comment thread (the app's chat keeps them).
@@ -3525,10 +4032,13 @@
           || descriptor.viewport.height !== expectedViewportHeight) {
         return null;
       }
+      // `x`, `y` are viewport points; the window's scroll matched, inner scrollers add theirs.
+      const scroll = regionScroll(pendingAnnotation);
       regionReferences.push({
         id: pendingAnnotation.id,
-        pageX: x + expectedScrollX,
-        pageY: y + expectedScrollY,
+        scrollers: pendingAnnotation.scrollers || [],
+        pageX: x + scroll.x,
+        pageY: y + scroll.y,
         width,
         height,
         pagePoints: pendingAnnotation.pagePoints.map((point) => ({ ...point })),

@@ -70,6 +70,35 @@ FOURTH="$TMP_DIR/fourth"
 FIFTH="$TMP_DIR/fifth"
 SIXTH="$TMP_DIR/sixth"
 
+probe_local_nightly_helper() (
+  cd "$FIXTURE_ROOT"
+  CMUX_ZIG="$FAKE_ZIG" CMUX_ZIG_SEED=0 NIGHTLY_COMPILE_ARCHS=arm64 \
+  CMUX_GHOSTTY_HELPER_CACHE_DIR="$CACHE_DIR" \
+  GITHUB_ENV="$TMP_DIR/nightly.env" GITHUB_STEP_SUMMARY="$TMP_DIR/nightly.summary" \
+  PATH="$TMP_DIR/probe-tools:$PATH" \
+    bash "$ROOT_DIR/scripts/ci/nightly-steps/helper-build.sh" --cache-only
+)
+
+mkdir -p "$TMP_DIR/probe-tools"
+cat > "$TMP_DIR/probe-tools/lipo" <<'EOF'
+#!/usr/bin/env bash
+[[ "$#" == 3 && "$2" == -verify_arch && "$3" == arm64 && -x "$1" && "${FAKE_LIPO_REJECT:-}" != 1 ]]
+EOF
+cat > "$TMP_DIR/probe-tools/strip" <<'EOF'
+#!/usr/bin/env bash
+[[ "$#" == 3 && "$1" == -S && "$2" == -x && -x "$3" && "${FAKE_STRIP_REJECT:-}" != 1 ]]
+EOF
+chmod +x "$TMP_DIR/probe-tools/lipo" "$TMP_DIR/probe-tools/strip"
+git -C "$FIXTURE_ROOT" init -q
+git -C "$FIXTURE_ROOT" -c user.name=fixture -c user.email=fixture@example.invalid commit --allow-empty -qm fixture
+
+: > "$TMP_DIR/nightly.env"
+probe_local_nightly_helper > "$TMP_DIR/probe-cold.log" 2>&1
+if [[ -s "$FETCH_LOG" || -s "$TMP_DIR/nightly.env" || -e "$FIXTURE_ROOT/nightly-helper/ghostty" ]]; then
+  echo "FAIL: local probe must leave a cold cache for the normal fallback without building" >&2
+  exit 1
+fi
+
 CMUX_ZIG="$FAKE_ZIG" \
 CMUX_GHOSTTY_HELPER_CACHE_DIR="$CACHE_DIR" \
   "$FIXTURE_ROOT/scripts/build-ghostty-cli-helper.sh" \
@@ -86,9 +115,24 @@ grep -q 'Reusing cached Ghostty CLI helper' "$TMP_DIR/second.log"
 grep -q "^$FIXTURE_ROOT/ghostty " "$FETCH_LOG"
 cmp -s "$FIRST" "$SECOND"
 
+probe_local_nightly_helper > "$TMP_DIR/probe-warm.log" 2>&1
+grep -Fx 'NIGHTLY_LOCAL_HELPER_HIT=true' "$TMP_DIR/nightly.env"
+grep -Fx "ghostty-cli-helper-build=$(git -C "$FIXTURE_ROOT" rev-parse HEAD)" "$TMP_DIR/probe-warm.log"
+cmp -s "$FIRST" "$FIXTURE_ROOT/nightly-helper/ghostty"
+[[ "$(wc -l < "$FETCH_LOG" | tr -d ' ')" == 1 ]]
+
+: > "$TMP_DIR/nightly.env"
+FAKE_LIPO_REJECT=1 probe_local_nightly_helper > "$TMP_DIR/probe-arch.log" 2>&1
+[[ ! -s "$TMP_DIR/nightly.env" ]]
+FAKE_STRIP_REJECT=1 probe_local_nightly_helper > "$TMP_DIR/probe-strip.log" 2>&1
+[[ ! -s "$TMP_DIR/nightly.env" ]]
+
 cached_helper="$(find "$CACHE_DIR" -type f -name ghostty -print -quit)"
 [[ -n "$cached_helper" ]]
 printf 'tampered\n' >> "$cached_helper"
+probe_local_nightly_helper > "$TMP_DIR/probe-tampered.log" 2>&1
+[[ ! -s "$TMP_DIR/nightly.env" ]]
+[[ "$(wc -l < "$FETCH_LOG" | tr -d ' ')" == 1 ]]
 CMUX_ZIG="$FAKE_ZIG" \
 CMUX_GHOSTTY_HELPER_CACHE_DIR="$CACHE_DIR" \
   "$FIXTURE_ROOT/scripts/build-ghostty-cli-helper.sh" \

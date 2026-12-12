@@ -146,7 +146,8 @@ impl Apps for World {
     fn info(&self, reference: &str) -> Option<Value> {
         Some(json!({
             "app": "manaflow-ai/cmux-extension-sample",
-            "install": {"installed": self.installed.borrow().iter().any(|r| r == reference)},
+            "commit": "2".repeat(40),
+            "install": {"installed": self.installed.borrow().iter().any(|r| r.split('@').next() == Some(reference))},
             "scopes": ["sidebar.section", {"scope": "network"}],
         }))
     }
@@ -237,6 +238,31 @@ fn without_a_yes_nothing_changes_and_the_card_comes_back() {
     assert!(!root.path().join("home/config/themes/sample-dusk.json").exists());
 }
 
+/// The setup card names the extension's commit; the install installs that
+/// commit, even though it asks the App Store by the floating reference.
+#[test]
+fn the_extension_installs_at_the_commit_the_card_showed() {
+    let root = tempfile::tempdir().unwrap();
+    let world = world(root.path());
+    let customize = Customize::open(Roots::under(&root.path().join("home")));
+    let answer = install(
+        &customize,
+        &world,
+        OutputMode::Json,
+        "github.com/manaflow-ai/cmux-setup-sample",
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        *world.installed.borrow(),
+        vec![format!("github.com/manaflow-ai/cmux-extension-sample@{}", "2".repeat(40))]
+    );
+    assert_eq!(
+        answer["installed"]["extensions"][0]["reference"],
+        json!("github.com/manaflow-ai/cmux-extension-sample")
+    );
+}
+
 #[test]
 fn install_update_and_remove_round_trip() {
     let root = tempfile::tempdir().unwrap();
@@ -248,7 +274,16 @@ fn install_update_and_remove_round_trip() {
     let answer = install(&customize, &world, OutputMode::Json, reference, true).unwrap();
     assert_eq!(answer["installed"]["commit"], json!("1".repeat(40)));
     assert_eq!(answer["installed"]["extensions"][0]["installed_by_setup"], json!(true));
-    assert_eq!(*world.installed.borrow(), ["github.com/manaflow-ai/cmux-extension-sample"]);
+    // The install used the extension commit the card showed, not the moving ref.
+    assert_eq!(
+        *world.installed.borrow(),
+        vec![format!("github.com/manaflow-ai/cmux-extension-sample@{}", "2".repeat(40))]
+    );
+    // The receipt keeps the floating reference so `setup update` tracks the ref.
+    assert_eq!(
+        answer["installed"]["extensions"][0]["reference"],
+        json!("github.com/manaflow-ai/cmux-extension-sample")
+    );
     assert!(home.join("config/themes/sample-dusk.json").exists());
 
     // The same commit again changes nothing.

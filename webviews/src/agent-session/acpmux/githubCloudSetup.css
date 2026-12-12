@@ -1,0 +1,122 @@
+/* First-time Cloud GitHub setup onboarding choice card (GitHubCloudSetupCard.tsx). */
+.acpmux-github-cloud-setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-3);
+  border: 1px solid var(--ds-color-separator);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-surface-card);
+  color: var(--agent-text);
+}
+
+.acpmux-github-cloud-setup[data-compact] {
+  padding: var(--ds-space-2);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.acpmux-github-cloud-setup__header {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+
+.acpmux-github-cloud-setup__icon {
+  flex: none;
+  color: var(--agent-text);
+}
+
+.acpmux-github-cloud-setup__title {
+  font-weight: 600;
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  color: var(--agent-text);
+}
+
+.acpmux-github-cloud-setup__options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+}
+
+.acpmux-github-cloud-setup__option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ds-space-1);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border: 1px solid var(--ds-color-separator);
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--agent-text);
+  font: inherit;
+  text-align: start;
+  cursor: default;
+  transition: background-color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+.acpmux-github-cloud-setup__option:hover:not(:disabled) {
+  background: var(--ds-surface-hover);
+}
+
+.acpmux-github-cloud-setup__option:focus-visible {
+  outline: 2px solid var(--agent-accent);
+  outline-offset: 1px;
+}
+
+.acpmux-github-cloud-setup__option:disabled {
+  opacity: 0.6;
+}
+
+.acpmux-github-cloud-setup__option[data-recommended="true"] {
+  border-color: var(--agent-accent);
+  background: var(--ds-surface-inset);
+}
+
+.acpmux-github-cloud-setup__option[data-recommended="true"]:hover:not(:disabled) {
+  background: var(--ds-surface-hover);
+}
+
+.acpmux-github-cloud-setup__option-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+  width: 100%;
+}
+
+.acpmux-github-cloud-setup__option-title {
+  font-weight: 600;
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  color: var(--agent-text);
+}
+
+.acpmux-github-cloud-setup__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-full);
+  background: var(--ds-surface-hover);
+  color: var(--agent-accent);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  font-weight: 600;
+}
+
+.acpmux-github-cloud-setup__option-desc {
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+}
+
+.acpmux-github-cloud-setup__error {
+  display: block;
+  color: var(--agent-danger);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+}

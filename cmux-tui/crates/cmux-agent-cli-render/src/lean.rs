@@ -22,7 +22,8 @@
 use crate::hybrid::{Delta, Span};
 use crate::stream::Frame;
 use crate::vt::Cursor;
-use crate::{Cell, Color, Style};
+use crate::wire::{Reader, put, put_shift, put_style, put_text};
+use crate::{Cell, Style};
 
 /// The frame has no base: it draws over a blank screen.
 const KEYFRAME: u64 = 1;
@@ -37,7 +38,6 @@ const CURSOR_VISIBLE: u64 = 1 << 4;
 
 /// Cell tokens.
 const EMPTY: u8 = 0;
-const TEXT: u8 = 1;
 const RUN: u8 = 2;
 /// A run of fewer equal cells is written cell by cell.
 const MIN_RUN: usize = 4;
@@ -105,8 +105,7 @@ impl LeanEncoder {
             put(&mut out, u64::from(cursor.x));
             put(&mut out, u64::from(cursor.y));
         }
-        let shift = i32::from(delta.shift);
-        put(&mut out, ((shift << 1) ^ (shift >> 31)) as u64);
+        put_shift(&mut out, delta.shift);
         put(&mut out, delta.spans.len() as u64);
         for span in &delta.spans {
             match span {
@@ -137,9 +136,7 @@ impl LeanEncoder {
             return;
         }
         put(out, self.styles.len() as u64);
-        put_color(out, style.fg);
-        put_color(out, style.bg);
-        put(out, u64::from(style.attrs));
+        put_style(out, style);
         self.styles.push(style);
     }
 }
@@ -173,7 +170,7 @@ impl LeanDecoder {
     /// read (then the decoder is left as it was).
     pub fn decode(&mut self, bytes: &[u8]) -> Option<Decoded> {
         let mut next = self.clone_state();
-        let decoded = next.read(&mut Reader { bytes, pos: 0 })?;
+        let decoded = next.read(&mut Reader::new(bytes))?;
         *self = next;
         Some(decoded)
     }
@@ -210,8 +207,7 @@ impl LeanDecoder {
             self.cursor.y = r.u16()?;
         }
         self.cursor.visible = flags & CURSOR_VISIBLE != 0;
-        let zigzag = r.u16()?;
-        let shift = ((zigzag >> 1) as i16) ^ -((zigzag & 1) as i16);
+        let shift = r.shift()?;
         let count = r.varint()?;
         let mut spans = Vec::new();
         for _ in 0..count {
@@ -229,18 +225,18 @@ impl LeanDecoder {
                 if r.peek()? == RUN {
                     r.byte()?;
                     let times = usize::try_from(r.varint()?).ok()?;
-                    let text = r.text()?;
+                    let text = r.text(EMPTY)?;
                     if times == 0 || cells.len() + times > usize::from(n) {
                         return None;
                     }
                     cells.extend((0..times).map(|_| Cell { text: text.clone(), style }));
                 } else {
-                    cells.push(Cell { text: r.text()?, style });
+                    cells.push(Cell { text: r.text(EMPTY)?, style });
                 }
             }
             spans.push(Span::Set { row, col, cells });
         }
-        if r.pos != r.bytes.len() {
+        if !r.is_at_end() {
             return None;
         }
         self.last = Some(number);
@@ -262,41 +258,9 @@ impl LeanDecoder {
         if index != self.styles.len() {
             return None;
         }
-        let style = Style { fg: r.color()?, bg: r.color()?, attrs: r.u16()? };
+        let style = r.style()?;
         self.styles.push(style);
         Some(style)
-    }
-}
-
-fn put(out: &mut Vec<u8>, mut value: u64) {
-    loop {
-        let byte = (value & 0x7f) as u8;
-        value >>= 7;
-        if value == 0 {
-            out.push(byte);
-            return;
-        }
-        out.push(byte | 0x80);
-    }
-}
-
-fn put_color(out: &mut Vec<u8>, color: Color) {
-    match color {
-        Color::Default => out.push(0),
-        Color::Palette(index) => out.extend([1, index]),
-        Color::Rgb(r, g, b) => out.extend([2, r, g, b]),
-    }
-}
-
-fn put_text(out: &mut Vec<u8>, text: &str) {
-    match text.as_bytes() {
-        [byte @ 0x20..=0x7e] => out.push(*byte),
-        [] => out.push(EMPTY),
-        bytes => {
-            out.push(TEXT);
-            put(out, bytes.len() as u64);
-            out.extend_from_slice(bytes);
-        }
     }
 }
 
@@ -308,79 +272,13 @@ fn put_cells(out: &mut Vec<u8>, cells: &[Cell]) {
         if same >= MIN_RUN {
             out.push(RUN);
             put(out, same as u64);
-            put_text(out, &first.text);
+            put_text(out, &first.text, EMPTY);
         } else {
             for cell in rest.iter().take(same) {
-                put_text(out, &cell.text);
+                put_text(out, &cell.text, EMPTY);
             }
         }
         rest = rest.get(same..).unwrap_or_default();
-    }
-}
-
-struct Reader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-}
-
-impl Reader<'_> {
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.pos).copied()
-    }
-
-    fn byte(&mut self) -> Option<u8> {
-        let byte = self.peek()?;
-        self.pos += 1;
-        Some(byte)
-    }
-
-    fn take(&mut self, len: usize) -> Option<&[u8]> {
-        let bytes = self.bytes.get(self.pos..self.pos.checked_add(len)?)?;
-        self.pos += len;
-        Some(bytes)
-    }
-
-    /// An unsigned LEB128 value; `None` when the bytes end first or it does not fit 64 bits
-    /// (`crate::hybrid`'s reader, which says why).
-    fn varint(&mut self) -> Option<u64> {
-        let mut value = 0u64;
-        let mut shift = 0;
-        loop {
-            let byte = self.byte()?;
-            if shift == 63 && byte > 1 {
-                return None;
-            }
-            value |= u64::from(byte & 0x7f).checked_shl(shift)?;
-            if byte & 0x80 == 0 {
-                return Some(value);
-            }
-            shift += 7;
-        }
-    }
-
-    fn u16(&mut self) -> Option<u16> {
-        u16::try_from(self.varint()?).ok()
-    }
-
-    fn color(&mut self) -> Option<Color> {
-        match self.byte()? {
-            0 => Some(Color::Default),
-            1 => Some(Color::Palette(self.byte()?)),
-            2 => Some(Color::Rgb(self.byte()?, self.byte()?, self.byte()?)),
-            _ => None,
-        }
-    }
-
-    fn text(&mut self) -> Option<String> {
-        match self.byte()? {
-            byte @ 0x20..=0x7e => Some(char::from(byte).to_string()),
-            EMPTY => Some(String::new()),
-            TEXT => {
-                let len = usize::try_from(self.varint()?).ok()?;
-                String::from_utf8(self.take(len)?.to_vec()).ok()
-            }
-            _ => None,
-        }
     }
 }
 

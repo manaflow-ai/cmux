@@ -7,6 +7,11 @@ import CmuxNextWakeups
 /// (2026-11-16) showed its tab in a new column about 150-190 ms before its page drew; with the tab
 /// held, the reclaimed page's stale render showed alone. A new pane has no outgoing view for
 /// PanePaintHold to keep. A page that never reports its first frame shows after ``limit``.
+///
+/// Only a new pane: one that showed content before has its strip on screen. A close of the shown tab leaves such a
+/// pane with no content before its next tab shows, and that read as a new pane: Cmd-W onto a Markdown tab that had
+/// not drawn yet took the strip away with the page, the whole pane, for about 13 refreshes (recording, 2026-12-07),
+/// where a browser or chat tab kept its strip. So the hold remembers that its pane showed content.
 @MainActor
 public final class PaneStripHold {
     /// The longest a tab waits for its page.
@@ -16,6 +21,8 @@ public final class PaneStripHold {
     private weak var page: NSView?
     private var token: UInt64 = 0
     private let deadline: DemandTimer
+    /// The pane showed content before: its strip is on screen, and a hold would take it away.
+    private var hasShownContent = false
 
     public init(owner: String) {
         deadline = DemandTimer(owner: owner)
@@ -24,12 +31,14 @@ public final class PaneStripHold {
     /// Whether the strip waits for its page now.
     public var holding: Bool { strip != nil }
 
-    /// The pane shows `view`: a hold for another view ends. When `first` (the pane's first
-    /// content) and `view` waits for its first frame, `strip` stays invisible until it painted or
-    /// ``limit`` passed; `view` with it. A strip already invisible (the launch reveal holds it) is left to its holder.
+    /// The pane shows `view`: a hold for another view ends. When `first` (the pane holds no content now), the pane
+    /// showed none before either (a new pane) and `view` waits for its first frame, `strip` stays invisible until it
+    /// painted or ``limit`` passed; `view` with it. A strip already invisible (the launch reveal holds it) is left to its holder.
     public func follow(_ view: NSView?, strip: NSView, first: Bool) {
         if page !== view { end() }
-        guard first, !holding, let view, let gated = view as? PaneFirstPaintGated, gated.awaitsFirstPaint,
+        let isNewPane = !hasShownContent
+        if view != nil { hasShownContent = true }
+        guard first, isNewPane, !holding, let view, let gated = view as? PaneFirstPaintGated, gated.awaitsFirstPaint,
               strip.alphaValue > 0 else { return }
         token &+= 1
         let token = token

@@ -58,7 +58,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: scripts/cmux-next/continue-nightly-next.sh --repo "$REPOSITORY"
-
       - name: Check how long feat-cmux-next pushes have waited for the feed
         env:
           GH_TOKEN: ${{ github.token }}

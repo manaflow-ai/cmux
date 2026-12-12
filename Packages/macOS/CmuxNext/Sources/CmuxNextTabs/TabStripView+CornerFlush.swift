@@ -9,9 +9,20 @@ extension TabStripView: TabStripCorner {
 
     public var selectsLeadingTab: Bool { leadsWithSelection }
 
+    public var activeSiteChromeIsDark: Bool? {
+        guard let argb = activeTabSiteChromeARGB else { return nil }
+        return ThemeRGB(hex: argb & 0x00FF_FFFF).relativeLuminance < 0.179
+    }
+
     public func setRunsIntoCard(_ runs: Bool) {
         guard runs != runsIntoCard else { return }
         runsIntoCard = runs
+        // AppKit drops needsLayout set during an active layout() pass; update feet synchronously
+        // so switching Tab Layout updates the active tab and card rim in the same frame.
+        let tabHeight = min(metrics.tabHeight, bounds.height)
+        if tabHeight > 0 {
+            updateCornerFlush(tabY: tabTop, tabHeight: tabHeight)
+        }
         needsLayout = true
     }
 
@@ -32,8 +43,9 @@ extension TabStripView: TabStripCorner {
         // A strip inside the card (a lower split pane's) runs into its pane's content too while the top row's
         // tabs are folders (``setTonedInCard(_:)``), on its own toned row, so every selected tab joins the content.
         // `appearance.tabShape` rounded keeps every selected tab a capsule on its row, never a folder.
-        let runsDown = isPaneTabRow && (runsIntoCard || tonedInCard) && CornerFlush.current.isOn
+        let runsDown = isPaneTabRow && (runsIntoCard || tonedInCard) && CornerFlush.isShellActive
             && DesignSettings.shared.tabBarPosition != .bottom && DesignSettings.shared.tabShape.runsIntoCard
+            && TabLayoutStyle.current.connectsActiveTab
         let foot = runsDown ? max(0, bounds.height - (tabY + tabHeight)) : 0
         for cell in cells.values { cell.cornerFoot = foot }
         reportCornerLead()
@@ -103,8 +115,8 @@ extension TabStripView: TabStripCorner {
         defer { updateInCardTone() }
         let on = CornerFlush.current.isOn
         var leads = false
-        if on, tabsClip.frame.minX <= 0.5, let id = model.selectedID, let cell = cells[id], let place = placed[id] {
-            let frame = cellFrame(place, isPinned: cell.item.isPinned)
+        if on, !PaneTabRowFieldRow.followsField(self), tabsClip.frame.minX <= 0.5, let id = model.selectedID, let cell = cells[id], let place = placed[id] {
+            let frame = TabStripMove.isMoving(cell.layer) ? TabStripMove.shownFrame(cell.layer) : cellFrame(place, isPinned: cell.item.isPinned)
             leads = frame.minX <= 0.5 && frame.maxX > 0.5
         }
         if let id = model.selectedID { cells[id]?.cornerFeetSkipsLeading = leads }
@@ -121,13 +133,35 @@ extension TabStripView: TabStripCorner {
         reportedCornerFlush = CornerFlushChrome.stripDidChange(self) && on
     }
 
+    /// Analytical geometry of the selected connected folder tab in `target`'s unflipped coordinates
+    /// (zero `CGPath` allocation or CSG). Returns nil while gooey tabs draw a custom blob.
+    public func selectedFolderGeometry(in target: NSView) -> FolderTabGeometry? {
+        guard !TabStripGoo.drive(self), isPaneTabRow, let id = model.selectedID, let cell = cells[id],
+              cell.runsIntoCard, let clipLayer = tabsClip.layer else { return nil }
+        var body = cell.metrics.pillFrame(slotWidth: cell.layer.bounds.width, height: cell.layer.bounds.height)
+        body.size.height += cell.cornerFoot
+        guard body.width > 0, body.height > 0 else { return nil }
+        let inClip = clipLayer.convert(body, from: ConnectedSheetDragMotion.layer(for: cell))
+        let minX = cell.item.isPinned ? tabsClip.bounds.minX : scrollingLayer.frame.minX
+        let clipRect = CGRect(x: minX, y: tabsClip.bounds.minY, width: max(0, tabsClip.bounds.maxX - minX), height: tabsClip.bounds.height + 2)
+        let visible = inClip.intersection(clipRect)
+        guard !visible.isNull, visible.width > 0.5, visible.height > 0.5 else { return nil }
+        let rect = target.convert(visible, from: tabsClip)
+        let cornerRadius = min(cell.metrics.cornerRadius, rect.width / 2, rect.height / 2)
+        let feetRadius = min(CornerFlush.current.feetRadius, cell.cornerFoot + 1, max(0, rect.height - cornerRadius))
+        return FolderTabGeometry(rect: rect, cornerRadius: cornerRadius, feetRadius: feetRadius,
+                                 skipsLeadingFoot: cell.cornerFeetSkipsLeading)
+    }
+
     /// The selected tab's folder in `target`'s coordinates, clipped to the tabs' visible run (`TabStripCorner`).
     /// Under the gooey tabs, the whole row: the strip shades it itself, less the blob.
     public func selectedFolderPath(in target: CALayer) -> CGPath? {
         if let band = TabStripGoo.band(of: self, in: target) { return band }
         guard isPaneTabRow, let id = model.selectedID, let cell = cells[id], let path = cell.folderPath(),
               let clip = tabsClip.layer else { return nil }
-        let visible = Self.map(path, from: cell.layer, to: clip).intersection(CGPath(rect: clip.bounds, transform: nil))
+        let minX = cell.item.isPinned ? clip.bounds.minX : scrollingLayer.frame.minX
+        let clipRect = CGRect(x: minX, y: clip.bounds.minY, width: max(0, clip.bounds.maxX - minX), height: clip.bounds.height + 2)
+        let visible = Self.map(path, from: ConnectedSheetDragMotion.layer(for: cell), to: clip).intersection(CGPath(rect: clipRect, transform: nil))
         guard !visible.isEmpty else { return nil }
         return Self.map(visible, from: clip, to: target)
     }
@@ -140,6 +174,28 @@ extension TabStripView: TabStripCorner {
         let y = target.convert(CGPoint(x: 0, y: 1), from: source)
         var transform = CGAffineTransform(a: x.x - o.x, b: x.y - o.y, c: y.x - o.x, d: y.y - o.y, tx: o.x, ty: o.y)
         return path.copy(using: &transform) ?? path
+    }
+}
+
+/// Tracks a moving Connected Tab Sheet selected tab (e.g. drop settle) so the card cutout and
+/// continuous rim stay locked to its presentation frame without growing `TabStripView`.
+@MainActor
+enum ConnectedSheetDragMotion {
+    static func layer(for cell: TabCell) -> CALayer {
+        TabStripMove.isMoving(cell.layer) ? (cell.layer.presentation() ?? cell.layer) : cell.layer
+    }
+
+    static func isTracking(_ strip: TabStripView) -> Bool {
+        guard strip.isPaneTabRow, CornerFlush.isShellActive, TabLayoutStyle.current == .connectedSheet,
+              !TabStripGoo.drive(strip), let id = strip.model.selectedID, let cell = strip.cells[id],
+              cell.runsIntoCard else { return false }
+        return TabStripMove.isMoving(cell.layer)
+    }
+
+    static func step(_ strip: TabStripView) -> Bool {
+        guard isTracking(strip) else { return false }
+        strip.reportCornerLead()
+        return true
     }
 }
 

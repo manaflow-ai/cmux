@@ -159,13 +159,6 @@ name = "shared#SNAPSHOT_VERSION"
 policy = "unreviewed"
 
 [[format]]
-file = "webviews/src/agent-session/acpmux/cloudWakeHint.ts"
-const = "CLOUD_WAKE_HINT_VERSION"
-name = "cloudWakeHint#CLOUD_WAKE_HINT_VERSION"
-policy = "rebuild"
-why = "not stored: the version of the cloudMachine.wakeHint message the page sends the host"
-
-[[format]]
 file = "webviews/src/agent-session/acpmux/session-info/sessionInfoState.ts"
 const = "SECTIONS_VERSION"
 name = "sessionInfoState#SECTIONS_VERSION"
@@ -471,3 +464,20 @@ key = "cmux.agentChat.headerLook"
 
 [[storage_key]]
 key = "cmux.settings.lastWallpaperOpacity"
+
+[[storage_key]]
+key = "cmux.settings.cloud.snapshot.v1"
+
+[[format]]
+file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceMemoryDatabase.swift"
+const = "formatVersion"
+name = "WorkspaceMemoryDatabase#formatVersion"
+policy = "rebuild"
+why = "the iPhone's last tab per workspace and its workspace group folds (memory.sqlite, a row a workspace and account, a row a Mac and group): view state. A table added within the version is made where it is missing, and an older build of the version leaves it alone. A database of another version or one that is not a database is deleted and made again; losing it means a workspace reopens at its first tab, no work lost"
+
+[[format]]
+file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserTabsDisk.swift"
+const = "formatVersion"
+name = "NativeBrowserTabsDisk#formatVersion"
+policy = "rebuild"
+why = "the iPhone's memory of the Macs' browser tabs (tabs.sqlite: pages shown, tabs already placed, Macs listed): a database of another version or one that is not a database is deleted and made again, and every Mac is then listed as if for the first time, so its open tabs stay where they are; no work lost"

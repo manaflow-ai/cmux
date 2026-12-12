@@ -286,3 +286,205 @@ fn a_chat_back_from_a_hub_machine_is_the_one_its_id_names_before_that_machine_he
     let reply = hub.locate(other, false, true).expect("a hub row of another id");
     assert_eq!(reply["session"]["peer"], "machine-b", "{reply}");
 }
+
+/// `reply_to.rs`: a resting session that names an answering session is listed as that session
+/// on the same machine; a bare name prefers this machine's live session over peers' namesakes.
+#[test]
+fn a_resting_tagged_row_answers_as_its_answerer_and_a_bare_name_prefers_a_live_local_one() {
+    let rows = vec![
+        json!({"sessionId": "a", "name": "boss", "status": "ready"}),
+        json!({"sessionId": "b", "name": "turn-1", "status": "idle",
+               "tags": {"session.reply_to": "boss"}}),
+        json!({"sessionId": "c", "name": "peer-b/boss", "peer": "peer-b", "status": "ready"}),
+        json!({"sessionId": "d", "name": "peer-b/turn-9", "peer": "peer-b", "status": "closed",
+               "tags": {"session.reply_to": "boss"}}),
+        json!({"sessionId": "e", "name": "turn-2", "status": "running",
+               "tags": {"session.reply_to": "boss"}}),
+        json!({"sessionId": "f", "name": "peer-a/boss", "peer": "peer-a", "status": "ready",
+               "stale": true}),
+    ];
+    let ids = |found: Vec<&Value>| -> Vec<String> {
+        found.iter().map(|r| r["sessionId"].as_str().unwrap().to_owned()).collect()
+    };
+    assert_eq!(ids(answering_rows(&rows, vec![&rows[1]], "this-mac")), ["a"]);
+    assert_eq!(ids(answering_rows(&rows, vec![&rows[3]], "this-mac")), ["c"], "same host");
+    assert_eq!(ids(answering_rows(&rows, vec![&rows[4]], "this-mac")), ["e"], "running: itself");
+    assert_eq!(ids(answering_rows(&rows, vec![&rows[0], &rows[1]], "this-mac")), ["a"]);
+    let all = vec![&rows[5], &rows[2], &rows[0]];
+    assert_eq!(ids(prefer_live_local(all.clone(), "boss")), ["a"]);
+    assert_eq!(ids(prefer_live_local(all.clone(), "peer-b/boss")), ["f", "c", "a"]);
+    // None live here: the live peer's, never a stale or unreachable one.
+    assert_eq!(ids(prefer_live_local(vec![&rows[5], &rows[2]], "boss")), ["c"]);
+    assert_eq!(ids(prefer_live_local(vec![&rows[2], &rows[5]], "boss")), ["c"]);
+    // Two live peers' namesakes stay two: the caller names the host.
+    let g = json!({"sessionId": "g", "name": "peer-c/boss", "peer": "peer-c", "status": "idle"});
+    assert_eq!(ids(prefer_live_local(vec![&rows[2], &g], "boss")), ["c", "g"]);
+    // None live anywhere: every match, as before.
+    assert_eq!(ids(prefer_live_local(vec![&rows[5], &rows[3]], "boss")), ["f", "d"]);
+}
+
+/// `_acpmux/resolve` took 0.36-0.46 s for a live chat's exact name and 1.5-7 s for a name no
+/// chat has on Lawrence's Mac (5,034 chats, 2026-12-07): it built every chat's row here before
+/// its matchers read four fields of each (the rows of the closed ones too, on a miss), and
+/// listed every closed chat's row again for the close names. A peer's row is judged before it
+/// is copied (`may_name`); a row here is judged from its record the same way, so a lookup builds
+/// only the rows it could name, at 300 chats and at 3,000.
+#[test]
+fn a_lookup_builds_only_the_rows_it_could_name() {
+    let mut times = Vec::new();
+    for n in [300_usize, 3_000] {
+        let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+        for i in 0..n {
+            let mut meta = json!({
+                "schema": crate::store::META_SCHEMA,
+                "id": format!("id-{i:05}"),
+                "name": format!("chat-{i}"),
+                "harness": "claude",
+                "family": "claude",
+                "cwd": "/tmp",
+                // One chat in ten is live, as on a Mac that has run a while.
+                "status": if i % 10 == 0 { "idle" } else { "closed" },
+                "agentSessionId": format!("native-{i}"),
+                "createdAt": i + 1,
+                "updatedAt": i + 1
+            });
+            meta["tags"] = json!({ crate::beads::tag_key(&format!("cx-b{i}")): {"value": "1"} });
+            hub.insert_test_session(serde_json::from_value(meta).unwrap());
+        }
+        let solo = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "zz-unique-0001", "name": "team/solo-lane",
+            "harness": "claude", "family": "claude", "cwd": "/tmp", "status": "closed",
+            "createdAt": 1, "updatedAt": 1
+        }))
+        .unwrap();
+        hub.insert_test_session(solo);
+        let lonely = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "yy-other-0001", "name": "lonely-name",
+            "harness": "claude", "family": "claude", "cwd": "/tmp", "status": "idle",
+            "createdAt": 1, "updatedAt": 1
+        }))
+        .unwrap();
+        hub.insert_test_session(lonely);
+        let built = || LOCATED_OWN_ROWS.with(|c| c.get());
+        let mut look = |query: &str| {
+            let before = built();
+            let start = std::time::Instant::now();
+            let reply = hub.locate(query, false, true);
+            times.push((n, query.to_owned(), start.elapsed().as_secs_f64() * 1000.0));
+            (reply, built() - before)
+        };
+        // A live chat's exact name, a closed chat's, its id, its native id and a miss.
+        let (reply, rows) = look("chat-250");
+        assert_eq!(reply.unwrap()["session"]["sessionId"], "id-00250");
+        assert!(rows <= 12, "{n} chats: a live name built {rows} rows");
+        let (reply, rows) = look("chat-251");
+        assert_eq!(reply.unwrap()["session"]["sessionId"], "id-00251");
+        assert!(rows <= 12, "{n} chats: a closed name built {rows} rows");
+        let (reply, rows) = look("id-00251");
+        assert_eq!(reply.unwrap()["session"]["name"], "chat-251");
+        assert!(rows <= 2, "{n} chats: an id built {rows} rows");
+        let (reply, rows) = look("native-251");
+        assert_eq!(reply.unwrap()["session"]["sessionId"], "id-00251");
+        assert!(rows <= 2, "{n} chats: a native id built {rows} rows");
+        let (reply, rows) = look("cx-b251");
+        assert_eq!(reply.unwrap()["session"]["sessionId"], "id-00251");
+        assert!(rows <= 2, "{n} chats: a bead built {rows} rows");
+        let (reply, rows) = look("nobody-here");
+        assert!(reply.is_err());
+        assert_eq!(rows, 0, "{n} chats: a miss built {rows} rows");
+        // An id's prefix, a whole name, a short name and a name's prefix still find theirs.
+        for (query, id) in [
+            ("zz-uniq", "zz-unique-0001"),
+            ("team/solo-lane", "zz-unique-0001"),
+            ("solo-lane", "zz-unique-0001"),
+            ("lonely-n", "yy-other-0001"),
+        ] {
+            let (reply, rows) = look(query);
+            assert_eq!(reply.unwrap()["session"]["sessionId"], id, "{query}");
+            assert!(rows <= 4, "{n} chats: {query} built {rows} rows");
+        }
+    }
+    println!("PERF resolve {times:?} (chats, query, ms)");
+}
+
+fn stand_in<'a>(
+    rows: &'a [Value],
+    found: &[&'a Value],
+    query: &str,
+    alias: Option<&str>,
+) -> Option<&'a str> {
+    standing_in(rows, found, query, "cg", alias).and_then(|r| r["sessionId"].as_str())
+}
+
+/// `standing_in`: a name whose own session is closed answers through the newest live session on
+/// its host tagged `session.reply_to` with it, before peers' namesakes; old names through the
+/// table's target (Leo: "chiefs need to be aliased/aliasable and messageable").
+#[test]
+fn a_closed_answerer_name_reaches_its_newest_live_turn_on_its_host() {
+    let rows = vec![
+        json!({"sessionId": "01a1", "name": "chief", "status": "closed"}),
+        json!({"sessionId": "01a2", "name": "optchat-1", "status": "waiting",
+               "tags": {"session.reply_to": "chief"}}),
+        json!({"sessionId": "01a3", "name": "optchat-2", "status": "running",
+               "tags": {"session.reply_to": "chief"}}),
+        json!({"sessionId": "01a4", "name": "peer-b/chief", "peer": "peer-b", "status": "ready"}),
+        json!({"sessionId": "01a5", "name": "peer-b/turn-1", "peer": "peer-b", "status": "ready",
+               "tags": {"session.reply_to": "boss"}}),
+        json!({"sessionId": "01a9", "name": "optchat-9", "status": "closed",
+               "tags": {"session.reply_to": "chief"}}),
+        json!({"sessionId": "01a8", "name": "peer-c/turn-8", "peer": "peer-c", "status": "ready",
+               "peerState": "offline", "tags": {"session.reply_to": "boss"}}),
+    ];
+    // Bare, host-qualified, and an old name the table maps: this host's newest live turn.
+    assert_eq!(stand_in(&rows, &[&rows[0], &rows[3]], "chief", None), Some("01a3"));
+    assert_eq!(stand_in(&rows, &[&rows[0]], "cg/chief", None), Some("01a3"));
+    assert_eq!(stand_in(&rows, &[], "optchat-old", Some("chief")), Some("01a3"));
+    // A peer's own live session answers for its host; a peer without one: its live turn.
+    assert_eq!(stand_in(&rows, &[&rows[3]], "peer-b/chief", None), None);
+    assert_eq!(stand_in(&rows, &[], "peer-b/boss", None), Some("01a5"));
+    assert_eq!(stand_in(&rows, &[], "peer-c/boss", None), None);
+    // A live session here with the name answers itself; an untagged name has no stand-in.
+    let live = json!({"sessionId": "01a6", "name": "chief", "status": "ready"});
+    assert_eq!(stand_in(&rows, &[&live, &rows[3]], "chief", None), None);
+    assert_eq!(stand_in(&rows, &[], "nobody", None), None);
+}
+
+/// The Chief app runs each turn in a session tagged `session.reply_to=chief` and leaves it
+/// resting; this machine's own `chief` session is closed. `chief` was refused as ambiguous
+/// between peers' Chiefs, and an old turn name the seed maps to `chief` was no session, because
+/// the lookup never built the resting turn's row (`may_name_own` read names only) (2026-12-11).
+#[test]
+fn a_name_whose_session_is_closed_reaches_its_resting_tagged_turn_here() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("reply-to.seed.json"), r#"{"optchat-6b68ac4a-*": "chief"}"#)
+        .unwrap();
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    *hub.reply_to.lock().unwrap() = crate::reply_to::Table::at(Some(dir.path().to_path_buf()));
+    let add = |id: &str, name: &str, status: &str, reply_to: Option<&str>| {
+        let mut meta = json!({
+            "schema": crate::store::META_SCHEMA, "id": id, "name": name, "harness": "claude",
+            "family": "claude", "cwd": "/tmp", "status": status, "createdAt": 1, "updatedAt": 1
+        });
+        if let Some(target) = reply_to {
+            meta["tags"] = json!({ crate::reply_to::TAG: {"value": target} });
+        }
+        hub.insert_test_session(serde_json::from_value(meta).unwrap());
+    };
+    add("01-chief", "chief", "closed", None);
+    add("02-turn", "optchat-6b68ac4a-3000", "closed", Some("chief"));
+    add("03-turn", "optchat-6b68ac4a-3272", "idle", Some("chief"));
+    add("04-other", "notes", "idle", None);
+    let own = crate::pairing::machine_name();
+    let id = |query: &str| {
+        hub.locate(query, false, true)
+            .map(|r| r["session"]["sessionId"].as_str().unwrap_or_default().to_owned())
+            .unwrap_or_else(|e| format!("error: {}", e.message))
+    };
+    assert_eq!(id("chief"), "03-turn", "a bare name");
+    assert_eq!(id(&format!("{own}/chief")), "03-turn", "this host's name");
+    assert_eq!(id("optchat-6b68ac4a-1876"), "03-turn", "an old turn name, by the seed");
+    assert!(id("optchat-7777").starts_with("error"), "a name nothing answers for");
+    add("05-boss", "boss", "idle", None);
+    add("06-turn", "boss-turn-9", "idle", Some("boss"));
+    assert_eq!(id("boss"), "05-boss", "a live session of that name answers itself");
+}

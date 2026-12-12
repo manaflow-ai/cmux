@@ -1,4 +1,5 @@
 #if os(iOS) && DEBUG  // The live performance dashboard's sampler exists only in DEBUG and Demo builds of the iPhone app.
+import CmuxEgress
 import CmuxMobileModel
 import Darwin
 import Foundation
@@ -84,7 +85,8 @@ import Testing
                 let threads = (sample["cpu"] as? [String: Any])?["threads"] as? Int ?? 0
                 let gauges = (sample["gauges"] as? [String: Double]) ?? [:]
                 let counts = (sample["counts"] as? [String: Double]) ?? [:]
-                kept.append(["footprintMB": memory, "threads": threads, "gauges": gauges, "counts": counts])
+                let frames = (sample["frames"] as? [String: Any])?.compactMapValues { ($0 as? NSNumber)?.doubleValue } ?? [:]
+                kept.append(["footprintMB": memory, "threads": threads, "gauges": gauges, "counts": counts, "frames": frames])
                 for event in (sample["events"] as? [[String: Any]]) ?? [] {
                     if let name = event["name"] as? String { events.append(name) }
                 }
@@ -184,6 +186,46 @@ import Testing
         #expect(collector.posts == atOff, "\(collector.posts - atOff) posts after the switch went off")
     }
 
+    /// A display link called at a steady 30 Hz while it names a 60 Hz target (iOS on a screen where
+    /// nothing moves) is not dropping frames: an iPhone 16 Plus's idle seconds read "30 fps of 60, 30
+    /// dropped, 500 ms late a second" (2026-12-07). A window at that cadence with one long gap still
+    /// reports the gap, and a 60 Hz window with every other frame missed at random still reports drops.
+    @Test func aLinkCalledAtASteadyThirtyHertzReportsNoDrops() async throws {
+        let collector = try Collector()
+        defer { collector.listener.cancel() }
+        try await until(5) { collector.port != 0 }
+        let url = try #require(URL(string: "http://127.0.0.1:\(collector.port)/ingest"))
+        let core = PerfDashboardCore(endpoint: url, mainThread: mach_thread_self(), device: ["bundle": "test"])
+        defer { core.shutdown() }
+        func window(_ gaps: [Double]) async throws -> [String: Double] {
+            let before = collector.sampleCount
+            var now = 1000.0
+            core.resetFrameClock()
+            core.frame(timestamp: now, nominal: 1.0 / 60)
+            for gap in gaps {
+                now += gap
+                core.frame(timestamp: now, nominal: 1.0 / 60)
+            }
+            core.sample()
+            try await until(30) { collector.sampleCount > before }
+            return try #require(collector.snapshot.samples.last?["frames"] as? [String: Double])
+        }
+        _ = try await window(Array(repeating: 1.0 / 60, count: 30))
+
+        let idle = try await window(Array(repeating: 1.0 / 30, count: 30))
+        #expect(idle["dropped"] == 0 && idle["hitchMsPerS"] == 0, "a steady 30 Hz link: \(idle)")
+        #expect(abs((idle["targetFps"] ?? 0) - 30) < 0.5, "its target is the cadence it kept: \(idle)")
+
+        var stalled = Array(repeating: 1.0 / 30, count: 30)
+        stalled[12] = 0.2
+        let late = try await window(stalled)
+        #expect((late["dropped"] ?? 0) >= 4 && (late["hitchMsPerS"] ?? 0) > 100, "a 200 ms gap at 30 Hz is late: \(late)")
+
+        let halved = try await window((0 ..< 40).map { $0 % 3 == 0 ? 1.0 / 30 : 1.0 / 60 })
+        #expect((halved["dropped"] ?? 0) >= 10, "frames missed here and there at 60 Hz are drops: \(halved)")
+        #expect(abs((halved["targetFps"] ?? 0) - 60) < 0.5)
+    }
+
     /// A tick the timer had already handed to the queue when the sampler stopped (the switch off, or
     /// the host changed) sends nothing. (It passes on the sampler before the guard too, on the iOS 27.2
     /// simulator: a task made on an ended session fails there, it does not raise.)
@@ -236,6 +278,19 @@ import Testing
         try await Task.sleep(for: .seconds(1))
         core.shutdown()
         gone.shutdown()
+    }
+
+    /// The sampler's session and plain connection go through the egress gate (tests/test_egress_gate.py found
+    /// both made by hand, red on feat-cmux-next from #74790 and #76323). A DEBUG build enforces the gate, so
+    /// a collector the person names at a public DNS name (no host docs/privacy.md lists; IP literals, `.local`
+    /// and `.ts.net` pass as local already) must stay reachable.
+    @Test func theCollectorThePersonNamedPassesTheEgressGate() throws {
+        let host = "perf-collector-\(UInt32.random(in: 0...UInt32.max)).cmux-egress-test.dev"
+        #expect(CmuxEgress.verdict(host) == .unlisted, "a host nobody named is refused in an enforcing build")
+        let url = try #require(URL(string: "https://\(host)/ingest"))
+        let core = PerfDashboardCore(endpoint: url, mainThread: mach_thread_self(), device: [:])
+        defer { core.shutdown() }
+        #expect(CmuxEgress.verdict(host) == .named, "the collector's host is let through as one the person named")
     }
 }
 

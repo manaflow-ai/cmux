@@ -9,7 +9,9 @@
 //! behind what waits, as it would behind a running turn. Off macOS the home folder itself is
 //! not held (`protected_folders::restored_work_refusal`): no privacy prompt guards it there, and
 //! on a fleet machine whose chats all run in it no person ever opens them, so their queues never
-//! drained after a daemon update.
+//! drained after a daemon update. The same holds on a Mac the fleet registry lists and does not
+//! mark as a person's own ("why are sessions stuck.", Leo, 2026-12-07). A held chat
+//! (`session_hold.rs`, a fleet hold) still waits for its release.
 
 use super::*;
 

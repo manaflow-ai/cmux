@@ -31,6 +31,29 @@ fn mesh_failure_projection_tracks_blocked_turns_and_masks_bounded_refusals() {
     assert_eq!(mesh_failure_reason(&meta), None);
 }
 
+/// An idle chat whose last turn failed on its sign-in or model route is `failed` on the hub,
+/// so other machines list it errored, not waiting (2026-12-06). Another failure is not.
+#[test]
+fn mesh_failure_projection_says_a_chat_cannot_run_on_its_machine() {
+    let refused = "Failed to authenticate. API Error: 403 this host may not call models";
+    let mut meta: crate::store::SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "lane", "name": "lane",
+        "harness": "claude", "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1,
+        "lastTurn": {"status": "failed", "errorKind": "auth.signed_out", "errorText": refused,
+            "endedAt": 2}
+    }))
+    .unwrap();
+    assert_eq!(mesh_failure_reason(&meta).as_deref(), Some(refused));
+    meta.status = SessionStatus::Running;
+    assert_eq!(mesh_failure_reason(&meta), None, "a new turn is running");
+    meta.status = SessionStatus::Idle;
+    meta.last_turn = Some(json!({"status": "failed", "errorKind": "agent.exited",
+        "errorText": "the agent exited"}));
+    assert_eq!(mesh_failure_reason(&meta), None, "not a refusal of this machine");
+    meta.last_turn = Some(json!({"status": "completed", "endedAt": 3}));
+    assert_eq!(mesh_failure_reason(&meta), None);
+}
+
 fn row(peer: &str, id: &str, name: &str) -> RemoteSession {
     RemoteSession {
         peer: peer.into(),

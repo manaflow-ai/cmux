@@ -80,12 +80,16 @@ public final class OmnibarTabBinding {
             // window, asked of the page's host as a link's new tab is (a
             // popup's host opens it beside the opener's tab).
             tab.delegate?.browserTab(tab, didRequest: .openURL(url, Self.newTabDisposition(disposition)))
+        case .didOpenInBackground(let url):
+            tab.delegate?.browserTab(tab, didRequest: .openURL(url, .backgroundTab))
         case .didEndEditing(.switchToTab(let key)):
             addressBar.suggestionEngine.revealTab(key)
         case .didEndEditing(.keyword(let extensionID, let text, let disposition)):
             // Enter in an extension keyword session: the text goes to the extension.
             (tab as? any BrowserOmniboxKeywordProviding)?.omniboxKeywordEntered(extensionID, text: text, disposition: disposition)
             tab.setFocused(true)
+        case .didEnterKeywordInBackground(let extensionID, let text):
+            (tab as? any BrowserOmniboxKeywordProviding)?.omniboxKeywordEntered(extensionID, text: text, disposition: .newBackgroundTab)
         case .didEndEditing(.cancel):
             tab.setFocused(true)
         case .didBeginEditing, .didEndEditing(.blur):

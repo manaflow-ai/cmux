@@ -55,6 +55,8 @@ public final class AgentPaneDroppedPaths {
     /// how many items it held, and the app it says wrote it. Kept apart from ``held``, since each
     /// record answers one ask.
     private var sourced: [Kind: (urls: [URL], items: Int, claimed: String?, at: TimeInterval, madeAt: TimeInterval)] = [:]
+    /// The pane's focus for the person's drop (``AgentPaneView/onDropFocus``).
+    var onDropFocus: (@MainActor () -> Void)?
     private let now: @MainActor () -> TimeInterval
     /// The Mac's own clock (seconds since 1970): what the page's `Date.now()` reads too, so a source
     /// record and the page's gesture can be put in order (``source(_:names:gestureAt:)``).

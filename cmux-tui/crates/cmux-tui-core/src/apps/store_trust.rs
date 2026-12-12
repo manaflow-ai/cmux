@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use cmux_signed_envelope::Key;
+use cmux_signed_envelope::{Key, hybrid::Partner};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
@@ -61,16 +61,38 @@ pub fn trusted_keys() -> Vec<Key> {
     KEYS.get_or_init(|| cmux_signed_envelope::keys_from_json(KEYS_JSON)).clone()
 }
 
+/// The ML-DSA-87 post-quantum partners declared in `store-keys.json`. Fails closed if malformed.
+pub fn trusted_partners() -> Result<Vec<Partner>, String> {
+    #[cfg(test)]
+    if let Some(partners) = tests::TEST_PARTNERS.with(|p| p.borrow().clone()) {
+        return partners;
+    }
+    static PARTNERS: OnceLock<Result<Vec<Partner>, String>> = OnceLock::new();
+    PARTNERS.get_or_init(|| cmux_signed_envelope::hybrid::parse_partners_json(KEYS_JSON)).clone()
+}
+
 /// Whether the package in `dir` is the store package `id` at `version` as a
-/// `keys` key signed it; else why not.
+/// `keys` key signed it (with `trusted_partners()`); else why not.
 pub fn verify(dir: &Path, id: &str, version: &str, keys: &[Key]) -> Result<(), String> {
+    let partners = trusted_partners()?;
+    verify_with_partners(dir, id, version, keys, &partners)
+}
+
+/// [`verify`] with explicit ML-DSA-87 `partners`.
+pub fn verify_with_partners(
+    dir: &Path,
+    id: &str,
+    version: &str,
+    keys: &[Key],
+    partners: &[Partner],
+) -> Result<(), String> {
     let path = dir.join(SIGNATURE_FILE);
     let meta = std::fs::symlink_metadata(&path).map_err(|_| format!("no {SIGNATURE_FILE}"))?;
     if !meta.is_file() || meta.len() > SIGNATURE_MAX_BYTES {
         return Err(format!("{SIGNATURE_FILE} is not a signature file"));
     }
     let body = std::fs::read(&path).map_err(|e| format!("{SIGNATURE_FILE}: {e}"))?;
-    let bytes = cmux_signed_envelope::open(&body, keys)?;
+    let bytes = cmux_signed_envelope::open_with_partners(&body, keys, partners)?;
     let payload: Payload =
         serde_json::from_slice(&bytes).map_err(|e| format!("the payload does not parse: {e}"))?;
     if payload.schema != SCHEMA {
@@ -92,7 +114,10 @@ pub fn verify(dir: &Path, id: &str, version: &str, keys: &[Key]) -> Result<(), S
     }
     for (name, path) in &files {
         let have = sha256_file(path)?;
-        if payload.files.get(name) != Some(&have) {
+        let Some(want) = payload.files.get(name) else {
+            return Err(format!("{name} is not the signed file"));
+        };
+        if !cmux_signed_envelope::ct_eq(want, &have) {
             return Err(format!("{name} is not the signed file"));
         }
     }

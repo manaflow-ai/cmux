@@ -388,6 +388,22 @@ fn nightly_live_channel_takes_daemon_from_past_the_whole_app_floor() {
     assert!(error.contains("daemon_from does not start"), "{error}");
 }
 
+#[test]
+fn a_cli_outside_its_app_finds_the_app_through_the_bundled_cli_path() {
+    let nightly = "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux";
+    let clone = Path::new("/Users/u/.local/lib/cmux-copy/cmux");
+    let app = Some(PathBuf::from("/Applications/cmux NIGHTLY.app"));
+    // The bundle's own CLI is its app, whatever the variable says.
+    let stable = "/Applications/cmux.app/Contents/Resources/bin/cmux";
+    assert_eq!(super::exe_app(Some(Path::new(nightly)), Some(stable.as_ref())), app);
+    // A copy outside the bundle is the app the variable names.
+    assert_eq!(super::exe_app(Some(clone), Some(nightly.as_ref())), app);
+    // Neither: no app, as before.
+    assert_eq!(super::exe_app(Some(clone), None), None);
+    assert_eq!(super::exe_app(Some(clone), Some("".as_ref())), None);
+    assert_eq!(super::exe_app(Some(clone), Some("/usr/local/bin/cmux".as_ref())), None);
+}
+
 fn copy_of(tree: &str, from: Option<&str>, action: CopyAction, dry_run: bool) -> Command {
     let source = CopySource::Tree(tree.into());
     Command::Copy { source, from: from.map(PathBuf::from), action, dry_run }
@@ -1159,6 +1175,35 @@ fn compare_body(status: &str, ahead_by: u64) -> Vec<u8> {
                     listed(C1, &[C0]), listed(C3, &[C2])],
     }))
     .unwrap()
+}
+
+/// A landed commit CI built no live file of its own for takes the oldest later commit's that contains
+/// it: base-coalesce builds one commit per window, so most landed commits have none (2026-12-07: 29 of
+/// the newest 40 feat-cmux-next commits answered 404 for cmux-tui/<sha>/mac-live.json).
+#[test]
+fn app_try_takes_the_nearest_later_live_build_that_contains_the_commit() {
+    let descent = resolve::descent_in(C0, 200, &compare_body("ahead", 4)).unwrap();
+    let asked = std::cell::RefCell::new(Vec::new());
+    let read = |sha: &str| {
+        asked.borrow_mut().push(sha.to_owned());
+        match sha {
+            C2 | C3 => Live::Found(Box::new(
+                live::verify(&envelope(&payload(live::PURPOSE, sha, good_targets())), &keys(), sha)
+                    .unwrap(),
+            )),
+            C1 => Live::Refused("bad signature".to_owned()),
+            _ => Live::Missing,
+        }
+    };
+    let (sha, found) = resolve::nearest_live_in(C0, &descent, read).unwrap();
+    assert_eq!(sha, C2, "the oldest later build, not the newest");
+    assert!(matches!(found, Live::Found(ref payload) if payload.commit == C2));
+    // The commit itself is never asked again, a refused file is passed over, and the walk stops at the first.
+    assert_eq!(*asked.borrow(), vec![C1.to_owned(), C2.to_owned()]);
+    // The merged side branch's commit never contains it, so it is never asked.
+    assert!(!asked.borrow().iter().any(|sha| sha == SIDE));
+    // No later build at all: none.
+    assert!(resolve::nearest_live_in(C0, &descent, |_| Live::Missing).is_none());
 }
 
 #[test]
@@ -2283,6 +2328,32 @@ fn a_team_signed_app_holds_every_live_try_to_its_own_team() {
     assert_eq!(live_team(None, true), LiveTeam::ThisBuild);
     assert_eq!(live_team(None, false), LiveTeam::None);
     assert!(LiveTeam::None.check(Path::new("/nonexistent")).is_ok());
+}
+
+#[test]
+fn a_stale_try_repo_is_named_with_why() {
+    // 2026-12-07: a CMUX_APP_TRY_REPO named a worktree whose repository was deleted, and the
+    // refusal asked to set the variable that was already set.
+    let root = std::env::temp_dir().join(format!("cmux-try-repo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let tree = root.join("tree");
+    fs::create_dir_all(&tree).unwrap();
+    let gone = root.join("gone/.git/worktrees/tree");
+    fs::write(tree.join(".git"), format!("gitdir: {}\n", gone.display())).unwrap();
+    assert_eq!(
+        copy::checkout_problem(&tree),
+        format!(
+            "CMUX_APP_TRY_REPO={} is not a git checkout (its .git points at missing {})",
+            tree.display(),
+            gone.display()
+        )
+    );
+    let nowhere = root.join("nowhere");
+    assert_eq!(
+        copy::checkout_problem(&nowhere),
+        format!("CMUX_APP_TRY_REPO={} does not exist", nowhere.display())
+    );
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[cfg(target_os = "macos")]

@@ -8,16 +8,18 @@ nonisolated enum FeedbackStrings {
 
     static var title: String { text("sidebar.help.feedback.title", "Send Feedback") }
     static var note: String { text("sidebar.help.feedback.note", "You can also reach us at founders@cmux.com.") }
+    static var replyTo: String { text("sidebar.help.feedback.replyTo", "Reply to") }
     static var email: String { text("sidebar.help.feedback.email", "Your Email") }
     static var emailPlaceholder: String { text("sidebar.help.feedback.emailPlaceholder", "you@example.com") }
     static var message: String { text("sidebar.help.feedback.message", "Message") }
     static var messagePlaceholder: String {
-        text("sidebar.help.feedback.messagePlaceholder", "Share feedback, feature requests, or issues.")
+        text("sidebar.help.feedback.composerPlaceholder", "What's broken or could be better? Paste or drop screenshots or videos here.")
     }
-    static var attachImages: String { text("sidebar.help.feedback.attachImages", "Attach Images") }
-    static var attachImagesTitle: String { text("sidebar.help.feedback.attachImages.title", "Attach Images") }
+    static var attachFiles: String { text("sidebar.help.feedback.attachFiles", "Attach files") }
+    static var attachFilesTitle: String { text("sidebar.help.feedback.attachFiles.title", "Attach Files") }
     static var attachImagesPrompt: String { text("sidebar.help.feedback.attachImages.prompt", "Attach") }
-    static var attachmentsHint: String { text("sidebar.help.feedback.attachmentsHint", "Up to 10 images.") }
+    static var close: String { text("sidebar.help.feedback.close", "Close") }
+    static var copied: String { text("sidebar.help.feedback.copied", "Copied") }
     static var removeAttachment: String { text("sidebar.help.feedback.removeAttachment", "Remove") }
     static var cancel: String { text("sidebar.help.feedback.cancel", "Cancel") }
     static var send: String { text("sidebar.help.feedback.send", "Send") }
@@ -25,7 +27,7 @@ nonisolated enum FeedbackStrings {
     static var done: String { text("sidebar.help.feedback.done", "Done") }
     static var successTitle: String { text("sidebar.help.feedback.successTitle", "Thanks for the feedback.") }
     static var successBody: String { text("sidebar.help.feedback.successBody", "You can also reach us at founders@cmux.com.") }
-    static var tooManyImages: String { text("sidebar.help.feedback.tooManyImages", "You can attach up to 10 images.") }
+    static var tooManyFiles: String { text("sidebar.help.feedback.tooManyFiles", "You can attach up to 10 files.") }
     static var invalidImageSelection: String {
         text("sidebar.help.feedback.invalidImageSelection", "One of the selected files could not be attached.")
     }
@@ -36,7 +38,7 @@ nonisolated enum FeedbackStrings {
         case .invalidEmail: text("sidebar.help.feedback.invalidEmail", "Enter a valid email address.")
         case .emptyMessage: text("sidebar.help.feedback.emptyMessage", "Enter a message before sending.")
         case .messageTooLong: text("sidebar.help.feedback.messageTooLong", "Your message is too long.")
-        case .tooManyImages: tooManyImages
+        case .tooManyImages: tooManyFiles
         }
     }
 
@@ -47,8 +49,8 @@ nonisolated enum FeedbackStrings {
         case .invalidResponse: genericError
         case .attachmentReadFailed: invalidImageSelection
         case .attachmentPreparationFailed:
-            // retry-prompt-ok: the person removes images first; the same images can never fit
-            text("sidebar.help.feedback.totalImagesTooLarge", "These images are too large to send together. Remove a few and try again.")
+            // retry-prompt-ok: the person removes files first; the same files can never fit
+            text("sidebar.help.feedback.totalFilesTooLarge", "These files are too large to send together. Trim or remove a file and try again.")
         case .transport(let code):
             // retry-prompt-ok: re-sending emails the team again, and an image or message the route refused must change first; the person chooses
             code == .notConnectedToInternet || code == .networkConnectionLost

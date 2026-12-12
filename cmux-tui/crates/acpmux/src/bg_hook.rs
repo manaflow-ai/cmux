@@ -716,6 +716,14 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
         {
             return task_stop_answer(&input);
         }
+        // The lead's message to a subagent its stop cut says the stop was no person's
+        // (`stop_note.rs`).
+        Some("PreToolUse")
+            if input.get("tool_name").and_then(Value::as_str)
+                == Some(crate::stop_note::SEND_MESSAGE_TOOL) =>
+        {
+            return crate::stop_note::send_message_answer(&input);
+        }
         // Harness magic `router` (RFD 0158 §6, `model_router.rs`): a subagent start with no
         // model names the one its kind is routed to.
         Some("PreToolUse") if crate::model_router::starts_subagent(&input) => {
@@ -726,6 +734,12 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
     input.pointer("/tool_input/command").and_then(Value::as_str)?;
     if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
         return None;
+    }
+    if auto_mode::on(&input) {
+        return auto_mode::answer(home, session, &input);
+    }
+    if let Some(refusal) = crate::bg_run::wait_command::bash_refusal(&input) {
+        return Some(refusal);
     }
     let self_words = || {
         let this = crate::self_command::SelfCommand::current()
@@ -974,6 +988,9 @@ fn edit_keys<R>(
 ) -> std::io::Result<R> {
     Err(std::io::Error::other("no denied-calls file off unix"))
 }
+
+#[path = "bg_hook_auto_mode.rs"]
+mod auto_mode;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "bg_hook_tests.rs"]

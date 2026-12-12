@@ -80,6 +80,9 @@ type EditDiffProps = {
   /** Its name is a toggle that folds the file to its header (the edited-files card, where every file is
    *  drawn whole): a click on the name or the header's bare space, never on its buttons. */
   collapsible?: boolean;
+  /** No header of its own: the permission ask's card header names the file and its line counts
+   *  (permissions/AskCard.tsx), and the lines sit in the card's well, flat. */
+  headless?: boolean;
 };
 
 export function EditDiff(props: EditDiffProps) {
@@ -95,6 +98,7 @@ export function EditDiffFrame({
   label,
   flat = false,
   collapsible = false,
+  headless = false,
   hunks: Hunks,
 }: EditDiffProps & {
   hunks: ComponentType<{ file: TurnFile; patches: string[]; wrap: boolean }>;
@@ -172,51 +176,54 @@ export function EditDiffFrame({
       ref={card}
       className="cv-edit-diff"
       data-wrap={wrap}
-      data-flat={flat || undefined}
+      data-flat={flat || headless || undefined}
+      data-headless={headless || undefined}
       data-collapsed={folded || undefined}
       style={EDIT_DIFF_VARS as CSSProperties}
     >
       {/* The header's bare space shares its name's toggle (headerToggle.ts); its buttons keep their own clicks. */}
-      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
-      <div
-        className="cv-edit-diff__header"
-        {...(collapsible ? { [HEADER_TOGGLE_ATTRIBUTE]: "" } : {})}
-        onClick={collapsible ? (event) => headerToggleClick(toggleFold)(event) : undefined}
-      >
-        {collapsible ? (
-          <Button
-            bare
-            type="button"
-            className="cv-edit-diff__toggle"
-            aria-expanded={!collapsed}
-            {...{ [HEADER_TOGGLES_ATTRIBUTE]: "" }}
-          >
-            <ChevronDown className="cv-edit-diff__chevron" width={12} height={12} />
-            {nameLabel}
-          </Button>
-        ) : (
-          nameLabel
-        )}
-        <span className="cv-edit-diff__add">+{file.additions}</span>
-        <span className="cv-edit-diff__del">-{file.deletions}</span>
-        <WrapButton kind={kind} className={`${cornerAction()} cv-edit-diff__wrap`} />
-        <Tooltip label={copyLabel}>
-          <button
-            type="button"
-            className={`${cornerAction()} cv-edit-diff__copy`}
-            aria-label={copyLabel}
-            onClick={() =>
-              void copyTextResult(patches.join("")).then(
-                (accepted) => setCopied(accepted),
-                () => setCopied(false),
-              )
-            }
-          >
-            <Copy />
-          </button>
-        </Tooltip>
-        {actions}
-      </div>
+      {!headless && (
+        // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+        <div
+          className="cv-edit-diff__header"
+          {...(collapsible ? { [HEADER_TOGGLE_ATTRIBUTE]: "" } : {})}
+          onClick={collapsible ? (event) => headerToggleClick(toggleFold)(event) : undefined}
+        >
+          {collapsible ? (
+            <Button
+              bare
+              type="button"
+              className="cv-edit-diff__toggle"
+              aria-expanded={!collapsed}
+              {...{ [HEADER_TOGGLES_ATTRIBUTE]: "" }}
+            >
+              <ChevronDown className="cv-edit-diff__chevron" width={12} height={12} />
+              {nameLabel}
+            </Button>
+          ) : (
+            nameLabel
+          )}
+          <span className="cv-edit-diff__add">+{file.additions}</span>
+          <span className="cv-edit-diff__del">-{file.deletions}</span>
+          <WrapButton kind={kind} className={`${cornerAction()} cv-edit-diff__wrap`} />
+          <Tooltip label={copyLabel}>
+            <button
+              type="button"
+              className={`${cornerAction()} cv-edit-diff__copy`}
+              aria-label={copyLabel}
+              onClick={() =>
+                void copyTextResult(patches.join("")).then(
+                  (accepted) => setCopied(accepted),
+                  () => setCopied(false),
+                )
+              }
+            >
+              <Copy />
+            </button>
+          </Tooltip>
+          {actions}
+        </div>
+      )}
       <div ref={body} className="cv-edit-diff__body" data-preview={preview.attribute} hidden={!drawn}>
         {collapsible ? (
           <div ref={foldRef} className="cv-fold">

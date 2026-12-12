@@ -10,7 +10,7 @@ use anyhow::{Result, bail};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use crate::rpc::{Message, method};
 
 #[derive(clap::Subcommand, Debug, Clone)]

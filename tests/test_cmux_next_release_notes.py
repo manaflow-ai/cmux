@@ -753,6 +753,56 @@ class ReleaseNotesTests(unittest.TestCase):
         result = subprocess.run([sys.executable, SCRIPT, "verify", "--public-key", public, notes], cwd=self.repo, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
 
+    def test_verify_rejects_non_canonical_base64_and_sign_envelope_roundtrip(self):
+        out = os.path.join(self.repo, "out")
+        self.build(self.base)
+        key = os.path.join(self.repo, "k.pem")
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", key], check=True, capture_output=True)
+        der = subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
+        public = base64.b64encode(der[-32:]).decode()
+        notes = os.path.join(out, "2.json")
+        run(self.repo, "sign", "--key", key, notes)
+        sig_path = notes + ".sig"
+        with open(sig_path, encoding="utf-8") as f:
+            sig = f.read().strip()
+        # Non-canonical base64 padding bits in detached signature must be refused.
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        perturbed = sig[:85] + alphabet[alphabet.index(sig[85]) ^ 1] + sig[86:]
+        with open(sig_path, "w", encoding="utf-8") as f:
+            f.write(perturbed + "\n")
+        bad = subprocess.run([sys.executable, SCRIPT, "verify", "--public-key", public, notes], cwd=self.repo, capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)
+
+        # Hybrid envelope sign/verify roundtrip (including purpose and expiry checks).
+        payload = os.path.join(out, "flags.payload.json")
+        envelope = os.path.join(out, "flags.envelope.json")
+        with open(payload, "w", encoding="utf-8") as f:
+            json.dump({"schema": 1, "purpose": "cmux-feature-flags", "version": 1,
+                       "expires_at": 4102444800, "default": {"DisabledFeatures": []}, "cohorts": {}}, f)
+        run(self.repo, "sign-envelope", "--key", key, "--public-key", public, "--payload", payload, "--out", envelope)
+        self.assertIn("verified", run(self.repo, "verify-envelope", "--public-key", public,
+                                      "--purpose", "cmux-feature-flags", envelope))
+        wrong = subprocess.run([sys.executable, SCRIPT, "verify-envelope", "--public-key", public,
+                                "--purpose", "cmux-config-ring", envelope], cwd=self.repo, capture_output=True, text=True)
+        self.assertNotEqual(wrong.returncode, 0)
+        # Generated PQ partner keys file must match web-ota-pointer.py's {"id", "key", "required"} schema.
+        import importlib.util
+        rn_spec = importlib.util.spec_from_file_location("release_notes_pq_schema", SCRIPT)
+        rn_mod = importlib.util.module_from_spec(rn_spec)
+        rn_spec.loader.exec_module(rn_mod)
+        ptr_path = os.path.join(os.path.dirname(SCRIPT), "web-ota-pointer.py")
+        ptr_spec = importlib.util.spec_from_file_location("web_ota_ptr_pq_schema", ptr_path)
+        ptr_mod = importlib.util.module_from_spec(ptr_spec)
+        ptr_spec.loader.exec_module(ptr_mod)
+        fake_pq = base64.b64encode(bytes([0x42]) * 2592).decode("ascii")
+        keys_path = rn_mod._keys_file_for_content_key(out, public, pq_public_key=fake_pq, pq_required=True)
+        partners = ptr_mod.load_partners(keys_path)
+        self.assertEqual(len(partners), 1)
+        [(pq_id, pq_raw, required)] = next(iter(partners.values()))
+        self.assertEqual(len(pq_raw), 2592)
+        self.assertTrue(required)
+        self.assertEqual(len(pq_id), 16)
+
     def commits(self, *subjects):
         since = self.head
         for subject in subjects:

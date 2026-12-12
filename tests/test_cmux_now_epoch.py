@@ -60,7 +60,7 @@ def message(value: str) -> str:
 def bash_message(value: str) -> str:
     """continue-nightly-next.sh's line: the value as bash's printf %q quotes it."""
     quoted = subprocess.run(["bash", "-c", 'printf %q "$1"', "_", value], capture_output=True, text=True,
-                            check=True).stdout
+                            check=True, stdin=subprocess.DEVNULL).stdout
     return f"CMUX_NOW_EPOCH={quoted} is not an epoch"
 
 

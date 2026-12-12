@@ -60,16 +60,23 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-team-signed
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   plan:
     name: plan Team-signed tree
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/nightly-next'
     # No environment and no secrets: it reads the commit's tree key (the commit's own key script, as
     # cmux-tui-artifacts.yml's tree-preflight does) and two public URLs.
-    # A nightly-next dispatch starts on cmux-gcp-nightly-jit-x64 (cmuxterm-hq gha-runners' warm, nightly-only
+    # A nightly-next dispatch starts on cmux-need-secret-nightly (cmuxterm-hq gha-runners' warm, nightly-only
     # one-job VMs), never behind PR CI on the shared pool: the NEXT nightly's nightly-next-one job waits on
     # this workflow's tree-commit marker and gives up after 3000 s (run 44686907065's publish sat queued on
     # linux_4 behind ~3,244 PR jobs, 2026-11-20). A re-run takes the pool.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -78,6 +85,7 @@ jobs:
       needed: ${{ steps.plan.outputs.needed }}
       helper_key: ${{ steps.helper.outputs.helper_key }}
       helper_needed: ${{ steps.helper.outputs.helper_needed }}
+    needs: ci-infra-overlay
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -169,6 +177,12 @@ jobs:
           path: source
           fetch-depth: 1
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: source/scripts/ci
       - name: Read the tree key and whether its Team-signed set is published
         id: plan
         env:
@@ -228,6 +242,12 @@ jobs:
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # build-screen-sharing-helper.sh (arm64: the NEXT app is arm64 only), wrapped as the nightly wraps it
       # (bundle-screen-sharing-helper.sh --app) in a stub app with the nightly's id and name, signed ad hoc.
       # The bundle is "cmux NIGHTLY Helper.app" (SUFFIX, since 5167d1f0); a commit from before the rename
@@ -286,6 +306,12 @@ jobs:
       # No Select Xcode, as sign: codesign is the OS's /usr/bin/codesign, and the hosted macos-26 image has no
       # Xcode 27.2 (the pool pin, scripts/ci/xcode-pins.txt), so the step failed every run after #69770.
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Before any secret: an owned Mac must be held whole (an ephemeral runner passes).
       - name: Claim the whole Mac for signing
         run: ./scripts/ci/signing-runner-claim.sh
@@ -371,7 +397,7 @@ jobs:
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 15
     permissions:
       contents: read
@@ -389,6 +415,12 @@ jobs:
           name: screen-sharing-helper-signed-${{ needs.plan.outputs.helper_key }}
           path: helper-signed
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Write-once: the zip under its own sha256, then helper.json. A helper.json another run of the same
       # key wrote first (exit 3) stands; that run's zip is its own.
       - name: Upload the helper, helper.json last
@@ -447,6 +479,12 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Before any secret: an owned Mac must be held whole (an ephemeral runner passes).
       - name: Claim the whole Mac for signing
         run: ./scripts/ci/signing-runner-claim.sh
@@ -515,7 +553,7 @@ jobs:
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -546,14 +584,21 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ github.sha }}
-          sparse: scripts/ci
+          sparse: |
+            scripts/ci
+            scripts/cmux-next/web-ota-pointer.py
+            Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
       - name: Checkout this workflow's tools
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci
+            /scripts/cmux-next/web-ota-pointer.py
+            /Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
 
       - name: Download the signed set
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -561,6 +606,12 @@ jobs:
           name: cmux-tui-team-signed-${{ needs.plan.outputs.key }}
           path: team-signed
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Check the signed set
         run: python3 scripts/ci/cmux_tui_team_sign.py verify team-signed
 
@@ -571,6 +622,33 @@ jobs:
           set -euo pipefail
           command -v zstd >/dev/null || bash scripts/ci/apt-retry.sh -y -qq zstd >/dev/null || true
           python3 scripts/ci/cmux_tui_team_sign.py pack team-signed
+
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        run: bash scripts/ci/ensure-openssl-pq.sh
+
+      - name: Sign the Team-signed completion envelope
+        env:
+          CMUX_WEB_OTA_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          CMUX_WEB_OTA_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CMUX_WEB_OTA_SIGNING_KEY:-}" ]; then
+            echo "::notice title=No signing key::skipping completion.signed.json"
+            exit 0
+          fi
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$CMUX_WEB_OTA_SIGNING_KEY" > "$key")
+          CMUX_PQ_SIGNING_KEY="${CMUX_WEB_OTA_PQ_SIGNING_KEY:-}" \
+            python3 scripts/cmux-next/web-ota-pointer.py sign \
+              --payload team-signed/completion.json \
+              --key "$key" \
+              --keys Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json \
+              --out team-signed/completion.signed.json
+          python3 scripts/cmux-next/web-ota-pointer.py verify \
+            --pointer team-signed/completion.signed.json \
+            --keys Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json \
+            --purpose cmux-team-signed-set --allow-expired
 
       # Write-once: the signed files by their own sha256, then completion.json. A completion.json
       # another run of the same key wrote first (exit 3) stands; that run's files are its own.
@@ -590,7 +668,7 @@ jobs:
             python3 scripts/ci/upload-r2-object.py --write-once --conflict-exit-code 3 \
               --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries --key "$object" --file "$file" \
               --content-type "$type" --cache-control "public, max-age=31536000, immutable" || status=$?
-            if [[ "$status" == 3 && "$file" == *completion.json ]]; then
+            if [[ "$status" == 3 && ( "$file" == *completion.json || "$file" == *completion.signed.json ) ]]; then
               echo "::notice title=Team-signed tree already published::another run published $object first; its set stands"
             elif [[ "$status" != 0 ]]; then
               exit "$status"

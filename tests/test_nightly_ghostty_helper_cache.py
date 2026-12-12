@@ -251,7 +251,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(helper["if"].startswith("!cancelled() && "), helper["if"])
         self.assertIn("needs.resolve-nightly-ghostty-cli-helper.result == 'success'", helper["if"])
         # Every step that can fail is a miss, and a hit needs this run's own artifact.
-        for step in lookup["steps"]:
+        # The ci-stable overlay stops no job on a token or fetch failure (its own script); workflow_jobs drops it.
+        for step in workflow_jobs.without_ci_stable_overlay(lookup["steps"]):
             # The token step runs only on a Mac (runner.os == 'macOS'); this job runs on Linux, so it never runs here.
             if step.get("if") == "runner.os == 'macOS'" and step["name"].startswith("Give git this job's token"):
                 continue

@@ -51,6 +51,16 @@ public final class StatusIndicatorView: NSView, StatusIndicatorConfigClient {
         set { indicator.dotDiameter = newValue }
     }
 
+    /// Optional unread cue combined onto an active spinner (`StatusIndicatorUnreadOverlay`).
+    public var unreadOverlay: StatusIndicatorUnreadOverlay {
+        get { indicator.unreadOverlay }
+        set {
+            guard indicator.unreadOverlay != newValue else { return }
+            indicator.unreadOverlay = newValue
+            needsDisplay = true
+        }
+    }
+
     /// Where it hears of its window's occlusion (tests post to their own).
     public var notificationCenter: NotificationCenter = .default {
         didSet {

@@ -21,13 +21,17 @@ public import Observation
 @MainActor
 @Observable
 public final class OriginFaviconKeeper {
-    private struct Key: Hashable {
+    private nonisolated struct Key: Hashable, Sendable {
         var profile: BrowserProfileID
         var origin: String
     }
 
-    /// Counts disk reads that landed an icon.
+    /// Counts disk reads that landed an icon (a reader of every icon; a reader of one origin's observes ``landed``).
     public private(set) var revision = 0
+    /// One cell per origin whose disk read landed: a row or strip item that waits for its origin's kept icon
+    /// observes that origin only, so each read that lands at launch (one per site) re-maps the readers of that
+    /// site, not every reader that shows a kept icon. At most one entry per origin asked for (``asked``).
+    @ObservationIgnored private let landed = ObservedMap<Key, Bool>()
     @ObservationIgnored private var memory = LRUCache<Key, TabImage>(capacity: 512)
     /// Origins whose disk file was already asked for (a miss included): one read each per launch.
     @ObservationIgnored private var asked: Set<Key> = []
@@ -73,8 +77,8 @@ public final class OriginFaviconKeeper {
 
     /// The icon `origin` last had for `profile`, or nil. A miss asks the disk once (off the main thread).
     public func kept(origin: String, profile: BrowserProfileID) -> TabImage? {
-        _ = revision
         let key = Key(profile: profile, origin: origin)
+        _ = landed[key]
         if let image = memory.peek(key) { return image }
         loadFromDisk(key)
         return nil
@@ -102,6 +106,7 @@ public final class OriginFaviconKeeper {
             let image = TabImage(loaded)
             self.memory.set(image, for: key)
             self.written.set(image, for: key)
+            self.landed[key] = true
             self.revision += 1
             self.onLoaded()
         }

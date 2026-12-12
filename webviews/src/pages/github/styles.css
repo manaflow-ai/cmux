@@ -373,18 +373,16 @@ html[data-cmux-page="github"],
 .gh-md li[data-task] { list-style: none; }
 /* The box sits on its text's line: a list item's text comes as a paragraph. */
 .gh-md li[data-task] > .gh-md-task + p { display: inline; }
+/* The shared task box (markdown-task-checkbox.css) hangs in the indent, centered on the item's
+   first line. Each box carries its own state (`is-checked`), so a checked item never fills a
+   subtask's box. */
 .gh-md-task {
-  display: inline-block;
-  width: 12px;
-  aspect-ratio: 1;
-  margin-inline: calc(var(--ds-space-4) * -1) var(--ds-space-1);
-  vertical-align: -1px;
-  border: 1px solid var(--page-text-3);
-  border-radius: var(--ds-radius-sm);
+  margin-block-start: var(--cmux-markdown-checkbox-top);
+  margin-inline: calc(-1 * (var(--cmux-markdown-checkbox-size) + var(--ds-space-1))) var(--ds-space-1);
+  --cmux-markdown-checkbox-secondary: var(--page-text-3);
+  --cmux-markdown-checkbox-accent: var(--cmux-accent, var(--page-text));
+  --cmux-markdown-checkbox-ink: var(--cmux-on-accent, var(--cmux-surface-solid, Canvas));
 }
-/* Only the item's own box: a box straight in the item, or in its paragraph (a loose list), never a subtask's. */
-.gh-md li[data-task=done] > .gh-md-task,
-.gh-md li[data-task=done] > p > .gh-md-task { border-color: var(--cmux-accent); background: var(--cmux-accent); }
 .gh-md li > p { margin: 0; }
 .gh-md blockquote { padding-inline-start: var(--ds-space-3); border-inline-start: 2px solid var(--page-separator); color: var(--page-text-2); }
 .gh-md code { padding: 0 var(--ds-space-1); border-radius: var(--ds-radius-sm); background: var(--page-hover); font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-caption); }

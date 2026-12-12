@@ -40,7 +40,23 @@ env:
   CI_CACHE_R2_BUCKET: cmux-ci-cache-next
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
 
+# One push run at a time per branch; a newer push replaces the pending one, a started run always finishes
+# (cancel-in-progress false). Each run covers every commit since the last one it verified, and base-red-watch bisects
+# a red over the skipped range. A re-run (run_attempt > 1) and a dispatch get their own group, so they never replace
+# the newest pending push (note-367). Leo: "good recovery and bisecting either automatically".
+# tests/test_ci_push_runs_coalesce.py.
+concurrency:
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-fast-tier-seed-run-push-{0}', github.ref) || format('cmux-next-fast-tier-seed-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-fast-tier-seed
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # One run per 30-minute window on the feat-cmux-next tip (base-coalesce.yml), RFD 0200 tier 3, behind
   # a switch checked in here, on by default like every other base-coalesce caller: only
   # vars.NEXT_FAST_TIER_SEED_COALESCE == '0' runs every push again (coordinators set no repo variables, forum
@@ -66,6 +82,8 @@ jobs:
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Is a fast-tier seed due
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     timeout-minutes: 5
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
@@ -176,13 +194,15 @@ jobs:
   # fast tier jobs on 2026-11-23 (job 137511000146); with the pin cached they fetch
   # nothing. A pin the bucket holds exits after one HEAD request.
   ghostty-next-gitdir:
-    needs: coalesce
+    needs: [ci-infra-overlay, coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed the ghostty-next submodule cache
     concurrency:
       group: cmux-next-ghostty-next-gitdir-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     timeout-minutes: 20
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
@@ -197,6 +217,8 @@ jobs:
             scripts/ci/r2-cache.sh
             scripts/ci/lan_cache_fetch.py
             scripts/ci/zig-tarball-r2.sh
+            scripts/ci/llvm-r2.sh
+            scripts/ci/llvm-toolchain.pin
             scripts/ci/zig-tarballs.sha256
             scripts/ci/zig-packages-r2.sh
             scripts/ci/zig-packages.lock
@@ -207,6 +229,12 @@ jobs:
             cmux-tui/bindings/zig/build.zig.zon
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Save the ghostty-next git directory at its pin
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
@@ -233,6 +261,18 @@ jobs:
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
         run: bash scripts/ci/zig-tarball-r2.sh seed
 
+      # The pinned LLVM 21 slim tree macos-cross-parity.yml's Linux build restores (scripts/ci/llvm-r2.sh fetch),
+      # cut once from the sha256-pinned upstream release (scripts/ci/llvm-toolchain.pin). A key the bucket holds
+      # costs one HEAD request; a failed seed is a miss for that job only.
+      - name: Save the pinned LLVM slim tree
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        run: bash scripts/ci/llvm-r2.sh seed
+
       # The Zig package archives scripts/ci/zig-packages.lock pins, which seed-zig-package-archives.sh
       # restores when GitHub refuses its release downloads (nightly run 45776501690, job 139764481921:
       # all 40 refused, so mirror-only Zig failed the source archive). A lock the bucket holds exits after
@@ -252,14 +292,16 @@ jobs:
   # (697 / 580 / 1,357 s at p90) on 2026-11-23. scripts/ci/toolchain-r2.sh restore reads these copies; a key
   # the bucket holds exits after one HEAD request, and a failed seed is only a miss for the readers.
   toolchains:
-    needs: coalesce
+    needs: [ci-infra-overlay, coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed the pinned Node, Bun and Rust copies
     concurrency:
       group: cmux-next-toolchains-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
-    timeout-minutes: 30
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
+    timeout-minutes: 55
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
       contents: read
@@ -276,6 +318,12 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Save the pinned Node, Bun and Rust
         continue-on-error: true
         timeout-minutes: 25
@@ -286,19 +334,40 @@ jobs:
           TOOLCHAIN_R2_URL: ${{ env.CI_CACHE_R2_PUBLIC_URL }}
         run: bash scripts/ci/toolchain-r2.sh seed all
 
+      # All four Unix package legs also build the pane's Wasm target. Share one
+      # complete Rust bundle per host architecture instead of seeding four copies
+      # of the same compiler. A held key costs one HEAD; the existing writer
+      # environment and trusted runner restrictions apply to this step too.
+      - name: Save the complete Unix cross-target Rust bundle
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          TOOLCHAIN_R2_URL: ${{ env.CI_CACHE_R2_PUBLIC_URL }}
+          TOOLCHAIN_R2_RUST_TARGETS: "wasm32-unknown-unknown aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl"
+        run: |
+          set -euo pipefail
+          key="$(bash scripts/ci/toolchain-r2.sh key rust)"
+          [[ "$key" == *-targets-*-v2 ]] || { echo "::warning::target-aware Rust cache helper not deployed"; exit 0; }
+          bash scripts/ci/toolchain-r2.sh seed rust
+
   # The .deb files .github/actions/playwright-apt-cache restores, one key per week and engine set, in R2 instead
   # of the GitHub store (one 1,020 MB copy there on 2026-11-24, a tenth of its 10 GB cap). Downloaded in a bare
   # ubuntu:24.04 container, so the archive holds everything a runner image might lack and nothing older: the
   # GitHub copy grew by carrying each week's leftovers into the next. A week's key R2 already has costs one
   # HEAD request per push.
   playwright-apt:
-    needs: coalesce
+    needs: [ci-infra-overlay, coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed Playwright's apt packages
     concurrency:
       group: cmux-next-playwright-apt-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     timeout-minutes: 15
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
@@ -314,6 +383,12 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Save this week's Playwright apt packages
         # A failed seed is only a miss for the readers (they download from the mirror); it never reds this workflow.
         continue-on-error: true
@@ -338,8 +413,8 @@ jobs:
           done
 
   seed:
-    needs: due
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.due.outputs.pools != '' && needs.due.outputs.pools != '[]' }}
+    needs: [ci-infra-overlay, due]
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.due.outputs.pools != '' && needs.due.outputs.pools != '[]' && !cancelled() && needs.due.result == 'success' }}
     name: Seed the fast-tier build cache (${{ matrix.pool }})
     strategy:
       fail-fast: false
@@ -387,6 +462,12 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The due job judged this pool by its workspace path's seeds, so the build runs
       # at that path: the checkout itself, an APFS clone of it beside it, or, on an
       # owned Mac (whose checkout is under its runner's own _work, not beside the
@@ -432,14 +513,14 @@ jobs:
           python3 -I scripts/ci/e2e_warm_derived_data.py record "$PWD" "$RUNNER_TEMP/cmux-fast-tier-input-mtimes.json"
           mv "$RUNNER_TEMP/cmux-fast-tier-input-mtimes.json" Packages/macOS/CmuxNext/.build/cmux-fast-tier-input-mtimes.json
 
-      # The seed is the build. A red test entry still leaves a good build, so
-      # only the builds decide whether it saves.
+      # The seed needs the compiled Swift test products. The regular fast tier
+      # runs the suites. Leave the seed job's remaining time for publishing.
       - name: Run the fast tier
         id: tier
         if: ${{ steps.root.outputs.root != '' }}
         continue-on-error: true
         working-directory: ${{ matrix.workspace }}
-        run: python3 -I scripts/cmux-next/fast-tier.py --kind swift --receipt "$RUNNER_TEMP/cmux-next-fast-tier.json"
+        run: python3 -I scripts/cmux-next/fast-tier.py --kind swift --build-only --receipt "$RUNNER_TEMP/cmux-next-fast-tier.json"
 
       # Also after a failure or a cancel: end the daemon of this job's home and
       # its agents (shutdown never starts one), then delete the home.

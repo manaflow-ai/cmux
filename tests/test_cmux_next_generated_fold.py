@@ -497,6 +497,47 @@ class GeneratedFoldTest(unittest.TestCase):
         # bash 3.2 (macOS /bin/bash) treats an empty "${a[@]}" as unbound under set -u.
         self.assertIn('${jobs[@]+"${jobs[@]}"}', otherwise)
 
+    def test_the_skip_build_surface_tests_fit_the_fleet_cpu_grant(self):
+        script = ROOT / "scripts/cmux-next/check-action-surfaces.sh"
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work, True)
+        package = work / "package"
+        package.mkdir()
+        capture = work / "swift-args"
+        bin_dir = work / "bin"
+        bin_dir.mkdir()
+        swift = bin_dir / "swift"
+        swift.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{capture}"\n')
+        swift.chmod(0o755)
+
+        def run(grant=None, explicit=None):
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                   "CMUX_CI_STEP_KEY": "test", "CMUX_ACTION_SURFACES_SKIP_BUILD": "1"}
+            if grant is None:
+                env.pop("CMUX_CI_CPU_BUDGET", None)
+            else:
+                env["CMUX_CI_CPU_BUDGET"] = grant
+            if explicit is None:
+                env.pop("CMUX_NEXT_SWIFT_JOBS", None)
+            else:
+                env["CMUX_NEXT_SWIFT_JOBS"] = explicit
+            result = subprocess.run(["bash", str(script), str(package)], env=env,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            args = capture.read_text().splitlines()
+            return args, result.stdout
+
+        for grant, expected in (("2", "2"), ("8", "4"), ("invalid", "4"), (None, "4")):
+            with self.subTest(grant=grant):
+                args, output = run(grant)
+                self.assertEqual(args[0:2], ["test", "-j"])
+                self.assertEqual(args[2], expected)
+                if grant == "2":
+                    self.assertIn("caps action-surface test jobs at 2 (was 4)", output)
+
+        args, _ = run("8", "2")
+        self.assertEqual(args[2], "2")
+
 
     def test_the_check_script_takes_a_relative_package_root(self):
         # judge-action-exports.sh passes an absolute root; a person may pass Packages/macOS/CmuxNext. The script

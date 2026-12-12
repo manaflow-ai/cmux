@@ -1,0 +1,14 @@
+{
+  "caption": "Open the Chief popover: Model and Effort name what your Chief runs, such as Opus 5.5 and Medium.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
+    {"title": "Open Home", "cmux": ["action", "run", "home.show"], "wait": 3},
+    {"title": "Open the Chief popover", "cmux": ["action", "run", "home.toggleChiefSettings"], "wait": 3, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.25, 0, 0.5, 0.7],
+  "lead": 0.6,
+  "hold": 1.2
+}

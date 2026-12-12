@@ -73,13 +73,6 @@ pub(super) async fn run_daemon(
             SessionLimits::default(),
             DaemonSessionPolicy { resume_lease: options.resume_lease },
         )?;
-        #[cfg(unix)]
-        let workspace = crate::machine_secrets::daemon_workspace_service(
-            &auth,
-            &state_dir,
-            options.carrier_grant_config.as_deref(),
-        );
-        #[cfg(not(unix))]
         let workspace = cmux_remote::workspace::WorkspaceService::new();
         // The admin proof and service forwarding must use the same resolved
         // destination, including when the configured path is a symlink.

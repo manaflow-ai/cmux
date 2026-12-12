@@ -23,6 +23,7 @@ export type MockBillingState =
   | "overLimit"
   | "includedModels"
   | "inferenceCredits"
+  | "twoBalances"
   | "teamAdmin"
   | "teamMember";
 
@@ -63,7 +64,7 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     upgrade_plan: "next_pro",
     period_end_ms: END,
     meters: [
-      meter("machine_hours", "hours", 0, 375),
+      meter("machine_hours", "hours", 0, 37.5),
       meter("machines_running", "machines", 0, 8),
       meter("memory", "gib", 0, 128),
       meter("saved_machines", "machines", 0, 32),
@@ -126,6 +127,65 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     test_mode: false,
     missing: [],
   },
+  // NEXT Pro on a backend that sells two things apart: credits for model usage and Cloud machine minutes, each
+  // with its own balance and its own packs (`machine_credits`, a pack's `kind`).
+  twoBalances: {
+    plan_id: "next_pro",
+    plan_name: "cmux NEXT Pro",
+    has_plan: true,
+    upgrade_plan: "next_max",
+    period_end_ms: END,
+    meters: [meter("machine_hours", "hours", 310, 1250), meter("machines_running", "machines", 2, 16)],
+    payment: { attached: true, brand: "visa", last4: "4242" },
+    test_mode: true,
+    missing: [],
+    account_usage: {
+      version: "fixture",
+      plan: { id: "next_pro", label: "cmux NEXT Pro", price_usd: 50, upgrade_to: "next_max" },
+      bars: [
+        { kind: "inference_zdr", scope: "person", unit: "usd", used: 7.4, limit: 20, resets_at: END },
+        {
+          kind: "inference_zdr",
+          scope: "person",
+          unit: "usd",
+          used: 0.6,
+          limit: 2.5,
+          window_hours: 5,
+          resets_at: null,
+        },
+      ],
+      credits: { balance: 640, can_buy: true, expires_at: Date.UTC(2027, 11, 1) },
+      machine_credits: { minutes: 4800, can_buy: true, expires_at: Date.UTC(2027, 11, 6) },
+      retained: {
+        available: false,
+        providers: [],
+        agreed_at: null,
+        team_required: false,
+        team_enabled: false,
+        can_manage_team: false,
+        active: false,
+      },
+      retained_multiplier: null,
+      estimated_prompts: { zdr: 200, retained: null },
+      auto_top_up: { available: false, enabled: false, cap_usd: 0, default_cap_usd: 0, max_cap_usd: 0, used_usd: 0 },
+      packs: [
+        { id: "pack_10", price_usd: 10, credits: 1000, grants: 1050, kind: "inference" },
+        { id: "pack_25", price_usd: 25, credits: 2500, grants: 2625, kind: "inference" },
+        { id: "pack_100", price_usd: 100, credits: 10000, grants: 10500, kind: "inference" },
+        { id: "pack_minutes_10", price_usd: 10, credits: 1000, grants: 1050, kind: "machine_minutes", minutes: 12600 },
+        { id: "pack_minutes_25", price_usd: 25, credits: 2500, grants: 2625, kind: "machine_minutes", minutes: 31500 },
+        {
+          id: "pack_minutes_100",
+          price_usd: 100,
+          credits: 10000,
+          grants: 10500,
+          kind: "machine_minutes",
+          minutes: 126000,
+        },
+      ],
+      can_grant: false,
+    } satisfies AccountUsage,
+  },
   // NEXT Plus with the account's model quotas, credits and packs (`GET /v1/account/usage`): fixture numbers in
   // the answer's shape; the page reads every one of them from the answer.
   inferenceCredits: {
@@ -140,7 +200,7 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     missing: [],
     account_usage: {
       version: "fixture",
-      plan: { id: "next_plus", label: "cmux NEXT Plus", price_usd: 20, upgrade_to: "next_pro" },
+      plan: { id: "next_plus", label: "cmux NEXT Plus", price_usd: 10, upgrade_to: "next_pro" },
       bars: [
         { kind: "inference_zdr", scope: "person", unit: "usd", used: 3.2, limit: 8, resets_at: END },
         {

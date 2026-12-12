@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use super::super::{MessageWriter, Refusal, Response, ok, send_response, tab_session};
+use super::super::{MessageWriter, Refusal, ok, tab_session};
 use super::Teammate;
 use crate::apps::timer::{TimerId, Timers};
 use crate::mux::{Mux, MuxEvent};
@@ -63,8 +63,15 @@ pub(crate) use transfer::{
     abort_transferred_chat_shares, finish_transferred_chat_shares, freeze_transferred_chat_shares,
     reconcile_transferred_chat_shares, stage_transferred_chat_shares,
 };
+#[path = "agent_session_share_guest.rs"]
+pub(in crate::server) mod guest;
 #[path = "agent_session_share_open.rs"]
 mod open;
+#[path = "agent_session_share_fail.rs"]
+mod refusal;
+use guest::guest_prompt_id;
+pub(super) use guest::{chat_surface, check_guest, guest_author};
+use refusal::fail;
 #[path = "agent_session_share_room.rs"]
 pub(in crate::server) mod room;
 
@@ -326,6 +333,10 @@ struct Invitee {
     role: Role,
     invited_at: u64,
     state: InviteState,
+    /// The phone whose lane granted a Drive role (its device id), whose Full access the role then
+    /// needs as it is now (`guest::as_granted`); none for the person's own invite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    granted_by: Option<String>,
 }
 
 /// An account as the daemon keeps and compares it: trimmed, lowercased, one token (no
@@ -1279,16 +1290,24 @@ impl LinkShares {
     /// account keeps its access throughout), and its joined guests take that role: their
     /// connections close, so each binds again with the new role's author. A removed account
     /// invited again joins anew; its earlier guests stay removed.
-    pub(super) fn invite(
+    #[cfg(test)]
+    pub(super) fn invite(&self, directory: Option<&Path>, p: &Invite) -> Result<Value, &str> {
+        self.invite_by(directory, p, None)
+    }
+
+    /// [`LinkShares::invite`] `by` a phone's lane (its device id), whose Full access a Drive role
+    /// then needs as it is now ([`Invitee::granted_by`]).
+    pub(super) fn invite_by(
         &self,
         directory: Option<&Path>,
         p: &Invite,
+        by: Option<&str>,
     ) -> Result<Value, &'static str> {
         let account = normal_account(&p.account)?;
         let role = p.role.unwrap_or(Role::Talk);
         let connected = || self.present();
         self.with(directory, |shares, now| {
-            open::invite_in(shares, &p.share_id, account, role, now, &connected)
+            open::invite_in(shares, &p.share_id, account, (role, by), now, &connected)
         })
     }
 
@@ -1367,10 +1386,17 @@ impl LinkShares {
     /// The owner approves a pending request: the account is invited as `role` (`view` unless the
     /// owner names another: approving grants the least) the way `invite` does, and its request
     /// goes. `share.unknown` when the account has no pending request.
-    fn approve_request(
+    #[cfg(test)]
+    fn approve_request(&self, directory: Option<&Path>, p: &Approve) -> Result<Value, &str> {
+        self.approve_request_by(directory, p, None)
+    }
+
+    /// [`LinkShares::approve_request`] `by` a phone's lane (as [`LinkShares::invite_by`]).
+    fn approve_request_by(
         &self,
         directory: Option<&Path>,
         p: &Approve,
+        by: Option<&str>,
     ) -> Result<Value, &'static str> {
         let account = normal_account(&p.account)?;
         let role = p.role.unwrap_or(Role::View);
@@ -1382,7 +1408,9 @@ impl LinkShares {
                 return Err("share.unknown");
             }
             share.requests.retain(|r| !pending(r));
-            let (answer, _) = open::invite_in(shares, &p.share_id, account, role, now, &connected)?;
+            let grant = (role, by);
+            let (answer, _) =
+                open::invite_in(shares, &p.share_id, account, grant, now, &connected)?;
             Ok((answer, true))
         })
     }
@@ -1589,13 +1617,14 @@ impl LinkShares {
         });
     }
 
-    /// The chat a live guest reaches: its share's session and surface, and the guest's author.
+    /// The chat a live guest reaches: its share's session and surface, the guest's author, and the
+    /// phone whose lane granted its Drive role ([`guest::drive_granted_by`]).
     fn guest(
         &self,
         directory: Option<&Path>,
         share_id: &str,
         guest_id: &str,
-    ) -> Result<(String, u64, Value), &'static str> {
+    ) -> Result<(String, u64, Value, Option<String>), &'static str> {
         self.with(directory, |shares, _| {
             let share = find(shares, share_id)?;
             share.live()?;
@@ -1604,7 +1633,8 @@ impl LinkShares {
             if guest.state != GuestState::Active {
                 return Err("share.kicked");
             }
-            Ok(((share.session.clone(), share.surface, author_of(share, guest)), false))
+            let by = guest::drive_granted_by(share, guest);
+            Ok(((share.session.clone(), share.surface, author_of(share, guest), by), false))
         })
     }
 
@@ -1786,8 +1816,16 @@ pub(super) fn handle(
     object.remove("cmd");
     // The owner's own connection: a same-user local one, or the owner's signed Native dial to
     // their own Cloud machine (a Cloud chat's share, cloud multiplayer lane C). Redeem stays the
-    // room bridge's own (local).
-    let local = mux.control_clients().is_unix(client) && !mux.is_remote_client(client);
+    // room bridge's own (local). A Drive grant lets its guest prompt with no owner approval on
+    // the daemon's own link (the Mac app's rules), so a paired phone's lane is the owner's own
+    // connection for one only while acpmux serves it as the Mac app (its Full access on); off or
+    // removed, it gets this refusal, as the Web and every other connection that is not the
+    // owner's own do (T45).
+    let grants_drive = object.get("role").and_then(Value::as_str) == Some("drive");
+    let by = grants_drive.then(|| mux.control_clients().phone_lane_device(client)).flatten();
+    let local = mux.control_clients().is_unix(client)
+        && !mux.is_remote_client(client)
+        && (!grants_drive || super::mac_rules(mux, client).is_ok());
     let native_owner = mux.is_native_agent_owner(client) && cmd != "agent-session-share-redeem";
     if bound || !(local || native_owner) {
         return fail(writer, id, "share.not_trusted");
@@ -1831,16 +1869,15 @@ pub(super) fn handle(
             Ok(json!({"room": url, "owner_api": api}))
         }
         "agent-session-share-invite" => {
-            parse(params).and_then(|p: Invite| shares.invite(directory, &p))
+            parse(params).and_then(|p: Invite| shares.invite_by(directory, &p, by.as_deref()))
         }
         "agent-session-share-invite-chat" => parse(params)
-            .and_then(|p: open::InviteChat| open::invite_chat(mux, shares, directory, p)),
+            .and_then(|p: open::InviteChat| open::invite_chat(mux, shares, directory, p, by)),
         "agent-session-share-uninvite" => {
             parse(params).and_then(|p: Uninvite| shares.uninvite(directory, &p))
         }
-        "agent-session-share-request-approve" => {
-            parse(params).and_then(|p: Approve| shares.approve_request(directory, &p))
-        }
+        "agent-session-share-request-approve" => parse(params)
+            .and_then(|p: Approve| shares.approve_request_by(directory, &p, by.as_deref())),
         "agent-session-share-request-decline" => {
             parse(params).and_then(|p: Uninvite| shares.decline_request(directory, &p))
         }
@@ -1867,138 +1904,6 @@ pub(super) fn handle(
 
 fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, &'static str> {
     serde_json::from_value(params).map_err(|_| "share.bad_request")
-}
-
-fn fail(writer: &MessageWriter, id: Option<Value>, code: &str) -> bool {
-    let message = match code {
-        "share.unknown" => "no such share or guest",
-        "share.secret" => "the link's secret does not match",
-        "share.revoked" => "the owner ended this share",
-        "share.expired" => "the share expired",
-        "share.provisioning" | "share.closed" => "the share is not open",
-        "share.used" => "the link was already used",
-        "share.not_invited" => "this account is not invited to the share",
-        "share.invited" => "the account is already invited with another role; uninvite it first",
-        "share.kicked" => "the owner removed this guest",
-        "share.left" => "this guest left the share",
-        "share.name" => "a name is 1 to 64 characters on one line",
-        "share.limit" => "too many shares on this machine",
-        "share.not_a_chat" => "not an agent chat with a session",
-        "share.chat_moved" => "the surface shows another chat now; name the chat again",
-        "share.not_trusted" => "only the owner's own local connection manages shares",
-        "share.moving" => {
-            "the chat is moving; sharing changes wait for the move to finish or be cancelled"
-        }
-        "share.unsaved" => "the share could not be saved",
-        "share.needs_sign_in" => "sharing a link needs the owner's cmux sign-in (owner_token)",
-        "share.room_unreachable" => "the share room did not answer; the share was not opened",
-        "share.room_refused" => "the share room refused this share (or sharing is off there)",
-        "share.not_a_link" => "not a chat share link of a known share room",
-        _ => "bad request",
-    };
-    send_response(
-        writer,
-        Response {
-            id,
-            ok: false,
-            data: None,
-            error: Some(message.to_owned()),
-            error_code: Some(code.to_owned()),
-            error_delivery: None,
-        },
-    )
-}
-
-/// `agent-session-proxy-bind {link_guest: {share_id, guest_id}}`: the author of a live guest.
-pub(super) fn guest_author(mux: &Arc<Mux>, link: Value) -> Result<Value, Refusal> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Link {
-        share_id: String,
-        guest_id: String,
-    }
-    let link: Link = serde_json::from_value(link).map_err(|_| Refusal::BadRequest)?;
-    let shares = &mux.control_clients().agent_sessions.link_shares;
-    let directory = mux.session_state_directory();
-    shares.serve(mux);
-    let found = shares.guest(directory.as_deref(), &link.share_id, &link.guest_id);
-    shares.settle(mux);
-    #[cfg(test)]
-    if let Some(hook) = shares.bind_hook.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        hook();
-    }
-    found.map(|(_, _, author)| author).map_err(|_| Refusal::ShareEnded)
-}
-
-/// The acpmux prompt id of a guest's prompt: `g-` and 22 characters of base64url SHA-256 of the
-/// share, the guest and the prompt's `client_id`.
-fn guest_prompt_id(share_id: &str, guest_id: &str, client_id: &str) -> String {
-    let hash = digest(&[share_id, guest_id, client_id]);
-    let prompt_id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hash);
-    format!("g-{}", prompt_id.get(..22).unwrap_or(&prompt_id))
-}
-
-/// A bound guest's frame: its share and guest are still live, it names no other author or chat,
-/// and it goes to the surface that shows the share's chat (whatever surface it named). A prompt's
-/// id is `g-` and 22 characters of base64url SHA-256 of the share, the guest and the frame's
-/// `client_id`, so acpmux's prompt ledger runs a retried prompt once.
-pub(super) fn check_guest(
-    mux: &Mux,
-    client: u64,
-    bound: Value,
-    supplied: Option<Value>,
-    pinned: Option<Value>,
-    object: &mut serde_json::Map<String, Value>,
-) -> Result<Teammate, Refusal> {
-    let id = bound["id"].as_str().unwrap_or_default();
-    let (share_id, guest_id) = id
-        .strip_prefix(GUEST_PREFIX)
-        .and_then(|rest| rest.split_once('.'))
-        .ok_or(Refusal::NotTrusted)?;
-    let shares = &mux.control_clients().agent_sessions.link_shares;
-    let directory = mux.session_state_directory();
-    let found = shares.guest(directory.as_deref(), share_id, guest_id);
-    shares.settle(mux);
-    let (session, surface, author) = found.map_err(|_| Refusal::ShareEnded)?;
-    if author != bound
-        || supplied.is_some_and(|a| a != bound)
-        || pinned.is_some_and(|p| p.as_str() != Some(session.as_str()))
-    {
-        return Err(Refusal::NotTrusted);
-    }
-    let cmd = object.get("cmd").and_then(Value::as_str).unwrap_or_default().to_owned();
-    if cmd == "agent-session-prompt" {
-        let client_id = object.remove("client_id");
-        let client_id = client_id.as_ref().and_then(Value::as_str).filter(|c| valid_id(c));
-        let Some(client_id) = client_id else { return Err(Refusal::BadRequest) };
-        object.insert("prompt_id".into(), json!(guest_prompt_id(share_id, guest_id, client_id)));
-    }
-    if cmd == "agent-session-detach" {
-        // This connection's attachment to the shared chat, on whatever surface it resolved to
-        // (after a restart that is not the share's stored one).
-        let attached = mux
-            .control_clients()
-            .agent_sessions
-            .lock()
-            .attachments
-            .iter()
-            .find(|((c, _), a)| *c == client && a.record_session == session)
-            .map(|((_, s), _)| *s);
-        object.insert("surface".into(), json!(attached.unwrap_or(surface)));
-        return Ok(Teammate { author, pinned: None });
-    }
-    let surface = chat_surface(mux, &session, surface).ok_or(Refusal::NotShared)?;
-    object.insert("surface".into(), json!(surface));
-    Ok(Teammate { author, pinned: Some(session) })
-}
-
-/// The share's surface, or (after a restart renumbered the surfaces) the one showing its chat.
-pub(super) fn chat_surface(mux: &Mux, session: &str, surface: u64) -> Option<u64> {
-    let shown = Some(surface).filter(|s| tab_session(mux, *s).as_deref() == Some(session));
-    shown.or_else(|| {
-        let surfaces = mux.with_state(|state| state.surfaces.keys().copied().collect::<Vec<_>>());
-        surfaces.into_iter().find(|s| tab_session(mux, *s).as_deref() == Some(session))
-    })
 }
 
 #[cfg(test)]

@@ -48,11 +48,15 @@ impl Hub {
     /// persists the update to disk and announces `_acpmux/harnesses_changed`.
     pub(super) fn remember_models(&self, agent: &str, meta: &SessionMeta) {
         let now = self.model_lists.stamp();
+        // The binary this chat's agent runs: a report from an updated harness is that binary's,
+        // never the kept list's, so its models and levels replace the old ones at once and the
+        // fallback guard compares real identities (it read every report as the kept binary's).
+        let fingerprint = self.report_fingerprint(agent, &meta.harness_argv);
         let report = self.remember_models_from_with(
             agent,
             meta.config_options.as_deref(),
             meta.models.as_ref(),
-            None,
+            fingerprint,
             now,
         );
         if report.update.as_ref().is_some_and(|update| update.changed || update.upgraded)
@@ -72,6 +76,16 @@ impl Hub {
                 }
             });
         }
+    }
+
+    /// The fingerprint a chat's report of `agent` is kept under: the binary its `argv` runs now,
+    /// with the kept list's sign-in fingerprint (a chat's report says nothing new of the sign-in).
+    /// None, so the kept fingerprint stays, when the program cannot be read or is the kept one.
+    fn report_fingerprint(&self, agent: &str, argv: &[String]) -> Option<AcpFingerprint> {
+        let resolved = self.resolved_launcher_argv(argv.to_vec());
+        let binary = crate::live_models::CacheKey::of(std::path::Path::new(resolved.first()?))?;
+        let (kept_binary, kept_auth) = self.model_lists.acp_fingerprint(agent)?;
+        (kept_binary.as_ref() != Some(&binary)).then_some((Some(binary), kept_auth))
     }
 
     /// Whether the list `agent` reported is not the one served before (none, the disk copy, or
@@ -384,15 +398,24 @@ impl Hub {
     }
 
     /// Clears a recorded probe or sign-in failure for `harness` and notifies watchers if one was
-    /// present.
+    /// present. A successful probe also proves that the configured launcher can start, so clear
+    /// a stale launcher refusal left by an earlier startup PATH check. This matters when a CLI is
+    /// installed or becomes visible after the daemon starts (for example `agy` in ~/.local/bin).
     pub(super) async fn clear_probe_error(&self, harness: &str) {
-        let removed = self
+        let probe_removed = self
             .probe_errors
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(harness)
             .is_some();
-        if removed {
+        let launcher_removed = self
+            .config
+            .write()
+            .await
+            .unavailable
+            .remove(harness)
+            .is_some();
+        if probe_removed || launcher_removed {
             self.announce_harnesses().await;
         }
     }

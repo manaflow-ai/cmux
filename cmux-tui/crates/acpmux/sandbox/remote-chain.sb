@@ -82,12 +82,21 @@
 ;; are looked up by libsystem itself before main: gmtime's time-zone watch
 ;; (notify_register_tz) and os_log's firehose buffer. On macOS 27.2 a denied
 ;; lookup of either never answers, so Claude Code 2.1.333 slept forever before
-;; its first line and every remote chain on cmux34 failed its 60 s start
+;; its first line and every remote chain on one host failed its 60 s start
 ;; bound (2026-12-01; sample: gmt_init -> notify_register_check ->
 ;; bootstrap_look_up3 -> mach_msg2_trap). Neither service hands out a
 ;; credential or runs code for the caller: notifyd posts and reads named
 ;; notifications, logd takes log writes.
-(deny mach-lookup)
+;; Every other lookup is denied without a violation report. On macOS 27.2.1
+;; launchd never answers a reported denied lookup from a binary that is not
+;; Apple's own, so any such lookup slept forever: Claude Code 2.1.326 to
+;; 2.1.337 in CoreFoundation's initializer (getpwuid_r -> opendirectoryd
+;; libinfo) and then in its keychain read (SecItemCopyMatching -> securityd),
+;; and so would any tool a Bash call runs (2026-12-02, again 2026-12-05;
+;; Apple's own binaries got an answer at once). An unreported denial
+;; answers at once with an error, exactly as a reported one did before:
+;; nothing more is allowed.
+(deny mach-lookup (with no-report))
 (allow mach-lookup
   (global-name "com.apple.cfprefsd.agent")
   (global-name "com.apple.system.logger")

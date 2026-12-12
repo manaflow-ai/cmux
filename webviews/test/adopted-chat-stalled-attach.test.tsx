@@ -101,20 +101,18 @@ async function until(check: () => boolean, what: string, within = 15_000) {
 }
 
 const newTab = { template: "default", cwd: "/tmp/stalled-project", projects: ["/tmp/stalled-project"] };
-const painted: unknown[] = [];
+const painted: { newTabDrawn?: boolean }[] = [];
 
-/// A spare New Tab page on the in-page mock daemon, whose attach answers only after `attachMs`.
-async function mountSpare(attachMs: number) {
-  const { WORKED_SESSION } = await import("../src/agent-session/acpmux/mockFixture");
+/// A spare New Tab page on the in-page mock daemon.
+async function mountSpare() {
   Object.assign(dom.window, { __cmuxNewTabContext: newTab });
-  Object.assign(globalThis, { cmuxAcpmuxMockSlowMethod: "_acpmux/attach", cmuxAcpmuxMockSlowMs: attachMs });
   const ready = { protocolVersion: 1, transport: "mock", newSession: true, machineName: "Mac", newTab };
   Object.assign(dom.window, {
     webkit: {
       messageHandlers: {
         agentSession: {
-          postMessage: (message: { method: string; params?: unknown }) => {
-            if (message.method === "pane.painted") painted.push(message.params);
+          postMessage: (message: { method: string; params?: { newTabDrawn?: boolean } }) => {
+            if (message.method === "pane.painted") painted.push(message.params ?? {});
             return Promise.resolve({
               ok: true,
               value:
@@ -135,12 +133,11 @@ async function mountSpare(attachMs: number) {
   const { AcpmuxApp } = await import("../src/agent-session/acpmux/App");
   root = createRoot(host);
   await act(async () => root!.render(<AcpmuxApp />));
-  return WORKED_SESSION;
 }
 
 const rows = () => host.querySelectorAll(TRANSCRIPT_ROW).length;
-/// The pane's sign that it is reading the chat: the transcript's loading mark.
-const opening = () => host.querySelector(".acpmux-transcript-loading");
+/// The pane renders its loading output over the whole page, outside the chat root.
+const opening = () => dom.window.document.body.querySelector("output.acpmux-pane-mark");
 /// What would read as a new chat: the New Tab page, or the plain new chat (EmptyState.tsx).
 const showsNewChat = () =>
   host.querySelector(".nt-field") !== null ||
@@ -148,29 +145,51 @@ const showsNewChat = () =>
   host.querySelector("[data-new-chat]") !== null;
 
 afterEach(() => {
-  delete (globalThis as Record<string, unknown>).cmuxAcpmuxMockSlowMethod;
-  delete (globalThis as Record<string, unknown>).cmuxAcpmuxMockSlowMs;
   painted.length = 0;
 });
 
 test("a spare that took a chat acpmux does not answer for says it opens that chat, never a new one", async () => {
-  const session = await mountSpare(16_000);
-  await until(() => host.querySelector(".nt-field") !== null, "the spare draws its New Tab page");
   const { SESSION_ADOPT_EVENT } = await import("../src/agent-session/acpmux/newtab/adoption");
-  // The New Tab page's own paint report is the spare's; the adopted chat's is the next one.
-  painted.length = 0;
-  await act(async () =>
-    dom.window.dispatchEvent(
-      new dom.window.CustomEvent(SESSION_ADOPT_EVENT, { detail: { sessionId: session, scrollAnchor: null } }),
-    ),
+  const { WORKED_SESSION: session } = await import("../src/agent-session/acpmux/mockFixture");
+  const { MockAcpmuxSocket } = await import("../src/agent-session/acpmux/mock");
+  await mountSpare();
+  await until(
+    () => painted.some((report) => report.newTabDrawn === true) && Boolean(window.cmuxAcpmuxActions?.["chat.adopt"]),
+    "the spare paints New Tab and can adopt a chat",
   );
-  // Past the page's draw hold (10 s): the page reports its first paint and the host shows it.
-  await until(() => painted.length > 0, "the page reports its first paint past the draw hold", 13_000);
-  expect(rows(), "the attach has not answered").toBe(0);
-  expect(showsNewChat(), "the chat the spare took shows as a new chat").toBe(false);
-  expect(opening(), "the pane says it opens the chat").not.toBeNull();
-  // acpmux answers: the chat's own rows take the line's place.
-  await until(() => rows() > 0, "the chat draws once its attach answers", 15_000);
-  expect(opening(), "the opening line left with the rows").toBeNull();
-  expect(showsNewChat()).toBe(false);
+  const socket = MockAcpmuxSocket.live as unknown as {
+    answer: (method: string, params: Record<string, unknown>) => Promise<unknown>;
+  };
+  const answer = socket.answer.bind(socket);
+  const release = Promise.withResolvers<void>();
+  let attachStarted = false;
+  socket.answer = async (method, params) => {
+    if (method === "_acpmux/attach" && params.sessionId === session) {
+      attachStarted = true;
+      await release.promise;
+    }
+    return answer(method, params);
+  };
+  try {
+    await act(async () =>
+      dom.window.dispatchEvent(
+        new dom.window.CustomEvent(SESSION_ADOPT_EVENT, { detail: { sessionId: session, scrollAnchor: null } }),
+      ),
+    );
+    await until(() => attachStarted, "the adopted chat's attach reached the daemon");
+    await until(
+      () => painted.some((report) => report.newTabDrawn === undefined),
+      "the adopted pane reports paint while its attach is held",
+    );
+    expect(rows(), "the attach has not answered").toBe(0);
+    expect(showsNewChat(), "the chat the spare took shows as a new chat").toBe(false);
+    expect(opening(), "the pane says it opens the chat").not.toBeNull();
+    await act(async () => release.resolve());
+    await until(() => rows() > 0, "the chat draws once its attach answers");
+    expect(opening(), "the opening line left with the rows").toBeNull();
+    expect(showsNewChat()).toBe(false);
+  } finally {
+    socket.answer = answer;
+    release.resolve();
+  }
 }, 60_000);

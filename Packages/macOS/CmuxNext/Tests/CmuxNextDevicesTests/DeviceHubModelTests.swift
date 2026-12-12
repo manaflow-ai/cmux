@@ -11,6 +11,18 @@ import Testing
         DeviceHub(client: makeClient(stub, identity: me), secrets: secrets, deviceName: "Studio", now: fixedNow)
     }
 
+    #if DEBUG
+    @Test func cloudScreenHostsAreNotPersonalDevices() {
+        let hub = DeviceHub.fixture(devices: [
+            .init(id: "vm", name: "Build", platform: .linux, kind: "linux-desktop", online: true),
+            .init(id: "old", name: "Offline", platform: .linux, kind: "cloud"),
+            .init(id: "desk", name: "Cloud", platform: .linux, kind: "linux-desktop", online: true),
+        ])
+        #expect(hub.otherDevices(excludingCloud: ["vm"]).map(\.id) == ["desk"])
+        #expect(hub.otherDevices.count == 3)
+    }
+    #endif
+
     @Test func aDevicesPushRefetchesTheDevices() async {
         let me = self.me, phone = self.phone
         let listed = Locked([(me, "Studio")])

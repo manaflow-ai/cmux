@@ -49,7 +49,7 @@
 //               busy-waits MS ms, and a 120 ms long task runs every 500 ms ("everything's just a bit slow rn").
 // The mode ("open", "mid-turn", either with "+loadMS") is in the report's header and the JSON; the metric names stay.
 //   bun bench/send-motion-pass.bench.ts [rounds=3] [--engines chromium,webkit] [--think-ms 1500] [--mid-turn]
-//     [--load MS] [--arm NAME] [--chat-motion full|minimal] [--history N] [--json FILE]
+//     [--load MS] [--arm NAME] [--chat-motion full|minimal] [--history N] [--json FILE] [--send-top]
 //   --history N  the chat holds N finished turns before the send (4 by default): `--history 1000` is a chat of
 //               Leo's real size, about 3000 rows (Leo, 2026-11-09: "the scroll up is extremely sluggish").
 //   --chat-motion  pins the chat's motion on the page (frameBudget.ts): `full` keeps the frame budget from turning
@@ -79,6 +79,7 @@ const LOAD_MS = Number(flag("--load") ?? 0);
 const ARM = flag("--arm");
 const CHAT_MOTION = flag("--chat-motion");
 const HISTORY = Number(flag("--history") ?? 4);
+const SEND_TOP = argv.includes("--send-top");
 /// Flags that take a value: a number after one is its value, not the rounds.
 const VALUED = new Set(["--engines", "--think-ms", "--json", "--load", "--arm", "--chat-motion", "--history"]);
 const ROUNDS = Number(argv.find((arg, index) => /^\d+$/.test(arg) && !VALUED.has(argv[index - 1] ?? "")) ?? 3);
@@ -93,12 +94,12 @@ if (
   ENGINES.some((name) => name !== "chromium" && name !== "webkit")
 ) {
   console.error(
-    "usage: bun bench/send-motion-pass.bench.ts [rounds=3] [--engines chromium,webkit] [--think-ms N] [--mid-turn] [--load MS] [--arm NAME] [--chat-motion full|minimal] [--history N]",
+    "usage: bun bench/send-motion-pass.bench.ts [rounds=3] [--engines chromium,webkit] [--think-ms N] [--mid-turn] [--load MS] [--arm NAME] [--chat-motion full|minimal] [--history N] [--send-top]",
   );
   process.exit(2);
 }
 /// What the round sends into, for the report and JSON: "open" (idle chat) or "mid-turn", "+loadN" under load.
-export const MODE = `${MID_TURN ? "mid-turn" : "open"}${LOAD_MS > 0 ? `+load${LOAD_MS}` : ""}${ARM ? `+arm=${ARM}` : ""}${CHAT_MOTION ? `+${CHAT_MOTION}` : ""}${HISTORY !== 4 ? `+history${HISTORY}` : ""}`;
+export const MODE = `${MID_TURN ? "mid-turn" : "open"}${LOAD_MS > 0 ? `+load${LOAD_MS}` : ""}${ARM ? `+arm=${ARM}` : ""}${CHAT_MOTION ? `+${CHAT_MOTION}` : ""}${HISTORY !== 4 ? `+history${HISTORY}` : ""}${SEND_TOP ? "+send-top" : ""}`;
 /// A row moving more than this in one frame jumped; less is a motion step.
 export const JUMP_PX = 2;
 
@@ -666,6 +667,12 @@ async function round(browser: Browser, url: string): Promise<Round> {
         document.addEventListener("readystatechange", pin, { once: true });
       }, CHAT_MOTION);
     await page.goto(url);
+    if (SEND_TOP)
+      await page.evaluate(() =>
+        (window as unknown as { cmuxDevDisplay?: (value: unknown) => void }).cmuxDevDisplay?.({
+          "agentPane.display.sendScrollsToTop": true,
+        }),
+      );
     await page.locator(".acpmux-composer-prompt").waitFor({ timeout: 60_000 });
     await page.locator("[data-row-id]").first().waitFor({ timeout: 60_000 });
     await page.locator(".acpmux-composer-prompt").click();

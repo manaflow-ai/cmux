@@ -92,4 +92,13 @@ import Testing
         let card = PopupAnchor(point: CGPoint(x: 500, y: 600)).cardFrame(size: size, visible: screen)
         #expect(card.minX == 500 && card.maxY == 600)
     }
+
+    @Test func aDefaultAnchorUsesPopupPlacementDefaultGap() {
+        let button = CGRect(x: 600, y: 500, width: 20, height: 20)
+        let anchor = PopupAnchor(rect: button, edge: .trailing)
+        #expect(anchor.gap == PopupPlacement.defaultGap)
+        #expect(anchor.gap == 1)
+        let card = anchor.cardFrame(size: size, visible: screen)
+        #expect(card.maxY == button.minY - PopupPlacement.defaultGap)
+    }
 }

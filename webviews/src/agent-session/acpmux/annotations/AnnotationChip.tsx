@@ -1,18 +1,23 @@
 // One chip for all of a draft's annotations ("3 annotations"), in the composer's attachment strip
-// and, read-only, over a sent message. Hovering it lists them; a click goes to the only one, or opens
-// the list when there are more. The composer's × drops them all.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+// and, read-only, over a sent message. Hovering it lists them (a click or keyboard press shows the list
+// too, never opening an annotation). The composer's × drops them all.
+// The list is Codex's (Lucas, 2026-12-06: "match codex more, we should be able to select text inside
+// the menu"): each row's pin number, crop and tag, edit and delete, and the comment under them. A
+// pointer down in the list keeps it open, so its text can be selected; a click outside or Escape
+// closes it.
+import { useEffect, useLayoutEffect, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { Button } from "../../../ui/Button";
 import { Surface } from "../../../ui/surface/Surface";
-import { removeAnnotation, clearAnnotations, annotationHeading, type ResponseAnnotation } from "./annotationModel";
+import { RemoveGlyph } from "../composer/RemoveGlyph";
+import { removeAnnotation, clearAnnotations, annotationTag, type ResponseAnnotation } from "./annotationModel";
 import { editAnnotation, flashAnnotation, revealAnnotation } from "./annotationActions";
 import "../../../annotations/annotations.css";
+import { useKeptHover } from "./useKeptHover";
 
 const POPOVER_WIDTH = 384;
-const CLOSE_DELAY_MS = 100;
 const SIDE_OFFSET = 6;
 const EDGE = 8;
 
@@ -28,27 +33,17 @@ export function AnnotationChip({
 }) {
   const t = useT();
   const [chip, setChip] = useState<HTMLDivElement | null>(null);
-  const [open, setOpen] = useState(false);
-  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const { open, show, hideSoon, keep, close, card } = useKeptHover(chip);
   const editable = !readOnly && sessionId !== undefined;
   const count = annotations.length;
   const label = t(count === 1 ? "annotation.count.one" : "annotation.count.other", { count });
 
-  const show = () => {
-    clearTimeout(closeTimer.current);
-    setOpen(true);
-  };
-  const hideSoon = () => {
-    clearTimeout(closeTimer.current);
-    closeTimer.current = setTimeout(() => setOpen(false), CLOSE_DELAY_MS);
-  };
-  useEffect(() => () => clearTimeout(closeTimer.current), []);
   useEffect(() => {
-    if (!count) setOpen(false);
-  }, [count]);
+    if (!count) close();
+  }, [count, close]);
 
   const go = (annotation: ResponseAnnotation) => {
-    setOpen(false);
+    close();
     if (editable) editAnnotation(sessionId!, annotation);
     else if (revealAnnotation(annotation)) flashAnnotation(annotation);
   };
@@ -67,7 +62,9 @@ export function AnnotationChip({
           bare
           className="cv-annotation-chip__main"
           aria-expanded={open}
-          onClick={() => (count === 1 ? go(annotations[0]!) : setOpen((current) => !current))}
+          // Hover shows the list; a click only shows it too, it never opens an annotation (Lucas,
+          // 2026-12-06: "it should simply just be a hover state to show the annotations").
+          onClick={show}
         >
           <Icon name="agent.chat" size={14} className="cv-annotation-chip__icon" />
           <span className="cv-annotation-chip__label">{label}</span>
@@ -79,24 +76,26 @@ export function AnnotationChip({
             aria-label={t("annotation.removeAll")}
             title={t("annotation.removeAll")}
             onClick={() => {
-              setOpen(false);
+              close();
               clearAnnotations(sessionId!);
             }}
           >
-            <Icon name="action.close" size={12} />
+            <RemoveGlyph />
           </Button>
         ) : null}
       </div>
       {open && chip ? (
         <AnnotationList
           anchor={chip}
+          cardRef={card}
           annotations={annotations}
           editable={editable}
           onEnter={show}
           onLeave={hideSoon}
+          onKeep={keep}
           onGo={go}
           onEdit={(annotation) => {
-            setOpen(false);
+            close();
             editAnnotation(sessionId!, annotation);
           }}
           onDelete={(annotation) => removeAnnotation(sessionId!, annotation.id)}
@@ -108,17 +107,21 @@ export function AnnotationChip({
 
 export function AnnotationList({
   anchor,
+  cardRef,
   annotations,
   start = 1,
   below = false,
   editable,
   onEnter,
   onLeave,
+  onKeep,
   onGo,
   onEdit,
   onDelete,
 }: {
   anchor: HTMLElement;
+  /** Set to the card, so a pointer down in it does not count as outside. */
+  cardRef?: { current: HTMLElement | null };
   annotations: readonly ResponseAnnotation[];
   /** The first row's number (a reply's "Annotation 3" lists only the third). */
   start?: number;
@@ -127,6 +130,8 @@ export function AnnotationList({
   editable: boolean;
   onEnter(): void;
   onLeave(): void;
+  /** A pointer down in the card: keep it open until a click outside or Escape. */
+  onKeep?(): void;
   onGo(annotation: ResponseAnnotation): void;
   onEdit(annotation: ResponseAnnotation): void;
   onDelete(annotation: ResponseAnnotation): void;
@@ -152,71 +157,83 @@ export function AnnotationList({
     );
   }, [anchor, view, annotations, below]);
 
+  // The tag and a crop go to the annotation; a click that ends a text selection selects instead.
+  const goUnlessSelecting = (annotation: ResponseAnnotation) => {
+    if (doc.getSelection()?.isCollapsed === false) return;
+    onGo(annotation);
+  };
+
   return createPortal(
     <Surface
+      ref={(element: HTMLElement | null) => {
+        if (cardRef) cardRef.current = element;
+      }}
       role="hoverCard"
       className="cv-annotation-list"
       style={style}
       onPointerEnter={onEnter}
       onPointerLeave={onLeave}
+      onPointerDown={onKeep}
     >
       <ol className="cv-annotation-list__items">
         {annotations.map((annotation, index) => {
           const number = index + start;
+          const tag = annotationTag(annotation);
+          // With no crop or tag, the quote takes the number's line (Lucas, 2026-12-06: "align our (1) with the quote").
+          const inline = !tag && !annotation.image;
+          const quote = <blockquote className="cv-annotation-list__quote">{annotation.text}</blockquote>;
           return (
             <li key={annotation.id} className="cv-annotation-list__row">
-              <Button
-                bare
-                className="cv-annotation-list__go"
-                aria-label={t("annotation.markerLabel", { number })}
-                onClick={() => {
-                  // A click that ends a text selection in the row selects; it does not go.
-                  if (!doc.getSelection()?.isCollapsed) return;
-                  onGo(annotation);
-                }}
-              />
-              <span className="cv-annotation-list__number">{t("annotation.number", { number })}</span>
-              <span className="cv-annotation-list__content">
-                <span className="cv-annotation-list__heading">{t(annotationHeading(annotation))}</span>
-                <span className="cv-annotation-list__value">{annotation.text}</span>
+              <div className="cv-annotation-list__head" data-inline={inline ? "" : undefined}>
+                <span className="cv-annotation-list__lead">
+                  <Button
+                    bare
+                    className="cv-annotation-list__number"
+                    aria-label={t("annotation.markerLabel", { number })}
+                    onClick={() => onGo(annotation)}
+                  >
+                    {number}
+                  </Button>
+                </span>
+                {inline ? quote : null}
                 {annotation.image ? (
                   <img
                     className="cv-annotation-list__shot"
                     alt=""
                     src={`data:${annotation.image.mimeType};base64,${annotation.image.data}`}
+                    onClick={() => goUnlessSelecting(annotation)}
                   />
                 ) : null}
-                {annotation.annotation ? (
-                  <>
-                    <span className="cv-annotation-list__heading cv-annotation-list__heading--comment">
-                      {t("annotation.userComment")}
-                    </span>
-                    <span className="cv-annotation-list__value">{annotation.annotation}</span>
-                  </>
+                {tag ? (
+                  <span className="cv-annotation-list__tag" onClick={() => goUnlessSelecting(annotation)}>
+                    {tag}
+                  </span>
                 ) : null}
-              </span>
-              {editable ? (
-                <span className="cv-annotation-list__actions">
-                  <Button
-                    bare
-                    className="cv-annotation-list__action"
-                    aria-label={t("annotation.editNumber", { number })}
-                    title={t("annotation.editNumber", { number })}
-                    onClick={() => onEdit(annotation)}
-                  >
-                    <Icon name="action.edit" size={16} />
-                  </Button>
-                  <Button
-                    bare
-                    className="cv-annotation-list__action"
-                    aria-label={t("annotation.deleteNumber", { number })}
-                    title={t("annotation.deleteNumber", { number })}
-                    onClick={() => onDelete(annotation)}
-                  >
-                    <Icon name="action.delete" size={16} />
-                  </Button>
-                </span>
-              ) : null}
+                {editable ? (
+                  <span className="cv-annotation-list__actions">
+                    <Button
+                      bare
+                      className="cv-annotation-list__action"
+                      aria-label={t("annotation.editNumber", { number })}
+                      title={t("annotation.editNumber", { number })}
+                      onClick={() => onEdit(annotation)}
+                    >
+                      <Icon name="action.edit" size={16} />
+                    </Button>
+                    <Button
+                      bare
+                      className="cv-annotation-list__action"
+                      aria-label={t("annotation.deleteNumber", { number })}
+                      title={t("annotation.deleteNumber", { number })}
+                      onClick={() => onDelete(annotation)}
+                    >
+                      <Icon name="action.delete" size={16} />
+                    </Button>
+                  </span>
+                ) : null}
+              </div>
+              {annotation.image || inline ? null : quote}
+              {annotation.annotation ? <p className="cv-annotation-list__comment">{annotation.annotation}</p> : null}
             </li>
           );
         })}

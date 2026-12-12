@@ -135,12 +135,12 @@ pub fn dual_safe(method: &str, params: &Value) -> bool {
         return false;
     }
     if method == crate::rpc::method::SESSION_PROMPT {
-        // A cloud turn is prepared on one connection and runs only there (`validate_prepared`).
+        // A cloud turn runs only on the connection that asked for it.
         if params.get("cloud_turn").is_some() {
             return false;
         }
         // Its caller reads the reply on the connection it asked on (`lane_report_reads.rs`).
-        let reads_reply = crate::cli::output::READS_REPLY_META;
+        let reads_reply = crate::rpc::READS_REPLY_META;
         if mux.and_then(|m| m.get(reads_reply)).and_then(Value::as_bool) == Some(true) {
             return false;
         }

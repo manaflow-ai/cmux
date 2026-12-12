@@ -32,7 +32,7 @@ import Testing
                 #expect(!header.pill.maskedCorners.contains(bottomLeft), "the chip continues into the rail")
                 for id in SidebarGroupLineLayoutTests.members {
                     let row = try #require(list.rowViews[.workspace(id)])
-                    #expect(rail.maxX <= row.frame.minX)
+                    #expect(row.frame.minX == header.frame.minX, "a member's pill shares its chip's left edge, the rail over its fill")
                 }
                 let folded = try #require(list.rowViews[.group(SidebarGroupLineLayoutTests.closed)] as? GroupHeaderRowView)
                 #expect(list.groupLineViews.shown[SidebarGroupLineLayoutTests.closed] == nil)
@@ -72,7 +72,9 @@ import Testing
             #expect(rail.frame.width == 3.5)
             #expect(rail.frame.maxY == last.frame.maxY)
             for row in list.displayed.rows where row.y >= rail.frame.minY && row.y < rail.frame.maxY {
-                #expect(rail.frame.maxX <= list.frame(for: row).minX, "the parent rail must remain clear of every member and nested header")
+                let edge = list.frame(for: row).minX
+                #expect(edge == rail.frame.minX || edge >= rail.frame.maxX,
+                        "a member shares the parent's edge (the rail over its fill); a nested row steps clear of the rail")
             }
             #expect(list.groupLineViews.shown[GroupID("g-design")] == nil, "only the collapsed group omits its rail")
         }

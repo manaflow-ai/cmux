@@ -7,6 +7,7 @@ fn the_job_loads_only_in_the_aqua_session_and_escapes_its_values() {
         &["/Apps/a&b/acpmux".into(), "daemon".into(), "run".into()],
         &[("ACPMUX_HOME".into(), "/h/<x>".into())],
         Path::new("/h/daemon.log"),
+        AQUA,
     );
     assert!(p.contains("<key>LimitLoadToSessionType</key><string>Aqua</string>"));
     assert!(p.contains(
@@ -14,6 +15,21 @@ fn the_job_loads_only_in_the_aqua_session_and_escapes_its_values() {
     ));
     assert!(p.contains("<key>ACPMUX_HOME</key><string>/h/&lt;x&gt;</string>"));
     assert!(p.contains("<key>KeepAlive</key><false/>"));
+}
+
+/// A Mac with no GUI login: the job goes to `user/<uid>`, which takes only a Background job, so
+/// the daemon has launchd's bootstrap port instead of the ssh login's that started it.
+#[test]
+fn with_no_gui_login_the_job_loads_in_the_background_session() {
+    let p = job_plist(
+        "com.cmux.acpmux.daemon.x",
+        &["/a/acpmux".into(), "daemon".into(), "run".into()],
+        &[],
+        Path::new("/h/daemon.log"),
+        BACKGROUND,
+    );
+    assert!(p.contains("<key>LimitLoadToSessionType</key><string>Background</string>"), "{p}");
+    assert!(!p.contains("Aqua"), "{p}");
 }
 
 /// `launchctl print gui/501` as macOS 26 prints it (trimmed): the session id is the `asid` in

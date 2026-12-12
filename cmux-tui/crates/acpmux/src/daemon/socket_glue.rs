@@ -78,10 +78,11 @@ impl Drop for BoundSocketCleanup {
 }
 
 /// The socket file is the next daemon's: this one handed it the listener
-/// (`daemon/listener_handover.rs`), so it stays.
+/// (`daemon/listener_handover.rs`), or a keeper holds that listener for the next daemon
+/// (`daemon/listener_keeper.rs`), so it stays.
 pub(super) fn socket_handed() -> bool {
     #[cfg(unix)]
-    return listener_handover::handed_to_live();
+    return listener_handover::handed_to_live() || listener_handover::unix_kept();
     #[cfg(not(unix))]
     false
 }

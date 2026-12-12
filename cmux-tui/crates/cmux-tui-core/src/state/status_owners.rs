@@ -256,12 +256,10 @@ fn watch_process(mux: &Arc<Mux>, process: OwnerProcess) {
 }
 
 /// Whether `pid` names a running process this daemon may signal (and so
-/// watch): `kill(pid, 0)` succeeds.
+/// watch): `kill(pid, 0)` succeeds and it is not a zombie.
 #[cfg(unix)]
 pub(crate) fn process_is_running(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
-    // SAFETY: signal 0 performs only the existence and permission check.
-    unsafe { libc::kill(pid, 0) == 0 }
+    cmux_process::pid::running(pid)
 }
 
 /// No process owners where the daemon cannot watch a process exit.

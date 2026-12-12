@@ -8,9 +8,8 @@ label; CI_PR_FULL_AT_LAND=1 does it for the whole heavy set. Unset, nothing chan
 the head it lands (leo-workspace tools/land_judge/gh_label.py pulse_label_command), so the land head still runs every
 heavy job; forks and other bases keep running on every push.
 
-The `ios` job (the iPhone app build and its kit tests) and `ios-runner` (the job that picks its Mac) are not among them
-any more: since #72470 (2026-12-02) no pull request builds the iPhone app, at any event, label or base, so none picks a
-Mac for it either; a push of feat-cmux-next and a dispatch still do both.
+Since #72470 (2026-12-02), the `ios` job builds the iPhone app and runs its kit tests on a push of feat-cmux-next
+or a dispatch. Pull requests skip that job and the legacy `ios-runner` picker wherever it is still defined.
 """
 
 from __future__ import annotations
@@ -25,8 +24,6 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github/workflows/pr-pipeline.yml"
 HEAVY = ("linux", "web-browser", "mac")
-# Jobs that never run on a pull request (#72470: a pull request does not build the iPhone app, nor pick its Mac).
-NEVER_ON_A_PULL_REQUEST = ("ios-runner", "ios")
 REPO = "manaflow-ai/cmux"
 
 
@@ -37,6 +34,7 @@ def evaluate(expr: str, ev: dict, variables: dict[str, str]) -> bool:
     py = py[3:-2]
     py = py.replace("!inputs.defer_web_browser", "true")
     py = py.replace("inputs.jobs == ''", "true")
+    py = py.replace("inputs.only != ''", repr(bool(ev.get("only"))))
     py = re.sub(r"contains\(fromJSON\(inputs\.jobs\), '[^']*'\)", "false", py)
     py = re.sub(r"contains\(github\.event\.pull_request\.labels\.\*\.name, '([^']*)'\)",
                 lambda m: repr(m.group(1) in ev["labels"]), py)
@@ -116,10 +114,31 @@ class FullAtLandTest(unittest.TestCase):
                 with self.subTest(job=job, value=value):
                     self.assertFalse(self.runs(job, push(labels=()), CI_PR_FULL_AT_LAND=value))
 
+    def test_a_ready_head_runs_the_landing_gates_the_router_names(self) -> None:
+        # cmux#78249 (a .github/ change) landed with no ready-to-land pulse; the router named guard-steps-reached as
+        # its landing gate, this job skipped it, and the guard red first showed on feat-cmux-next.
+        gates = "guard-steps-reached"
+        for linux, full in (("", ""), ("1", ""), ("", "1"), ("1", "1")):
+            with self.subTest(linux=linux, full=full):
+                v = {"CI_PR_LINUX_AT_LAND": linux, "CI_PR_FULL_AT_LAND": full}
+                self.assertTrue(self.runs("linux", push(labels=(), action="opened", only=gates), **v))
+                self.assertTrue(self.runs("linux", push(labels=(), only=gates), **v))
+                self.assertTrue(self.runs("linux", push(only=gates), **v))
+                # No gate named: a ready head without the label still waits for land.
+                self.assertFalse(self.runs("linux", push(labels=()), **v))
+                # Neither a draft nor an unrelated label event runs it for the gates.
+                self.assertFalse(self.runs("linux", push(labels=(), draft=True, only=gates), **v))
+                self.assertFalse(self.runs("linux", labeled("perf", ("perf",), only=gates), **v))
+        # The gates are linux steps: the rest of the heavy set still waits for the label.
+        for job in HEAVY[1:]:
+            with self.subTest(job=job):
+                self.assertFalse(self.runs(job, push(labels=(), only=gates)))
+
     def test_no_pull_request_builds_the_iphone_app(self) -> None:
         events = (push(), push(labels=()), labeled(), labeled("full-ci", ("full-ci",)), push(draft=True),
                   push(head_repo="someone/cmux"), push(base="main"), push(labels=(), base="main"))
-        for job in NEVER_ON_A_PULL_REQUEST:
+        jobs = ("ios", "ios-runner") if "ios-runner" in self.jobs else ("ios",)
+        for job in jobs:
             for ev in events:
                 for value in ("", "1"):
                     with self.subTest(job=job, ev=ev, value=value):

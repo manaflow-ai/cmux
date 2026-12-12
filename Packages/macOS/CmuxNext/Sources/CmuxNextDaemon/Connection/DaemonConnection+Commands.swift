@@ -14,10 +14,6 @@ extension DaemonConnection {
         return MutationIdentity(origin: Self.origin, mutationID: derived)
     }
 
-    public func listWorkspaces() async throws -> DaemonTree {
-        try await request(ListWorkspacesRequest())
-    }
-
     // Workspaces
 
     @discardableResult

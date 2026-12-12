@@ -26,14 +26,11 @@ extension AppActions {
                 }
             })
         }
-        // Cmd-Return / Shift-Cmd-Return in the address bar: the typed URL or
-        // search opens in a new tab (Chrome, Safari) through the tab's
-        // `onOpenURL` (`BrowserPageRequests.openFromOmnibar`).
         let omnibarOpens: [(ActionID, OmnibarDisposition)] = [
             ("omnibar.openInBackgroundTab", .newBackgroundTab), ("omnibar.openInForegroundTab", .newForegroundTab),
         ]
         for (id, disposition) in omnibarOpens {
-            registry.bind(id, isEnabled: { chrome()?.addressBar.isEditing == true }, invoke: { chrome($0)?.addressBar.commit(disposition) })
+            registry.bind(id, isEnabled: { (NewTabPage.editingOmnibar(in: services.windows.active?.content) ?? NewTabPage.activeOmnibar(in: scope(services, ActionInvocation()).pane))?.isEditing == true }, invoke: { (NewTabPage.editingOmnibar(in: services.windows.active?.content) ?? NewTabPage.activeOmnibar(in: scope(services, $0).pane))?.commit(disposition) })
         }
         // Shift-Cmd-G in a browser: the same Find Previous as Cmd-Opt-G.
         registry.bind("browser.findPrevious", isEnabled: { chrome() != nil }, invoke: { invocation in

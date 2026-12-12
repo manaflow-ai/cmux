@@ -62,6 +62,18 @@ nonisolated struct SidebarDocPendingRecords {
     /// The keys the daemon has answered: a load asked for from here on holds their changes (or never will).
     var replied: Set<String> { Set(entries.filter(\.replied).map(\.key)) }
 
+    /// The resolved `(name, color, icon)` of every group item touched by `key`'s writes in `shown`.
+    func groupUpdates(for key: String, in shown: SidebarDocRecords) -> [String: (name: String, color: String?, icon: String?)] {
+        guard let entry = entries.last(where: { $0.key == key }) else { return [:] }
+        var updates: [String: (name: String, color: String?, icon: String?)] = [:]
+        for id in entry.ids {
+            if case let .group(name, color, icon, _) = shown.items[id]?.body {
+                updates[id] = (name, color, icon)
+            }
+        }
+        return updates
+    }
+
     /// `records` with every pending write applied, in order (`sidebar_pending_records` `apply`, over only the records
     /// the writes touch). The confirmed records when the rules refuse.
     func applied(to records: SidebarDocRecords) -> SidebarDocRecords {

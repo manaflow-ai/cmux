@@ -1,13 +1,14 @@
 import CmuxTheme
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The web half of the two-tone polish (Leo, 2026-11-12: "fixing up the whole, like, polish of the two-tone
 /// mode"): pages draw the chrome's one divider (`--cmux-chrome-divider`, which the sidebar's line matches), know
 /// whether the chrome is toned apart from the content (`--cmux-chrome-tone`) and fill a selected item as the
 /// native folder tab does (`--cmux-folder-fill`), all from the page's own scope.
-@MainActor @Suite(.serialized) struct WebThemeChromeDividerTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct WebThemeChromeDividerTests {
     private let tokens = ThemeTokens.derive(from: ThemeInput(background: ThemeRGB(hex: 0x101820), foreground: ThemeRGB(hex: 0xE8E8F0)))
 
     /// `tone` at contrast 1 on the flush corner (pinned in Debug Settings, so the assertions always run).
@@ -63,7 +64,7 @@ import Testing
         let design = DesignSettings.shared
         let saved = design.chromeStyle
         defer { design.chromeStyle = saved }
-        design.chromeStyle = .blocks
+        design.chromeStyle = .flat
         let vars = WebTheme(tokens, backgrounds: .none).variables
         if !CornerFlush.current.isOn {
             #expect(vars["--cmux-chrome-tone"] == "0")

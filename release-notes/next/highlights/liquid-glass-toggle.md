@@ -1,6 +1,6 @@
 title: Solid menus and cards, with Liquid Glass as a setting
 category: new
-docs: https://cmux.com/docs/next/settings
+docs: https://cmux.com/next/docs/settings
 gallery: agent-pane.composer-look/composer-material-liquid-glass-off
 before: agent-pane.composer-look/composer-material-plain
 

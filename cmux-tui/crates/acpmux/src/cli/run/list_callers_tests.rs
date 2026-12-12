@@ -409,6 +409,40 @@ async fn ls_says_on_stderr_when_its_rows_span_machines_and_stdout_is_unchanged()
     );
 }
 
+/// Both protocols render the same compact view. With a listing budget and v2 available,
+/// closed sessions should contribute only a count to the wire, even with many closed rows.
+#[tokio::test]
+async fn budgeted_compact_listing_keeps_the_live_view() {
+    use crate::ls_far::{self, FAR_BUDGET};
+    let daemon = gate_daemon(200).await;
+    let dir = tempfile::tempdir().unwrap();
+    let now = crate::store::now_ms();
+    let read = |proxy: Counted, via: Via| {
+        let cache = dir.path().join(ls_far::CACHE_FILE);
+        async move {
+            let client = Client::connect(&proxy.path).await.unwrap();
+            let far = ls_far::start_with(None, cache, None, FAR_BUDGET);
+            let (out, _) =
+                super::ls::scoped_output_with_test_budget(ls_args(&[]), &client, via, now, far)
+                    .await
+                    .unwrap();
+            drop(client);
+            proxy.settled().await.unwrap();
+            (out, proxy.sent())
+        }
+    };
+    let proxy = counted(daemon.path.clone()).await;
+    let via = Via::List(proxy.path.clone());
+    let (live, live_bytes) = read(proxy, via).await;
+    let (legacy, legacy_bytes) = read(counted(daemon.path.clone()).await, Via::V1).await;
+    assert!(live.contains("200 closed"), "{live}");
+    assert!(legacy.contains("200 closed"), "{legacy}");
+    assert!(
+        live_bytes < legacy_bytes / 2,
+        "budgeted v2 list sent {live_bytes} bytes, v1 sent {legacy_bytes}"
+    );
+}
+
 #[tokio::test]
 async fn a_limit_then_its_cursor_read_every_row_once() {
     let daemon = serve(Serves::List, fixture).await;
@@ -446,7 +480,7 @@ async fn a_limit_then_its_cursor_read_every_row_once() {
 /// blazingly fast under duress"; `ls` exited 1 after 15 s while `lane-gh sessions` stalled).
 #[tokio::test]
 async fn a_stalled_relay_never_holds_or_fails_the_local_listing() {
-    use crate::cli::ls_far::{self, FAR_BUDGET};
+    use crate::ls_far::{self, FAR_BUDGET};
     let daemon = serve(Serves::List, fixture).await;
     let now = crate::store::now_ms();
     let plain: Value = serde_json::from_str(&ls(&daemon, &["--json"], false, now).await).unwrap();
@@ -477,7 +511,7 @@ async fn a_stalled_relay_never_holds_or_fails_the_local_listing() {
     let line = line.unwrap();
     assert!(
         line.starts_with(
-            "acpmux: other machines' sessions through sh: not read within 1.5s; not listed\n"
+            "acpmux: other machines' sessions through sh: not read within 0.6s; not listed\n"
         ),
         "{line}"
     );

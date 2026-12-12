@@ -1,6 +1,8 @@
-// Settings > Accounts > Billing, on for everyone: the Cloud plan as the server reports it, when this
-// period ends, this period's usage as meters, the card on file, and quick actions to choose/upgrade
-// a plan (`palette.pro.upgrade`) or open the billing portal (`billing.openPortal`).
+// Settings > Accounts > Billing, on for everyone: the Cloud plan as the server reports it, what it costs and when
+// this period ends, and one button, Manage subscription, which opens the billing page on cmux.com
+// (`billing.openPortal`): the plans, the packs, the card and the invoices are all there, nothing is bought here.
+// Under it, two rows a person reads at a glance: Model usage and Cloud machine time (BillingInference.tsx). The
+// rest of the usage is under Details.
 // The numbers are `cmux billing usage --json` (cmux-tui cli/billing_usage.rs) passed through by the
 // app as `cmux.settings.billing.summary`: used, limit, left, the bar's fraction and its state all come
 // from there, so this card only formats and draws them. A failed read says so plainly, with Retry.
@@ -8,19 +10,29 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
-import { CLOUD_PLANS, isCloudPlanId } from "../../../agent-session/acpmux/cloudPlans";
+import { Disclosure } from "../../../ui/Disclosure";
+import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
-import { useStore } from "../context";
-import { BillingInference } from "./BillingInference";
+import { useStore, useSettingsSelector } from "../context";
+import {
+  BillingExtraMinutes,
+  BillingModelUsage,
+  BillingUsageDetails,
+  hasUsageDetails,
+  UsageRow,
+} from "./BillingInference";
 import type { BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
 import { locale, t } from "../strings";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 const BILLING_KEY = [...settingsKeys.all, "billing"] as const;
 
 /** Reads on mount, on Refresh/Retry, and when the window regains focus after checkout/portal; never polls. */
 export function BillingCard() {
   const store = useStore();
+  const accounts = useSettingsSelector((state) => state.accounts);
+  const explicitlySignedOut = Boolean(accounts?.cmux?.buttons.some((button) => button.id === "cmux.signIn"));
   const [busy, setBusy] = useState(false);
   const [actionFailed, setActionFailed] = useState(false);
   const query = useQuery(
@@ -31,6 +43,7 @@ export function BillingCard() {
         if (!reply.ok) throw new Error(reply.error.code);
         return reply.value;
       },
+      enabled: !explicitlySignedOut,
       staleTime: 60_000,
       retry: false,
     },
@@ -39,6 +52,7 @@ export function BillingCard() {
   const refetch = query.refetch;
   // Refresh after returning from Stripe Checkout or the Billing Portal in the browser.
   useEffect(() => {
+    if (explicitlySignedOut) return;
     const focused = () => {
       if (document.visibilityState === "visible") void refetch();
     };
@@ -48,16 +62,13 @@ export function BillingCard() {
       window.removeEventListener("focus", focused);
       document.removeEventListener("visibilitychange", focused);
     };
-  }, [refetch]);
+  }, [explicitlySignedOut, refetch]);
 
-  const runBillingAction = async (
-    action: "billing.openPortal" | "palette.pro.upgrade",
-    args: Record<string, unknown>,
-  ) => {
+  const openBilling = async () => {
     setBusy(true);
     setActionFailed(false);
     try {
-      const reply = await store.runAction(action, args);
+      const reply = await store.runAction("billing.openPortal", {});
       if (!reply.ok) setActionFailed(true);
     } finally {
       setBusy(false);
@@ -66,24 +77,17 @@ export function BillingCard() {
 
   return (
     <BillingCardView
-      summary={query.data ?? null}
-      failed={query.isError}
-      signedOut={query.isError && SIGNED_OUT.test(query.error.message)}
-      loading={query.isFetching}
+      summary={explicitlySignedOut ? null : (query.data ?? null)}
+      failed={explicitlySignedOut || query.isError}
+      signedOut={explicitlySignedOut || (query.isError && SIGNED_OUT.test(query.error.message))}
+      loading={!explicitlySignedOut && query.isFetching}
       busy={busy}
       actionFailed={actionFailed}
       onRetry={() => {
         setActionFailed(false);
         void query.refetch();
       }}
-      onUpgrade={(plan) => void runBillingAction("palette.pro.upgrade", { plan, source: "settings" })}
-      onManageBilling={() => void runBillingAction("billing.openPortal", {})}
-      // The billing page sells the packs (cmux.com's dashboard, Stripe Checkout); it is told which one was clicked.
-      onBuyCredits={(pack) => void runBillingAction("billing.openPortal", { credits: "any", pack, source: "settings" })}
-      // Seats are managed where the plan is paid for: the billing page, told which way.
-      onSeats={(change) => void runBillingAction("billing.openPortal", { seats: change, source: "settings" })}
-      // The agreement and its switch are Settings > Cloud's.
-      onSharedData={() => void (window.location.hash = "#/settings/cloud")}
+      onManageBilling={() => void openBilling()}
     />
   );
 }
@@ -100,11 +104,8 @@ export type BillingCardViewProps = {
   busy?: boolean;
   actionFailed?: boolean;
   onRetry(): void;
-  onUpgrade?(plan: string): void;
+  /** Opens the billing page on cmux.com. Absent: no button. */
   onManageBilling?(): void;
-  onBuyCredits?(pack: string): void;
-  onSeats?(change: "add" | "remove"): void;
-  onSharedData?(): void;
 };
 
 const METER_TITLE: Record<BillingMeter["id"], string> = {
@@ -134,8 +135,17 @@ function amount(unit: BillingMeter["unit"], value: number): string {
     .format(value);
 }
 
-function MeterRow({ meter }: { meter: BillingMeter }) {
-  const title = t(METER_TITLE[meter.id]);
+function MeterRow({
+  meter,
+  title = t(METER_TITLE[meter.id]),
+  extra,
+  nested = false,
+}: {
+  meter: BillingMeter;
+  title?: string;
+  extra?: React.ReactNode;
+  nested?: boolean;
+}) {
   const used = amount(meter.unit, meter.used);
   const figure = meter.limit === null ? used : t("settingsPage.billing.usedOf", used, amount(meter.unit, meter.limit));
   const note =
@@ -145,39 +155,16 @@ function MeterRow({ meter }: { meter: BillingMeter }) {
         ? t("settingsPage.billing.left", amount(meter.unit, meter.left))
         : t("settingsPage.billing.noLimit");
   return (
-    <div className="row flex flex-col gap-1.5" data-billing-meter={meter.id} data-billing-state={meter.state}>
-      <div className="flex items-baseline justify-between gap-4">
-        <span>{title}</span>
-        <span className="tabular-nums" data-billing-figure="">
-          {figure}
-        </span>
-      </div>
-      {meter.fraction !== null && (
-        <div
-          className="h-1.5 overflow-hidden rounded-sm bg-input"
-          role="meter"
-          aria-label={title}
-          aria-valuemin={0}
-          aria-valuemax={meter.limit ?? 0}
-          aria-valuenow={Math.min(meter.used, meter.limit ?? meter.used)}
-          aria-valuetext={figure}
-        >
-          <div
-            className={
-              meter.state === "over"
-                ? "h-full rounded-sm bg-[var(--danger)]"
-                : meter.state === "near"
-                  ? "h-full rounded-sm bg-[var(--warning)]"
-                  : "h-full rounded-sm bg-[var(--accent)]"
-            }
-            style={{ width: `${meter.fraction * 100}%` }}
-          />
-        </div>
-      )}
-      <p className={meter.state === "over" ? "row-error m-0" : "row-help m-0"} data-billing-note="">
-        {note}
-      </p>
-    </div>
+    <UsageRow
+      title={title}
+      figure={figure}
+      fraction={meter.fraction}
+      state={meter.state === "no_limit" ? "ok" : meter.state}
+      note={note}
+      extra={extra}
+      nested={nested}
+      attrs={{ "data-billing-meter": meter.id, "data-billing-state": meter.state }}
+    />
   );
 }
 
@@ -198,13 +185,11 @@ export function BillingCardView({
   busy = false,
   actionFailed = false,
   onRetry,
-  onUpgrade,
   onManageBilling,
-  onBuyCredits,
-  onSeats,
-  onSharedData,
 }: BillingCardViewProps) {
   const p = useT();
+  // The included models' meter (Particle) is left out while its release flag is off.
+  const particleOn = useReleaseFlag("particleInferenceRelease");
   const title = (
     <h3 className="group-title" id="billing-card-title">
       {t("settingsPage.billing.title")}
@@ -244,19 +229,23 @@ export function BillingCardView({
           "settingsPage.billing.periodEnds",
           intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(summary.period_end_ms)),
         );
-  // Running low on anything the next plan has more of (a meter near or past its limit, a model quota four fifths
-  // used): the upgrade leads, where otherwise it is one quiet button among the others.
-  const runningLow =
-    summary.meters.some((meter) => meter.state === "over" || meter.state === "near") ||
-    (summary.account_usage?.bars ?? []).some((bar) => !bar.member && bar.limit > 0 && bar.used / bar.limit >= 0.8);
-  // The plan that lifts the limits: the summary's, else the one the account's own usage names (the plan whose
-  // included usage the rows below draw), so a plan with a way up always has its button.
-  const usageUpgrade = summary.account_usage?.plan.upgrade_to;
-  const upgradePlan = summary.upgrade_plan ?? (isCloudPlanId(usageUpgrade) ? usageUpgrade : null);
-  // The button names the plan it leads to where the page knows it ("Upgrade to cmux NEXT Pro").
-  const upgradeLabel = isCloudPlanId(upgradePlan)
-    ? p("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[upgradePlan].name })
-    : t("settingsPage.billing.upgrade");
+  // What the plan costs, where the account's own answer says it ("$50 a month"), beside when the period ends.
+  const price = summary.account_usage?.plan.price_usd;
+  const priceWords =
+    typeof price === "number" && price > 0
+      ? p("cloudIncluded.settings.billingPlanPrice", {
+          price: intl
+            .NumberFormat(locale(), { style: "currency", currency: "USD", maximumFractionDigits: price % 1 ? 2 : 0 })
+            .format(price),
+        })
+      : null;
+  // The two rows: machine time is the summary's own meter; the rest of the meters are under Details.
+  const usage = summary.account_usage ?? undefined;
+  const machineTime = summary.meters.find((meter) => meter.id === "machine_hours");
+  const otherMeters = summary.meters.filter(
+    (meter) => meter.id !== "machine_hours" && (particleOn || meter.id !== "ai_models"),
+  );
+  const details = otherMeters.length > 0 || (usage !== undefined && hasUsageDetails(usage));
   return (
     <section
       className="group"
@@ -273,41 +262,22 @@ export function BillingCardView({
               <span data-billing-plan-name="">
                 {summary.has_plan ? summary.plan_name : t("settingsPage.billing.noPlan")}
               </span>
-              <p className="row-help m-0">{summary.has_plan ? ends : t("settingsPage.billing.noPlanHelp")}</p>
+              <p className="row-help m-0" data-billing-plan-terms="">
+                {summary.has_plan
+                  ? [priceWords, ends].filter(Boolean).join(" · ")
+                  : t("settingsPage.billing.noPlanHelp")}
+              </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {!summary.has_plan && onUpgrade && (
+              {onManageBilling && (
                 <Button
                   size="sm"
-                  variant="solid"
-                  data-billing-action="choose-plan"
-                  disabled={busy}
-                  onClick={() => onUpgrade(summary.upgrade_plan ?? "next_plus")}
-                >
-                  {t("settingsPage.billing.choosePlan")}
-                </Button>
-              )}
-              {summary.has_plan && upgradePlan && onUpgrade && (
-                <Button
-                  size="sm"
-                  variant={runningLow ? "solid" : "subtle"}
-                  data-billing-action="upgrade"
-                  {...(runningLow ? { "data-billing-nudge": "" } : {})}
-                  disabled={busy}
-                  onClick={() => onUpgrade(upgradePlan)}
-                >
-                  {upgradeLabel}
-                </Button>
-              )}
-              {summary.has_plan && onManageBilling && (
-                <Button
-                  size="sm"
-                  variant="subtle"
+                  variant={summary.has_plan ? "subtle" : "solid"}
                   data-billing-action="manage"
                   disabled={busy}
                   onClick={onManageBilling}
                 >
-                  {t("settingsPage.billing.manageBilling")}
+                  {summary.has_plan ? p("cloudIncluded.settings.billingManage") : t("settingsPage.billing.choosePlan")}
                 </Button>
               )}
             </div>
@@ -318,17 +288,25 @@ export function BillingCardView({
             </p>
           )}
         </div>
-        {summary.meters.map((meter) => (
-          <MeterRow key={meter.id} meter={meter} />
-        ))}
-        {summary.account_usage && (
-          <BillingInference
-            usage={summary.account_usage}
-            busy={busy}
-            {...(onBuyCredits ? { onBuyCredits } : {})}
-            {...(onSeats ? { onSeats } : {})}
-            {...(onSharedData ? { onSharedData } : {})}
+        {usage && <BillingModelUsage usage={usage} />}
+        {machineTime && (
+          <MeterRow
+            meter={machineTime}
+            title={p("cloudIncluded.settings.billingMachineTime")}
+            extra={usage ? <BillingExtraMinutes usage={usage} /> : undefined}
           />
+        )}
+        {details && (
+          <div className="row" data-billing-details="">
+            <Disclosure label={p("cloudIncluded.settings.billingDetails")}>
+              <div className="flex flex-col gap-3 pt-3">
+                {otherMeters.map((meter) => (
+                  <MeterRow key={meter.id} meter={meter} nested />
+                ))}
+                {usage && <BillingUsageDetails usage={usage} />}
+              </div>
+            </Disclosure>
+          </div>
         )}
         {summary.missing.length > 0 && (
           <div className="row settings-error-row" data-billing-partial="">

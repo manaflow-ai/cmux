@@ -5,6 +5,9 @@ public import AppKit
 /// key, so the app the user is in keeps the keyboard.
 @MainActor public protocol ActivationRefusing: AnyObject {
     var refusesActivation: Bool { get set }
+    /// One-shot launch flag for a foreground update relaunch (`UpdateRelaunchFront`): while true,
+    /// presenting the front window activates the app (ignoring other apps) and focuses it to front.
+    var relaunchToFront: Bool { get set }
 }
 
 /// The one owner of window ordering, key-window changes and app activation.
@@ -53,18 +56,40 @@ public struct WindowActivation {
     /// the keys.
     /// `startsBehind` (an update relaunch's startup): a window that appears or is raised goes in
     /// front of the app's windows without the keys; a user's focus keeps its plan.
-    public nonisolated static func plan(_ intent: Intent, noActivate: Bool, testScreen: Bool, startsBehind: Bool = false) -> Plan {
+    /// `relaunchToFront` (a foreground update relaunch): presenting or raising the front window
+    /// also activates the app so it comes back in front of whatever took focus while the previous
+    /// process exited.
+    public nonisolated static func plan(_ intent: Intent, noActivate: Bool, testScreen: Bool,
+                                        startsBehind: Bool = false, relaunchToFront: Bool = false) -> Plan {
         // In front of the app's windows, never key, in any launch.
         if intent == .bringForward { return Plan(order: .orderFront, activatesApp: false) }
         if startsBehind, !noActivate, intent == .present || intent == .raise { return Plan(order: .orderFront, activatesApp: false) }
         if intent == .presentBehind {
             return Plan(order: noActivate && testScreen ? .orderFrontRegardless : .orderBack, activatesApp: false)
         }
-        guard noActivate else { return Plan(order: .makeKeyAndOrderFront, activatesApp: intent == .focus) }
+        guard noActivate else {
+            let activates = intent == .focus || (relaunchToFront && !startsBehind && (intent == .present || intent == .raise))
+            return Plan(order: .makeKeyAndOrderFront, activatesApp: activates)
+        }
         switch intent {
         case .present, .presentBehind: return Plan(order: testScreen ? .orderFrontRegardless : .orderBack, activatesApp: false)
         case .raise, .focus, .bringForward: return Plan(order: .orderFrontRegardless, activatesApp: false)
         }
+    }
+
+    /// One-shot launch flag for a foreground update relaunch (`UpdateRelaunchFront`), stored on
+    /// the app instance (`ActivationRefusing`) rather than global mutable state.
+    public static var relaunchToFront: Bool {
+        get { (NSApp as? any ActivationRefusing)?.relaunchToFront == true }
+        set { (NSApp as? any ActivationRefusing)?.relaunchToFront = newValue }
+    }
+
+    /// Completes a foreground update relaunch once the front window is visible (unless stage 0 is
+    /// still waiting to swap, in which case `LaunchShell.swap` finishes it), then clears the flag.
+    public static func finishRelaunchToFront(window: NSWindow?, ordersWindowsIn: Bool, noActivate: Bool, stageZeroActive: Bool) {
+        guard relaunchToFront, !stageZeroActive else { return }
+        if ordersWindowsIn, !noActivate, let window, window.isVisible { show(window, .focus) }
+        relaunchToFront = false
     }
 
     /// Told after ``show(_:_:)`` ordered `window` in: true in front of the app's windows, false
@@ -75,8 +100,10 @@ public struct WindowActivation {
 
     /// Orders `window` in for `intent` by the rule.
     public static func show(_ window: NSWindow, _ intent: Intent) {
+        let startsBehind = (NSApp as? any ActivationRefusing)?.refusesActivation == true
+        let forceFront = relaunchToFront && !startsBehind
         let plan = plan(intent, noActivate: WindowPlacement.noActivate, testScreen: WindowPlacement.testScreen != nil,
-                        startsBehind: (NSApp as? any ActivationRefusing)?.refusesActivation == true)
+                        startsBehind: startsBehind, relaunchToFront: forceFront)
         if window.isMiniaturized, intent != .present { window.deminiaturize(nil) }
         switch plan.order {
         case .makeKeyAndOrderFront: window.makeKeyAndOrderFront(nil)
@@ -85,7 +112,7 @@ public struct WindowActivation {
         case .orderBack: window.orderBack(nil)
         }
         didOrder?(window, plan.order != .orderBack)
-        if plan.activatesApp { NSApp.activate() }
+        if plan.activatesApp { activateApp(ignoringOtherApps: forceFront) }
     }
 
     /// Orders `window` in at its place in `order` (front first; nil for a window not made yet),
@@ -106,9 +133,16 @@ public struct WindowActivation {
         return true
     }
 
-    /// Activates the app, unless launched with no-activate.
-    public static func activateApp() {
-        guard !WindowPlacement.noActivate else { return }
-        NSApp.activate()
+    /// Activates the app, unless launched with no-activate or activation refusal.
+    /// `ignoringOtherApps` is used only for explicit foreground update relaunches, where the
+    /// previous process exited so another app became frontmost while the installer swapped bundles.
+    public static func activateApp(ignoringOtherApps: Bool = false) {
+        guard !WindowPlacement.noActivate, (NSApp as? any ActivationRefusing)?.refusesActivation != true else { return }
+        if ignoringOtherApps {
+            // focus-route: foreground update relaunch brings the updated app back in front
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            NSApp.activate()
+        }
     }
 }
