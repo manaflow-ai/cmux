@@ -331,10 +331,15 @@ fn call_more(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "group.removeNamed" => {
             let r: group::LookupRequest = parse(request)?;
-            match group::remove_named(&r.book, &r.text, r.conversation.as_deref().unwrap_or("")) {
-                Ok(person) => Ok(json!({"person": person})),
-                Err(outcome) => Ok(json!({"outcome": outcome})),
-            }
+            let answer = match group::remove_named(
+                &r.book,
+                &r.text,
+                r.conversation.as_deref().unwrap_or(""),
+            ) {
+                Ok(person) => group::RemoveNamed { person: Some(person), outcome: None },
+                Err(outcome) => group::RemoveNamed { person: None, outcome: Some(outcome) },
+            };
+            reply(&answer)
         }
         "group.removalNaming" => {
             let r: group::LookupRequest = parse(request)?;

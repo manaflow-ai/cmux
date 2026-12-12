@@ -569,3 +569,27 @@ fn the_card_reads_the_screen_each_second_and_the_status_every_eight() {
     );
     assert_eq!(op("computerPoll", json!({}))["nextSinceMs"], json!(8000));
 }
+
+#[test]
+fn the_section_and_poll_cover_their_remaining_branches() {
+    let paid = op("computerSection", json!({ "status": { "provisioning": true }, "paid": true }));
+    assert_eq!(paid["shows"], json!("fromStatus"), "paid shows it before the entitlement lands");
+    assert_eq!(paid["section"]["provisioning"], json!(true));
+    let cleared = op(
+        "computerSection",
+        json!({ "status": { "entitled": true, "provisionError": null }, "paid": false }),
+    );
+    assert_eq!(cleared["section"]["provisionFailed"], json!(false));
+    assert_eq!(
+        op("computerSection", json!({ "paid": true, "shown": true }))["shows"],
+        json!("keepUnavailable")
+    );
+    assert_eq!(
+        op("computerPoll", json!({ "sinceMs": 8000, "live": false })),
+        json!({ "readsStatus": true, "waitMs": 8000, "nextSinceMs": 8000 })
+    );
+    assert_eq!(
+        op("computerPoll", json!({ "sinceMs": 100, "live": false, "watchesScreen": true })),
+        json!({ "readsStatus": false, "waitMs": 8000, "nextSinceMs": 8100 })
+    );
+}

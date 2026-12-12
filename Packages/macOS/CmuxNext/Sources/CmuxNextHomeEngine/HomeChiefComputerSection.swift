@@ -292,22 +292,21 @@ public final class HomeChiefComputerSection: NSStackView {
 
     /// One read: the state when ``statusInterval`` has passed since the last (`sinceStatus` nil:
     /// now), then while it runs a frame; then the next read on `timer`, after ``frameInterval``
-    /// while it runs and ``statusInterval`` otherwise. Stops when the card closes.
+    /// while it runs and ``statusInterval`` otherwise (Rust's `chief_settings.computerPoll`). Stops when the card closes.
     private func read(_ source: Source, _ timer: DemandTimer, sinceStatus: Duration?) {
+        let since = sinceStatus.map { UInt64($0.components.seconds) * 1000 + UInt64($0.components.attoseconds / 1_000_000_000_000_000) }
         // task-owner: one read of the open card's computer; cancelled by stop() when the card closes
         watch = Task { [weak self] in
-            var since = sinceStatus ?? Self.statusInterval
-            if since >= Self.statusInterval {
+            if Self.poll(since, live: false).readsStatus {
                 let status = await source.status()
                 guard let self, self.isOpen, !Task.isCancelled else { return }
                 self.show(self.section(for: status, source))
-                since = .zero
                 self.onStatus()
                 guard !Task.isCancelled else { return }
             }
             guard let self else { return }
-            var wait = Self.statusInterval
-            if self.shown?.state == .live, self.watchesScreen, self.windowVisible {
+            let live = self.shown?.state == .live && self.watchesScreen && self.windowVisible
+            if live {
                 self.startFeed(source)
                 if self.feed?.isLive == true {
                     // The stream shows it all; re-placing keeps the cursor up while the agent pauses.
@@ -322,14 +321,19 @@ public final class HomeChiefComputerSection: NSStackView {
                 }
                 self.onStatus()
                 guard !Task.isCancelled else { return }
-                wait = Self.frameInterval
             }
-            let after = since + wait
-            timer.schedule(after: wait) { @MainActor [weak self] in
+            let poll = Self.poll(since, live: live)
+            timer.schedule(after: .milliseconds(poll.waitMs)) { @MainActor [weak self] in
                 guard let self, self.isOpen, self.next === timer else { return }
-                self.read(source, timer, sinceStatus: after)
+                self.read(source, timer, sinceStatus: .milliseconds(poll.nextSinceMs))
             }
         }
+    }
+
+    /// When this read asks for the status and when the next one comes; a failed op reads the status and waits ``statusInterval``.
+    private nonisolated static func poll(_ since: UInt64?, live: Bool) -> Poll {
+        let request = PollRequest(sinceMs: since, live: live, watchesScreen: true)
+        return (try? HomeRules.call("chief_settings.computerPoll", request)) ?? Poll(readsStatus: true, waitMs: 8000, nextSinceMs: 8000)
     }
 
     /// The section for a status read, after keeping what the read says (entitled, provisioning, a
@@ -351,25 +355,8 @@ public final class HomeChiefComputerSection: NSStackView {
         }
     }
 
-    private nonisolated struct SectionState: Codable {
-        var entitled: Bool
-        var provisioning: Bool
-        var provisionFailed: Bool
-    }
-
-    private nonisolated struct SectionRequest: Encodable {
-        struct Status: Encodable { var entitled: Bool?; var provisioning: Bool; var provisionError: String? }
-        var section: SectionState
-        var status: Status?
-        var paid: Bool
-        var shown: Bool
-    }
-
-    private nonisolated struct SectionReply: Decodable {
-        enum Shows: String, Decodable { case hidden, keepUnavailable, fromStatus }
-        var section: SectionState
-        var shows: Shows
-    }
+    // SectionState, SectionStatus, SectionRequest, SectionReply, NoteReply and Poll are generated from
+    // `chief_settings/computer.rs` (cmux-tui/bindings/codegen/swift_ffi/home_rules.json).
 
     /// Shows `computer` (nil hides the section).
     func show(_ computer: HomeChiefComputer?) {
@@ -484,12 +471,6 @@ public final class HomeChiefComputerSection: NSStackView {
         var hasImage: Bool
         var feedLive: Bool
         var strings: Strings
-    }
-
-    private nonisolated struct NoteReply: Decodable {
-        var note: String?
-        var sleepFace: Bool
-        var awake: Bool
     }
 }
 
