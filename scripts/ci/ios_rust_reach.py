@@ -11,6 +11,7 @@ The reach is every path the workspace compiles: cmux-next-ios/rust itself, every
 followed through those crates' own path dependencies (a `workspace = true` entry resolved against the workspace that
 crate belongs to), each such workspace's root Cargo.toml and Cargo.lock, the toolchain pin, the cargo config, and
 every file outside those crates that one of them compiles in (include_str!/include_bytes! of a literal path).
+The wire manifest assertion also reads the committed mobile-link snapshot at runtime.
 Read from the files on disk (the merge checkout), tomllib only.
 
     ios_rust_reach.py [--root R] --base REV [--head REV]   prints true or false (exit 0); the reached
@@ -30,7 +31,11 @@ import tomllib
 from pathlib import Path
 
 WORKSPACE = "cmux-next-ios/rust"
-ALWAYS = (".cargo/config.toml", "cmux-tui/rust-toolchain.toml")
+ALWAYS = (
+    ".cargo/config.toml",
+    "cmux-tui/rust-toolchain.toml",
+    "cmux-tui/spec/wire/mobile-link.json",
+)
 DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 # A file a reached crate compiles in from outside itself (cmux-region-pick reads cmux-next-ios/backend/src/placement.ts,
 # others schemas/*/vectors.json): a literal path, relative to the file or to CARGO_MANIFEST_DIR.
@@ -92,7 +97,7 @@ def path_deps(root: Path, crate: str, cache: dict[str, dict]) -> list[str]:
 
 
 def reach(root: Path) -> list[str]:
-    """Directories (with a trailing /) and files whose change can change what cmux-next-ios/rust compiles."""
+    """Directories (with a trailing /) and files used by the iPhone Rust landing checks."""
     cache: dict[str, dict] = {}
     seen: set[str] = set()
     todo = [WORKSPACE]
