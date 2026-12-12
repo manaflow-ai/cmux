@@ -39,3 +39,28 @@ fn a_token_file_that_is_gone_or_replaced_makes_the_holder_unadoptable() {
     assert!(!token_file_adopts(&path, &token), "the state root was deleted");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A socket file a sweeper deleted under a live holder is bound again, in a
+/// folder made again; a file another holder bound there is left alone
+/// (a /tmp sweeper took the socket folder, and every terminal of the holder
+/// read as ended while its shell still ran).
+#[test]
+fn a_deleted_socket_file_is_bound_again_and_a_foreign_one_is_kept() {
+    let dir = std::env::temp_dir().join(format!("cmux-hd-rebind-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("h.sock");
+    std::fs::create_dir_all(&dir).unwrap();
+    let first = UnixListener::bind(&path).unwrap();
+    let first_id = file_id(&path).unwrap();
+    assert!(rebind_if_gone(&path).is_none(), "a live socket file stays");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(UnixStream::connect(&path).is_err(), "unreachable once unlinked");
+    let (listener, id) = rebind_if_gone(&path).expect("bound again");
+    assert_ne!(id, first_id);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+    let _client = UnixStream::connect(&path).expect("reachable again");
+    assert!(listener.accept().is_ok());
+    drop(first);
+    let _ = std::fs::remove_dir_all(&dir);
+}
