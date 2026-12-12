@@ -292,8 +292,12 @@ impl ChatIndex {
                 store_changed |= slot.known_store_files_changed();
             }
             if store_changed {
-                rescan(slot);
-                full = true;
+                // A database root's store read names the chats it changed; any other store (a
+                // Codex home with no database, Claude's legacy store) merges every chat.
+                match rescan_store(slot) {
+                    Some(keys) => touched.extend(keys),
+                    None => full = true,
+                }
             }
             // Database stores take their chats from the query only.
             if !slot.scan.database {
@@ -507,6 +511,56 @@ fn rescan(slot: &mut Slot) {
         Ok(scan) => slot.set_scan(scan),
         Err(_) => slot.files = prior,
     }
+}
+
+/// Scans a root whose store changed. For a root read from its database before and after, returns
+/// the keys whose entries the scan changed, added or removed, so only those chats merge again:
+/// each running Codex writes its state database about once a second, and a full merge of every
+/// chat per write kept each idle acpmux daemon's chat watch thread at ~30 ms of CPU a second.
+/// None: merge every chat.
+fn rescan_store(slot: &mut Slot) -> Option<Vec<ChatKey>> {
+    if !slot.scan.database {
+        rescan(slot);
+        return None;
+    }
+    let prior = std::mem::take(&mut slot.files);
+    let scan = match scan_root(&slot.root.config(), &prior) {
+        Ok(scan) => scan,
+        Err(_) => {
+            slot.files = prior;
+            return Some(Vec::new());
+        }
+    };
+    if !scan.database {
+        slot.set_scan(scan);
+        return None;
+    }
+    // Each chat's entries, sorted by file, before and after: the ones that differ merge again.
+    fn by_key<'a>(
+        entries: impl Iterator<Item = &'a ChatEntry>,
+    ) -> HashMap<ChatKey, Vec<&'a ChatEntry>> {
+        let mut out: HashMap<ChatKey, Vec<&ChatEntry>> = HashMap::new();
+        for entry in entries {
+            out.entry(entry.key()).or_default().push(entry);
+        }
+        for held in out.values_mut() {
+            held.sort_by(|a, b| a.source_path.cmp(&b.source_path));
+        }
+        out
+    }
+    let touched: Vec<ChatKey> = {
+        let old = by_key(slot.entries());
+        let new = by_key(scan.entries.iter());
+        let mut touched: Vec<ChatKey> = new
+            .iter()
+            .filter(|(key, held)| old.get(*key) != Some(*held))
+            .map(|(key, _)| key.clone())
+            .collect();
+        touched.extend(old.keys().filter(|key| !new.contains_key(*key)).cloned());
+        touched
+    };
+    slot.set_scan(scan);
+    Some(touched)
 }
 
 /// Reads `path` again. Returns the keys of its old and new entries.

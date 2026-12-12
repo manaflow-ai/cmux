@@ -21,6 +21,7 @@ use crate::time::parse_rfc3339_ms;
 
 mod rows;
 mod threads;
+mod wal;
 pub use rows::{CodexThreadRow, thread_rows};
 pub use threads::forget;
 use threads::query_threads;

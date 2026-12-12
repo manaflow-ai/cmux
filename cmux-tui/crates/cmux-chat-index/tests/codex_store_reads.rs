@@ -27,6 +27,10 @@ fn prompt(i: usize) -> String {
 /// millisecond times, the source and the name). Kept open in WAL mode, as a running Codex keeps
 /// it.
 fn codex_db(codex: &Path) -> Connection {
+    codex_db_of(codex, THREADS)
+}
+
+fn codex_db_of(codex: &Path, threads: usize) -> Connection {
     std::fs::create_dir_all(codex).unwrap();
     let conn = Connection::open(codex.join("state_5.sqlite")).unwrap();
     // As Codex makes it (`PRAGMA auto_vacuum` = 2): its pointer map lets SQLite pass a row's
@@ -48,7 +52,7 @@ fn codex_db(codex: &Path) -> Connection {
     )
     .unwrap();
     let tx = conn.unchecked_transaction().unwrap();
-    for i in 0..THREADS {
+    for i in 0..threads {
         insert(&conn, i, &prompt(i));
     }
     tx.commit().unwrap();
@@ -133,6 +137,92 @@ fn a_thread_update_reads_that_thread_not_the_table() {
         "one changed thread read {read} bytes of a {table}-byte database (a whole-table read)"
     );
     assert_eq!(chats(&index), fresh(&codex));
+}
+
+/// A Codex state database write merges the threads it changed, not every chat of the index. Each
+/// running Codex writes the database about once a second; merging every chat again for each write
+/// (and rebuilding each chat to compare it) kept the idle chat watch thread of every acpmux daemon
+/// at ~30 ms of CPU a second on a fleet Mac with one writer (2026-12-06, idle bench cwdiag-1:
+/// 426 passes, 14 s).
+#[test]
+fn a_thread_update_merges_that_thread_not_the_index() {
+    let home = tempfile::tempdir().unwrap();
+    let codex = home.path().join(".codex");
+    let writer = codex_db(&codex);
+    let mut index = ChatIndex::new(vec![root(&codex)]);
+    index.rescan_all();
+    assert_eq!(index.chats().len(), THREADS);
+
+    writer
+        .execute(
+            // As Codex writes it: the turn's time, newer than every thread's.
+            "update threads set updated_at_ms = (select max(updated_at_ms) from threads) + 1000
+             where id = ?1",
+            [id(7)],
+        )
+        .unwrap();
+    let changes = index.paths_changed(&wal(&codex));
+    assert_eq!(changes.len(), 1, "one thread changed: {changes:?}");
+    assert!(
+        index.merge_visits() <= 2,
+        "one changed thread merged {} root entries ({THREADS} chats); it must merge only that thread",
+        index.merge_visits()
+    );
+    assert_eq!(index.chats()[0].entry.session_id, id(7), "the written thread is newest");
+    assert_eq!(chats(&index), fresh(&codex));
+
+    // A new thread and a deleted one: each merged alone too.
+    insert(&writer, THREADS, "a new chat");
+    writer.execute("delete from threads where id = ?1", [id(3)]).unwrap();
+    let changes = index.paths_changed(&wal(&codex));
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert!(index.merge_visits() <= 4, "merged {} root entries", index.merge_visits());
+    assert_eq!(chats(&index), fresh(&codex));
+}
+
+/// A change with no time bump that comes in the same burst as a write that bumped another thread
+/// (a rename while another thread runs a turn) shows on that burst, not on a later full read.
+#[test]
+fn a_change_without_a_bump_beside_a_bumped_write_shows_at_once() {
+    let home = tempfile::tempdir().unwrap();
+    let codex = home.path().join(".codex");
+    let writer = codex_db(&codex);
+    let mut index = ChatIndex::new(vec![root(&codex)]);
+    index.rescan_all();
+    let bump = |i: usize| {
+        writer
+            .execute(
+                "update threads set updated_at_ms = (select max(updated_at_ms) from threads) + 1000
+                 where id = ?1",
+                [id(i)],
+            )
+            .unwrap();
+    };
+    // A bumped write alone first: the reader knows the newest time.
+    bump(5);
+    index.paths_changed(&wal(&codex));
+    assert_eq!(chats(&index), fresh(&codex));
+    let steps: &[(&str, &str)] = &[
+        ("a rename", "update threads set name = 'Login work' where id = ?1"),
+        ("the same name's length", "update threads set name = 'Login wore' where id = ?1"),
+        ("archived", "update threads set archived = 1 where id = ?1"),
+        ("a cwd", "update threads set cwd = '/work/api' where id = ?1"),
+        ("deleted", "delete from threads where id = ?1"),
+        // SQLite restarts the WAL after a full checkpoint: the reader's mark names frames that are
+        // gone, and it reads every key.
+        ("a rename after a WAL restart", "update threads set name = 'After restart' where id = ?1"),
+    ];
+    for (n, (what, sql)) in steps.iter().enumerate() {
+        let restart = what.contains("restart");
+        if restart {
+            writer.execute_batch("pragma wal_checkpoint(truncate)").unwrap();
+        }
+        bump(40 + n);
+        writer.execute(sql, [id(if restart { 61 } else { 60 })]).unwrap();
+        let changes = index.paths_changed(&wal(&codex));
+        assert!(!changes.is_empty(), "{what}");
+        assert_eq!(chats(&index), fresh(&codex), "after {what} beside a bumped write");
+    }
 }
 
 /// Codex writes some columns without bumping `updated_at_ms` (`UPDATE threads SET name = ?`,
@@ -271,4 +361,39 @@ fn a_transcript_event_finds_a_store_write_that_reported_nothing() {
     index.paths_changed(&[rollout]);
 
     assert_eq!(index.len(), THREADS + 1);
+}
+
+/// The time of one store pass on a big home (`--ignored --nocapture`): 3,000 threads, one
+/// written per pass, as one running Codex does.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn bench_one_thread_write_pass() {
+    const BIG: usize = 3_000;
+    let home = tempfile::tempdir().unwrap();
+    let codex = home.path().join(".codex");
+    let writer = codex_db_of(&codex, BIG);
+    let mut index = ChatIndex::new(vec![root(&codex)]);
+    index.rescan_all();
+    assert_eq!(index.chats().len(), BIG);
+    let mut spent = std::time::Duration::ZERO;
+    const PASSES: u32 = 30;
+    for pass in 0..PASSES {
+        writer
+            .execute(
+                // As Codex writes it: the turn's time, newer than every thread's.
+                "update threads set updated_at_ms = (select max(updated_at_ms) from threads) + 1000
+                 where id = ?1",
+                [id(pass as usize * 7)],
+            )
+            .unwrap();
+        let started = std::time::Instant::now();
+        let changes = index.paths_changed(&wal(&codex));
+        spent += started.elapsed();
+        assert_eq!(changes.len(), 1);
+    }
+    println!(
+        "BENCH one-thread store pass: {:.2} ms (mean of {PASSES}, {BIG} threads), last merge visits {}",
+        spent.as_secs_f64() * 1e3 / f64::from(PASSES),
+        index.merge_visits()
+    );
 }
