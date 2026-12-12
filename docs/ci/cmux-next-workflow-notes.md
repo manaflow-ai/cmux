@@ -1331,8 +1331,8 @@ Release step), so a push keeps it.
 
 Above `path_route: EVENT_LABELS` in `.github/workflows/cmux-next.yml`.
 
-The event's labels, used only when the live read fails. path_route reads
-the pull request's labels live on every attempt and exports them as
+The event's labels, used when the live read fails or exceeds its 10-second budget. path_route
+reads the pull request's labels live on every attempt and exports them as
 `needs.path_route.outputs.labels` (`,a,b,`); every job reads that, not
 `github.event.pull_request.labels`. On 2026-11-25 (#53099, cmux#56909) a
 synchronize event delivered after full-ci was added carried no labels; it

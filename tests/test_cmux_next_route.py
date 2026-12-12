@@ -1982,7 +1982,7 @@ class RouteLabels(unittest.TestCase):
     adding full-ci or dev-build and re-running routes on the live labels too.
     """
 
-    def run_route(self, attempt: str, gh_fails: bool = False) -> tuple[str, list[str]]:
+    def run_route(self, attempt: str, gh_response: str = "success") -> tuple[str, list[str]]:
         import os
         import subprocess
         import tempfile
@@ -1999,9 +1999,22 @@ class RouteLabels(unittest.TestCase):
                 "args = sys.argv[1:]\n"
                 "pathlib.Path(sys.argv[0]).with_name('labels.txt').write_text(args[args.index('--labels') + 1])\n")
             (repo / "scripts/cmux-next/cmux-tui-tree-inputs.txt").write_text("tree cmux-tui\n")
+            timeout = repo / "scripts/ci/timeout.sh"
+            if gh_response == "stall":
+                # Exercise the real watchdog with a shorter deadline in this fixture.
+                timeout.write_text(
+                    '#!/usr/bin/env bash\n[[ "$1 $2" == "--kill-after=1 10" ]] || exit 2\n'
+                    'shift 2\nexec bash "$ROUTE_TEST_TIMEOUT" --kill-after=1 0.1 "$@"\n')
+            else:
+                timeout.symlink_to(ROOT / "scripts/ci/timeout.sh")
+            responses = {
+                "success": "echo dev-build\n",
+                "failure": "exit 1\n",
+                "stall": "echo dev-build\nexec sleep 30\n",
+            }
             gh_log = Path(tmp) / "gh.log"
             (bin_dir / "gh").write_text(f'#!/usr/bin/env bash\necho "$*" >> {gh_log}\n'
-                                        + ("exit 1\n" if gh_fails else "echo dev-build\n"))
+                                        + responses[gh_response])
             (bin_dir / "gh").chmod(0o755)
             git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
             subprocess.run(["git", "init", "-q", str(repo)], check=True)
@@ -2019,16 +2032,17 @@ class RouteLabels(unittest.TestCase):
                    "PR_NUMBER": "7", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ATTEMPT": attempt,
                    "EVENT_LABELS": "full-ci,risk:low", "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(out),
                    "GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary"), "DEV_DAILY": "false",
-                   "DEV_DAILY_SHA": "", "SAME_TREE_SHA": "", "GH_TOKEN": "t"}
+                   "DEV_DAILY_SHA": "", "SAME_TREE_SHA": "", "GH_TOKEN": "t",
+                   "ROUTE_TEST_TIMEOUT": str(ROOT / "scripts/ci/timeout.sh")}
             result = subprocess.run(["bash", "-e", "-c", step_run(step)], cwd=repo, env=env,
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             labels = (repo / "scripts/ci/labels.txt").read_text()
             return labels, gh_log.read_text().splitlines() if gh_log.exists() else []
 
     def test_a_first_attempt_routes_on_the_event_labels(self):
         """Only when the live read fails (#57329); otherwise the first attempt routes on the live labels."""
-        labels, gh_calls = self.run_route("1", gh_fails=True)
+        labels, gh_calls = self.run_route("1", gh_response="failure")
         self.assertEqual(labels, "full-ci,risk:low")
         self.assertEqual(len(gh_calls), 1)
         labels, gh_calls = self.run_route("1")
@@ -2041,6 +2055,11 @@ class RouteLabels(unittest.TestCase):
         self.assertEqual(labels, "dev-build")
         self.assertEqual(len(gh_calls), 1)
         self.assertIn("issues/7/labels", gh_calls[0])
+
+    def test_a_stalled_label_read_routes_on_the_event_labels(self):
+        labels, gh_calls = self.run_route("1", gh_response="stall")
+        self.assertEqual(labels, "full-ci,risk:low")
+        self.assertEqual(len(gh_calls), 1)
 
 
 class DevDailySuperseded(unittest.TestCase):
