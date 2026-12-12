@@ -117,6 +117,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import unquote
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
@@ -1131,7 +1132,7 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
         row["probe_focus"] = probe_focus(marks)
     row["marks"] = kept_marks(marks)
     row["stages"] = launch_stages.spans(marks)
-    row["binders"] = launch_row_binders(env["HOME"], app, launched_wall)
+    row["binders"] = round_binders(marks, launch_row_binders(env["HOME"], app, launched_wall))
     if process.poll() is not None:
         failures.append(f"the app exited (status {process.poll()})")
     failures += round_failures(which, path, row, marks, args.settle)
@@ -1169,6 +1170,16 @@ def launch_row_binders(home: str, app: Path, since: float, wait: float = 3.0) ->
         if time.monotonic() >= deadline:
             return None
         time.sleep(0.1)
+
+
+def round_binders(marks: dict, recorded: dict | None) -> dict | None:
+    """Use piped layout durations even when the launch-times row arrives after the interaction."""
+    prefix = "first_pass_ms."
+    streamed = {unquote(name[len(prefix):]): ms for name, ms in marks.items() if name.startswith(prefix + "layout.")}
+    outside = marks.get(prefix + "outside")
+    if outside is not None:
+        streamed["layout.(outside view layout)"] = outside
+    return {**streamed, **(recorded or {})} if streamed else recorded
 
 
 def binder_medians(rows: list) -> dict:

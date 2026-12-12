@@ -172,16 +172,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG || CMUX_BENCH_HOOKS
         services.windowRecord.watchLaunch(services: services) // `--record-launch`: before the first window is made
         #endif
-        // A launch harness's `layout.*` marks (LaunchLayoutSettle): before the first window is made.
-        LaunchLayoutSettle.start(when: LaunchMarkSink.shared.isActive, isShell: { $0 is ShellWindow }, now: { DebugTimings.millisecondsSinceProcessStart() },
-                                 write: { LaunchMarkSink.shared.write(name: $0, ms: $1) })
+        let launchMarks = LaunchMarkSink.shared
+        LayoutPassGuard.shared.timesFirstPassOverrides = launchMarks.isActive
+        LaunchLayoutSettle.start(when: launchMarks.isActive, isShell: { $0 is ShellWindow }, now: { DebugTimings.millisecondsSinceProcessStart() }, write: { launchMarks.write(name: $0, ms: $1) })
         // Hangs, lag spikes and opt-in hang reports (WatchdogReporting); the controller lives with the process.
         AppProcessRoot.shared.adopt(hangReports: WatchdogReporting.install(control.watchdog, services: services))
         services.quit.watchdog = control.watchdog
         DebugTimings.markReveal(services.launchReveal)
         services.launchReveal.firstFrame = firstFrame // the views' own launch work waits on it (FirstFrameHold)
         // This launch's times and stages (LaunchStages), in every build, for `cmux app launch-times` (CMUX-571): after the first frame, at Home's reveal or 10 s on (a relaunch into another workspace never shows Home).
-        let binderLaps = LaunchBinderLaps(), firstPass = LayoutPassTimes(); LayoutPassGuard.shared.onFirstPass = firstPass.set // the first layout pass's view classes join the binders
+        let binderLaps = LaunchBinderLaps(), firstPass = LayoutPassTimes(); LayoutPassGuard.shared.onFirstPass = { firstPass.set($0); launchMarks.writeFirstLayoutTimes($0) }
         if let bundleID = environment.launch.bundleID, let file = LaunchTimesFile.app(bundleID: bundleID) {
             let recorder = LaunchTimesRecorder(file: file, work: services.work, info: Bundle.main.infoDictionary ?? [:], listen: AgentPaneLaunchTimings.shared.listen, marks: DebugTimings.launchMarkTimes, binders: { binderLaps.times().merging(firstPass.times()) { $0 + $1 } }) { StagedUpdatePrewarm.consumeLaunchVerdict(build: $0, bundleIdentifier: bundleID).record }
             firstFrame.whenOpen { [launchReveal = services.launchReveal, weak services] in launchReveal.whenReady(.home, orAfter: .seconds(10)) { recorder.write(marks: DebugTimings.launchMarkTimes(), workspaces: services?.daemon.store.workspaces.count) } }
