@@ -709,13 +709,20 @@ def referrer_role(path: str) -> Optional[str]:
         return "workflow"
     if path.endswith(_DOCUMENTATION_SUFFIXES) or _is_docs_table(path):
         return "documentation"
-    if path in _NON_RUNNING_FILES:
+    if path in _NON_RUNNING_FILES or Path(path).name in (".gitignore", ".dockerignore"):
+        # An ignore list names paths, never runs them: .gitignore names scripts/ci/reach_map.py's build output,
+        # which made scripts/ci/owned_build_state.py every area.
         return "data"
     if path.startswith("ci/steps.d/") and path.endswith(".reads"):
         # A step's generated input list (#75289: `inputs_from`, from the crate graph): paths and prose, never run. Its
         # header names cmux-next-member-tests.sh, which made that script, and every helper it reaches, every area.
         return "data"
     if _is_run_request_file(path) or _is_github_table(path):
+        return "data"
+    if path.startswith("ci/") and path.endswith((".json", ".toml")):
+        # A table under ci/ other than the step table (push_only_workflows.json, required-checks.toml,
+        # proof-record/schema.json): scripts read it, nothing runs it. push_only_workflows.json names the
+        # post-merge workflow, which made scripts/ci/owned_build_state.py every area.
         return "data"
     if path.startswith("tests/fixtures/") and path.endswith((".yml", ".yaml", ".json")):
         # A captured workflow or a table a test reads, never run as CI
@@ -1179,6 +1186,29 @@ def _python_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
     return _python_names(text, test, runs_only=True)
 
 
+def _may_run(root: Path, namer: str, target: str) -> bool:
+    """Whether `namer` may run `target`: not documentation or data, and not a file that cites it only in a
+    comment or docstring (this detector cites scripts/run_ci_linux_split_tests.sh in a comment)."""
+    if referrer_role(namer) in ("documentation", "data") or _cites_only_in_comments(root, namer, target):
+        return False
+    return not (namer.endswith(".py") and _python_runner_names(root, namer, target) is False)
+
+
+def _cites_only_in_comments(root: Path, runner: str, test: str) -> bool:
+    """Whether `runner`, a `#`- or `//`-comment file, names `test` only in comments, so it does not run it
+    (ci-macos.yml cites tests/test_ci_fork_runner_routing.py, web/tests/vm-image-cmux-vm-auto-roll.test.ts
+    cites tests/test_ci_ephemeral_pool_readers.py). Unreadable or another kind of file: False (fails open)."""
+    if runner.endswith(_HASH_COMMENT_SUFFIXES):
+        return _shell_runner_names(root, runner, test) is False
+    if not runner.endswith(_SLASH_COMMENT_SUFFIXES):
+        return False
+    try:
+        text = (root / runner).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return not _names(_without_slash_comments(text), test)
+
+
 def _shell_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
     """Whether the shell script `runner` names `test` outside comments, or None
     when it cannot be read (fail open)."""
@@ -1189,13 +1219,20 @@ def _shell_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
     return _names(text, test)
 
 
-def _nothing_imports_test(root: Path, test: str) -> bool:
+def _nothing_imports_test(
+    root: Path, test: str, references: Optional[tuple[frozenset[str], frozenset[str]]] = None
+) -> bool:
     """True when no tracked file but the test, its inert registry entry, the
     test path lists and documentation names its module, outside a Python file
     that names it only as a string (a path) rather than importing it."""
-    # Only a test the registry declares in a lane no job runs (manual, say)
-    # counts; an unregistered test nothing names still fails open.
-    if not _registry_lane_is_inert(root, test):
+    # A test the registry declares in a lane no job runs (manual, say) counts, and so does one with no
+    # entry: no lane runs it, and the callers have found no workflow that names it. #78543's
+    # tests/test_base_red_excuse_deterministic_guard.py and #80764's
+    # tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py, both unregistered, made every
+    # helper they reach every area. A test with an entry in a lane that runs still fails open.
+    # The registry itself is no test with an entry of its own: under tests/, it is judged as a runner of what it
+    # lists, so a non-inert lane there (macos-shell) still fails open.
+    if is_test_registry_path(test) or not _registry_lane_is_inert(root, test, no_entry=True):
         return False
     stem = Path(test).stem
     namers = _files_naming(root, stem)
@@ -1205,6 +1242,11 @@ def _nothing_imports_test(root: Path, test: str) -> bool:
         if namer == test or namer in _TEST_PATH_LISTS or referrer_role(namer) in ("documentation", "data"):
             continue
         if is_test_registry_path(namer) and _registry_lane_is_inert(root, test):
+            continue
+        # A Linux guard test that imports it reaches no Mac job either: tests/test_nightly_trusted_routing.py
+        # imports tests/test_ci_fork_runner_routing.py, a manual-lane test, which made every helper the
+        # latter names (scripts/blacksmith-testbox-source-mtimes.py, through one_linux_label) every area.
+        if namer.startswith("tests/") and is_guard_only_test(namer, references):
             continue
         if namer.endswith(".py"):
             try:
@@ -1216,8 +1258,20 @@ def _nothing_imports_test(root: Path, test: str) -> bool:
         # A shell script that names the test only in a comment (scripts/ci/
         # feat-parity-check.sh: "Detector: tests/test_feat_parity_land_gates_
         # base_tip.py") does not run it, as in the runner filter above.
-        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:
+        # Nor does any `#`- or `//`-comment file (a workflow, ci/steps.toml, a web test) that cites it only
+        # in a comment.
+        elif _cites_only_in_comments(root, namer, test):
             continue
+        # Nor does a script under scripts/ that nothing in the tree runs: a runner people start by hand
+        # (#79936's scripts/run_ci_linux_split_tests.sh lists tests/test_cargo_locks.py), as in the
+        # runner walk.
+        elif namer.startswith("scripts/") and namer.endswith((".sh", ".bash", ".zsh")):
+            hand_runners = _files_naming(root, Path(namer).stem)
+            if hand_runners is not None and not [
+                other for other in hand_runners
+                if other != namer and _may_run(root, other, namer)
+            ]:
+                continue
         return False
     return True
 
@@ -1435,9 +1489,9 @@ def ci_helper_areas(
                         # A shell script that cites the test only in a comment
                         # (scripts/ci/github-egress-run.sh, whose header names
                         # tests/test_cmux_next_checks_workflow.py) does not run it.
-                        and not (runner.startswith(("tests/", "scripts/"))
-                                 and runner.endswith((".sh", ".bash", ".zsh"))
-                                 and _shell_runner_names(root, runner, referrer) is False)
+                        # Nor does any `#`- or `//`-comment file that cites it only in a comment
+                        # (ci-macos.yml and merge-freeze.yml cite tests/test_ci_fork_runner_routing.py).
+                        and not _cites_only_in_comments(root, runner, referrer)
                         # A test that runs this test is judged by the rule for a
                         # test that names the helper: a Linux guard test, or a
                         # manual-lane test nothing runs or imports, reaches no
@@ -1446,9 +1500,9 @@ def ci_helper_areas(
                         and not (runner.startswith("tests/") and (
                             is_guard_only_test(runner, test_references)
                             or (is_unrouted_test(runner, test_references)
-                                and _nothing_imports_test(root, runner))))
+                                and _nothing_imports_test(root, runner, test_references))))
                     ]
-                    if not runners and _nothing_imports_test(root, referrer):
+                    if not runners and _nothing_imports_test(root, referrer, test_references):
                         # Nothing runs it or imports it: a manual-lane test
                         # people run by hand, which no pull request job reaches.
                         continue
@@ -1470,7 +1524,10 @@ def ci_helper_areas(
                             namers = _files_naming(root, Path(runner).stem)
                             if namers is None:
                                 return every_area(f"could not search for {Path(runner).stem}")
-                            if not [namer for namer in namers if namer != runner]:
+                            if not [
+                                namer for namer in namers
+                                if namer != runner and _may_run(root, namer, runner)
+                            ]:
                                 # Nothing in the tree runs the script: a runner people start by hand, as a
                                 # manual-lane test nothing runs or imports is (#79936's
                                 # scripts/run_ci_linux_split_tests.sh made every helper its tests reach every area).
@@ -1479,7 +1536,11 @@ def ci_helper_areas(
                         continue
                 return every_area(f"{referrer} names {token} and runs outside the Linux guards")
             if role == "script":
-                tokens.append(Path(referrer).stem)
+                # A script with an extension is found by its stem (`import name`, `name.sh`); an extensionless
+                # one (scripts/git-hooks/post-merge) only by its path, because its bare name is a word other files
+                # use: cmux-tui's github_cli.rs names post-merge, which made scripts/ci/owned_build_state.py every
+                # area.
+                tokens.append(Path(referrer).stem if Path(referrer).suffix else referrer)
                 continue
             return every_area(f"{referrer} names {token}")
     return selected if referenced else every_area(f"nothing names {Path(path).stem}")
@@ -1535,6 +1596,38 @@ def load_macos_job_test_references(root: Path = Path(".")) -> Optional[tuple[fro
     return (references[0] | head_references[0], references[1] | head_references[1])
 
 
+def _step_table_test_references(root: Path) -> Optional[frozenset[str]]:
+    """The tests/ paths the step table's steps run (ci/steps.toml and each ci/steps.d/NAME.toml, as
+    scripts/ci/ci_steps.py merges them), or None when a step file does not read (the caller fails open). The PR
+    pipeline runs these steps rather than workflow jobs: ci/steps.toml's skill-contracts step runs
+    tests/test_cmux_bug_triage.py on the Linux VM, and before the table was read that test counted as run nowhere
+    a workflow names, so every helper it names became every area.
+
+    These count as run somewhere, never as run in a Mac job, whatever the step's job: pr-pipeline.yml selects each
+    step by the step's own `inputs`, not by ci.yml's areas (referrer_role calls the step table a workflow dead end
+    for the same reason). Counting a mac-job step's test as a Mac job's made every helper whose name it carries in
+    a fixture (tests/test_head_compile.py names feat-parity-check) every area."""
+    table = root / "ci" / "steps.toml"
+    if not table.is_file():
+        return frozenset()
+    try:
+        import tomllib
+    except ImportError:
+        return None
+    step_dir = root / "ci" / "steps.d"
+    everywhere: set[str] = set()
+    for step_file in [table, *(sorted(step_dir.glob("*.toml")) if step_dir.is_dir() else [])]:
+        try:
+            steps = tomllib.loads(step_file.read_text(encoding="utf-8")).get("step", {})
+        except (OSError, UnicodeDecodeError, ValueError):
+            return None
+        if not isinstance(steps, dict) or not all(isinstance(step, dict) for step in steps.values()):
+            return None
+        for step in steps.values():
+            everywhere |= set(_TEST_REFERENCE_RE.findall(json.dumps(step.get("run", ""))))
+    return frozenset(everywhere)
+
+
 def _load_macos_job_test_references(root: Path) -> Optional[tuple[frozenset[str], frozenset[str]]]:
     macos: set[str] = set()
     everywhere: set[str] = set()
@@ -1555,10 +1648,13 @@ def _load_macos_job_test_references(root: Path) -> Optional[tuple[frozenset[str]
             everywhere.update(workflow_everywhere)
     except OSError:
         return None
-    return frozenset(macos), frozenset(everywhere)
+    steps = _step_table_test_references(root)
+    if steps is None:
+        return None
+    return frozenset(macos), frozenset(everywhere | steps)
 
 
-def _registry_lane_is_inert(root: Path, test: str) -> bool:
+def _registry_lane_is_inert(root: Path, test: str, no_entry: bool = False) -> bool:
     """Whether the execution registry lists `test` only in lanes no Mac job runs.
 
     Read inline with tomllib, because the trusted base router that a PR's
@@ -1574,7 +1670,11 @@ def _registry_lane_is_inert(root: Path, test: str) -> bool:
         print(f"Could not read {_TEST_REGISTRY_PATH}: {error}", file=sys.stderr)
         return False
     lanes = [entry.get("lane") for entry in entries if entry.get("path") == test]
-    return bool(lanes) and all(lane in _TEST_REGISTRY_INERT_LANES for lane in lanes)
+    if not lanes:
+        # `no_entry`: what a test with no entry counts as. No lane runs it, so only a caller that has
+        # already found nothing else runs it (_nothing_imports_test) says so.
+        return no_entry
+    return all(lane in _TEST_REGISTRY_INERT_LANES for lane in lanes)
 
 
 def _registry_names(root: Path, registry: str, token: str) -> Optional[bool]:
