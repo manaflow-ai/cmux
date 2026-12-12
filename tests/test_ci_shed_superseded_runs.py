@@ -52,6 +52,17 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(why(run()), "superseded")
         self.assertEqual(why(run(event="push")), "superseded")
 
+    def test_old_queued_run_of_our_own_account_at_its_tip_is_shed_but_a_teammates_is_kept(self):
+        now = dt.datetime(2026, 12, 5, tzinfo=dt.timezone.utc)
+        old = dict(head_sha="tip", created_at="2026-11-25T16:00:00Z")
+        for login in ("teamleaderleo", "yap-goblin-9000[bot]"):
+            r = run(actor={"login": login}, **old)
+            self.assertEqual(shed.verdict(r, REPO, TIPS, now=now), "stale-queued")
+        mate = run(actor={"login": "lawrencecchen"}, **old)
+        self.assertEqual(shed.verdict(mate, REPO, TIPS, now=now), "keep:current-pull_request")
+        fresh = run(actor={"login": "teamleaderleo"}, head_sha="tip", created_at="2026-12-04T12:00:00Z")
+        self.assertEqual(shed.verdict(fresh, REPO, TIPS, now=now), "keep:current-pull_request")
+
     def test_gone_branch_is_shed(self):
         self.assertEqual(why(run(head_branch="deleted")), "branch-gone")
 

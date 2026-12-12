@@ -89,4 +89,6 @@ jobs:
           SHED_MAX_CANCELS: ${{ vars.CI_SHED_MAX_CANCELS || '1500' }}
           SHED_CANCEL_SPACING_SECONDS: ${{ vars.CI_SHED_CANCEL_SPACING_SECONDS || '0.2' }}
           SHED_MAX_JOB_READS: ${{ vars.CI_SHED_MAX_JOB_READS || '300' }}
+          # 120 days: the default 72 h left every older queued run unlisted, so none was ever shed (about 170 on 2026-12-05).
+          SHED_LOOKBACK_HOURS: ${{ vars.CI_SHED_LOOKBACK_HOURS || '2880' }}
         run: python3 scripts/ci/shed_superseded_runs.py
