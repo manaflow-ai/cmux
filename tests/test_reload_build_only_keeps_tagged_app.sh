@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Regression test: --build-only promises to leave the running tagged app alone, but
-# reload.sh clears stale xcodebuild outputs before every build, and that cleanup
-# removed the tagged bundle, which is the one a running tagged app executes from.
-# A normal reload puts it back; build-only never did.
+# Regression tests for reload output cleanup. A successful product must stay in
+# place until Xcode can update it incrementally, while failure cleanup must not
+# remove the tagged bundle that a --build-only caller may still be running.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,6 +17,18 @@ functions="$(awk '
 [[ "$functions" == *"cleanup_incomplete_xcodebuild_outputs()"* ]] \
   || fail "could not find cleanup_incomplete_xcodebuild_outputs in reload.sh"
 eval "$functions"
+
+# Removing the last successful source bundle before xcodebuild turns a no-op
+# reload into a full resource copy/package/sign pass. Cleanup belongs to the
+# failure trap, not the build setup path.
+prebuild_setup="$(awk '
+  /XCODEBUILD_ARGS=\(/ { on = 1 }
+  on { print }
+  /XCODEBUILD_LOCK_DIR=/ { exit }
+' "$RELOAD")"
+[[ "$prebuild_setup" != *"cleanup_incomplete_xcodebuild_outputs"* ]] \
+  || fail "reload deletes the last successful app before xcodebuild"
+echo "PASS: reload preserves the last successful app for incremental packaging"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
