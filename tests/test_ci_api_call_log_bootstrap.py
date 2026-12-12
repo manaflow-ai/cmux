@@ -39,18 +39,12 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 OWN_FORM = {"nightly-sign.yml"}
 
 
-# language-boundaries.yml fails its own check unless Leo approves it (leo-approved-port; scripts/ci/one_linux_label.py
-# LEO_GATED), so its BASH_ENV moves in a PR of its own; the rest move together.
-LEO_GATED = {"language-boundaries.yml"}
-
 
 def bash_env_values() -> dict[str, list[str]]:
     """Each distinct top-level BASH_ENV value of the workflows, with the files that set it."""
     out: dict[str, list[str]] = {}
     for path in sorted(WORKFLOWS.glob("*.yml")):
         if path.name in OWN_FORM:
-            continue
-        if path.name in LEO_GATED:
             continue
         doc = yaml.safe_load(path.read_text())
         value = ((doc or {}).get("env") or {}).get("BASH_ENV") if isinstance(doc, dict) else None
@@ -198,8 +192,6 @@ class Bootstrap(unittest.TestCase):
         missing = []
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             if path.name in OWN_FORM:
-                continue
-            if path.name in LEO_GATED:
                 continue
             doc = yaml.safe_load(path.read_text())
             value = ((doc or {}).get("env") or {}).get("BASH_ENV") if isinstance(doc, dict) else None
