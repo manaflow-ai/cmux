@@ -6,6 +6,9 @@
 //
 // Off unless CODEROUTER_CLAUDE_FALLBACK_ACCOUNT_ID names the one account row
 // it may use. With it unset nothing here runs and every answer is today's.
+// Outside the staging project that row must be an Anthropic API key or
+// Bedrock: a subscription sign-in (`anthropic_oauth`) is refused, so the route
+// never serves users through plan credentials (houseAccountKindAllowed).
 //
 // This is the only path that reads a Claude account outside the caller's own
 // team and access scope, and it reads exactly one row by the configured id.
@@ -208,16 +211,61 @@ export const NO_PLAN_TASTE_ENV = "CODEROUTER_CLAUDE_FALLBACK_NO_PLAN_TASTE";
 /** The plan a team with no plan is capped as when NO_PLAN_TASTE_ENV is on. */
 export const NO_PLAN_TASTE_PLAN = "next_taste";
 
+/**
+ * Vercel project of cmux-staging.vercel.app. Staging is its own project and
+ * deploys main to that project's production target, so it also runs with
+ * `VERCEL_ENV=production`; only the project id tells it from production.
+ * Keep in step with scripts/cloud-vm/projects.mjs (a test checks they agree).
+ */
+export const STAGING_VERCEL_PROJECT_ID = "prj_804LTAUdOwulMvEfcmfnU8bvGo3T";
+
+/**
+ * The account kinds the house route may serve on any deployment. Each bills
+ * per request to an account we pay for (an Anthropic API key, or Bedrock).
+ * `anthropic_oauth` is a Claude subscription sign-in: serving other people's
+ * requests through it would route them through plan credentials on their
+ * behalf, which Anthropic's Claude Code terms do not allow. A subscription
+ * row (or a kind added later) is therefore served only on staging, where the
+ * only users are our own test accounts.
+ */
+export const HOUSE_ACCOUNT_KINDS_ANYWHERE: ReadonlySet<string> = new Set(["anthropic_api_key", "bedrock"]);
+
+/** The stable reason code logged when the configured row's kind is refused. */
+export const HOUSE_ACCOUNT_KIND_REFUSED = "house_account_kind_not_allowed_outside_staging";
+
 export type ClaudeFallbackConfig =
   | { readonly kind: "off" }
-  | { readonly kind: "on"; readonly accountId: string; readonly noPlanTaste?: true };
+  | {
+    readonly kind: "on";
+    readonly accountId: string;
+    readonly noPlanTaste?: true;
+    /** True only on the staging project; an unknown deployment counts as not staging. */
+    readonly staging?: true;
+  };
 
 /** An unset or malformed id is off: nothing can reach another team's account. */
 export function claudeFallbackConfig(env: Readonly<Record<string, string | undefined>> = process.env): ClaudeFallbackConfig {
   const id = env[FALLBACK_ACCOUNT_ENV]?.trim();
   if (!id || !ACCOUNT_ID.test(id)) return { kind: "off" };
-  const on = { kind: "on" as const, accountId: id.toLowerCase() };
-  return env[NO_PLAN_TASTE_ENV]?.trim() === "1" ? { ...on, noPlanTaste: true } : on;
+  return {
+    kind: "on",
+    accountId: id.toLowerCase(),
+    ...(env[NO_PLAN_TASTE_ENV]?.trim() === "1" ? { noPlanTaste: true as const } : {}),
+    ...(env.VERCEL_PROJECT_ID?.trim() === STAGING_VERCEL_PROJECT_ID ? { staging: true as const } : {}),
+  };
+}
+
+/** Whether the house route may serve this row's kind on this deployment. */
+export function houseAccountKindAllowed(kind: string, config: { readonly staging?: true }): boolean {
+  return HOUSE_ACCOUNT_KINDS_ANYWHERE.has(kind) || config.staging === true;
+}
+
+/**
+ * The id and kind only, never the row's secret. One line per refused request:
+ * a misconfigured house account stays loud until someone fixes it.
+ */
+function logRefusedHouseAccountKind(accountId: string, kind: string): void {
+  console.error(JSON.stringify({ event: "coderouter_house_account_refused", reason: HOUSE_ACCOUNT_KIND_REFUSED, accountId, kind }));
 }
 
 export type FallbackRefusal = "included_usage_used_up" | "model_not_included" | "included_daily_budget_reached";
@@ -488,7 +536,7 @@ export type FallbackDecision<Row> =
  * the spend is checked.
  * Only called once the caller's own account list came back empty.
  */
-export async function decideClaudeFallback<Row extends { readonly id: string }>(
+export async function decideClaudeFallback<Row extends { readonly id: string; readonly kind: string }>(
   dependencies: ClaudeFallbackDependencies<Row> | undefined,
   caller: FallbackCaller,
   model: (() => string | null) | undefined,
@@ -516,13 +564,31 @@ export async function decideClaudeFallback<Row extends { readonly id: string }>(
     if (todayCents === null) return { kind: "unavailable" };
     if (todayCents >= GLOBAL_DAILY_BUDGET_CENTS) return { kind: "refused", reason: "included_daily_budget_reached" };
   }
-  const row = await dependencies.loadAccount(config.accountId, signal);
-  if (!row || row.id.toLowerCase() !== config.accountId) return { kind: "none" };
+  const row = await loadHouseAccount(dependencies, config, signal);
+  if (!row) return { kind: "none" };
   if (!reserveCents) return { kind: "row", row, spentCents, capCents };
   // After the last read: the check and the hold run in one tick.
   const admission = admitFallback(dependencies.spend, reserveCents, { teamId: caller.teamId, accountId: config.accountId, capCents, spentCents, todayCents });
   if (admission.kind !== "held") return admission;
   return { kind: "row", row, spentCents, capCents, reservation: admission.reservation };
+}
+
+/**
+ * The configured house row, or null when it is missing, not the configured id,
+ * or a kind this deployment may not serve. API keys and Bedrock only, outside
+ * staging (fail closed): the team gets today's answer, its own sign-in step, as
+ * if the route were off.
+ */
+async function loadHouseAccount<Row extends { readonly id: string; readonly kind: string }>(
+  dependencies: ClaudeFallbackDependencies<Row>,
+  config: Extract<ClaudeFallbackConfig, { kind: "on" }>,
+  signal?: AbortSignal,
+): Promise<Row | null> {
+  const row = await dependencies.loadAccount(config.accountId, signal);
+  if (!row || row.id.toLowerCase() !== config.accountId) return null;
+  if (houseAccountKindAllowed(row.kind, config)) return row;
+  logRefusedHouseAccountKind(config.accountId, row.kind);
+  return null;
 }
 
 /** A bound that cannot be computed, or is not a positive number, refuses (fail closed). */

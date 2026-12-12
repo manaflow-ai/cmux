@@ -14,7 +14,10 @@ import {
   fallbackCapCents,
   fallbackModelAllowed,
   FALLBACK_ACCOUNT_ENV,
+  HOUSE_ACCOUNT_KIND_REFUSED,
+  houseAccountKindAllowed,
   NO_PLAN_TASTE_ENV,
+  STAGING_VERCEL_PROJECT_ID,
   GLOBAL_DAILY_BUDGET_CENTS,
   INCLUDED_USAGE_NOTICE,
   UNPRICED_USD_PER_TOKEN,
@@ -307,6 +310,84 @@ describe("house route selection", () => {
     expect((await service.select(NEWCOMER, { ...pick(), excludedAccountIds: [fallbackId] })).kind).toBe("exhausted");
     store.rows.set(fallbackId, { ...store.rows.get(fallbackId)!, state: "disabled" });
     expect(await service.hasActive(NEWCOMER, vmAccess)).toBe(false);
+  });
+});
+
+describe("house route account kind: API keys and Bedrock only outside staging", () => {
+  const OAUTH_TOKEN = "sk-ant-oat01-long-lived-oauth-token-value";
+  const id = "00000000-0000-4000-8000-0000000000aa";
+  const staging = claudeFallbackConfig({ [FALLBACK_ACCOUNT_ENV]: id, VERCEL_ENV: "production", VERCEL_PROJECT_ID: STAGING_VERCEL_PROJECT_ID });
+  const production = claudeFallbackConfig({ [FALLBACK_ACCOUNT_ENV]: id, VERCEL_ENV: "production", VERCEL_PROJECT_ID: "prj_kH8qcuoliyJ2TLI4vMM03rnNVzr4" });
+  const unknown = claudeFallbackConfig({ [FALLBACK_ACCOUNT_ENV]: id });
+  const preview = claudeFallbackConfig({ [FALLBACK_ACCOUNT_ENV]: id, VERCEL_ENV: "preview", VERCEL_PROJECT_ID: "prj_other" });
+
+  test("only the staging project id is staging; production, previews and an unknown deployment are not", () => {
+    expect(staging).toEqual({ kind: "on", accountId: id, staging: true });
+    for (const config of [production, unknown, preview]) expect(config).toEqual({ kind: "on", accountId: id });
+  });
+
+  test("the staging id matches scripts/cloud-vm/projects.mjs", async () => {
+    const { projects } = await import("../scripts/cloud-vm/projects.mjs");
+    expect(projects.staging.projectId).toBe(STAGING_VERCEL_PROJECT_ID);
+  });
+
+  test("API keys and Bedrock pass everywhere; a subscription or unknown kind only on staging", () => {
+    for (const config of [staging, production, unknown, preview] as const) {
+      const on = config as { staging?: true };
+      expect(houseAccountKindAllowed("anthropic_api_key", on)).toBe(true);
+      expect(houseAccountKindAllowed("bedrock", on)).toBe(true);
+      expect(houseAccountKindAllowed("anthropic_oauth", on)).toBe(on.staging === true);
+      expect(houseAccountKindAllowed("some_future_kind", on)).toBe(on.staging === true);
+    }
+  });
+
+  async function oauthHouse() {
+    const ctx = setup();
+    const row = await ctx.plain.add(PLATFORM, "ops", { kind: "anthropic_oauth", token: OAUTH_TOKEN }, "team");
+    return { ...ctx, rowId: row.id };
+  }
+
+  test("a subscription row in production or an unknown deployment: refused (today's answer), logged without the token", async () => {
+    for (const env of [{ VERCEL_ENV: "production", VERCEL_PROJECT_ID: "prj_kH8qcuoliyJ2TLI4vMM03rnNVzr4" }, {}]) {
+      const { service, setConfig, rowId } = await oauthHouse();
+      const bound = mock(() => 10);
+      setConfig(claudeFallbackConfig({ [FALLBACK_ACCOUNT_ENV]: rowId, ...env }));
+      const errors: string[] = [];
+      const original = console.error;
+      console.error = (...args: unknown[]) => { errors.push(args.map(String).join(" ")); };
+      try {
+        expect(await service.select(NEWCOMER, pick())).toEqual({ kind: "none" });
+        expect(await service.select(NEWCOMER, { ...pick(), reserveCents: bound })).toEqual({ kind: "none" });
+        expect(await service.hasActive(NEWCOMER, vmAccess)).toBe(false);
+      } finally {
+        console.error = original;
+      }
+      expect(bound).not.toHaveBeenCalled();
+      expect(errors.length).toBeGreaterThan(0);
+      for (const line of errors) {
+        expect(line).toContain(HOUSE_ACCOUNT_KIND_REFUSED);
+        expect(line).toContain(rowId);
+        expect(line).not.toContain(OAUTH_TOKEN);
+      }
+    }
+  });
+
+  test("a subscription row on staging is served", async () => {
+    const { service, setConfig, rowId } = await oauthHouse();
+    setConfig(claudeFallbackConfig({ [FALLBACK_ACCOUNT_ENV]: rowId, VERCEL_ENV: "production", VERCEL_PROJECT_ID: STAGING_VERCEL_PROJECT_ID }));
+    const selection = await service.select(NEWCOMER, pick());
+    expect(selection.kind).toBe("selected");
+    expect((selection as { upstream: ClaudeUpstream }).upstream.secret).toEqual({ kind: "anthropic_oauth", token: OAUTH_TOKEN });
+  });
+
+  test("an API key row is served in production and an unknown deployment too", async () => {
+    for (const env of [{ VERCEL_ENV: "production", VERCEL_PROJECT_ID: "prj_kH8qcuoliyJ2TLI4vMM03rnNVzr4" }, {}]) {
+      const { service, setConfig, fallbackId } = await withFallbackAccount();
+      setConfig(claudeFallbackConfig({ [FALLBACK_ACCOUNT_ENV]: fallbackId, ...env }));
+      const selection = await service.select(NEWCOMER, pick());
+      expect(selection.kind).toBe("selected");
+      expect((selection as { upstream: ClaudeUpstream }).upstream.secret).toEqual({ kind: "anthropic_api_key", apiKey: API_KEY });
+    }
   });
 });
 
