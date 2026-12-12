@@ -38,6 +38,8 @@ mod customize_library_tool;
 mod customize_tools;
 mod device_tools;
 mod exec_listing;
+mod iphone_screen;
+mod iphone_target;
 mod iphone_tools;
 mod keybinding_tools;
 mod keys_tools;

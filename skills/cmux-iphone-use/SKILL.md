@@ -1,6 +1,6 @@
 ---
 name: cmux-iphone-use
-description: "cmux iPhone Use, built into cmux. Read this skill before the first step of any request, in a cmux chat or a Claude Code or Codex started in a cmux terminal, to look at or do something on an iPhone or an iOS simulator that this Mac sees: open an app, tap through a flow, type into a field, read the screen, test an iOS build. These are the ip_* tools of the `cmux` MCP server, scripted inside cmux_exec as `ip.tap({...})` (or listed directly as ip_* when cmux lists every tool). There is nothing to install. Prefer it over xcrun simctl io, idb, Appium or any other phone driver for seeing and touching the screen."
+description: "cmux iPhone Use, built into cmux, for a REAL iPhone connected to this Mac (not a simulator). Read this skill before the first step of any request, in a cmux chat or a Claude Code or Codex started in a cmux terminal, to look at or do something on the person's iPhone: open an app, tap through a flow, type into a field, read the screen, check a build on the phone. These are the ip_* tools of the `cmux` MCP server, scripted inside cmux_exec as `ip.tap({...})` (or listed directly as ip_* when cmux lists every tool). There is nothing to install. For an iOS simulator use cmux Computer Use (cu_* tools) instead. Prefer it over devicectl, idb, Appium or any other phone driver for seeing and touching the screen."
 ---
 
 # cmux iPhone Use
@@ -12,18 +12,17 @@ you script them in `cmux_exec` as `await ip.tap({...})` (the same as
 `cmux.ip_tap({...})`); `cmux.docs("ip")` lists them with their rules and
 example scripts. When cmux lists every tool, call `ip_*` directly.
 
-It drives iOS simulators on this Mac and real iPhones connected to it. Nothing
-it does takes the person's focus: no window comes forward, no keystroke goes
-through the Mac's keyboard.
+It drives **real iPhones connected to this Mac**, never a simulator. Simulators
+are driven with Computer Use (the `cu_*` tools, the cmux-computer-use skill). Nothing it does takes the person's focus: no window comes
+forward, no keystroke goes through the Mac's keyboard.
 
 ## How to work
 
-1. `ip_list_phones`: each phone's `id` (`sim:<udid>` for a simulator,
-   `dev:<udid>` for a real phone), name, whether it is ready, and what it can
-   do. `ip_status` says the same for one phone, with why a capability is
-   missing. Pass the id as `phone` to every other call; without it cmux uses
-   the phone this workspace shows, else the booted one. `ip_boot` starts a
-   simulator.
+1. `ip_list_phones`: each connected iPhone's `id` (`dev:<udid>`), name,
+   whether it is ready, and what it can do. `ip_status` says the same for one
+   iPhone, with its drivers and what iPhone Use allows. Pass the id as `phone`
+   to every other call; without it cmux uses the only iPhone connected (with
+   several, the call asks which). Simulators are never listed.
 2. `ip_get_ui_tree` (elements with ids, roles, labels, values and frames) or
    `ip_screenshot` (an image one pixel per point; `full: true` for every
    pixel).
@@ -37,7 +36,12 @@ through the Mac's keyboard.
    taken a moment after it (`observe: false` skips it). `ip_wait` waits up
    to 10 s.
 
-`driver` picks how a real phone is driven (`xctest`, `bluetooth`,
+No iPhone connected: the call is refused with `ip.no_iphone`. Ask the person
+to connect and unlock their iPhone; do not switch to a simulator unless they
+ask for one. A simulator's id or name passed as `phone` is refused with
+`ip.simulator`.
+
+`driver` picks how the iPhone is driven (`xctest`, `bluetooth`,
 `mirroring`); leave it out and cmux picks the one that is ready.
 
 ## Scripting it in one call
@@ -58,7 +62,7 @@ return await ip.screenshot({phone});
 - Only the screenshots your script returns reach you as images.
 - A refused call throws; its error has the code (below).
 
-When the steps are fixed, `ip_batch` runs up to 50 of them on one phone
+When the steps are fixed, `ip_batch` runs up to 50 of them on one iPhone
 (`{"action": "tap", "element": "e1"}`, `{"action": "wait", "ms": 300}`, ...)
 and returns one screenshot at the end. The first failing step stops it; later
 steps are `not_run`.
@@ -68,8 +72,8 @@ steps are `not_run`.
 The person's setting Settings > Computer Use > iPhone Use
 (`iphoneUse.mode`) decides:
 
-- **Approved phones** (default): simulators freely; a real phone asks the
-  person the first time, and they can remember the answer.
+- **Approved phones** (default): an iPhone asks the person the first time,
+  and they can remember the answer.
 - **Ask every time**: every phone asks once per agent session.
 - **Full access**: no questions. **Off**: no phone at all.
 

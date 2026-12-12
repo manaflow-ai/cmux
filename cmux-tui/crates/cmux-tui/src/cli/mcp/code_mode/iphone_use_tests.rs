@@ -30,6 +30,8 @@ fn family_docs_answer_only_the_familys_words() {
     ];
     let none = Map::new();
     assert!(family_docs(&tools, "tap", 10, &none).is_none());
+    // Simulators are Computer Use's: "simulator" never answers with the ip_* tools.
+    assert!(family_docs(&tools, "simulator", 10, &none).is_none());
     assert!(family_docs(&tools[1..], "ip", 10, &none).is_none());
     let answer = family_docs(&tools, "iphone", 10, &none).unwrap_or_default();
     assert_eq!(answer["tools"].as_array().map(Vec::len), Some(1));

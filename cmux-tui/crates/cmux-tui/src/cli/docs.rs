@@ -284,12 +284,13 @@ pub(super) const GUIDES: &[Guide] = &[
         every step (done, failed or not_run) and stopped_at says which step stopped it.",
     },
     Guide {
-        topic: "Drive an iPhone or simulator with cmux iPhone Use (ip_*)",
-        keywords: &["ip", "iphone", "phone", "phones", "simulator", "simulators", "ios"],
-        text: "cmux iPhone Use, built in: the ip_* tools see and drive the iPhones and \
-        simulators this Mac sees, without taking the person's focus; in cmux_exec, \
-        `ip.<tool>(args)` is `cmux.ip_<tool>(args)`. The loop: ip.list_phones (ids sim:<udid>, \
-        dev:<udid>; pass one as phone, or none for the phone this workspace shows), then \
+        topic: "Drive a real iPhone with cmux iPhone Use (ip_*)",
+        keywords: &["ip", "iphone", "iphones", "phone", "phones"],
+        text: "cmux iPhone Use, built in: the ip_* tools see and drive a real iPhone connected \
+        to this Mac (not a simulator; use Computer Use for simulators), without taking the \
+        person's focus; in cmux_exec, `ip.<tool>(args)` is `cmux.ip_<tool>(args)`. The loop: \
+        ip.list_phones (connected iPhones, ids dev:<udid>; pass one as phone, or none for the \
+        only one connected; with none connected a call is refused with ip.no_iphone), then \
         ip.screenshot or ip.get_ui_tree, act, and look again. Coordinates are points from the \
         screen's top-left, the space of ip.screenshot's image (one image pixel per point). Prefer \
         element ids from the tree: `ip.tap({element: e.id})`; `ip.find(tree, {role: \"Button\", \
@@ -298,10 +299,10 @@ pub(super) const GUIDES: &[Guide] = &[
         {hold}, type_text {text} (into the focused field), press_key {key: return|delete|escape|\
         tab|space|up|down|left|right|home|end, modifiers, repeat}, press_button {button: home|\
         lock|volume-up|volume-down|siri|app-switch}, open_url {url}, launch_app {bundle_id}, \
-        boot (a simulator), wait {ms} (scripts have no timers), batch {steps: [{action, ...}]}. \
+        wait {ms} (scripts have no timers), batch {steps: [{action, ...}]}. \
         In a script an acting call skips its screenshot unless you pass observe: true; return \
         an ip.screenshot result to see the screen. ip.status says which inputs and drivers \
-        (xctest, bluetooth, mirroring) a real phone has and what iPhone Use allows; a refused \
+        (xctest, bluetooth, mirroring) the iPhone has and what iPhone Use allows; a refused \
         call (iphone_use_off, phone_never_allowed, approval_denied) is final: tell the person \
         which setting in Settings > Computer Use > iPhone Use would allow it. Never type a \
         password or one-time code; stop before sending, paying, buying, deleting or changing an \

@@ -1,7 +1,7 @@
 interface:
   display_name: "cmux iPhone Use"
-  short_description: "Built-in cmux iPhone Use: see and drive iOS simulators and connected iPhones."
-  default_prompt: "For a task on an iPhone or an iOS simulator, use $cmux-iphone-use (the ip_* tools): it is built into cmux, needs nothing installed, and never takes the person's focus."
+  short_description: "Built-in cmux iPhone Use: see and drive a real iPhone connected to this Mac."
+  default_prompt: "For a task on the person's real iPhone, use $cmux-iphone-use (the ip_* tools): it is built into cmux, needs nothing installed, and never takes the person's focus. Simulators are driven with Computer Use."
 
 policy:
   allow_implicit_invocation: true
