@@ -1041,49 +1041,117 @@ body {
 .md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active) .md-raw-preview {
   display: block;
   cursor: text;
+  container-type: inline-size;
+}
+
+/* Folded, the table is the whole block: the "Front matter" label waits in its top right corner and
+   shows on hover or focus (a click on the table also opens the source). */
+.md-raw-frontmatter.md-raw-has-preview {
+  position: relative;
+}
+
+.md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active) .md-raw-label {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+
+.md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active):is(:hover, :focus-within) .md-raw-label {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Folded on screen, the first row keeps the label's corner free, so the label never covers a value
+   (print hides the label; a narrow pane stacks the row, so its value line is clear of the label). */
+@media screen {
+  .md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active) .md-frontmatter-row:first-child {
+    padding-inline-end: 8em;
+  }
 }
 
 .md-raw-frontmatter.md-raw-has-preview:is(.md-open, .md-active) .md-raw-preview {
   display: none;
 }
 
-.md-frontmatter-table {
-  width: 100%;
+/* The table: a rounded box that clips, a line between rows, mono keys, and mono values for numbers,
+   dates, booleans and links (Vercel's key and value tables). A grid of rows, not a <table>: a
+   collapsed-border table does not clip its corners. The key column fits the longest key up to 14em. */
+.md-frontmatter {
+  display: grid;
+  grid-template-columns: fit-content(14em) minmax(0, 1fr);
+  column-gap: 20px;
   margin: 0;
-  border-collapse: collapse;
+  overflow: hidden;
   border: 1px solid var(--cmux-md-border-color);
-  border-radius: var(--cmux-md-code-radius);
-  font-size: var(--cmux-md-toolbar-font-size);
+  border-radius: 8px;
+  font-size: calc(var(--cmux-md-ui-font-size) * var(--cmux-md-zoom, 1));
   line-height: 1.45;
-}
-
-.md-frontmatter-table th,
-.md-frontmatter-table td {
-  padding: var(--ds-space-1) var(--ds-space-3);
-  border-top: 1px solid var(--cmux-md-border-color);
-  text-align: start;
-  vertical-align: top;
   overflow-wrap: anywhere;
 }
 
-.md-frontmatter-table tr:first-child > * {
-  border-top: 0;
+.md-frontmatter-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  padding: 5px 12px;
 }
 
-.md-frontmatter-table th {
-  width: 1%;
-  white-space: nowrap;
-  font-weight: 600;
+.md-frontmatter-row + .md-frontmatter-row {
+  border-top: 1px solid var(--cmux-md-border-color);
+}
+
+.md-frontmatter-key {
+  min-width: 0;
+  margin: 0;
   color: var(--cmux-md-muted-color);
-  background: var(--cmux-md-code-background);
+  font-family: var(--cmux-md-code-font-family);
+  font-size: 0.923em;
+}
+
+.md-frontmatter-value {
+  min-width: 0;
+  margin: 0;
+  color: var(--cmux-md-text-color);
+}
+
+.md-frontmatter-row[data-lead] .md-frontmatter-value {
+  font-weight: 600;
+}
+
+.md-frontmatter-row:is([data-kind="number"], [data-kind="date"], [data-kind="bool"], [data-kind="url"])
+  .md-frontmatter-value {
+  font-family: var(--cmux-md-code-font-family);
+  font-size: 0.923em;
+  font-variant-numeric: tabular-nums;
+}
+
+.md-frontmatter-row[data-kind="empty"] .md-frontmatter-value {
+  color: var(--cmux-md-faint-color);
 }
 
 .md-frontmatter-item {
   display: inline-block;
-  margin: 0 var(--ds-space-1) var(--grid-half-step) 0;
-  padding: 0 var(--ds-space-2);
+  margin: 1px 4px 1px 0;
+  padding: 0 6px;
   border-radius: var(--ds-radius-control);
   background: var(--cmux-md-accent-background);
+  font-size: 0.923em;
+  line-height: 1.55;
+}
+
+/* A narrow pane stacks each key over its value. */
+@container (max-width: 380px) {
+  .md-frontmatter {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active) .md-frontmatter-row:first-child {
+    padding-inline-end: 12px;
+  }
 }
 
 .md-raw-preview img {
