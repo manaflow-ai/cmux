@@ -143,13 +143,21 @@ pub fn team_requirement(id: &str, team: &str) -> String {
     )
 }
 
-/// The designated requirement in `codesign -d -r-`'s output (`designated => <requirement>`).
+/// The designated requirement in `codesign -d -r-`'s output: the explicit one the signature
+/// carries (`designated => <requirement>`), else the implicit one codesign derives and prints as
+/// a comment (`# designated => <requirement>`). An ad hoc signature (a DEV build's) carries no
+/// explicit one; its implicit requirement is its own `cdhash H"..."`, the exact code, which is
+/// what `SecCodeCopyDesignatedRequirement` gives the app's `SignedHelperStaging` for the same
+/// bundle (and what `app try` expects to read for an ad hoc helper, try_cmd/helper.rs).
 pub fn parse_designated(output: &str) -> Option<String> {
-    output
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("designated =>"))
-        .map(|requirement| requirement.trim().to_owned())
-        .filter(|requirement| !requirement.is_empty())
+    let find = |prefix: &str| {
+        output
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(prefix))
+            .map(|requirement| requirement.trim().to_owned())
+            .filter(|requirement| !requirement.is_empty())
+    };
+    find("designated =>").or_else(|| find("# designated =>"))
 }
 
 /// `app`'s own designated requirement, as `codesign -d -r-` prints it. A copy checked against

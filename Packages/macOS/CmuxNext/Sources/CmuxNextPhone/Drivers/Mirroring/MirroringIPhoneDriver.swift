@@ -40,6 +40,7 @@ public struct MirroringHostError: Error, Sendable, Hashable, CustomStringConvert
     /// A refusal as the daemon passes it on ("<code>: <message>", sometimes inside a longer text); a
     /// text with no code reads as ``unavailable``.
     public static func parse(_ text: String) -> MirroringHostError {
+        let text = HostRefusalText.body(text)
         let codes = ["mirroring_not_running", "mirroring_no_window", "mirroring_in_use", "mirroring_not_connected",
                      "permission", "bad_request", "failed",
                      "worker_unavailable", "unknown_method", "origin.forbidden"]

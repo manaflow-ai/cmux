@@ -192,6 +192,12 @@ private final class FakeMirroringHost: MirroringHosting {
         let off = MirroringHostError.parse("this cmux has no cmux Remote (the daemon does not run it)")
         #expect(off.code == MirroringHostError.unavailable)
         #expect(await MirroringIPhoneDriver(host: FakeMirroringHost(refusal: off), mirroredPhone: Self.anyPhone, knownScreen: Self.unknown).readiness(udid) == .unavailable(MirroringStrings.helperOff))
+        // The app's daemon call wraps the refusal ("remote-host-call failed: ... [code]"): its "failed: " is not the
+        // helper's code, and a worker that did not start is the helper being off.
+        let notStarted = MirroringHostError.parse("remote-host-call failed: unavailable: cmux couldn't start Computer Use. Restart cmux. [remote_host_unavailable]")
+        #expect(notStarted.code == MirroringHostError.unavailable)
+        let wrapped = MirroringHostError.parse("remote-host-call failed: permission: Screen Recording permission is not granted [remote_host_unavailable]")
+        #expect(wrapped == MirroringHostError(code: "permission", message: "Screen Recording permission is not granted"))
     }
 
     @Test func aTapMeasuresTheScreenOnceThenPostsSteps() async throws {

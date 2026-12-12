@@ -297,3 +297,16 @@ fn requirements_read_and_write_as_codesign_does() {
     );
     assert_eq!(parse_designated("Executable=/x\n"), None);
 }
+
+/// An ad hoc signed helper (every fleet DEV build's, 2026-12-12 `iphone-use-preview5`): codesign
+/// prints only the implicit requirement, its own cdhash. The daemon staged nothing ("it has no
+/// designated requirement") and Computer Use and iPhone Use never started in the DEV build.
+#[test]
+fn an_ad_hoc_signature_reads_its_implicit_cdhash_requirement() {
+    let printed = "Executable=/x/cmux DEV Helper.app/Contents/MacOS/cmux-screen-sharing\n# designated => cdhash H\"5b8c1b63d39151a1bbff246dd34248d8485db1be\"\n";
+    assert_eq!(
+        parse_designated(printed).as_deref(),
+        Some("cdhash H\"5b8c1b63d39151a1bbff246dd34248d8485db1be\"")
+    );
+    assert_eq!(parse_designated("# designated =>\n"), None);
+}

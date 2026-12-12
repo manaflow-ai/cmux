@@ -42,6 +42,19 @@ import Testing
                                                 + "from an older cmux and does not serve iphone-bluetooth; update cmux")
         #expect(outdated.code == BluetoothHostError.outdated)
         #expect(await Self.driver(FakeBluetoothHost(refusal: outdated)).readiness("UDID") == .unavailable(BluetoothStrings.helperOutdated))
+        // As the app's daemon call throws it (DaemonError.command, 2026-12-12 iphone-use-preview5, whose helper the
+        // daemon did not stage): its "failed: " is the call's, not the helper's `failed`, so the step is the helper's,
+        // never "this Mac's Bluetooth can't act as a keyboard".
+        let notStarted = BluetoothHostError.parse("remote-host-call failed: unavailable: cmux couldn't start Computer Use. "
+                                                  + "Restart cmux. [remote_host_unavailable]")
+        #expect(notStarted.code == BluetoothHostError.unavailable)
+        #expect(await Self.driver(FakeBluetoothHost(refusal: notStarted)).readiness("UDID") == .unavailable(BluetoothStrings.helperOff))
+        let wrappedOutdated = BluetoothHostError.parse("remote-host-call failed: helper_outdated: the Computer Use helper this cmux "
+                                                       + "runs is from an older cmux [remote_host_unavailable]")
+        #expect(wrappedOutdated.code == BluetoothHostError.outdated)
+        #expect(!wrappedOutdated.message.contains("[remote_host_unavailable]"))
+        let helperFailed = BluetoothHostError.parse("remote-host-call failed: failed: bluetoothd refused the HID record [remote_host_unavailable]")
+        #expect(helperFailed == BluetoothHostError(code: "failed", message: "bluetoothd refused the HID record"))
         for step in [BluetoothStrings.pair, BluetoothStrings.connectCable, BluetoothStrings.permission, BluetoothStrings.helperOff,
                      BluetoothStrings.unavailable, BluetoothStrings.helperOutdated] {
             #expect(!step.contains("\n") && step.count <= 120, "\(step)")
