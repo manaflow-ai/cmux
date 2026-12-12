@@ -2597,14 +2597,144 @@ final class MenuBarIconDebugSettingsTests: XCTestCase {
 }
 
 @MainActor
+struct MenuBarIconRendererTests {
+    @Test(arguments: [0, 1, 9, 10])
+    func imageSizeStaysFixed(unreadCount: Int) throws {
+        let image = try image(unreadCount: unreadCount)
 
+        #expect(image.size == NSSize(width: 18, height: 18))
+        #expect(image.isTemplate)
+    }
 
-final class MenuBarIconRendererTests: XCTestCase {
-    func testImageWidthDoesNotShiftWhenBadgeAppears() {
-        let noBadge = MenuBarIconRenderer.makeImage(unreadCount: 0)
-        let withBadge = MenuBarIconRenderer.makeImage(unreadCount: 2)
+    @Test
+    func unbadgedGlyphIsCentered() throws {
+        let bitmap = try bitmap(unreadCount: 0)
+        let occupiedColumns = (0..<bitmap.pixelsWide).filter { x in
+            (0..<bitmap.pixelsHigh).contains { y in
+                (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5
+            }
+        }
+        let leftInset = try #require(occupiedColumns.first)
+        let rightInset = bitmap.pixelsWide - 1 - (try #require(occupiedColumns.last))
 
-        XCTAssertEqual(noBadge.size.width, 18, accuracy: 0.001)
-        XCTAssertEqual(withBadge.size.width, 18, accuracy: 0.001)
+        #expect(abs(leftInset - rightInset) <= 1)
+    }
+
+    @Test(arguments: [1, 9, 10])
+    func badgeDoesNotMoveGlyph(unreadCount: Int) throws {
+        let unbadged = try bitmap(unreadCount: 0)
+        let badged = try bitmap(unreadCount: unreadCount)
+        #expect(badged.pixelsWide == unbadged.pixelsWide)
+        #expect(badged.pixelsHigh == unbadged.pixelsHigh)
+
+        // The lower half contains only the arrow, below the unread count.
+        for y in (unbadged.pixelsHigh / 2)..<unbadged.pixelsHigh {
+            for x in 0..<unbadged.pixelsWide {
+                let before = try #require(unbadged.colorAt(x: x, y: y)).alphaComponent
+                let after = try #require(badged.colorAt(x: x, y: y)).alphaComponent
+                #expect(abs(before - after) < 0.01)
+            }
+        }
+    }
+
+    @Test(arguments: 1...10)
+    func badgeRemainsSeparateFromGlyph(unreadCount: Int) throws {
+        let unbadged = try bitmap(unreadCount: 0)
+        let badged = try bitmap(unreadCount: unreadCount)
+        let pixels = try badgePixels(in: badged, comparedTo: unbadged)
+        var touchesGlyph = false
+        for (x, y) in pixels {
+            for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let neighborX = x + dx, neighborY = y + dy
+                guard (0..<unbadged.pixelsWide).contains(neighborX),
+                      (0..<unbadged.pixelsHigh).contains(neighborY) else { continue }
+                let alpha = try #require(unbadged.colorAt(x: neighborX, y: neighborY)).alphaComponent
+                touchesGlyph = touchesGlyph || alpha > 0.3
+            }
+        }
+        #expect(!pixels.isEmpty)
+        #expect(!touchesGlyph)
+    }
+
+    @Test
+    func badgePixelDetectionIncludesOpaqueOverlap() throws {
+        func makeBitmap() throws -> NSBitmapImageRep {
+            let bitmap = try #require(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 1,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ))
+            bitmap.setColor(NSColor(deviceRed: 0, green: 0, blue: 0, alpha: 1), atX: 0, y: 0)
+            for x in 1...2 {
+                bitmap.setColor(NSColor(deviceRed: 0, green: 0, blue: 0, alpha: 0), atX: x, y: 0)
+            }
+            return bitmap
+        }
+        let unbadged = try makeBitmap()
+        let badged = try makeBitmap()
+        let ink = NSColor(deviceRed: 0, green: 0, blue: 1, alpha: 1)
+        badged.setColor(ink, atX: 0, y: 0)
+        badged.setColor(ink, atX: 2, y: 0)
+
+        let pixels = try badgePixels(in: badged, comparedTo: unbadged)
+        #expect(pixels.contains { $0.x == 0 && $0.y == 0 })
+        #expect(pixels.contains { $0.x == 2 && $0.y == 0 })
+        #expect(pixels.count == 2)
+    }
+
+    @Test
+    func badgeSettingsStayInTheirDefaultsSuite() throws {
+        let suiteName = "MenuBarIconRendererTests.Override.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(20, forKey: MenuBarIconDebugSettings.badgeRectXKey)
+
+        let image = MenuBarIconRenderer.makeImage(unreadCount: 1, defaults: defaults)
+        let cgImage = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let hiddenBadge = NSBitmapImageRep(cgImage: cgImage)
+        let unbadged = try bitmap(unreadCount: 0)
+        let visibleBadge = try bitmap(unreadCount: 1)
+
+        #expect(try badgePixels(in: hiddenBadge, comparedTo: unbadged).isEmpty)
+        #expect(try !badgePixels(in: visibleBadge, comparedTo: unbadged).isEmpty)
+    }
+
+    private func badgePixels(
+        in badged: NSBitmapImageRep,
+        comparedTo unbadged: NSBitmapImageRep
+    ) throws -> [(x: Int, y: Int)] {
+        try #require(badged.pixelsWide == unbadged.pixelsWide)
+        try #require(badged.pixelsHigh == unbadged.pixelsHigh)
+        var pixels: [(x: Int, y: Int)] = []
+        for y in 0..<badged.pixelsHigh {
+            for x in 0..<badged.pixelsWide {
+                let before = try #require(unbadged.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+                let after = try #require(badged.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+                // Badge ink over an opaque glyph changes color without changing alpha.
+                let differences = [
+                    abs(after.alphaComponent - before.alphaComponent),
+                    abs(after.redComponent * after.alphaComponent - before.redComponent * before.alphaComponent),
+                    abs(after.greenComponent * after.alphaComponent - before.greenComponent * before.alphaComponent),
+                    abs(after.blueComponent * after.alphaComponent - before.blueComponent * before.alphaComponent),
+                ]
+                if differences.contains(where: { $0 > 0.3 }) {
+                    pixels.append((x, y))
+                }
+            }
+        }
+        return pixels
+    }
+
+    private func bitmap(unreadCount: Int) throws -> NSBitmapImageRep {
+        let image = try image(unreadCount: unreadCount)
+        let cgImage = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        return NSBitmapImageRep(cgImage: cgImage)
+    }
+
+    private func image(unreadCount: Int) throws -> NSImage {
+        let suiteName = "MenuBarIconRendererTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        return MenuBarIconRenderer.makeImage(unreadCount: unreadCount, defaults: defaults)
     }
 }
