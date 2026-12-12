@@ -268,7 +268,7 @@ def test_the_retired_feed_gets_a_signed_handover_card_and_no_build():
 
 def test_rc_app_build_avoids_bespoke_xl_builder_label():
     # rc/* app builds must not pin a bespoke 2-host label (glaeda-nightly-only-xl-builder),
-    # which repeatedly stranded attempt 1 on ultra2-glaeda-nightly-only-xl-4 with steps: [].
+    # which can strand attempt 1 before steps start when that narrow pool is unhealthy.
     route = next(line for line in job_block("build-nightly-app").splitlines() if "runs-on:" in line)
     assert "glaeda-nightly-only-xl-builder" not in route
     assert route.endswith("vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
@@ -323,6 +323,11 @@ def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
         "verify-final-dmg-nightly",
     ):
         block = job_block(job_name)
+        m = re.search(r"runs-on:\s*\*([A-Za-z0-9_-]+)", block)
+        if m:
+            anc = re.search(rf"&{re.escape(m.group(1))}\s+(.+)", WORKFLOW)
+            if anc:
+                block = block + "\n" + anc.group(1)
         assert "needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER" in block, (
             f"{job_name} must route rc/* runs to CI_NIGHTLY_ONLY_RUNNER"
         )
