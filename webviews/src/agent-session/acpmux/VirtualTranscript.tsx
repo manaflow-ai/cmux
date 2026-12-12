@@ -2006,13 +2006,19 @@ function TranscriptView({
     };
     // A typed edit's growth starts in the field's own observer (fieldGrowth.ts, deferred): told first in that round, the dock already holds the field at natural height. Taken here, rows glided on the fold's curve and led the field by 5 to 7 px (transcript-composer-grow-anchor). The growth event in the same round takes it on the field's curve instead; a change no growth claims by the next frame is taken then.
     let waitedForGrowth = 0;
+    /// Growth events heard, so a wait for one knows whether it came.
+    let growths = 0;
     const resized = () => {
-      if (!growth && growthPendingIn(dock)) {
-        if (!waitedForGrowth)
+      // A growth that already landed (its room still deferred, waiting for the idle lane) claims no new edit: taken here, the room read the field at the new line's height, the rows glided there, and the edit's growth then rode them up by the same line again, a line over the composer until a later glide brought them back (list/listDockMotion.ts; Leo, 2026-12-12: "the transcript keeps bouncing... esp at high load").
+      const growthMoving = !!growth && growth.field.isConnected && growth.field.getAnimations().length > 0;
+      if (growthPendingIn(dock) && !growthMoving) {
+        if (!waitedForGrowth) {
+          const heard = growths;
           waitedForGrowth = requestAnimationFrame(() => {
             waitedForGrowth = 0;
-            if (!growth) resized();
+            if (growths === heard) resized();
           });
+        }
         return;
       }
       const rows = thread.current;
@@ -2029,7 +2035,12 @@ function TranscriptView({
           return;
         }
       }
-      takeRoom();
+      // The field changed height with no motion of its own while its room waited: the rows move with it in the same frame, not on a glide (list/listDockMotion.ts).
+      const snapped =
+        deferred && growth && !ownClock && growth.field.isConnected && growth.field.getAnimations().length === 0
+          ? Math.abs(growth.to - growth.field.getBoundingClientRect().height)
+          : 0;
+      takeRoom(snapped);
       if (!rows || growth || asksFolding() || ownClock) {
         take();
         return;
@@ -2094,7 +2105,7 @@ function TranscriptView({
       return move;
     };
     /// The room takes the field's height now, in one render: the rows' rise is dropped in the same task, so the frame draws them where the rise left them. A growth still moving goes on on its own curve from where the rows are drawn.
-    function takeRoom() {
+    function takeRoom(snapped = 0) {
       const growing = deferred;
       if (!growing) return;
       deferred = undefined;
@@ -2122,7 +2133,8 @@ function TranscriptView({
         playRise(rows, growing.detail, growthTranslate(growing.detail, delta), "none");
         return;
       }
-      // Landed: the rise drew the rows where the room puts them, so this moves nothing; a stack that read otherwise (a row that came meanwhile) glides the rest on the fold's clock.
+      // Landed: the rise drew the rows where the room puts them, so this moves nothing; a stack that read otherwise (a row that came meanwhile) glides the rest on the fold's clock. A field that moved with no motion (`snapped`) takes the rows with it at once.
+      if (snapped >= 0.5 && Math.abs(Math.abs(delta) - snapped) < 1) return;
       const ms = foldMs(rows);
       if (!(ms > 0)) return;
       const move = rows.animate([{ translate: `0 ${delta}px` }, { translate: "0 0" }], {
@@ -2166,6 +2178,7 @@ function TranscriptView({
         }
         detail.outside.claim();
       }
+      growths++;
       growth = { field: target, to: detail.to };
       // After the edit's own task (ProseMirror update, composer render), before the frame.
       queueMicrotask(() => {
@@ -2187,9 +2200,9 @@ function TranscriptView({
           playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
           return;
         }
-        // Else as it always played: the room takes the end height now and the rows go home from where they are drawn.
-        takeRoom();
+        // Else as it always played: the room takes the end height now and the rows go home from where they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same render, with no rise replayed between (list/listDockMotion.ts).
         const before = rows.getBoundingClientRect().top;
+        deferred = undefined;
         rowsMove?.cancel();
         rowsMove = undefined;
         take();

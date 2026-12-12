@@ -56,7 +56,7 @@ pub enum BgCmd {
     },
     /// Print a background task's output (the last 64 KiB by default).
     Output {
-        /// The task's id (`bg-…`), from `bg start` or `bg list`.
+        /// The task's id (`bg-…`, or its reference `bg:…`), from `bg start` or `bg list`.
         id: String,
         /// Start at this byte (the `nextByte` of an earlier read, with --json).
         #[arg(long)]
@@ -68,7 +68,7 @@ pub enum BgCmd {
     /// Stop a background task you started: SIGTERM, then SIGKILL after 5 s.
     /// Another caller's task is refused and left running.
     Stop {
-        /// The task's id (`bg-…`), from `bg start` or `bg list`.
+        /// The task's id (`bg-…`, or its reference `bg:…`), from `bg start` or `bg list`.
         id: String,
     },
 }
@@ -177,23 +177,27 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
                 }),
             )
         }
-        BgCmd::List { all, running, ids } => (
-            method::MUX_BG_LIST,
-            json!({
-                "sessionId": session,
-                "all": all,
-                "running": running.then_some(true),
-                "ids": (!ids.is_empty()).then_some(ids),
-                "callerSubagent": caller_subagent,
-                "callerLead": caller_lead,
-                "callerUnknown": caller_unknown,
-            }),
-        ),
+        BgCmd::List { all, running, ids } => {
+            let ids: Vec<String> =
+                ids.iter().map(|i| crate::bg_hook::task_id_from_ref(i)).collect();
+            (
+                method::MUX_BG_LIST,
+                json!({
+                    "sessionId": session,
+                    "all": all,
+                    "running": running.then_some(true),
+                    "ids": (!ids.is_empty()).then_some(ids),
+                    "callerSubagent": caller_subagent,
+                    "callerLead": caller_lead,
+                    "callerUnknown": caller_unknown,
+                }),
+            )
+        }
         BgCmd::Output { id, from_byte, max_bytes } => (
             method::MUX_BG_OUTPUT,
             json!({
                 "sessionId": session,
-                "id": id,
+                "id": crate::bg_hook::task_id_from_ref(&id),
                 "fromByte": from_byte,
                 "maxBytes": max_bytes,
                 "callerSubagent": caller_subagent,
@@ -205,7 +209,7 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
             method::MUX_BG_STOP,
             json!({
                 "sessionId": session,
-                "id": id,
+                "id": crate::bg_hook::task_id_from_ref(&id),
                 "callerSubagent": caller_subagent,
                 "callerLead": caller_lead,
                 "callerUnknown": caller_unknown,
