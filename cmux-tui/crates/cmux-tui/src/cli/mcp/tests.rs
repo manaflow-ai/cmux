@@ -1842,6 +1842,15 @@ fn code_mode_lists_only_exec_and_a_script_reaches_every_tool() {
     // Scripts search the underlying catalog with cmux.docs; the durable-run
     // lifecycle tool is one of them (`cmux.cmux_workflow`), not a listing of its own.
     assert_eq!(names, ["cmux_exec"]);
+    // The CLI's help describes the same default listing and discovery path.
+    let [english, japanese] = messages::all();
+    assert!(english.usage.contains("one tool by default, cmux_exec"));
+    assert!(japanese.usage.contains("cmux_exec の 1 つ"));
+    for help in [english, japanese] {
+        assert!(help.usage.contains("cmux.docs(\"query\")"));
+        assert!(help.usage.contains("--all-tools"));
+        assert!(!help.usage.contains("cmux_docs"));
+    }
     assert!(server.list().iter().any(|tool| tool["name"] == "cmux_workflow"));
     // cmux_exec stays in Claude Code's prompt.
     assert_eq!(tools[0]["_meta"]["anthropic/alwaysLoad"], json!(true), "{}", tools[0]);
