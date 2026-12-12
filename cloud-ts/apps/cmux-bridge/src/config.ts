@@ -95,9 +95,13 @@ export async function backendEnv(
   return url ? { ...env, CMUX_CLOUD_V2_URL: url } : env;
 }
 
-/** `cmux` beside this program (an app bundle keeps both in one folder): how a program started by hand signs in. */
-export function cmuxBeside(exe = process.execPath): string[] | undefined {
-  const beside = join(dirname(exe), "cmux");
+/**
+ * `cmux` beside this program (an app bundle keeps both in one folder): how a program started by hand signs in.
+ * CMUX_CLI names it outright: the app downloads this program on first use into a cache folder that has no
+ * `cmux` (cmux-tui-core tool_packs.rs sets it to the app's bin/cmux).
+ */
+export function cmuxBeside(exe = process.execPath, env: Record<string, string | undefined> = process.env): string[] | undefined {
+  const beside = env.CMUX_CLI || join(dirname(exe), "cmux");
   return existsSync(beside) ? [beside, "--json", "auth", "token"] : undefined;
 }
 
