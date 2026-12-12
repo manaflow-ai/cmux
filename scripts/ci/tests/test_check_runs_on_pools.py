@@ -121,6 +121,7 @@ class WorkflowTests(unittest.TestCase):
             """, name="language-boundaries.yml")
         self.assertEqual(found, [])
 
+    @unittest.skipUnless(WORKFLOW_DIR.is_dir(), "cmux-infra's .github/workflows: not above cmux's copy")
     def test_repository_workflows_have_no_hits(self):
         self.assertEqual(module.hits(module.workflow_files([str(WORKFLOW_DIR)])), [])
 
@@ -150,6 +151,7 @@ class HostedLabelTests(unittest.TestCase):
                      "blacksmith-6vcpu-macos-26 # macos-26 named in a comment"):
             self.assertEqual(hosted.hosted_labels(text), [], text)
 
+    @unittest.skipUnless(WORKFLOW_DIR.is_dir(), "cmux-infra's .github/workflows: not above cmux's copy")
     def test_repository_workflows_reach_no_hosted_label(self):
         self.assertEqual(hosted.hits(module.workflow_files([str(WORKFLOW_DIR)])), [])
 

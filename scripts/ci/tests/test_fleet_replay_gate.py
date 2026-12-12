@@ -7,8 +7,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / "cmux/scripts/ci/fleet_replay_gate.py"
+WORKFLOW = ROOT / ".github/workflows/fleet-replay-gate.yml"
 
 
+# cmux-infra's own workflow and tree: in cmux's copy (scripts/ci/tests) ROOT is above the checkout and none of it is
+# there (cmux#81557's changed-test run, 2026-12-12: FileNotFoundError on .github/workflows/fleet-replay-gate.yml).
+@unittest.skipUnless(WORKFLOW.is_file(), "cmux-infra's fleet-replay-gate.yml: runs in cmux-infra, not in cmux's copy")
 class FleetReplayGateTests(unittest.TestCase):
     def test_workflow_has_non_empty_runner_fallback(self):
         workflow = (ROOT / ".github/workflows/fleet-replay-gate.yml").read_text(encoding="utf-8")

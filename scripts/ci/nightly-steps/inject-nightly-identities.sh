@@ -87,9 +87,9 @@ sync_channel_icon() {
   [ -n "$want_icon" ] || return 0
 
   local resources_dir="$app_bundle/Contents/Resources"
-  local current_icon_name current_icon_file
-  current_icon_name="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconName" "$app_plist" 2>/dev/null || true)"
-  current_icon_file="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$app_plist" 2>/dev/null || true)"
+  local current_icon_name="" current_icon_file=""
+  [ -f "$app_plist" ] && current_icon_name="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconName" "$app_plist" 2>/dev/null || true)"
+  [ -f "$app_plist" ] && current_icon_file="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$app_plist" 2>/dev/null || true)"
   if [ "$current_icon_name" = "$want_icon" ] && [ "$current_icon_file" = "$want_icon" ] && [ -s "$resources_dir/${want_icon}.icns" ]; then
     return 0
   fi
