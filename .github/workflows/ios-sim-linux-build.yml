@@ -31,9 +31,7 @@ on:
         required: false
         default: false
 
-permissions:
-  contents: read
-  actions: write  # a superseded build cancels its own run (exit 76 below)
+permissions: {}
 
 concurrency:
   group: ios-sim-linux-build-${{ inputs.ref || github.ref }}
@@ -57,6 +55,7 @@ jobs:
     # The literal fallback never schedules: the job's if: skips outside manaflow-ai and when the variable is unset.
     permissions:
       contents: read
+      actions: write  # a superseded build cancels its own run (exit 76 below)
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
@@ -75,6 +74,28 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "building $sha"
 
+      # A packed cmux-ctl-linux-x64 slot runs these steps on a pool machine with no ~/.local/bin/cmux-ci (the gateway
+      # Mac before #78954 had one; run 48973380617 failed "cmux-ci is not installed"), so the job fetches the
+      # controller's client, sha256-checked, from this workflow's own commit: inputs.ref may predate the action.
+      - name: Checkout the fleet client action
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/actions/fleet-client
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/fleet_ios_build.py
+            scripts/ci/deadline_http.py
+          sparse-checkout-cone-mode: false
+
+      - uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+
       # Exit 0 is all three files (every product compiled, linked and assembled), 1 a failed build of this commit,
       # anything else no answer from the fleet.
       - name: Build on the build fleet
@@ -90,6 +111,18 @@ jobs:
           fi
           out="$RUNNER_TEMP/out"
           status=0
+          # The controller refuses a packed slot's tailnet submit, and the client's OIDC retry goes to the ci-step route,
+          # which refuses ios-build ("HTTP 400: job.step_key is required", run 48974409442). The ios-build route takes
+          # this run's OIDC token and builds the token's commit, so a build of this run's own commit goes there
+          # (scripts/ci/fleet_ios_build.py: 0 pass, 1 build red, 2 no answer). Another ref needs the client.
+          if [[ "$SHA" == "$GITHUB_SHA" ]]; then
+            python3 scripts/ci/fleet_ios_build.py --what sim-products --out "$out" --timeout 3600 --queue-timeout 1800 || status=$?
+            if [[ "$status" == 1 ]]; then echo "::error title=iOS simulator build::the app or its UI tests did not build at $SHA"; exit 1; fi
+            if [[ "$status" != 0 ]]; then echo "::error title=build fleet::no answer from the build fleet (exit $status); re-run the job"; exit 1; fi
+            ls -la "$out"
+            echo "OUT=$out" >> "$GITHUB_ENV"
+            exit 0
+          fi
           # Base-verdict is reserved for the controller's verified GitHub Actions submitter. This gateway's
           # deployed client can expose the option while submitting a different identity, which the controller rejects
           # before queueing. Use the supported PR rank instead, and keep the default for older clients.
@@ -160,6 +193,8 @@ jobs:
   # Mac is not asked again. A miss, or any failure here, leaves the Mac render to shots-fleet as before.
   parity-key:
     name: Look up the screen-parity goldens by input key
+    permissions:
+      contents: read
     if: >-
       github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' &&
       (inputs.screens || startsWith(github.ref_name, 'lane/ios-sim-linux-screen-parity'))
@@ -276,7 +311,14 @@ jobs:
           sparse-checkout: |
             cmux-next-ios/verify/screen-parity
             .gitmodules
+            .github/actions/fleet-client
+            /scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      # shots.sh fleet runs the client; the packed slot's pool machine has none installed (see build-fleet).
+      - uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: Take the shots on the fleet
         id: shots
         env:
@@ -315,6 +357,8 @@ jobs:
   # shots-fleet is continue-on-error, so its result reads success even when it failed: gate on its rendered output.
   file-goldens:
     name: File the screen-parity goldens under their input key
+    permissions:
+      contents: read
     needs: [parity-key, shots-fleet]
     if: >-
       !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && needs.shots-fleet.outputs.rendered == 'true' &&
