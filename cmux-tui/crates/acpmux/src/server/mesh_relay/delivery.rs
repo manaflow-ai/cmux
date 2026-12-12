@@ -13,11 +13,30 @@ pub(super) async fn run(
     client: Arc<dyn MeshHub>,
     beat: Arc<Beat>,
     in_flight: Arc<StdMutex<HashSet<String>>>,
+    parking: Arc<Parking>,
     bound: Duration,
     is_read: bool,
 ) {
+    let id = message.message_id.as_str();
+    // Parked on a cause that still holds: its lease brings it back again.
+    if parking.waits(id, Instant::now(), |cause| cause.holds(&hub)) {
+        in_flight.lock_or_recover().remove(id);
+        return;
+    }
     let delivery = async {
-        let ack = deliver(&hub, &message, control.as_ref(), own_id.as_deref()).await;
+        let (ack, cause) =
+            deliver_noting(&hub, &message, control.as_ref(), own_id.as_deref()).await;
+        match cause {
+            Some(cause) => {
+                if parking.park(id, cause.clone(), Instant::now()) {
+                    tracing::info!(
+                        "mesh relay: {id} waits until {cause}, or {} min",
+                        park::RECHECK.as_secs() / 60
+                    );
+                }
+            }
+            None => parking.clear(id),
+        }
         // A started session is in the hub's address book before its sender hears the start went
         // through.
         if message.kind == Kind::Control
