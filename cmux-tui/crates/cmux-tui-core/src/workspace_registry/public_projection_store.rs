@@ -740,6 +740,28 @@ impl WorkspaceRegistry {
             .public_agent_projections(terminal, state)
     }
 
+    /// Remove a terminal's durable agent projection when its runtime surface is
+    /// already gone. A screen-detected process exit can arrive after restart,
+    /// before the terminal is materialized again, so the normal surface report
+    /// path cannot perform this cleanup.
+    pub(crate) fn delete_agent_projection_for_terminal(
+        &self,
+        terminal_id: &TerminalPublicId,
+    ) -> anyhow::Result<bool> {
+        let db = self.connection.get();
+        let transaction = db.unchecked_transaction()?;
+        let deleted = transaction.execute(
+            "DELETE FROM resource_agent_projections WHERE terminal_id = ?1",
+            [terminal_id.as_str()],
+        )?;
+        transaction.execute(
+            "DELETE FROM resource_agent_hook_state WHERE terminal_id = ?1",
+            [terminal_id.as_str()],
+        )?;
+        transaction.commit()?;
+        Ok(deleted != 0)
+    }
+
     pub(crate) fn live_terminal_public_ids(&self) -> anyhow::Result<HashSet<TerminalPublicId>> {
         let db = self.connection.get();
         ProjectionReader { db: &db, session_id: &self.session_id }.live_terminal_public_ids()
