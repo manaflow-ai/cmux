@@ -240,6 +240,8 @@ RULE_WALL_CLOCK_EXPIRY = "wall-clock-expiry"
 RULE_FLOCK_RELEASED_BY_CLOSE = "flock-released-by-close"
 RULE_EXEC_OF_FILE_WRITTEN_IN_PROCESS = "exec-of-a-file-written-in-process"
 RULE_EXIT_TRAP_RERAISE_ORDER = "exit-trap-reraise-order"
+RULE_LONG_DEADLINE_WAIT = "long-deadline-wait"
+RULE_REAL_WEBKIT_LOAD = "real-webkit-load"
 
 ALL_RULES = (
     RULE_ASSERT_ON_DURATION,
@@ -259,6 +261,8 @@ ALL_RULES = (
     RULE_FLOCK_RELEASED_BY_CLOSE,
     RULE_EXEC_OF_FILE_WRITTEN_IN_PROCESS,
     RULE_EXIT_TRAP_RERAISE_ORDER,
+    RULE_LONG_DEADLINE_WAIT,
+    RULE_REAL_WEBKIT_LOAD,
 )
 RUST_RULES = (RULE_WALL_CLOCK_EXPIRY, RULE_FLOCK_RELEASED_BY_CLOSE, RULE_EXEC_OF_FILE_WRITTEN_IN_PROCESS)
 GIT_FIXTURE_RULES = (
@@ -4191,6 +4195,42 @@ def detect_wall_clock_window(line: str, path_suffix: str = "") -> bool:
     return bool(_WALL_CLOCK_WINDOW.search(line))
 
 
+# A real-clock deadline of LONG_DEADLINE_SECONDS or more in a Swift test. A wait that long is on work the
+# test does not drive (a WebKit content process, a real link, a peer's answer): on a loaded runner it
+# either takes the whole bound or misses it, so the test passes or fails with the host's load. Answer the
+# work on cue with a fake (a snapshotter, a fake clock, a stub peer) instead. cmux#68439's ios fast
+# verdict failed TabCardPreviewTests on a 60 s WebKit poll (run 46319844443). A fake clock's `clock.now`
+# is not matched: only ContinuousClock / SuspendingClock / Date and XCTest's `timeout:`.
+LONG_DEADLINE_SECONDS = 10.0
+_LONG_DEADLINE = re.compile(
+    r"(?:(?:ContinuousClock|SuspendingClock)(?:\(\))?\.now\s*(?:\+\s*|\.advanced\(by:\s*)\.seconds\(\s*([0-9][0-9_.]*)\s*\)"
+    r"|Date\(\)\.addingTimeInterval\(\s*([0-9][0-9_.]*)\s*\)"
+    r"|Date\(timeIntervalSinceNow:\s*([0-9][0-9_.]*)\s*\)"
+    r"|\bwait\(for:[^)]*\btimeout:\s*([0-9][0-9_.]*)\s*\))"
+)
+# A real WebKit page load in a test: the test then waits on a content process the host's load paces.
+_REAL_WEBKIT_LOAD = re.compile(r"\.(?:loadHTMLString|loadFileURL|load)\(\s*(?:\"|URLRequest\b|request\b|html\b|[A-Za-z_]+HTML\b)")
+
+
+def detect_long_deadline_wait(line: str, path_suffix: str) -> bool:
+    """A Swift test's real-clock deadline or XCTest timeout of LONG_DEADLINE_SECONDS or more."""
+    if path_suffix != ".swift":
+        return False
+    for match in _LONG_DEADLINE.finditer(line):
+        value = next(group for group in match.groups() if group is not None)
+        try:
+            if float(value.replace("_", "")) >= LONG_DEADLINE_SECONDS:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def detect_real_webkit_load(line: str, path_suffix: str) -> bool:
+    """A Swift test loading a real page into a WKWebView."""
+    return path_suffix == ".swift" and "webView" in line and bool(_REAL_WEBKIT_LOAD.search(line))
+
+
 def detect_yield_count_poll(lines: list[str], idx: int, path_suffix: str) -> bool:
     """A Swift condition poll bounded by a Task.yield() count, not a deadline."""
     if path_suffix != ".swift" or not _YIELD_COUNT_LOOP_HEADER.search(lines[idx]):
@@ -6074,6 +6114,10 @@ def scan_text(rel_posix: str, text: str) -> list[Finding]:
             findings.append(Finding(rel_posix, line_no, RULE_YIELD_COUNT_POLL, snippet))
         if detect_wall_clock_window(code, suffix):
             findings.append(Finding(rel_posix, line_no, RULE_WALL_CLOCK_WINDOW, snippet))
+        if detect_long_deadline_wait(code, suffix):
+            findings.append(Finding(rel_posix, line_no, RULE_LONG_DEADLINE_WAIT, snippet))
+        if detect_real_webkit_load(code, suffix):
+            findings.append(Finding(rel_posix, line_no, RULE_REAL_WEBKIT_LOAD, snippet))
 
     duration_lines = {f.line for f in findings if f.rule == RULE_ASSERT_ON_DURATION}
     for duration_line in detect_assert_on_duration_through_name(code_lines, suffix):
@@ -7857,6 +7901,28 @@ def _self_test() -> int:
             "tests/sh2.sh",
             "sleep 0.3\nassert \"$actual\" \"$expected\"\n",
             {RULE_SLEEP_THEN_ASSERT},
+        ),
+        # A long real-clock wait on work the test does not drive (cmux#68439, run 46319844443:
+        # TabCardPreviewTests polled 60 s for WebKit). A short bound and a fake clock pass.
+        (
+            "cmux-next-ios/CmuxMobileKit/Tests/KitTests/long_deadline.swift",
+            "        let loadDeadline = ContinuousClock.now + .seconds(60)\n",
+            {RULE_LONG_DEADLINE_WAIT},
+        ),
+        (
+            "cmux-next-ios/CmuxMobileKit/Tests/KitTests/long_xctest_wait.swift",
+            "        wait(for: [loaded], timeout: 30)\n",
+            {RULE_LONG_DEADLINE_WAIT},
+        ),
+        (
+            "cmux-next-ios/CmuxMobileKit/Tests/KitTests/short_deadline.swift",
+            "        let deadline = ContinuousClock.now + .seconds(5)\n        let fake = clock.now + .seconds(90)\n",
+            set(),
+        ),
+        (
+            "cmux-next-ios/CmuxMobileKit/Tests/KitTests/webkit_load.swift",
+            "        page.webView.loadHTMLString(\"<title>docs</title>\", baseURL: nil)\n",
+            {RULE_REAL_WEBKIT_LOAD},
         ),
         # A condition poll bounded by a Task.yield() count, not a deadline
         # (#13903). The observed failure: SimulatorPanelThemeTests, 100 yields.
