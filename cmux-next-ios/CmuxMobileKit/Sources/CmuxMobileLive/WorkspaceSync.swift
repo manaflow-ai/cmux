@@ -49,6 +49,20 @@ public final class WorkspaceSync {
     /// A consumer may draw them where it draws nothing for this Mac, so a long list shows its
     /// first screen after one page instead of after every page.
     @ObservationIgnored public var onFirstRows: (@MainActor (DaemonTree) -> Void)?
+    /// A long list is live while its pages are read (the progressive list): the Mac's events are
+    /// applied to the rows read so far, and each part goes out through `onFirstRows`, which may then
+    /// hold fewer rows than the part before (a workspace closed).
+    @ObservationIgnored public private(set) var progressiveLive = false
+    /// The progressive read met something only a whole list sorts out: its events wait, as before.
+    @ObservationIgnored private var progressiveBroken = false
+    /// Lists longer than this are read progressively.
+    nonisolated static let progressiveRows = 300
+    /// Off: a long list is read as before, its events held until the last page (`defaults write` in a dev build; tests).
+    nonisolated static var progressiveEnabled: Bool {
+        // (`bool(forKey:)` reads a launch argument's "NO" too; a cast of its string does not.)
+        UserDefaults.standard.object(forKey: "cmuxMobile.workspaces.progressive") == nil
+            || UserDefaults.standard.bool(forKey: "cmuxMobile.workspaces.progressive")
+    }
     /// Metadata-only changes; consumers can update just these workspace rows.
     @ObservationIgnored public var onRows: (@MainActor (DaemonTree, Set<String>, Bool) -> Void)?
     /// A notification was posted on the Mac (terminal agents, `cmux notify`).
@@ -208,6 +222,8 @@ public final class WorkspaceSync {
     @ObservationIgnored private var queued = EventQueue()
     /// Events waiting for the drain, and titles dropped for a newer one (tests, the bench).
     public var backlog: Int { queued.count }
+    /// Whether rows that changed wait for the next frame to go out (tests, the paging matrix).
+    public var publicationPending: Bool { pendingPublication != nil }
     public var supersededTitles: Int { queued.superseded }
     /// Events received before the latest snapshot request are covered by it.
     /// Events received during capture must replay, even before its reply:
@@ -230,6 +246,8 @@ public final class WorkspaceSync {
         var topology: Bool
         /// The changed rows, while one update is all the frame holds (`WorkspaceProjection.ChangedRows`).
         var changedRows: WorkspaceProjection.ChangedRows?
+        /// A progressive read's rows the list does not show yet (`WorkspaceProjection.Update.hidden`).
+        var hidden: Set<String> = []
     }
     @ObservationIgnored private var pendingPublication: PendingPublication?
     /// The changed rows of the publication `onRows` is being called with, when the projection
@@ -463,7 +481,7 @@ public final class WorkspaceSync {
             return
         }
         let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID),
-                                          known: Self.pagedBefore(macID))
+                                          known: Self.pagedBefore(macID), screenful: Self.asksScreenful(macID))
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -533,7 +551,7 @@ public final class WorkspaceSync {
     /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
-        compressed: Bool? = nil,
+        screenful: Bool = false, compressed: Bool? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
@@ -549,7 +567,7 @@ public final class WorkspaceSync {
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
                 ("list-agents", [:]),
-                ("list-workspaces", pages ? Self.firstPageParams(known: known ?? true) : [:]),
+                ("list-workspaces", pages ? Self.firstPageParams(known: known ?? true, screenful: screenful) : [:]),
             ], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
@@ -571,6 +589,10 @@ public final class WorkspaceSync {
     /// none would have every loss ignored and its list left unbound (review L2 of #71359).
     public func bind(_ prepared: Prepared, macID: String, cached: [Workspace] = [], owner: any MacLink) async {
         stopUpdates()
+        progressiveLive = false
+        progressiveBroken = false
+        initializingCatchUp = false
+        progressiveTree = nil
         let oldClient = client
         initializing = true
         projection = WorkspaceProjection()
@@ -697,16 +719,43 @@ public final class WorkspaceSync {
             // A whole tree past the frame cap came as `too_large` (a Mac that makes snapshots): read as pages.
             let tooLarge: Bool = !prepared.paged && Self.isTooLarge(listed)
             let listAsked = ContinuousClock.now
-            let snapshot = prepared.paged || tooLarge ? try await firstList(listed, pages: setup.pages || tooLarge, from: client) : listed
+            let snapshot = prepared.paged || tooLarge
+                ? try await firstList(listed, pages: setup.pages || tooLarge, from: client, previous: previous) : listed
             Self.listLog.notice("workspaces bind: whole list ms=\(Self.milliseconds(since: listAsked), privacy: .public) bytes=\(snapshot.count, privacy: .public) since_setup_ms=\(Self.milliseconds(since: prepared.startedAt), privacy: .public)")
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
                 return
             }
+            // A progressive read whose catch-up the Mac answered ends in the whole list, as every read
+            // does. One the Mac could not catch up (its ring went past the cursor) keeps its rows: each
+            // is current, where the joined snapshot is as old as the read is long.
+            let wasProgressive: Bool = progressiveLive || progressiveBroken
+            let keepsRows: Bool = progressiveLive && !progressiveBroken && !Self.holdsRevision(snapshot)
+            progressiveLive = false
+            initializingCatchUp = false
+            await updateTask?.value
+            // (How the next setup asks for this Mac's first page: `asksScreenful`.)
+            let long: Bool = (Self.total(snapshot) ?? 0) > Self.progressiveRows
+                && daemonCapabilities?.contains(Self.snapshotCapability) == true
+            Self.noteLong(long, macID: macID)
+            if wasProgressive {
+                let summary: String = await projection.progressiveSummary
+                Self.listLog.notice("workspaces list: progressive read over keeps_rows=\(keepsRows, privacy: .public) broken=\(self.progressiveBroken, privacy: .public) \(summary, privacy: .public)")
+            }
             loads.mark(macID: macID, .applyStart)
-            let next = try await projection.reset(snapshot: snapshot, macID: macID,
+            var kept: DaemonTree?
+            if keepsRows, let ended = try? await projection.endProgressive(), ended.whole {
+                kept = ended.update?.tree ?? progressiveTree
+            }
+            progressiveTree = nil
+            let next: DaemonTree
+            if let kept {
+                next = kept
+            } else {
+                next = try await projection.reset(snapshot: snapshot, macID: macID,
                                                   previous: previous,
                                                   agents: agents, activity: activity, arrangement: arrangement)
+            }
             loads.mark(macID: macID, .applyEnd)
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
@@ -738,6 +787,8 @@ public final class WorkspaceSync {
                 return
             }
             initializing = false
+            progressiveLive = false
+            progressiveTree = nil
             lastError = LinkController.reason(error)
             let keptPages: Int = listResume?.count ?? 0
             log.error("daemon bind failed: \(String(describing: error), privacy: .public) since_setup_ms=\(Self.milliseconds(since: prepared.startedAt), privacy: .public) pages_kept=\(keptPages, privacy: .public)")
@@ -1059,7 +1110,7 @@ public final class WorkspaceSync {
     @ObservationIgnored private var pendingSerial = -1
 
     private func drain() {
-        guard !initializing, refreshTask == nil, updateTask == nil, let client else { return }
+        guard !initializing || (progressiveLive && !initializingCatchUp), refreshTask == nil, updateTask == nil, let client else { return }
         guard !holdsForFrame else { return }
         let projection = projection
         updateTask = Task { [weak self] in
@@ -1067,7 +1118,8 @@ public final class WorkspaceSync {
             defer { if self.client === client { updateTask = nil } }
             do {
                 // (A long list: one run a frame, `holdsForFrame`. The frame's publication drains again.)
-                while self.client === client, refreshTask == nil, !Task.isCancelled, !holdsForFrame {
+                while self.client === client, refreshTask == nil, !Task.isCancelled, !holdsForFrame,
+                      !initializing || (progressiveLive && !initializingCatchUp) {
                     if pendingChanged {
                         pendingChanged = false
                         let update = try await projection.updateAgents(agents: agents, activity: activity)
@@ -1103,6 +1155,22 @@ public final class WorkspaceSync {
                             }
                             continue
                         }
+                        if progressiveLive {
+                            // A part of the list: what a whole list is asked again for waits for the
+                            // read's own end, which is a whole list.
+                            switch event {
+                            case .notification(let post): onNotification?(post)
+                            case .treeChanged: arrangementStale = true
+                            case .resubscribe:
+                                // Events were lost: the rows are no longer known current.
+                                queued.putBack([first])
+                                progressiveBroken = true
+                                progressiveLive = false
+                                return
+                            default: break
+                            }
+                            continue
+                        }
                         switch event {
                         case .titleChanged, .agentChanged, .delta:
                             // In a run, above.
@@ -1130,6 +1198,12 @@ public final class WorkspaceSync {
                 }
             } catch {
                 guard self.client === client, !Task.isCancelled else { return }
+                if progressiveLive {
+                    // An event the rows cannot take: the rest wait for the whole list, as before.
+                    progressiveBroken = true
+                    progressiveLive = false
+                    return
+                }
                 // The current drain ends before the refresh waits for it.
                 Task {
                     guard self.client === client else { return }
@@ -1168,12 +1242,13 @@ public final class WorkspaceSync {
             pending.topology = pending.topology || update.topology
             // Two updates' rows: the newer tree has them all, read there.
             pending.changedRows = nil
+            pending.hidden = update.hidden
             pendingPublication = pending
             return
         }
         pendingPublication = PendingPublication(tree: update.tree, changedWorkspaceIDs: update.changedWorkspaceIDs,
                                                 agentChanged: agentChanged, topology: update.topology,
-                                                changedRows: update.changedRows)
+                                                changedRows: update.changedRows, hidden: update.hidden)
         let serial = connectionSerial
         pendingSerial = serial
         nextFrame { [weak self] in
@@ -1188,6 +1263,19 @@ public final class WorkspaceSync {
     func flushPublication() {
         guard let pending = pendingPublication else { return }
         pendingPublication = nil
+        if initializing {
+            // A progressive read's part: only the rows go out (`onFirstRows`), never the tree, whose
+            // other readers (open tabs, terminals) wait for the whole list.
+            if progressiveLive {
+                progressiveTree = pending.tree
+                // The rows before the first one that has not come: the Mac's first rows, in its order.
+                var shown = pending.tree
+                if !pending.hidden.isEmpty { shown.workspaces.removeAll { pending.hidden.contains($0.id) } }
+                onFirstRows?(shown)
+                if !queued.isEmpty || pendingChanged { drain() }
+            }
+            return
+        }
         publications += 1
         // The tree before this one, kept until every reader below has the new one, then let go
         // off the main thread (`letGo`).
@@ -1304,7 +1392,8 @@ public final class WorkspaceSync {
     /// Hands a part of the line's first list on, while the line is still the bound one and holds
     /// no whole tree.
     private func showFirstRows(_ part: DaemonTree, of client: DaemonClient) {
-        guard self.client === client, tree == nil, pendingPublication == nil else { return }
+        // (A progressive read shows its own parts, which are live; these are the snapshot's.)
+        guard self.client === client, tree == nil, pendingPublication == nil, !progressiveLive, progressiveTree == nil else { return }
         WorkspaceListLoadRecorder.shared.mark(macID: macID, .firstRows)
         onFirstRows?(part)
     }
@@ -1335,7 +1424,72 @@ public final class WorkspaceSync {
 
     /// The line's first list when its setup asked for the first page (`Prepared.paged`): the pages
     /// after `first`, each part handed on as it comes (`onFirstRows`), joined into the whole tree.
-    private func firstList(_ first: Data, pages: Bool, from client: DaemonClient) async throws -> Data {
+    /// The newest part a progressive read published (kept when the read's catch-up cannot be answered).
+    @ObservationIgnored private var progressiveTree: DaemonTree?
+
+    /// Whether a whole list's reply holds a tree revision: its catch-up was answered.
+    nonisolated static func holdsRevision(_ reply: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return false }
+        let fields = object["data"] as? [String: Any] ?? object
+        return fields["tree_revision"] is String
+    }
+
+    /// What a snapshot read calls at each step when this line's first list may be progressive: a
+    /// line with no tree yet, of a Mac that cuts its pages from a snapshot.
+    private func progressHandler(for client: DaemonClient, previous: [Workspace]) -> (@Sendable (ListProgress) async -> Void)? {
+        guard Self.progressiveEnabled, tree == nil, pendingPublication == nil, onFirstRows != nil,
+              daemonCapabilities?.contains(Self.snapshotCapability) == true else { return nil }
+        return { [weak self] step in await self?.progress(step, of: client, previous: previous) }
+    }
+
+    private func progress(_ step: ListProgress, of client: DaemonClient, previous: [Workspace]) async {
+        guard self.client === client, initializing, !progressiveBroken else { return }
+        switch step.step {
+        case .first:
+            // (A read that starts over, its snapshot gone, starts the rows over too.)
+            guard (step.total ?? 0) > Self.progressiveRows, let joined = Page(step.start)?.joined(step.rows) else { return }
+            progressiveLive = false
+            await updateTask?.value
+            let projection = projection
+            let first = try? await projection.beginProgressive(snapshot: joined, macID: macID, total: step.total ?? 0, previous: previous, agents: agents,
+                                                               activity: activity, arrangement: arrangement)
+            guard self.client === client, initializing, let tree = first else { return }
+            dropPendingPublication()
+            progressiveTree = tree
+            progressiveLive = true
+            Self.listLog.notice("workspaces list: progressive from the first page rows=\(step.rows.count, privacy: .public) total=\(step.total ?? -1, privacy: .public)")
+            onFirstRows?(tree)
+            drain()
+        case .resumed:
+            // The pages an earlier line read: what changed on the Mac since is not known until the
+            // catch-up, so these rows are shown as before, not as live.
+            return
+        case .page:
+            guard progressiveLive else { return }
+            let projection = projection
+            do {
+                let update = try await projection.appendPage(step.rows)
+                guard self.client === client, progressiveLive else { return }
+                if let update { publish(update, agentChanged: false) }
+            } catch {
+                progressiveBroken = true
+                progressiveLive = false
+            }
+        case .catchUp:
+            // From here the Mac's changes are the catch-up's to bring: the events wait for the whole list.
+            guard progressiveLive else { return }
+            flushPublication()
+            let running = updateTask
+            // (Still set: the bind's end reads it to know the rows were live.)
+            initializingCatchUp = true
+            await running?.value
+        }
+    }
+
+    /// The catch-up of a progressive read was asked: no more events are applied to its rows.
+    @ObservationIgnored private var initializingCatchUp = false
+
+    private func firstList(_ first: Data, pages: Bool, from client: DaemonClient, previous: [Workspace] = []) async throws -> Data {
         // The Mac does not page (an older build runs there): a whole tree it answered anyway (it
         // ignored the `limit`) is the list; a refusal of the field is read again as one reply.
         guard pages else {
@@ -1355,12 +1509,15 @@ public final class WorkspaceSync {
         let resume: WholeListResume? = freshResume
         let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
         let firstRows: (@Sendable (Data) async -> Void)? = firstRowsHandler(for: client)
+        let progress: (@Sendable (ListProgress) async -> Void)? = progressHandler(for: client, previous: previous)
         // The pages are read on the list's own channel, off the stream the chat and terminals share.
         let reader = listPages(for: client)
         do {
-            let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first,
+            // (The setup asked for one screen of rows as this read's first page: `asksScreenful`.)
+            let screenful: Bool = first != nil && Self.asksScreenful(macID)
+            let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first, screenful: screenful,
                                                        resume: resume, macID: macID, window: Self.listWindow, saved: saved,
-                                                       firstRows: firstRows, request: reader.page)
+                                                       firstRows: firstRows, progress: progress, request: reader.page)
             await endListPages(reader.lane)
             return whole
         } catch {
@@ -1386,6 +1543,7 @@ public final class WorkspaceSync {
     nonisolated static func forgetAllPages() {
         UserDefaults.standard.removeObject(forKey: pagedMacsKey)
         UserDefaults.standard.removeObject(forKey: unpagedMacsKey)
+        UserDefaults.standard.removeObject(forKey: longMacsKey)
     }
 
     /// Whether the next setup with `macID` asks for the list's first page: unless its daemon did
@@ -1405,9 +1563,43 @@ public final class WorkspaceSync {
         UserDefaults.standard.stringArray(forKey: pagedMacsKey)?.contains(macID) == true
     }
 
-    /// The setup's `list-workspaces` for its first page.
-    nonisolated static func firstPageParams(known: Bool) -> [String: Any] {
-        known ? ["known": [String: Any](), "limit": wholeListPageLimit] : ["limit": wholeListPageLimit]
+    /// The setup's `list-workspaces` for its first page. `screenful`: a Mac whose list was long
+    /// the last time it was read, and cut from a snapshot (``asksScreenful(_:)``): the first page
+    /// is the snapshot's own first page and holds one screen of rows, so the first rows are on
+    /// screen, and live, after about a tenth of the bytes of a 64 KiB page. Measured over the
+    /// link of a bad day (0.13 Mbit/s, 1.5 s round trips), from the dial: 5.7 s for a first page
+    /// of 1.8 KB, 6.3 s for 9 KB, 9 s for 18 KB, 13.2 s for a 64 KiB page. The read goes on from
+    /// that page with pages of the usual size (`rowsPerRequest`).
+    nonisolated static func firstPageParams(known: Bool, screenful: Bool = false) -> [String: Any] {
+        var fields: [String: Any] = ["limit": screenful ? firstScreenRows : wholeListPageLimit]
+        if known { fields["known"] = [String: Any]() }
+        if screenful { fields["snapshot"] = true }
+        return fields
+    }
+
+    /// Rows of the first page of a long list: one screen of them (a row is about 50 pt, a screen about 12).
+    nonisolated static let firstScreenRows = 12
+    nonisolated static let longMacsKey = "cmuxMobile.workspaces.longMacs"
+
+    /// Whether the setup asks `macID` for one screen of rows first: its list was long (over
+    /// `progressiveRows`) and cut from a snapshot the last time it was read whole, and the
+    /// progressive read is on. A Mac not read yet, a short list and an older Mac are asked as before.
+    ///
+    /// Off unless `cmuxMobile.workspaces.firstScreen` is set: the request was measured against the
+    /// real daemon (the list bench), and the read that follows it has not been checked on screen yet.
+    nonisolated static func asksScreenful(_ macID: String) -> Bool {
+        progressiveEnabled && UserDefaults.standard.bool(forKey: "cmuxMobile.workspaces.firstScreen")
+            && UserDefaults.standard.stringArray(forKey: longMacsKey)?.contains(macID) == true
+    }
+
+    nonisolated static func noteLong(_ long: Bool, macID: String) {
+        note(macID, in: longMacsKey, long)
+    }
+
+    /// How many workspaces a whole list's reply holds (its `total`, or its rows).
+    nonisolated static func total(_ snapshot: Data) -> Int? {
+        guard let page = Page(snapshot) else { return nil }
+        return page.total ?? page.workspaces.count
     }
 
     nonisolated static func notePages(_ pages: Bool, macID: String) {

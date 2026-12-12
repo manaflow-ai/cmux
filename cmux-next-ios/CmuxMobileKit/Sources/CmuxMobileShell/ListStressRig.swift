@@ -116,7 +116,11 @@ final class ListStressRig: NSObject {
         if let agents = settings.flood { await startFlood(agents) }
         switch screen {
         case "workspaces":
-            if settings.flood == nil { store.workspaces = Self.workspaces(count: settings.count, from: store.workspaces) }
+            if WorkspacesLoadingFooterProto.shared.style != nil {
+                landInBatches(store)
+            } else if settings.flood == nil {
+                store.workspaces = Self.workspaces(count: settings.count, from: store.workspaces)
+            }
             shell.tab = .workspaces
         case "tabs":
             guard var ws = store.workspace(id: "ws-cmux") else { return }
@@ -285,6 +289,29 @@ final class ListStressRig: NSObject {
                 lastActivityAt: now.addingTimeInterval(-Double(index) * 600), needsAttention: needsYou, isWorking: working,
                 hasUnread: index % 3 == 0, colorHex: template.colorHex, icon: template.icon
             )
+        }
+    }
+
+    /// The loading footer prototype (`WorkspacesLoadingFooterProto`): the first rows of a long list,
+    /// then the next ones a batch at a time through the store, below the ones shown, as pages land.
+    private func landInBatches(_ store: AppStore) {
+        let proto = WorkspacesLoadingFooterProto.shared
+        // One Mac, nothing needing the person past the first rows: each batch lands at the bottom.
+        let all = Self.workspaces(count: proto.total, from: store.workspaces).enumerated().map { index, workspace in
+            var workspace = workspace
+            workspace.macID = "mac-studio"
+            if index >= proto.initial { workspace.needsAttention = false }
+            return workspace
+        }
+        store.workspaces = Array(all.prefix(proto.initial))
+        guard proto.every > 0 else { return }
+        Task { @MainActor in
+            while proto.shown < all.count {
+                try? await Task.sleep(for: .seconds(proto.every))
+                let next = min(all.count, proto.shown + proto.batch)
+                store.workspaces = Array(all.prefix(next))
+                proto.shown = next
+            }
         }
     }
 

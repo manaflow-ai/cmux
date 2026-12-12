@@ -15,6 +15,9 @@ public actor WorkspaceProjection {
         /// The rows of `changedWorkspaceIDs` as `tree` holds them, when the projection read them
         /// out (a run of events: `Batch`). Nil: find them in `tree`.
         public var changedRows: ChangedRows?
+        /// A progressive read's rows the list does not show yet: each is held past a row that has
+        /// not come (`places`). Empty outside one, and for most of one.
+        public var hidden: Set<String> = []
 
         public init(tree: DaemonTree, changedWorkspaceIDs: Set<String>, topology: Bool = false) {
             self.tree = tree
@@ -109,6 +112,32 @@ public actor WorkspaceProjection {
     /// keeps them too.
     private var keepsPreviousPlaces = false
 
+    // MARK: Progressive list (a long list live from its first page)
+
+    /// The rule of the read under way (`ProgressiveRule`); nil outside one.
+    private var progressive: ProgressiveRule?
+    /// The events the rule said to keep for a row that has not come yet, by token.
+    private var keptDeltas: [UInt64: DaemonTreeDelta] = [:]
+    private var nextToken: UInt64 = 1
+    /// The Mac's list as a progressive read knows it, place by place: -1 for a row held (they are
+    /// `rows`, in this order), or the snapshot position of a row whose page has not come. An event's
+    /// index is a place here, so a row the Mac adds or moves goes exactly where the Mac put it. A
+    /// row that an event brought or closed before its page leaves its snapshot place behind until
+    /// that page comes (`ghosts`).
+    private var places: [Int32] = []
+    /// The first place whose row has not come: the rows before it are the Mac's first rows, in
+    /// its order, and they are the rows the list shows. `places.count` when every row came.
+    private var firstGap = 0
+    /// Snapshot places whose row is held or closed already (their pages have not come).
+    private var ghosts = 0
+    /// An event put a row past the first gap while a ghost stood: its place among the rows there
+    /// may be off by the ghosts before it. The list that ends the read sets it right.
+    public private(set) var progressiveOrderUncertain = false
+    /// Titles set on tabs of rows that have not come yet, by surface.
+    private var keptTitles: [Int: String] = [:]
+    /// Whether a progressive read is under way (tests).
+    var isProgressive: Bool { progressive != nil }
+
     public init() {
         raw = WorkspaceRawRows()
     }
@@ -132,6 +161,14 @@ public actor WorkspaceProjection {
         }
         let data = object["data"] as? [String: Any] ?? object
         guard let values = data["workspaces"] as? [Any] else { throw ProjectionError.malformedSnapshot }
+        // A whole list ends a progressive read.
+        progressive = nil
+        places = []
+        firstGap = 0
+        ghosts = 0
+        progressiveOrderUncertain = false
+        keptDeltas = [:]
+        keptTitles = [:]
         var nextRows: [Row] = []
         var rowValues: [(key: String, value: [String: Any])] = []
         nextRows.reserveCapacity(values.count)
@@ -165,6 +202,179 @@ public actor WorkspaceProjection {
         known = KnownTree(data)
         self.tree = parsed
         return parsed
+    }
+
+    /// Starts a progressive read from the rows of a snapshot's first page (`snapshot`: those rows
+    /// as a tree): the rows are live from here, and each later page comes through
+    /// ``appendPage(_:)``. Nil where the rule is not built in (no FFI): the list is read as before.
+    public func beginProgressive(snapshot: Data, macID: String, total: Int, previous: [Workspace] = [], agents: AgentStates = AgentStates(),
+                                 activity: [Int: Date] = [:], arrangement: SidebarArrangement? = nil) throws -> DaemonTree? {
+        guard let rule = ProgressiveRule.make() else { return nil }
+        let first = try reset(snapshot: snapshot, macID: macID, previous: previous, agents: agents, activity: activity,
+                              arrangement: arrangement)
+        // Part of the list: it holds no revision to send back as `known`.
+        known = nil
+        _ = rule.page(rows.compactMap(\.handle))
+        progressive = rule
+        places = Array(repeating: -1, count: rows.count) + (rows.count..<max(total, rows.count)).map { Int32(clamping: $0) }
+        firstGap = rows.count
+        ghosts = 0
+        progressiveOrderUncertain = false
+        nextToken = 1
+        return first
+    }
+
+    /// The next page of a progressive read: each row the rule takes goes into the first gap (its
+    /// snapshot place, the Mac's place for it now), brought up to date first (the newer whole row
+    /// kept for it, then the events kept for it in order, then a kept title). A row the phone holds
+    /// already, or one the Mac closed since the snapshot, is skipped and its place closes. Nil
+    /// when the page showed no new row.
+    public func appendPage(_ page: [[String: Any]]) throws -> Update? {
+        guard let rule = progressive else { return nil }
+        let handles: [Int] = page.map { $0["id"] as? Int ?? -1 }
+        let answers = rule.page(handles)
+        let shownBefore = firstGap
+        var added = Set<String>()
+        for (value, answer) in zip(page, answers) {
+            guard firstGap < places.count else {
+                // More rows than the snapshot said: after the rest.
+                if answer.take, let key = take(value, answer, at: rows.count) {
+                    added.insert(key)
+                    places.append(-1)
+                    firstGap = places.count
+                }
+                continue
+            }
+            if answer.take, let key = take(value, answer, at: firstGap) {
+                added.insert(key)
+                places[firstGap] = -1
+            } else {
+                places.remove(at: firstGap)
+                ghosts = max(0, ghosts - 1)
+            }
+            while firstGap < places.count, places[firstGap] < 0 { firstGap += 1 }
+        }
+        // Rows held past the gap that the page closed show now.
+        if firstGap > shownBefore {
+            for row in rows[min(shownBefore, rows.count)..<min(firstGap, rows.count)] { added.insert(row.key) }
+        }
+        guard !added.isEmpty else { return nil }
+        rebuildRowIndexes()
+        return stamped(try publish(changed: added, topology: true))
+    }
+
+    /// Ends a progressive read whose catch-up the Mac could not answer, keeping the rows as they
+    /// are (each is current: the events were applied as they came). `whole`: the rows are the
+    /// Mac's whole list in its order (every snapshot place filled, no row placed by guess); when
+    /// false the caller reads the list as a read that was not progressive does.
+    public func endProgressive() throws -> (update: Update?, whole: Bool) {
+        guard let rule = progressive else { return (nil, false) }
+        var whole = firstGap == places.count && !progressiveOrderUncertain
+        var added = Set<String>()
+        for (_, answer) in rule.promoteAll() where answer.take {
+            // A row with no place: after the rest, which is a guess.
+            if let key = take(nil, answer, at: rows.count) { added.insert(key) }
+            whole = false
+        }
+        progressive = nil
+        keptDeltas = [:]
+        keptTitles = [:]
+        places = []
+        firstGap = 0
+        guard !added.isEmpty else { return (nil, whole) }
+        rebuildRowIndexes()
+        return (try publish(changed: added, topology: true), whole)
+    }
+
+    /// The rows a progressive read holds past its first gap.
+    private var hiddenKeys: Set<String> {
+        guard progressive != nil, firstGap < rows.count else { return [] }
+        return Set(rows[firstGap...].map(\.key))
+    }
+
+    private func stamped(_ update: Update?) -> Update? {
+        guard var update, progressive != nil else { return update }
+        update.hidden = hiddenKeys
+        return update
+    }
+
+    /// How many rows are held before `place`.
+    private func rowsBefore(_ place: Int) -> Int {
+        guard place > firstGap else { return place }
+        var count = firstGap
+        for index in firstGap..<min(place, places.count) where places[index] < 0 { count += 1 }
+        return count
+    }
+
+    /// The place of the held row at `row`.
+    private func place(ofRow row: Int) -> Int? {
+        if row < firstGap { return row }
+        var count = firstGap
+        for index in firstGap..<places.count where places[index] < 0 {
+            if count == row { return index }
+            count += 1
+        }
+        return nil
+    }
+
+    /// Mirrors a workspace event the rule applies in `places`, and gives the event with its index
+    /// among the rows held (the Mac's index counts the rows that have not come too).
+    private func placed(_ delta: DaemonTreeDelta, held: Int?) -> DaemonTreeDelta {
+        var delta = delta
+        if delta.kind == .workspaceClosed {
+            if let held, let place = place(ofRow: held) {
+                places.remove(at: place)
+                if place < firstGap { firstGap -= 1 }
+            }
+            return delta
+        }
+        let moves = delta.kind == .workspaceMoved && delta.index != nil
+        guard held == nil ? (delta.kind == .workspaceAdded || delta.kind == .workspaceMoved) : moves else { return delta }
+        if let held {
+            guard let place = place(ofRow: held) else { return delta }
+            places.remove(at: place)
+            if place < firstGap { firstGap -= 1 }
+        } else if delta.kind == .workspaceMoved {
+            // In the snapshot, at a place whose page has not come.
+            ghosts += 1
+        }
+        let target = min(max(delta.index ?? places.count, 0), places.count)
+        if target > firstGap, ghosts > 0 { progressiveOrderUncertain = true }
+        delta.index = rowsBefore(target)
+        places.insert(-1, at: target)
+        if target <= firstGap { firstGap += 1 }
+        return delta
+    }
+
+    /// What the rule counts (logs).
+    public var progressiveSummary: String {
+        guard let progressive else { return "" }
+        return "\(progressive.summary) shown=\(firstGap) held=\(rows.count) places=\(places.count) ghosts=\(ghosts) uncertain=\(progressiveOrderUncertain)"
+    }
+
+    /// Takes one row into the rows held: `value` (a page's row, or nil for a row only an event
+    /// brought), replaced by its kept base, with its kept events replayed. Its key, or nil.
+    private func take(_ value: [String: Any]?, _ answer: ProgressiveRule.PageRow, at index: Int) -> String? {
+        var value = value
+        if let base = answer.base, let entity = keptDeltas.removeValue(forKey: base)?.entity.flatMap(Self.object) { value = entity }
+        for token in answer.replay {
+            guard let delta = keptDeltas.removeValue(forKey: token), var row = value else { continue }
+            // An event that no longer fits the row changes nothing: the catch-up after the last page brings the row.
+            if (try? patchNested(delta, in: &row, entity: delta.entity.flatMap(Self.object))) != nil { value = row }
+        }
+        guard var row = value else { return nil }
+        if !keptTitles.isEmpty {
+            for tab in Self.tabs(row) {
+                guard let surface = tab["surface"] as? Int, let title = keptTitles.removeValue(forKey: surface) else { continue }
+                Self.setTitle(&row, surface: surface, title: title)
+            }
+        }
+        let entry = Row(row)
+        guard !entry.key.isEmpty, keyRows[entry.key] == nil, !rows.contains(where: { $0.key == entry.key }) else { return nil }
+        rows.insert(entry, at: min(max(index, 0), rows.count))
+        raw.set(row, for: entry.key)
+        setMetadata(Self.metadata(for: row), for: entry.key)
+        return entry.key
     }
 
     /// The held tree in `arrangement`, after a list the daemon answered
@@ -218,7 +428,7 @@ public actor WorkspaceProjection {
                 break
             }
         }
-        var update = published ? tree.map { Update(tree: $0, changedWorkspaceIDs: ids, topology: topology) } : nil
+        var update = published ? stamped(tree.map { Update(tree: $0, changedWorkspaceIDs: ids, topology: topology) }) : nil
         if let current = update?.tree {
             var rows = ChangedRows()
             rows.listed.reserveCapacity(ids.count)
@@ -244,14 +454,25 @@ public actor WorkspaceProjection {
                 let changed = try apply(delta)
                 return try publish(changed: changed.ids, topology: changed.topology)
             case .titleChanged(let surface, let title):
-                guard let rowIndex = rowIndex(surface: surface) else { throw ProjectionError.needsSnapshot }
+                guard let rowIndex = rowIndex(surface: surface) else {
+                    // A tab of a row that has not come yet: its page's row takes the title.
+                    if progressive != nil {
+                        keptTitles[surface] = title
+                        return nil
+                    }
+                    throw ProjectionError.needsSnapshot
+                }
                 let id = try rowID(at: rowIndex)
                 var value = try rowValue(id)
                 Self.setTitle(&value, surface: surface, title: title)
                 raw.set(value, for: id)
                 return try publish(changed: [id], topology: false)
             case .agentChanged(let surface, _, _, _, _):
-                guard let rowIndex = rowIndex(surface: surface) else { throw ProjectionError.needsSnapshot }
+                guard let rowIndex = rowIndex(surface: surface) else {
+                    // The roster holds it: the row reads it when its page comes.
+                    if progressive != nil { return nil }
+                    throw ProjectionError.needsSnapshot
+                }
                 let id = try rowID(at: rowIndex)
                 return try publish(changed: [id], topology: false)
             case .notification:
@@ -311,7 +532,32 @@ public actor WorkspaceProjection {
             }
             nextRevision = next
         }
+        if let rule = progressive, let handle = delta.workspace {
+            // The rule says whether the event applies now, waits for its row's page, or is dropped.
+            let held = rowIndex(workspace: handle, key: delta.workspaceKey) != nil
+            let event: ProgressiveRule.Event
+            if delta.kind == .workspaceClosed {
+                event = .closed
+            } else if delta.kind.isWorkspace, delta.entity != nil {
+                // An add or a move says where the row is, so it is held from here; a rename of a
+                // row that has not come waits for its page.
+                event = .whole(inRange: held || delta.kind == .workspaceAdded || delta.kind == .workspaceMoved)
+            } else {
+                event = .nested
+            }
+            let token = nextToken
+            nextToken += 1
+            let verdict = rule.event(handle, event, token: token)
+            for freed in verdict.freed { keptDeltas.removeValue(forKey: freed) }
+            if verdict.action != .apply {
+                if verdict.action == .keep { keptDeltas[token] = delta }
+                if verdict.action == .drop, delta.kind == .workspaceClosed, !held { ghosts += 1 }
+                if let nextRevision { revision = nextRevision }
+                return ([], false)
+            }
+        }
         if delta.kind.isWorkspace {
+            let delta = progressive == nil ? delta : placed(delta, held: rowIndex(workspace: delta.workspace, key: delta.workspaceKey))
             let result = try patchWorkspace(delta)
             if let nextRevision { revision = nextRevision }
             return result

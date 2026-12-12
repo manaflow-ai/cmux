@@ -55,7 +55,12 @@ final class WorkspacesPagingMatrixRig {
         var drawn = 0
         var seconds = 0.0
         var detail = ""
-        var clean: Bool { gaps + duplicates + orderErrors + stale + mismatch + viewportJumps + flashes == 0 && settled }
+        /// The list between the batch and the next page (`PagingMatrixRun.Mid`); nil when the read
+        /// ended before it was looked at, or the rig did not hold the pages (`CMUX_MOBILE_PAGING_HOLD`).
+        var mid: PagingMatrixRun.Mid?
+        var clean: Bool {
+            gaps + duplicates + orderErrors + stale + mismatch + viewportJumps + flashes == 0 && settled && mid?.clean != false
+        }
     }
 
     private let shell: ShellModel
@@ -70,6 +75,15 @@ final class WorkspacesPagingMatrixRig {
     private var shownEver: Set<String> = []
     private var leftOut: Set<String> = []
     private var parked = false
+    /// Frames the park waited for the list to draw still, and the rows listed when the reader was parked (the rest came after).
+    private var parkWaitFrames = 0
+    /// What the watch counted before the reader was parked again (its row closed), and how often that happened.
+    private var heldShifted = 0
+    private var heldSamples = 0
+    private var heldMaxShift = 0.0
+    private var reparks = 0
+    private var parkedAtRows = 0
+    private var tourRun: PagingMatrixRun?
 
     static func configured(shell: ShellModel, environment: [String: String] = ProcessInfo.processInfo.environment)
         -> WorkspacesPagingMatrixRig? {
@@ -117,6 +131,9 @@ final class WorkspacesPagingMatrixRig {
             let result = await measure(cell)
             results.append(result)
             log.notice("PAGING-MATRIX | \(result.change, privacy: .public) | \(result.point, privacy: .public) | \(result.path, privacy: .public) | \(result.gaps, privacy: .public) | \(result.duplicates, privacy: .public) | \(result.orderErrors, privacy: .public) | \(result.stale, privacy: .public) | \(result.mismatch, privacy: .public) | \(result.viewportJumps, privacy: .public) | \(result.flashes, privacy: .public) | \(result.rows, privacy: .public) | \(String(format: "%.1f", result.seconds), privacy: .public) | \(result.detail, privacy: .public)")
+            if let mid = result.mid {
+                log.notice("PAGING-MID | \(result.change, privacy: .public) | \(result.point, privacy: .public) | \(result.path, privacy: .public) | live \(mid.live, privacy: .public) | shown \(mid.shown, privacy: .public) | closed \(mid.closed, privacy: .public) | stale \(mid.stale, privacy: .public) | duplicates \(mid.duplicates, privacy: .public) | missing \(mid.missing, privacy: .public) | order \(mid.orderErrors, privacy: .public) |")
+            }
         }
         let snapshotClean = results.filter { $0.path == "snapshot" }.allSatisfy(\.clean)
         let summary: [String: Any] = ["count": count, "cells": results.count, "snapshotClean": snapshotClean,
@@ -138,7 +155,7 @@ final class WorkspacesPagingMatrixRig {
         }
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                              CFNotificationName("dev.cmux.mobile.paging-matrix.done" as CFString), nil, nil, true)
-        WorkspacesListPages.benchShowsAll = false
+        if tourRun == nil { WorkspacesListPages.benchShowsAll = false }
         if exitsWhenDone { exit(snapshotClean ? 0 : 1) }
     }
 
@@ -166,6 +183,10 @@ final class WorkspacesPagingMatrixRig {
         shownEver = []
         leftOut = []
         parked = false
+        heldShifted = 0
+        heldSamples = 0
+        heldMaxShift = 0
+        reparks = 0
         ListApplyProbe.shared.onApply = { [weak self] name in
             guard let self, name == "workspaces" else { return }
             let now = Set(self.dataSourceIDs().all)
@@ -175,32 +196,88 @@ final class WorkspacesPagingMatrixRig {
         let watch = ListReaderWatchProbe(name: "workspaces") { [weak self] in self?.list }
         watch.showsLabel = false
         watch.start()
+        let environment = ProcessInfo.processInfo.environment
+        // (A tour is driven by the test's own scrolling: nothing parks the reader.)
+        let tour = environment["CMUX_MOBILE_PAGING_TOUR"] == "1"
         let run = PagingMatrixRun(store: store, macID: macID, count: count, snapshots: cell.snapshots, change: cell.change,
-                                  point: cell.point)
-        await run.start()
+                                  point: cell.point,
+                                  pageDelay: environment["CMUX_MOBILE_PAGING_DELAY"].flatMap(Double.init) ?? 0.03,
+                                  holdAfterBatch: environment["CMUX_MOBILE_PAGING_HOLD"].flatMap(Double.init) ?? 0,
+                                  batchDelay: tour ? 3.5 : 0, quiet: tour)
+        if tour {
+            // The test's clock: the read starts at the second it named, and the list stays after it.
+            tourRun = run
+            if let at = environment["CMUX_MOBILE_PAGING_START_AT"].flatMap(Double.init) {
+                let wait = at - Date().timeIntervalSince1970
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            }
+        }
+        // (Before the bind, which returns when the whole list is read: these act while it is read.)
+        if tour, environment["CMUX_MOBILE_PAGING_TOUR_END"] == "1" {
+            // Three seconds after the Mac's change the reader goes to the end of the rows read so
+            // far, and stays at the end as pages land for a while.
+            Task { @MainActor [weak self] in
+                while !Task.isCancelled, await run.firedAt == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                try? await Task.sleep(for: .seconds(3))
+                for step in 0..<45 {
+                    guard let list = self?.list else { return }
+                    list.layoutIfNeeded()
+                    let end = max(-list.adjustedContentInset.top,
+                                  list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
+                    list.setContentOffset(CGPoint(x: 0, y: end), animated: step == 0)
+                    try? await Task.sleep(for: .milliseconds(step == 0 ? 700 : 200))
+                }
+            }
+        }
         // Park the reader mid-list once the first pages show: rows change above it while the rest come.
         let parking = Task { @MainActor [weak self] in
-            while !Task.isCancelled, self?.parked == false {
+            while !tour, !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(30))
                 guard let self, let list = self.list, let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String>
                 else { continue }
                 let ids = self.dataSourceIDs().all
+                if self.parked {
+                    // The Mac closed the reader's row and the rows around it: the list is back at
+                    // its top, where nothing is measured. What was counted so far is kept, and the
+                    // reader is parked again once 300 rows are listed.
+                    guard list.contentOffset.y <= -list.adjustedContentInset.top + 1, ids.count >= 300 else { continue }
+                    self.heldShifted += watch.watch.shiftedFrames
+                    self.heldSamples += watch.watch.samples
+                    self.heldMaxShift = max(self.heldMaxShift, Double(watch.watch.maxShift))
+                    self.reparks += 1
+                    self.parked = false
+                }
                 guard ids.count >= 300, let path = source.indexPath(for: ids[150]),
                       let frame = list.layoutAttributesForItem(at: path)?.frame else { continue }
                 list.setContentOffset(CGPoint(x: 0, y: frame.minY - list.adjustedContentInset.top), animated: false)
                 list.layoutIfNeeded()
+                // The jump from the top to the reader's place is the rig's own move: an apply's
+                // animation that was running at the top when it jumped goes on drawing for a few
+                // frames (1 to 2.5 pt, measured). The reader is parked once the list has drawn
+                // still for 5 frames in a row, and everything after that counts: the read goes on.
+                var stillFrames = 0
+                var waited = 0
+                while stillFrames < 5, waited < 60, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(17))
+                    waited += 1
+                    stillFrames = (list.layer.animationKeys() ?? []).isEmpty ? stillFrames + 1 : 0
+                }
+                self.parkWaitFrames = waited
+                self.parkedAtRows = self.dataSourceIDs().all.count
                 watch.reset()
                 self.parked = true
             }
         }
+        await run.start()
         result.settled = await run.settle()
+        result.mid = run.mid
         parking.cancel()
         // A few frames for the last apply to draw and the watch to see it.
         try? await Task.sleep(for: .milliseconds(400))
-        result.viewportJumps = watch.watch.shiftedFrames
-        result.maxShift = Double(watch.watch.maxShift)
-        result.jumpSamples = watch.watch.samples
-        if !parked { result.detail += " never-parked" }
+        result.viewportJumps = heldShifted + watch.watch.shiftedFrames
+        result.maxShift = max(heldMaxShift, Double(watch.watch.maxShift))
+        result.jumpSamples = heldSamples + watch.watch.samples
+        if !parked, !tour { result.detail += " never-parked" }
         watch.stop()
         ListApplyProbe.shared.onApply = nil
 
@@ -209,7 +286,9 @@ final class WorkspacesPagingMatrixRig {
         let macByID = Dictionary(uniqueKeysWithValues: zip(macIDs, mac))
         let initial = Set((1...count).map { Self.rowID("pm-ws-\($0)") })
         let kept = Set(macIDs).intersection(initial)
-        result.flashes = leftOut.intersection(kept).count
+        // (A row the Mac moved may leave the part of the list read so far and come back with its page.)
+        let moved = Set(await run.movedKeys().map { Self.rowID($0) })
+        result.flashes = leftOut.intersection(kept).subtracting(moved).count
         result.duplicates = run.duplicateWrites
 
         let (shownIDs, sections) = dataSourceIDs()
@@ -263,10 +342,14 @@ final class WorkspacesPagingMatrixRig {
         }
         if let first = closed.first { detail.append("first-closed-shown=\(first)") }
         if let gap = macIDs.first(where: { !shownSet.contains($0) }) { detail.append("first-gap=\(gap)") }
-        if result.viewportJumps > 0 { detail.append(String(format: "max-shift=%.1fpt %@", result.maxShift, watch.watch.worst)) }
+        if result.viewportJumps > 0 { detail.append(String(format: "max-shift=%.1fpt %@", result.maxShift, watch.watch.report)) }
+        if parked { detail.append("parked-at-rows=\(parkedAtRows) park-wait-frames=\(parkWaitFrames) reparks=\(reparks)") }
         result.detail = detail.joined(separator: " ")
-        await run.stop()
-        store.replaceWorkspaces(macID: macID, with: [])
+        // (A tour leaves the whole list on screen.)
+        if !tour {
+            await run.stop()
+            store.replaceWorkspaces(macID: macID, with: [])
+        }
         result.seconds = ProcessInfo.processInfo.systemUptime - started
         return result
     }

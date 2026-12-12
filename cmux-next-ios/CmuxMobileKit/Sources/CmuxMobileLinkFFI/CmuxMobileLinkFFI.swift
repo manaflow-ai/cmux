@@ -2111,6 +2111,262 @@ public func FfiConverterTypeLinkObserver_lower(_ value: LinkObserver) -> UInt64 
 
 
 /**
+ * The rule for one read of one Mac's list. Calls come from the projection's actor; the lock only
+ * makes the object shareable.
+ */
+public protocol ProgressiveListProtocol: AnyObject, Sendable {
+    
+    /**
+     * The workspaces kept as a base (an out-of-range whole row), ascending: the candidates for
+     * [`promote`](Self::promote).
+     */
+    func bases()  -> [UInt64]
+    
+    /**
+     * The verdict on an event about `workspace`, kept under `token` when it is deferred.
+     */
+    func event(workspace: UInt64, event: ProgressiveEvent, token: UInt64)  -> ProgressiveVerdict
+    
+    /**
+     * Whether the phone holds `workspace`'s row.
+     */
+    func holds(workspace: UInt64)  -> Bool
+    
+    /**
+     * What to do with each row of a page (its workspaces' ids, in the page's order).
+     */
+    func page(workspaces: [UInt64])  -> [ProgressivePageRow]
+    
+    /**
+     * Brings rows kept as a base into the list (their place came into range): for each, its base
+     * and the events to replay over it, as [`page`](Self::page) answers; `take` false for one
+     * with no base, or held, closed or tainted.
+     */
+    func promote(workspaces: [UInt64])  -> [ProgressivePageRow]
+    
+    func stats()  -> ProgressiveStats
+    
+    /**
+     * The workspaces whose page row was not taken because the phone kept too many events for
+     * them: the whole list's catch-up brings them.
+     */
+    func tainted()  -> [UInt64]
+    
+}
+/**
+ * The rule for one read of one Mac's list. Calls come from the projection's actor; the lock only
+ * makes the object shareable.
+ */
+open class ProgressiveList: ProgressiveListProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_progressivelist(self.handle, $0) }
+    }
+    /**
+     * A read that holds nothing yet, with the default bounds.
+     */
+public convenience init() {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_progressivelist_new($0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_progressivelist(handle, $0) }
+    }
+
+    
+    /**
+     * A read that keeps at most `total` events in all and `per_row` for one workspace.
+     */
+public static func withLimits(total: UInt32, perRow: UInt32) -> ProgressiveList  {
+    return try!  FfiConverterTypeProgressiveList_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_progressivelist_with_limits(
+        FfiConverterUInt32.lower(total),
+        FfiConverterUInt32.lower(perRow),$0
+    )
+})
+}
+    
+
+    
+    /**
+     * The workspaces kept as a base (an out-of-range whole row), ascending: the candidates for
+     * [`promote`](Self::promote).
+     */
+open func bases() -> [UInt64]  {
+    return try!  FfiConverterSequenceUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_progressivelist_bases(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The verdict on an event about `workspace`, kept under `token` when it is deferred.
+     */
+open func event(workspace: UInt64, event: ProgressiveEvent, token: UInt64) -> ProgressiveVerdict  {
+    return try!  FfiConverterTypeProgressiveVerdict_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_progressivelist_event(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(workspace),
+        FfiConverterTypeProgressiveEvent_lower(event),
+        FfiConverterUInt64.lower(token),$0
+    )
+})
+}
+    
+    /**
+     * Whether the phone holds `workspace`'s row.
+     */
+open func holds(workspace: UInt64) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_progressivelist_holds(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(workspace),$0
+    )
+})
+}
+    
+    /**
+     * What to do with each row of a page (its workspaces' ids, in the page's order).
+     */
+open func page(workspaces: [UInt64]) -> [ProgressivePageRow]  {
+    return try!  FfiConverterSequenceTypeProgressivePageRow.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_progressivelist_page(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceUInt64.lower(workspaces),$0
+    )
+})
+}
+    
+    /**
+     * Brings rows kept as a base into the list (their place came into range): for each, its base
+     * and the events to replay over it, as [`page`](Self::page) answers; `take` false for one
+     * with no base, or held, closed or tainted.
+     */
+open func promote(workspaces: [UInt64]) -> [ProgressivePageRow]  {
+    return try!  FfiConverterSequenceTypeProgressivePageRow.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_progressivelist_promote(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceUInt64.lower(workspaces),$0
+    )
+})
+}
+    
+open func stats() -> ProgressiveStats  {
+    return try!  FfiConverterTypeProgressiveStats_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_progressivelist_stats(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The workspaces whose page row was not taken because the phone kept too many events for
+     * them: the whole list's catch-up brings them.
+     */
+open func tainted() -> [UInt64]  {
+    return try!  FfiConverterSequenceUInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_progressivelist_tainted(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProgressiveList: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ProgressiveList
+
+    public static func lift(_ handle: UInt64) throws -> ProgressiveList {
+        return ProgressiveList(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ProgressiveList) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProgressiveList {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ProgressiveList, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressiveList_lift(_ handle: UInt64) throws -> ProgressiveList {
+    return try FfiConverterTypeProgressiveList.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressiveList_lower(_ value: ProgressiveList) -> UInt64 {
+    return FfiConverterTypeProgressiveList.lower(value)
+}
+
+
+
+
+
+
+/**
  * The outbox the phone holds for one Chief, across the conversation stores
  * each new link makes. Calls come from the main thread; the lock only makes
  * the object shareable.
@@ -5622,6 +5878,229 @@ public func FfiConverterTypePredictionLayout_lower(_ value: PredictionLayout) ->
 
 
 /**
+ * One row of a page.
+ */
+public struct ProgressivePageRow: Equatable, Hashable {
+    public var workspace: UInt64
+    /**
+     * False: skip the row (held already, closed since the snapshot, or tainted).
+     */
+    public var take: Bool
+    /**
+     * The kept event whose row replaces the page's (the newest out-of-range `Whole`).
+     */
+    public var base: UInt64?
+    /**
+     * The kept events to replay over the row, oldest first.
+     */
+    public var replay: [UInt64]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(workspace: UInt64, 
+        /**
+         * False: skip the row (held already, closed since the snapshot, or tainted).
+         */take: Bool, 
+        /**
+         * The kept event whose row replaces the page's (the newest out-of-range `Whole`).
+         */base: UInt64?, 
+        /**
+         * The kept events to replay over the row, oldest first.
+         */replay: [UInt64]) {
+        self.workspace = workspace
+        self.take = take
+        self.base = base
+        self.replay = replay
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProgressivePageRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProgressivePageRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProgressivePageRow {
+        return
+            try ProgressivePageRow(
+                workspace: FfiConverterUInt64.read(from: &buf), 
+                take: FfiConverterBool.read(from: &buf), 
+                base: FfiConverterOptionUInt64.read(from: &buf), 
+                replay: FfiConverterSequenceUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProgressivePageRow, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.workspace, into: &buf)
+        FfiConverterBool.write(value.take, into: &buf)
+        FfiConverterOptionUInt64.write(value.base, into: &buf)
+        FfiConverterSequenceUInt64.write(value.replay, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressivePageRow_lift(_ buf: RustBuffer) throws -> ProgressivePageRow {
+    return try FfiConverterTypeProgressivePageRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressivePageRow_lower(_ value: ProgressivePageRow) -> RustBuffer {
+    return FfiConverterTypeProgressivePageRow.lower(value)
+}
+
+
+/**
+ * Counts, for logs and tests.
+ */
+public struct ProgressiveStats: Equatable, Hashable {
+    public var held: UInt32
+    public var closed: UInt32
+    public var kept: UInt32
+    public var tainted: UInt32
+    public var applied: UInt64
+    public var deferred: UInt64
+    public var dropped: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(held: UInt32, closed: UInt32, kept: UInt32, tainted: UInt32, applied: UInt64, deferred: UInt64, dropped: UInt64) {
+        self.held = held
+        self.closed = closed
+        self.kept = kept
+        self.tainted = tainted
+        self.applied = applied
+        self.deferred = deferred
+        self.dropped = dropped
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProgressiveStats: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProgressiveStats: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProgressiveStats {
+        return
+            try ProgressiveStats(
+                held: FfiConverterUInt32.read(from: &buf), 
+                closed: FfiConverterUInt32.read(from: &buf), 
+                kept: FfiConverterUInt32.read(from: &buf), 
+                tainted: FfiConverterUInt32.read(from: &buf), 
+                applied: FfiConverterUInt64.read(from: &buf), 
+                deferred: FfiConverterUInt64.read(from: &buf), 
+                dropped: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProgressiveStats, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.held, into: &buf)
+        FfiConverterUInt32.write(value.closed, into: &buf)
+        FfiConverterUInt32.write(value.kept, into: &buf)
+        FfiConverterUInt32.write(value.tainted, into: &buf)
+        FfiConverterUInt64.write(value.applied, into: &buf)
+        FfiConverterUInt64.write(value.deferred, into: &buf)
+        FfiConverterUInt64.write(value.dropped, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressiveStats_lift(_ buf: RustBuffer) throws -> ProgressiveStats {
+    return try FfiConverterTypeProgressiveStats.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressiveStats_lower(_ value: ProgressiveStats) -> RustBuffer {
+    return FfiConverterTypeProgressiveStats.lower(value)
+}
+
+
+/**
+ * The verdict on one event.
+ */
+public struct ProgressiveVerdict: Equatable, Hashable {
+    public var action: ProgressiveAction
+    /**
+     * Tokens kept before that nothing will ask for any more: free them.
+     */
+    public var freed: [UInt64]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(action: ProgressiveAction, 
+        /**
+         * Tokens kept before that nothing will ask for any more: free them.
+         */freed: [UInt64]) {
+        self.action = action
+        self.freed = freed
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProgressiveVerdict: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProgressiveVerdict: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProgressiveVerdict {
+        return
+            try ProgressiveVerdict(
+                action: FfiConverterTypeProgressiveAction.read(from: &buf), 
+                freed: FfiConverterSequenceUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProgressiveVerdict, into buf: inout [UInt8]) {
+        FfiConverterTypeProgressiveAction.write(value.action, into: &buf)
+        FfiConverterSequenceUInt64.write(value.freed, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressiveVerdict_lift(_ buf: RustBuffer) throws -> ProgressiveVerdict {
+    return try FfiConverterTypeProgressiveVerdict.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressiveVerdict_lower(_ value: ProgressiveVerdict) -> RustBuffer {
+    return FfiConverterTypeProgressiveVerdict.lower(value)
+}
+
+
+/**
  * What a failed attempt said, as the phone saw it.
  */
 public struct SendFailure: Equatable, Hashable {
@@ -7349,6 +7828,183 @@ public func FfiConverterTypeOutboxRow_lower(_ value: OutboxRow) -> RustBuffer {
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * What Swift does with the event.
+ */
+
+public enum ProgressiveAction: Equatable, Hashable {
+    
+    /**
+     * Apply it to the rows held, now.
+     */
+    case apply
+    /**
+     * Keep it under its token: a later page's row will ask for it.
+     */
+    case keep
+    /**
+     * Forget it.
+     */
+    case drop
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ProgressiveAction: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProgressiveAction: FfiConverterRustBuffer {
+    typealias SwiftType = ProgressiveAction
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProgressiveAction {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .apply
+        
+        case 2: return .keep
+        
+        case 3: return .drop
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ProgressiveAction, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .apply:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .keep:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .drop:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressiveAction_lift(_ buf: RustBuffer) throws -> ProgressiveAction {
+    return try FfiConverterTypeProgressiveAction.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressiveAction_lower(_ value: ProgressiveAction) -> RustBuffer {
+    return FfiConverterTypeProgressiveAction.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * What an event is, to the rule.
+ */
+
+public enum ProgressiveEvent: Equatable, Hashable {
+    
+    /**
+     * A workspace event that carries the whole row: `workspace-added`, `-moved`, `-renamed`,
+     * `-changed`. `in_range`: the row's place is among the rows the phone shows.
+     */
+    case whole(inRange: Bool
+    )
+    /**
+     * `workspace-closed`.
+     */
+    case closed
+    /**
+     * A change inside the row (a screen, pane or tab event, a title), or a workspace event
+     * with no row.
+     */
+    case nested
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ProgressiveEvent: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProgressiveEvent: FfiConverterRustBuffer {
+    typealias SwiftType = ProgressiveEvent
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProgressiveEvent {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .whole(inRange: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 2: return .closed
+        
+        case 3: return .nested
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ProgressiveEvent, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .whole(inRange):
+            writeInt(&buf, Int32(1))
+            FfiConverterBool.write(inRange, into: &buf)
+            
+        
+        case .closed:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .nested:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressiveEvent_lift(_ buf: RustBuffer) throws -> ProgressiveEvent {
+    return try FfiConverterTypeProgressiveEvent.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProgressiveEvent_lower(_ value: ProgressiveEvent) -> RustBuffer {
+    return FfiConverterTypeProgressiveEvent.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * Whether a failure can pass by itself.
  */
 
@@ -8725,6 +9381,31 @@ fileprivate struct FfiConverterSequenceTypePredictedGlyph: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeProgressivePageRow: FfiConverterRustBuffer {
+    typealias SwiftType = [ProgressivePageRow]
+
+    public static func write(_ value: [ProgressivePageRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProgressivePageRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProgressivePageRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProgressivePageRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProgressivePageRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeTerminalChatCandidate: FfiConverterRustBuffer {
     typealias SwiftType = [TerminalChatCandidate]
 
@@ -9385,6 +10066,27 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_browserstream_stats() != 19072) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_progressivelist_bases() != 28224) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_progressivelist_event() != 34772) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_progressivelist_holds() != 12128) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_progressivelist_page() != 1341) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_progressivelist_promote() != 64853) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_progressivelist_stats() != 40740) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_progressivelist_tainted() != 8875) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_sendoutbox_connected() != 37382) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9500,6 +10202,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_value() != 44673) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_progressivelist_new() != 17076) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_progressivelist_with_limits() != 44484) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_sendoutbox_new() != 26746) {
