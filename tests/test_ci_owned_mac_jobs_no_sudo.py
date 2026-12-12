@@ -58,7 +58,6 @@ SCRIPTS: dict[str, tuple[int, str]] = {
     "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py": (2, "safe: sudo in test data, runs none"),
     "scripts/ci/frame-pacing/console-session.sh": (
         6, "safe: hops to the console user only when `sudo -n -l launchctl` passes, else warns"),
-    "scripts/ci/nightly-steps/ensure-gh.sh": (8, "safe: apt-get, reached only on Linux when gh is missing"),
     "scripts/ci/macos-tailnet-keep-dns.sh": (
         4, "safe: reached only when tailscale/github-action already set the tailnet resolver with its own sudo "
         "networksetup on this job, so the job has root there; with no 100.100.100.100 service it runs no sudo (#73868)"),
