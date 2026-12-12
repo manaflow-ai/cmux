@@ -145,8 +145,11 @@ INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/"
 INERT_SUFFIXES = (".md",)
 INERT_FILES = (".gitignore",)
 # A change to any of these needs a clean build, never a slot's incremental one (exit 3; tools/warm-slot's rule).
+# The CEF shim (CEFShim/) is built and embedded only by a full build (embed-cef.sh): an incremental reload relinks the
+# app and keeps the shim it already embedded, so a slot at a shim change ran the old shim, the change unseen (2026-12-12:
+# a lease at a PR whose fix was in the shim embedded the shim of the main build before it).
 CLEAN_BUILD = ("Package.swift", "Package.resolved", "*.xcodeproj/*", "project.yml", "*.xcconfig", "*.entitlements",
-               "Info.plist")
+               "Info.plist", "Packages/macOS/CmuxNext/CEFShim/*")
 EXIT_CLEAN = 3
 EXIT_NONE_FREE = 4
 EXIT_LEASED = 5
