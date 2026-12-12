@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) && DEBUG
 import CmuxMobileTransport
 import Foundation
 import Testing
@@ -84,12 +84,21 @@ import Testing
         try await waitUntil("a lease renewal") { Self.sizes(daemon).count > before }
         #expect(Self.sizes(daemon).last == "resize 53x40", "\(Self.sizes(daemon))")
         #expect(!Self.sizes(daemon).dropFirst().contains("resize 53x33"), "\(Self.sizes(daemon))")
-        // Away and back: the claim is the settled grid.
+        // Away and back: the first size after the release is the settled grid.
         session.setClaimsSize(false)
+        try await waitUntil("the release") { daemon.recorded.contains { $0["cmd"] as? String == "release-surface-size" } }
         session.setClaimsSize(true)
-        let count = Self.sizes(daemon).count
-        try await waitUntil("the claim after the page was away") { Self.sizes(daemon).count > count }
-        #expect(Self.sizes(daemon).last == "resize 53x40", "\(Self.sizes(daemon))")
+        func afterRelease() -> [String] {
+            let commands = daemon.recorded
+            guard let release = commands.lastIndex(where: { $0["cmd"] as? String == "release-surface-size" }) else { return [] }
+            return commands[(release + 1)...].compactMap { command in
+                guard command["cmd"] as? String == "resize-surface", let columns = command["cols"] as? Int,
+                      let rows = command["rows"] as? Int else { return nil }
+                return "resize \(columns)x\(rows)"
+            }
+        }
+        try await waitUntil("the claim after the page was away") { !afterRelease().isEmpty }
+        #expect(afterRelease().first == "resize 53x40", "\(Self.sizes(daemon))")
         session.stop()
     }
 }

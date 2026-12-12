@@ -176,6 +176,9 @@ final class TerminalFirstOpenRowsUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-tabs",
                                 "-cmuxMobile.settings.appearance", look, "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-cmux-mobile-mock-mac-terminals", "pane", "-cmux-mobile-mock-mac-pane", "200x90",
+                                // The attach answers after the page's grid settled (250 ms): the
+                                // settled grid is asked while the attach is on its way.
+                                "-cmux-mobile-mock-mac-latency-ms", "400",
                                 "-cmux-mobile-mock-mac-theme", look,
                                 "-cmux-edge-probe", "-cmux-mobile-term-no-intro", "-cmux-mobile-no-restore"]
         app.launch()
