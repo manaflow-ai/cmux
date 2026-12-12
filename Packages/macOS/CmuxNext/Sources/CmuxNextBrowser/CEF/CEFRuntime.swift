@@ -207,11 +207,13 @@ final class CEFRuntime {
         let guard_ = ChromiumWindowGuard(logger: logger) { [weak self] window in self?.isPlacedDevToolsWindow(window) ?? false }
         guard_.onBecameKey = { [weak self] window in self?.keyReturn.windowBecameKey(window); self?.windowBecameKey(window) }
         guard_.onOcclusionChanged = { [weak self] window in
-            ChromiumPageWindowVisibility.parentOcclusionChanged(window)
+            ChromiumPageWindowVisibility.parentOcclusionChanged(window, offScreen: self?.offScreenPages)
             self?.windowOcclusionChanged(window)
         }
         return guard_
     }()
+    /// The Space answer of the page windows that are not on screen: asked once, dropped when a window or a display changes.
+    let offScreenPages = ChromiumOffScreenPageSpace()
     /// The one display-change observer (`CEFLayerHosting.displaysChanged` caps each resize wait). Made when CEF is ready.
     private var displayObservation: MainActorObservation?
     /// True when `--load-extension` is in use (development, verification).
@@ -526,7 +528,7 @@ final class CEFRuntime {
             // In tree every chooser goes to the app from the start (`choosersGoToApp`); with the mode off nothing changes here.
             if InTreePages.shared.isActive { library.shim.setFileDialogs(1); fileDialogTrace.routedToApp = true }
             CEFStartSteps.shared.timed("ready_hooks") {
-                startChildMonitor(); windowGuard.start(); ChromiumPageWindowMain.install()
+                startChildMonitor(); windowGuard.start(); ChromiumPageWindowMain.install(offScreen: offScreenPages)
                 observeDisplays()
                 ChromiumPageTextAccessory.install { [weak self] view in self?.showsCmuxPage(in: view.window) ?? false }
                 ChromiumAccessibilityPress.install { [weak self] window, frame in
@@ -872,6 +874,7 @@ extension CEFRuntime {
     }
 
     private func displaysChanged() {
+        offScreenPages.displaysChanged()
         for host in hosts.values { host.hostView.layerHosting.displaysChanged() }
         for tab in tabsByBrowser.values { tab.devToolsController.views?.host.layerHosting.displaysChanged() }
     }
