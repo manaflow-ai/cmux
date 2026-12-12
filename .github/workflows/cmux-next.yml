@@ -880,7 +880,8 @@ concurrency:
   # Two dispatchers can both win the run-list race. Let different tip SHAs overlap and let the first
   # run on a SHA finish; the next run reads its verdict before asking for a Mac.
   group: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && inputs.tip_swift_suite == true && format('cmux-next-tip-swift-{0}', github.sha) || github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || github.event_name == 'workflow_dispatch' && inputs.same_tree_sha == '' && inputs.dev_daily != true && github.ref != 'refs/heads/feat-cmux-next' && !startsWith(github.ref, 'refs/heads/next-batch/') && format('cmux-next-dispatch-{0}', github.ref) || format('cmux-next-{0}', github.event.pull_request.number || github.run_id) }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && inputs.same_tree_sha == '' && inputs.dev_daily != true && github.ref != 'refs/heads/feat-cmux-next' && !startsWith(github.ref, 'refs/heads/next-batch/') }}
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && inputs.same_tree_sha == '' && inputs.dev_daily != true && github.ref != 'refs/heads/feat-cmux-next' && !startsWith(github.ref, 'refs/heads/next-batch/')) && (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 # Why: note-553
 jobs:
@@ -1088,6 +1089,7 @@ jobs:
             /scripts/ci/deadline_http.py
             /scripts/ci/github_refusal.py
             /scripts/ci/pool-token-pick.sh
+            /scripts/ci/cmux-next-steps/pool-mirror-checkout.sh
             /scripts/ci/reset-stale-submodules.sh
             /scripts/cmux-next/pin-cmux-tui.sh
             /.gitmodules
@@ -1099,6 +1101,7 @@ jobs:
             scripts/ci/deadline_http.py
             scripts/ci/github_refusal.py
             scripts/ci/pool-token-pick.sh
+            scripts/ci/cmux-next-steps/pool-mirror-checkout.sh
             scripts/ci/reset-stale-submodules.sh
             scripts/cmux-next/pin-cmux-tui.sh
       - name: Pause before the checkout retry
@@ -1128,53 +1131,10 @@ jobs:
           SPARSE: |
             /scripts/ci/prefetch-sparse-checkout.sh
             /scripts/ci/path-route-sparse-checkout.txt
+            /scripts/ci/cmux-next-steps/pool-mirror-checkout.sh
             /.gitmodules
-        run: |
-          set -euo pipefail
-          mirror=/var/lib/cmux-git/cmux.git/objects
-          [[ -d "$mirror" ]] || { echo "::error::no git mirror at $mirror on this pool VM"; exit 1; }
-          # Why: 2026-11-29-path-route-workspace.md
-          ws=$GITHUB_WORKSPACE; stash="$(dirname "$ws")/.pool-ws"
-          key=$(printf '%s' "${SPARSE:-}" | sha1sum | cut -c1-16)
-          have=$(cat "$ws/.git/cmux-pool-key" 2>/dev/null || true)
-          if [[ "$have" != "$key" ]] && { [[ "$have" =~ ^[0-9a-f]{16}$ ]] || [[ -d "$stash/$key" ]]; }; then
-            mkdir -p "$stash"; cd "$stash"
-            if [[ "$have" =~ ^[0-9a-f]{16}$ ]]; then rm -rf "${stash:?}/$have"; mv "$ws" "$stash/$have"; touch "$stash/$have"; else rm -rf "$ws"; fi
-            if [[ -d "$stash/$key" ]]; then mv "$stash/$key" "$ws"; else mkdir -p "$ws"; fi
-            ls -1t "$stash" | tail -n +5 | while read -r old; do rm -rf "${stash:?}/$old"; done
-          fi
-          cd "$GITHUB_WORKSPACE"
-          reuse=fresh
-          if [[ -d .git && "$(cat .git/objects/info/alternates 2>/dev/null)" == "$mirror" ]] \
-            && [[ -z "$(git config --get remote.origin.promisor || true)$(git config --get extensions.partialclone || true)$(git config --get remote.origin.partialclonefilter || true)" ]] \
-            && [[ "$(git config --get remote.origin.url || true)" == "https://github.com/$GITHUB_REPOSITORY" ]] \
-            && git rev-parse -q --verify HEAD >/dev/null 2>&1; then
-            reuse=reused
-            if ! git reset -q --hard || ! git clean -ffdxq; then reuse=fresh; fi
-            # Why: 2026-11-29-at-land-2.md
-            git config --unset-all extensions.worktreeConfig || true
-          fi
-          if [[ $reuse == fresh ]]; then
-            find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-            git init -q .
-            echo "$mirror" > .git/objects/info/alternates
-            git config gc.auto 0
-            git remote add origin "https://github.com/$GITHUB_REPOSITORY"
-          fi
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          for try in 1 2 3; do
-            if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-              timeout 150 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-tags --no-recurse-submodules --depth=2 origin "+$SHA:refs/remotes/origin/checkout"; then break; fi
-            [[ $try -lt 3 ]] || { echo "::error::merge ref fetch failed on all 3 tries (150 s each) on runner ${RUNNER_NAME:-unknown}"; exit 1; }
-            echo "::warning::merge ref fetch failed on try $try of 3, trying again"; sleep $((try == 1 ? 5 : 15))
-          done
-          git config core.sparseCheckout true
-          { printf '%s\n' "$SPARSE"; git show "$SHA:scripts/ci/path-route-sparse-checkout.txt" 2>/dev/null || true; } > .git/info/sparse-checkout
-          git checkout -q -f --detach "$SHA"
-          # Why: 2026-11-29-sparse-may-be-empty.md
-          if [[ $reuse == reused ]]; then if [[ -n "${SPARSE//[[:space:]]/}" ]]; then git sparse-checkout reapply; else git sparse-checkout disable; fi; fi
-          [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
-          echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
+        run: bash -e scripts/ci/cmux-next-steps/pool-mirror-checkout.sh
+
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: needs.ci-infra-overlay.result != 'skipped'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -2803,7 +2763,8 @@ jobs:
     name: cmux-next app compile (build fleet)
     concurrency:
       group: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || format('cmux-next-pr-{0}-app-compile-fleet', github.event.pull_request.number) }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-      cancel-in-progress: true
+      # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+      cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
     # Why: note-557
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/app-compile-fleet'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:

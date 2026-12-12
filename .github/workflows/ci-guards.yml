@@ -3229,6 +3229,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_delivery_concurrency.py
 
+      - name: Validate no workflow cancels a started build on main, feat-cmux-next, nightly-next or a tag
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_lint_base_cancel.py
+
       - name: Validate the nightly-next feed writers' R2 lease
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_r2_cas.py
