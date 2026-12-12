@@ -23,7 +23,8 @@ type TypeIR = { kind: string; [k: string]: unknown }
 interface Field { required: boolean; type: TypeIR; description?: string }
 interface Op {
   class: string; risk?: string; params?: { selectors?: Record<string, string>; fields?: Record<string, Field> }; result?: TypeIR; docs?: string
-  source: "local" | "cloud" | "app"
+  source: "local" | "cloud" | "app" | "host"
+  hostParams?: string; hostResult?: string
   /** Backend ops: who may call it; an op without "install" is for a signed-in person only. */
   principals?: string[]
   /** App catalog ops: the owning app and JSON Schema input/output instead of params/result. */
@@ -168,6 +169,7 @@ function objectType(fields: Record<string, Field> | undefined, depth: number): s
 }
 
 function paramsType(op: Op): string {
+  if (op.source === "host") return op.hostParams ?? "Record<string, never>"
   if (op.source === "app") return schemaType(op.input)
   const parts: string[] = []
   for (const [sel, need] of Object.entries(op.params?.selectors ?? {})) {
@@ -281,52 +283,57 @@ export function generate(): Record<string, string> {
     else never.push(name)
   }
   // Host-provided ops that are not in the catalogs yet.
-  const hostOps: Record<string, { scope: string; class: string }> = {
-    "action.run": { scope: "actions:run", class: "mutation" },
-    "action.list": { scope: "actions:run", class: "read" },
-    "app.storage.get": { scope: "storage:local", class: "read" },
-    "app.storage.set": { scope: "storage:local", class: "mutation" },
-    "app.storage.delete": { scope: "storage:local", class: "mutation" },
-    "app.storage.keys": { scope: "storage:local", class: "read" },
-    "net.fetch": { scope: "net:<host>", class: "runtime" },
-    "clipboard.write": { scope: "clipboard:write", class: "mutation" },
+  const hostOps: Record<string, Op & { scope: string }> = {
+    "action.run": { scope: "actions:run", class: "mutation", source: "host", hostParams: "{ id: string; args?: Record<string, unknown> }", hostResult: "unknown" },
+    "action.list": { scope: "actions:run", class: "read", source: "host", hostParams: "Record<string, never>", hostResult: "unknown" },
+    "app.storage.get": { scope: "storage:local", class: "read", source: "host", hostParams: "{ key: string }", hostResult: "unknown" },
+    "app.storage.set": { scope: "storage:local", class: "mutation", source: "host", hostParams: "{ key: string; value: unknown }", hostResult: "unknown" },
+    "app.storage.delete": { scope: "storage:local", class: "mutation", source: "host", hostParams: "{ key: string }", hostResult: "unknown" },
+    "app.storage.keys": { scope: "storage:local", class: "read", source: "host", hostParams: "Record<string, never>", hostResult: "Array<string>" },
+    "net.fetch": { scope: "net:<host>", class: "runtime", source: "host", hostParams: "{ url: string; method?: string; headers?: Record<string, string>; body?: string | null }", hostResult: "{ status: number; headers?: Record<string, string>; body?: string }" },
+    "clipboard.write": { scope: "clipboard:write", class: "mutation", source: "host", hostParams: "{ text: string }", hostResult: "null" },
     // A notice in the app's own toast presenter, one slot per app (ToastAppOps in CmuxNextApps). Local and
     // non-network, so no grant: scope `none` is always held.
-    "toast.show": { scope: "none", class: "mutation" },
-    "signal.publish": { scope: "none", class: "mutation" },
-    "signal.read": { scope: "none", class: "read" },
-    "signal.sources.list": { scope: "none", class: "read" },
-    "integration.request": { scope: "integration:<provider>", class: "runtime" },
+    "toast.show": { scope: "none", class: "mutation", source: "host", hostParams: "{ title: string; message?: string; tone?: string }", hostResult: "null" },
+    "signal.publish": { scope: "none", class: "mutation", source: "host", hostParams: "{ name: string; value: unknown }", hostResult: "null" },
+    "signal.read": { scope: "none", class: "read", source: "host", hostParams: "{ name: string; params?: unknown }", hostResult: "unknown" },
+    "signal.sources.list": { scope: "none", class: "read", source: "host", hostParams: "Record<string, never>", hostResult: "unknown" },
+    "integration.request": { scope: "integration:<provider>", class: "runtime", source: "host", hostParams: "{ provider: string; method: string; path: string; body?: unknown }", hostResult: "unknown" },
     // Mac-side app ops (AppHostCapabilities in CmuxNextApp, served over the provider channel).
-    "coderouter.status": { scope: "coderouter:read", class: "read" },
-    "agent_cli.list": { scope: "agent_cli:read", class: "read" },
-    "coderouter.detect": { scope: "coderouter:read", class: "read" },
-    "coderouter.accounts.list": { scope: "coderouter:read", class: "read" },
-    "coderouter.usage.get": { scope: "coderouter:read", class: "read" },
+    "coderouter.status": { scope: "coderouter:read", class: "read", source: "host", hostResult: "unknown" },
+    "agent_cli.list": { scope: "agent_cli:read", class: "read", source: "host", hostResult: "unknown" },
+    "coderouter.detect": { scope: "coderouter:read", class: "read", source: "host", hostResult: "unknown" },
+    "coderouter.accounts.list": { scope: "coderouter:read", class: "read", source: "host", hostResult: "unknown" },
+    "coderouter.usage.get": { scope: "coderouter:read", class: "read", source: "host", hostResult: "unknown" },
     // The Agent Memory app's search, from the agent memory index (optchat-chief agent-memory).
-    "memory.search": { scope: "memory:read", class: "read" },
+    "memory.search": { scope: "memory:read", class: "read", source: "host", hostParams: "{ query: string }", hostResult: "unknown" },
     // The older name of chat.list for a customize section's thread list: the daemon answers it
     // from the same chat index as chat.list (apps/routing.rs), shaped {chats: [...]}.
-    "agent_chat.list": { scope: "agent_chat:read", class: "read" },
+    "agent_chat.list": { scope: "agent_chat:read", class: "read", source: "host", hostResult: "unknown" },
     // The pages of the browser tabs the Mac app draws (BrowserPageAppOps in CmuxNextApp, the app's
     // `browser.page.*` page service). `eval` runs a script in the page the person sees, so it takes
     // browser:execute (sensitive), the scope of input to the daemon's own browsers.
-    "page.read": { scope: "page:read", class: "read" },
-    "page.hints": { scope: "page:write", class: "mutation" },
-    "page.follow": { scope: "page:write", class: "mutation" },
-    "browser.page.eval": { scope: "browser:execute", class: "mutation" },
-    "browser.page.state": { scope: "browser:read", class: "read" },
-    "browser.page.back": { scope: "browser:write", class: "mutation" },
-    "browser.page.forward": { scope: "browser:write", class: "mutation" },
-    "browser.page.reload": { scope: "browser:write", class: "mutation" },
-    "browser.page.navigate": { scope: "browser:write", class: "mutation" },
-    "browser.page.new_tab": { scope: "browser:write", class: "mutation" },
-    "media.get": { scope: "media:read", class: "read" },
-    "media.control": { scope: "media:control", class: "mutation" },
-    "system_calendar.events": { scope: "system_calendar:read", class: "read" },
-    "system_calendar.request_access": { scope: "system_calendar:read", class: "mutation" }
+    "page.read": { scope: "page:read", class: "read", source: "host", hostParams: "{ tab?: string }", hostResult: "CmuxPageRead" },
+    "page.hints": { scope: "page:write", class: "mutation", source: "host", hostParams: "{ tab?: string; action: \"show\" | \"clear\" }", hostResult: "{ tab: string; hints: CmuxPageHint[] }" },
+    "page.follow": { scope: "page:write", class: "mutation", source: "host", hostParams: "{ tab?: string; label: string; new_split?: boolean }", hostResult: "{ tab: string; followed: boolean; href: string | null }" },
+    "browser.page.eval": { scope: "browser:execute", class: "mutation", source: "host", hostParams: "{ tab?: string; script: string }", hostResult: "unknown" },
+    "browser.page.state": { scope: "browser:read", class: "read", source: "host", hostParams: "{ tab?: string }", hostResult: "unknown" },
+    "browser.page.back": { scope: "browser:write", class: "mutation", source: "host", hostParams: "{ tab?: string }", hostResult: "unknown" },
+    "browser.page.forward": { scope: "browser:write", class: "mutation", source: "host", hostParams: "{ tab?: string }", hostResult: "unknown" },
+    "browser.page.reload": { scope: "browser:write", class: "mutation", source: "host", hostParams: "{ tab?: string }", hostResult: "unknown" },
+    "browser.page.navigate": { scope: "browser:write", class: "mutation", source: "host", hostParams: "{ tab?: string; url: string }", hostResult: "unknown" },
+    "browser.page.new_tab": { scope: "browser:write", class: "mutation", source: "host", hostParams: "{ tab?: string; url?: string }", hostResult: "unknown" },
+    "media.get": { scope: "media:read", class: "read", source: "host", hostParams: "Record<string, never>", hostResult: "CmuxSignalMap[\"media.now_playing\"][\"value\"]" },
+    "media.control": { scope: "media:control", class: "mutation", source: "host", hostParams: "{ command: \"play_pause\" | \"previous\" | \"next\" } | { command: \"seek\"; seconds: number }", hostResult: "null" },
+    "system_calendar.events": { scope: "system_calendar:read", class: "read", source: "host", hostParams: "{ days?: number; limit?: number }", hostResult: "CmuxCalendarEvents" },
+    "system_calendar.request_access": { scope: "system_calendar:read", class: "mutation", source: "host", hostParams: "Record<string, never>", hostResult: "{ access: CmuxCalendarAccess }" },
+    "effect.sparks": { scope: "effect:write", class: "mutation", source: "host", hostParams: "{ terminal?: string; intensity?: number; color?: string }", hostResult: "CmuxEffectShown" },
+    "effect.shake": { scope: "effect:write", class: "mutation", source: "host", hostParams: "{ intensity?: number }", hostResult: "CmuxEffectShown" }
   }
-  Object.assign(scopes, hostOps)
+  for (const [name, op] of Object.entries(hostOps)) {
+    ops[name] = op
+    scopes[name] = { scope: op.scope, class: op.class }
+  }
   const signals = loadSignals(scopes, types)
 
   // d.ts: nested namespaces by family.
