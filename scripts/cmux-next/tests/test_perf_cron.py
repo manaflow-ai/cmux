@@ -6212,6 +6212,31 @@ class UnreadPartFirstTests(unittest.TestCase):
         d = cron.decide(state, at(t + cron.PART_STALE_HOURS + 1), None, None, self.supported, None)
         self.assertEqual(d["linux_parts"], ["coord-sim"])
 
+    def test_a_stale_goal_mac_part_runs_again_while_the_tip_still_has_mac_parts(self):
+        # 2026-12-01: tip 1b98b229 held cmux20-bench 35 h; chat-anim and infinite-tabs stored their goal rows at
+        # 11-30 03:53Z, then waited for the last 8 Mac parts, and NOW's typing-latency and infinite-tabs-flat went dark.
+        state = self.mid_tip(stored=[])
+        cur = state["current"]
+        cur["yield_hours"] = 3 * cron.PART_STALE_HOURS  # the days went to the fleet: under the active bound
+        state["part_rows"] = {"infinite_tabs.mac.memory_vs_empty@x": {"at": cron.iso(T0)}}
+        t = cron.PART_STALE_HOURS + 1
+        self.assertEqual(cron.rerun_stale_goal_mac(state, cur, at(1)), [], "rows under PART_STALE_HOURS old")
+        back = cron.rerun_stale_goal_mac(state, cur, at(t))
+        self.assertIn("infinite-tabs", back, "its goal rows went stale while wake and power wait")
+        self.assertIn("chat-anim", back)
+        self.assertNotIn("hot-swap", back, "it stored no goal row at this commit: a rerun there fails again")
+        self.assertNotIn("diff-viewer", back, "Linux parts are rerun_stale_linux's")
+        self.assertTrue(all(cron.PART_BY_NAME[n].get("goal") for n in back), "only parts that feed a goal")
+        self.assertIn("infinite-tabs", cur["parts_todo"])
+        self.assertIn("wake", cur["parts_todo"])
+        cron.record_part(cur, "infinite-tabs", {"state": "done", "worker": cron.BENCH_WORKER}, "u", at(t + 1))
+        self.assertNotIn("infinite-tabs", cron.rerun_stale_goal_mac(state, cur, at(t + 2)),
+                         "at most once per PART_STALE_HOURS, even when it stored nothing")
+        self.assertIn("infinite-tabs", cron.rerun_stale_goal_mac(state, cur, at(t + cron.PART_STALE_HOURS + 1)))
+        # No Mac part left: the pass ends rather than run old goal parts again.
+        cur["parts_todo"] = [p for p in cur["parts_todo"] if cron.is_linux_part(p)]
+        self.assertEqual(cron.rerun_stale_goal_mac(state, cur, at(t + 3 * cron.PART_STALE_HOURS)), [])
+
     def test_a_goal_linux_part_is_left_to_the_side_ask_at_a_newer_tip(self):
         # 2026-11-30: tip 1b98b229 (from 11-29) put its Linux parts back at 22:29Z; web-ui-god stored 20 idle wakeups at
         # that old commit again, web-ui-ladder-500 waited on an unanswered request, and no side ask ran after 18:53Z,
