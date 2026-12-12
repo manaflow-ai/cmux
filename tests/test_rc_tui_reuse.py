@@ -426,6 +426,93 @@ class TestWorkflowRcWiring(unittest.TestCase):
         self.assertIn("needs.tree-preflight.outputs.rc_build_mode != 'x86_64-only'", jobs["publish-tree"]["if"])
         self.assertIn("manifest_name", jobs["publish"]["outputs"])
 
+    def test_rc_nightly_uses_pending_tree_and_early_sentry_upload(self) -> None:
+        nightly = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))
+        resolve_steps = {s.get("name"): s for s in nightly["jobs"]["resolve-nightly-cmux-tui-client"]["steps"]}
+        pending = resolve_steps["Build the tip while its tree publishes"]
+        self.assertIn("needs.decide.outputs.track == 'rc'", pending["if"])
+        self.assertIn("TRACK", pending["env"])
+        self.assertIn("NIGHTLY_COMPILE_ARCHS", pending["env"])
+
+        app_steps = nightly["jobs"]["build-nightly-app"]["steps"]
+        by_name = {s.get("name"): s for s in app_steps}
+        prefetch = by_name["Prefetch the cmux-tui client while the tree publishes"]
+        self.assertIn("needs.decide.outputs.track == 'rc'", prefetch["if"])
+        self.assertIn("TRACK", prefetch["env"])
+
+        names = [s.get("name") for s in app_steps]
+        self.assertLess(names.index("Upload dSYMs to Sentry"), names.index("Strip unsigned nightly app before transfer"))
+        self.assertLess(names.index("Upload dSYMs to Sentry"), names.index("Bundle the cmux-tui client"))
+
+    def test_await_tree_client_require_x86_64_rejects_arm64_only_manifest(self) -> None:
+        key, commit = "9" * 40, "8" * 40
+        arm_sha, x64_sha = "1" * 64, "2" * 64
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            scripts_dir = tmp / "scripts"
+            scripts_dir.mkdir()
+            shutil.copy2(ROOT / "scripts/cmux-next/await-tree-client.sh", scripts_dir / "await-tree-client.sh")
+            _write_exec(scripts_dir / "pin-cmux-tui.sh", "#!/usr/bin/env bash\nexit 1\n")
+            store = tmp / "store"
+            (store / commit).mkdir(parents=True)
+            (store / commit / "manifest.json").write_text(
+                json.dumps({"commit": commit, "binaries": {"cmux-tui-aarch64-apple-darwin": arm_sha}}),
+                encoding="utf-8",
+            )
+            stubs = tmp / "bin"
+            _write_exec(
+                stubs / "curl",
+                """#!/usr/bin/env python3
+import os, shutil, sys
+args = sys.argv[1:]
+url = next(a for a in args if a.startswith("https://"))
+out = args[args.index("-o") + 1] if "-o" in args else None
+rel = url[len("https://files.cmux.com/cmux-tui/"):].split("?", 1)[0]
+path = os.path.join(os.environ["FAKE_STORE"], rel)
+if not os.path.isfile(path):
+    sys.stdout.write("404")
+    sys.exit(0)
+if out and out != "/dev/null":
+    shutil.copyfile(path, out)
+sys.stdout.write("200")
+""",
+            )
+            env = {
+                **os.environ,
+                "PATH": f"{stubs}:{os.environ['PATH']}",
+                "FAKE_STORE": str(store),
+                "CMUX_TUI_TREE_CLIENT_WAIT_SECONDS": "0",
+                "CMUX_TUI_TREE_REQUIRE_X86_64": "1",
+            }
+            arm_only = subprocess.run(
+                ["bash", str(scripts_dir / "await-tree-client.sh"), key, commit],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(arm_only.returncode, 0, arm_only.stdout + arm_only.stderr)
+
+            (store / commit / "manifest-universal.json").write_text(
+                json.dumps(
+                    {
+                        "commit": commit,
+                        "binaries": {
+                            "cmux-tui-aarch64-apple-darwin": arm_sha,
+                            "cmux-tui-x86_64-apple-darwin": x64_sha,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            univ = subprocess.run(
+                ["bash", str(scripts_dir / "await-tree-client.sh"), key, commit],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(univ.stdout.strip(), commit)
+
 
 if __name__ == "__main__":
     unittest.main()

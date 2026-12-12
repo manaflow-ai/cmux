@@ -101,9 +101,35 @@ for value in "$poll_seconds" "$check_seconds"; do
 done
 wait_seconds=$((10#$wait_seconds))
 
-# 0 when <commit>'s manifest answers 200 (a complete transfer), 1 otherwise.
+# 0 when <commit>'s manifest answers 200 (a complete transfer) — and when
+# CMUX_TUI_TREE_REQUIRE_X86_64=1, carries both arm64 and x86_64 macOS slices
+# (in manifest.json or manifest-universal.json) — 1 otherwise.
+manifest_has_universal_darwin() {
+  python3 -c '
+import json, re, sys
+bins = json.load(open(sys.argv[1])).get("binaries") or {}
+for name in ("cmux-tui-aarch64-apple-darwin", "cmux-tui-x86_64-apple-darwin"):
+    v = bins.get(name, "")
+    if not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v):
+        raise SystemExit(1)
+' "$1" 2>/dev/null
+}
+
 manifest_exists() {
-  local code
+  local code tmp name
+  if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]]; then
+    tmp="$(mktemp "${TMPDIR:-/tmp}/await-manifest.XXXXXX")"
+    for name in manifest.json manifest-universal.json; do
+      code="$(curl -sS --proto '=https' --connect-timeout 20 --max-time 60 -o "$tmp" -w '%{http_code}' \
+        "$base/$1/$name?t=$(date +%s)" 2>/dev/null)" || code=""
+      if [[ "$code" == 200 ]] && manifest_has_universal_darwin "$tmp"; then
+        rm -f "$tmp"
+        return 0
+      fi
+    done
+    rm -f "$tmp"
+    return 1
+  fi
   code="$(curl -sS --proto '=https' --connect-timeout 20 --max-time 60 -o /dev/null -w '%{http_code}' \
     "$base/$1/manifest.json?t=$(date +%s)" 2>/dev/null)" || return 1
   [[ "$code" == 200 ]]
