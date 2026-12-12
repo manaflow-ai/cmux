@@ -178,10 +178,12 @@ pub(crate) fn capture_with(worker: &dyn Worker, app: &str) -> Result<Vec<u8>, &'
     }
     let listed = ok(worker.call("list_windows", json!({}))).ok_or("no window list")?;
     let window = front_window(&listed.body, app).ok_or("no window")?;
-    let shot = ok(worker.call("screenshot", json!({"window_id": window, "force": true})))
+    let shot =
+        ok(worker
+            .call("screenshot", json!({"window_id": window, "force": true, "lossless": true})))
         .ok_or("refused")?;
     use base64::Engine as _;
-    let png = shot.png_base64.as_deref().ok_or("no picture")?;
+    let png = shot.image.as_ref().map(|i| i.base64.as_str()).ok_or("no picture")?;
     base64::engine::general_purpose::STANDARD.decode(png).map_err(|_| "unreadable picture")
 }
 
