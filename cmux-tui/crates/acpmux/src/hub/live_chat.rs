@@ -1,16 +1,8 @@
 //! A watched Claude Code chat whose conversation runs again is never left `closed`.
 //!
-//! Leo, 2026-11-22: "you can talk to the central coordinators (interim-coord, claude-sr2-coord,
-//! claude-sr2-coord-old) to know what to do. if you can't reliably communicate back and forth from
-//! the desktop app, that's a product thing we need to fix." Measured on his Mac that morning:
-//! `interim-coord` (a registered `claude --resume 6e0bad7d-...` terminal chat) listed as `closed`
-//! in `acpmux ls` for 35 hours while its process (79117) ran, its transcript grew every few
-//! seconds, and acpmux delivered into it (`bridge_delivered`, pid 79117). The chat was closed when
-//! its previous process ended (Nov 20 22:50Z); the process that resumed the conversation a day
-//! later re-registered (`register.rs`), but nothing reopened the chat, and a closed chat's watch
-//! (`watch.rs` `start_watch`) stops following the transcript. So the row said closed, `ls --live`
-//! and every tool that read it (ask-coords, `cmux agent list`) took the coordinator for gone, and
-//! a delivery into it waited its full answer window for a turn the stopped watch never showed.
+//! A chat can remain closed after its previous process exits even when a later process resumes the
+//! same conversation. In that state the row is stale and a closed chat's watch
+//! (`watch.rs` `start_watch`) stops following the transcript.
 //!
 //! A closed watched chat reopens (`reopened`, then `revived` in its log, and its watch starts
 //! again from where it stopped) when its conversation is proven live:
@@ -193,10 +185,9 @@ mod tests {
         }
     }
 
-    /// Repro (2026-11-22): interim-coord, closed when its old process ended, stayed
-    /// `closed` while `claude --resume` ran it again (pid 79117) and its transcript grew. The scan
-    /// now reopens it; a stopped chat whose transcript did not move, or whose conversation no
-    /// live process runs, stays closed.
+    /// A resumed conversation reopens its closed chat when its transcript grows and a live process
+    /// owns it. A stopped chat whose transcript did not move, or whose conversation has no live
+    /// process, stays closed.
     #[tokio::test]
     async fn a_closed_chat_whose_conversation_runs_again_reopens() {
         let dir = std::env::temp_dir().join(format!("acpmux-live-chat-{}", std::process::id()));
