@@ -129,6 +129,7 @@ enum RoomHandlers {
             let room = try context.room(invocation)
             let moveTo = try context.optionalRoom(invocation["moveTo"])?.id
             let id = room.id, name = room.name, services = context.services
+            services.remoteSpaces.coordinator.forget(space: id)
             // Delete Space closes the workspaces only this space shows, in
             // the daemon (SPACE-DELETE-CLOSES-ITS-WORKSPACES); the app
             // releases their remote-terminal tabs first, as for any close.

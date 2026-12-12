@@ -41,11 +41,7 @@ enum RemoteGroupHandlers {
             registry.ask("remote.newGroup", invocation, ActionArgumentAsk(argument: "destination"))
         }
         // The host step lists connected machines, Tailscale peers and ~/.ssh/config aliases (slice E).
-        let cli = (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment)).map { HostCLI(binary: $0, environment: SSHService.environment) }
-        let work = context.services.work, home = FileManager.default.homeDirectoryForCurrentUser
-        let hosts = RemoteHostCatalog(connected: { context.services.machines.ssh.map(\.host.destination.description) }, peers: { await cli?.candidates(probe: false).flatMap { try? HostCandidate.parseList($0) } }, aliases: { (try? await work.run(.bestEffort, mayBlock: .files) { SSHConfigHosts.aliases(in: home.appending(path: ".ssh"), home: home) { try? String(blockingContentsOfFile: $0, encoding: .utf8) } }) ?? [] })
-        // task-owner: one warm-up read so the first ask lists every host; bounded by the CLI's deadline.
-        Task(priority: WorkPriority.bestEffort.taskPriority) { await hosts.reload() }
+        let hosts = context.services.remoteSpaces.hosts
         let otherSuggestions = registry.argumentSuggestions
         registry.argumentSuggestions = { $0 == ActionSuggestions.remoteHosts ? hosts.choices().map { ActionEnumCase(value: $0.destination, title: $0.title) } : otherSuggestions?($0) ?? [] }
         // Back to rows of the one list; the host stays connected and its workspaces stay.

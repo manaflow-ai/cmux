@@ -4,6 +4,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextPages
+import CmuxNextRemoteLocalhost
 import CmuxNextSettings
 import CmuxNextTerminal
 import struct CmuxNextBrowser.TerminalLinkResolver
@@ -183,8 +184,15 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
     }
 
     /// Cmd-Option asks for cmux (a profile), so only the external rules and host list route it out;
-    /// every other link goes through the shared rule (``LinkRouter``).
+    /// every other link goes through the shared rule (``LinkRouter``). Remote loopback URLs (including
+    /// dev-server `0.0.0.0` / `[::]` bind hosts) normalize to `localhost` and open in cmux so they
+    /// route through the remote machine's proxy instead of hitting this Mac's browser.
     private func openWeb(_ url: URL, _ request: (option: Bool, other: Bool, tab: ActionTargetRef?)) async {
+        let isRemote = request.tab.flatMap { services?.cache.tabModel($0.id) }.map { services?.machines.daemon(forTab: $0).isLocal == false } ?? false
+        let url = isRemote ? LoopbackHost.normalizedRemoteClickURL(url) : url
+        let isRemoteLoopback = isRemote && LoopbackHost(url: url)?.isLoopback == true
+        // A remote machine's localhost exists only through its forward, in a cmux browser tab.
+        if isRemoteLoopback { return LinkRouter.shared.open(url, in: .cmuxBrowser, source: request.tab?.id) }
         // An app whose opener takes the link (`cmux.opener/1`; the daemon picks it) opens it instead.
         if !request.option, let apps = services?.apps.client, await apps.openLink(url) != nil { return }
         if let services, url.scheme == "http" || url.scheme == "https", request.option, services.browserProfiles.ordered.count > 1,

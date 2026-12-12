@@ -42,6 +42,13 @@ final class SpaceComposerController {
     private unowned let services: AppServices
     private weak var bridge: SidebarBridge?
     private var observation: Task<Void, Never>?
+    /// The computer chosen in the Create a Space page: This Mac, a discovered host, or a custom SSH host.
+    private enum ComputerPick: Equatable {
+        case local
+        case host(destination: String, name: String)
+        case customRemote
+    }
+    private var computerPick: ComputerPick = .local
     /// The browser profiles before New Profile ran: the first one past them becomes the space's.
     private var profilesBeforeNew: Set<String>?
     /// The page took the keyboard back once from the new space's first page.
@@ -68,6 +75,7 @@ final class SpaceComposerController {
         view.onCancel = { [weak self] in self?.cancel() }
         view.onSwipeBack = { [weak self] in self?.cancel() }
         view.onPickIcon = { [weak self] slot in self?.pickIcon(at: slot) }
+        view.computerMenu = { [weak self] in self?.computerMenu() }
         view.onPickTheme = { [weak self] _ in self?.pickTheme() }
         view.browserProfileMenu = { [weak self] in self?.browserProfileMenu() }
         view.onPickBackground = { [weak self] _ in self?.pickBackground() }
@@ -136,6 +144,42 @@ final class SpaceComposerController {
         _ = services.registry.ask("space.setTheme", invocation, ActionArgumentAsk(argument: "theme", initialText: nil))
     }
 
+    private func computerMenu() -> NSMenu {
+        let choices = services.remoteSpaces.hosts.choices()
+        let selected: String? = if case .host(let destination, _) = computerPick { destination } else { nil }
+        return computerMenuOwner.menu(
+            isLocal: computerPick == .local,
+            hosts: choices.map { SpaceComposerComputerMenu.Host(destination: $0.destination, title: $0.title, isCurrent: selected == $0.destination) },
+            isAddingRemote: computerPick == .customRemote
+        )
+    }
+
+    private lazy var computerMenuOwner = SpaceComposerComputerMenu(
+        pickLocal: { [weak self] in self?.pickComputer(.local) },
+        pickHost: { [weak self] destination in
+            let name = self?.services.remoteSpaces.hosts.choices().first { $0.destination == destination }?.name ?? destination
+            self?.pickComputer(.host(destination: destination, name: name))
+        },
+        addRemote: { [weak self] in self?.pickComputer(.customRemote) }
+    )
+
+    private func pickComputer(_ pick: ComputerPick) {
+        computerPick = pick
+        switch pick {
+        case .local:
+            view.computerTitle = nil
+            view.showsRemoteHostField = false
+        case .host(_, let name):
+            view.computerTitle = name
+            view.showsRemoteHostField = false
+            view.setNameIfEmpty(name)
+        case .customRemote:
+            view.computerTitle = SpaceComposerComputerMenu.remoteHostTitle
+            view.showsRemoteHostField = true
+            view.focusRemoteHost()
+        }
+    }
+
     private func browserProfileMenu() -> NSMenu {
         let current = room?.browserProfileID?.rawValue
         return profileMenu.menu(services.browserProfiles.ordered.map { record in
@@ -168,6 +212,21 @@ final class SpaceComposerController {
     // MARK: Create, cancel
 
     private func create(name: String, color: GroupColor?) {
+        let destination: String? = switch computerPick {
+        case .local: nil
+        case .host(let destination, _): destination
+        case .customRemote: view.remoteHostText.isEmpty ? nil : view.remoteHostText
+        }
+        if let destination {
+            let tempWorkspace = bridge?.state?.workspaceID.flatMap { id in id != openedOn ? id : nil }
+            do {
+                try services.remoteSpaces.coordinator.bind(space: space, destination: destination, windowID: bridge?.state?.id,
+                                               temporaryLocalWorkspace: tempWorkspace, offerInstall: true)
+            } catch {
+                CloudPresenter.failure(error, in: bridge?.state.flatMap { services.windows.controller(for: $0.id)?.window })
+                return
+            }
+        }
         let update: FieldUpdate<String> = color.map { .set($0.rawValue) } ?? .unchanged
         RoomHandlers.update(space, context) { try await $0.updateProfile($1, name: name, color: update) }
         dismiss(.created)
@@ -175,6 +234,7 @@ final class SpaceComposerController {
 
     /// Removes the space this page made and shows the space the window had before.
     private func cancel() {
+        services.remoteSpaces.coordinator.forget(space: space)
         let state = bridge?.state, id = space, registry = services.registry
         // The space goes once the page has slid away: removed under the slide, its rows and dots reload mid-motion.
         // Through Delete Space, as a person's delete: it asks while a program runs in the space (work started in

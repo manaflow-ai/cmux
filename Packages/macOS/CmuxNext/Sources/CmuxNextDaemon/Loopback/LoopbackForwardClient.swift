@@ -12,6 +12,7 @@ import os
 /// this Mac). Nothing runs while no stream is wanted.
 public actor LoopbackForwardClient {
     public typealias EndpointProvider = @Sendable () async throws -> DaemonEndpoint
+    public typealias EpochProvider = @Sendable () async -> Int
 
     /// This client's receive window per stream.
     public static let receiveWindow = 256 * 1024
@@ -19,10 +20,12 @@ public actor LoopbackForwardClient {
     public static let remoteEgressCapability = DaemonCapability.remoteEgress.rawValue
 
     private let endpoint: EndpointProvider
+    private let epoch: EpochProvider?
     let requestTimeout: Duration
     private let openTimeout: Duration
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "loopback")
     private var transport: LineTransport?
+    private var transportEpoch: Int?
     private var table = LoopbackStreamTable()
     private var connecting: Task<LineTransport, any Error>?
     /// Set by `close()`: a closed client never connects again, also for an
@@ -35,8 +38,9 @@ public actor LoopbackForwardClient {
     public private(set) var remoteEgressEnabled = false
 
     public init(requestTimeout: Duration = DaemonConnection.defaultRequestTimeout, openTimeout: Duration = .seconds(5),
-                endpoint: @escaping EndpointProvider) {
+                epoch: EpochProvider? = nil, endpoint: @escaping EndpointProvider) {
         self.endpoint = endpoint
+        self.epoch = epoch
         self.requestTimeout = requestTimeout
         self.openTimeout = openTimeout
     }
@@ -67,6 +71,17 @@ public actor LoopbackForwardClient {
     /// Open streams (diagnostics).
     public var openStreamCount: Int { table.count }
 
+    /// Drops the current transport after a daemon reconnect without permanently closing this client,
+    /// so the next `open` dials the daemon's fresh endpoint immediately.
+    func resetTransport() {
+        guard !isClosed else { return }
+        connecting?.cancel()
+        connecting = nil
+        transport?.close()
+        transport = nil
+        for stream in table.removeAll() { stream.connectionLost("daemon reconnected") }
+    }
+
     /// Closes the connection and every stream.
     public func close() {
         isClosed = true
@@ -81,8 +96,13 @@ public actor LoopbackForwardClient {
 
     func liveTransport() async throws -> LineTransport {
         if isClosed { throw LoopbackForwardError.unavailable("the forwarding connection is closed") }
-        if let transport, !transport.isClosed { return transport }
-        transport = nil
+        let currentEpoch: Int? = if let epoch { await epoch() } else { nil }
+        if let transport, !transport.isClosed {
+            if currentEpoch == nil || currentEpoch == transportEpoch { return transport }
+            resetTransport()
+        } else {
+            transport = nil
+        }
         if let connecting { return try await connecting.value }
         let task = Task { try await self.connect() }
         connecting = task
@@ -93,6 +113,7 @@ public actor LoopbackForwardClient {
             throw LoopbackForwardError.unavailable("the forwarding connection is closed")
         }
         self.transport = transport
+        self.transportEpoch = currentEpoch
         return transport
     }
 

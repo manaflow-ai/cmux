@@ -1127,7 +1127,7 @@
         "update-profile": {
           "name": "UpdateProfileRequest",
           "doc": [
-            "Renames a profile or sets/clears its appearance or terminal defaults."
+            "Renames a profile or sets/clears its appearance, default session or terminal defaults."
           ],
           "order": [
             "profile",
@@ -1136,6 +1136,7 @@
             "icon",
             "theme",
             "browser_profile_id",
+            "default_session_id",
             "defaults"
           ],
           "fields": {
@@ -1153,6 +1154,9 @@
             },
             "browser_profile_id": {
               "type": "BrowserProfileKey",
+              "update": true
+            },
+            "default_session_id": {
               "update": true
             },
             "defaults": {

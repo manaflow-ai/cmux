@@ -1,0 +1,69 @@
+import CmuxNextActions
+import CmuxNextDaemon
+import CmuxNextDaemonService
+import CmuxNextRemote
+import CmuxNextServer
+import CmuxNextWakeups
+import Foundation
+
+/// Remote Spaces and Remote Groups on this app (`AppServices.remoteSpaces`): the shared host list
+/// (connected SSH machines, Tailscale peers, `~/.ssh/config` aliases) and each Space's computer
+/// (``RemoteSpaceCoordinator``: `default_session_id` + `set-profile-follows`).
+@MainActor
+final class RemoteSpaceWiring {
+    private unowned let services: AppServices
+
+    init(services: AppServices) { self.services = services }
+
+    /// The host list both the Remote Group ask and the Create a Space page's Computer row offer.
+    private(set) lazy var hosts: RemoteHostCatalog = {
+        let cli = (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment))
+            .map { HostCLI(binary: $0, environment: SSHService.environment) }
+        let work = services.work, home = FileManager.default.homeDirectoryForCurrentUser
+        let catalog = RemoteHostCatalog(
+            connected: { [weak services] in services?.machines.ssh.map(\.host.destination.description) ?? [] },
+            peers: { await cli?.candidates(probe: false).flatMap { try? HostCandidate.parseList($0) } },
+            aliases: {
+                (try? await work.run(.bestEffort, mayBlock: .files) {
+                    SSHConfigHosts.aliases(in: home.appending(path: ".ssh"), home: home) { try? String(blockingContentsOfFile: $0, encoding: .utf8) }
+                }) ?? []
+            })
+        // task-owner: one warm-up read so the first ask lists every host; bounded by the CLI's deadline.
+        Task(priority: WorkPriority.bestEffort.taskPriority) { await catalog.reload() }
+        return catalog
+    }()
+
+    /// The daemon New Workspace targets: `machine` (App machine id; the CLI's `--session`), else the remote
+    /// computer of `space`, nil while it connects (the wait starts here; the space shows its workspaces once
+    /// the host is up). `isRemote` is true when a Remote Space asked, so a nil daemon is a refusal, never This Mac.
+    func newWorkspaceTarget(machine: ActionValue?, space: ProfileID, windowID: String?) -> (daemon: DaemonService?, isRemote: Bool) {
+        if let machine { return ((machine.targetValue?.id ?? machine.stringValue).flatMap(services.machines.daemon(machine:)), false) }
+        guard coordinator.resolution(for: space).isRemote else { return (nil, false) }
+        return (coordinator.daemonOrWait(for: space, windowID: windowID), true)
+    }
+
+    /// Which computer each Space runs on.
+    private(set) lazy var coordinator = RemoteSpaceCoordinator(host: RemoteSpaceCoordinator.Host(
+        localDaemon: { [unowned services] in services.machines.local },
+        daemonForSession: { [weak services] in services?.machines.daemon(session: $0) },
+        daemonForMachine: { [weak services] in services?.machines.daemon(machine: $0) },
+        machineName: { [weak services] in services?.machines.machineName($0) },
+        machineIDForRecord: { MachineRegistry.machineID(transport: $0.transport) },
+        connectSSH: { [unowned services] destination, offerInstall in
+            let session = try services.ssh.connect(destination: destination, session: nil, offerInstall: offerInstall, byPerson: true)
+            return RemoteSpaceCoordinator.ConnectedSSH(machineID: session.machineID, label: session.host.label, daemon: session.daemon)
+        },
+        reconnectMachine: { [weak services] id in
+            guard let services, let session = services.machines.sshSession(id) else { return }
+            services.ssh.reconnect(session, byPerson: ActionRunScope.isPersonsAction()) // G5: only a person takes over a waiting session
+        },
+        closeTemporaryLocalWorkspace: { [weak services] id in
+            guard let services else { return }
+            RemoteSpaceWindows(windows: services.windows).closeTemporaryLocalWorkspace(id)
+        },
+        onSpaceReady: { [weak services] space, daemon, windowID in
+            guard let services else { return }
+            RemoteSpaceWindows(windows: services.windows).showReady(space: space, daemon: daemon, preferredWindowID: windowID)
+        }
+    ))
+}
