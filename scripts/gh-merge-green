@@ -1122,7 +1122,7 @@ gate_checked="${must[*]:-every reported check}"
 # touched compiles on the exact head, plus completed reds in the gating families.
 fast_gate() {
   local files files_list workflow covered=x gate_out gate_err reds excuse_errors excused
-  local covered_flag=()
+  local covered_flag=() base_next_flag=()
   if ! files=$(rest_changed_files); then
     if ! files=$(graphql_changed_files); then
       refuse \
@@ -1154,6 +1154,9 @@ fast_gate() {
   if base_next_workflow=$(gh api "repos/$repo/contents/.github/workflows/cmux-next.yml?ref=$base" \
       -H 'Accept: application/vnd.github.raw' 2>/dev/null) && [ -n "$base_next_workflow" ]; then
     covered=$(next_paths_covered "$base_next_workflow" "$files" 2>/dev/null) || covered=x
+    # The base's copy also tells the gate whether the Mac fast tier runs on a pull request at all.
+    printf '%s\n' "$base_next_workflow" >"$workflow_dir/cmux-next.base.yml"
+    base_next_flag=(--base-next-workflow "$workflow_dir/cmux-next.base.yml")
   else
     echo "note: cannot read the $base paths filter of cmux-next.yml; waiting for path routing" >&2
     covered=x
@@ -1175,6 +1178,7 @@ fast_gate() {
   gate_out=$(python3 "$script_dir/ci/merge_fast_gate.py" "$repo" "$num" "$sha" --base "$base" \
       --next-workflow "$workflow_dir/cmux-next.yml" --ci-workflow "$workflow_dir/ci.yml" \
       --web-workflow "$workflow_dir/ci-web.yml" --files-from "$files_list" \
+      "${base_next_flag[@]+"${base_next_flag[@]}"}" \
       "${covered_flag[@]+"${covered_flag[@]}"}" --timeout "$wait_seconds" 2>"$gate_err") || gate_status=$?
   if [ "$gate_status" -ne 0 ]; then
     # The summary line says how long the gate really waited and, when --wait ran out, on what
