@@ -197,6 +197,32 @@ final class BrowserPageRequests: BrowserTabDelegate {
         }
     }
 
+    /// A new page the intent asks for (a link, a page Chromium made): true when
+    /// it opened one. Its own method, as cloudChatTookIntent, so
+    /// browserTab(_:didRequest:) stays inside the type-check budget (cmux#74058).
+    private func openRequested(_ intent: BrowserTabIntent, from page: any BrowserTab, engine: String, profile: String?,
+                               pane: PaneModel, opener openerTab: TabModel) -> Bool {
+        switch intent {
+        case .openURL(let url, .newWindow): openInNewWorkspace(url, opener: page)
+        case .adoptTab(let child, .newWindow): openInNewWorkspace(child.state.url, adopting: child, opener: page)
+        case .openURL(let url, .linkPlacement): openOnRight(url: url, adopting: nil, engine: engine, profile: profile, from: pane, opener: openerTab.surface)
+        case .adoptTab(let child, .linkPlacement): openOnRight(url: child.state.url, adopting: child, engine: engine, profile: profile, from: pane, opener: openerTab.surface)
+        case .openURL(let url, let disposition): open(url: url, adopting: nil, engine: engine, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab)
+        case .adoptTab(let child, let disposition): open(url: child.state.url, adopting: child, engine: engine, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab)
+        default: return false
+        }
+        return true
+    }
+
+    private func cloudChatTookIntent(_ intent: BrowserTabIntent, of page: any BrowserTab, key: String, services: AppServices,
+                                     profile: String?, pane: PaneModel, opener openerTab: TabModel) -> Bool {
+        CloudChatFocus.handleBoundIntent(intent, openerKey: key, page: page, services: services, place: { [weak self] url, disposition, child in
+            guard let self else { return child.close() }
+            if disposition == .linkPlacement { self.openOnRight(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, from: pane, opener: openerTab.surface) }
+            else { self.open(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab) }
+        })
+    }
+
     func browserTab(_ page: any BrowserTab, didRequest intent: BrowserTabIntent) {
         // A popup panel's page: the panel handles it (window.close closes
         // the panel), except links it opens in tabs (its opener's pane).
@@ -239,19 +265,12 @@ final class BrowserPageRequests: BrowserTabDelegate {
         // A page's new tabs stay in its browser profile (its cookies, and the
         // store an engine-made child page already uses).
         let profile = services.cache.tabModel(key).map(services.browserProfiles.profileID(ofTab:))
-        if CloudChatFocus.handleBoundIntent(intent, openerKey: key, page: page, services: services, place: { [weak self] url, disposition, child in
-            guard let self else { return child.close() }
-            if disposition == .linkPlacement { self.openOnRight(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, from: pane, opener: openerTab.surface) }
-            else { self.open(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab) }
-        }) { return }
+        if cloudChatTookIntent(intent, of: page, key: key, services: services, profile: profile, pane: pane, opener: openerTab) { return }
         linkTitles.noteLink(of: intent, from: page)
+        if openRequested(intent, from: page, engine: engine, profile: profile, pane: pane, opener: openerTab) { return }
         switch intent {
-        case .openURL(let url, .newWindow): openInNewWorkspace(url, opener: page)
-        case .adoptTab(let child, .newWindow): openInNewWorkspace(child.state.url, adopting: child, opener: page)
-        case .openURL(let url, .linkPlacement): openOnRight(url: url, adopting: nil, engine: engine, profile: profile, from: pane, opener: openerTab.surface)
-        case .adoptTab(let child, .linkPlacement): openOnRight(url: child.state.url, adopting: child, engine: engine, profile: profile, from: pane, opener: openerTab.surface)
-        case .openURL(let url, let disposition): open(url: url, adopting: nil, engine: engine, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab)
-        case .adoptTab(let child, let disposition): open(url: child.state.url, adopting: child, engine: engine, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab)
+        case .openURL, .adoptTab:
+            break // openRequested
         case .close:
             services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: key)))
         case .activate:
