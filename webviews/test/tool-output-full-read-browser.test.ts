@@ -56,11 +56,16 @@ await requireBrowserLane("tool-output-full-read-browser.test.ts", async () => {
         () => !document.querySelector(".cv-tool-output__markdown")?.hasAttribute("data-more-below"),
       );
       expect(await body.evaluate((node) => getComputedStyle(node).maskImage)).toBe("none");
-      // Short of the 400 lines past which only its end is drawn, the whole result is in the box:
-      // it scrolls there, with no Show all row under it.
+      // The complete result is already mounted in the compact viewport, and Show all expands that
+      // viewport when the rendered Markdown is clipped even though it is under the raw tail limit.
       expect(await body.getAttribute("data-preview")).toBe("cut");
       expect(await body.textContent()).toContain("End of the complete result.");
-      expect(await page.locator(".cv-output-more").count()).toBe(0);
+      await page.getByRole("button", { name: "Show all output", exact: true }).click();
+      await page.waitForFunction(
+        () => document.querySelector(".cv-tool-output__markdown")?.getAttribute("data-preview") === "all",
+      );
+      expect(await page.locator(".cv-output-more").count()).toBe(1);
+      expect(await page.getByRole("button", { name: "Show less", exact: true }).count()).toBe(1);
     } finally {
       await page.close();
     }
@@ -98,7 +103,7 @@ await requireBrowserLane("tool-output-full-read-browser.test.ts", async () => {
       await page.close();
     }
   });
-  test("a single wrapped line past eight rows scrolls in its box, with no Show all row", async () => {
+  test("a single wrapped line past eight rows offers Show all for its clipped viewport", async () => {
     const page = await stage("wrapped-line");
     try {
       const body = page.locator("pre.cv-tool-output");
@@ -106,7 +111,11 @@ await requireBrowserLane("tool-output-full-read-browser.test.ts", async () => {
         () => document.querySelector("pre.cv-tool-output")?.getAttribute("data-preview") === "cut",
       );
       expect(await body.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
-      expect(await page.locator(".cv-output-more").count()).toBe(0);
+      await page.getByRole("button", { name: "Show all output", exact: true }).click();
+      await page.waitForFunction(
+        () => document.querySelector("pre.cv-tool-output")?.getAttribute("data-preview") === "all",
+      );
+      expect(await page.getByRole("button", { name: "Show less", exact: true }).count()).toBe(1);
       await body.evaluate((node) => {
         node.scrollTop = node.scrollHeight;
       });
