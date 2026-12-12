@@ -7,9 +7,12 @@ package import Foundation
 package nonisolated struct BrowserLinkRulesFFI {
     package nonisolated init() {}
     /// Calls op `browser_rules_linkroute_<name>` with a JSON request; nil when the library does not answer.
-    package static func call(_ name: String, _ request: [String: Any]) -> Any? {
+    package static func call(_ name: String, _ request: [String: Any]) -> Any? { rules("linkroute_" + name, request) }
+
+    /// Calls op `browser_rules_<name>` (any op of cmux-browser-rules `ops.rs`) with a JSON request; nil when the library does not answer.
+    package static func rules(_ name: String, _ request: [String: Any]) -> Any? {
         guard let data = try? JSONSerialization.data(withJSONObject: request),
-              let reply = callData("browser_rules_linkroute_" + name, data) else { return nil }
+              let reply = callData("browser_rules_" + name, data) else { return nil }
         return try? JSONSerialization.jsonObject(with: reply, options: [.fragmentsAllowed])
     }
 
