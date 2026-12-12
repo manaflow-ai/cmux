@@ -650,11 +650,18 @@ TRUSTED_SIDE_EVENTS = frozenset({"push", "schedule", "workflow_dispatch"})
 _GATEWAY_ONLY = (
     "feat-cmux-next only; its job runs on the frozen glaeda gateway label (cmux#54437: CI_COMPILE_CHECK_GATEWAY or CI_EVAL_STEP_GATEWAY written out as 'glaeda-gateway-xcode-26.6'), a thin cmux-ci client the gateway hook admits by job name (glaeda-cmux-runner-hook GATEWAY_JOBS) and no other runner may take, so no move off it exists: a person re-runs it"
 )
+# The same for a job that names RFD 0185's version-free 'mac-gateway' (VERSION_FREE_CLASS) instead of the
+# versioned label; owned_pool_sources.py sees those since #81280.
+_MAC_GATEWAY_ONLY = (
+    "feat-cmux-next only; its -fleet job runs on RFD 0185's frozen version-free gateway label ('mac-gateway', cmux#54437), a thin cmux-ci client the gateway hook admits by job name and no other runner may take, so no move off it exists: a person re-runs it"
+)
 UNRESCUED_WORKFLOW_PATHS = {
     ".github/workflows/classic-pr-build.yml":
         "app-compile-fleet runs on RFD 0185's frozen gateway label ('mac-gateway', cmux#54437), a thin cmux-ci "
         "client the gateway hook admits by job name and no other runner may take, so no move off it exists; the job "
         "is advisory and a person re-runs it",
+    ".github/workflows/chat-move-nightly-readback.yml": _MAC_GATEWAY_ONLY,  # readback-fleet
+    ".github/workflows/cloud-move-matrix.yml": _MAC_GATEWAY_ONLY,  # matrix-fleet
     ".github/workflows/cmux-next-agent-conn-chaos.yml": _GATEWAY_ONLY,  # chaos-fleet
     ".github/workflows/cmux-next-fast-tier-batch.yml": _GATEWAY_ONLY,  # swift-fleet, only when the public route cannot serve
     ".github/workflows/cmux-next-head-compile.yml": _GATEWAY_ONLY,
@@ -668,6 +675,7 @@ UNRESCUED_WORKFLOW_PATHS = {
     ".github/workflows/cmux-next-web-perf.yml": _GATEWAY_ONLY,  # stress-measure (#61915)
     ".github/workflows/fleet-compile-check.yml": _GATEWAY_ONLY,
     ".github/workflows/ios-base-bisect.yml": _GATEWAY_ONLY,
+    ".github/workflows/screen-share-ultra-presented.yml": _MAC_GATEWAY_ONLY,
     ".github/workflows/screen-stream-eval.yml": _GATEWAY_ONLY,
     ".github/workflows/cloud-composer-journey.yml":
         "never takes an owned pool: pick-runner runs e2e_runner_pool.py with --owned 0 and keeps only a Blacksmith "
