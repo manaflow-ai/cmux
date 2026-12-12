@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Usage: bash .sage-proof/run.sh main|head TEST_NAME
+# Runs one tests/test_ci_change_areas.py test against the overlaid detector as is (main)
+# or with cmux-infra#6239's three edits applied (head).
+set -euo pipefail
+mode="$1"; name="$2"
+if [[ "$mode" == fix ]]; then
+  python3 - <<'PY'
+p = "scripts/ci/detect_ci_change_areas.py"
+s = open(p).read()
+edits = [
+    ('def _registry_lane_is_inert(root: Path, test: str) -> bool:',
+     'def _registry_lane_is_inert(root: Path, test: str, no_entry: bool = False) -> bool:'),
+    ('    return bool(lanes) and all(lane in _TEST_REGISTRY_INERT_LANES for lane in lanes)',
+     '    if not lanes:\n        return no_entry\n    return all(lane in _TEST_REGISTRY_INERT_LANES for lane in lanes)'),
+    ('    if not _registry_lane_is_inert(root, test):\n        return False\n    stem = Path(test).stem',
+     '    if not _registry_lane_is_inert(root, test, no_entry=True):\n        return False\n    stem = Path(test).stem'),
+    ('        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:\n            continue\n        return False',
+     '        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:\n            continue\n        elif namer.startswith("scripts/") and namer.endswith((".sh", ".bash", ".zsh")):\n            hand = _files_naming(root, Path(namer).stem)\n            if hand is not None and not [n for n in hand if n != namer]:\n                continue\n        return False'),
+    ('def _nothing_imports_test(root: Path, test: str) -> bool:',
+     'def _nothing_imports_test(root: Path, test: str, references=None) -> bool:'),
+    ('        if namer.endswith(".py"):\n            try:\n                text = (root / namer).read_text(encoding="utf-8", errors="replace")\n            except OSError:\n                return False\n            if _python_names(text, stem, imports_only=True) is False:',
+     '        if namer.startswith("tests/") and is_guard_only_test(namer, references):\n            continue\n        if namer.endswith(".py"):\n            try:\n                text = (root / namer).read_text(encoding="utf-8", errors="replace")\n            except OSError:\n                return False\n            if _python_names(text, stem, imports_only=True) is False:'),
+    ('        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:\n            continue\n        elif',
+     '        elif namer.endswith(_HASH_COMMENT_SUFFIXES) and _shell_runner_names(root, namer, test) is False:\n            continue\n        elif'),
+    ('                        and not (runner.startswith(("tests/", "scripts/"))\n                                 and runner.endswith((".sh", ".bash", ".zsh"))\n                                 and _shell_runner_names(root, runner, referrer) is False)',
+     '                        and not (runner.endswith(_HASH_COMMENT_SUFFIXES)\n                                 and _shell_runner_names(root, runner, referrer) is False)'),
+    ('and _nothing_imports_test(root, runner))))', 'and _nothing_imports_test(root, runner, test_references))))'),
+    ('if not runners and _nothing_imports_test(root, referrer):', 'if not runners and _nothing_imports_test(root, referrer, test_references):'),
+]
+for old, new in edits:
+    assert s.count(old) == 1, old
+    s = s.replace(old, new)
+open(p, "w").write(s)
+print("fix-patched", p)
+PY
+  mode=head
+fi
+if [[ "$mode" == head ]] && ! grep -q '"\.cjs"' scripts/ci/detect_ci_change_areas.py; then
+  python3 - <<'PY'
+p = "scripts/ci/detect_ci_change_areas.py"
+s = open(p).read()
+edits = [
+    ('_WALKABLE_SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".ts", ".ps1")',
+     '_WALKABLE_SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", ".ps1")'),
+    ('return every_area(f"{runner} runs {referrer} and nothing names it")', 'continue'),
+]
+for old, new in edits:
+    assert s.count(old) == 1, old
+    s = s.replace(old, new)
+lines = s.split("\n")
+i = next(n for n, l in enumerate(lines) if l.strip().startswith("def is_plainly_linux_runner"))
+j = next(n for n in range(i, len(lines)) if "macos" in lines[n] and "re." in lines[n])
+indent = lines[j][: len(lines[j]) - len(lines[j].lstrip())]
+lines.insert(j, indent + "value = re.sub(r\"\\['ci/[\\w-]+'\\]\", \"\", value)")
+open(p, "w").write("\n".join(lines))
+print("patched", p)
+PY
+fi
+if [[ "$name" == peel:* ]]; then
+  # Register as manual each unregistered test the walk stops on, until it stops on none; list them.
+  for i in $(seq 1 80); do
+    t="$(python3 - "${name#peel:}" <<'PY'
+import re, sys, tomllib, glob
+from pathlib import Path
+sys.path.insert(0, "scripts/ci")
+import detect_ci_change_areas as d
+reg = set()
+for f in glob.glob("tests/test-execution.d/*.toml"):
+    reg |= {e.get("path") for e in tomllib.load(open(f, "rb")).get("test", [])}
+root = Path(".")
+refs = d._load_macos_job_test_references(root)
+for p in sys.argv[1].split(","):
+    why = []
+    r = d.ci_helper_areas(p, root, refs, base_root=root, why=why)
+    m = re.match(r"(tests/\S+\.py) names \S+ and runs outside the Linux guards$", why[0]) if why else None
+    if m and m.group(1) not in reg:
+        print(m.group(1)); break
+    print("ROUTE", p, r, why, file=sys.stderr)
+PY
+)"
+    [[ -z "$t" ]] && break
+    echo "PEELED $t"
+    printf '\n[[test]]\npath = "%s"\nlane = "manual"\n' "$t" >> tests/test-execution.d/ci.toml
+  done
+  exit 0
+fi
+if [[ "$name" == probe:* ]]; then
+  python3 - "${name#probe:}" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, "scripts/ci")
+import detect_ci_change_areas as d
+root = Path(".")
+refs = d._load_macos_job_test_references(root)
+for t in sys.argv[1].split(","):
+    print("TEST", t, "guard_only", d.is_guard_only_test(t, refs), "unrouted", d.is_unrouted_test(t, refs),
+          "inert", d._registry_lane_is_inert(root, t), "nothing_imports", d._nothing_imports_test(root, t))
+    for stem in (t, Path(t).stem):
+        for n in d._files_naming(root, stem) or []:
+            info = {"role": d.referrer_role(n)}
+            if n.endswith(".py"):
+                info["py_runner"] = d._python_runner_names(root, n, t)
+                txt = (root / n).read_text(errors="replace")
+                info["py_imports"] = d._python_names(txt, Path(t).stem, imports_only=True)
+                if n.startswith("tests/"):
+                    info["n_guard_only"] = d.is_guard_only_test(n, refs)
+                    info["n_unrouted"] = d.is_unrouted_test(n, refs)
+            if n.endswith(".sh"):
+                info["sh_runner"] = d._shell_runner_names(root, n, t)
+            print("  NAMER", stem, n, info)
+PY
+  exit 0
+fi
+if [[ "$name" == cls:* ]]; then
+  python3 - "${name#cls:}" <<'PY'
+import sys
+sys.path.insert(0, "scripts/ci")
+import detect_ci_change_areas as d
+for p in sys.argv[1].split(","):
+    fb = []
+    print("CLS", p, d.classify_files([p], fallbacks=fb), fb)
+PY
+  exit 0
+fi
+if [[ "$name" == why:* ]]; then
+  python3 - "${name#why:}" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, "scripts/ci")
+import detect_ci_change_areas as d
+root = Path(".")
+refs = d._load_macos_job_test_references(root)
+for p in sys.argv[1].split(","):
+    why = []
+    print(p, d.ci_helper_areas(p, root, refs, base_root=root, why=why), why)
+PY
+  exit 0
+fi
+# From the repository root, as python3 tests/test_ci_change_areas.py runs: classify_files reads the tree at ".".
+python3 -c "import sys; sys.path.insert(0, 'tests'); import test_ci_change_areas as t; t.${name}(); print('PASS ${name}')"
