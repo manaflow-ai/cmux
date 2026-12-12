@@ -14,65 +14,30 @@ nonisolated enum CEFLinkPlacement: Equatable, Sendable {
     /// Chromium handles it alone (the current tab, an ignored action,
     /// picture in picture): no cmux tab.
     case chromium
+
+    /// The Rust answer (`{"tab": {"_0": "popup"}}`, `{"opener": {}}`, ...); a selected tab when it is missing.
+    init(wire: Any?) {
+        guard let reply = wire as? [String: Any], let (key, value) = reply.first else { self = .tab(.foregroundTab); return }
+        switch key {
+        case "opener": self = .opener
+        case "download": self = .download
+        case "chromium": self = .chromium
+        default: self = .tab(((value as? [String: Any])?["_0"] as? String).flatMap(BrowserNewTabDisposition.init(rawValue:)) ?? .foregroundTab)
+        }
+    }
 }
 
 /// The one decision for Chromium link dispositions, through the same
 /// `BrowserLinkClickMapping` WebKit uses.
 nonisolated enum CEFLinkClicks {
-    /// A click older than this did not cause the request.
-    static let clickLifetime: TimeInterval = 1
-
-    /// Pure. Chromium reports how it wants to open a link
-    /// (`ui::DispositionFromClick`): NEW_BACKGROUND_TAB for Cmd-click and
-    /// middle click, NEW_WINDOW for Shift-click, SAVE_TO_DISK for
-    /// Option-click, and NEW_FOREGROUND_TAB for both Shift-Cmd-click and a
-    /// plain `target=_blank` link. `click`, the last mouse-up on the
-    /// requesting page when it is at most `clickLifetime` old at `now`, is
-    /// read only to tell those two apart; a stale or missing click falls back
-    /// to `cmdClick` for compatibility. Every other disposition keeps
-    /// Chromium's meaning, so NEW_BACKGROUND_TAB is `cmdClick` when the
-    /// click record cannot identify a middle click (Chromium does not tell a
-    /// middle click from Cmd-click). A request without a user gesture (a
-    /// script) never follows a modified-click setting: it gets Chrome's
-    /// default for its disposition.
+    /// Where a tab Chromium wants to open goes, from Rust (cmux-browser-rules `links.rs`, op
+    /// `browser_rules_cef_link_placement`; its doc has the disposition rules). `click` is the last mouse-up on the
+    /// requesting page. A selected tab when the library gives no answer.
     static func placement(for disposition: CEFDisposition, userGesture: Bool, click: CEFLinkClickRecord?,
                           now: TimeInterval, mapping: BrowserLinkClickMapping) -> CEFLinkPlacement {
-        let mapping = userGesture ? mapping : .chrome
-        let click = userGesture ? click : nil
-        let recent: BrowserLinkGesture? = click.flatMap { record in
-            now >= record.timestamp && now - record.timestamp <= clickLifetime ? record.gesture : nil
-        }
-        let gesture: BrowserLinkGesture?
-        switch disposition {
-        case .newBackgroundTab:
-            // CEF reports Cmd-click and middle-click with the same disposition.
-            // The app's recent mouse-up is the only way to preserve their
-            // separate settings (`cmdClick` versus `middleClick`). A missing
-            // or stale click falls back to `cmdClick`.
-            gesture = recent == .middle ? .middle : .cmd
-        case .newForegroundTab:
-            // Plain target=_blank is not configurable: a selected tab.
-            gesture = recent == .cmdShift || recent == .middleShift ? recent : nil
-        case .newWindow:
-            gesture = .shift
-        case .saveToDisk:
-            gesture = .option
-        case .newPopup:
-            return .tab(.popup)
-        case .singletonTab, .switchToTab, .newSplitView, .unknown, .offTheRecord:
-            return .tab(.foregroundTab)
-        case .currentTab, .ignoreAction, .newPictureInPicture:
-            return .chromium
-        }
-        guard let gesture else { return .tab(.foregroundTab) }
-        switch mapping.action(for: gesture) {
-        case .currentTab:
-            return .opener
-        case .download:
-            return .download
-        case let action:
-            return action.newTabDisposition.map(CEFLinkPlacement.tab) ?? .tab(.foregroundTab)
-        }
+        var request: [String: Any] = ["disposition": disposition.rawValue, "userGesture": userGesture, "now": now, "mapping": mapping.wire]
+        if let click { request["click"] = ["gesture": click.gesture.rawValue, "timestamp": click.timestamp] }
+        return CEFLinkPlacement(wire: BrowserLinkRulesFFI.rules("cef_link_placement", request))
     }
 
     /// Pure: the page a mouse event landed on. For a child-window page (`!target.inTree`), only a click
@@ -99,10 +64,4 @@ nonisolated struct CEFLinkContext: Equatable, Sendable {
     var clicks: [Int32: CEFLinkClickRecord] = [:]
     /// Seconds since boot, as `NSEvent.timestamp`.
     var now: TimeInterval = 0
-
-    /// How a request from page `source` (0: no page) opens.
-    func placement(for disposition: CEFDisposition, source: Int32, userGesture: Bool) -> CEFLinkPlacement {
-        CEFLinkClicks.placement(for: disposition, userGesture: userGesture, click: source != 0 ? clicks[source] : nil,
-                                now: now, mapping: mapping)
-    }
 }
