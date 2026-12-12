@@ -129,4 +129,47 @@ struct GroupHeaderNewWorkspaceTests {
         #expect(joined == group.id, "\(made.name) is in personal group \(String(describing: joined)), not \(group.id)")
         #expect(listed, "the sidebar does not list \(made.name) in the group")
     }
+
+    /// user, 2026-12-08: a folded group hides every workspace in it. A person's New Workspace in Group (the header's
+    /// +, its menu, the palette) opens a folded group first, so the row it makes shows; the command line's makes the
+    /// workspace and leaves the group folded.
+    @Test func aPersonsNewWorkspaceOpensAFoldedGroupAndTheCommandLinesLeavesItFolded() async throws {
+        let launched = try await Self.launch()
+        let services = launched.services, personal = services.machines.local.store.personal
+        let window = try #require(services.windows.active?.state.id)
+        let sidebar = try #require(services.windows.controller(for: window)?.sidebar.model)
+
+        _ = services.registry.perform("newWorkspaceGroup", invocation: ActionInvocation(arguments: ["name": .string("folded-group")]))
+        await Self.wait(within: .seconds(30)) {
+            personal.groups.first { $0.name == "folded-group" }.map { Self.headerID(of: $0.id, in: sidebar) != nil } ?? false
+        }
+        let group = try #require(personal.groups.first { $0.name == "folded-group" })
+        let header = try #require(Self.headerID(of: group.id, in: sidebar))
+        let target = ActionTargetRef(kind: .workspaceGroup, id: group.id.rawValue)
+        func collapsed() -> Bool? { sidebar.group(header)?.isCollapsed }
+        func members() -> Int { sidebar.group(header)?.workspaces.count ?? 0 }
+
+        _ = services.registry.perform("workspaceGroup.collapse", invocation: ActionInvocation(target: target, origin: .user))
+        let folded = collapsed()
+        // The command line's: the workspace joins the group, and the group stays folded.
+        var before = members()
+        _ = services.registry.perform("workspaceGroup.newWorkspace", invocation: ActionInvocation(target: target, origin: .cli))
+        await Self.wait(within: .seconds(30)) { members() > before }
+        let madeByCommandLine = members() > before, afterCommandLine = collapsed()
+        // A person's: the group opens in the turn of the press, then the workspace joins it.
+        before = members()
+        _ = services.registry.perform("workspaceGroup.newWorkspace", invocation: ActionInvocation(target: target, origin: .user))
+        let atThePress = collapsed()
+        await Self.wait(within: .seconds(30)) { members() > before }
+        let madeByPerson = members() > before, afterPerson = collapsed()
+
+        await launched.stop()
+
+        #expect(folded == true, "the group did not fold")
+        #expect(madeByCommandLine, "the command line's New Workspace in Group made no workspace in the group")
+        #expect(afterCommandLine == true, "the command line's New Workspace in Group opened the folded group")
+        #expect(madeByPerson, "a person's New Workspace in Group made no workspace in the group")
+        #expect(atThePress == false, "a person's New Workspace in Group left the group folded at the press")
+        #expect(afterPerson == false, "the group a person's New Workspace in Group opened folded again")
+    }
 }
