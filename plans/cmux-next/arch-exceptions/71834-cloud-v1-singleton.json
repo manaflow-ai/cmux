@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-11",
+  "row": "stateful_singletons",
+  "allow": 1,
+  "why": "CloudMovedChats.app is the compatibility hook used by the restored Cloud v1 move and lifecycle code to reach the app-owned store. It remains a single weak reference during the recovery so existing Cloud callers share the same app store instance.",
+  "author": "cmux26/cloud-terminal-recovery (Codex)",
+  "owner": "cmux26/cloud-terminal-recovery",
+  "receipt": "Review (independent recovery lane cmux23/ask-batch-f036f45a09-7): SHIP at 95c585a7bf6f88c38fd04dad781f21f03623b92e",
+  "expiry": "2027-03-11"
+}
