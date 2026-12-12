@@ -127,9 +127,15 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     /// The image the button shows, centered in its square: a toolbar button's is the box's size, its ink centered.
     var drawnImage: NSImage? { isToolbar ? glyphView.image : image }
 
+    /// The glyph's box: ``iconSide``, else the toolbar's or the overlay's.
+    private var glyphBox: CGFloat {
+        iconSide?() ?? (isToolbar ? OmnibarStyle.toolbarIconSize : CGFloat.iconRowSize(forLabelPointSize: BrowserMetrics.symbolPointSize))
+    }
+
     private func applyIcon() {
         let label = iconLabel
-        let side = iconSide?() ?? (isToolbar ? OmnibarStyle.toolbarIconSize : CGFloat.iconRowSize(forLabelPointSize: BrowserMetrics.symbolPointSize))
+        // Inside the progress ring the arrow draws smaller, so ring and arrow keep the glyph's size.
+        let side = progress == nil ? glyphBox : glyphBox * ToolbarProgressRing.glyphRatio
         let icon = NSImage.icon(iconName, size: side)
         icon.accessibilityDescription = label
         if isToolbar {
@@ -163,56 +169,21 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
 
     /// A ring around the icon (`BrowserToolbarButtonState.progress`): 0...1
     /// fills that much of it from the top, clockwise; a negative value (size
-    /// unknown) draws a short arc; nil hides it.
+    /// unknown) draws a short arc; nil hides it. The ring takes the glyph's size (``ToolbarProgressRing``).
     var progress: Double? {
-        didSet { if progress != oldValue { updateProgressRing() } }
+        didSet {
+            guard progress != oldValue else { return }
+            if (progress == nil) != (oldValue == nil) { applyIcon() }
+            updateProgressRing()
+        }
     }
-    private var ringTrack: CAShapeLayer?
-    private var ringArc: CAShapeLayer?
+    /// The ring as drawn (tests read its size).
+    private(set) lazy var progressRing = ToolbarProgressRing()
 
     private func updateProgressRing() {
-        guard let layer, let progress else {
-            ringTrack?.isHidden = true
-            ringArc?.isHidden = true
-            return
-        }
-        let track = ringTrack ?? makeRingLayer(in: layer)
-        let arc = ringArc ?? makeRingLayer(in: layer)
-        ringTrack = track
-        ringArc = arc
-        // No implicit animation: the ring follows the bytes in steps (motion: allow, it never animates).
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let inset: CGFloat = 2.5
-        let rect = bounds.insetBy(dx: inset, dy: inset)
-        let path = CGMutablePath()
-        // From 12 o'clock, clockwise on screen: in a flipped view y grows down,
-        // so the top is -90° and a growing angle turns clockwise.
-        let top: CGFloat = isFlipped ? -.pi / 2 : .pi / 2
-        path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: min(rect.width, rect.height) / 2,
-                    startAngle: top, endAngle: isFlipped ? top + 2 * .pi : top - 2 * .pi, clockwise: !isFlipped)
-        for ring in [track, arc] {
-            ring.frame = layer.bounds
-            ring.path = path
-            ring.isHidden = false
-        }
-        performWithTheme {
-            track.strokeColor = Palette.textPrimary.withAlphaComponent(0.18).cgColor
-            arc.strokeColor = Palette.textPrimary.cgColor
-        }
-        arc.strokeStart = 0
-        arc.strokeEnd = progress < 0 ? 0.2 : CGFloat(max(0.02, min(1, progress)))
-        CATransaction.commit()
-    }
-
-    private func makeRingLayer(in layer: CALayer) -> CAShapeLayer {
-        let ring = CAShapeLayer()
-        ring.fillColor = nil
-        ring.lineWidth = 2
-        ring.lineCap = .round
-        ring.actions = ["strokeEnd": NSNull(), "path": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
-        layer.addSublayer(ring)
-        return ring
+        guard let layer, let progress else { progressRing.hide(); return }
+        let (track, arc) = performWithTheme { (Palette.textPrimary.withAlphaComponent(0.18).cgColor, Palette.textPrimary.cgColor) }
+        progressRing.show(progress, in: layer, flipped: isFlipped, glyphBox: glyphBox, track: track, arc: arc)
     }
 
     override func layout() {
