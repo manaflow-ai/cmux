@@ -204,7 +204,7 @@ enum BrowserPageScripts {
         const sensitive = (e) => { if (st.seen.has(e)) return true; if (e.hasAttribute && e.hasAttribute('data-cmux-secret')) return true;
           if (e.tagName !== 'INPUT' && e.tagName !== 'TEXTAREA') return false;
           if ((e.type || '').toLowerCase() === 'password') return true;
-          return (e.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).some((t) => t === 'one-time-code' || t === 'new-password' || t === 'current-password' || t.indexOf('cc-') >= 0); };
+          return (e.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/).some((t) => t === 'one-time-code' || t === 'new-password' || t === 'current-password' || t.indexOf('cc-') >= 0); };
         const hide = (e) => { if (!st.saved.has(e)) { st.saved.set(e, [e.style.getPropertyValue('visibility'), e.style.getPropertyPriority('visibility')]); }
           e.style.setProperty('visibility', 'hidden', 'important'); };
         let tooMany = false;
