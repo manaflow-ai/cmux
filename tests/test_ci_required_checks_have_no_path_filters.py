@@ -43,8 +43,10 @@ if str(ROOT / "scripts/ci") not in sys.path:
 import required_status_checks as _required_status_checks  # noqa: E402
 # Required checks are per branch: the list of the branch this tree targets (required_status_checks.checkout_branch).
 REQUIRED_CHECKS = _required_status_checks.required_checks_for(ROOT)
-# The fixtures below exercise the guard with main's list: backend-migrations.yml's gate reports one of its contexts.
+# The fixtures below exercise the guard on backend-migrations.yml alone, so they check the one context its gate reports,
+# which main requires (test_main_keeps_backend_migrations_applied); main's other contexts live in other workflows.
 MAIN_REQUIRED_CHECKS = _required_status_checks.REQUIRED_CHECKS_BY_BRANCH["main"]
+FIXTURE_CHECKS = ("backend migrations applied",)
 
 # The events a required check has to report on before a pull request can merge.
 GATING_EVENTS = ("pull_request", "pull_request_target", "merge_group")
@@ -124,7 +126,7 @@ class PathFilterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "backend-migrations.yml"
             path.write_text(yaml.safe_dump(document), encoding="utf-8")
-            return violations(workflow_set([path]), MAIN_REQUIRED_CHECKS)
+            return violations(workflow_set([path]), FIXTURE_CHECKS)
 
     def backend_migrations(self) -> dict:
         return load(WORKFLOWS / "backend-migrations.yml")
@@ -133,8 +135,8 @@ class PathFilterTests(unittest.TestCase):
         self.assertEqual(violations(workflow_set([])), [])
 
     def test_main_keeps_backend_migrations_applied(self) -> None:
-        # The fixtures read main's list; it still requires the gate they mutate.
-        self.assertIn("backend migrations applied", MAIN_REQUIRED_CHECKS)
+        # The fixtures check the gate's context; main still requires it.
+        self.assertLessEqual(set(FIXTURE_CHECKS), set(MAIN_REQUIRED_CHECKS))
 
     def test_paths_on_pull_request_target_is_rejected(self) -> None:
         document = self.backend_migrations()
