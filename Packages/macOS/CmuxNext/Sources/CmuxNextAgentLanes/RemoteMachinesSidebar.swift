@@ -1,6 +1,7 @@
 public import CmuxNextAgentActivity
 public import CmuxNextAgentPane
 import CmuxNextCompat
+import CmuxNextServer
 public import CmuxNextDesign
 import CmuxNextIcons
 import CmuxNextWakeups
