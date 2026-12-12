@@ -146,6 +146,9 @@ mod link_v2_serve;
 #[path = "list_fit_tests.rs"]
 mod list_fit_tests;
 #[cfg(test)]
+#[path = "list_flight_tests.rs"]
+mod list_flight_tests;
+#[cfg(test)]
 #[path = "list_follow_link_tests.rs"]
 mod list_follow_link_tests;
 #[cfg(test)]
