@@ -153,6 +153,12 @@ run() { # label, extra args...
   if [ -n "${JOURNEY_MODEL:-}" ]; then args+=(--model "$JOURNEY_MODEL"); fi
   # cmux-autocloud (RFD 0139) chats over the carrier after the journey's own dial; needs --cmux.
   if [ -n "${AUTOCLOUD_TUI_PATH:-}" ] && [ -n "${CMUX_PATH:-}" ]; then args+=(--autocloud-tui "$AUTOCLOUD_TUI_PATH"); fi
+  # JOURNEY_LIVE: the live window (cloud-journey.ts --live-until), e.g. "image-roll 780": a chat kept turning until the
+  # backend's boot image changes, at most that many seconds. Unset: no live window, as before.
+  if [ -n "${JOURNEY_LIVE:-}" ]; then
+    read -r live_until live_max <<< "$JOURNEY_LIVE"
+    args+=(--live-until "$live_until" --live-max "${live_max:-780}")
+  fi
   local t0 failed=0; t0="$(date +%s)"
   if ! bounded bun "$here/cloud-journey.ts" "${args[@]}" "$@"; then
     if ! room_for_retry $(( $(date +%s) - t0 )) "$label"; then
