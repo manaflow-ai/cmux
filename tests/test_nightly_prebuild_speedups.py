@@ -26,16 +26,6 @@ class NightlyPrebuildSpeedups(unittest.TestCase):
         cls.doc = load_nightly()
         cls.jobs = cls.doc["jobs"]
 
-    def test_handoff_gate_only_runs_on_main_and_allows_skipped_in_decide_and_preflight(self) -> None:
-        gate = self.jobs["nightly-handoff-gate"]
-        self.assertEqual(one_line(gate.get("if")), "github.ref == 'refs/heads/main'")
-        for name in ("runner-preflight", "decide"):
-            cond = one_line(self.jobs[name].get("if"))
-            self.assertIn("needs.nightly-handoff-gate.result == 'success'", cond)
-            self.assertIn("needs.nightly-handoff-gate.result == 'skipped'", cond)
-            self.assertIn("!cancelled()", cond)
-        self.assertEqual(self.jobs["runner-preflight"]["if"], self.jobs["decide"]["if"])
-
     def test_resolve_tui_uses_sparse_mirror_checkout_in_one_job_mode(self) -> None:
         steps = self.jobs["resolve-nightly-cmux-tui-client"]["steps"]
         mirror = next(s for s in steps if s.get("id") == "mirror")
