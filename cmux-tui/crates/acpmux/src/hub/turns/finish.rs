@@ -439,6 +439,8 @@ impl Hub {
                     let stop = v.get("stopReason").cloned().unwrap_or(Value::Null);
                     // Its last reply's claims, checked against its own runs (`claim_check.rs`).
                     self.append_claim_checks(session, turn_id);
+                    // And the merges it says happened (`inbox_seen_merge.rs`).
+                    self.note_seen_merges_reply(session);
                     self.append(
                         session,
                         "mux",

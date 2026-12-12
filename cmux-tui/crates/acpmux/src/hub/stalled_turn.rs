@@ -189,6 +189,7 @@ impl Hub {
         }
         self.note_harness_sandbox(session, update);
         self.note_claim_run(session, update);
+        super::inbox::seen_merge::observe_update(&session.id, update, crate::store::now_ms());
         self.note_prefetch_read(session, update);
         self.surgery_note_tool(session, update);
         self.turn_rules_tool(session, update);
