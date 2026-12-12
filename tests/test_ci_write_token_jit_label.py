@@ -76,6 +76,15 @@ EXCEPTIONS = {
 }
 
 
+# cmux#79871: a secret-holding job's re-run stays owned (`run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux'`),
+# never a vendor label. Attempt 1 still leads with the one-job JIT label; read it as that label, as unrung() does.
+OWNED_RERUN = re.compile(r"\(?github\.run_attempt == 1 && ('cmux-need-[a-z-]+') \|\| 'cmux-linux'\)?")
+
+
+def owned_unrung(runs_on: str) -> str:
+    return OWNED_RERUN.sub(lambda match: match.group(1), unrung(runs_on))
+
+
 def after_fork_branches(runs_on: str) -> str | None:
     if not runs_on.startswith(FORK_BRANCH):
         return None
@@ -90,7 +99,7 @@ def marked_jobs() -> list[tuple[str, int, str]]:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             stripped = line.strip()
             if stripped.startswith("runs-on:") and "# ephemeral-required" in stripped:
-                found.append((path.name, number, unrung(stripped.removeprefix("runs-on:").split(" # ", 1)[0].strip())))
+                found.append((path.name, number, owned_unrung(stripped.removeprefix("runs-on:").split(" # ", 1)[0].strip())))
     return found
 
 
@@ -138,6 +147,9 @@ class WriteTokenJitLabelTests(unittest.TestCase):
 
     def test_a_literal_lead_is_never_a_persistent_pool_label(self) -> None:
         self.assertIsNone(LITERAL_LEAD.fullmatch("'cmux-linux' }}"))
+        owned = after_fork_branches(owned_unrung(FORK_BRANCH + "github.run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux' }}"))
+        self.assertIsNotNone(LITERAL_LEAD.fullmatch(owned or ""))
+        self.assertIsNone(LITERAL_LEAD.fullmatch(owned_unrung("'cmux-linux' }}")))
         self.assertIsNotNone(LITERAL_LEAD.fullmatch(after_fork_branches(FORK_BRANCH + FORK_HOSTED + "'cmux-need-secret' }}") or ""))
         self.assertIsNotNone(LITERAL_LEAD.fullmatch("vars.CI_OVERFLOW_LINUX || 'cmux-need-gate-control' }}"))
         # The secret label never takes the overflow switch.
