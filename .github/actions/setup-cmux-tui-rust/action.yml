@@ -159,9 +159,6 @@ runs:
                 print(f"RUSTUP_HOME={private_home}", file=env_file)
             return private_home
 
-        if rustup_home.exists() and not os.access(rustup_home, os.W_OK | os.X_OK):
-            rustup_home = use_private_home(f"{rustup_home} is not writable by this runner")
-
         targets = os.environ.get("CMUX_RUST_TARGETS", "").split()
 
         def missing_targets():
@@ -175,34 +172,6 @@ runs:
             )
             have = set(listed.stdout.split()) if listed.returncode == 0 else set()
             return [target for target in targets if target not in have]
-
-        # Rustup renames the staged component into rustlib. A writable shared toolchain can still
-        # be on a different volume from its staging directory (Intel parity job 148984649134).
-        missing = missing_targets()
-        if missing and rustup_home.is_dir():
-            staging = rustup_home / "tmp"
-            staging_device = (staging if staging.is_dir() else rustup_home).stat().st_dev
-            for toolchain in (rustup_home / "toolchains").glob(f"{channel}-*"):
-                rustlib = toolchain / "lib" / "rustlib"
-                destination = rustlib if rustlib.is_dir() else toolchain
-                if not os.access(destination, os.W_OK | os.X_OK):
-                    reason = "is read-only"
-                elif destination.stat().st_dev != staging_device:
-                    reason = f"is on a different volume from {staging}"
-                else:
-                    continue
-                rustup_home = use_private_home(f"{destination} {reason} and lacks {' '.join(missing)}")
-                break
-        lock_file = None
-        try:
-            import fcntl
-
-            rustup_home.mkdir(parents=True, exist_ok=True)
-            lock_fd = os.open(rustup_home / "cmux-toolchain.lock", os.O_RDWR | os.O_CREAT, 0o666)
-            lock_file = os.fdopen(lock_fd, "w")
-            fcntl.flock(lock_file, fcntl.LOCK_EX)
-        except (ImportError, OSError) as error:
-            print(f"::warning::installing the pinned Rust toolchain without a lock: {error}")
 
         # A download that fails on a short network outage is retried with backoff
         # before the install counts as failed. Run 46580221953 (2026-12-01) read
@@ -267,6 +236,66 @@ runs:
             have = listed.stdout.split()
             return [c for c in components if not any(h == c or h.startswith(f"{c}-") for h in have)]
 
+        def export_selected_tools():
+            cargo = tool_path("cargo")
+            with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
+                print(pathlib.Path(cargo).parent, file=path_file)
+            rustdoc = tool_path("rustdoc")
+            subprocess.run([rustdoc, "--version"], check=True)
+            with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
+                print(pathlib.Path(rustdoc).parent, file=path_file)
+            with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+                print(f"CMUX_TUI_RUSTDOC={rustdoc}", file=env_file)
+
+        # A complete baked-in toolchain needs no staging directory, lock, or default change.
+        # Disable rustup auto-install only for these read-only probes.
+        if rustup_home.exists() and not os.access(rustup_home, os.W_OK | os.X_OK):
+            previous_auto_install = os.environ.get("RUSTUP_AUTO_INSTALL")
+            os.environ["RUSTUP_AUTO_INSTALL"] = "0"
+            try:
+                selected = subprocess.run(["rustup", "default"], capture_output=True, text=True, check=False)
+                fields = selected.stdout.split()
+                default_is_pinned = (selected.returncode == 0 and fields
+                                     and (fields[0] == channel or fields[0].startswith(channel + "-")))
+                if default_is_pinned and broken() is None and not missing_components() and not missing_targets():
+                    export_selected_tools()
+                    print(f"pinned Rust {channel}: complete read-only toolchain; no installation or writes")
+                    raise SystemExit(0)
+            finally:
+                if previous_auto_install is None:
+                    os.environ.pop("RUSTUP_AUTO_INSTALL", None)
+                else:
+                    os.environ["RUSTUP_AUTO_INSTALL"] = previous_auto_install
+            rustup_home = use_private_home(f"{rustup_home} is not writable and cannot serve the complete pinned toolchain")
+
+        # Rustup renames the staged component into rustlib. A writable shared toolchain can still
+        # be on a different volume from its staging directory (Intel parity job 148984649134).
+        missing = missing_targets()
+        if missing and rustup_home.is_dir():
+            staging = rustup_home / "tmp"
+            staging_device = (staging if staging.is_dir() else rustup_home).stat().st_dev
+            for toolchain in (rustup_home / "toolchains").glob(f"{channel}-*"):
+                rustlib = toolchain / "lib" / "rustlib"
+                destination = rustlib if rustlib.is_dir() else toolchain
+                if not os.access(destination, os.W_OK | os.X_OK):
+                    reason = "is read-only"
+                elif destination.stat().st_dev != staging_device:
+                    reason = f"is on a different volume from {staging}"
+                else:
+                    continue
+                rustup_home = use_private_home(f"{destination} {reason} and lacks {' '.join(missing)}")
+                break
+        lock_file = None
+        try:
+            import fcntl
+
+            rustup_home.mkdir(parents=True, exist_ok=True)
+            lock_fd = os.open(rustup_home / "cmux-toolchain.lock", os.O_RDWR | os.O_CREAT, 0o666)
+            lock_file = os.fdopen(lock_fd, "w")
+            fcntl.flock(lock_file, fcntl.LOCK_EX)
+        except (ImportError, OSError) as error:
+            print(f"::warning::installing the pinned Rust toolchain without a lock: {error}")
+
         # A toolchain that already runs with every pinned component is used as found: no install, no write to
         # the rustup home. A runner image that bakes the toolchain into a root-owned RUSTUP_HOME (/opt/rustup,
         # the owned container slots) refused every write, so "rustup toolchain install" failed four times, the
@@ -306,16 +335,7 @@ runs:
         if lock_file is not None:
             lock_file.close()
 
-        cargo = tool_path("cargo")
-        with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
-            print(pathlib.Path(cargo).parent, file=path_file)
-
-        rustdoc = tool_path("rustdoc")
-        subprocess.run([rustdoc, "--version"], check=True)
-        with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
-            print(pathlib.Path(rustdoc).parent, file=path_file)
-        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
-            print(f"CMUX_TUI_RUSTDOC={rustdoc}", file=env_file)
+        export_selected_tools()
         PY
         cargo --version
         rustc --version
