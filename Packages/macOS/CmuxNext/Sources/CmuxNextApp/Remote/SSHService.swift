@@ -46,10 +46,12 @@ final class SSHService {
 
     /// The app's main-thread scheduler, passed by the composition root: every SSH machine's event batches run on it.
     @ObservationIgnored private let mainWork: MainWorkScheduler
+    @ObservationIgnored private let returns: ReturnSource
 
     /// - Parameter mainWork: The app's ``MainWorkScheduler`` (AppServices passes the one it was built with).
-    init(machines: MachineRegistry, bundleID: String?, mainWork: MainWorkScheduler) {
+    init(machines: MachineRegistry, bundleID: String?, mainWork: MainWorkScheduler, returns: @escaping ReturnSource = ReturnSignals.stream) {
         self.machines = machines
+        self.returns = returns
         self.mainWork = mainWork
         paths = SSHPaths.standard(bundleID: bundleID)
         binary = try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment)
@@ -89,14 +91,9 @@ final class SSHService {
     // MARK: Lifecycle
 
     func start() {
-        observers.append(Task { [weak self] in
-            for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
-                self?.wakeAll(.appActivated)
-            }
-        })
-        observers.append(Task { [weak self] in
-            for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) {
-                self?.wakeAll(.systemWake)
+        observers.append(Task { [weak self, returns] in
+            for await signal in returns() {
+                self?.wakeAll(.init(signal))
             }
         })
         let machines = machines
@@ -128,7 +125,7 @@ final class SSHService {
     /// seen; those the user left connected connect again.
     private func restore(_ records: [SessionRecord]) {
         for record in records {
-            guard let fields = record.transport.flatMap(Self.fields) else { continue }
+            guard let fields = record.transport?.stringFields else { continue }
             restore(fields)
         }
     }
@@ -258,7 +255,7 @@ final class SSHService {
     func hide(_ session: SSHMachineSession) -> SSHPeerForgets.Pending {
         forgotten.insert(session.machineID)
         let pending = peerForgets.hide(machineID: session.machineID, label: session.host.label, destination: session.host.destination,
-                                       fields: Self.fields(Self.transport(session)) ?? [:],
+                                       fields: Self.transport(session).stringFields ?? [:],
                                        sessionID: session.daemon.identity?.sessionID ?? recordID(for: session.host))
         session.close()
         _ = machines.removeSSH(session.machineID)
@@ -313,7 +310,7 @@ final class SSHService {
     /// The registry record's session id for `host`, when it was saved.
     private func recordID(for host: SSHHost) -> String? {
         machines.local.store.personal.sessions.first { record in
-            record.transport.flatMap(Self.fields).flatMap(SSHHost.init(transportFields:))?.machineID == host.machineID
+            record.transport?.stringFields.flatMap(SSHHost.init(transportFields:))?.machineID == host.machineID
         }?.id
     }
 
@@ -475,13 +472,5 @@ final class SSHService {
         var fields = session.host.transportFields.mapValues(JSONValue.string)
         fields["connect"] = .string(session.autoConnect ? "true" : "false")
         return .object(fields)
-    }
-
-    static func fields(_ transport: JSONValue) -> [String: String]? {
-        guard case .object(let object) = transport else { return nil }
-        return object.compactMapValues { value in
-            if case .string(let text) = value { return text }
-            return nil
-        }
     }
 }
