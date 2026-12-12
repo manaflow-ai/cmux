@@ -226,12 +226,11 @@ fn control_channel_replies_follow_the_hid_profile() {
 fn queue_answers_in_order_and_refuses_without_a_device() {
     let lines = Arc::new(Mutex::new(Vec::<Value>::new()));
     let sink = Arc::clone(&lines);
-    let answer: Arc<dyn Fn(Option<u64>, Result<Value, Failure>) + Send + Sync> =
-        Arc::new(move |id, result| {
-            if let Some(line) = reply_line(id, result) {
-                sink.lock().unwrap().push(line);
-            }
-        });
+    let answer: Answer = Arc::new(move |id, result| {
+        if let Some(line) = reply_line(id, result) {
+            sink.lock().unwrap().push(line);
+        }
+    });
     let none = Queue::start(None, Arc::clone(&answer));
     none.submit(Some(1), json!({"op": "start", "record": "01"}));
     none.submit(None, json!({"op": "start", "record": "01"}));

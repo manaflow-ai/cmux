@@ -320,19 +320,19 @@ pub fn report_body_size(id: u8) -> usize {
     }
 }
 
+/// Writes the reply to one request (its id, if it carried one, and the answer).
+pub type Answer = Arc<dyn Fn(Option<u64>, Result<Value, Failure>) + Send + Sync>;
+
 /// The worker's queue of Bluetooth requests: one at a time on their own thread, so a long press
 /// never holds the control loop (a person's Stop must get through). `answer` writes the reply
 /// line for a request that carries an id.
 pub struct Queue {
     queue: Option<Sender<(Option<u64>, Value)>>,
-    answer: Arc<dyn Fn(Option<u64>, Result<Value, Failure>) + Send + Sync>,
+    answer: Answer,
 }
 
 impl Queue {
-    pub fn start(
-        backend: Option<Arc<dyn Backend>>,
-        answer: Arc<dyn Fn(Option<u64>, Result<Value, Failure>) + Send + Sync>,
-    ) -> Queue {
+    pub fn start(backend: Option<Arc<dyn Backend>>, answer: Answer) -> Queue {
         let queue = backend.and_then(|backend| {
             let (queue, requests) = channel::<(Option<u64>, Value)>();
             let answers = Arc::clone(&answer);
