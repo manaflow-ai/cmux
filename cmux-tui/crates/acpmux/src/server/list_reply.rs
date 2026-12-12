@@ -122,16 +122,29 @@ async fn page(
 ) -> Result<Value, RpcError> {
     let raw = conn.raw_text;
     let reach = reach(conn);
-    let text = {
-        // Built off the runtime's workers (`qos::off_worker`), as an attach's log read is.
+    // Reads of one page at once share one build (`hub/list_flight.rs`).
+    let build = async {
         crate::qos::off_worker(|| {
             let picked = hub.session_page_in(params, reach)?;
             within_limit(raw, LIST_PAGE_BYTES, |budget| {
                 Ok(hub.session_page_text(&picked, params, tools, budget))
             })
-        })?
+        })
     };
+    let text =
+        hub.list_guard.flights.read(flight_key("page", raw, tools, reach, params), build).await?;
     send_list(hub, conn, with_watch_cursor(hub, text, cursor)).await
+}
+
+/// What a list reply depends on, including the rows the connection may reach.
+fn flight_key(
+    form: &str,
+    raw: bool,
+    tools: bool,
+    reach: crate::hub::page_replies::Reach,
+    params: &Value,
+) -> String {
+    format!("{form}:{raw}:{tools}:{reach:?}:{params}")
 }
 
 /// A read with no `limit` (`params`: the whole list, a filter of it, or a byte page by its `h`
@@ -147,7 +160,7 @@ async fn whole_read(
     cursor: Option<Cursor>,
 ) -> Result<Value, RpcError> {
     let raw = conn.raw_text;
-    let text = {
+    let build = async {
         // A peer's page is masked, which parses it: one of a few at once (`parse_budget.rs`).
         let _parse = crate::parse_budget::permit().await;
         // Every row is built here, and masked for a peer: off the runtime's workers
@@ -168,8 +181,12 @@ async fn whole_read(
                 }
                 Ok(text)
             })
-        })?
+        })
     };
+    // Reads of one list at once share one build (`hub/list_flight.rs`).
+    let form = if reach.is_own() { "whole-own" } else { "whole" };
+    let text =
+        hub.list_guard.flights.read(flight_key(form, raw, tools, reach, params), build).await?;
     send_list(hub, conn, with_watch_cursor(hub, text, cursor)).await
 }
 
@@ -195,6 +212,14 @@ fn with_tools(params: &Value) -> Result<bool, RpcError> {
 /// [`LIST_PAGE_BYTES`], and builds only those rows ([`page`]): no reply here is too large to
 /// send, and none costs every chat for a few.
 pub(super) async fn sessions(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
+    // A list that names a cold peer reads its rows back from disk first (`hub/peer_cold.rs`):
+    // they are not in memory while its machine is down, and a list of that machine asks for them.
+    if let Some(peer) = params.get("peer").and_then(Value::as_str).filter(|p| !p.is_empty())
+        && hub.is_cold_peer(peer)
+    {
+        let (hub_ref, peer) = (hub, peer.to_owned());
+        crate::qos::off_worker(|| hub_ref.read_cold_peer(&peer));
+    }
     list(hub, conn, params, None).await
 }
 

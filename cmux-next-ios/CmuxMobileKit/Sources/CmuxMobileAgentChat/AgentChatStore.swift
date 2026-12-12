@@ -606,6 +606,10 @@ public final class AgentChatStore {
         if on { readers.insert(reader) } else { readers.remove(reader) }
         if reading, !was { source.markSeen() }
         if !reading, was { source.stoppedReading() }
+        if reading != was {
+            Self.perfEvent("chat.reading", reading ? "on" : "off")
+            if reading { Self.perfCount("chat.markSeenSent", 1) }
+        }
     }
     /// Waits for the next display frame. nil applies every event at once (tests, macOS).
     @ObservationIgnored var nextFrame: (@MainActor () async -> Void)? = AgentChatStore.defaultNextFrame
@@ -613,8 +617,20 @@ public final class AgentChatStore {
     @ObservationIgnored private(set) var chunkFlushes = 0
 
     func receive(_ event: AgentSessionEvent) {
+        #if DEBUG
+        // Measurement only (the developer performance dashboard): what reaches the chat while nobody
+        // reads it (a page beside the one on screen) stays unseen on the Mac, a change of the chat's
+        // status (a turn finished, a permission asked) is marked with who read it.
+        let statusBefore = summary.status
+        defer {
+            Self.perfCount(reading ? "chat.eventsRead" : "chat.eventsUnread", 1)
+            if summary.status != statusBefore {
+                Self.perfEvent("chat.status", "\(statusBefore)->\(summary.status) reading=\(reading) shown=\(isShown)")
+            }
+        }
+        #endif
         // Read as it arrives: the person is at the newest row (the source sends each seq once).
-        defer { if reading { source.markSeen() } }
+        defer { if reading { source.markSeen(); Self.perfCount("chat.markSeenSent", 1) } }
         guard let nextFrame, Self.isTextChunk(event) else {
             flushChunks()
             apply(event)
@@ -1672,14 +1688,53 @@ public final class AgentChatStore {
     /// The lists showing this chat now (`ChatTranscriptList`), held weakly: a list that goes
     /// stops counting. Such a list keeps the window itself, knowing where the reader is.
     @ObservationIgnored private var viewers: [WeakViewer] = []
-    private struct WeakViewer { weak var owner: AnyObject? }
+    private struct WeakViewer {
+        weak var owner: AnyObject?
+        /// Set while the list's page is off screen (`rests`): the store keeps this window for it.
+        var resting: OffScreenWindow?
+    }
+
+    /// The turns a list whose page is off screen needs kept when it is shown again: it does no
+    /// work there (`AgentChatSurface.pageOffScreen`), so it cannot keep the window itself.
+    public enum OffScreenWindow: Equatable, Sendable {
+        /// The reader follows the newest turn: the on-screen window (`windowKeep` past `windowTrigger`).
+        case newest
+        /// The reader is in older history, on these turns: the turns around them stay
+        /// (`ChatTranscriptList.spillAroundReader`).
+        case around(first: String, last: String)
+        /// A list that never spills where its reader is: every turn stays, as while it shows.
+        case all
+    }
     /// Set by the store's owner (`boundsMemoryOffScreen`): a chat kept for a tab keeps the
     /// on-screen window while no list shows it. Off for the stores built for one page of
     /// history (`prependEarlier`), which must hold every turn they read.
     @ObservationIgnored private(set) var boundsOffScreen = false
 
     /// Whether a list shows this chat.
-    public var isShown: Bool { viewers.contains { $0.owner != nil } }
+    public var isShown: Bool { viewers.contains { $0.owner != nil && $0.resting == nil } }
+
+    /// `owner` still shows this chat but its page went off screen: from now until `wakes`, the
+    /// store keeps `window` itself with every turn that arrives, so a chat streaming in a tab
+    /// beside the one on screen holds no more than it would on screen.
+    public func rests(_ owner: AnyObject, window: OffScreenWindow) {
+        guard let index = viewers.firstIndex(where: { $0.owner === owner }) else { return }
+        viewers[index].resting = window
+        spillIfOffScreen()
+    }
+
+    /// `owner`'s page is on screen again: it keeps the window.
+    public func wakes(_ owner: AnyObject) {
+        guard let index = viewers.firstIndex(where: { $0.owner === owner }) else { return }
+        viewers[index].resting = nil
+    }
+
+    /// What the lists resting off screen need kept: nil when none rests (no list has this chat).
+    private var restingWindow: OffScreenWindow? {
+        let windows = viewers.compactMap { $0.owner == nil ? nil : $0.resting }
+        if windows.isEmpty { return nil }
+        if windows.contains(.all) { return .all }
+        return windows.first { $0 != .newest } ?? .newest
+    }
 
     /// `owner` (a transcript list) shows this chat from now on.
     public func shown(by owner: AnyObject) {
@@ -1711,14 +1766,30 @@ public final class AgentChatStore {
 
     /// The on-screen window (`ChatTranscriptList.spillIfResting`), for a chat no list shows.
     private func spillIfOffScreen() {
-        guard boundsOffScreen, turns.count > Self.windowTrigger, !isShown else { return }
-        spillOlder(keeping: Self.windowKeep)
+        guard boundsOffScreen, !isShown else { return }
+        switch restingWindow {
+        case nil, .newest:
+            guard turns.count > Self.windowTrigger else { return }
+            spillOlder(keeping: Self.windowKeep)
+        case .around(let first, let last):
+            // As the list does at rest for a reader in older history (`spillAroundReader`).
+            let shown = shownTurns
+            guard let top = shown.firstIndex(where: { $0.id == first }),
+                  let bottom = shown.lastIndex(where: { $0.id == last }) else { return }
+            if shown.endIndex - 1 - bottom > Self.newerTrigger { spillNewer(below: last) }
+            if top - shown.startIndex > Self.windowTrigger, top - Self.windowKeep > shown.startIndex {
+                spillOlder(keeping: 0, protecting: shown[top - Self.windowKeep].id)
+            }
+        case .all:
+            return
+        }
     }
 
     /// A memory warning, for a chat no list shows (the list's own handler covers the one on
     /// screen, keeping the turn the reader is on).
     func relieveMemoryPressureOffScreen() {
-        guard !isShown else { return }
+        // A list resting off screen in older history takes the warning itself, around its reader.
+        guard !isShown, restingWindow == nil || restingWindow == .newest else { return }
         spillOlder(keeping: Self.pressureKeep)
     }
 
@@ -1778,6 +1849,14 @@ public final class AgentChatStore {
     private static func perfCount(_ name: String, _ by: Double) {
         #if DEBUG
         NotificationCenter.default.post(name: Notification.Name("cmux.perf.count"), object: nil, userInfo: ["name": name, "by": by])
+        #endif
+    }
+
+    /// A marker on the developer performance dashboard's timeline (the transcript's
+    /// `ChatPerfSignal.event`, which is iOS only; this file also builds for the Mac's tests).
+    private static func perfEvent(_ name: String, _ detail: String) {
+        #if DEBUG
+        NotificationCenter.default.post(name: Notification.Name("cmux.perf.event"), object: nil, userInfo: ["name": name, "detail": detail])
         #endif
     }
 

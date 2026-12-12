@@ -715,7 +715,7 @@ UI_FONT_GUARD = "which is not in INPUTS"
 HIGHLIGHTS_CHECK = "What's New highlights (scripts/whats-new/validate.py, the release-notary test)"
 HIGHLIGHTS_DIR = "release-notes/next/highlights/"
 HIGHLIGHTS_CODE = ("scripts/whats-new/digest.py", "scripts/whats-new/validate.py")
-HIGHLIGHTS_HINT = ("Fix the highlight: add docs: https://cmux.com/docs/<page> or a tryIt; at most 2 sentences, "
+HIGHLIGHTS_HINT = ("Fix the highlight: add docs: https://cmux.com/next/docs/<page> or a tryIt; at most 2 sentences, "
                    "240 characters (release-notes/next/WRITING.md).")
 # A New or Improved highlight the push adds names where its picture comes from (goal whats-new-pretty; Leo, 2026-10-20:
 # "tho i think vids and before/afters for our techincal stuff is p important... we want things to be PRETTY!!!!").
@@ -2617,9 +2617,8 @@ def main_twin_drift(repo: Path, base: str, head: str, main_ref: str = MAIN_TWIN_
 
 # scripts/ci/** and the CI guard tests are a copy of manaflow-ai/cmux-infra's cmux/ folder; tests/test_scripts_ci_moved_to_cmux_infra.py
 # refuses an edit at land. Say so before the push. Local only, like the job-bounds check; git objects only.
-INFRA_COPY_CHECK = "scripts/ci is a copy of manaflow-ai/cmux-infra (edit it there; its pin bump brings it here)"
+INFRA_COPY_CHECK = "scripts/ci is a copy of manaflow-ai/cmux-infra (edit it there; its sync brings it here)"
 INFRA_MANIFEST = ".github/ci-infra.manifest"
-INFRA_PIN = ".github/ci-infra.pin"
 
 
 def _infra_copy_digest(repo: Path, head: str, path: str) -> str | None:
@@ -2647,11 +2646,12 @@ def _same_blob(repo: Path, head: str, other: str | None, path: str) -> bool:
 
 def infra_copy_drift(repo: Path, base: str, head: str) -> list[str]:
     """What head adds to INFRA_COPY_CHECK: an edit or deletion of a file the manifest lists, or a new file under
-    scripts/ci/, when base..head does not also rewrite the manifest or pin (the pin bump itself does)."""
+    scripts/ci/, when base..head does not also rewrite the manifest (cmux-infra's sync itself does; RFD 0284 dropped the
+    pin file)."""
     changed = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--", "scripts/ci", "tests",
-                  INFRA_MANIFEST, INFRA_PIN, check=False).decode(errors="replace").split("\0")
+                  INFRA_MANIFEST, check=False).decode(errors="replace").split("\0")
     changed = [c for c in changed if c]
-    if not changed or INFRA_MANIFEST in changed or INFRA_PIN in changed:
+    if not changed or INFRA_MANIFEST in changed:
         return []
     done = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{INFRA_MANIFEST}"], capture_output=True)
     if done.returncode != 0:
@@ -2677,7 +2677,7 @@ def infra_copy_drift(repo: Path, base: str, head: str) -> list[str]:
             continue
         if path in listed:
             problems.append(f"{path}: edited here; edit cmux/{path} in manaflow-ai/cmux-infra and land it there, "
-                            "the pin bump (cmux/sync_to_cmux.py) brings it here")
+                            "cmux-infra's sync (cmux/sync_to_cmux.py) brings it here")
         elif path.startswith("scripts/ci/") and "__pycache__" not in path:
             exists = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{head}:{path}"],
                                     capture_output=True).returncode == 0
@@ -2775,13 +2775,28 @@ def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
                                      capture_output=True)
             if archive.returncode != 0:
                 return None
-            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                tar.extractall(tmp, filter="data")
+            # Materialize only committed regular workflow files. Python 3.9 lacks tarfile's
+            # extraction filter; unrestricted extraction would let a workflow symlink read host files.
             workflows = Path(tmp) / MAIN_TWIN_DIR
+            workflows.mkdir(parents=True)
+            prefix = MAIN_TWIN_DIR.rstrip("/") + "/"
+            invalid = []
+            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+                for member in tar:
+                    if not member.name.startswith(prefix):
+                        continue
+                    name = member.name[len(prefix):]
+                    if "/" in name or Path(name).suffix not in {".yml", ".yaml"} or member.isdir():
+                        continue
+                    if not member.isfile():
+                        invalid.append(f"{member.name}: workflow is not a regular file")
+                        continue
+                    with tar.extractfile(member) as stream:
+                        (workflows / name).write_bytes(stream.read())
             try:
-                return perms.check_workflows_dir(workflows, "write")[1]
+                return invalid + perms.check_workflows_dir(workflows, "write")[1]
             except Exception:  # a workflow its YAML-subset reader cannot parse: the workflow parse check names it
-                return None
+                return invalid or None
 
     ours = failures(head)
     if not ours:

@@ -1,0 +1,109 @@
+import { useLayoutEffect } from "react";
+
+// The composer hat's crown bar never draws one thing over another (Leo, 2026-12-08, on a narrow pane: "the composer
+// hat not properly tucking away things when really small like the time/hide buttons side buttons"). Its badges, the
+// clock and Hide and Panel were all fixed-width, so once the bar ran out of room the clock drew over the spinner and
+// the buttons. Now the bar gives things up in one order, measured, never at a fixed width (a larger text size or a
+// four-hour clock needs room sooner):
+//
+//   name    the title and the state word go (a sliver of a title reads as nothing)
+//   units2  the clock keeps two units: "3h 57m 30s" reads "3h 57m"
+//   units1  the clock keeps its leading unit: "3h"
+//   tools   Hide and Panel fold into one More menu
+//   time    the clock goes
+//
+// The badges, the spinner (or Stop) and the chevron always stay. Each step is a token on the bar's `data-fit`
+// (crownHat.css hides by it), written on the element itself before paint, so a step never re-renders the hat or
+// flickers. A step comes back only with LABELS_BACK px to spare, so a bar resized across a boundary never flaps.
+
+/** The bar's steps, in the order it takes them. */
+export const CROWN_FIT_STEPS = ["name", "units2", "units1", "tools", "time"] as const;
+
+/** Room a lower step needs, past what it takes, before the bar goes back to it. */
+const LABELS_BACK = 4;
+/** A title narrower than this many of its own ems is cut to a sliver: the bar drops it whole. */
+const NAME_MIN_EM = 4;
+
+function levelOf(bar: HTMLElement): number {
+  const tokens = (bar.dataset.fit ?? "").split(" ").filter(Boolean);
+  return tokens.length;
+}
+
+function setLevel(bar: HTMLElement, level: number): void {
+  const value = CROWN_FIT_STEPS.slice(0, level).join(" ");
+  if (!value) {
+    if (bar.hasAttribute("data-fit")) bar.removeAttribute("data-fit");
+  } else if (bar.dataset.fit !== value) bar.dataset.fit = value;
+}
+
+/** Whether `element` lays its content out in its own box, `slack` px to spare. Widths are layout widths (scroll and
+ *  client), never client rects, so a zoomed composer (`--cmux-composer-zoom`) measures in one unit. */
+function holds(element: Element | null, slack: number): boolean {
+  if (!(element instanceof HTMLElement)) return true;
+  return element.scrollWidth <= element.clientWidth + 0.5 - slack;
+}
+
+/** Whether the bar at its current step draws everything it shows in its own room. */
+export function crownFits(bar: HTMLElement, slack = 0): boolean {
+  // The head button shrinks (its title gives way) but its badges and clock never do: they would spill out of it
+  // over the spinner and the buttons. The bar's own items (the state slot, the tools, the chevron) never shrink.
+  const head = bar.querySelector(".acpmux-crown__head-btn");
+  if (!holds(head, slack) || !holds(bar, slack)) return false;
+  if (bar.dataset.fit) return true;
+  const name = bar.querySelector<HTMLElement>(".acpmux-crown__name");
+  if (!name || name.scrollWidth <= name.clientWidth + 0.5) return true;
+  const em = Number.parseFloat(getComputedStyle(name).fontSize) || 13;
+  return name.clientWidth >= NAME_MIN_EM * em + slack;
+}
+
+/** Puts the bar at the fewest steps whose controls fit; returns that step. */
+export function fitCrown(bar: HTMLElement): number {
+  const now = levelOf(bar);
+  for (let level = 0; level < CROWN_FIT_STEPS.length; level++) {
+    setLevel(bar, level);
+    if (crownFits(bar, level < now ? LABELS_BACK : 0)) return level;
+  }
+  setLevel(bar, CROWN_FIT_STEPS.length);
+  return CROWN_FIT_STEPS.length;
+}
+
+/** What the fit watches: the bar (the pane's width) and the parts whose own width changes with their words (a new
+ *  title, the clock gaining a unit, a badge going to two digits). */
+const WATCHED = ".acpmux-crown__head-btn, .acpmux-crown__name, .acpmux-crown__time, .acpmux-crown__lead-group";
+
+/// Keeps `element` (the crown's `.acpmux-crown__bar`, from a callback ref) fitted while it is mounted.
+export function useCrownFit(element: HTMLElement | null): void {
+  useLayoutEffect(() => {
+    if (!element) return;
+    const fit = () => fitCrown(element);
+    fit();
+    const resize = new ResizeObserver(fit);
+    resize.observe(element);
+    const watched = new Set<Element>();
+    const watch = () => {
+      const now = new Set(element.querySelectorAll(WATCHED));
+      for (const old of watched)
+        if (!now.has(old)) {
+          resize.unobserve(old);
+          watched.delete(old);
+        }
+      for (const part of now)
+        if (!watched.has(part)) {
+          resize.observe(part);
+          watched.add(part);
+        }
+    };
+    watch();
+    // Parts that come and go (the clock appearing, a badge, the tools). Not text: the clock's tick is a text change
+    // and must never measure the bar each second; a tick that changes the clock's width resizes it, above.
+    const mutation = new MutationObserver(() => {
+      watch();
+      fit();
+    });
+    mutation.observe(element, { childList: true, subtree: true });
+    return () => {
+      resize.disconnect();
+      mutation.disconnect();
+    };
+  }, [element]);
+}

@@ -41,12 +41,29 @@ TREE_RE = re.compile(r"actions/checkout@|\*a-checkout|mirror-checkout|unpack\.sh
 # its own per-job ci-stable step (cmux#78289, fail-closed since cmux#78503), whose jobs already hold release secrets.
 # nightly-sign.yml's shadow jobs name no secret in any form (tests/test_nightly_sign_shadow_workflow.py), and every
 # secret-reading step of app-ffi-release.yml runs only on the release ref (tests/test_ci_release_publish_tag_gate.py):
-# both run cmux's own copy until RFD 0284 Pass B gives them a route that holds no token there.
-EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nightly-sign.yml", "app-ffi-release.yml"}
+# both run cmux's own copy until RFD 0284 Pass B gives them a route that holds no token there. The NIGHTLY workflow
+# family deliberately runs its checked-in scripts, and changed-tests.yml intentionally runs the PR checkout's scripts
+# and tests, so an overlay artifact must never replace them.
+CHECKED_IN_WORKFLOWS = {
+    "auto-resume-nightly-notarization.yml", "bench-baselines-nightly.yml", "billing-nightly.yml",
+    "ios-internal-nightly-trigger.yml", "ios-internal-nightly.yml", "nightly-compilation-cache.yml",
+    "nightly-golden-compile.yml", "nightly-interaction-latency.yml", "nightly-next-canary.yml",
+    "nightly-next-feed-watch.yml", "nightly-next-health.yml", "nightly-next-launch-smoke.yml",
+    "nightly-next-rollback-drill.yml", "nightly-next-rollback.yml", "nightly-next-supersede.yml",
+    "nightly-next-tick.yml", "nightly-next-train.yml", "nightly-next-update-e2e.yml", "nightly-next-verdict.yml",
+    "nightly-pr-build.yml", "nightly-speed.yml", "nightly-tag-permission-probe.yml",
+    "repair-nightly-appcast-content-types.yml", "resume-nightly-notarization.yml",
+    "cmux-tui-tree-loop.yml", "nightly-sim.yml",
+}
+EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nightly-sign.yml", "app-ffi-release.yml",
+          "changed-tests.yml"} | CHECKED_IN_WORKFLOWS
 # cmux-tui-artifacts.yml keep-feat-channel must start before the publisher ends, with no needs
 # (tests/test_cmux_tui_dispatch_points_channel.py, a file cmux-infra owns): it runs cmux's own copy until that test,
 # changed in cmux-infra, reaches cmux.
 EXEMPT_JOBS = {("cmux-tui-artifacts.yml", "keep-feat-channel")}
+# The pool-token helper is checked out from the base into a separate directory. It must not reset the overlay state
+# for the workflow's source checkout, and its own pinned scripts/ci copy does not take the source checkout's overlay.
+AUXILIARY_CHECKOUTS = {".ci-pool-mint"}
 
 
 def readers() -> set[str]:
@@ -110,9 +127,25 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 if not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
+            # The live-base compile preflight stages the overlay outside the checkout while it detaches the root.
+            # It uses the same artifact shape as the ordinary lay step, but its name documents why it cannot write
+            # scripts/ci yet. Treat the download as a lay for ordering purposes instead of mistaking its path for a
+            # script invocation.
+            download = step.get("uses", "")
+            with_args = step.get("with") or {}
+            if (isinstance(download, str) and download.startswith("actions/download-artifact@") and
+                    with_args.get("pattern") == "ci-infra-overlay-*"):
+                laid = True
+                destinations.add(str(with_args.get("path", "")).rstrip("/"))
+                if not called and JOB not in upstream(job_name):
+                    out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
+                continue
             if cmux_tree(step):
-                tree, laid = True, False
                 checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
+                if checkout in AUXILIARY_CHECKOUTS:
+                    checkout_paths.add(checkout)
+                    continue
+                tree, laid = True, False
                 if checkout not in ("", "."):
                     checkout_paths.add(checkout)
                 destinations.discard(checkout + "/scripts/ci")
@@ -120,13 +153,22 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
             cwd = (step.get("working-directory") or
                    ((job.get("defaults") or {}).get("run") or {}).get("working-directory") or
                    ((doc.get("defaults") or {}).get("run") or {}).get("working-directory") or ".")
+            step_text = str(step)
+            reads_from_auxiliary_checkout = any(
+                path in AUXILIARY_CHECKOUTS and
+                (f"{path}/scripts/ci" in step_text or f"{path}/scripts/ci" in str(cwd))
+                for path in checkout_paths
+            )
             if (tree and laid and any(p in cwd for p in checkout_paths) and
                     re.search(r"(?<![\w./$])scripts/ci/", str(step.get("run", ""))) and
                     cwd.rstrip("/") + "/scripts/ci" not in destinations):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
                            f"but lays it at {sorted(destinations)!r}")
                 break
-            if tree and not laid and any(r in str(step) for r in reads):
+            overlay_only = (str(step.get("uses", "")).startswith("actions/download-artifact@") and
+                            (step.get("with") or {}).get("pattern") == "ci-infra-overlay-*")
+            if (tree and not laid and not overlay_only and not reads_from_auxiliary_checkout
+                    and any(r in step_text for r in reads)):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
                 break
@@ -149,8 +191,14 @@ class OverlaySteps(unittest.TestCase):
         for p in sorted(WORKFLOWS.glob("*.y*ml")):
             if p.name not in EXEMPT | {REUSABLE}:
                 bad += findings(p.name, p.read_text(), reads)
-        self.assertEqual(bad, [], f"{GUARD} RFD 0284 overlay: run cmux-infra cmux/artifact_overlay_steps.py on this "
-                         "checkout:\n  " + "\n  ".join(bad))
+        # One subTest per finding, so each offender prints its own "FAIL: ... (finding=...)" line. One list assert
+        # printed a single FAIL line whatever it named, and new_red_only.sh compares those lines: with the base
+        # already red here (cmux-tui-tree-loop.yml), #80221 (8618d0afaec3) added the compile preflight job and the
+        # check read "red on the base too" and passed; #80357 (ff9421929799) then added 10 more jobs.
+        for finding in bad:
+            with self.subTest(finding=finding):
+                self.fail(f"{GUARD} RFD 0284 overlay: run cmux-infra cmux/artifact_overlay_steps.py on this "
+                          f"checkout: {finding}")
 
     def test_the_guard_sees_a_missing_lay_step_and_a_stray_token(self) -> None:
         wf = """on: push
@@ -192,6 +240,38 @@ jobs:
                 self.assertIn("but lays it at", findings("w.yml", wf, {"scripts/ci"})[0])
                 corrected = wf.replace("path: scripts/ci", f"path: {cwd}/scripts/ci")
                 self.assertEqual(findings("w.yml", corrected, {"scripts/ci"}), [])
+
+    def test_the_guard_allows_scripts_ci_from_a_second_checkout(self) -> None:
+        wf = """on: push
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          path: .ci-pool-mint
+      - name: Run the checked-in helper from the pinned checkout
+        run: python3 .ci-pool-mint/scripts/ci/check.py
+"""
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+
+    def test_the_pool_token_checkout_does_not_reset_the_source_overlay(self) -> None:
+        wf = """on:
+  workflow_call:
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@abc
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@x
+        with:
+          path: scripts/ci
+      - uses: actions/checkout@abc
+        with:
+          path: .ci-pool-mint
+      - name: Run the source checkout helper
+        run: python3 scripts/ci/check.py
+"""
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
 
 
 if __name__ == "__main__":

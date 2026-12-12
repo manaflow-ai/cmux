@@ -90,6 +90,24 @@ struct WorkspaceColorFillTests {
         #expect(Self.contents(model)["loose"]?.rowColor == nil)
     }
 
+    @Test func aPassingPullRequestTintsAnUncoloredWorkspaceGreen() {
+        var options = SidebarLayoutOptions()
+        options.colorIndicator = .fill
+        options.pullRequests = [WorkspaceID("ready"): SidebarPullRequestBadge(count: 1, status: .passing)]
+
+        let ready = SidebarWorkspace(id: WorkspaceID("ready"), title: "ready")
+        #expect(options.rowContent(ready, machine: nil).rowColor == .green)
+
+        var explicitlyColored = ready
+        explicitlyColored.color = .orange
+        #expect(options.rowContent(explicitlyColored, machine: nil).rowColor == .orange,
+                "an explicit workspace color remains authoritative")
+
+        options.pullRequests[ready.id] = SidebarPullRequestBadge(count: 1, status: .failing)
+        #expect(options.rowContent(ready, machine: nil).rowColor == nil,
+                "a failing pull request does not claim review readiness")
+    }
+
     /// The row menu, the palette and `cmux workspace set-color --target` all end in `.setColor`: a
     /// workspace inside a group, and one with no icon of its own, fill with the new color at once.
     @Test func coloringAGroupedWorkspaceFillsItsRowAtOnce() {

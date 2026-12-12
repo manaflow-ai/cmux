@@ -11,6 +11,11 @@
       "bench": "cd webviews && bun bench/page-row-store.bench.ts (v2.frame_paced: apply ms per batch, taken per frame, longest task, one 256 KiB change)",
       "owner": "agent chat"
     },
+    "chat-rows-page-publish-duress": {
+      "what": "a v2 chat publishes an older page while 24 append batches arrive, then reads the next page only after the previous snapshot commits",
+      "bench": "bash webviews/bench/page-row-store-duress-ab.sh BASE HEAD (300 rows, 24 concurrent appends, CPU load; page replies and publication latency before/after)",
+      "owner": "agent chat"
+    },
     "terminal-host-output": {
       "what": "one PTY read in a terminal host (terminal_host_runtime/shared): publish_pty_frame makes the one shared Output frame, and the client writer sends the frames queued at each wake in one vectored write",
       "bench": "cmux-tui/scripts/bench-terminal-perf.py (throughput and busy sections: MB/s and host CPU %), on the bench Mac with cmux-tui and cmux-tui-host built",
