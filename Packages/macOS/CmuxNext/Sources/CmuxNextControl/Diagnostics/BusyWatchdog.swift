@@ -151,8 +151,9 @@ public final class BusyWatchdog: Sendable {
     }
 
     /// Takes the window's start samples. On the sampling queue. `activity`: the expected-activity count when the
-    /// window began (the waking turn's stamp, or the close's for a window that follows one).
-    private func openWindow(activity activityAtStart: UInt64) {
+    /// window began (the waking turn's stamp, or the close's for a window that follows one). `length`: the window's
+    /// length (``nextWindowLength(after:)`` for a window that follows one).
+    private func openWindow(activity activityAtStart: UInt64, length: Duration? = nil) {
         let helperList = helperSource()()
         var sampled: [pid_t: (label: String, usage: ProcessUsage)] = [:]
         for helper in helperList {
@@ -161,7 +162,7 @@ public final class BusyWatchdog: Sendable {
         let start = Window(process: probe.usage(getpid()), mainCPUNanos: mainCPUNanos(), activity: activityAtStart,
                            helpers: sampled, startNanos: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
         window.withLock { $0 = start }
-        timer.schedule(after: configuration.window) { [weak self] in self?.endWindow() }
+        timer.schedule(after: length ?? configuration.window) { [weak self] in self?.endWindow() }
     }
 
     /// The window's deadline fired: its close runs on the sampling queue.
@@ -177,10 +178,13 @@ public final class BusyWatchdog: Sendable {
         let wall = Double(max(now &- start.startNanos, 1))
         let activityAtEnd = activity.total
         let quiet = activityAtEnd == start.activity
+        // Input, an animation or output during the window: not calm, so the next window has the base length.
+        var shares: WindowShares?
         if quiet {
             let mainShare = Double(mainCPUNanos() &- start.mainCPUNanos) / wall
             let process = probe.usage(getpid())
             let processShare = process.flatMap { end in start.process.map { end.cpuShare(since: $0) } } ?? 0
+            var helperShare = 0.0
             if mainShare > configuration.mainThreadThreshold || processShare > configuration.processThreshold {
                 let addresses = sampler.withLock { $0?.sample() } ?? []
                 record(scope: mainShare > configuration.mainThreadThreshold ? "main-thread" : "process",
@@ -190,14 +194,16 @@ public final class BusyWatchdog: Sendable {
             for (pid, entry) in start.helpers {
                 guard let usage = probe.usage(pid) else { continue }
                 let share = usage.cpuShare(since: entry.usage)
+                helperShare = max(helperShare, share)
                 if share > configuration.helperThreshold {
                     record(scope: "helper", pid: pid, name: usage.name, label: entry.label, share: share, wall: wall, addresses: [])
                 }
             }
+            shares = WindowShares(main: mainShare, process: processShare, helper: helperShare)
         }
         // Keep watching only while the app stays awake. The next window starts with no wake counted.
         if awakeDuringWindow.exchange(false, ordering: .relaxed) {
-            openWindow(activity: activityAtEnd)
+            openWindow(activity: activityAtEnd, length: nextWindowLength(after: shares))
             return
         }
         measuring.store(false, ordering: .releasing)
@@ -207,6 +213,31 @@ public final class BusyWatchdog: Sendable {
             openWindow(activity: activityAtEnd)
         }
     }
+
+    /// What one quiet window used: CPU shares of one core (1.0 = 100%) per wall second; `helper` is the busiest helper's.
+    struct WindowShares: Equatable {
+        var main: Double
+        var process: Double
+        var helper: Double
+    }
+
+    /// The length of the window that follows one that read `shares` (nil: input, an animation or output during
+    /// it): ``calmWindowFactor`` times the base after a calm window (every share under ``calmShareFraction`` of
+    /// its threshold), else the base. An idle app that a timer keeps waking keeps the watch on, and each window
+    /// close is a sampling-queue wake: 0.1/s at the 10 s base (cmux20-bench, plans/cmux-next/idle-wakeups.md).
+    /// The shares are per wall second, so a longer window reads a steady spin the same; a spin shorter than
+    /// the window that starts in a calm stretch reads diluted, and the base length returns after it.
+    func nextWindowLength(after shares: WindowShares?) -> Duration {
+        guard let shares,
+              shares.main < configuration.mainThreadThreshold * Self.calmShareFraction,
+              shares.process < configuration.processThreshold * Self.calmShareFraction,
+              shares.helper < configuration.helperThreshold * Self.calmShareFraction
+        else { return configuration.window }
+        return configuration.window * Self.calmWindowFactor
+    }
+
+    static let calmWindowFactor = 3
+    static let calmShareFraction = 0.1
 
     private func record(scope: String, pid: pid_t, name: String, label: String?, share: Double, wall: Double, addresses: [UInt]) {
         let top = ledger.snapshot().prefix(8).map { entry -> JSONValue in
