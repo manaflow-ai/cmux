@@ -112,14 +112,22 @@ public struct ThemeTokens: Hashable, Sendable {
 
     /// Theme-derived tint opacity used when a wallpaper is selected.
     ///
-    /// Dark themes keep a denser tint for readable text; lighter and higher
-    /// contrast themes can reveal more of the wallpaper without losing legibility.
+    /// Dark themes keep a denser tint for readable text; higher contrast themes can reveal more
+    /// of the wallpaper without losing legibility. A light theme lays a denser veil
+    /// (``lightWallpaperTintFloor``): a light tint over a picture lets its colors through as mid
+    /// tones, so at the old share the picture's colors took over the window and the cards on it
+    /// (Leo, 2026-12-11: "the lighter mode tint causes the colouring to dominate the background
+    /// to much"). Claude Light rests at 0.76, the picture a soft watermark.
     public var wallpaperTintOpacity: Double {
         let contrastHeadroom = min(max((textPrimary.contrast(with: windowBackground) - Self.minimumTextContrast) / 8, 0), 1)
         let luminanceBias = min(max((windowBackground.relativeLuminance - 0.18) * 0.12, -0.03), 0.08)
-        let themeFloor = isDark ? 0.62 : 0.56
+        let themeFloor = isDark ? 0.62 : Self.lightWallpaperTintFloor
         return min(max(themeFloor + (1 - contrastHeadroom) * 0.10 + luminanceBias, 0.52), 0.76)
     }
+
+    /// The floor of a light theme's tint over a picture (``wallpaperTintOpacity``); 0.56 before
+    /// 2026-12-11, when Claude Light let 36% of the picture through its tint.
+    public static let lightWallpaperTintFloor = 0.68
 
     /// Minimum contrast for primary and secondary chrome text.
     public static let minimumTextContrast = 4.5

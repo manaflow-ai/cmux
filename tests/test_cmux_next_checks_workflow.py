@@ -1250,7 +1250,7 @@ class PathRoutingStructure(unittest.TestCase):
             with self.subTest(job=job_id):
                 self.assertIn("github.event_name != 'pull_request'", step["if"])
                 self.assertTrue(step["continue-on-error"])
-                self.assertEqual(step["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+                self.assertEqual(step["with"]["client-id"], "${{ vars.CMUX_BOT_CLIENT_ID }}")
                 self.assertFalse(any(key.startswith("permission-") and value == "write"
                                      for key, value in step["with"].items()))
 
@@ -3871,6 +3871,36 @@ class SameRepositoryPullRequestsRunTheirTiers(unittest.TestCase):
         same_tree["inputs.same_tree_origin"] = "push"
         self.assertFalse(evaluate(self.jobs()["daemon-test"]["if"], same_tree))
 
+    def test_pr_rescue_dispatch_requires_pull_request_same_tree_origin(self):
+        outputs = self.jobs()["macos-placement"]["outputs"]
+
+        def context(origin: str) -> dict:
+            values = self.context("workflow_dispatch", ref="refs/heads/topic",
+                                  same_tree_sha="a" * 40, same_tree_state="ready",
+                                  same_tree_tiers="daemon", same_tree_origin=origin)
+            values.update({
+                "github.run_attempt": 2,
+                "github.triggering_actor": "github-actions[bot]",
+                "vars.CI_BLACKSMITH_MACOS": "pr-rescue",
+                "vars.RUNNER_POOLS": json.dumps({"macos_26_large": "large", "macos_26": "small"}),
+                "env.CMUX_NEXT_PULL_DISPATCH": "true",
+                "steps.place.outputs.blacksmith_12_jobs": " daemon-test ",
+                "steps.place.outputs.blacksmith_6_jobs": "",
+                "steps.place.outputs.retry_jobs": "",
+                "steps.place.outputs.owned_jobs": "",
+            })
+            return values
+
+        for origin, expected_12, expected_6, expected_daemon in (
+            ("", "", "", ""),
+            ("pull_request", "large", "small", "large"),
+        ):
+            with self.subTest(origin=origin):
+                values = context(origin)
+                self.assertEqual(evaluate(outputs["rescue_runner_12"], values), expected_12)
+                self.assertEqual(evaluate(outputs["rescue_runner_6"], values), expected_6)
+                self.assertEqual(evaluate(outputs["daemon_rescue_runner"], values), expected_daemon)
+
     def test_web_bundles_run_only_for_a_tier_that_restores_them(self):
         only_fast = self.context()
         for tier in ("swift", "daemon", "generated"):
@@ -4031,7 +4061,6 @@ class HeavyMacCompilesBehindFullCi(unittest.TestCase):
             # The build fleet compiled the PR's head (app-compile-fleet), so no Mac Release compile is needed.
             "needs.app-compile-fleet.outputs.verdict": fleet,
             # The cheap gate (note-cheap-gate): Linux cargo is not red.
-            "needs.fast-tier-cargo.result": "success",
             # The shared web producer completed before the scheme consumer.
             "needs.web-bundles.result": "success",
             "needs.release-compile-fast.result": "skipped",
@@ -4190,7 +4219,6 @@ class BuildFleetGatewayJobsFallBack(unittest.TestCase):
             # The router succeeded: on a pull request its `!= 'false'` reads need that (#58306).
             "needs.path_route.result": "success",
             # The PR's live labels as path_route hands them (note-97, #57329): none.
-            "needs.path_route.outputs.labels": ",,",
             # The cheap gate (note-cheap-gate, #58899): Linux cargo is not red.
             "needs.fast-tier-cargo.result": "success",
             "needs.path_route.outputs.native": "true", "needs.path_route.outputs.swift_canary": "true",
@@ -4282,7 +4310,6 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
             "github.repository_owner": "manaflow-ai", "vars.CI_COMPILE_CHECK_GATEWAY": gateway,
             "needs.path_route.outputs.native": native, "needs.push-head-preflight.outputs.current": "true",
             # The router succeeded: on a pull request its `!= 'false'` reads need that (#58306).
-            "needs.path_route.result": "success",
             "needs.fast-tier-cargo.result": "success",
             # The router ran: the job checks its result (#56987).
             "needs.path_route.result": "success",
@@ -4807,8 +4834,11 @@ esac
                 script = re.sub(r"\$\{\{.*?\}\}", tmp, step["run"])
                 env = git_fixture_env.fixture_env({"PATH": tmp, "RUNNER_TEMP": tmp,
                       "ARGS_FILE": str(root / "args"), "FFI_REPIN": repin})
-                subprocess.run(["/bin/bash", "-eu", "-c", script], env=env, check=True,
-                               capture_output=True, text=True, timeout=10)
+                # The fleet's Linux check can execute the same script with the pinned Bash 3.2 build.
+                shell = os.environ.get("CMUX_PARSE_BASH", "/bin/bash")
+                result = subprocess.run([shell, "-eu", "-c", script], env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
                 args = (root / "args").read_text().splitlines()
                 self.assertEqual("--only" in args, repin == "true")
                 if repin == "true":

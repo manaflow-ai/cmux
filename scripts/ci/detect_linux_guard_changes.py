@@ -8,7 +8,8 @@ import json
 from pathlib import Path
 import sys
 
-from workflow_guard_groups import (
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
+from workflow_guard_groups import (  # noqa: E402
     GROUPS, GUARD_WORKFLOW, PATH_OWNERS, ROUTING_POLICY_PATHS,
     GuardWorkflowError, groups_for_path, route_direct_paths,
 )
