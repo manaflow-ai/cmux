@@ -13,8 +13,9 @@ exact-files check fails on a stale file, or a publish step ships it. Only these 
   whenever the download does counts: one with no `if:`, the download's own `if:`, or one the download's `if:`
   requires as a top-level `&&` operand; and no `continue-on-error`, unless a retry checkout of the same path
   follows under `if: steps.<id>.outcome == 'failure'` (a chain of retries: the last one, under `&&` of every
-  earlier try's failure, may not continue on error; the chain runs under the first try's `if:`). A checkout into
-  `path: tooling` cleans `tooling`, not `dist`;
+  earlier try's failure, may not continue on error; the chain runs under the first try's `if:`), or the download
+  requires that checkout's `steps.<id>.outcome == 'success'`, directly or through the `if:` of an earlier step whose
+  success it requires. A checkout into `path: tooling` cleans `tooling`, not `dist`;
 - a workspace directory the host-mirror checkout (`./.github/actions/mirror-checkout`, with an `id`) cleaned: it
   empties its path and sets `served` to true, so it counts under `steps.<id>.outputs.served == 'true'`, and with
   its caller's actions/checkout on `served != 'true'` the pair runs whenever;
@@ -205,10 +206,30 @@ def mirror_checkout(uses: str) -> bool:
     return uses.strip() == MIRROR_CHECKOUT
 
 
-def runs_whenever(checkout_if: str, download_if: str) -> bool:
+STEP_SUCCEEDED = re.compile(r"steps\.([A-Za-z0-9_-]+)\.(?:outcome|conclusion) == 'success'")
+
+
+def required(download_if: str, step_ifs: Mapping[str, str] | None = None) -> set[str]:
+    """The top-level `&&` operands `download_if` requires, with those of every earlier step it requires to have
+    succeeded: `steps.<id>.outcome == 'success'` means that step ran, so its own `if:` held."""
+    found: set[str] = set()
+    pending = [strip_parens(part) for part in conjuncts(download_if)] if download_if else []
+    while pending:
+        part = pending.pop()
+        if part in found:
+            continue
+        found.add(part)
+        succeeded = STEP_SUCCEEDED.fullmatch(part)
+        if succeeded and step_ifs and step_ifs.get(succeeded.group(1)):
+            pending.extend(strip_parens(each) for each in conjuncts(step_ifs[succeeded.group(1)]))
+    return found
+
+
+def runs_whenever(checkout_if: str, download_if: str, step_ifs: Mapping[str, str] | None = None) -> bool:
     """A checkout under `checkout_if` ran whenever a download under `download_if` runs: it has no condition, the
-    same one, or one the download's condition requires as a top-level `&&` operand."""
-    return not checkout_if or checkout_if == download_if or strip_parens(checkout_if) in conjuncts(download_if)
+    same one, or one the download's condition requires as a top-level `&&` operand, directly or through the `if:`
+    of an earlier step it requires to have succeeded."""
+    return not checkout_if or checkout_if == download_if or strip_parens(checkout_if) in required(download_if, step_ifs)
 
 
 def cleans(options: Mapping[str, Any]) -> bool:
@@ -224,9 +245,12 @@ def stale_downloads(job: Mapping[str, Any]) -> list[str]:
     cleaned: list[tuple[str, str]] = []  # (directory under the workspace, the `if:` its checkout ran under)
     # id of a cleaning checkout with continue-on-error -> (its directory, the `if:` the chain it starts ran under)
     may_fail: dict[str, tuple[str, str]] = {}
+    step_ifs: dict[str, str] = {}  # id -> its `if:`, for the steps a later `if:` requires to have succeeded
     for step in job.get("steps") or []:
         if not isinstance(step, dict):
             continue
+        if step.get("id"):
+            step_ifs[str(step["id"])] = condition(step)
         uses = str(step.get("uses", ""))
         options = step.get("with") if isinstance(step.get("with"), dict) else {}
         if uses.startswith("actions/checkout"):
@@ -244,6 +268,8 @@ def stale_downloads(job: Mapping[str, Any]) -> list[str]:
             if step.get("continue-on-error"):  # it may fail and leave the directory as it was
                 if step.get("id"):
                     may_fail[str(step["id"])] = (directory, when)
+                    # Its outcome is 'success' only when it ran and cleaned the directory.
+                    cleaned.append((directory, f"steps.{step['id']}.outcome == 'success'"))
             else:
                 # One of the chain's tries cleaned the directory, or the job failed here.
                 cleaned.append((directory, when))
@@ -263,7 +289,7 @@ def stale_downloads(job: Mapping[str, Any]) -> list[str]:
             when = condition(step)
             covering = [ran_if for directory, ran_if in cleaned if target is not None
                         and (not directory or target == directory or target.startswith(directory + "/"))]
-            if any(runs_whenever(ran_if, when) for ran_if in covering) or any(
+            if any(runs_whenever(ran_if, when, step_ifs) for ran_if in covering) or any(
                     complementary(a, b) for i, a in enumerate(covering) for b in covering[i + 1:]):
                 continue
             found.append(f"{step.get('name') or uses}: path {path or '(the workspace)'!r}")
@@ -451,6 +477,25 @@ class SelfHostedDownloads(unittest.TestCase):
         self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, either])})), 1)
         other = dict(both, **{"if": "env.A != 'true' && steps.p.outputs.ok"})
         self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, other])})), 1)
+
+    def test_a_download_gated_on_a_tolerant_checkouts_success_runs_after_it_cleaned(self) -> None:
+        # A checkout that may fail, then a step under its success, then the download under that step's success.
+        checkout = {"uses": CHECKOUT, "id": "co", "continue-on-error": True}
+        fetch = {"id": "fetch", "if": "${{ steps.co.outcome == 'success' }}", "continue-on-error": True, "run": "true"}
+        download = {"uses": DOWNLOAD, "if": "steps.fetch.outcome == 'success'", "with": {"name": "a", "path": "dist"}}
+        self.assertEqual(problems({"w.yml": fixture(POOL, [checkout, fetch, download])}), [])
+        direct = dict(download, **{"if": "!cancelled() && steps.co.conclusion == 'success'"})
+        self.assertEqual(problems({"w.yml": fixture(POOL, [checkout, direct])}), [])
+        # The step it waits on ran without the checkout's success, or the download runs on a failure: named.
+        unrelated = dict(fetch, **{"if": "always()"})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, unrelated, download])})), 1)
+        on_failure = dict(download, **{"if": "steps.fetch.outcome == 'failure'"})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, fetch, on_failure])})), 1)
+        either = dict(download, **{"if": "steps.fetch.outcome == 'success' || always()"})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, fetch, either])})), 1)
+        # The tolerant checkout cleaned another directory.
+        elsewhere = dict(checkout, **{"with": {"path": "tooling"}})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [elsewhere, fetch, download])})), 1)
 
     def test_the_host_mirror_checkout_and_its_fallback_clean_the_workspace(self) -> None:
         # The mirror-checkout action clears its path and sets served=true; actions/checkout runs on served != 'true'.
