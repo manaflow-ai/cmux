@@ -57,6 +57,9 @@ extension AgentPaneView {
         /// The page's size where it waited.
         let parkedSize: CGSize
         let requiresFrame: Bool
+        /// A page that drew out of sight under a paint hold and keeps that frame (a stand-in's page the daemon's pane
+        /// took over): it shows with it when the hold ends before its own frame, not the pane's bare ground.
+        let keepsDrawnFrame: Bool
         /// Tells the page's window to follow its view.
         let moved: @MainActor () -> Void
     }
@@ -71,10 +74,21 @@ extension AgentPaneView {
         let deadline = DemandTimer(owner: "newTab.chromiumMove.deadline")
         /// The page drew at `size` while its pane was still on its spring: it shows in the layout the pane lands in.
         var drewAtRest = false
+        /// The page drew at `size` in its landed pane, whether or not it owed its frame then (an answer after it paid
+        /// is the new screen; one before, the screen before). Only a wait for another size forgets it.
+        var drewAtSize = false
+        /// The page keeps what it drew while it owes its frame: the move's own word, or that of a takeover of the same
+        /// tab by the daemon's pane that came while this wait ran
+        /// (``AgentPaneView/placeMovedChromiumPage(requiringFrame:keepsDrawnFrame:moved:)``).
+        var keepsDrawnFrame: Bool
+        /// The paint hold the page drew out of sight for ended: a move that keeps its drawn frame no longer waits for
+        /// the frame it owes, only for one at its pane's size (``endDrawingUnseen()``).
+        var holdEnded = false
 
         init(move: ChromiumMove, size: CGSize) {
             self.move = move
             self.size = size
+            keepsDrawnFrame = move.keepsDrawnFrame
         }
     }
 
@@ -83,10 +97,14 @@ extension AgentPaneView {
     /// the window, at the size its pane rests at, until it drew a frame there and the pane is at that size, so no
     /// frame at the old size or at a size of the pane's spring shows. `moved` runs
     /// each time the page changes place (by default: its window follows, ``PageWebView/chromiumWindowMoved()``).
-    public func placeMovedChromiumPage(requiringFrame: Bool = false, moved: (@MainActor () -> Void)? = nil) {
-        if requiringFrame, chromiumMoveWait != nil { return }
+    public func placeMovedChromiumPage(requiringFrame: Bool = false, keepsDrawnFrame: Bool = false, moved: (@MainActor () -> Void)? = nil) {
+        if requiringFrame, let wait = chromiumMoveWait {
+            // The daemon's pane took the tab over while the page waits for its frame: the wait keeps what it drew.
+            if keepsDrawnFrame { wait.keepsDrawnFrame = true }
+            return
+        }
         let follow = moved ?? { [weak self] in self?.page?.chromiumWindowMoved() }
-        chromiumMove = ChromiumMove(parkedSize: pageContent.frame.size, requiresFrame: requiringFrame, moved: follow)
+        chromiumMove = ChromiumMove(parkedSize: pageContent.frame.size, requiresFrame: requiringFrame, keepsDrawnFrame: keepsDrawnFrame, moved: follow)
         needsLayout = true
     }
 
@@ -200,9 +218,13 @@ extension AgentPaneView {
     /// Asks the page of `wait` for its frame at `size`, the size the wait is for from now. The answer for a size the
     /// wait left is dropped.
     private func askFrame(of wait: ChromiumMoveWait, at size: CGSize) {
+        // A size of nothing (a pane not laid out yet, as the daemon's pane's first layout of a tab it took over) is no
+        // size the page draws at: the wait keeps what it knows of the size it had, and goes back there next.
+        guard size.width >= 2, size.height >= 2 else { return }
+        if !Self.near(wait.size, size, within: 1) { wait.drewAtSize = false }
         (wait.size, wait.drewAtRest) = (size, false)
         page?.afterFrame(at: size) { [weak self, weak wait] in
-            guard let self, let wait, chromiumMoveWait === wait, wait.size == size, !owesFrame(wait) else { return }
+            guard let self, let wait, chromiumMoveWait === wait, wait.size == size else { return }
             // Still on its spring: the page keeps its one size outside the window and shows in the layout the pane
             // lands in (``placeChromiumMove(at:)``), not at a size of the spring.
             let frame = topBar.pageFrame(in: bounds)
@@ -213,9 +235,11 @@ extension AgentPaneView {
                 return
             }
             guard Self.near(frame.size, rest.size, within: 0.5) else {
-                wait.drewAtRest = true
+                wait.drewAtRest = true // it shows when its pane landed and it owes nothing (``placeChromiumMove(at:)``)
                 return
             }
+            wait.drewAtSize = true
+            guard !owesFrame(wait) else { return }
             showMovedChromiumPage(wait)
         }
     }
@@ -224,7 +248,18 @@ extension AgentPaneView {
     /// at its pane's size does not pay it: that frame can be the one the page drew before it took its context, and in
     /// place it showed the screen before for a refresh (the film of 2026-12-08, Cmd-T from a terminal tab: the picture
     /// of "No folder", one refresh of the page with the folder it waited in, then "No folder").
-    private func owesFrame(_ wait: ChromiumMoveWait) -> Bool { wait.move.requiresFrame && owesNewTabFrame }
+    private func owesFrame(_ wait: ChromiumMoveWait) -> Bool {
+        wait.move.requiresFrame && !(wait.keepsDrawnFrame && wait.holdEnded) && owesNewTabFrame
+    }
+
+    /// A New Workspace key's page in its create's stand-in pane: the window waits for its owed frame, and at that wait's
+    /// end (the hold's limit) the page shows what it drew at its pane's size rather than its pane's bare ground. Its
+    /// move, waiting or still to come, keeps its drawn frame as a takeover's does.
+    func keepsDrawnFrameWhileOwing() {
+        if let wait = chromiumMoveWait { wait.keepsDrawnFrame = true }
+        guard let move = chromiumMove else { return }
+        chromiumMove = ChromiumMove(parkedSize: move.parkedSize, requiresFrame: move.requiresFrame, keepsDrawnFrame: true, moved: move.moved)
+    }
 
     /// The page drew the frame it owed: a move that kept it out for that frame asks for its frame at its pane's size
     /// once more, and that one shows it. The hold's deadline shows a page that never draws it, as before.
@@ -285,7 +320,16 @@ extension AgentPaneView: PanePaintHoldUnseen {
     public func endDrawingUnseen() {
         guard drawsUnseenForHold else { return }
         drawsUnseenForHold = false
-        // A move's wait that is not over (the hold's limit passed): the page shows when it drew, as without a hold.
+        // A move's wait that is not over (the hold's limit passed). A page that drew at its pane's size and owes
+        // nothing shows now with that frame: its new screen when it paid its debt, or what it drew when it keeps that
+        // (a stand-in's page taken over, which no longer waits for the frame it owes). Any other shows when it drew
+        // there, as without a hold: shown before, it is its tab row on blank ground (a run of keys, the group's "+").
+        if holdsPageAway, let wait = chromiumMoveWait {
+            wait.holdEnded = true
+            let landed = Self.near(topBar.pageFrame(in: bounds).size, wait.size, within: 1)
+            if wait.drewAtSize, landed, !owesFrame(wait) { showMovedChromiumPage(wait) } else { needsLayout = true }
+            return
+        }
         guard holdsPageAway, chromiumMoveWait == nil else { return }
         pageContent.frame = topBar.pageFrame(in: bounds)
         holdsPageAway = false

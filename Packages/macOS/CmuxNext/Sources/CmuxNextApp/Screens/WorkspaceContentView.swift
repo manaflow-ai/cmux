@@ -29,6 +29,7 @@ final class WorkspaceContentView: LiveResizeHoldingView {
     /// so `awaitsFirstPaint` sees size/scale mismatches even when newly mounted or unhidden.
     var pendingRevealTarget: (size: CGSize, scale: CGFloat)?
     var explicitBackingScale: CGFloat?
+    var showsCreateInFlight: () -> Bool = { false } // a create the daemon has not taken over yet: it waits for its New Tab pages that owe their frame (`OwedNewTabPages`)
     /// Parked in its window (``ParkingContainer``): set with `isHidden` by `WindowRootView`, so it is
     /// redundant while hidden parking is the only parking.
     private(set) var isParkedOffScreen = false

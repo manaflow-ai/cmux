@@ -166,8 +166,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
                   let plan = LinkDropPlan(target, takesTabs: { self.panes[$0]?.stripModel.showsNewTabButton == true }) else { return false }
             return !perform || self.services.linkOpener.drop(item, plan: plan, in: self)
         }
-        _ = screenBar
-        _ = contentView
+        _ = (screenBar, contentView); contentView.showsCreateInFlight = { [weak workspace] in workspace?.isProvisional == true } // a revealed listed workspace never waits for an owing page
         let fallbackCreate = emptyWorkspaceRepair.create
         emptyWorkspaceRepair.createFirst = { [weak services, weak daemon] key in
             guard let services, let daemon, let workspace = daemon.store.workspaces.first(where: { $0.key == key }) else { throw DaemonError.notConnected }

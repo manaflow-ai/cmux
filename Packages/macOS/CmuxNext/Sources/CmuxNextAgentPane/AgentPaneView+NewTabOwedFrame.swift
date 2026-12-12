@@ -14,6 +14,8 @@ struct AgentPaneNewTabOwedFrame {
     var limit: Duration = .seconds(2)
     /// The page's word that its folder's trust question is in place; a test's own instead of the page's.
     var trustRead: ((@escaping () -> Void) -> Void)?
+    /// What waits for the debt to be paid (``AgentPaneView/whenNewTabFramePaid(_:)``): it outlives a newer context's debt.
+    var paidWaiters: [() -> Void] = []
 }
 
 /// A New Tab page out of sight keeps the frame it drew last and draws no other until something waits for one
@@ -23,7 +25,7 @@ struct AgentPaneNewTabOwedFrame {
 ///
 /// So a painted page that takes a context of another screen owes a frame. It is asked for it where it waits, as it
 /// takes the context, and a move into a pane before it drew keeps the page out of the pane until then: the pane's
-/// picture or ground stands (``coverMove(in:size:limit:mark:)``). The frame that pays is one drawn after the page
+/// picture or ground stands (``coverMove(in:size:limit:keepsDrawnFrame:mark:)``). The frame that pays is one drawn after the page
 /// said that its folder's trust question is in place (`window.cmuxAcpmuxTrustRead`, webviews `useFolderTrustAsk.ts`):
 /// the page draws that question from the folder's kept answer in the render that takes the context, and reads a
 /// folder it has no answer for first.
@@ -31,7 +33,7 @@ extension AgentPaneView {
     /// Whether the page took another screen's context and has not drawn it since.
     public var owesNewTabFrame: Bool { model.newTabOwedFrame.owed }
 
-    /// Whether this painted page goes into `pane` by the move's cover (``coverMove(in:size:limit:mark:)``): a parked
+    /// Whether this painted page goes into `pane` by the move's cover (``coverMove(in:size:limit:keepsDrawnFrame:mark:)``): a parked
     /// one, and one that owes its frame and comes from another place (a page view taken from a tab that no pane
     /// shows). Never the page that lies in `pane` already, never one that has not painted: its loading state and the
     /// picture of its last page cover that one.
@@ -79,6 +81,9 @@ extension AgentPaneView {
         model.newTabOwedFrame.owed = false
         PagePictureJournal.note("new-tab owed-frame end by=\(how) ms=\(Int(AgentPaneSpareOpening.milliseconds(since: began)))")
         owedFrameDrew()
+        let waiting = model.newTabOwedFrame.paidWaiters
+        model.newTabOwedFrame.paidWaiters = []
+        waiting.forEach { $0() }
     }
 
     /// Runs `body` once the page says its folder's trust question is drawn from the folder's answer: at once for a
