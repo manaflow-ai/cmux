@@ -62,7 +62,7 @@ test("subscription families resolve to their Cloud provider", () => {
 test("Cloud Connect only offers launchable keys and plans", () => {
   const offers = (id: string, cloud: boolean) => canAddProvider(providerById(id)!, cloud);
   // Capy.ai's model providers launch in Cloud too (#69330); a custom endpoint and a local server stay on this Mac.
-  for (const id of ["endpoint", "ollama"]) {
+  for (const id of ["endpoint", "ollama", "grok"]) {
     expect(offers(id, false)).toBe(true);
     expect(offers(id, true)).toBe(false);
   }
@@ -74,7 +74,6 @@ test("Cloud Connect only offers launchable keys and plans", () => {
     "google",
     "vertex-express",
     "xai",
-    "grok",
     "copilot",
     "kimi-code",
     "deepseek",
