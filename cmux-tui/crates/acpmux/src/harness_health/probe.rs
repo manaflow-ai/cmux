@@ -158,8 +158,17 @@ pub fn parse_version(text: &str) -> Option<String> {
 
 /// `path --version`: the version, or why there is none.
 pub fn installed_version(path: &str) -> Result<String, String> {
+    version_probe(path, false)
+}
+
+/// Diagnostics tolerate a version printed on a failing exit. A fresh install must run.
+pub(crate) fn verified_install_version(path: &str) -> Result<String, String> {
+    version_probe(path, true)
+}
+
+fn version_probe(path: &str, require_success: bool) -> Result<String, String> {
     let (ok, text) = run(&[path.to_owned(), "--version".into()], &BTreeMap::new(), TIMEOUT)?;
-    match parse_version(&text) {
+    match parse_version(&text).filter(|_| ok || !require_success) {
         Some(v) => Ok(v),
         None if ok => Err(format!("`{path} --version` printed no version")),
         None => {
@@ -204,6 +213,24 @@ pub fn codex_login_status_argv(argv: &[String], env: &BTreeMap<String, String>) 
 /// version that does not parse is never called outdated.
 pub fn is_newer(latest: &str, installed: &str) -> bool {
     compare_versions(latest, installed) == Some(std::cmp::Ordering::Greater)
+}
+
+pub(crate) fn advanced(before: Option<&str>, after: Option<&str>) -> bool {
+    before.zip(after).is_some_and(|(old, new)| is_newer(new, old))
+}
+
+/// OpenCode 2 migrates the shared database. Do not offer a change of generation
+/// as ordinary maintenance, even when an old cache supplied the update plan.
+pub(super) fn compatible_update(
+    package: Option<&str>,
+    before: Option<&str>,
+    after: Option<&str>,
+) -> bool {
+    if !matches!(package, Some("opencode-ai" | "@opencode/cli" | "opencode")) {
+        return true;
+    }
+    let major = |v: &str| v.trim().trim_start_matches('v').split('.').next()?.parse::<u64>().ok();
+    before.and_then(major).zip(after.and_then(major)).is_some_and(|(a, b)| a == b)
 }
 
 /// Numeric version ordering, retaining the difference between equality and

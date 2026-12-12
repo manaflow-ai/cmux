@@ -124,5 +124,24 @@ export function loginFor(
   }
   // The picker can open before the first health snapshot arrives.
   if (key === "copilot" || key === "github-copilot-cli") return `cmux harness login ${key}`;
-  return undefined;
+  const entry = catalog.find((candidate) => candidate.id === key);
+  if (!entry || (entry.family && entry.family !== key)) return undefined;
+  return terminalLogins.get(entry.id);
 }
+
+// Only known catalog ids may start a command before the daemon answers.
+// Custom profiles and OpenCode provider aliases need their own login route.
+const terminalLogins = new Map([
+  ["antigravity", "agy acp --login"],
+  ["grok", "grok login --device-auth"],
+  ["gemini", "gemini"],
+  ["pi", "pi-acp --terminal-login"],
+  ["opencode", "opencode auth login"],
+  ["opencode-v2", "opencode2 auth login"],
+  ["cursor", "cursor-agent login"],
+  ["kiro", "kiro-cli login"],
+  ["openclaw", "openclaw onboard"],
+  ["hermes", "hermes model"],
+  ["omp", "omp login"],
+  ["muse", "muse login"],
+]);

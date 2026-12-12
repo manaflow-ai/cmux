@@ -2,6 +2,7 @@
 // found on this Mac, each with its state here. The installed ones first, then the rest, each in
 // the catalog's order: a sign-in check that answers later changes a row's state, never its place.
 import { type HarnessHealth, type HarnessVerdict, needsLogin } from "../harnessHealthNoticeModel";
+import { loginFor } from "../localAccountSignIn";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
 import { withNetworkRetry } from "./installRetry";
@@ -23,12 +24,19 @@ function vendorScript(url: string, interpreter: string): string {
   ].join("\n");
 }
 
+/// Probe the executable in the prefix npm just wrote. A different copy on PATH
+/// can mask a failed postinstall. These package and program names are fixed below.
+function npmInstall(packages: string, program: string): string {
+  // l10n-allow: fixed shell command
+  return `npm install -g ${packages} && prefix=$(npm prefix -g) && [[ "$prefix" = /* ]] && "$prefix/bin/${program}" --version`;
+}
+
 /// Keep an existing npm setup on its channel, otherwise use the native installer.
 /// The probe tells withNetworkRetry when the installer's server is reachable again.
-const npmOrNative = (npmPackage: string, native: string, probe: string) =>
+const npmOrNative = (program: string, npmPackage: string, native: string, probe: string) =>
   withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
-    `if command -v npm >/dev/null 2>&1; then npm install -g ${npmPackage}; else ${native}; fi`,
+    `if command -v npm >/dev/null 2>&1; then ${npmInstall(npmPackage, program)}; else ${native}; fi`,
     { probeUrl: probe },
   );
 
@@ -36,18 +44,30 @@ const npmOrNative = (npmPackage: string, native: string, probe: string) =>
 /// page). Keyed by the acpmux harness id.
 export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   claude: npmOrNative(
+    "claude",
     "@anthropic-ai/claude-code",
     vendorScript("https://claude.ai/install.sh", "bash"),
     "https://claude.ai",
   ),
   // No tty here: never ask to start Codex or to remove another install.
   codex: npmOrNative(
+    "codex",
     "@openai/codex",
     vendorScript("https://chatgpt.com/codex/install.sh", "CODEX_NON_INTERACTIVE=1 sh"),
     "https://chatgpt.com",
   ),
-  opencode: npmOrNative("opencode-ai", vendorScript("https://opencode.ai/install", "bash"), "https://opencode.ai"),
-  gemini: npmOrNative("@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
+  opencode: npmOrNative(
+    "opencode",
+    "opencode-ai",
+    vendorScript("https://opencode.ai/install", "bash"),
+    "https://opencode.ai",
+  ),
+  gemini: npmOrNative("gemini", "@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
+  // The adapter speaks ACP over stdin. Probe its CLI and check the adapter separately.
+  pi: withNetworkRetry(
+    `${npmInstall("@earendil-works/pi-coding-agent pi-acp", "pi")} && test -x "$prefix/bin/pi-acp"`,
+    { probeUrl: "https://registry.npmjs.org" },
+  ),
   // Google's own Antigravity CLI installer: puts `agy` in ~/.local/bin (acpmux harness_install.rs).
   antigravity: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
@@ -55,6 +75,7 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     { probeUrl: "https://antigravity.google" },
   ),
   openclaw: npmOrNative(
+    "openclaw",
     "openclaw",
     vendorScript("https://openclaw.ai/install.sh", "bash -s -- --runtime bun"),
     "https://openclaw.ai",
@@ -139,8 +160,7 @@ export function harnessRows(
       const checked = health[harness];
       // Health carries the account-home-qualified command; catalog auth.login
       // is the unqualified fallback while health has not answered.
-      const login =
-        checked?.login?.trim() || acpmux.find((candidate) => candidate.id === harness)?.auth?.login || undefined;
+      const login = checked?.login?.trim() || loginFor([], acpmux, harness);
       const verdict = checked?.verdict;
       const status: HarnessStatus = verdict
         ? verdictStatus(verdict, entry.unavailable)

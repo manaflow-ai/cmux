@@ -184,6 +184,15 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+impl HarnessHealth {
+    fn refresh_outdated(&mut self) {
+        let before = self.version.as_deref();
+        let after = self.latest.as_deref();
+        self.outdated = probe::advanced(before, after)
+            && probe::compatible_update(self.package.as_deref(), before, after);
+    }
+}
+
 /// Login commands for the harnesses acpmux finds on PATH, which carry no
 /// profile (`config/discover.rs`). A profile's `auth.login` comes first.
 pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
@@ -197,6 +206,9 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         // cards and `cmux harness login muse`.
         "muse" => "muse login",
         "opencode" => "opencode auth login",
+        "opencode-v2" => "opencode2 auth login",
+        "grok" => "grok login --device-auth",
+        "pi" => "pi-acp --terminal-login",
         // Cursor's CLI prints one cursor.com sign-in link (`agent_login`'s Cursor).
         "cursor" => "cursor-agent login",
         "antigravity" => "agy acp --login",
@@ -595,7 +607,7 @@ impl HealthService {
                 // A copy saved before this binary's version rules (a dev build's
                 // placeholder `0.0.0-next` read as older than a release) says
                 // outdated by this binary's comparison only.
-                row.outdated = matches!((&row.latest, &row.version), (Some(l), Some(v)) if probe::is_newer(l, v));
+                row.refresh_outdated();
             }
             self.replace_rows(rows);
         }
@@ -751,8 +763,7 @@ impl HealthService {
                 }
                 _ => {}
             }
-            row.outdated =
-                matches!((&row.latest, &row.version), (Some(l), Some(v)) if probe::is_newer(l, v));
+            row.refresh_outdated();
         }
         self.apply_acp_auth(&mut rows);
         // Private registries can distribute a different binary for the same version.
