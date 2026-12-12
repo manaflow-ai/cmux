@@ -122,5 +122,7 @@ export function loginFor(
     const login = catalog.find((entry) => entry.id === id)?.auth?.login?.trim();
     if (login) return login;
   }
+  // The picker can open before the first health snapshot arrives.
+  if (key === "copilot" || key === "github-copilot-cli") return `cmux harness login ${key}`;
   return undefined;
 }

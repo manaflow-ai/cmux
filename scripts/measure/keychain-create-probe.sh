@@ -16,6 +16,9 @@
 # Given --bsexec-label LABEL it also prints whether /Library/LaunchDaemons/LABEL.plist sets SessionCreate, and with
 # --daemon-matrix it adds a third daemon with the SessionCreate value that plist has (the runner's real shape).
 # Given --real-test it sets CMUX_SIGNING_KEYCHAIN_REAL_TEST=1, so the real import test runs instead of skipping.
+# Given --codesign-diff it only runs the real test's create on a throwaway identity and prints what codesign depends on
+# (search list, find-identity with and without -v, key ACL and partition ids, intermediates, trust settings, lock
+# state, clock) before and after three codesign calls, then deletes the keychain.
 # Every keychain it makes is deleted and the user search list is put back. No secret is read or made.
 # Everything it prints is also written to keychain-create-probe-report.txt in the checkout.
 #
@@ -26,13 +29,15 @@ set -u
 
 label=""
 daemon_matrix=no
+codesign_diff=no
 real_env=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --bsexec-label) label="${2:-}"; shift 2 ;;
     --daemon-matrix) daemon_matrix=yes; shift ;;
+    --codesign-diff) codesign_diff=yes; shift ;;
     --real-test) export CMUX_SIGNING_KEYCHAIN_REAL_TEST=1; real_env="<key>CMUX_SIGNING_KEYCHAIN_REAL_TEST</key><string>1</string>"; shift ;;
-    *) echo "usage: $0 [--bsexec-label LABEL] [--daemon-matrix] [--real-test]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--bsexec-label LABEL] [--daemon-matrix] [--real-test] [--codesign-diff]" >&2; exit 2 ;;
   esac
 done
 
@@ -89,6 +94,76 @@ try() {
 }
 
 n=$$
+# --codesign-diff: the real test's create, then everything codesign depends on, dumped before and after signing.
+codesign_diff() {
+  local d="$tmp/cdiff" tool="$repo/scripts/ci/signing-keychain.sh" name="cmux-cdiff-$n.keychain" subj="cmux CI throwaway codesign diff $n"
+  local file hash out rc ossl=/usr/bin/openssl
+  mkdir -p "$d/home/Library/Keychains" "$d/state"
+  file="$d/home/Library/Keychains/$name-db"
+  echo "=== codesign diff: date -u $(date -u '+%Y-%m-%dT%H:%M:%SZ') ntp: $(sntp -t 3 time.apple.com 2>&1 | tail -n 1)"
+  cat > "$d/req.cnf" <<CNF
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = $subj
+[ext]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+CNF
+  "$ossl" req -x509 -newkey rsa:2048 -nodes -days 1 -config "$d/req.cnf" -keyout "$d/key.pem" -out "$d/cert.pem" >/dev/null 2>&1
+  echo "--- cert dates: $("$ossl" x509 -in "$d/cert.pem" -noout -dates 2>&1 | tr '\n' ' ')"
+  "$ossl" x509 -inform DER -in "$repo/scripts/apple-developer-id-certs/DeveloperIDG2CA.cer" -out "$d/g2.pem" 2>/dev/null
+  local pw; pw="$("$ossl" rand -hex 16)"
+  local a=(-export -inkey "$d/key.pem" -in "$d/cert.pem" -certfile "$d/g2.pem" -out "$d/id.p12" -passout "pass:$pw" -name "$subj" -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1)
+  "$ossl" pkcs12 "${a[@]}" >/dev/null 2>&1 || "$ossl" pkcs12 -legacy "${a[@]}" >/dev/null 2>&1
+  rm -f "$d/key.pem"
+  out="$(cd "$d" && HOME="$d/home" CMUX_SIGNING_KEYCHAIN_STATE_DIR="$d/state" APPLE_CERTIFICATE_BASE64="$(base64 < "$d/id.p12" | tr -d '\n')" \
+    APPLE_CERTIFICATE_PASSWORD="$pw" "$tool" create --keychain "$name" 2>&1)"; rc=$?
+  made+=("$file")
+  echo "--- create: rc=$rc"; printf '%s\n' "$out" | sed 's/^/    /'
+  dump() {
+    echo "--- [$1] list-keychains -d user:"; HOME="$d/home" security list-keychains -d user 2>&1 | sed 's/^/    /'
+    echo "--- [$1] default-keychain: $(HOME="$d/home" security default-keychain -d user 2>&1)"
+    echo "--- [$1] show-keychain-info: $(HOME="$d/home" security show-keychain-info "$file" 2>&1)"
+    echo "--- [$1] find-identity -p codesigning FILE:"; HOME="$d/home" security find-identity -p codesigning "$file" 2>&1 | sed 's/^/    /'
+    echo "--- [$1] find-identity -v -p codesigning FILE:"; HOME="$d/home" security find-identity -v -p codesigning "$file" 2>&1 | sed 's/^/    /'
+    echo "--- [$1] find-identity -v -p codesigning (search list):"; HOME="$d/home" security find-identity -v -p codesigning 2>&1 | sed 's/^/    /'
+    echo "--- [$1] certificates in FILE:"; HOME="$d/home" security find-certificate -a -Z "$file" 2>&1 | grep -E 'SHA-1|"labl"' | sed 's/^/    /'
+    echo "--- [$1] key ACL / partition ids:"; HOME="$d/home" security dump-keychain -a "$file" 2>&1 | grep -iE 'class:|partition|teamid|apple|description|entry' | head -n 30 | sed 's/^/    /'
+  }
+  dump before-codesign
+  hash="$(HOME="$d/home" security find-identity -p codesigning "$file" 2>/dev/null | awk -v s="$subj" 'index($0, s) {print $2; exit}')"
+  echo "--- hash: ${hash:-none}"
+  echo "--- verify-cert codeSign, keychain FILE: $(HOME="$d/home" security verify-cert -c "$d/cert.pem" -p codeSign -k "$file" 2>&1 | tr '\n' ' ')"
+  echo "--- verify-cert G2 intermediate: $(security verify-cert -c "$d/g2.pem" 2>&1 | tr '\n' ' ')"
+  echo "--- Developer ID CA in System/SystemRoots: $(security find-certificate -a -c 'Developer ID Certification Authority' -Z /Library/Keychains/System.keychain /System/Library/Keychains/SystemRootCertificates.keychain 2>&1 | grep -c 'SHA-1')"
+  echo "--- Apple Root CA in SystemRoots: $(security find-certificate -a -c 'Apple Root CA' -Z /System/Library/Keychains/SystemRootCertificates.keychain 2>&1 | grep -c 'SHA-1')"
+  for dom in "" -d -s; do
+    echo "--- dump-trust-settings $dom: $(security dump-trust-settings $dom 2>&1 | head -n 6 | tr '\n' ' ' | cut -c1-300)"
+  done
+  echo "--- unlock: $(cd "$d" && HOME="$d/home" CMUX_SIGNING_KEYCHAIN_STATE_DIR="$d/state" "$tool" unlock 2>&1 | tr '\n' ' ')"
+  cp /usr/bin/true "$d/bin1"; cp /usr/bin/true "$d/bin2"; cp /usr/bin/true "$d/bin3"
+  if [ -n "$hash" ]; then
+    echo "--- codesign --sign HASH --keychain FILE: $(HOME="$d/home" codesign --force -v --sign "$hash" --keychain "$file" "$d/bin1" 2>&1 | tr '\n' ' ')"
+    echo "--- codesign --sign HASH (search list): $(HOME="$d/home" codesign --force -v --sign "$hash" "$d/bin2" 2>&1 | tr '\n' ' ')"
+  fi
+  echo "--- codesign --sign SUBJECT --keychain FILE: $(HOME="$d/home" codesign --force -v --sign "$subj" --keychain "$file" "$d/bin3" 2>&1 | tr '\n' ' ')"
+  dump after-codesign
+  echo "--- unified log, codesign/trustd/securityd/secd, last 2 min:"
+  sudo -n /usr/bin/log show --last 2m --style compact --predicate 'process == "codesign" OR process == "trustd" OR process == "securityd" OR process == "secd"' 2>&1 \
+    | grep -iE 'identit|keychain|error|fail|denied|partition|not found' | grep -v SecKeyVerifySignature | tail -n 40 | cut -c1-260 | sed 's/^/    /'
+  echo "--- delete: $(cd "$d" && HOME="$d/home" CMUX_SIGNING_KEYCHAIN_STATE_DIR="$d/state" "$tool" delete 2>&1 | tail -n 2 | tr '\n' ' ')"
+}
+if [ "$codesign_diff" = yes ]; then
+  codesign_diff
+  echo "search list after (restored on exit):"
+  security list-keychains -d user 2>&1
+  return 0
+fi
+
 try "by name, HOME=$tmp/home (the test's way)" "$tmp/home/Library/Keychains/probe-home-$n.keychain" \
   env HOME="$tmp/home" security create-keychain -p probe "probe-home-$n.keychain"
 try "absolute /tmp path" "$tmp/probe-abs-$n.keychain" \
