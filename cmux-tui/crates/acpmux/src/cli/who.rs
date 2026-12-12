@@ -45,9 +45,10 @@ async fn snapshot() -> Result<Snapshot> {
         .envs(crate::tool_env::scoped())
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+    // A bound on a hung app, not on a busy one: a loaded host answers a full snapshot in seconds.
+    let output = tokio::time::timeout(Duration::from_secs(30), command.output())
         .await
-        .map_err(|_| AppError::timeout("cmux session current snapshot took over 10 seconds"))?
+        .map_err(|_| AppError::timeout("cmux session current snapshot took over 30 seconds"))?
         .context("cannot run cmux session current snapshot")?;
     if !output.status.success() {
         let error = serde_json::from_slice::<Value>(&output.stdout).ok();
