@@ -42,7 +42,7 @@ fn append_reply(hub: &Hub, id: &str, seq: u64, at: u64, message_id: &str, text: 
                         }
                     }
                 }),
-                host_seq: None,
+                ..Default::default()
             },
         )
         .unwrap();
