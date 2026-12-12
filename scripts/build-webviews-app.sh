@@ -41,6 +41,9 @@ fi
 "$ROOT/scripts/check-webviews-bun-version.sh"
 
 build_app() {
+  # githubRefsStore.ts's wasm (gitignored build output) is made here too: a builder run alone (the dev build)
+  # never runs postinstall. A current file costs one hash (tests/test_web_build_generators.py).
+  bun scripts/gen-github-refs-wasm.mjs
   if [ "$SKIP_TYPECHECK" = 1 ]; then
     bun run verify:tanstack-router
     bun run vp build

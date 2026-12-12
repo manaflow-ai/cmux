@@ -169,10 +169,10 @@ impl Translator {
     async fn continue_stop(&self, input: &Value) -> Value {
         let cwd = input["cwd"].as_str().map(std::path::PathBuf::from);
         let read = tokio::task::spawn_blocking(move || {
-            cwd.and_then(|cwd| crate::hub::stop_condition::worktree_fingerprint(&cwd))
+            cwd.and_then(|cwd| crate::stop_continue::worktree_fingerprint(&cwd))
         });
         let fingerprint =
-            match tokio::time::timeout(crate::hub::stop_condition::FINGERPRINT_LIMIT, read).await {
+            match tokio::time::timeout(crate::stop_continue::FINGERPRINT_LIMIT, read).await {
                 Ok(Ok(f)) => f,
                 _ => None,
             };
@@ -186,8 +186,8 @@ impl Translator {
             && self.stop_condition.load(std::sync::atomic::Ordering::Relaxed)
             && input["hook_event_name"].as_str() == Some("Stop")
         {
-            if !crate::hub::stop_condition::continue_enabled() {
-                let answer = async { crate::hub::stop_condition::repeat_stop(input) };
+            if !crate::stop_continue::continue_enabled() {
+                let answer = async { crate::stop_continue::repeat_stop(input) };
                 return within(deadline(STOP_TIMEOUT_S), answer, json!({})).await;
             }
             // Its git read is bounded by FINGERPRINT_LIMIT (2 s), inside the hook's 5 s.
@@ -195,6 +195,61 @@ impl Translator {
         }
         let home = self.plugin_hook_home.get().cloned();
         plugin_answer(id == Some(TOOL_CALLBACK), home, &self.acp_session_id, input).await
+    }
+}
+
+impl Translator {
+    /// This chat's hook providers (`hook_providers.rs`), read from the registry at its
+    /// `initialize`.
+    pub(crate) fn providers(&self) -> Arc<Vec<crate::hook_providers::Provider>> {
+        self.hook_providers
+            .get_or_init(|| Arc::new(crate::hook_providers::load(&crate::config::home())))
+            .clone()
+    }
+
+    /// A provider's callback: POSTed off the stdout reader, answered within four fifths of the
+    /// provider's timeout, its `${VAR}` headers from the harness's env over the daemon's. A
+    /// provider the chat does not hold (a chat a new daemon adopted) is read from the registry
+    /// by name; one no longer registered gives no decision.
+    pub(super) fn provider_hook(&self, rid: &str, req: &Value) {
+        let name = req
+            .get("callback_id")
+            .and_then(Value::as_str)
+            .and_then(|id| id.strip_prefix(crate::hook_providers::CALLBACK_PREFIX))
+            .unwrap_or("")
+            .to_owned();
+        let provider = self
+            .providers()
+            .iter()
+            .find(|p| p.name == name)
+            .cloned()
+            .or_else(|| crate::hook_providers::find(&crate::config::home(), &name));
+        let harness = self.hook_env.get().map(Vec::as_slice).unwrap_or_default();
+        let env: std::collections::BTreeMap<String, String> = provider
+            .iter()
+            .flat_map(|p| p.env.iter())
+            .filter_map(|var| {
+                let set = harness.iter().rev().find(|(k, _)| k == var).map(|(_, v)| v.clone());
+                Some((var.clone(), set.or_else(|| std::env::var(var).ok())?))
+            })
+            .collect();
+        let input = req.get("input").cloned().unwrap_or(Value::Null);
+        let (rid, replies, ready) =
+            (rid.to_owned(), self.stdin_replies.clone(), self.replies_ready.clone());
+        self.scope.spawn_until_cancelled("hook-provider-answer", async move {
+            let output = match provider {
+                Some(provider) => {
+                    let bound = deadline(provider.timeout_s);
+                    crate::hook_providers::answer(&provider, &input, &env, bound).await
+                }
+                None => {
+                    tracing::warn!(%name, "hook provider no longer registered: no decision");
+                    json!({})
+                }
+            };
+            replies.lock().await.push(hook_reply(&rid, output));
+            ready.notify_one();
+        });
     }
 }
 
