@@ -60,6 +60,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
     timeout-minutes: 100  # the client waits up to 1800 s queued plus 3600 s running
+    needs: ci-infra-overlay
     steps:
       - name: Resolve the commit
         id: ref
@@ -100,6 +101,15 @@ jobs:
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
+
+      # fleet_client_fetch.py and fleet_ios_build.py are cmux-infra's: run ci-stable's, not this commit's copy
+      # (RFD 0284; tests/test_ci_infra_overlay_steps.py). An artifact download, so the container needs no git.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
 
       - uses: ./.github/actions/fleet-client
         with:
