@@ -7581,6 +7581,17 @@ a.cv-sha:focus-visible {
     )
     backwards;
 }
+/* A streamed entrance rests visible until a rendering update lets it play (entranceClock.ts
+   `enterOnFrame` sets data-enter-play before that frame paints; Leo, 2026-12-09: "Make entrances end
+   visible by default"). WebKit can hold a page's frames and its animation timeline while the page
+   still reads visible: an entrance stalled at its start sits on its first keyframe whatever its fill,
+   and a short reply, all of it fresh, painted nothing. Without the attribute no entrance runs, so the
+   block and its words draw at their rest. */
+.cv-md .cv-enter:not([data-enter-play]),
+.cv-md .cv-table-block.cv-enter:not([data-enter-play]) tbody tr,
+.cv-fresh:not([data-enter-play]) {
+  animation-name: none;
+}
 
 /* Footnotes (Markdown.tsx): a superscript number that scrolls to its note, and the notes
    under a rule at the end of the reply, in a smaller, quieter type. */
