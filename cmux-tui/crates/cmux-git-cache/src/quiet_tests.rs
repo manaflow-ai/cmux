@@ -56,3 +56,12 @@ async fn this_host_reads() {
     assert!(host.load1.is_some());
     assert_eq!(host.interactive, cfg!(target_os = "macos"));
 }
+
+#[test]
+fn refresh_yields_at_one_job_per_core() {
+    assert!(check_refresh_load(None, 15).is_ok());
+    assert!(check_refresh_load(Some(14.9), 15).is_ok());
+    assert!(check_refresh_load(Some(15.0), 15).is_err());
+    assert!(check_refresh_load(Some(49.0), 15).is_err());
+    assert!(Host::refresh(false).is_ok());
+}
