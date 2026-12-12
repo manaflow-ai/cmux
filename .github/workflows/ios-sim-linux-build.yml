@@ -86,6 +86,9 @@ jobs:
           persist-credentials: false
           submodules: false
           fetch-depth: 1
+          # Its own path, so a sparse tree never turns a reused full checkout in the workspace sparse
+          # (tests/test_ci_sparse_checkout_own_path.py).
+          path: fleet
           sparse-checkout: |
             .github/actions/fleet-client
             .github/actions/ci-infra-lay
@@ -97,9 +100,9 @@ jobs:
       # The build steps run scripts/ci, so ci-infra/stable's copy goes over the checkout's first (RFD 0284). The
       # composite action fetches it inside this job, so the job needs no ci-infra-overlay job and keeps its start time.
       - name: Lay ci-stable scripts/ci in this job (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./fleet/.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: fleet/scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
 
       # fleet_client_fetch.py and fleet_ios_build.py are cmux-infra's: run ci-stable's, not this commit's copy
@@ -109,15 +112,16 @@ jobs:
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: scripts/ci
+          path: fleet/scripts/ci
 
-      - uses: ./.github/actions/fleet-client
+      - uses: ./fleet/.github/actions/fleet-client
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
       # Exit 0 is all three files (every product compiled, linked and assembled), 1 a failed build of this commit,
       # anything else no answer from the fleet.
       - name: Build on the build fleet
+        working-directory: fleet
         env:
           SHA: ${{ steps.ref.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
