@@ -12,6 +12,13 @@
 //! `USER_IDLE` and a 1-minute load average under `LOAD_PER_CORE` per core. Background refreshes of
 //! filled mirrors can run while the person works, up to one runnable job per core. The gates
 //! do not delay foreground requests or server maintenance.
+//!
+//! A headless mini has no keyboard, so idle input never holds it, and load alone let a fill start
+//! with RAM already short. 2026-12-12, a 16 GB mini: the cache refilled a 2 GB repository (416,533
+//! objects) whenever load dipped under half its cores; its `index-pack` held a 3 GB footprint (2.2
+//! GB of it compressed) with swap already 4 of 5 GB full, and macOS suspended both cmux apps for
+//! swap exhaustion. So heavy work also waits while the kernel's free-memory level
+//! (`kern.memorystatus_level`) is under `MIN_FREE_MEMORY_PCT`.
 
 use std::time::Duration;
 
@@ -19,6 +26,8 @@ use std::time::Duration;
 pub const USER_IDLE: Duration = Duration::from_secs(10 * 60);
 /// The 1-minute load average per core below which the host counts as quiet.
 pub const LOAD_PER_CORE: f64 = 0.5;
+/// The kernel's free-memory level, in percent, below which the host counts as short of RAM.
+pub const MIN_FREE_MEMORY_PCT: u32 = 30;
 
 /// What the host looks like now.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,11 +38,14 @@ pub struct Host {
     pub user_idle: Option<Duration>,
     pub load1: Option<f64>,
     pub cpus: usize,
+    /// `kern.memorystatus_level`: the percent of memory the kernel counts as available, when known.
+    pub free_memory_pct: Option<u32>,
 }
 
 impl Host {
     /// A host with no one at it: the server's view, every heavy step allowed.
-    pub const SERVER: Host = Host { interactive: false, user_idle: None, load1: None, cpus: 1 };
+    pub const SERVER: Host =
+        Host { interactive: false, user_idle: None, load1: None, cpus: 1, free_memory_pct: None };
 
     /// A refresh does not need an idle keyboard. Avoid spawning ioreg for this check.
     pub(crate) fn refresh(gate: bool) -> Result<(), String> {
@@ -51,6 +63,7 @@ impl Host {
             user_idle: if interactive { user_idle().await } else { None },
             load1: load1(),
             cpus: cpus(),
+            free_memory_pct: free_memory_pct(),
         }
     }
 
@@ -67,6 +80,13 @@ impl Host {
                     self.cpus
                 ));
             }
+        }
+        if let Some(free) = self.free_memory_pct
+            && free < MIN_FREE_MEMORY_PCT
+        {
+            return Err(format!(
+                "short of memory ({free}% free, quiet at {MIN_FREE_MEMORY_PCT}% or more)"
+            ));
         }
         if let Some(idle) = self.user_idle
             && idle < USER_IDLE
@@ -115,6 +135,32 @@ async fn user_idle() -> Option<Duration> {
         .stdin(cmux_process::Stdio::null());
     let ran = crate::mirror::run(cmd, None, Duration::from_secs(5)).await.ok()?;
     ran.success.then(|| parse_hid_idle(&String::from_utf8_lossy(&ran.stdout))).flatten()
+}
+
+/// The kernel's free-memory level (`kern.memorystatus_level`, 0-100) on macOS; `None` elsewhere.
+fn free_memory_pct() -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut level: libc::c_int = 0;
+        let mut len = std::mem::size_of::<libc::c_int>();
+        // SAFETY: the name is a NUL-terminated C string literal; `level` is a live, writable
+        // `c_int` and `len` holds exactly its size, so the kernel writes at most `len` bytes into
+        // it; no new value is passed (null, 0).
+        let rc = unsafe {
+            libc::sysctlbyname(
+                c"kern.memorystatus_level".as_ptr(),
+                (&raw mut level).cast(),
+                &raw mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        (rc == 0 && (0..=100).contains(&level)).then_some(level as u32)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
 }
 
 /// The first `"HIDIdleTime" = N` in `ioreg`'s output, as a duration.
