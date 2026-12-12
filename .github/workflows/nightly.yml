@@ -2728,9 +2728,18 @@ jobs:
         run: bash scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-12-resolve-nightly-cmux-tui-client.md
+      - name: Take a CI pool token over the routing App (choose-read-token)
+        id: choose-read-token-pool
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: *pool-tokens
+          POOL_FLOOR: "1000"
+        run: *run-pick-pool-token
       - name: Mint the glaeda read token for the build-commit choice
         id: choose-read-token-mint
-        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux') && env.CI_POOL_GH_TOKEN == '' }}
+        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux') && steps.choose-read-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
@@ -2740,9 +2749,9 @@ jobs:
           permission-contents: read
       - name: Routing read token (choose-read-token)
         id: choose-read-token
-        if: env.CI_POOL_GH_TOKEN != '' || vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux'
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux'
         env:
-          POOL: ${{ env.CI_POOL_GH_TOKEN }}
+          POOL: ${{ steps.choose-read-token-pool.outputs.token }}
           MINT: ${{ steps.choose-read-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
