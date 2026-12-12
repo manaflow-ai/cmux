@@ -241,8 +241,7 @@ export function Listbox<T>({
       const index = Number(row.getAttribute("aria-posinset")) - 1;
       const item = items[index];
       const prev = row.previousElementSibling;
-      const headerPx =
-        prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header") ? prev.offsetHeight : 0;
+      const headerPx = prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header") ? prev.offsetHeight : 0;
       const px = row.offsetHeight + headerPx;
       if (item === undefined || px <= 0) continue;
       const key = getKey(item);

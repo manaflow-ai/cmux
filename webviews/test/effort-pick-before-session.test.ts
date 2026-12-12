@@ -113,7 +113,10 @@ function opening(options: object[]) {
     prewarm: () => undefined,
     prewarmSupported: () => false,
   } as never);
-  const started = store.switchTo("claude", "/Users/dev", { model: "claude-opus-5-5", options: { effort: "ultracode" } });
+  const started = store.switchTo("claude", "/Users/dev", {
+    model: "claude-opus-5-5",
+    options: { effort: "ultracode" },
+  });
   return {
     written,
     open: async () => {

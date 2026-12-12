@@ -190,7 +190,9 @@ test("a live refresh preserves the cursor after a later page has been loaded", a
   await act(async () => requests[1]!.resolve({ chats: [chat("claude:older")], nextCursor: "third", ready: true }));
   await act(async () => setDeviceChats([chat("claude:newest")]));
   expect(requests).toHaveLength(3);
-  await act(async () => requests[2]!.resolve({ chats: [chat("claude:newest")], nextCursor: "new-second", ready: true }));
+  await act(async () =>
+    requests[2]!.resolve({ chats: [chat("claude:newest")], nextCursor: "new-second", ready: true }),
+  );
   expect(container.querySelector("output")?.dataset.keys).toBe("claude:newest,claude:new,claude:older");
   expect(container.querySelector("output")?.dataset.cursor).toBe("third");
 });
@@ -209,11 +211,13 @@ test("a complete live refresh supersedes an outstanding older-page request", asy
   expect(container.querySelector("output")?.dataset.loading).toBe("false");
 
   // The previous cursor's snapshot is obsolete: it must not resurrect archived rows.
-  await act(async () => requests[1]!.resolve({
-    chats: [chat("claude:archived")],
-    nextCursor: "obsolete",
-    ready: true,
-  }));
+  await act(async () =>
+    requests[1]!.resolve({
+      chats: [chat("claude:archived")],
+      nextCursor: "obsolete",
+      ready: true,
+    }),
+  );
   expect(container.querySelector("output")?.dataset.keys).toBe("claude:kept");
   expect(container.querySelector("output")?.dataset.cursor).toBe("");
 });

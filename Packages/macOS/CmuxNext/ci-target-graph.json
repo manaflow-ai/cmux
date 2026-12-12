@@ -843,6 +843,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserTabs",
       "targets": [
+        "CmuxNextActions",
         "CmuxNextBrowser",
         "CmuxNextDaemon",
         "CmuxNextSettings"
@@ -2153,7 +2154,8 @@
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextDesign",
-        "CmuxNextSignposts"
+        "CmuxNextSignposts",
+        "CmuxNextWakeups"
       ],
       "packages": [
         "CmuxAgentBrands"

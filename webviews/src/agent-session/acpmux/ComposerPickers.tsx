@@ -1582,8 +1582,13 @@ export function ComposerPickers({
   // chip had a chevron but no menu). A Plan start keeps the inert chip: Plan is never an access row.
   // OpenCode's Build/Plan option stays in Options. Only a live local chat can change its policy.
   const openCodeCurrent =
-    !startsChat && !switching && !cloudAsking && onThisMac && summary?.sessionId &&
-    summary.harness === "opencode" && summary.openCodeAccess === true
+    !startsChat &&
+    !switching &&
+    !cloudAsking &&
+    onThisMac &&
+    summary?.sessionId &&
+    summary.harness === "opencode" &&
+    summary.openCodeAccess === true
       ? OPENCODE_ACCESS_ROWS.find((row) => openCodePolicy(row.id) === summary.enforcement?.policy)?.id
       : undefined;
   const accessModes = openCodeCurrent ? [...OPENCODE_ACCESS_ROWS] : cloudAsking ? [] : modes;
@@ -2021,7 +2026,8 @@ export function ComposerPickers({
               label={t(PICKER_LABELS.mode)}
               modes={accessModes.length > 0 ? accessModes : pendingAccessModes}
               current={
-                (openCodeCurrent ?? (cloudAsking ? undefined : planFace ? planFace.id : mode?.id)) ??
+                openCodeCurrent ??
+                (cloudAsking ? undefined : planFace ? planFace.id : mode?.id) ??
                 (pendingAccessModes.length > 0 || modeMissing ? shownStart?.modeId : undefined)
               }
               {...(planFace && !cloudAsking ? { offMenu: planFace } : {})}

@@ -1429,6 +1429,9 @@
     ],
     "workflows-index-v1": [
       "method:_acpmux/workflows"
+    ],
+    "workspace-roster-v1": [
+      "method:_acpmux/workspace_roster"
     ]
   }
 }

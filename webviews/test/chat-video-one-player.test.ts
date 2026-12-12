@@ -44,7 +44,7 @@ test("only the shared player draws a video in a chat", () => {
 });
 
 test("the check sees a <video> and skips a comment that names one", () => {
-  expect(drawsVideo('return <video src={src} />;')).toBe(true);
+  expect(drawsVideo("return <video src={src} />;")).toBe(true);
   expect(drawsVideo("      <video\n        src={src}")).toBe(true);
   expect(drawsVideo("// each a `<video> frame at <time>` image")).toBe(false);
 });

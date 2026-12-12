@@ -362,9 +362,10 @@ fn a_silent_machine_ends_a_pull_at_its_deadline_not_at_answer_wait() {
     });
     PULL_DEADLINE.with(|d| d.set(Some(Instant::now() + Duration::from_millis(600))));
     let began = Instant::now();
-    let error = dial_raw(&socket, &json!({"cmd": "projection.layer"}), &[], ANSWER_WAIT, &BRING_BACK_READ)
-        .unwrap_err()
-        .to_string();
+    let error =
+        dial_raw(&socket, &json!({"cmd": "projection.layer"}), &[], ANSWER_WAIT, &BRING_BACK_READ)
+            .unwrap_err()
+            .to_string();
     PULL_DEADLINE.with(|d| d.set(None));
     assert!(began.elapsed() < Duration::from_secs(5), "took {:?}", began.elapsed());
     assert!(error.contains("Bring Back stopped") || error.contains("did not answer"), "{error}");

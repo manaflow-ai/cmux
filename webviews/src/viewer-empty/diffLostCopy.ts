@@ -11,7 +11,10 @@ export function lostCopy(lost: DiffLostTab | null | undefined, strings: Strings,
   const where = lost.path ? tildePath(lost.path, home) : "";
   switch (lost.kind) {
     case "missing":
-      return { title: t(E.lostMissingTitle), detail: where ? format(E.lostMissingDetail, where) : t(E.lostUnknownDetail) };
+      return {
+        title: t(E.lostMissingTitle),
+        detail: where ? format(E.lostMissingDetail, where) : t(E.lostUnknownDetail),
+      };
     case "machine":
       return {
         title: t(E.lostMachineTitle),

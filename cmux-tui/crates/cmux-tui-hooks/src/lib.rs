@@ -50,9 +50,9 @@ use windows_sys::Win32::System::Threading::{
 #[cfg(test)]
 mod claude_worktree_tests;
 mod codex_trust;
-mod kiro_global;
 #[cfg(test)]
 mod installed_commands_tests;
+mod kiro_global;
 mod legacy_hooks;
 mod message_hooks;
 mod resume_offer;

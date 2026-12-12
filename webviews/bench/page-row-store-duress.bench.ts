@@ -18,8 +18,16 @@ const ROWS = Number(process.env.DURESS_ROWS ?? 300);
 const APPENDS = Number(process.env.DURESS_APPENDS ?? 24);
 const PAGE_SIZE = Number(process.env.DURESS_PAGE_SIZE ?? 24);
 const SPIN_MS = Number(process.env.DURESS_SPIN_MS ?? 2);
-if (![ROWS, APPENDS, PAGE_SIZE, SPIN_MS].every(Number.isSafeInteger) || ROWS < 2 || APPENDS < 1 || PAGE_SIZE < 1 || SPIN_MS < 0)
-  throw new Error("DURESS_ROWS, DURESS_APPENDS and DURESS_PAGE_SIZE must be positive integers; DURESS_SPIN_MS must be non-negative");
+if (
+  ![ROWS, APPENDS, PAGE_SIZE, SPIN_MS].every(Number.isSafeInteger) ||
+  ROWS < 2 ||
+  APPENDS < 1 ||
+  PAGE_SIZE < 1 ||
+  SPIN_MS < 0
+)
+  throw new Error(
+    "DURESS_ROWS, DURESS_APPENDS and DURESS_PAGE_SIZE must be positive integers; DURESS_SPIN_MS must be non-negative",
+  );
 
 type ReadAheadHost = ChatRowsHost & { pageBefore?: (sid: string) => Promise<void> };
 const SID = "duress-row-store";
@@ -84,7 +92,14 @@ host.store.applyBatch([
   {
     kind: "chatWindow",
     replaces: true,
-    window: { sid: SID, cursor: ROWS, edition: 1, rows: pageRows(ROWS - PAGE_SIZE + 1, ROWS), hasBefore: true, hasAfter: false },
+    window: {
+      sid: SID,
+      cursor: ROWS,
+      edition: 1,
+      rows: pageRows(ROWS - PAGE_SIZE + 1, ROWS),
+      hasBefore: true,
+      hasAfter: false,
+    },
   },
 ]);
 
@@ -121,7 +136,9 @@ console.log(
       published,
       rowsAtEnd: snapshot.rows.length,
       elapsedMs: Number(elapsedMs.toFixed(3)),
-      pageReplyP95Ms: Number((replyTimes.length ? replyTimes.sort((a, b) => a - b)[Math.floor(replyTimes.length * 0.95)]! : 0).toFixed(3)),
+      pageReplyP95Ms: Number(
+        (replyTimes.length ? replyTimes.sort((a, b) => a - b)[Math.floor(replyTimes.length * 0.95)]! : 0).toFixed(3),
+      ),
       readAhead: Boolean(pageBefore),
       pass: pageBefore ? !snapshot.hasBefore : pageReplies === 1,
     },

@@ -50,7 +50,10 @@ fn json_style_send_unwraps_the_payload() {
     let Call::Send(s) = got else {
         panic!("not a send")
     };
-    assert_eq!(s.text.as_deref(), Some("Filing an issue and sending Claude."));
+    assert_eq!(
+        s.text.as_deref(),
+        Some("Filing an issue and sending Claude.")
+    );
     assert_eq!(s.reply_to, Some(25747));
 
     // Text alone, attachments alone, a string reply_to, padding.

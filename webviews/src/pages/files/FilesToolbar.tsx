@@ -357,7 +357,9 @@ export function FilesToolbar({
               <span className="fv-tb-title">
                 {activeFile.path.includes("/") ? (
                   <>
-                    <span className="fv-tb-crumb-dir">{activeFile.path.slice(0, activeFile.path.lastIndexOf("/"))}</span>
+                    <span className="fv-tb-crumb-dir">
+                      {activeFile.path.slice(0, activeFile.path.lastIndexOf("/"))}
+                    </span>
                     <span className="fv-tb-crumb-sep" aria-hidden="true">
                       ›
                     </span>

@@ -163,7 +163,9 @@ function moduleText(key, wasm) {
 // wasm module. Anything else is refused, so a bad or foreign copy can never put code in the page.
 function valid(key, text) {
   if (typeof text !== "string") return false;
-  const m = text.match(/^([^\n]*\n)\/\/ source ([0-9a-f]{16})\nexport const GITHUB_REFS_WASM =\n {2}"([A-Za-z0-9+/]+={0,2})";\n$/);
+  const m = text.match(
+    /^([^\n]*\n)\/\/ source ([0-9a-f]{16})\nexport const GITHUB_REFS_WASM =\n {2}"([A-Za-z0-9+/]+={0,2})";\n$/,
+  );
   if (!m || m[1] !== HEADER || m[2] !== key) return false;
   const wasm = Buffer.from(m[3], "base64");
   return wasm.length > 8 && wasm.subarray(0, 4).equals(Buffer.from([0, 0x61, 0x73, 0x6d]));
@@ -211,7 +213,9 @@ function remember(key, text) {
   try {
     write(join(cacheDir, `${key}.ts`), text);
   } catch (error) {
-    console.warn(`gen-github-refs-wasm: could not cache ${key} in ${cacheDir}: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(
+      `gen-github-refs-wasm: could not cache ${key} in ${cacheDir}: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }
 

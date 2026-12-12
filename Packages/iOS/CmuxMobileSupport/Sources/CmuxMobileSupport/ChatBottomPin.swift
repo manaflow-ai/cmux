@@ -14,7 +14,8 @@ public import CoreGraphics
 ///
 /// The one exception is a finger on the transcript: it owns the offset (during an interactive
 /// dismissal the finger moves the content and the keyboard together already).
-public enum ChatBottomPin {
+public struct ChatBottomPin {
+    public init() {}
     /// The content offset that keeps the content's point at the composer's top edge where it was,
     /// after the bottom inset changed by `insetDelta` (positive when the composer rose).
     ///

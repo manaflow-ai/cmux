@@ -71,12 +71,16 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   act(() => {
     root!.render(
       <RenderActionContext.Provider value={{ sessionId: "s-local", onAction }}>
-        <RenderCard call={{ title: "Dev Build", html: "<button data-cmux-open='http://127.0.0.1:17320/pr-1'>Open</button>" }} />
+        <RenderCard
+          call={{ title: "Dev Build", html: "<button data-cmux-open='http://127.0.0.1:17320/pr-1'>Open</button>" }}
+        />
       </RenderActionContext.Provider>,
     );
   });
 
-  const runBtn = [...host.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"))!;
+  const runBtn = [...host.querySelectorAll("button")].find(
+    (b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"),
+  )!;
   act(() => runBtn.click());
 
   const iframe = host.querySelector("iframe")!;
@@ -107,7 +111,12 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   act(() => {
     dom.window.dispatchEvent(
       new dom.window.MessageEvent("message", {
-        data: { type: "cmux-render-action", token: initMsg.actionToken, action: "open-url", url: "http://127.0.0.1:17320/evil" },
+        data: {
+          type: "cmux-render-action",
+          token: initMsg.actionToken,
+          action: "open-url",
+          url: "http://127.0.0.1:17320/evil",
+        },
         source: target,
         origin: "https://evil.example",
       }),
@@ -126,7 +135,12 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
     );
     dom.window.dispatchEvent(
       new dom.window.MessageEvent("message", {
-        data: { type: "cmux-render-action", token: "wrong-token", action: "run-command", command: "echo forged-bad-token" },
+        data: {
+          type: "cmux-render-action",
+          token: "wrong-token",
+          action: "run-command",
+          command: "echo forged-bad-token",
+        },
         source: target,
         origin: "null",
       }),
@@ -138,7 +152,12 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   act(() => {
     dom.window.dispatchEvent(
       new dom.window.MessageEvent("message", {
-        data: { type: "cmux-render-action", token: initMsg.actionToken, action: "run-command", command: "echo hidden-frame-blocked" },
+        data: {
+          type: "cmux-render-action",
+          token: initMsg.actionToken,
+          action: "run-command",
+          command: "echo hidden-frame-blocked",
+        },
         source: target,
         origin: "null",
       }),
@@ -148,20 +167,40 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
 
   // Make the iframe visible in the viewport for normal action delivery
   iframe.getBoundingClientRect = () =>
-    ({ top: 10, left: 10, bottom: 130, right: 410, width: 400, height: 120, x: 10, y: 10, toJSON: () => ({}) }) as DOMRect;
+    ({
+      top: 10,
+      left: 10,
+      bottom: 130,
+      right: 410,
+      width: 400,
+      height: 120,
+      x: 10,
+      y: 10,
+      toJSON: () => ({}),
+    }) as DOMRect;
 
   // Opaque origin WITH valid capability token forwards once, blocks concurrent second action, and freezes resize while pending
   act(() => {
     dom.window.dispatchEvent(
       new dom.window.MessageEvent("message", {
-        data: { type: "cmux-render-action", token: initMsg.actionToken, action: "run-command", command: "cmux open http://127.0.0.1:17320/pr-1" },
+        data: {
+          type: "cmux-render-action",
+          token: initMsg.actionToken,
+          action: "run-command",
+          command: "cmux open http://127.0.0.1:17320/pr-1",
+        },
         source: target,
         origin: "null",
       }),
     );
     dom.window.dispatchEvent(
       new dom.window.MessageEvent("message", {
-        data: { type: "cmux-render-action", token: initMsg.actionToken, action: "run-command", command: "echo concurrent-blocked" },
+        data: {
+          type: "cmux-render-action",
+          token: initMsg.actionToken,
+          action: "run-command",
+          command: "echo concurrent-blocked",
+        },
         source: target,
         origin: "null",
       }),
@@ -195,9 +234,8 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
 
 test("Pinned artifact from another session or missing sourceSessionId fails closed (actionsEnabled: false)", async () => {
   const { ArtifactPanel } = await import("../src/agent-session/acpmux/conversation/ArtifactPanel");
-  const { RenderActionContext, ranRenders, rememberRanRender, renderRunKey } = await import(
-    "../src/agent-session/acpmux/conversation/renderFrame"
-  );
+  const { RenderActionContext, ranRenders, rememberRanRender, renderRunKey } =
+    await import("../src/agent-session/acpmux/conversation/renderFrame");
 
   for (const sourceSessionId of ["s-remote-other", undefined]) {
     const called: unknown[] = [];
@@ -369,7 +407,7 @@ test("code-mode cmux_exec call_log render entry produces a RenderCall card", asy
     kind: "other",
     status: "completed",
     inputSummary: JSON.stringify({
-      code: 'const res = await tools.cmux.cmux_exec({ script: "return await cmux.render({ html, title: \'Action Test\' });" }); return res;',
+      code: "const res = await tools.cmux.cmux_exec({ script: \"return await cmux.render({ html, title: 'Action Test' });\" }); return res;",
     }),
     output: JSON.stringify({
       call_log: [{ name: "render", ok: true, shown: { html, title: "Action Test" } }],

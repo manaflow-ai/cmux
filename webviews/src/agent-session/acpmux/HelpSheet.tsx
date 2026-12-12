@@ -88,10 +88,7 @@ export function HelpSheet({
         const scroller = list.current;
         if (scroller && event.target === scroller) {
           const rect = scroller.getBoundingClientRect();
-          if (
-            event.clientX >= rect.left + scroller.clientWidth ||
-            event.clientY >= rect.top + scroller.clientHeight
-          ) {
+          if (event.clientX >= rect.left + scroller.clientWidth || event.clientY >= rect.top + scroller.clientHeight) {
             return;
           }
         }

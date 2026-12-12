@@ -190,10 +190,7 @@ export function EnvironmentSection({
     () => cloudV2Machine(summary, t, machine.name ?? "", listed),
     [summary, t, machine.name, listed],
   );
-  const screenSharing = useScreenSharing(
-    summary?.sessionId,
-    v2Chat ? undefined : screenSharingKind(machine),
-  );
+  const screenSharing = useScreenSharing(summary?.sessionId, v2Chat ? undefined : screenSharingKind(machine));
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);

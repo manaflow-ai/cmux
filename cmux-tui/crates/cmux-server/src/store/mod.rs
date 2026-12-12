@@ -190,8 +190,8 @@ pub fn verify_envelope(
             manifest::ENVELOPE_PURPOSE
         )));
     }
-    let key_id = matched_envelope_key_id(envelope, &payload, ctx.keys)
-        .ok_or(ManifestError::BadSignature)?;
+    let key_id =
+        matched_envelope_key_id(envelope, &payload, ctx.keys).ok_or(ManifestError::BadSignature)?;
     let verified = manifest::verify_payload_bytes(&payload, key_id, ctx)?;
     Ok((verified, payload))
 }

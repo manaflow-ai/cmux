@@ -390,7 +390,10 @@ mod default_row_tests {
 
     #[test]
     fn the_harness_default_becomes_the_default_row() {
-        let mut models = vec![json!({"id": "gpt-6.1-sol-healthcare"}), json!({"id": "gpt-6.2-sol"})];
+        let mut models = vec![
+            json!({"id": "gpt-6.1-sol-healthcare"}),
+            json!({"id": "gpt-6.2-sol"}),
+        ];
         with_default_row(&mut models, || Some("gpt-6.2-sol".into()));
         assert_eq!(
             models.last(),
@@ -400,9 +403,14 @@ mod default_row_tests {
 
     #[test]
     fn a_list_with_a_default_row_or_without_the_default_is_left_alone() {
-        let claude = vec![json!({"id": "default", "resolvedModel": "claude-opus-5-5"}), json!({"id": "opus"})];
+        let claude = vec![
+            json!({"id": "default", "resolvedModel": "claude-opus-5-5"}),
+            json!({"id": "opus"}),
+        ];
         let mut kept = claude.clone();
-        with_default_row(&mut kept, || panic!("a list with a default row asks nothing"));
+        with_default_row(&mut kept, || {
+            panic!("a list with a default row asks nothing")
+        });
         assert_eq!(kept, claude);
         let mut missing = vec![json!({"id": "gpt-6.2-astra"})];
         with_default_row(&mut missing, || Some("gpt-6.2-sol".into()));
