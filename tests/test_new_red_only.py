@@ -86,6 +86,15 @@ class WrapperTest(unittest.TestCase):
     def test_same_red_passes(self):
         self.assertEqual(self.run_pair("FAIL: test_a (m.C)\n", "FAIL: test_a (m.C)\n")[0], 0)
 
+    def test_red_base_without_failure_lines_cannot_excuse_a_named_head_red(self):
+        # Both checkers exit red, but the base's warning-only output normalizes
+        # to an empty file. NR==FNR incorrectly treats the head as the first file.
+        rc, out = self.run_pair("::warning::no comparable failure\n",
+                                "FAIL: test_new (m.C)\n")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("adds failures the base lacks", out)
+        self.assertIn("test_new", out.split("adds failures the base lacks", 1)[1])
+
     def test_new_test_id_fails(self):
         rc, out = self.run_pair("FAIL: test_a (m.C)\n", "FAIL: test_a (m.C)\nFAIL: test_b (m.C)\n")
         self.assertNotEqual(rc, 0)

@@ -231,6 +231,15 @@ def describe(table: dict[int, Proc], pid: int) -> str:
     return f"  pid {pid} (parent {proc.ppid}){' tracked' if proc.tracked else ''} cwd {proc.cwd}: {command}"
 
 
+def workspace_root(workspace: str) -> str:
+    """Return the runner's _work directory on GitHub Actions runners (where RUNNER_WORKSPACE is .../_work/<repo>),
+    or RUNNER_WORKSPACE itself when its parent is not _work so a standalone workspace (such as <volume>/ws) does
+    not widen the stray check to sibling services on the same volume."""
+    resolved = os.path.realpath(workspace.rstrip("/") or "/")
+    parent = os.path.dirname(resolved)
+    return parent if os.path.basename(parent) == "_work" else resolved
+
+
 def main(end_daemons: bool = False) -> int:
     tracking = os.environ.get("RUNNER_TRACKING_ID", "")
     temp = os.environ.get("RUNNER_TEMP", "")
@@ -238,7 +247,7 @@ def main(end_daemons: bool = False) -> int:
     if not tracking or not temp or not workspace:
         print("::error::refuse_stray_processes: RUNNER_TRACKING_ID, RUNNER_TEMP and RUNNER_WORKSPACE must be set")
         return 1
-    roots = sorted({os.path.realpath(os.path.dirname(workspace.rstrip("/"))), os.path.realpath(temp)})
+    roots = sorted({workspace_root(workspace), os.path.realpath(temp)})
     read = linux_table if sys.platform.startswith("linux") else mac_table
     if end_daemons:
         return end_build_daemons(read, tracking, roots)

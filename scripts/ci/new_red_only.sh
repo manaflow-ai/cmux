@@ -80,7 +80,7 @@ new_reds() {
   b="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-b.XXXXXX")"
   red_lines "$1" "$PWD" > "$h"
   red_lines "$3" "$2" > "$b"
-  awk 'NR==FNR { have[$0]++; next } { if (seen[$0]++ >= have[$0]) print "  " $0 }' "$b" "$h"
+  awk 'FILENAME == ARGV[1] { have[$0]++; next } { if (seen[$0]++ >= have[$0]) print "  " $0 }' "$b" "$h"
   rm -f "$h" "$b"
 }
 

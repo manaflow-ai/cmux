@@ -3852,6 +3852,20 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
                            r"|\"state\":\"%s\"")
 
     @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._status_inventory = None
+        cls.addClassCleanup(setattr, cls, "_status_inventory", None)
+
+    @classmethod
+    def status_inventory(cls):
+        # The three read-only assertions inspect the same checkout. Keep one
+        # lazy snapshot per class run, without caching the fresh scan itself.
+        if cls._status_inventory is None:
+            cls._status_inventory = cls.scan()
+        return cls._status_inventory
+
+    @classmethod
     def scan(cls) -> tuple[dict[str, list[str]], list[str], set[str]]:
         """{context: [where]} for each step that can post a red status, the steps whose context the scan could not
         read, and every job name (each quoted alternative of a computed one)."""
@@ -3880,7 +3894,7 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
         return red, unread, jobs
 
     def test_every_red_status_a_workflow_posts_has_a_reader_rule(self):
-        red, unread, _ = self.scan()
+        red, unread, _ = self.status_inventory()
         self.assertEqual(unread, [], "a step posts a red status whose context this scan cannot read: name it in a "
                                      "literal (context=..., CONTEXT env) or teach CONTEXTS the new form")
         missing = {context: where for context, where in red.items() if context not in self.READERS}
@@ -3889,12 +3903,12 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
                                       "to status_job (or say FAIL_CLOSED, and why) in READERS")
 
     def test_the_scan_still_sees_every_known_poster(self):
-        red, _, _ = self.scan()
+        red, _, _ = self.status_inventory()
         self.assertEqual(sorted(set(self.READERS) - set(red)), [],
                          "READERS names a context no workflow posts red any more: drop it, or the scan went blind")
 
     def test_each_reader_rule_is_one_status_job_reads(self):
-        _, _, jobs = self.scan()
+        _, _, jobs = self.status_inventory()
         source = inspect.getsource(excuse.status_job)
         for context, rule in self.READERS.items():
             with self.subTest(context=context):
@@ -3923,6 +3937,27 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
         success_only = 'gh api --method POST "repos/$R/statuses/$SHA" -f state=success -f context=x'
         self.assertIsNone(self.RED_STATE.search(success_only))
 
+
+
+class WorkflowStatusInventoryReuse(unittest.TestCase):
+    def test_inventory_is_lazy_and_shared_only_within_one_class_run(self):
+        class Probe(WorkflowRedStatusesHaveAReader):
+            pass
+
+        first = ({"one": ["step"]}, [], {"job"})
+        second = ({}, ["unread"], set())
+        with unittest.mock.patch.object(Probe, "scan", side_effect=[first, second]) as scan:
+            for generation, expected in enumerate((first, second)):
+                Probe.setUpClass()
+                try:
+                    self.assertEqual(scan.call_count, generation)
+                    self.assertIs(Probe.status_inventory(), expected)
+                    self.assertIs(Probe.status_inventory(), expected)
+                    self.assertIs(Probe.status_inventory(), expected)
+                    self.assertEqual(scan.call_count, generation + 1)
+                finally:
+                    Probe.doClassCleanups()
+                self.assertIsNone(Probe._status_inventory)
 
 class BaseRedWindow(unittest.TestCase):
     """2026-11-01: the tip Swift suite's red set churns (runs 41282022128, 41298073172, 41303556638), so a failing

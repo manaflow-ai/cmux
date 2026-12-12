@@ -96,6 +96,26 @@ def _prefixed_yaml(text: str) -> Any:
     return yaml.safe_load(text)
 
 
+@functools.lru_cache(maxsize=128)
+def _prefixed_job_map(text: str, header: re.Pattern[str]) -> dict[str, dict[str, Any]]:
+    """Exact-source historical job map; independent per-job aliases, private until copied."""
+    start = text.find("\njobs:\n")
+    body = text[start + len("\njobs:"):] if start >= 0 else text
+    heads = list(header.finditer(body))
+    found: dict[str, dict[str, Any]] = {}
+    for index, head in enumerate(heads):
+        end = heads[index + 1].start() if index + 1 < len(heads) else len(body)
+        # A line indented less than a job's keys (a header the regex missed) is dropped, so that job's keys
+        # land in the job before it, as they did.
+        lines = [line[4:] if line.startswith("    ") else "" for line in body[head.end() - 1:end].splitlines()]
+        try:
+            parsed = copy.deepcopy(_prefixed_yaml("\n".join(lines)))
+        except yaml.YAMLError:
+            parsed = {}
+        found[head.group(1)] = parsed if isinstance(parsed, dict) else {}
+    return found
+
+
 class PreFixReader:
     """The readers the guards used before tests/workflow_jobs.py, patched into that module."""
 
@@ -116,21 +136,7 @@ class PreFixReader:
         if isinstance(source, Mapping):
             return dict(source.get("jobs") or {})
         text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
-        start = text.find("\njobs:\n")
-        body = text[start + len("\njobs:"):] if start >= 0 else text
-        heads = list(cls.HEADER.finditer(body))
-        found: dict[str, dict[str, Any]] = {}
-        for index, head in enumerate(heads):
-            end = heads[index + 1].start() if index + 1 < len(heads) else len(body)
-            # A line indented less than a job's keys (a header the regex missed) is dropped, so that job's keys
-            # land in the job before it, as they did.
-            lines = [line[4:] if line.startswith("    ") else "" for line in body[head.end() - 1:end].splitlines()]
-            try:
-                parsed = copy.deepcopy(_prefixed_yaml("\n".join(lines)))
-            except yaml.YAMLError:
-                parsed = {}
-            found[head.group(1)] = parsed if isinstance(parsed, dict) else {}
-        return found
+        return copy.deepcopy(_prefixed_job_map(text, cls.HEADER))
 
     @staticmethod
     def runs_on_cells(job: Mapping[str, Any], *_: Any) -> list[str] | None:
@@ -664,6 +670,29 @@ class PreFixMutation(unittest.TestCase):
                              "echo new-fixture")
             self.assertEqual(PreFixReader.jobs(changed)["a"]["steps"][0]["run"], "echo new-fixture")
             self.assertEqual(load.call_count, 4)
+
+    def test_pre_fix_reader_reuses_complete_job_maps_and_preserves_aliases(self) -> None:
+        body = ("    steps: &shared\n      - run: echo full-map-fixture\n"
+                "    other: *shared\n")
+        text = "name: full-map-fixture\njobs:\n  first:\n" + body + "  second:\n" + body
+        text += "  broken:\n    invalid: [\n"
+        changed = text.replace("echo full-map-fixture", "echo changed-full-map")
+        with mock.patch.object(sys.modules[__name__], "_prefixed_yaml", wraps=_prefixed_yaml) as parse:
+            first = PreFixReader.jobs(text)
+            self.assertEqual(parse.call_count, 3)
+            self.assertEqual(first["broken"], {})
+            self.assertIs(first["first"]["steps"], first["first"]["other"])
+            self.assertIsNot(first["first"]["steps"], first["second"]["steps"])
+            first["first"]["steps"][0]["run"] = "caller mutation"
+            again = PreFixReader.jobs(text)
+            self.assertEqual(parse.call_count, 3)
+            self.assertEqual(again["first"]["steps"][0]["run"], "echo full-map-fixture")
+            self.assertIs(again["first"]["steps"], again["first"]["other"])
+            self.assertIsNot(again["first"]["steps"], first["first"]["steps"])
+            self.assertEqual(PreFixReader.jobs(changed)["second"]["steps"][0]["run"],
+                             "echo changed-full-map")
+            self.assertEqual(parse.call_count, 6)
+            self.assertEqual(PreFixReader.jobs(text), again)
 
     def test_the_pre_fix_reader_is_the_one_described(self) -> None:
         self.assertEqual(PreFixReader.secret_names({"a": "${{ secrets.X }}", "b": "${{ secrets['Y'] }}"}), {"X"})

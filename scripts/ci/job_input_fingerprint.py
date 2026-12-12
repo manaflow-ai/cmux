@@ -182,6 +182,15 @@ NIGHTLY_PRODUCT_FLAGS = (
     "compile_archs", "import_variant", "swift_import_flags", "empty_browser_sources", "password_readers_out",
 )
 
+# Identity-neutral compile flags for the arm64 cmux.app slice shared between nightly-next and rc
+# (scripts/ci/nightly_arm64_product_reuse.py). Bundle ID, app name, URL scheme, entitlements, and
+# app icon are applied during packaging/signing (inject-nightly-identities.sh), and CMUX_BLOCKING_CHECKS
+# is compiled identically into both tracks and runtime-gated on CFBundleIdentifier.
+NIGHTLY_ARM64_PRODUCT_FLAGS = (
+    "compile_track", "compile_archs", "import_variant", "swift_import_flags",
+    "empty_browser_sources", "password_readers_out",
+)
+
 
 @dataclass(frozen=True)
 class Job:
@@ -243,6 +252,14 @@ JOBS = {
     "nightly-release-product": Job(("xcode", "sdk", "arch", "recipe", "tui_tree", "macos", "macos_build"),
                                    NIGHTLY_PRODUCT_FLAGS, product=True,
                                    workflow=".github/workflows/nightly.yml"),
+    # Identity-neutral unsigned arm64 cmux.app shared from nightly-next to rc/* (packaging-only RC
+    # reuse, scripts/ci/nightly_arm64_product_reuse.py): omits packaging-only identity fields (bundle_id,
+    # app_name, icon_name, entitlements, url_scheme, channel, variants) and host macOS patch build so an
+    # RC xl-builder running the same Xcode + SDK reuses nightly-next's compiled arm64 slice and compiles
+    # only x86_64.
+    "nightly-arm64-product": Job(("xcode", "sdk", "arch", "recipe"),
+                                 NIGHTLY_ARM64_PRODUCT_FLAGS, product=True,
+                                 workflow=".github/workflows/nightly.yml"),
     # The Nightly's Release compile of the app on a pull request (scripts/ci/nightly_pr_build.py): the
     # product closure and the arch. The fleet job pins its own Xcode (scripts/ci/xcode-pins.txt, in the
     # closure), so the runner's toolchain is not part of it.

@@ -20,6 +20,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import MappingProxyType
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -321,6 +323,18 @@ ALLOWED: dict[str, str] = {
 
 
 class GithubTokenPollingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._repo_polling_snapshot = None
+
+    @classmethod
+    def repo_polling_snapshot(cls):
+        # Both repository checks consume the same read-only detector result.
+        # Keep the lifetime to this class run; synthetic trees still scan independently.
+        if cls._repo_polling_snapshot is None:
+            cls._repo_polling_snapshot = MappingProxyType(dict(polling_steps(WORKFLOWS)))
+        return cls._repo_polling_snapshot
+
     def test_nightly_tick_waits_on_the_published_ref_after_dispatch(self) -> None:
         text = (WORKFLOWS / "nightly-next-tick.yml").read_text(encoding="utf-8")
         start = text.index("      - name: Ask for a nightly of the tip, unless one is running")
@@ -333,15 +347,47 @@ class GithubTokenPollingTests(unittest.TestCase):
         self.assertNotIn("gh run watch", step)
 
     def test_no_new_github_token_polling_loop(self) -> None:
-        new = {key: line for key, line in polling_steps(WORKFLOWS).items() if key not in ALLOWED}
+        new = {key: line for key, line in self.repo_polling_snapshot().items() if key not in ALLOWED}
         self.assertFalse(new, (
             "these steps sleep in a loop and call the GitHub API with github.token, which spends the "
             "budget every workflow shares (see this file's docstring for what to do instead):\n"
             + "\n".join(f"  {key}  ({line})" for key, line in sorted(new.items()))))
 
     def test_the_allowlist_has_no_stale_entries(self) -> None:
-        stale = sorted(set(ALLOWED) - set(polling_steps(WORKFLOWS)))
+        stale = sorted(set(ALLOWED) - set(self.repo_polling_snapshot()))
         self.assertFalse(stale, f"no longer polling, remove from ALLOWED: {stale}")
+
+
+class PollingSnapshotTests(unittest.TestCase):
+    def test_shared_snapshot_is_read_only_lazy_and_refreshed_for_each_class_run(self):
+        class Probe(GithubTokenPollingTests):
+            pass
+
+        with mock.patch.object(sys.modules[__name__], "polling_steps",
+                               side_effect=[{"first": "one"}, {"second": "two"}]) as scan:
+            Probe.setUpClass()
+            scan.assert_not_called()
+            first = Probe.repo_polling_snapshot()
+            self.assertEqual(dict(first), {"first": "one"})
+            with self.assertRaises(TypeError):
+                first["first"] = "caller edit"
+            self.assertIs(Probe.repo_polling_snapshot(), first)
+            scan.assert_called_once_with(WORKFLOWS)
+            Probe.setUpClass()
+            self.assertEqual(dict(Probe.repo_polling_snapshot()), {"second": "two"})
+            self.assertEqual(scan.call_count, 2)
+
+    def test_a_failed_scan_is_never_cached_as_a_clean_result(self):
+        class Probe(GithubTokenPollingTests):
+            pass
+
+        with mock.patch.object(sys.modules[__name__], "polling_steps",
+                               side_effect=[RuntimeError("unreadable"), {"finding": "line"}]) as scan:
+            Probe.setUpClass()
+            with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                Probe.repo_polling_snapshot()
+            self.assertEqual(dict(Probe.repo_polling_snapshot()), {"finding": "line"})
+            self.assertEqual(scan.call_count, 2)
 
 
 class IosFleetWaitTests(unittest.TestCase):
