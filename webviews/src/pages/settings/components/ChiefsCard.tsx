@@ -13,6 +13,7 @@ import { sectionHref } from "../router";
 import { locale, t } from "../strings";
 import { CHIEF_ENGINE, CHIEFS_ROWS } from "../cardRows";
 import { GroupHeader } from "./GroupHeader";
+import { SettingsErrorRow } from "./SettingsErrorRow";
 
 export { CHIEF_ENGINE, CHIEFS_ROWS };
 
@@ -96,9 +97,13 @@ export function ChiefsCard(_props: { focus?: string | null }) {
   return (
     <section className="group chiefs-card" data-card="chiefs">
       <div className="rows models-rows models-connections chiefs-rows">
-        <div className="row">
-          <p className="row-help m-0">{t(unavailable ? "chief.settings.unavailable" : "chief.settings.empty")}</p>
-        </div>
+        {unavailable ? (
+          <SettingsErrorRow message={t("chief.settings.unavailable")} retry={() => void load()} />
+        ) : (
+          <div className="row">
+            <p className="row-help m-0">{t("chief.settings.empty")}</p>
+          </div>
+        )}
       </div>
     </section>
   );
