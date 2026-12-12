@@ -80,7 +80,7 @@ if args[1] == "make" {
     let asset = AVURLAsset(url: url)
     guard let track = asset.tracks(withMediaType: .video).first else { fail("no video track") }
     let reader = try! AVAssetReader(asset: asset)
-    let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
     reader.add(output)
     reader.startReading()
     while let sample = output.copyNextSampleBuffer() {

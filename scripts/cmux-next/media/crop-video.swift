@@ -64,6 +64,7 @@ export.outputURL = output
 export.outputFileType = .mp4
 export.shouldOptimizeForNetworkUse = true
 export.videoComposition = composition
+export.timeRange = CMTimeRange(start: .zero, duration: asset.duration)
 let done = DispatchSemaphore(value: 0)
 export.exportAsynchronously { done.signal() }
 if done.wait(timeout: .now() + 600) == .timedOut {
