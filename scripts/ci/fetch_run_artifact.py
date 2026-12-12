@@ -52,7 +52,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 from prepared_artifact import prepared_archive  # noqa: E402
-from runtime_artifact_lan import RuntimeLan  # noqa: E402
+from runtime_artifact_lan import RuntimeLan, auto_local_cache  # noqa: E402
 
 CHUNK = 1 << 20
 MIN_PART = 16 << 20
@@ -319,7 +319,8 @@ def setup_timeout(deadline: float, phase: str) -> float:
 
 def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts: int,
           budget: float | None = None, parent_pid: int | None = None,
-          prepared_dir: Path | None = None, repo: str = "", lan_cache: bool = False) -> None:
+          prepared_dir: Path | None = None, repo: str = "", lan_cache: bool = False,
+          local_cache: bool = False) -> None:
     started = setup_clock()
     probe_budget = DEFAULT_BUDGET if budget is None else budget
     if not math.isfinite(probe_budget) or probe_budget <= 0:
@@ -344,14 +345,14 @@ def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts
         # On a verified hit the cache never needs a signed payload URL.
         used_prepared = prepared_dir is not None and prepared_archive(
             prepared_dir, repo, artifact, archive, cancelled=lambda: _parent_gone(parent_pid))
-        lan = RuntimeLan.configured(artifact, repo) if lan_cache else None
+        lan = RuntimeLan.configured(artifact, repo) if lan_cache or local_cache else None
         lan_source = ""
         if lan is not None and not used_prepared:
             # Preserve most of the original transport budget for a remote
             # fallback. The helper runs without the Actions runtime token.
             remaining = probe_deadline - setup_clock()
             lan_source = lan.restore(archive, timeout=min(remaining, probe_budget / 4),
-                                     cancelled=lambda: _parent_gone(parent_pid))
+                                     cancelled=lambda: _parent_gone(parent_pid), allow_peer=lan_cache)
         if used_prepared or lan_source:
             total = archive.stat().st_size
         else:
@@ -419,7 +420,8 @@ def main(argv: list[str] | None = None) -> int:
         api = Api(results_url, token)
         fetch(api, args.name, args.dest, parts=args.parts, stall=args.stall,
               attempts=args.attempts, budget=args.budget, parent_pid=start_ppid,
-              prepared_dir=args.prepared_dir, repo=os.environ.get("GITHUB_REPOSITORY", ""), lan_cache=args.lan_cache)
+              prepared_dir=args.prepared_dir, repo=os.environ.get("GITHUB_REPOSITORY", ""),
+              lan_cache=args.lan_cache, local_cache=auto_local_cache(args.name))
     except (Failed, OSError, ValueError, zipfile.BadZipFile, urllib.error.URLError) as error:
         print(f"::warning title=Ranged artifact download::{args.name}: {error}; download-artifact takes over",
               file=sys.stderr)

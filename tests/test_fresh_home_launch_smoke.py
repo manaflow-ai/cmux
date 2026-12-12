@@ -226,14 +226,6 @@ if mode in ("own-report", "quit-report", "helper-report", "first-report", "other
         while time.time() < deadline and not os.path.exists(name):
             time.sleep(0.05)
     mode = "healthy"
-marks = int(os.environ["CMUX_NEXT_LAUNCH_MARKS_FD"])
-os.write(marks, b"main_start 10.0\n")
-if mode in ("healthy", "new-tab", "first-run", "first-run-unmarked", "first-chat"):
-    os.write(marks, b"first_window_frame_committed 120.5\n")
-# first-run: a fresh NEXT Nightly since #33215. The Bring your history page covers Home, which parks Home's pane
-# (no selected tab), and the app marks that it opened the page. first-run-unmarked: the same topology, no mark.
-if mode == "first-run":
-    os.write(marks, b"first_run.history_import_shown 300.0\n")
 # new-tab: what a fresh launch of feat shows (2026-11-04): its first frame, a New Tab tab selected, Home not.
 page = {"healthy": "home-dock", "new-tab": "new-tab", "first-run": "home-dock", "first-run-unmarked": "home-dock"}.get(mode, "terminal")
 selected = None if mode.startswith("first-run") else "tab_1"
@@ -258,6 +250,17 @@ def daemon_facts(read):
 server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 server.bind(os.environ["CMUX_NEXT_SOCKET_PATH"])
 server.listen(8)
+# A ready mark wakes watch() immediately; the socket must already be listening or
+# that wake can miss the snapshot and pay a full WATCH_TICK. Emit the same marks
+# together, after the fixture has completed its setup, as one pipe write.
+marks = int(os.environ["CMUX_NEXT_LAUNCH_MARKS_FD"])
+ready_marks = b"main_start 10.0\n"
+if mode in ("healthy", "new-tab", "first-run", "first-run-unmarked", "first-chat"):
+    ready_marks += b"first_window_frame_committed 120.5\n"
+# The first-run page covers Home; first-run-unmarked has the same topology without its mark.
+if mode == "first-run":
+    ready_marks += b"first_run.history_import_shown 300.0\n"
+os.write(marks, ready_marks)
 while True:
     conn, _ = server.accept()
     data = b""
@@ -2187,5 +2190,30 @@ class ScreenshotTest(unittest.TestCase):
         self.assertIsNone(self.shoot({}, refusal=lambda: smoke.screenshot_refusal(self.dir / "absent.py")))
         self.assertFalse(self.ran.exists())
 
+class TimedResult(unittest.TextTestResult):
+    """Report slow individual cases without extra subprocesses or wall-clock assertions."""
+
+    def startTest(self, test):
+        super().startTest(test)
+        self.case_started = time.monotonic()
+
+    def stopTest(self, test):
+        if not hasattr(self, "case_durations"):
+            self.case_durations = []
+        self.case_durations.append((time.monotonic() - self.case_started, test.id()))
+        super().stopTest(test)
+
+
+class TimedRunner(unittest.TextTestRunner):
+    resultclass = TimedResult
+
+    def run(self, test):
+        result = super().run(test)
+        self.stream.writeln("Slowest fresh-home smoke cases:")
+        for seconds, name in sorted(getattr(result, "case_durations", []), reverse=True)[:10]:
+            self.stream.writeln(f"  {seconds:7.3f}s  {name}")
+        return result
+
+
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(testRunner=TimedRunner)

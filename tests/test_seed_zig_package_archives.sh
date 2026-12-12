@@ -28,7 +28,7 @@ if command -v xz >/dev/null 2>&1; then
 fi
 
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-(cd "$TMP/www" && exec python3 -m http.server "$port" --bind 127.0.0.1 >/dev/null 2>&1) &
+(cd "$TMP/www" && exec python3 -m http.server "$port" --bind 127.0.0.1 >"$TMP/http.log" 2>&1) &
 server_pid=$!
 for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$port/one.tar.gz" -o /dev/null && break; sleep 0.1; done
 base="http://127.0.0.1:$port"
@@ -99,6 +99,29 @@ if [[ "$have_xz" == true ]]; then
 else
   grep -q "Seeded 4 of 7 Zig package archives" "$TMP/out" || fail "the summary miscounts"
 fi
+
+# The upstream pass above keeps the real retry delay, including a permanent 404.
+# Keep all later archive/lock/URL assertions against real curl and a real HTTP
+# server, but do not pay the same backoff again for each repeated fixture.
+# Only the seeder's loopback transfers carrying its retry option are shortened.
+[[ "$(grep -c '"GET /missing.tar.gz HTTP/1.1" 404' "$TMP/http.log")" == 4 ]] \
+  || fail "the upstream missing archive did not exercise all four real attempts"
+export SEED_FIXTURE_REAL_CURL="$(command -v curl)"
+mkdir -p "$TMP/fixture-bin"
+cat > "$TMP/fixture-bin/curl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+retry=0
+for arg in "$@"; do
+  [[ "$arg" == --retry ]] && retry=1
+done
+if [[ "${SEED_FIXTURE_SINGLE_ATTEMPT:-0}" == 1 && "$retry" == 1 && "${@: -1}" == http://127.0.0.1:* ]]; then
+  exec "$SEED_FIXTURE_REAL_CURL" "$@" --retry 0
+fi
+exec "$SEED_FIXTURE_REAL_CURL" "$@"
+SH
+chmod +x "$TMP/fixture-bin/curl"
+export PATH="$TMP/fixture-bin:$PATH" SEED_FIXTURE_SINGLE_ATTEMPT=1
 
 # The mirror pass: the lock's packages tagged with the source's name, each
 # checked against its sha256; mirror only, nothing comes from an upstream URL.
@@ -174,6 +197,8 @@ kill "$server_pid"; wait "$server_pid" 2>/dev/null || true; server_pid=""
 "$SEED" "$TMP/cache" "$TMP/src" > "$TMP/out" 2>&1 || fail "a second run failed"
 cmp -s "$TMP/cache/p/N-one.tar.gz" "$TMP/www/one.tar.gz" || fail "a second run replaced a seeded archive"
 
+# Preserve the production retry arguments for both real deadline/cancellation tests.
+export SEED_FIXTURE_SINGLE_ATTEMPT=0
 # A server that answers 503 with Retry-After: 3600, or never answers, cannot
 # hold the seed past its deadline: the rest is left to Zig.
 cat > "$TMP/slow.py" <<'PY'
@@ -228,6 +253,8 @@ done
 left="$(pgrep -f "seed-zig-package-archives.sh --one $TMP/slow-cache" || true)"
 [[ -z "$left" ]] || { kill $left 2>/dev/null; fail "cancelling the seed left downloads running: $left"; }
 kill "$server_pid" 2>/dev/null; wait "$server_pid" 2>/dev/null || true; server_pid=""
+
+export SEED_FIXTURE_SINGLE_ATTEMPT=1
 
 # Packages a seeded archive names, git+ ones as the commit's archive (cmux#41132:
 # translate_c's git+https://codeberg.org/ziglang/arocc failed every Zig fetch while

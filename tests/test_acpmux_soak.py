@@ -110,9 +110,14 @@ sys.exit(0)
 
 
 class AcpmuxSoakTests(unittest.TestCase):
-    def soak(self, mode: str) -> tuple[int, dict, Path]:
+    @classmethod
+    def setUpClass(cls):
+        cls.observations = {}
+
+    def soak(self, mode: str, *, class_lifetime: bool = False) -> tuple[int, dict, Path]:
         tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, True)
+        cleanup = self.addClassCleanup if class_lifetime else self.addCleanup
+        cleanup(shutil.rmtree, tmp, True)
         stub = tmp / "acpmux"
         stub.write_text(STUB)
         stub.chmod(0o755)
@@ -125,8 +130,27 @@ class AcpmuxSoakTests(unittest.TestCase):
         self.stderr = done.stderr
         return done.returncode, report, out
 
+    def observe(self, mode: str) -> tuple[int, dict, Path]:
+        """Share the read-only evidence of an identical fixture run, not a live daemon."""
+        if mode not in self.observations:
+            status, report, out = self.soak(mode, class_lifetime=True)
+            self.observations[mode] = (status, json.dumps(report), out, self.stderr)
+        status, report_json, out, self.stderr = self.observations[mode]
+        return status, json.loads(report_json), out
+
+    def test_reused_soak_receipt_is_independent(self) -> None:
+        status, report, out = self.observe("ok")
+        expected = json.dumps(report)
+        stderr = self.stderr
+        report["verdict"] = "caller edit"
+        with mock.patch.object(self, "soak", side_effect=AssertionError("repeated process launch")):
+            again_status, again, again_out = self.observe("ok")
+        self.assertEqual((again_status, json.dumps(again), again_out, self.stderr),
+                         (status, expected, out, stderr))
+        self.assertTrue((out / "report.json").is_file())
+
     def test_an_acpmux_that_answers_passes(self) -> None:
-        status, report, _ = self.soak("ok")
+        status, report, _ = self.observe("ok")
         self.assertEqual(status, 0, report)
         self.assertEqual(report["verdict"], "pass")
 
@@ -137,7 +161,7 @@ class AcpmuxSoakTests(unittest.TestCase):
         self.assertTrue(any(h["call"].startswith("history ") for h in report["hangs"]), report)
 
     def test_a_hang_keeps_the_daemons_threads_the_calls_stderr_and_the_logs_tail(self) -> None:
-        status, report, out = self.soak("sendhang")
+        status, report, out = self.observe("sendhang")
         self.assertEqual(status, 1, report)
         self.assertTrue(report["hangs"] and all(h["call"].startswith("send ") for h in report["hangs"]), report)
         hang = report["hangs"][0]
@@ -170,7 +194,7 @@ class AcpmuxSoakTests(unittest.TestCase):
         self.assertEqual(report["hangs"], [])
 
     def test_each_start_records_the_daemons_slow_startup_phases(self) -> None:
-        status, report, _ = self.soak("ok")
+        status, report, _ = self.observe("ok")
         self.assertEqual(status, 0, report)
         # The first start and the one restart (--rounds 1).
         self.assertEqual(len(report["starts"]), 2, report)
@@ -179,7 +203,7 @@ class AcpmuxSoakTests(unittest.TestCase):
             self.assertEqual([p["name"] for p in start["slow"]], ["login environment"])
 
     def test_a_hang_names_where_startup_stood(self) -> None:
-        status, report, _ = self.soak("sendhang")
+        status, report, _ = self.observe("sendhang")
         self.assertEqual(status, 1, report)
         capture = report["capture"]
         # Read whatever the stacks did: `sample` may not read the stub's process.
@@ -194,7 +218,7 @@ class AcpmuxSoakTests(unittest.TestCase):
         self.assertIn("turn timed out", report["hangs"][0]["stderr"])
 
     def test_a_soak_that_passes_takes_no_capture(self) -> None:
-        status, report, _ = self.soak("ok")
+        status, report, _ = self.observe("ok")
         self.assertEqual(status, 0, report)
         self.assertIsNone(report["capture"])
         self.assertNotIn("daemon.log", self.stderr)

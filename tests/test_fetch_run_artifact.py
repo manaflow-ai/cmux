@@ -404,6 +404,78 @@ class RuntimeLanIntegration(unittest.TestCase):
         self.assertFalse(archive.exists())
 
 
+class RuntimeLocalRetry(unittest.TestCase):
+    def setUp(self):
+        self.env = {
+            "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_REF": "refs/heads/rc/v2.0.0",
+            "GITHUB_JOB": "verify-signed-nightly",
+        }
+        self.name = "cmux-rc-signed-app-arm64-abcdef0"
+
+    def test_default_is_scoped_to_rc_verifier_and_has_rollback(self):
+        self.assertTrue(fra.auto_local_cache(self.name, self.env))
+        for change in ({"GITHUB_REF": "refs/heads/feat-cmux-next"},
+                       {"GITHUB_JOB": "build-sign-notarize-nightly"},
+                       {"GITHUB_REPOSITORY": "other/repo"},
+                       {"CMUX_RC_RUNTIME_LOCAL_CACHE": "off"}):
+            self.assertFalse(fra.auto_local_cache(self.name, self.env | change))
+        self.assertFalse(fra.auto_local_cache("cmux-nightly-signed-app-arm64-abcdef0", self.env))
+        self.assertFalse(fra.auto_local_cache("cmux-nightly-variant-arm64", self.env))
+        self.assertTrue(fra.auto_local_cache(
+            "cmux-nightly-variant-arm64", self.env | {"GITHUB_JOB": "verify-final-dmg-nightly"}))
+
+    def test_local_only_miss_never_contacts_peer(self):
+        from runtime_artifact_lan import RuntimeLan
+        cache, peer = mock.Mock(), mock.Mock()
+        cache.configured_existing_store.return_value = None
+        peer.PeerUnavailable = RuntimeError
+        lan = RuntimeLan(cache, peer, Path("helper"), mock.Mock(), 1)
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / "out.zip"
+            self.assertEqual(lan.restore(archive, timeout=5, cancelled=lambda: False,
+                                         allow_peer=False), "")
+            self.assertFalse(archive.exists())
+        peer.lan_fetch_exact.assert_not_called()
+
+    def test_local_retry_adopts_only_exact_artifact_from_prior_attempt(self):
+        from dataclasses import replace
+        from runtime_artifact_lan import RuntimeLan, CONTRACT
+        import node_product_cache as cache
+        import peer_product_source as peer
+
+        payload = b"verified artifact ZIP bytes"
+        digest = hashlib.sha256(payload).hexdigest()
+        identity = cache.Identity(
+            repository="manaflow-ai/cmux", artifact_id=42, provider_digest=digest,
+            archive_digest=digest, product_contract=CONTRACT, source_revision="a" * 40,
+            producer_run_id=17, producer_run_attempt=2,
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            store = cache.Store(root / "store")
+            source = root / "source.zip"
+            source.write_bytes(payload)
+            prior = replace(identity, producer_run_attempt=1)
+            result = cache.seed_nightly(store, prior, source)
+            self.assertEqual(result["status"], "seeded", result)
+            lan = RuntimeLan(cache, peer, Path("helper"), identity, len(payload))
+            with mock.patch.object(cache, "configured_existing_store", return_value=store), \
+                 mock.patch.object(peer, "lan_fetch_exact") as fetch:
+                out = root / "out.zip"
+                self.assertEqual(lan.restore(out, timeout=5, cancelled=lambda: False,
+                                             allow_peer=False), "local")
+                self.assertEqual(out.read_bytes(), payload)
+                # A different artifact ID never adopts these bytes, even
+                # when the old source SHA and content digest are identical.
+                other = RuntimeLan(cache, peer, Path("helper"),
+                                   replace(identity, artifact_id=43), len(payload))
+                wrong = root / "wrong.zip"
+                self.assertEqual(other.restore(wrong, timeout=5, cancelled=lambda: False,
+                                               allow_peer=False), "")
+                self.assertFalse(wrong.exists())
+                fetch.assert_not_called()
+
+
 class PreparedIntegrity(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()

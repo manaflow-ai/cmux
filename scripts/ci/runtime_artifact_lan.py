@@ -1,4 +1,4 @@
-"""Opt-in runtime-token artifact ZIP reuse via the existing owned-Mac LAN store.
+"""Runtime-token artifact ZIP reuse via the existing owned-Mac cache and opt-in LAN.
 
 The caller must first authorize the exact artifact and validate its recorded
 size and digest. The store is acceleration only: its bytes are never authority.
@@ -11,11 +11,13 @@ import os
 import re
 import stat
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 CONTRACT = hashlib.sha256(b"cmux-runtime-artifact-zip-v1").hexdigest()
 MAX_BYTES = 20 * 1024**3
 MAX_LAN_SECONDS = 90.0
+LOCAL_ATTEMPT_LOOKBACK = 4
 
 
 def _positive(value, maximum):
@@ -42,6 +44,22 @@ def _verified(path: Path, size: int, digest: str, cancelled) -> bool:
         return not cancelled() and sha.hexdigest() == digest
     except OSError:
         return False
+
+
+def auto_local_cache(name: str, env=None) -> bool:
+    """Only the two exact RC verifier jobs get default local-only reuse."""
+    env = os.environ if env is None else env
+    if (env.get("GITHUB_REPOSITORY") != "manaflow-ai/cmux"
+            or env.get("CMUX_RC_RUNTIME_LOCAL_CACHE", "").lower() == "off"
+            or not env.get("GITHUB_REF", "").startswith(("refs/heads/rc/", "refs/heads/rc-dry/"))):
+        return False
+    job = env.get("GITHUB_JOB", "")
+    if job == "verify-signed-nightly":
+        return bool(re.fullmatch(
+            r"cmux-rc-signed-app-(?:arm64|x86_64|universal)-[a-f0-9]{6,40}", name))
+    if job == "verify-final-dmg-nightly":
+        return bool(re.fullmatch(r"cmux-nightly-variant-(?:arm64|x86_64|universal)", name))
+    return False
 
 
 class RuntimeLan:
@@ -85,7 +103,7 @@ class RuntimeLan:
         except (ImportError, OSError, ValueError, TypeError):
             return None
 
-    def restore(self, archive: Path, *, timeout: float, cancelled) -> str:
+    def restore(self, archive: Path, *, timeout: float, cancelled, allow_peer: bool = True) -> str:
         """Return local/lan on a verified hit, else a miss with no archive written."""
         if not math.isfinite(timeout) or timeout <= 0 or cancelled() or archive.exists():
             return ""
@@ -94,18 +112,30 @@ class RuntimeLan:
             try:
                 store = self.cache.configured_existing_store()
                 if store is not None:
-                    try:
-                        with self.peer.open_local_object(
-                            store, self.identity.key(), draining=cancelled
-                        ) as local:
-                            self.cache._materialize(local.path, destination)
-                        candidate = destination / self.cache.ARCHIVE_NAME
-                        if _verified(candidate, self.size, self.identity.archive_digest, cancelled):
-                            candidate.rename(archive)
-                            return "local"
-                    except (OSError, ValueError, self.peer.PeerUnavailable):
-                        pass
-                if cancelled():
+                    # The artifact ID and digest have already been authorized
+                    # for this exact run. A consumer retry may read an earlier
+                    # attempt's cache entry only with that same complete identity.
+                    # Probe a bounded number of exact keys, never scan the store.
+                    attempt = self.identity.producer_run_attempt
+                    for prior in range(attempt, max(0, attempt - LOCAL_ATTEMPT_LOOKBACK), -1):
+                        if cancelled():
+                            return ""
+                        exact = replace(self.identity, producer_run_attempt=prior)
+                        if not store.entry(exact.key()).is_dir():
+                            continue
+                        destination = Path(raw) / f"local-{prior}"
+                        try:
+                            with self.peer.open_local_object(
+                                store, exact.key(), draining=cancelled
+                            ) as local:
+                                self.cache._materialize(local.path, destination)
+                            candidate = destination / self.cache.ARCHIVE_NAME
+                            if _verified(candidate, self.size, self.identity.archive_digest, cancelled):
+                                candidate.rename(archive)
+                                return "local"
+                        except (OSError, ValueError, self.peer.PeerUnavailable):
+                            pass
+                if cancelled() or not allow_peer:
                     return ""
                 # A distinct destination avoids a failed local materialization
                 # colliding with the existing helper's no-replace rule.

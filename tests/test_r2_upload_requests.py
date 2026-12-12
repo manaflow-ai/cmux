@@ -87,8 +87,9 @@ class R2UploadRequestsTests(unittest.TestCase):
         self.assertIn("content-type", signed)
         self.assertEqual(signed, sorted(signed))
 
-    def start_endpoint(self, existing=False, *, tls=True, redirects=None, put_status=200):
+    def start_endpoint(self, existing=False, *, tls=True, redirects=None, put_status=200, read_statuses=None):
         requests = []
+        pending = {method: list(codes) for method, codes in (read_statuses or {}).items()}
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def record(self):
@@ -104,7 +105,9 @@ class R2UploadRequestsTests(unittest.TestCase):
                 status = 404 if self.command == "HEAD" and not existing else 200
                 if self.command == "PUT":
                     status = put_status
-                response = BODY if self.command == "GET" else b""
+                elif pending.get(self.command):
+                    status = pending[self.command].pop(0)
+                response = BODY if self.command == "GET" and status == 200 else b""
                 self.send_response(status)
                 self.send_header("ETag", '"etag-1"')
                 self.send_header("Content-Length", str(len(response)))
@@ -201,6 +204,35 @@ class R2UploadRequestsTests(unittest.TestCase):
                 self.assertEqual(json.loads(result.stdout)["present"], True)
                 self.assertEqual([r[0] for r in requests], ["HEAD", "GET"])
 
+    def test_remote_preflight_retries_transient_reads_without_writing(self):
+        self.env.update(CMUX_R2_UPLOAD_ATTEMPTS="3", CMUX_R2_UPLOAD_RETRY_DELAY="0")
+        digest = hashlib.sha256(BODY).hexdigest()
+        cases = (
+            ({"HEAD": [503]}, digest, True, ["HEAD", "HEAD", "GET"], True),
+            ({"GET": [429]}, digest, True, ["HEAD", "GET", "HEAD", "GET"], True),
+            ({"HEAD": [503, 503, 503]}, digest, False, ["HEAD"] * 3, None),
+            ({"HEAD": [403]}, digest, False, ["HEAD"], None),
+            ({"HEAD": [404]}, digest, True, ["HEAD"], False),
+            ({}, "0" * 64, False, ["HEAD", "GET"], None),
+        )
+        for statuses, expected, success, methods, present in cases:
+            with self.subTest(statuses=statuses, expected=expected):
+                endpoint, requests = self.start_endpoint(existing=True, read_statuses=statuses)
+                result = subprocess.run(
+                    [sys.executable, str(UPLOADER), "--endpoint-url", endpoint,
+                     "--bucket", "cmux-binaries", "--key", "nightly/appcast.xml",
+                     "--preflight-only", "--expected-sha256", expected],
+                    env=self.env, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                self.assertEqual([r[0] for r in requests], methods)
+                if success:
+                    self.assertEqual(json.loads(result.stdout)["present"], present)
+                elif expected == digest:
+                    self.assertEqual(result.stdout, "")
+                else:
+                    self.assertIn("immutable-r2-conflict", result.stdout)
+
     def test_readback_hashes_in_bounded_chunks_and_rejects_truncation(self):
         import importlib.util
         import io
@@ -226,6 +258,61 @@ class R2UploadRequestsTests(unittest.TestCase):
         self.assertGreater(len(response.read_sizes), 3)
         with self.assertRaises(ConnectionError):
             module._response_digest(Response(body[:-1], len(body)))
+
+    def test_readback_deadline_extends_only_for_size_and_measured_progress(self):
+        import importlib.util
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("upload_r2_object", UPLOADER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        # Virtual time: 100 bytes at a 4 B/s floor allow 25 seconds.
+        # The initial 10-second alarm must still cut a trickle.
+        for length, first, extends in (("100", 50, True), ("100", 1, False),
+                                       (None, 50, False)):
+            with self.subTest(length=length, first=first):
+                clock = [0.0]
+                handler = []
+                alarms = []
+
+                def install(_sig, callback):
+                    handler[:] = [callback]
+                    return None
+
+                class Response:
+                    headers = {} if length is None else {"Content-Length": length}
+
+                    def __init__(self):
+                        self.chunks = iter([b"x" * first, b"x" * (100 - first), b""])
+                        self.reads = 0
+
+                    def read1(self, size):
+                        if not 0 < size <= 1 << 20:
+                            raise AssertionError("unbounded read")
+                        self.reads += 1
+                        if self.reads == 2:
+                            clock[0] = 10.0
+                            handler[0](None, None)
+                        return next(self.chunks)
+
+                    read = read1
+
+                with mock.patch.dict(os.environ, {
+                        "CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS": "10",
+                        "CMUX_R2_DOWNLOAD_MIN_BYTES_PER_SECOND": "4",
+                }), mock.patch.object(module.time, "monotonic", side_effect=lambda: clock[0]), \
+                        mock.patch.object(module.signal, "signal", side_effect=install), \
+                        mock.patch.object(module.signal, "setitimer",
+                                          side_effect=lambda _kind, delay: alarms.append(delay)):
+                    with module._read_back_deadline() as budget:
+                        if extends:
+                            self.assertEqual(module._response_digest(Response(), budget=budget),
+                                             hashlib.sha256(b"x" * 100).hexdigest())
+                        else:
+                            with self.assertRaises(module.DownloadDeadline):
+                                module._response_digest(Response(), budget=budget)
+                self.assertEqual(alarms, [10.0, 10.0, 0] if extends else [10.0, 0])
 
     def test_transient_failures_are_retried(self):
         # Run 40629788539: one PUT's "write operation timed out" failed the

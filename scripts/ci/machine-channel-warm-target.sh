@@ -175,6 +175,29 @@ source_record="$target/.machine-channel-warm-source"
 toolchain_record="$target/.machine-channel-warm-toolchain"
 toolchain="${MACHINE_CHANNEL_WARM_TOOLCHAIN:-}"
 registry="${CARGO_HOME:-$HOME/.cargo}/registry"
+seed_lock_fd=""
+
+# A private job clones and promotes the shared seed while other jobs on the same runner host may
+# do the same. Keep the whole clone/promotion and stale-seed cleanup under one lock. The fd loop
+# preserves the jobserver descriptors cargo may have handed this shell and parses on macOS bash 3.2.
+seed_lock_acquire() {
+  [[ -n "$pool_job" ]] || return 0
+  command -v flock >/dev/null 2>&1 || return 1
+  mkdir -p "$pool_base"
+  local fd=10
+  while { true >&"$fd"; } 2>/dev/null || { true <&"$fd"; } 2>/dev/null; do fd=$((fd + 1)); done
+  eval "exec $fd>>\"$pool_base/.target-seed.lock\""
+  if ! flock "$fd"; then
+    eval "exec $fd>&-"
+    return 1
+  fi
+  seed_lock_fd="$fd"
+}
+seed_lock_release() {
+  [[ -n "$seed_lock_fd" ]] || return 0
+  eval "exec $seed_lock_fd>&-"
+  seed_lock_fd=""
+}
 # 100 GiB, from measured use: after a build a leg's disk held 33.6-44.5 GB (run 44240874997,
 # 2026-11-18: thin x86_64 33.6 GB, thin aarch64 44.5 GB, fat x86_64 41.0 GB, fat aarch64
 # 38.8 GB; the same within 0.01 GB over 4 runs each). The old 40 GiB bound ("about 10 GB" per
@@ -285,12 +308,17 @@ restore() {
   fi
   mkdir -p "$target"
   if [[ -n "$pool_job" && "$target" != "$pool_seed" && -d "$pool_seed" && -z "$(ls -A "$target")" ]]; then
-    if cp -a --reflink=always "$pool_seed/." "$target/" 2>/dev/null; then
-      echo "warm target: cloned the persistent seed into this job's private target"
+    if seed_lock_acquire; then
+      if cp -a --reflink=always "$pool_seed/." "$target/" 2>/dev/null; then
+        echo "warm target: cloned the persistent seed into this job's private target"
+      else
+        rm -rf "$target"
+        mkdir -p "$target"
+        echo "warm target: seed reflink unavailable; building this job cold"
+      fi
+      seed_lock_release
     else
-      rm -rf "$target"
-      mkdir -p "$target"
-      echo "warm target: seed reflink unavailable; building this job cold"
+      echo "warm target: seed lock unavailable; building this job cold" >&2
     fi
   fi
   pool_disk || mkdir -p "$disk/cargo-registry"
@@ -380,26 +408,30 @@ record() {
   [[ -z "$toolchain" ]] || printf '%s' "$toolchain" > "$toolchain_record"
   git -C "$repo" rev-parse HEAD > "$source_record"
   if [[ -n "$pool_job" && "$target" != "$pool_seed" ]]; then
-    seed_tmp="$pool_base/.target-seed.$$.$RANDOM"
-    seed_link="$pool_base/.target-link.$$.$RANDOM"
-    rm -rf "$seed_tmp" "$seed_link"
-    mkdir -p "$pool_base"
-    if cp -a --reflink=always "$target" "$seed_tmp" 2>/dev/null; then
-      # Keep the seed behind a symlink so promotion is one rename of the pointer. A
-      # historical directory is moved aside once before the pointer is installed.
-      ln -s "$(basename "$seed_tmp")" "$seed_link"
-      if [[ -d "$pool_seed" && ! -L "$pool_seed" ]]; then
-        mv "$pool_seed" "$pool_base/.target-seed-legacy.$$.$RANDOM"
+    if seed_lock_acquire; then
+      seed_tmp="$pool_base/.target-seed.$$.$RANDOM"
+      seed_link="$pool_base/.target-link.$$.$RANDOM"
+      rm -rf "$seed_tmp" "$seed_link"
+      if cp -a --reflink=always "$target" "$seed_tmp" 2>/dev/null; then
+        # Keep the seed behind a symlink so promotion is one rename of the pointer. A
+        # historical directory is moved aside once before the pointer is installed.
+        ln -s "$(basename "$seed_tmp")" "$seed_link"
+        if [[ -d "$pool_seed" && ! -L "$pool_seed" ]]; then
+          mv "$pool_seed" "$pool_base/.target-seed-legacy.$$.$RANDOM"
+        fi
+        python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$seed_link" "$pool_seed"
+        for old in "$pool_base"/.target-seed-*; do
+          [[ "$old" == "$seed_tmp" || "$old" == "$pool_seed" || "$old" == "$seed_link" ]] || rm -rf -- "$old"
+        done
+        echo "warm target: promoted this private job target to the persistent seed"
+      else
+        rm -rf "$seed_tmp"
+        rm -f "$seed_link"
+        echo "warning: could not promote the private job target to the persistent seed" >&2
       fi
-      python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$seed_link" "$pool_seed"
-      for old in "$pool_base"/.target-seed-*; do
-        [[ "$old" == "$seed_tmp" || "$old" == "$pool_seed" || "$old" == "$seed_link" ]] || rm -rf -- "$old"
-      done
-      echo "warm target: promoted this private job target to the persistent seed"
+      seed_lock_release
     else
-      rm -rf "$seed_tmp"
-      rm -f "$seed_link"
-      echo "warning: could not promote the private job target to the persistent seed" >&2
+      echo "warning: seed lock unavailable; could not promote the private job target to the persistent seed" >&2
     fi
   fi
   echo "warm target: recorded $(du -sxh "$target" | cut -f1) of build output for $(cat "$source_record")"
