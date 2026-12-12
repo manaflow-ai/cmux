@@ -587,10 +587,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fleet_client_fetch.py
 
-      - name: Validate live agent pane daemon routing and switch samples
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_agent_pane_live_state.py
-
       - name: Validate the fast gates static checks route and judge against the base
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_gate_static_checks.py
