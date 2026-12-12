@@ -23,11 +23,11 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var consentData: String {
-        String(localized: "classicImport.preview.consentData", defaultValue: "Bring your settings and shortcuts from classic cmux.",
+        String(localized: "classicImport.preview.consentData", defaultValue: "Bring your workspaces, terminals, pages, SSH hosts and agent sessions.",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var consentEffects: String {
-        String(localized: "classicImport.preview.consentEffects", defaultValue: "Your workspaces, terminals, pages, SSH hosts and agent sessions come over too.",
+        String(localized: "classicImport.preview.consentEffects", defaultValue: "Your settings and shortcuts come over too.",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var title: String {
