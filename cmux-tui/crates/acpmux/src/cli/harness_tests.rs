@@ -1,6 +1,8 @@
 use super::*;
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_agent.py")
+}
 
 fn temp(name: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -43,7 +45,7 @@ fn folder_fixture(name: &str) -> (PathBuf, Config) {
     std::fs::create_dir_all(folder.join("sub")).unwrap();
     let path = dir.join("fakefolder.toml");
     let text =
-        format!("schema = 1\nid = \"fakefolder\"\ncommand = \"python3\"\nargs = [{FAKE:?}]\n");
+        format!("schema = 1\nid = \"fakefolder\"\ncommand = \"python3\"\nargs = [{:?}]\n", fake());
     std::fs::write(&path, text).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     let gate = folder_profiles::FolderGate {
