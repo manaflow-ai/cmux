@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextLayout
+import CmuxNextDesignTestSupport
 import Testing
 
 extension MainPaneGutterSuites {

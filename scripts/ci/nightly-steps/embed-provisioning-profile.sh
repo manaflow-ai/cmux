@@ -12,7 +12,13 @@ TMP_PLIST="$(mktemp /tmp/cmux-channel-profile.XXXXXX.plist)"
 trap 'rm -f "$TMP_PROFILE" "$TMP_PLIST"' EXIT
 
 echo "$APP_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$TMP_PROFILE"
-security cms -D -i "$TMP_PROFILE" > "$TMP_PLIST"
+# A signer user with no default keychain (a LaunchDaemon, a fresh service user) fails `security cms -D` with "A default
+# keychain could not be found" (a signer Mac NIGHTLY, 2026-12-10 07:42Z, [105]); openssl decodes the same CMS blob with none.
+if ! security cms -D -i "$TMP_PROFILE" > "$TMP_PLIST" 2> "$TMP_PLIST.err"; then
+  echo "security cms -D could not decode the profile ($(head -c 200 "$TMP_PLIST.err")); decoding it with openssl" >&2
+  openssl smime -verify -noverify -inform der -in "$TMP_PROFILE" -out "$TMP_PLIST"
+fi
+rm -f "$TMP_PLIST.err"
 
 APP_ID="$(/usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.application-identifier" "$TMP_PLIST")"
 if [ "$APP_ID" != "7WLXT3NR37.${CHANNEL_BUNDLE_ID}" ]; then

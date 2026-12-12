@@ -28,6 +28,38 @@ fn an_alternate_with_a_colon_or_quote_is_c_quoted() {
 }
 
 #[test]
+fn the_cpu_bound_covers_the_deadline_on_a_few_threads() {
+    assert_eq!(cpu_seconds(DEADLINE), 85);
+    assert_eq!(cpu_seconds(Duration::ZERO), 5);
+    assert_eq!(cpu_seconds(Duration::from_millis(1_500)), 9);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bounded_child_carries_the_kernel_cpu_limit() {
+    let mut command = Command::new("/bin/sh");
+    bound_cpu(&mut command, Duration::from_secs(2));
+    let output = command.args(["-c", "ulimit -t"]).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "13");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_busy_child_stops_on_its_cpu_bound_with_no_parent_watching() {
+    use std::os::unix::process::ExitStatusExt;
+    // Nothing here waits with a deadline or kills: only the kernel's bound
+    // (5 CPU seconds for a zero deadline) ends the loop, as for an orphan.
+    let mut command = Command::new("/bin/sh");
+    bound_cpu(&mut command, Duration::ZERO);
+    let status = command.args(["-c", "while :; do :; done"]).status().unwrap();
+    assert!(
+        matches!(status.signal(), Some(libc::SIGXCPU | libc::SIGKILL)),
+        "stopped by {status:?}"
+    );
+}
+
+#[test]
 fn background_holds_for_the_guard_and_this_thread_only() {
     assert!(!in_background());
     {

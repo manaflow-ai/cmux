@@ -44,7 +44,7 @@ class DebugSlotGoesLive(unittest.TestCase):
         loop.git = lambda p, *a, check=True: ""
         loop.changed_files = lambda p, old, new: list(self.changed.get((old, new), []))
         loop.sync_submodules = lambda p: None
-        loop.resolve_daemons = lambda p, state: "release"
+        loop.resolve_daemons = lambda p, state, **k: "release"
 
         def fake_build(p, state):
             self.builds.append(state.get("build"))

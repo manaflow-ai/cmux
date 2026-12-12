@@ -7,6 +7,9 @@ set -euo pipefail
 # Bundle cmux-tui bundles none (deferred): this build only fills the cache.
 # shellcheck source=scripts/ci/lib/fleet-cache-fallback.sh
 source scripts/ci/lib/fleet-cache-fallback.sh
+# shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+source scripts/ci/lib/swiftpm-seed.sh
+swiftpm_seed_package_cache "$PWD" "$PWD/.spm-cache/.package-cache"
 warm_build() {
   local fleet_cache_settings=()
   while IFS= read -r setting; do

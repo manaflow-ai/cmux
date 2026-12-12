@@ -457,10 +457,10 @@ pub struct BoundSocket {
     file: SocketFile,
     /// The session it serves, named by `identify` while the owner restores.
     session: String,
-    /// Taken over from a former owner (`takeover.rs`): the side stream it
-    /// forwards connections and its release on.
+    /// The former owner and the side stream it uses to forward connections
+    /// and signal its release (`takeover.rs`).
     #[cfg(unix)]
-    taken_over: Option<std::os::unix::net::UnixStream>,
+    taken_over: Option<TakenOver>,
 }
 
 /// Removes the socket file on drop unless ownership moved on (`release`).
@@ -490,7 +490,7 @@ impl BoundSocket {
     }
 
     /// The listener, the socket path (whose cleanup the caller takes), the
-    /// session, and the takeover side stream, if any.
+    /// session, and the former owner's takeover state, if any.
     pub(super) fn into_parts_taken_over(
         self,
     ) -> (PathBuf, transport::Listener, String, Option<TakenOver>) {
@@ -544,7 +544,10 @@ pub fn bind_session_socket(session: &str, path: Option<PathBuf>) -> anyhow::Resu
 }
 
 #[cfg(unix)]
-pub(super) type TakenOver = std::os::unix::net::UnixStream;
+pub(super) struct TakenOver {
+    pub(super) side: std::os::unix::net::UnixStream,
+    pub(super) pid: u32,
+}
 #[cfg(not(unix))]
 pub(super) type TakenOver = std::convert::Infallible;
 
@@ -565,11 +568,12 @@ pub fn take_over_session_socket(
     };
     match super::takeover::receive_listener(&socket, path.is_none(), from) {
         Ok(Some((listener, side))) => {
+            super::takeover::trace::mark("listener-received");
             return Ok(BoundSocket {
                 listener,
                 file: SocketFile { path: socket, owned: true },
                 session: session.to_owned(),
-                taken_over: Some(side),
+                taken_over: Some(TakenOver { side, pid: from.pid }),
             });
         }
         Ok(None) => {}

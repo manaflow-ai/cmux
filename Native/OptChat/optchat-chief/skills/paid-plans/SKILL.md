@@ -73,10 +73,10 @@ the user works in a shared team.
 
 - `not_signed_in`: ask the user to sign in to cmux in the app, then retry.
 - `billing.live_off`: this build does not sell live plans yet; give the user
-  https://cmux.com/pricing.
+  https://cmux.com/next/pricing.
 - `team_admin_required`, `team_not_found`: the user is not an admin of that
   team; ask for the right team or use `pro`.
-- `plan_unavailable`, `billing_unavailable`: give https://cmux.com/pricing.
+- `plan_unavailable`, `billing_unavailable`: give https://cmux.com/next/pricing.
 
 ## Never
 

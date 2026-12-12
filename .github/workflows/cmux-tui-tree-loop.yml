@@ -1,0 +1,143 @@
+name: cmux-tui tree loop
+# The warm cmux-tui tree builder (Leo, 2026-12-10: "it should always be building and always be incremetnal and always
+# cached. and we should have these be in front of the queue the just fast as possible and NOW."; and "shouldnt it be
+# recurringly running per commit or whatever, one keeps running and then builds the next as it finishes").
+#
+# One loop at a time (the concurrency group below, never cancelled): each pass reads the newest feat-cmux-next tip,
+# and when its tree key is not published it dispatches cmux-tui-artifacts.yml at feat-cmux-next and waits for that
+# run. cmux-tui-artifacts.yml has no tree_loop input yet: passing it got HTTP 422 "Unexpected inputs provided:
+# [tree_loop]" (run 48730951515), so the dispatch builds on the normal route until it does. Planned: the fat build
+# legs take the warm route (vars.CMUX_TUI_TREE_LOOP_RUNNER,
+# default Blacksmith 32 vCPU: its sticky disk keeps each leg's cargo target, 6-7 min builds, 2026-12-09 finding), so
+# every build is incremental. Next: a reserved owned VM slot with a kept cargo disk (cmux-ci owned runners), then
+# the variable points here. The publish job and its attestations are the workflow's own, unchanged.
+# Every push to feat-cmux-next queues one pass: GitHub keeps one pending run in the group and replaces it with the
+# newer one, so commits merged during a build are skipped and the next pass builds the newest tip. The per-push
+# cmux-tui artifacts runs stay as the fallback. A NIGHTLY on a skipped commit takes the newest published tree
+# (pin-cmux-tui.sh resolve-newest-published, RFD 0021).
+# Off: repository variable CMUX_TUI_TREE_LOOP=off.
+run-name: cmux-tui tree loop ${{ github.event_name }} ${{ github.sha }}
+
+on:
+  push:
+    branches: [feat-cmux-next]
+  workflow_dispatch:
+
+concurrency:
+  group: cmux-tui-tree-loop
+  cancel-in-progress: false
+
+permissions: {}
+
+# Loads the gh-call log in every job (tests/test_ci_api_call_log_bootstrap.py; the value is ci.yml's).
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  # RFD 0284: this workflow starts on an event of its own, where no caller uploads cmux-infra's scripts/ci at
+  # ci-stable; this job uploads it, so the lay step below runs ci-stable, not cmux's own copy.
+  # Guard: tests/test_ci_infra_overlay_steps.py.
+  ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-tree-loop
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
+  pass:
+    needs: ci-infra-overlay
+    if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
+    runs-on: cmux-need-xl
+    timeout-minutes: 90
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: feat-cmux-next
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/ci
+            scripts/cmux-next
+            cmux-tui
+          persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      # Every workflow shares the installation's hourly API limit: passes 48713573284 and 48714873631
+      # (2026-12-11) failed on HTTP 403 "API rate limit exceeded for installation" at their dispatch. A refused
+      # gh call now waits for the reset and tries again (scripts/ci/gh_budget_wait.sh), inside the job's timeout.
+      - name: Wait out the API limit on every gh call
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 90
+      # Every pass, 2026-12-11 03:53Z..05:44Z, died on the shared installation hour at its dispatch. The CI pool
+      # Apps each have their own hour (scripts/ci/ci_pool_tokens.py; no pool or a refused mint writes nothing).
+      - name: Mint the CI pool's tokens
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","contents":"read"}'
+        run: python3 scripts/ci/ci_pool_tokens.py
+      # The reads (the run lookup and its status) go out on the pool only, never github.token
+      # (tests/test_ci_no_github_token_polling.py); with no pool the pass waits on the free CDN read alone. The one
+      # dispatch goes out on github.token with the pools as spares: gh_budget_wait.sh moves a refused call to the
+      # next pool at once and waits for a reset only when every one refused (as the Team-signed dispatch).
+      - name: Build the newest tip's tree unless it is published
+        env:
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }}
+          DISPATCH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # The CDN read below is free and runs every 20 s; the run status read spends the shared API hour, so it
+          # runs at most once every STATUS_EVERY_S (it was every 20 s, about 240 calls in an 80 min pass).
+          STATUS_EVERY_S: 300
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-recurse-submodules -q --no-tags --depth=200 origin feat-cmux-next
+          tip="$(git rev-parse FETCH_HEAD)"
+          git checkout -q --detach "$tip"
+          key="$(python3 scripts/ci/cmux_tui_tree_key.py "$tip")"
+          base=https://files.cmux.com/cmux-tui/tree/$key
+          if curl -fsS -o /dev/null --max-time 15 "$base/source.json?loop=$GITHUB_RUN_ID"; then
+            echo "tip ${tip:0:12}: tree $key is published; nothing to build"
+            echo "### tree loop: ${tip:0:12} tree \`$key\` already published" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          pools="${GH_TOKEN:-} ${GH_TOKEN_SPARES:-}"
+          out="$(GH_TOKEN="$DISPATCH_TOKEN" GH_TOKEN_SPARES="$pools" \
+            gh workflow run cmux-tui-artifacts.yml -R "$REPO" --ref feat-cmux-next \
+            -f daemon_tests=false)"
+          echo "$out"
+          # gh prints the new run's URL when GitHub returns it; else look it up (pool only). A pool token's
+          # dispatch is its App's [bot], not github-actions[bot].
+          run="$(grep -oE '/actions/runs/[0-9]+' <<<"$out" | head -1 | grep -oE '[0-9]+$' || true)"
+          [[ -n "$run" || -n "${GH_TOKEN:-}" ]] || {
+            echo "::warning::no CI pool token: the dispatched run is not looked up; waiting on the CDN read alone"; run=none; }
+          for _ in $(seq 1 30); do
+            [[ -n "$run" ]] && break
+            sleep 4
+            run="$(gh api "repos/$REPO/actions/workflows/cmux-tui-artifacts.yml/runs?event=workflow_dispatch&branch=feat-cmux-next&created=%3E%3D$since&per_page=5" \
+              --jq '[.workflow_runs[] | select(.actor.login | endswith("[bot]"))] | sort_by(.id) | .[0].id // empty')"
+          done
+          [[ -n "$run" ]] || { echo "::error::the dispatched cmux-tui artifacts run did not appear"; exit 1; }
+          echo "tip ${tip:0:12}: tree $key building in https://github.com/$REPO/actions/runs/$run"
+          echo "### tree loop: ${tip:0:12} tree \`$key\` in run $run" >> "$GITHUB_STEP_SUMMARY"
+          start=$(date +%s)
+          last_status=$start
+          while :; do
+            sleep 20
+            curl -fsS -o /dev/null --max-time 15 "$base/source.json?loop=$GITHUB_RUN_ID-$(date +%s)" && {
+              echo "tree $key published $(( $(date +%s) - start )) s after dispatch"; break; }
+            st=unknown; [[ "$run" == none ]] || (( $(date +%s) - last_status < STATUS_EVERY_S )) || { last_status=$(date +%s); st="$(gh api "repos/$REPO/actions/runs/$run" --jq .status 2>/dev/null || echo unknown)"; }
+            [[ "$st" == completed ]] && { echo "::warning::run $run ended without publishing tree $key"; break; }
+            (( $(date +%s) - start < 80 * 60 )) || { echo "::warning::tree $key not published in 80 min"; break; }
+          done

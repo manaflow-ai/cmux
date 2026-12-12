@@ -112,9 +112,17 @@ class ReleaseVerificationTests(unittest.TestCase):
         self.write_manifest()
 
     def test_the_nightly_download_host_folder_is_accepted(self):
-        # A NIGHTLY with no GitHub release upload: its daemons are on the NIGHTLY download host.
-        self.rehost("https://files-next.cmux.com/nightly-next/cmuxd-remote/4848082836101")
+        # A NIGHTLY with no GitHub release upload: its daemons are on the NIGHTLY download host, in the folder
+        # named by the build suffix of its assets (RFD 0265).
+        self.use_release("nightly-next", "2.0.0-nightly.4848082836101", "-4848082836101",
+                         "https://files-next.cmux.com/nightly-next/cmuxd-remote/4848082836101")
         verify.verify_assets(self.manifest_path, self.root)
+
+    def test_download_host_folder_of_unsuffixed_assets_rejected(self):
+        # The folder's build must be the assets' build: stable (unsuffixed) assets have none.
+        self.rehost("https://files-next.cmux.com/nightly-next/cmuxd-remote/4848082836101")
+        with self.assertRaisesRegex(ValueError, "another build"):
+            verify.verify_assets(self.manifest_path, self.root)
 
     def test_any_other_host_is_rejected(self):
         for url in ("https://example.com/nightly-next/cmuxd-remote/1",
@@ -131,6 +139,46 @@ class ReleaseVerificationTests(unittest.TestCase):
         self.write_manifest()
         with self.assertRaisesRegex(ValueError, "download URL"):
             verify.verify_assets(self.manifest_path, self.root)
+
+    def use_release(self, release_tag, app_version, suffix, release_url):
+        # Rename the fixture's assets to a suffixed build and point every URL at release_url.
+        for entry in self.manifest["entries"]:
+            old = self.root / entry["assetName"]
+            entry["assetName"] = f"cmuxd-remote-{entry['goOS']}-{entry['goArch']}{suffix}"
+            old.rename(self.root / entry["assetName"])
+            entry["downloadURL"] = f"{release_url}/{entry['assetName']}"
+        sums = self.root / f"cmuxd-remote-checksums{suffix}.txt"
+        sums.write_text("".join(f"{e['sha256']}  {e['assetName']}\n" for e in self.manifest["entries"]))
+        self.manifest.update(releaseTag=release_tag, appVersion=app_version, releaseURL=release_url,
+                             checksumsAssetName=sums.name, checksumsURL=f"{release_url}/{sums.name}")
+        self.manifest_path = self.root / f"cmuxd-remote-manifest{suffix}.json"
+        self.write_manifest()
+
+    def test_feed_host_url_for_another_build_rejected(self):
+        self.use_release("nightly-next", "2.0.0-nightly.4848082836101", "-4848082836101",
+                         "https://files-next.cmux.com/nightly-next/cmuxd-remote/4848082835601")
+        with self.assertRaisesRegex(ValueError, "another build"):
+            verify.verify_assets(self.manifest_path, self.root)
+
+    def test_other_host_release_url_rejected(self):
+        self.use_release("nightly-next", "2.0.0-nightly.4848082836101", "-4848082836101",
+                         "https://example.com/nightly-next/cmuxd-remote/4848082836101")
+        with self.assertRaisesRegex(ValueError, "release URL"):
+            verify.verify_assets(self.manifest_path, self.root)
+
+    def test_generator_fills_the_build_into_the_feed_host_base(self):
+        entries = self.root / "entries.tsv"
+        entries.write_text("darwin\tarm64\tcmuxd-remote-darwin-arm64-4848082836101\t" + "0" * 64 + "\n")
+        out = self.root / "gen-manifest.json"
+        subprocess.run([sys.executable, str(ROOT / "scripts/generate_remote_daemon_release_manifest.py"),
+                        "2.0.0-nightly.4848082836101", "nightly-next", "manaflow-ai/cmux",
+                        "cmuxd-remote-checksums-4848082836101.txt", str(self.root / "sums.txt"), str(out),
+                        str(entries)], check=True, timeout=60,
+                       env={"CMUX_REMOTE_DAEMON_RELEASE_BASE":
+                            "https://files-next.cmux.com/nightly-next/cmuxd-remote/{build}", "PATH": "/usr/bin:/bin"})
+        got = json.loads(out.read_text())
+        self.assertEqual(got["releaseURL"], "https://files-next.cmux.com/nightly-next/cmuxd-remote/4848082836101")
+        self.assertEqual(got["entries"][0]["downloadURL"], got["releaseURL"] + "/cmuxd-remote-darwin-arm64-4848082836101")
 
     def write_bundled_assets(self):
         directory = self.app / "Contents/Resources/remote-daemons"

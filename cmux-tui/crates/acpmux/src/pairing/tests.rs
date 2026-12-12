@@ -407,6 +407,61 @@ fn a_new_phone_credential_ends_the_old_one_and_keeps_its_setting() {
     assert_eq!(s, before);
 }
 
+/// The phone's pairing name is the Mac app's (`MobileHostPairedDevices.acpmuxRecordName`, whose
+/// test holds the same two cases), so a daemon lane finds the record the app issued.
+#[test]
+fn a_phones_record_name_is_the_one_the_mac_app_issues_it_under() {
+    assert_eq!(phone_record_name("AB/C d-1"), "phone-abcd-1");
+    assert_eq!(phone_record_name(&"a".repeat(200)).len(), 80);
+    assert_eq!(phone_record_name("\u{e9}X-\u{2028}1"), "phone-x-1");
+}
+
+/// A lane served by phone `id` with Full access on.
+fn on_lane(id: &str) -> PhoneLane {
+    PhoneLane::Phone { id: id.to_owned(), full_access: true }
+}
+
+/// What a phone's daemon lane is served by: its live record and setting, a removal, or no record.
+#[tokio::test]
+async fn a_phones_lane_reads_its_record_and_ends_on_each_change() {
+    let pairing = Arc::new(Pairing::default());
+    let name = phone_record_name("P-1");
+    assert_eq!(pairing.phone_lane(&name), PhoneLane::Unpaired);
+    // Whether a lane served as `served` has ended now: its wait is ready at its first poll, or it
+    // waits for the next change (no clock: the record is read when the wait starts).
+    let ended = |served: PhoneLane| {
+        use futures::FutureExt as _;
+        Box::pin(pairing.lane_ended(&name, served)).now_or_never().is_some()
+    };
+    assert!(!ended(PhoneLane::Unpaired));
+    let (device, _) = pairing.issue_phone(&name).unwrap();
+    let on = PhoneLane::Phone { id: device.id.clone(), full_access: true };
+    assert_eq!(pairing.phone_lane(&name), on);
+    assert!(ended(PhoneLane::Unpaired), "a lane served before the record ends");
+    assert!(!ended(on.clone()));
+    pairing.set_full_access(&device.id, false).unwrap();
+    let off = PhoneLane::Phone { id: device.id.clone(), full_access: false };
+    assert_eq!(pairing.phone_lane(&name), off);
+    assert!(ended(on));
+    // A new credential (the app's next launch) keeps the setting: a lane served by the old one is
+    // served the same, and stays, whether its Full access is on or off.
+    let (again, _) = pairing.issue_phone(&name).unwrap();
+    assert_ne!(again.id, device.id);
+    assert!(!ended(off.clone()), "a new credential ended an off lane");
+    pairing.set_full_access(&again.id, true).unwrap();
+    let (third, _) = pairing.issue_phone(&name).unwrap();
+    assert!(!ended(on_lane(&device.id)), "a new credential ended an on lane");
+    assert!(ended(off), "an off lane outlived its Full access turned on");
+    pairing.set_full_access(&third.id, false).unwrap();
+    assert!(ended(on_lane(&again.id)), "an on lane outlived its Full access off");
+    pairing.revoke(&third.id).unwrap();
+    assert_eq!(pairing.phone_lane(&name), PhoneLane::Removed);
+    assert!(ended(PhoneLane::Phone { id: third.id, full_access: false }));
+    // Another role's record is not a phone's.
+    pairing.issue(&phone_record_name("laptop"), Role::Client).unwrap();
+    assert_eq!(pairing.phone_lane(&phone_record_name("laptop")), PhoneLane::Unpaired);
+}
+
 #[test]
 fn tailnet_admission_requires_bound_tickets_even_for_migrated_stores() {
     let pairing = Pairing::default();

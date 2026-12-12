@@ -175,6 +175,8 @@ async fn world_cfg(bound: Option<std::time::Duration>, partial_only_below: u64) 
     cfg.tenant = "team-a".to_owned();
     cfg.stats_file = Some(root.join("stats.json"));
     cfg.partial_only_below = partial_only_below;
+    // The test host's own load is not what these tests are about (`quiet` has its own tests).
+    cfg.quiet_gate = false;
     if let Some(bound) = bound {
         cfg.mirror_bound = bound;
     }

@@ -390,8 +390,14 @@ start_local() {
   echo "$tree:$port" >"$state/dev-server.tree"
   # A server that another process holds the port for answers too; only ours, still running, counts.
   if ! answers "$port" 60 || ! ours_listens "$port"; then
-    # Its own last words, not only where they are: `cmux app try .` shows this line alone.
-    echo "the dev server did not start: $(grep -E 'Error|error' "$state/dev-server.log" 2>/dev/null | head -n 3 | tr '\n' ' ')(log: $state/dev-server.log)" >&2; exit 1
+    # Its own last words, not only where they are: `cmux app try .` shows this line alone. The line bun
+    # printed just before its first `error: script "..." exited` is what the failing script said, and goes
+    # first: a generator's reason need not say "error" (hot-verify's look of cmux#79690, 2026-12-10, showed
+    # only bun's two exit lines; the log went with the look's side copy, so the cause, a web tree without
+    # cmux-tui/crates/cmux-github-refs, was nowhere).
+    local reason
+    reason="$(awk '/^error: script "/ { if (last != "") print last; exit } NF { last = $0 }' "$state/dev-server.log" 2>/dev/null)"
+    echo "the dev server did not start: ${reason:+$reason | }$(grep -E 'Error|error' "$state/dev-server.log" 2>/dev/null | head -n 3 | tr '\n' ' ')(log: $state/dev-server.log)" >&2; exit 1
   fi
   # Warm the agent chat entry first so the app points at a hot server in seconds; warm Settings and
   # the Monaco editor in the background right after so they never block chat iteration startup.

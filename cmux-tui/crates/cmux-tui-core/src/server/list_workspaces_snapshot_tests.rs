@@ -44,6 +44,18 @@ fn mac_in_sidebar_order(mux: &Arc<Mux>) -> Vec<Value> {
     rows(&page)
 }
 
+/// The Mac's list now, in sidebar order, read as live pages with nothing changing between them
+/// (a list longer than one page).
+fn mac_in_sidebar_order_paged(mux: &Arc<Mux>) -> Vec<Value> {
+    let mut page = run(mux, json!({"cmd": "list-workspaces", "limit": 100_000}));
+    let mut joined = rows(&page);
+    while let Some(next) = page.get("next").and_then(Value::as_u64) {
+        page = run(mux, json!({"cmd": "list-workspaces", "limit": 100_000, "after": next}));
+        joined.extend(rows(&page));
+    }
+    joined
+}
+
 /// Reads every page of a snapshot, running `between` after each page that is not the last.
 /// Returns the first page and the rows joined.
 fn read_snapshot(
@@ -134,8 +146,8 @@ fn changes_between_pages_neither_skip_nor_repeat_a_row_and_the_catch_up_ends_cur
     assert_eq!(unique.len(), joined_ids.len(), "a row repeated: {joined_ids:?}");
     assert_eq!(joined, at_snapshot, "the joined pages are the Mac's list at the snapshot");
     assert_eq!(first["total"], json!(30));
-    // The snapshot went with its last page.
-    assert!(!writer.list_snapshots.holds());
+    // The snapshot stays past its last page, for a reader that did not get it.
+    assert!(writer.list_snapshots.holds());
 
     // The catch-up from the first page's cursor, as the phone sends it (with `limit`).
     let catch_up = run_on(
@@ -204,7 +216,7 @@ fn the_catch_up_says_an_order_only_when_it_is_not_the_pages_order() {
 }
 
 /// A page that names a snapshot the daemon does not hold, one past its age, one the
-/// connection's next read replaced, and one after its last page: `snapshot_expired`, and a new read works.
+/// connection's next read replaced: `snapshot_expired`, and a new read works.
 #[test]
 fn an_expired_or_unknown_snapshot_says_so_and_a_new_read_starts_clean() {
     let (mux, _) = session("snapshot-expired", 12);
@@ -237,7 +249,7 @@ fn an_expired_or_unknown_snapshot_says_so_and_a_new_read_starts_clean() {
     assert_ne!(replaced["snapshot"], newer["snapshot"]);
     assert_eq!(page(&replaced["snapshot"])["snapshot_expired"], json!(true));
 
-    // The phone starts again: every page, then the id is gone.
+    // The phone starts again: every page; the read it replaced is gone.
     let (_, joined) = read_snapshot(&mux, &writer, 4, |_| {});
     assert_eq!(joined, mac_in_sidebar_order(&mux));
     let last_id = newer["snapshot"].clone();
@@ -495,7 +507,7 @@ fn declaring_the_snapshot_capability_caps_the_connections_whole_tree() {
 
 /// A connection that closes mid-read leaves its snapshot for the reader's next connection: the
 /// pages named by the same id go on from `after` there and join into the tree as it was at the
-/// first page, whatever changed meanwhile. Past its age, or read to its end, the id is gone.
+/// first page, whatever changed meanwhile. Read to its end it still answers, until its age.
 #[test]
 fn a_snapshot_goes_on_from_the_same_page_on_a_new_connection() {
     let (mux, ids) = session("snapshot-resume", 20);
@@ -534,7 +546,7 @@ fn a_snapshot_goes_on_from_the_same_page_on_a_new_connection() {
         after = page.get("next").and_then(Value::as_u64);
     }
     assert_eq!(joined, at_snapshot, "the pages of both connections are the list at the snapshot");
-    assert!(!first_writer.list_snapshots.holds(), "it went with its last page");
+    assert!(first_writer.list_snapshots.holds(), "it stays past its last page");
 
     // The catch-up from the first page's cursor brings the joined tree to the Mac's now.
     let catch_up = run_on(
@@ -546,14 +558,240 @@ fn a_snapshot_goes_on_from_the_same_page_on_a_new_connection() {
     assert_eq!(catch_up["delta"], json!(true), "{catch_up}");
     assert_eq!(catch_up["removed"].as_array().map(Vec::len), Some(1), "{catch_up}");
 
-    // Read to its end: the id names nothing any more, on any connection.
+    // Read to its end: the id still names it on any connection, until its age.
     let (third_writer, _) = captured_writer();
-    let gone = run_on(
+    let ask = json!({"cmd": "list-workspaces", "limit": 4, "after": 4, "snapshot": id});
+    let again = run_on(&mux, &third_writer, ask.clone());
+    assert_eq!(rows(&again), rows(&second), "{again}");
+    first_writer.list_snapshots.age(SNAPSHOT_IDLE);
+    assert_eq!(run_on(&mux, &third_writer, ask)["snapshot_expired"], json!(true));
+    mux.shutdown();
+}
+
+/// A reader asks several pages at once, so the daemon serves the last page while earlier ones
+/// are still on the wire. Its link drops before the last pages reach it: on its next connection
+/// it asks the pages it did not get from the same snapshot, the last one included, and gets
+/// them. Released on its last page, the snapshot was gone and the read started over from the
+/// first page (two drop-every-30-s cells of the slow-link matrix, 2026-12-10).
+#[test]
+fn a_reader_that_lost_the_last_pages_reads_them_again_on_its_next_connection() {
+    let (mux, _) = session("snapshot-last-page-lost", 20);
+    let at_snapshot = mac_in_sidebar_order(&mux);
+    let (first_writer, _) = captured_writer();
+    let page = |writer: &MessageWriter, snapshot: &Value, after: usize| {
+        run_on(
+            &mux,
+            writer,
+            json!({"cmd": "list-workspaces", "limit": 4, "after": after, "snapshot": snapshot}),
+        )
+    };
+    let first = page(&first_writer, &json!(true), 0);
+    let id = first["snapshot"].clone();
+    // The window: every later page asked at once and served, the last one too.
+    let served = [4, 8, 12, 16].map(|after| page(&first_writer, &id, after));
+    assert!(served[3].get("next").is_none(), "the daemon served the last page: {}", served[3]);
+    // The reader got the first two pages; the link dropped under the other three.
+    let mut joined = rows(&first);
+    joined.extend(rows(&served[0]));
+    first_writer.close();
+
+    let (next_writer, _) = captured_writer();
+    for after in [8, 12, 16] {
+        let again = page(&next_writer, &id, after);
+        assert_eq!(again.get("snapshot_expired"), None, "page after {after}: {again}");
+        assert_eq!(again["page_tree_revision"], first["page_tree_revision"]);
+        joined.extend(rows(&again));
+    }
+    assert_eq!(joined, at_snapshot, "the pages of both connections are the list at the snapshot");
+    mux.shutdown();
+}
+
+/// More rows change while a snapshot's pages are read than the delta ring holds unpinned (256
+/// ids): 300 on a list of 400, 2,000 on a list of 2,600, as renames, closes, creates and moves.
+/// The reader's link drops mid-read and it finishes the pages on a new connection. The catch-up
+/// from the first page's cursor is still a delta, and the pages with it are the Mac's list now:
+/// no `since_stale`, no second read of the list. Unpinned, the batch left the ring at the
+/// catch-up's own read and the phone read every page again.
+#[test]
+fn changes_past_the_ring_while_a_snapshot_is_held_still_end_in_a_catch_up() {
+    for (count, changes) in [(400usize, 300usize), (2_600, 2_000)] {
+        assert!(changes > crate::workspace_delta::WORKSPACE_DELTA_RING_IDS);
+        let (mux, ids) = session(&format!("snapshot-held-deltas-{count}"), count);
+        let at_snapshot = mac_in_sidebar_order_paged(&mux);
+        let limit = count / 8;
+        let page = |writer: &MessageWriter, snapshot: &Value, after: u64| {
+            run_on(
+                &mux,
+                writer,
+                json!({"cmd": "list-workspaces", "limit": limit, "after": after, "snapshot": snapshot}),
+            )
+        };
+        let (first_writer, _) = captured_writer();
+        let first = page(&first_writer, &json!(true), 0);
+        let id = first["snapshot"].clone();
+        let second = page(&first_writer, &id, first["next"].as_u64().unwrap());
+        let mut joined = rows(&first);
+        joined.extend(rows(&second));
+
+        // The batch: half renames, a quarter closes, the rest creates, and a few far moves.
+        let (renames, closes) = (changes / 2, changes / 4);
+        let creates = changes - renames - closes;
+        for (index, id) in ids.iter().take(renames).enumerate() {
+            assert!(mux.rename_workspace(*id, format!("renamed {index}")));
+        }
+        for id in ids.iter().rev().take(closes) {
+            assert!(mux.close_workspace(*id));
+        }
+        for index in 0..creates {
+            mux.create_empty_workspace(Some(format!("made {index}")), None, None).unwrap();
+        }
+        for id in ids.iter().skip(renames).take(20) {
+            assert!(mux.move_workspace(*id, 0));
+        }
+
+        // The link drops; the reader goes on from its next page on a new connection.
+        first_writer.close();
+        let (next_writer, _) = captured_writer();
+        let mut after = second.get("next").and_then(Value::as_u64);
+        while let Some(next) = after {
+            let more = page(&next_writer, &id, next);
+            assert_eq!(more.get("snapshot_expired"), None, "{count}: {more}");
+            joined.extend(rows(&more));
+            after = more.get("next").and_then(Value::as_u64);
+        }
+        assert_eq!(joined, at_snapshot, "{count}: the pages are the list at the snapshot");
+
+        let catch_up = run_on(
+            &mux,
+            &next_writer,
+            json!({"cmd": "list-workspaces", "limit": 100_000,
+                   "since": {"epoch": first["epoch"], "seq": first["seq"]}}),
+        );
+        assert_ne!(catch_up["since_stale"], json!(true), "{count} rows, {changes} changes");
+        let sent = catch_up["changed"].as_array().map_or(0, Vec::len)
+            + catch_up["removed"].as_array().map_or(0, Vec::len);
+        assert!(sent >= changes, "{count}: the catch-up carries the batch: {sent} of {changes}");
+        merge(&mut joined, &catch_up);
+        assert_eq!(
+            joined,
+            mac_in_sidebar_order_paged(&mux),
+            "{count}: after the catch-up: the Mac now"
+        );
+        assert_eq!(catch_up["tree_revision"], json!(mux.tree_revision()));
+        eprintln!(
+            "LIST-HELD-DELTAS {count} rows, {changes} changes: catch-up {} changed + {} removed, {} bytes; ring holds {} ids",
+            catch_up["changed"].as_array().map_or(0, Vec::len),
+            catch_up["removed"].as_array().map_or(0, Vec::len),
+            catch_up.to_string().len(),
+            mux.workspace_delta.held_and_pins().0,
+        );
+        first_writer.list_snapshots.clear();
+        mux.shutdown();
+    }
+}
+
+/// The cursor a snapshot's first page gives is the tree as the snapshot copies it, not the
+/// ring's last read: on a Mac where 300 rows changed since anyone listed it, the catch-up after
+/// the pages is an empty delta. From the ring's last read it carried those 300 rows again, past
+/// the ring, so it was `since_stale` and the phone read its list twice.
+#[test]
+fn the_snapshots_cursor_is_the_tree_at_the_snapshot_not_the_rings_last_read() {
+    let (mux, ids) = session("snapshot-fresh-cursor", 320);
+    // Someone listed the Mac once (the ring read its tree), then it changed with nobody reading.
+    run(&mux, json!({"cmd": "list-workspaces", "since": {"epoch": "", "seq": 0}}));
+    for (index, id) in ids.iter().take(300).enumerate() {
+        assert!(mux.rename_workspace(*id, format!("renamed {index}")));
+    }
+    let (writer, _) = captured_writer();
+    let (first, joined) = read_snapshot(&mux, &writer, 64, |_| {});
+    assert_eq!(joined, mac_in_sidebar_order_paged(&mux));
+    let catch_up = run_on(
         &mux,
-        &third_writer,
-        json!({"cmd": "list-workspaces", "limit": 4, "after": 4, "snapshot": id}),
+        &writer,
+        json!({"cmd": "list-workspaces", "limit": 100_000,
+               "since": {"epoch": first["epoch"], "seq": first["seq"]}}),
     );
-    assert_eq!(gone["snapshot_expired"], json!(true));
+    assert_eq!(catch_up["delta"], json!(true), "{catch_up}");
+    assert_eq!(catch_up["changed"], json!([]), "nothing changed after the snapshot");
+    assert_eq!(catch_up["removed"], json!([]));
+    mux.shutdown();
+}
+
+/// A snapshot pins the delta ring only while it is held: released (a new read on its
+/// connection, its age, more snapshots than are held), its pin goes with it.
+#[test]
+fn a_snapshots_pin_on_the_delta_ring_goes_with_the_snapshot() {
+    let (mux, _) = session("snapshot-pin-released", 12);
+    let pins = || mux.workspace_delta.held_and_pins().1;
+    let start = |writer: &MessageWriter| {
+        run_on(&mux, writer, json!({"cmd": "list-workspaces", "limit": 4, "snapshot": true}))
+            ["snapshot"]
+            .clone()
+    };
+    assert_eq!(pins(), 0);
+    let (writer, _) = captured_writer();
+    start(&writer);
+    assert_eq!(pins(), 1);
+    // The connection's next read replaces its snapshot: one pin, not two.
+    let current = start(&writer);
+    assert_eq!(pins(), 1);
+    // Past its age, at the next page that names it.
+    writer.list_snapshots.age(SNAPSHOT_IDLE);
+    let page = run_on(
+        &mux,
+        &writer,
+        json!({"cmd": "list-workspaces", "limit": 4, "after": 4, "snapshot": current}),
+    );
+    assert_eq!(page["snapshot_expired"], json!(true));
+    assert_eq!(pins(), 0, "no snapshot held, no pin");
+    // More readers than snapshots held: as many pins as snapshots.
+    let writers = (0..=HELD_SNAPSHOTS).map(|_| captured_writer().0).collect::<Vec<_>>();
+    for writer in &writers {
+        start(writer);
+    }
+    assert_eq!(pins(), HELD_SNAPSHOTS);
+    for writer in &writers {
+        writer.list_snapshots.clear();
+    }
+    assert_eq!(pins(), 0);
+    mux.shutdown();
+}
+
+/// A catch-up longer than its byte bound is `since_stale` (the phone reads the list again as
+/// pages), never one reply near the frame cap; within the bound it is the delta.
+#[test]
+fn a_catch_up_past_its_byte_bound_is_since_stale() {
+    use crate::server::list_workspaces_delta::{
+        CATCH_UP_REPLY_BYTES, list_workspaces_reply_delta_within,
+    };
+    let (mux, ids) = session("snapshot-catch-up-bound", 40);
+    let (writer, _) = captured_writer();
+    let first =
+        run_on(&mux, &writer, json!({"cmd": "list-workspaces", "limit": 4, "snapshot": true}));
+    for (index, id) in ids.iter().enumerate() {
+        assert!(mux.rename_workspace(*id, format!("renamed {index} {}", "long ".repeat(40))));
+    }
+    let since: DeltaCursor =
+        serde_json::from_value(json!({"epoch": first["epoch"], "seq": first["seq"]})).unwrap();
+    let ask = |bytes: usize| {
+        list_workspaces_reply_delta_within(
+            &mux,
+            &since,
+            true,
+            tree_json::RowShape::default(),
+            Some(mux.tree_revision()),
+            bytes,
+        )
+        .unwrap()
+    };
+    let small = ask(4 * 1024);
+    assert_eq!(small["since_stale"], json!(true), "{small}");
+    assert_eq!(small["workspaces"], json!([]));
+    assert!(small["epoch"].is_string() && small["seq"].is_u64(), "{small}");
+    let whole = ask(CATCH_UP_REPLY_BYTES);
+    assert_eq!(whole["delta"], json!(true));
+    assert_eq!(whole["changed"].as_array().map(Vec::len), Some(40));
+    writer.list_snapshots.clear();
     mux.shutdown();
 }
 

@@ -255,9 +255,11 @@ machine that runs the chat.
 
 ### SuperGrok and GitHub Copilot
 
-Connect shows these subscriptions as unavailable. Their native launch adapters
-require new credential cache files. The existing CLI sign-ins remain available
-on their own machines.
+On this Mac, SuperGrok uses Grok Build’s own device login through
+`_acpmux/agent_login`. The CLI stores the credentials, and Models lists the
+result as `grok-native-login`. It does not grant access to Cloud machines.
+The separate Grok and Copilot plan adapters remain unavailable because their
+launch paths require new credential cache files.
 
 ### Key and endpoint connections
 

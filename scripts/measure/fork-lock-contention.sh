@@ -29,8 +29,8 @@ if [[ -z "$base" ]]; then run after; exit 0; fi
 # --depth only in an already-shallow checkout: in a full clone it would truncate every worktree's history
 # (tests/test_ci_no_shallow_dev_fetch.py).
 if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-  if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then git fetch --quiet --depth=1 origin "$base"
-  else git fetch --quiet origin "$base"; fi
+  if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then git fetch --no-recurse-submodules --quiet --depth=1 origin "$base"
+  else git fetch --no-recurse-submodules --quiet origin "$base"; fi
 fi
 patch="$(mktemp)"
 git diff "$base" HEAD -- "${files[@]}" >"$patch"

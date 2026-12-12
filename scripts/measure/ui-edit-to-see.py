@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -57,12 +58,14 @@ def now():
     return time.time()
 
 
-def write(view, color):
+def write(view, color, require_change=False):
     """Replace whichever of the view's colors the file has with `color`; returns the save's time."""
     with open(view["file"]) as f:
         text = f.read()
     for name in ("none", "red", "blue"):
         if view[name] in text:
+            if require_change and name == color:
+                raise RuntimeError(f"ui-edit-to-see: {view['file']} already has {color}")
             text = text.replace(view[name], view[color], 1)
             break
     else:
@@ -76,23 +79,43 @@ def write(view, color):
 
 def show(path, view):
     action, args = view["show"]
-    rpc_at(path, "action.run", {"action": action, "args": args, "focus": True}, timeout=30)
+    reply = rpc_at(path, "action.run", {"action": action, "args": args, "focus": True}, timeout=30)
+    if isinstance(reply, dict) and reply.get("error"):
+        raise RuntimeError(f"ui-edit-to-see: {action} failed: {reply['error']}")
 
 
 def shot(path, out, name):
-    png = os.path.join(out, f"{name}.png")
-    rpc_at(path, "debug.window_snapshot", {"kind": "main", "path": png}, timeout=60)
-    return APP.pixels(png)
+    # Every request gets an empty path. A failed RPC or delayed reply cannot reuse an earlier frame.
+    with tempfile.TemporaryDirectory(dir=out, prefix=".shot-") as scratch:
+        png = os.path.join(scratch, "frame.png")
+        reply = rpc_at(path, "debug.window_snapshot", {"kind": "main", "path": png}, timeout=60)
+        if isinstance(reply, dict) and reply.get("error"):
+            raise RuntimeError(f"ui-edit-to-see: snapshot failed: {reply['error']}")
+        pixels = APP.pixels(png)
+        os.replace(png, os.path.join(out, f"{name}.png"))
+        return pixels
 
 
-def wait_color(tag, out, view, color, since, name):
+def save_edit(path, out, view, color, name):
+    """The requested color must be absent in the displayed view before a measured save."""
+    show(path, view)
+    time.sleep(0.5)
+    red, blue = shot(path, out, name + "-before")
+    if (red if color == "red" else blue) >= MIN_PX:
+        raise RuntimeError(f"ui-edit-to-see: {name} already shows {color} before the save")
+    return write(view, color, require_change=True)
+
+
+def wait_color(tag, out, view, color, since, name, passive=False):
     """Seconds from `since` until the main window shows `color` (red or blue) over MIN_PX pixels."""
     deadline = since + SEE_TIMEOUT_S
     while now() < deadline:
         path = LMS.socket(tag)
         if path:
             try:
-                show(path, view)
+                # The live arm must repaint on its own. The relaunch arm may need to select the view.
+                if not passive:
+                    show(path, view)
                 red, blue = shot(path, out, name)
                 if (red if color == "red" else blue) >= MIN_PX:
                     return round(now() - since, 3), {"red_px": red, "blue_px": blue}
@@ -115,28 +138,52 @@ def state_of(path):
     snapshot = rpc_at(path, "snapshot.get", timeout=10) or {}
     ident = rpc_at(path, "system.identify", timeout=10) or {}
     return {"pid": ident.get("pid"), "tabs": sorted(LMS.ids_in(snapshot, "tab_")),
-            "workspaces": sorted(LMS.ids_in(snapshot, "ws_"))}
+            "workspaces": sorted(LMS.ids_in(snapshot, "ws_")),
+            "loaded": bool((snapshot.get("topology") or {}).get("loaded"))}
+
+
+def kept_state(before, after, shells_before, shells_after, live):
+    checks = {
+        "valid_pid": bool(before["pid"] and after["pid"]),
+        "loaded": before["loaded"] and after["loaded"],
+        "same_tabs": bool(before["tabs"]) and before["tabs"] == after["tabs"],
+        "same_workspaces": bool(before["workspaces"]) and before["workspaces"] == after["workspaces"],
+        "same_shells": len(shells_before) >= 2 and all(shell["alive"] for shell in shells_before.values())
+                       and shells_before == shells_after,
+    }
+    if live:
+        checks["same_pid"] = checks["valid_pid"] and before["pid"] == after["pid"]
+    return checks
 
 
 def arm_before(out, rounds, result):
     tag = "uets-plain"
     log = os.path.join(out, "before-build.log")
+    # The live arm runs first and leaves its last color in the checkout. The plain arm starts neutral.
+    for view in (APPKIT, SWIFTUI):
+        write(view, "none")
     rc, built = reload(tag, False, log)
     result["before"] = {"tag": tag, "first_build_s": built, "build_exit": rc, "rounds": []}
     if rc:
         result["before"]["error"] = f"reload.sh exited {rc}: {log}"
         return
-    LMS.seed(LMS.wait_socket(tag, 120), out)
+    path = LMS.wait_socket(tag, 120)
+    files = LMS.seed(path, tempfile.mkdtemp(dir=out, prefix="plain-shells-"))
+    show(path, SWIFTUI)
+    before, shells_before = state_of(path), LMS.shells(files)
     color = "red"
     for index in range(rounds):
         for kind, view in (("appkit", APPKIT), ("swiftui", SWIFTUI)):
-            saved = write(view, color)
+            name = f"before-{kind}-{index}"
+            saved = save_edit(LMS.wait_socket(tag, 120), out, view, color, name)
             rc, rebuilt = reload(tag, False, log)
-            seen, px = wait_color(tag, out, view, color, saved, f"before-{kind}-{index}")
+            seen, px = wait_color(tag, out, view, color, saved, name) if rc == 0 else (None, {})
             row = {"view": kind, "color": color, "save_to_see_s": seen, "reload_s": rebuilt, "reload_exit": rc, **px}
             result["before"]["rounds"].append(row)
             print(f"ui-edit-to-see: before {kind} {color}: {seen} s (reload {rebuilt} s)", flush=True)
         color = "blue" if color == "red" else "red"
+    after = state_of(LMS.wait_socket(tag, 120))
+    result["before"]["state_kept"] = kept_state(before, after, shells_before, LMS.shells(files), live=False)
     subprocess.run([sys.executable, os.path.join(ROOT, "scripts/dev-build.py"), "stop", tag], cwd=ROOT,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -150,7 +197,7 @@ def arm_after(out, rounds, result):
         result["after"]["error"] = f"reload.sh exited {rc}: {log}"
         return
     path = LMS.wait_socket(tag, 120)
-    LMS.seed(path, out)
+    files = LMS.seed(path, tempfile.mkdtemp(dir=out, prefix="live-shells-"))
     root = os.path.join(account_home(), "Library/Caches/cmux-next/live-mode", tag)
     deadline = now() + 60
     while now() < deadline:  # the watcher is up once it has read the modules' commands
@@ -158,27 +205,25 @@ def arm_after(out, rounds, result):
         if state.get("mode") == "live" and os.path.exists(os.path.join(root, "watch.pid")):
             break
         time.sleep(0.2)
-    result["after"]["watcher"] = state.get("mode") == "live"
+    result["after"]["watcher"] = state.get("mode") == "live" and os.path.exists(os.path.join(root, "watch.pid"))
     show(path, SWIFTUI)  # the Todo tab opens once; each later show brings the same tab back
     time.sleep(1)
     print("RECORD-START", flush=True)  # the .sh starts the video here
     time.sleep(2)
-    before = state_of(path)
+    before, shells_before = state_of(path), LMS.shells(files)
     color = "red"
     for index in range(rounds):
         for kind, view in (("appkit", APPKIT), ("swiftui", SWIFTUI)):
-            show(path, view)
-            time.sleep(0.5)  # on screen before the save, so the video shows the change itself
-            saved = write(view, color)
-            seen, px = wait_color(tag, out, view, color, saved, f"after-{kind}-{index}")
+            name = f"after-{kind}-{index}"
+            saved = save_edit(path, out, view, color, name)
+            seen, px = wait_color(tag, out, view, color, saved, name, passive=True)
             row = {"view": kind, "color": color, "save_to_see_s": seen, **px}
             result["after"]["rounds"].append(row)
             print(f"ui-edit-to-see: after {kind} {color}: {seen} s", flush=True)
             time.sleep(1.0)
         color = "blue" if color == "red" else "red"
     after = state_of(path)
-    result["after"]["state_kept"] = {"same_pid": before["pid"] == after["pid"], "same_tabs": before["tabs"] == after["tabs"],
-                                     "same_workspaces": before["workspaces"] == after["workspaces"]}
+    result["after"]["state_kept"] = kept_state(before, after, shells_before, LMS.shells(files), live=True)
     print("RECORD-STOP", flush=True)
     try:
         with open(os.path.join(root, "phases.jsonl")) as f:
@@ -203,12 +248,35 @@ def summarize(result):
                 "n": len(seen), "missed": sum(1 for s in seen if s is None), "p50_s": p(seen, 0.5), "p95_s": p(seen, 0.95)}
 
 
+def benchmark_passed(result, live_rounds, before_rounds):
+    """A receipt needs every requested edit and nonempty state evidence, in both measured arms."""
+    for name, count in (("after", live_rounds), ("before", before_rounds)):
+        if count == 0:
+            continue
+        arm = result.get(name) or {}
+        state = arm.get("state_kept") or {}
+        required = ["valid_pid", "loaded", "same_tabs", "same_workspaces", "same_shells"]
+        if name == "after":
+            required.append("same_pid")
+            if arm.get("watcher") is not True:
+                return False
+        if arm.get("build_exit") != 0 or not all(state.get(key) is True for key in required):
+            return False
+        for kind in ("appkit", "swiftui"):
+            rows = [row for row in arm.get("rounds", []) if row["view"] == kind]
+            if len(rows) != count or any(row["save_to_see_s"] is None or row.get("reload_exit", 0) != 0 for row in rows):
+                return False
+    return live_rounds > 0
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--before-rounds", type=int, default=2)
     args = parser.parse_args()
+    if args.rounds < 1 or args.before_rounds < 0:
+        parser.error("rounds must be positive and before-rounds nonnegative")
     result = {"host": os.uname().nodename, "commit": subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
                                                                     capture_output=True, text=True).stdout.strip()}
     try:
@@ -217,6 +285,14 @@ def main():
             arm_before(args.out, args.before_rounds, result)
     finally:
         summarize(result)
+        result["passed"] = benchmark_passed(result, args.rounds, args.before_rounds)
+        result["live_target_s"] = 2.0
+        result["live_target_met"] = all(
+            (result["summary"][f"after_{kind}"]["n"] == args.rounds
+             and not result["summary"][f"after_{kind}"]["missed"]
+             and result["summary"][f"after_{kind}"]["p95_s"] <= result["live_target_s"])
+            for kind in ("appkit", "swiftui")
+        ) and result["passed"]
         with open(os.path.join(args.out, "result.json"), "w") as f:
             json.dump(result, f, indent=2)
         print(json.dumps(result.get("summary"), indent=2), flush=True)
@@ -225,10 +301,7 @@ def main():
                 write(view, "none")
             except SystemExit:
                 pass
-    after = result.get("summary", {})
-    ok = all((after.get(f"after_{k}") or {}).get("n") and not (after.get(f"after_{k}") or {}).get("missed")
-             for k in ("appkit", "swiftui"))
-    return 0 if ok else 1
+    return 0 if result["passed"] else 1
 
 
 if __name__ == "__main__":

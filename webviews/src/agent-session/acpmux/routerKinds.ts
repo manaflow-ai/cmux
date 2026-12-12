@@ -2,3 +2,11 @@
 export function isModelRouterKind(kind: unknown): boolean {
   return kind === "cmux-router" || kind === "local-coderouter";
 }
+
+/** Whether an `_acpmux/harnesses` row is an agent the model picker lists: not a terminal, not a
+ *  model router, not hidden from the picker. The composer's catalog, a machine's agents and the
+ *  Chief's Harness menu (`parseBackends`) all read harnesses through this one rule, so a harness
+ *  the person added (a profile such as claude-sr2) shows in every picker or in none (#79893). */
+export function isPickerHarness(row: { kind?: unknown; pickerHidden?: unknown }): boolean {
+  return row.kind !== "terminal" && !isModelRouterKind(row.kind) && row.pickerHidden !== true;
+}

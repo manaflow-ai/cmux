@@ -339,17 +339,21 @@ fn serve_machine_lifecycle_snapshot(
     stream: &mut UnixStream,
     reader: &mut BufReader<UnixStream>,
     snapshot: &protocol::SnapshotResult,
-) {
+) -> Option<u64> {
     let request: protocol::RequestEnvelope = read_frame(reader);
-    assert!(matches!(
-        &request.request,
+    let known_revision = match &request.request {
         protocol::ProviderRequest::MachineLifecycleSnapshot(params)
-            if params.scope_id == snapshot.selected_scope_id
-    ));
+            if params.scope_id == snapshot.selected_scope_id =>
+        {
+            params.known_revision
+        }
+        request => panic!("expected machine lifecycle snapshot, got {request:?}"),
+    };
     write_frame(
         stream,
         &protocol::ResponseEnvelope::success(request.id, machine_lifecycle_snapshot(snapshot)),
     );
+    known_revision
 }
 
 fn snapshot(
@@ -426,14 +430,18 @@ fn serve_workspace_snapshot(
     stream: &mut UnixStream,
     reader: &mut BufReader<UnixStream>,
     snapshot: &protocol::WorkspaceSnapshotResult,
-) {
+) -> Option<u64> {
     let request: protocol::RequestEnvelope = read_frame(reader);
-    assert!(matches!(
-        &request.request,
+    let known_revision = match &request.request {
         protocol::ProviderRequest::WorkspaceSnapshot(params)
-            if params.machine_id == snapshot.machine_id
-    ));
+            if params.machine_id == snapshot.machine_id =>
+        {
+            params.known_revision
+        }
+        request => panic!("expected workspace snapshot, got {request:?}"),
+    };
     write_frame(stream, &protocol::ResponseEnvelope::success(request.id, snapshot.clone()));
+    known_revision
 }
 
 fn serve_runtime_refresh(
@@ -3567,6 +3575,40 @@ fn snapshot_event_replaces_dynamic_ui_with_stable_machine_key() {
     // ends that wait at once instead of after the 30 s request timeout.
     finish.send(()).unwrap();
     worker.join().unwrap();
+    drop(runtime);
+    server.join().unwrap();
+}
+
+#[test]
+fn refresh_reuses_matching_provider_snapshot_revisions() {
+    let socket = TestProviderSocket::bind();
+    let listener = socket.listener();
+    let catalog = provider_managed_snapshot(7);
+    let workspace = active_workspace_snapshot(11);
+    let server_catalog = catalog.clone();
+    let server_workspace = workspace.clone();
+    let server = thread::spawn(move || {
+        let (mut stream, mut reader) = serve_initial_snapshot(&listener, server_catalog.clone());
+        serve_workspace_snapshot(&mut stream, &mut reader, &server_workspace);
+
+        let refresh: protocol::RequestEnvelope = read_frame(&mut reader);
+        let protocol::ProviderRequest::Snapshot(params) = refresh.request else {
+            panic!("refresh did not request the provider snapshot");
+        };
+        assert_eq!(params.known_revision, Some(7));
+        write_frame(
+            &mut stream,
+            &protocol::ResponseEnvelope::success(refresh.id, server_catalog.clone()),
+        );
+        assert_eq!(
+            serve_machine_lifecycle_snapshot(&mut stream, &mut reader, &server_catalog),
+            Some(7)
+        );
+        assert_eq!(serve_workspace_snapshot(&mut stream, &mut reader, &server_workspace), Some(11));
+    });
+
+    let mut runtime = ProviderMachineRuntime::connect(&socket.path, token()).unwrap();
+    runtime.refresh().unwrap();
     drop(runtime);
     server.join().unwrap();
 }
