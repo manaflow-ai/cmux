@@ -232,7 +232,13 @@ struct Seen {
 /// Notes an `_acpmux/event` of `session` in `seqs`.
 fn t0() -> Instant {
     static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    *T0.get_or_init(Instant::now)
+    *T0.get_or_init(|| {
+        eprintln!(
+            "HGDBG t0_epoch_ms={}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+        );
+        Instant::now()
+    })
 }
 fn tms() -> u128 {
     t0().elapsed().as_millis()

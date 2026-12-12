@@ -153,18 +153,26 @@ pub(super) async fn capture(
     fan: &mut tokio::task::JoinHandle<()>,
     inbound: &mpsc::Receiver<String>,
 ) -> bool {
+    let t = std::time::Instant::now();
     if !movable.begin() {
+        crate::daemon::hgd(format_args!("cap begin refused"));
         return false;
     }
     let until = tokio::time::Instant::now() + IDLE_WITHIN;
     while !(inbound.is_empty() && super::prompt_carry::settled(conn, movable)) {
         if tokio::time::Instant::now() >= until {
+            crate::daemon::hgd(format_args!(
+                "cap idle timeout inbound={} settled={}",
+                inbound.len(),
+                super::prompt_carry::settled(conn, movable)
+            ));
             movable.refuse();
             return false;
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     if frame(conn, movable).is_none() {
+        crate::daemon::hgd(format_args!("cap no frame"));
         movable.refuse();
         return false;
     }
@@ -179,9 +187,16 @@ pub(super) async fn capture(
     conn.raise_gate();
     conn.out.push(FENCE.to_owned());
     let until = tokio::time::Instant::now() + FENCE_WITHIN;
+    let f = std::time::Instant::now();
     while !movable.is_captured() && tokio::time::Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
+    crate::daemon::hgd(format_args!(
+        "cap done captured={} fence_ms={} total_ms={}",
+        movable.is_captured(),
+        f.elapsed().as_millis(),
+        t.elapsed().as_millis()
+    ));
     true
 }
 
@@ -300,8 +315,14 @@ pub(super) fn filter(
         let mut through: HashMap<String, u64> = HashMap::new();
         let mut held: Vec<String> = Vec::new();
         let until = tokio::time::Instant::now() + REPLAY_WITHIN;
+        let t = std::time::Instant::now();
+        crate::daemon::hgd(format_args!("filter start waiting={waiting:?}"));
         while !waiting.is_empty() {
             let Ok(Some(line)) = tokio::time::timeout_at(until, rx.recv()).await else {
+                crate::daemon::hgd(format_args!(
+                    "filter ended waiting={waiting:?} held={}",
+                    held.len()
+                ));
                 return;
             };
             if !line.contains("\"cst1:") {
@@ -326,12 +347,14 @@ pub(super) fn filter(
             waiting.swap_remove(at);
             let Some(result) = reply.get("result").filter(|_| reply.get("error").is_none()) else {
                 tracing::warn!(id, "a restored connection's replay was refused; ending it");
+                crate::daemon::hgd(format_args!("filter refused {id} {line}"));
                 return;
             };
             if id == INIT_ID {
                 continue;
             }
             if result.get("hasMore").and_then(Value::as_bool) != Some(false) {
+                crate::daemon::hgd(format_args!("filter hasMore {id}"));
                 return;
             }
             let acp = id.starts_with(ACP_ATTACH);
@@ -362,6 +385,12 @@ pub(super) fn filter(
                 ready.push(Message::notification(method::MUX_EVENT, event).to_line());
             }
         }
+        crate::daemon::hgd(format_args!(
+            "filter replayed ms={} ready={} held={} through={through:?}",
+            t.elapsed().as_millis(),
+            ready.len(),
+            held.len()
+        ));
         for line in ready.into_iter().chain(held.into_iter().filter(|l| !repeated(l, &through))) {
             if out.send(line).await.is_err() {
                 return;
