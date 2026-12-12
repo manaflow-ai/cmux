@@ -61,7 +61,7 @@ class LoopSize(unittest.TestCase):
         loop = load()
         os.environ.update(loop.SIZES["lean"])
         loop.apply_size_bounds()
-        self.assertEqual((loop.DISK_FLOOR_GB, loop.CARGO_CAP_GB), (20.0, 12.0))
+        self.assertEqual((loop.DISK_FLOOR_GB, loop.CARGO_CAP_GB), (40.0, 12.0))
 
     def test_a_lean_clone_shares_the_fleet_mirror_objects(self):
         loop = load()
