@@ -1227,7 +1227,7 @@
     "setting.ui.animations.tabs": true,
     "setting.ui.animations.web": true,
     "setting.ui.calm": "off",
-    "setting.ui.haptics.dragReorder": true,
+    "setting.ui.haptics.dragReorder": false,
     "setting.ui.paneAnimations": true,
     "setting.ui.reducedBackgrounds": false,
     "setting.updates.automatic": "download",
