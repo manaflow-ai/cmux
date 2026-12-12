@@ -219,13 +219,14 @@ pub(super) fn open(
         mutate(reader, ResourceOperation::TabRename, rename, &format!("{key}.name"))?;
     }
     let path = created_path(reader, &route, &tab)?;
-    if let Some(name) = super::wire::agent_name() {
-        agent_group(reader, &route, &path, &name, &format!("{key}.group"));
+    let replayed = reply.get("replayed").and_then(Value::as_bool).unwrap_or(false);
+    // A replay groups nothing: the first run did, and the person may have ungrouped it since.
+    if !replayed && let Some(name) = super::wire::agent_name() {
+        agent_group(reader, &route, &path, &name, &agent_group_key(&key));
     }
     if on_default_pane {
         reveal(app, &tab, &path);
     }
-    let replayed = reply.get("replayed").and_then(Value::as_bool).unwrap_or(false);
     Ok(json!({"value": path, "replayed": replayed}))
 }
 
@@ -263,20 +264,39 @@ pub(super) fn agent_group_plan(groups: &Value, tab: &str, name: &str) -> AgentGr
         .map_or(AgentGroup::Starts, |id| AgentGroup::Joins(id.to_owned()))
 }
 
-/// The tab group name of an agent named `name`: one line, at most
-/// [`AGENT_GROUP_NAME_CHARS`] characters; None when nothing is left.
+/// The tab group name of an agent named `name`: its first line with text, at most
+/// [`AGENT_GROUP_NAME_CHARS`] characters; a longer name ends in a short hash of the whole, so
+/// two agents sharing a long prefix keep two groups. None when nothing is left.
 pub(super) fn agent_group_name(name: &str) -> Option<String> {
-    let line = name.lines().map(str::trim).find(|line| !line.is_empty())?;
-    Some(line.chars().filter(|c| !c.is_control()).take(AGENT_GROUP_NAME_CHARS).collect())
+    let line = name
+        .lines()
+        .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())
+        .map(|line| line.trim().to_owned())
+        .find(|line| !line.is_empty())?;
+    if line.chars().count() <= AGENT_GROUP_NAME_CHARS {
+        return Some(line);
+    }
+    let head: String = line.chars().take(AGENT_GROUP_NAME_CHARS - 6).collect();
+    Some(format!("{}~{:05x}", head.trim_end(), fnv1a(&line) & 0xf_ffff))
+}
+
+/// FNV-1a: stable across builds and machines, unlike the std hasher.
+fn fnv1a(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+/// The idempotency key of the grouping step of the open keyed `key`: deterministic, so a retry
+/// of the open retries the same step, and short whatever the length of `key` (the daemon takes
+/// keys of at most 128 bytes).
+pub(super) fn agent_group_key(key: &str) -> String {
+    format!("agent-group-{:016x}", fnv1a(key))
 }
 
 /// The colour of agent `name`'s group: the same agent gets the same colour in every pane.
 pub(super) fn agent_group_color(name: &str) -> &'static str {
-    // FNV-1a: stable across builds and machines, unlike the std hasher.
-    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-    });
-    AGENT_GROUP_COLORS[(hash % AGENT_GROUP_COLORS.len() as u64) as usize]
+    AGENT_GROUP_COLORS[(fnv1a(name) % AGENT_GROUP_COLORS.len() as u64) as usize]
 }
 
 /// Puts the browser tab an agent opened (`path`, `tab.create_browser`'s created path) in that
@@ -284,7 +304,9 @@ pub(super) fn agent_group_color(name: &str) -> &'static str {
 /// tabs an agent drives (Leo, 2026-12-12: "idk why you, when operating it, didnt create a tab
 /// group and just have that demarcated as whatever name and a colour. cmux should be able to
 /// just do taht automatically"). The first tab starts the group; later ones join it. Best
-/// effort: the tab is open either way, so a refusal prints one line and the open succeeds.
+/// effort: the tab is open either way, so a refusal prints one line and the open succeeds. Two
+/// opens of one agent in one pane at the same instant can each start a group (the daemon names
+/// groups by id, not name); the next tab joins the first listed.
 fn agent_group(
     reader: &mut Reader,
     route: &Map<String, Value>,

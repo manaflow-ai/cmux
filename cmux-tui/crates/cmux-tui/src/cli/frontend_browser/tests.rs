@@ -147,7 +147,18 @@ fn an_agents_first_tab_starts_its_group_and_later_tabs_join_it() {
 fn an_agents_group_has_a_short_one_line_name_and_a_stable_colour() {
     assert_eq!(agent_group_name("  slack-setup \nsecond line").as_deref(), Some("slack-setup"));
     assert_eq!(agent_group_name(" \n "), None);
-    assert_eq!(agent_group_name(&"x".repeat(200)).unwrap().chars().count(), 48);
+    // Controls go before the first line with text is picked.
+    assert_eq!(agent_group_name("\u{7}\nagent-b").as_deref(), Some("agent-b"));
+    let long_a = format!("{}a", "x".repeat(60));
+    let long_b = format!("{}b", "x".repeat(60));
+    let (a, b) = (agent_group_name(&long_a).unwrap(), agent_group_name(&long_b).unwrap());
+    assert_eq!(a.chars().count(), 48);
+    assert_ne!(a, b, "a long shared prefix keeps two groups");
+    // The step key is short and deterministic for any open key.
+    let key = "k".repeat(128);
+    assert_eq!(agent_group_key(&key), agent_group_key(&key));
+    assert!(agent_group_key(&key).len() <= 128);
+    assert_ne!(agent_group_key("a"), agent_group_key("b"));
     let colour = agent_group_color("slack-setup");
     assert_eq!(colour, agent_group_color("slack-setup"));
     assert!(AGENT_GROUP_COLORS.contains(&colour));

@@ -34,6 +34,7 @@ pub(in crate::cli) fn agent_session() -> Option<String> {
 
 /// The name of the agent session a command runs in (`ACPMUX_SESSION_NAME` of its own shell,
 /// else what acpmux calls it, else the session id's first 8 characters); None outside one.
+#[cfg(unix)]
 pub(in crate::cli) fn agent_name() -> Option<String> {
     let session = agent_session()?;
     let own = std::env::var("ACPMUX_SESSION_ID").ok().as_deref() == Some(session.as_str());
