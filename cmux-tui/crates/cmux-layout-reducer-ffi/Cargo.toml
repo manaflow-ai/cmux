@@ -29,6 +29,7 @@ cmux-error-journal = { path = "../cmux-error-journal" }
 cmux-feed-push-core = { path = "../cmux-feed-push-core" }
 cmux-focus-core = { path = "../cmux-focus-core" }
 cmux-imessage = { path = "../cmux-imessage" }
+cmux-import-suggest = { path = "../cmux-import-suggest" }
 cmux-layout-reducer = { path = "../cmux-layout-reducer" }
 cmux-mobile-host-core = { path = "../cmux-mobile-host-core" }
 cmux-phone-core = { path = "../cmux-phone-core" }
