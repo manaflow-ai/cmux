@@ -68,7 +68,7 @@ public protocol PaintHoldHosting: AnyObject {
 
 extension NSView {
     /// Defers `body` while a container's hold keeps this view on screen: it runs when the hold ends, in that frame.
-    /// The view is going for good (a teardown asks): that hold ends at its usual limit, as it always did
+    /// The view is going for good (a teardown asks): that hold still waits for its incoming view's first draw
     /// (``PanePaintHold/keptLeaves(_:)``). False when no hold keeps it (run it now).
     public func deferredPastPaintHold(_ body: @escaping () -> Void) -> Bool {
         let holds = sequence(first: self, next: { $0.superview }).dropFirst().lazy.compactMap { ($0 as? PaintHoldHosting)?.paintHold }

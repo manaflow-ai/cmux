@@ -280,7 +280,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     /// removes it at teardown), so a switch moves no view out of the window or back: no window re-entry, no observer
     /// churn (I6). Other content leaves. A top page that has not painted (a transparent web view) shows once it paints;
     /// the outgoing content stays until then, as in a pane (no-flicker audit). `shown`: the workspaces on screen before
-    /// the swap; when one is being closed (`ClosingWorkspaces`) the hold ends at its usual limit, as a close always did.
+    /// the swap, passed to the hold as `endsAtLimit` when one is being closed (`ClosingWorkspaces`): its cover lies at once.
     func show(_ view: NSView, replacing shown: [String] = []) {
         guard content !== view else { return }
         let previous = content

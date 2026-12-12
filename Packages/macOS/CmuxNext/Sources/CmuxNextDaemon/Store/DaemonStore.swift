@@ -77,7 +77,7 @@ public final class DaemonStore: StateResourceQueries {
     /// Bumped once per apply (batch, snapshot, intent) that changed which
     /// tabs the tree lists, their panes or their order: one read for an
     /// observer that follows every tab list, instead of a walk of every pane.
-    public private(set) var tabListRevision: UInt64 = 0
+    public internal(set) var tabListRevision: UInt64 = 0
     /// Bumped once per apply (batch, snapshot, intent) that changed which panes the tree lists, or the screen or
     /// the workspace of one. A tab that comes, goes or moves does not move it, and neither does a snapshot that
     /// applies a workspace again as it was (``tabListRevision`` moves for both). Not observed: its reader compares
@@ -87,6 +87,9 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored public private(set) var tabLookupsWoken = 0
     /// Tabs a pending close only hides while the daemon's read decides (``holdTabs(_:)``); the live tree still lists them.
     @ObservationIgnored var heldTabIDs: Set<String> = []
+    /// Gone-tab watchers' sweeps, by watcher, run in the turn held tabs are let go (``releaseHeldTabs(_:)``): a closed
+    /// workspace's teardown follows in that turn, and a chat page let go after it had left the window, not parked drawn.
+    @ObservationIgnored public var heldTabsGone: [ObjectIdentifier: @MainActor () -> Void] = [:]
     /// The last records of the tabs closed lately, and the reopens that show one (``ClosedTabLook``).
     @ObservationIgnored var closedLooks = ClosedTabLooks()
     public let session = SessionStateStore()

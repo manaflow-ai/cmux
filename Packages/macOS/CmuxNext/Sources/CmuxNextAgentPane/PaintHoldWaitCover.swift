@@ -18,6 +18,17 @@ extension PanePaintHold {
         return UnpaintedPages(in: view).pages.contains { !$0.standInUntilPainted() }
     }
 
+    /// Lays the cover over `incoming` when it has drawn nothing and this hold waits past ``limit`` for it; says whether it
+    /// lies. A close's swap asks at once (``begin(outgoing:incoming:in:keepingPlaceIn:endsAtLimit:release:ended:)``): it
+    /// keeps the closed workspace, whose closed tab's content leaves a few frames on, and bare ground showed until ``limit``.
+    @discardableResult func covers(_ incoming: NSView) -> Bool {
+        guard frames != nil, let host = incoming.superview, let bound = firstDrawLimit, bound > Self.limit,
+              Self.drewNothing(incoming) else { return false }
+        if endsAtLimit, let kept { PaintHoldKeptPages.still(kept, until: self) } // a closed chat over the cover takes no click
+        if waitCover == nil { waitCover = PaintHoldWaitCover.lay(over: incoming, in: host) }
+        return true
+    }
+
     /// The pages in `view` that never painted draw out of sight for the hold under way (``drawUnseen(_:)``). One that
     /// lay in place when its hold began is hidden to its engine under the clear view and draws no frame there, so a
     /// hold that waits for that frame past ``limit`` could only end at its last limit.

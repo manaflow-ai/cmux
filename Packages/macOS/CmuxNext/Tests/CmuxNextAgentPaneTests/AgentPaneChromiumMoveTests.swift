@@ -1,7 +1,7 @@
 #if DEBUG
 import AppKit
 import CmuxNextDesign
-import CmuxNextPages
+@testable import CmuxNextPages
 import CmuxNextPagesTestSupport
 import CmuxNextTestSupport
 import Foundation
@@ -127,6 +127,121 @@ struct AgentPaneChromiumMoveTests {
         view.needsLayout = true
         view.layoutSubtreeIfNeeded()
         #expect(moves == 1)
+    }
+
+    /// Undo of a Cmd-W takes the closed chat's kept page back. Its pane hid the page when the tab closed, and Chromium
+    /// was told it is hidden; the page has not drawn since when Undo shows it again at the size it showed at. Shown in
+    /// place in its first layout, the reopened chat's first frames were its pane without the transcript for 3 to 4
+    /// refreshes. The page waits outside the window for its first frame after the show, and the hold waits for it.
+    @Test func aPageHiddenInItsPaneWaitsForItsFrameWhenShownAgainAtTheSameSize() async throws {
+        let (view, page) = try await parkedChromiumPage()
+        let window = pane(NSSize(width: 800, height: 600))
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        root.addSubview(view)
+        view.frame = root.bounds
+        view.layoutSubtreeIfNeeded()
+        view.page?.notePainted()
+        view.model.markPainted()
+        PageWebView.syncChromiumVisibility(in: view)
+        try #require(page.visibility.last == true, "the chat did not show in its pane")
+        // Cmd-W: the pane hides the page, then lets it go.
+        view.isHidden = true
+        PageWebView.syncChromiumVisibility(in: view)
+        try #require(page.visibility.last == false)
+        view.removeFromSuperview()
+        view.isHidden = false
+        let waitsBefore = sizeWaits(page)
+
+        // Undo: the pane takes it back at the size it showed at.
+        view.placeMovedChromiumPage()
+        root.addSubview(view)
+        view.frame = root.bounds
+        #expect(view.movedPageWaits, "the hold ends on a page that has drawn no frame since it was hidden")
+        view.layoutSubtreeIfNeeded()
+        #expect(view.holdsPageAway, "the page showed in place with no frame since it was hidden")
+
+        let deadline = Date().addingTimeInterval(5)
+        while view.holdsPageAway, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!view.holdsPageAway)
+        #expect(sizeWaits(page) == waitsBefore + 1)
+        #expect(page.visibility.last == true)
+        view.layoutSubtreeIfNeeded()
+        #expect(view.pageContent.frame == pagePlace(view, in: view.bounds))
+    }
+
+    /// The kept page of a closed chat waits in its window's parking, out of sight (``AgentPageRetirer``), where it draws
+    /// a frame and then reports hidden again. That frame out of sight is not one Undo's pane can show: the page still
+    /// waits outside the window for its frame when the move brings it back.
+    @Test func aHiddenPageThatDrewOnlyInItsParkingStillWaitsForItsFrameWhenShownAgain() async throws {
+        let (view, page) = try await parkedChromiumPage()
+        let window = pane(NSSize(width: 800, height: 600))
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        root.addSubview(view)
+        view.frame = root.bounds
+        view.layoutSubtreeIfNeeded()
+        view.page?.notePainted()
+        view.model.markPainted()
+        PageWebView.syncChromiumVisibility(in: view)
+        try #require(page.visibility.last == true, "the chat did not show in its pane")
+        // Cmd-W: the pane hides the page, then the retirer parks it in its window, out of sight, where it draws once.
+        view.isHidden = true
+        PageWebView.syncChromiumVisibility(in: view)
+        try #require(page.visibility.last == false)
+        let parking = PageOffscreenParking(frame: PageOffscreenParking.frame(in: root.bounds, size: view.frame.size))
+        root.addSubview(parking)
+        parking.addSubview(view)
+        view.frame = CGRect(origin: .zero, size: parking.frame.size)
+        view.isHidden = false
+        PageWebView.syncChromiumVisibility(in: view)
+        let drewAway = Date().addingTimeInterval(5)
+        while sizeWaits(page) == 0, Date() < drewAway { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))
+        try #require(sizeWaits(page) == 1, "the parked page did not draw out of sight")
+        let waitsBefore = sizeWaits(page)
+
+        // Undo: the pane takes it back at the size it showed at.
+        view.placeMovedChromiumPage()
+        root.addSubview(view)
+        view.frame = root.bounds
+        #expect(view.movedPageWaits, "the hold ends on a page whose only frame since it was hidden was drawn out of sight")
+        view.layoutSubtreeIfNeeded()
+        #expect(view.holdsPageAway, "the page showed in place with no frame in its pane since it was hidden")
+        let deadline = Date().addingTimeInterval(5)
+        while view.holdsPageAway, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!view.holdsPageAway)
+        #expect(sizeWaits(page) == waitsBefore + 1)
+        #expect(!view.movedPageWaits)
+        parking.removeFromSuperview()
+    }
+
+    /// The common switch: a tab switch away parks the chat drawn (``AgentPageDrawnParking``), never hidden, and the
+    /// switch back shows it in place in its first layout, with no frame wait. The owed frame of a page hidden in its
+    /// pane must add none here.
+    @Test func aDrawnParkedChatComesBackWithNoFrameWait() async throws {
+        let (view, page) = try await parkedChromiumPage()
+        let window = pane(NSSize(width: 800, height: 600))
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        let host = CoveredPane(frame: root.bounds)
+        root.addSubview(host)
+        host.addSubview(view)
+        view.frame = host.bounds
+        view.layoutSubtreeIfNeeded()
+        view.page?.notePainted()
+        view.model.markPainted()
+        PageWebView.syncChromiumVisibility(in: view)
+        try #require(page.visibility.last == true, "the chat did not show in its pane")
+        try #require(AgentPageDrawnParking.park(view), "the chat was not kept drawn")
+        #expect(view.page?.hiddenSinceDrawn == false, "a drawn park counted as hidden")
+        let waitsBefore = sizeWaits(page)
+
+        try #require(AgentPageDrawnParking.install(view, in: host, at: host.bounds, fills: true, cover: host))
+        #expect(!view.movedPageWaits, "the switch back waits for a frame")
+        view.layoutSubtreeIfNeeded()
+        #expect(!view.holdsPageAway, "the switch back holds the chat out of its pane")
+        #expect(sizeWaits(page) == waitsBefore, "the switch back asked the page for a frame")
     }
 
     @Test func aReservedPageWaitsForItsFrameEvenWhenItsNativeSizeAlreadyMatches() async throws {

@@ -21,12 +21,31 @@ extension DaemonStore {
         return tab(id: id) != nil || heldTabIDs.contains(id)
     }
 
-    /// Tabs hidden by a pending ``Intent/closeTabs(surfaces:)`` the caller holds back from the daemon
-    /// (``holdTabs(_:)``): out of the visible state, still listed by the live tree for its watchers.
-    public func holdTabs(_ ids: Set<String>) { heldTabIDs.formUnion(ids) }
+    /// Tabs hidden by a pending ``Intent/closeTabs(surfaces:)`` the caller holds back from the daemon, or the tabs of a
+    /// closed workspace its window still shows (``holdTabs(_:)``): out of the visible state, still listed by the live
+    /// tree for its watchers. Returns the ones not held before, which are the caller's to release.
+    @discardableResult public func holdTabs(_ ids: Set<String>) -> Set<String> {
+        let added = ids.subtracting(heldTabIDs)
+        heldTabIDs.formUnion(added)
+        return added
+    }
 
-    /// The hide of `ids` ended (the close went out, or the tabs came back).
-    public func releaseHeldTabs(_ ids: Set<String>) { heldTabIDs.subtract(ids) }
+    /// The hide of `ids` ended (the close went out, or the tabs came back). One the tree no longer lists is gone now:
+    /// the tab list changed for its watchers, which otherwise heard it only with the next tree change.
+    public func releaseHeldTabs(_ ids: Set<String>) {
+        heldTabIDs.subtract(ids)
+        guard liveTabListRevision != nil, ids.contains(where: { tab(id: $0) == nil }) else { return }
+        tabListRevision &+= 1
+        for sweep in heldTabsGone.values { sweep() } // now, before a teardown in this turn; their streams find nothing more
+    }
+
+    /// Holds the tabs `workspace` lists now (``holdTabs(_:)``): a closed workspace its window still shows, whose chats and
+    /// terminals keep drawing until that window's hold ends. `afterHold` takes their release, run when the hold ends
+    /// (false: released now). A hold cancelled with its window drops it, as it drops the closed workspace's teardown.
+    public func holdTabs(of workspace: WorkspaceModel, until afterHold: (@escaping () -> Void) -> Bool) {
+        let held = holdTabs(Set(workspace.screens.flatMap(\.panes).flatMap(\.tabs).map(\.id)))
+        if !afterHold({ [weak self] in self?.releaseHeldTabs(held) }) { releaseHeldTabs(held) }
+    }
 
     /// Whether the live tree lists the pane with durable id `id` (``PaneModel/id``); nil while the
     /// store has no live tree (disconnected or not loaded), when no pane may be called gone.

@@ -436,7 +436,7 @@ extension AgentTabStore {
         tabStores[scoped] = store
         if store.liveTreeLists(tab: key) == true { seenLive.insert(scoped) }
         let id = ObjectIdentifier(store)
-        guard watches[id] == nil else { return }
+        guard watches[id] == nil else { return }; store.heldTabsGone[ObjectIdentifier(self)] = { [weak self, weak store] in if let self, let store { self.releaseGoneTabs(in: store) } } // a held tab let go: now, parked drawn in its window
         // task-owner: stored in watches; cancelled once no tab belongs to the store
         watches[id] = Task { [weak self] in
             for await revision in ObservationStream({ store.liveTabListRevision }) where revision != nil {

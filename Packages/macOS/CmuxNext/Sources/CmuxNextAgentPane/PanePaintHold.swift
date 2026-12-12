@@ -74,16 +74,18 @@ public final class PanePaintHold {
 
     private let owner: String
     /// How many frames of the host's screen a hold lasts at most; nil: ``limit``.
-    private let frames: Int?
+    let frames: Int?
     /// The longest a hold with `frames` keeps the view before one that has drawn nothing (``drewNothing(_:)``), in
     /// place of ``limit``, at which that view showed as an empty pane. Nil: ``limit``.
     public var firstDrawLimit: Duration? = PanePaintHold.firstDrawDefault
-    /// Lies over the content while a hold is past ``limit``: a loading mark, and the pointer (``PaintHoldWaitCover``).
-    private var waitCover: PaintHoldWaitCover?
-    /// The hold under way ends at ``limit`` as it always did, whatever its incoming view has drawn: a close made its
-    /// swap (`endsAtLimit` of ``begin(outgoing:incoming:in:keepingPlaceIn:endsAtLimit:release:ended:)``).
-    private var endsAtLimit = false
-    /// The kept view that is going for good (``keptLeaves(_:)``): a hold that keeps it ends at ``limit`` as well.
+    /// Lies over the content while a hold is past ``limit`` (a close's swap: from its turn, ``covers(_:)``): a loading mark,
+    /// and the pointer (``PaintHoldWaitCover``).
+    var waitCover: PaintHoldWaitCover?
+    /// A close made the swap of the hold under way (`endsAtLimit` of
+    /// ``begin(outgoing:incoming:in:keepingPlaceIn:endsAtLimit:release:ended:)``): it waits for the next workspace's
+    /// first draw as a switch does, under the cover from its own turn (``covers(_:)``).
+    public private(set) var endsAtLimit = false
+    /// The kept view that is going for good (``keptLeaves(_:)``). Noted only: its teardown waits for the hold's end.
     private weak var leaving: NSView?
     /// Times the limit; a test sets its own before the first hold.
     public var clock: any Clock<Duration> = ContinuousClock() {
@@ -164,8 +166,8 @@ public final class PanePaintHold {
     /// `release` takes `outgoing` away when the hold ends.
     /// `ended` runs when it ends, with or without an outgoing view left to release.
     /// `container`: `outgoing` keeps its place in it until the swap (``placeKept()``), whatever frame `host` takes.
-    /// `endsAtLimit`: a close made this swap (a workspace it replaces is being closed): the hold ends at ``limit`` as
-    /// it always did, whatever `incoming` has drawn. A close is not made to wait for a draw.
+    /// `endsAtLimit`: a close made this swap (a workspace it replaces is being closed). The hold waits for `incoming`'s
+    /// first draw as a switch's does, and when it has drawn nothing the cover lies from this turn (``covers(_:)``).
     public func begin(outgoing: NSView, incoming: NSView, in host: NSView, keepingPlaceIn container: NSView? = nil,
                       endsAtLimit: Bool = false, release: @escaping (NSView) -> Void, ended: (() -> Void)? = nil) {
         guard let gated = incoming as? PaneFirstPaintGated else { return }
@@ -193,6 +195,7 @@ public final class PanePaintHold {
         ChatOpenTrace.shared.mark(.holdBegin, view: incoming)
         journalBegin(incoming, gated)
         #endif
+        if endsAtLimit { covers(incoming) }
         gated.whenFirstPainted { [weak self] in self?.end(token) }
         // A later hold replaces this deadline; the token keeps it to its own hold. A hand-off to the next swap starts the
         // next one's own limit: a run of swaps faster than the limit keeps one view on screen and never shows the views it
@@ -207,11 +210,11 @@ public final class PanePaintHold {
 
     /// The short limit passed before `incoming` painted: the pages still waiting in it stand in with their pictures
     /// (``standsIn(_:)``) and it shows now, in one frame. When one has no picture, it shows when it paints, or `rest`
-    /// later as ``limitPassed(_:)`` says.
+    /// later as ``limitPassed(_:)`` says (now, with no `rest` left: a swap past its run's limit waits as any hold's does).
     private func firstLimitPassed(_ token: UInt64, rest: Duration) {
         guard holding, self.token == token, let incoming else { return }
-        guard Self.standsIn(incoming) || rest <= .zero else {
-            return deadline.schedule(after: rest) { @MainActor [weak self] in self?.limitPassed(token) }
+        guard Self.standsIn(incoming) else {
+            return rest > .zero ? deadline.schedule(after: rest, { @MainActor [weak self] in self?.limitPassed(token) }) : limitPassed(token)
         }
         end(token)
     }
@@ -219,13 +222,9 @@ public final class PanePaintHold {
     /// ``limit`` passed before `incoming` painted. One that has drawn nothing would show now as an empty pane or a
     /// page's loading cover: a hold with `frames` keeps the view before it until it draws, ``firstDrawLimit`` at most,
     /// under a cover that shows a loading mark and takes the pointer (``PaintHoldWaitCover``), its unpainted pages
-    /// drawing out of sight from here on (``drawUnpaintedUnseen(in:)``). Any other shows as it is, as before, and so
-    /// does every one when a close made the swap or the kept view is going for good (`endsAtLimit`,
-    /// ``keptLeaves(_:)``): a close is not made to wait for a draw.
+    /// drawing out of sight from here on (``drawUnpaintedUnseen(in:)``). Any other shows as it is, as before.
     private func limitPassed(_ token: UInt64) {
-        guard holding, self.token == token, frames != nil, !endsAtLimit, leaving !== outgoing, let incoming, let host = incoming.superview,
-              let bound = firstDrawLimit, bound > Self.limit, Self.drewNothing(incoming) else { return end(token) }
-        waitCover = PaintHoldWaitCover.lay(over: incoming, in: host)
+        guard holding, self.token == token, let incoming, let bound = firstDrawLimit, covers(incoming) else { return end(token) }
         drawUnpaintedUnseen(in: incoming)
         deadline.schedule(after: bound - Self.limit) { @MainActor [weak self] in self?.end(token) }
     }
@@ -284,12 +283,11 @@ public final class PanePaintHold {
     }
 
     /// `view`, which this hold keeps, is going for good: a closed workspace, whose teardown waits for the hold's end
-    /// (``afterHold(of:_:)``). The hold, and any it is handed on to, ends at ``limit`` as it always did, whatever its
-    /// incoming view has drawn; one already past ``limit`` ends in the next turn.
+    /// (``afterHold(of:_:)``). Noted only: the hold, and any it is handed on to, still waits for its incoming view's
+    /// first draw (``firstDrawLimit`` at most), and the teardown runs at its end.
     func keptLeaves(_ view: NSView) {
         guard kept === view else { return }
         leaving = view
-        if waitCover != nil { deadline.schedule(after: .zero) { @MainActor [weak self, token] in self?.end(token) } }
     }
 
     /// A newer swap that waits too takes over: the incoming view, which never
@@ -325,15 +323,15 @@ public final class PanePaintHold {
         return true
     }
 
-    /// Cancels an active hold on teardown without invoking callbacks, freeing timers and view refs.
+    /// Cancels an active hold on teardown, freeing timers and view refs: no release or end runs, what waited for its end does.
     public func cancel() {
         token &+= 1; holding = false; deadline.cancel()
-        release = nil; ended = nil; afterEnd = []
+        release = nil; ended = nil; let after = afterEnd; afterEnd = [] // a window closed mid-hold: its closed workspace's teardown, its tabs' release
         releasePlace(); showUnseen()
         #if DEBUG || CMUX_BENCH_HOOKS
         journalEnd("cancel", incoming: incoming)
         #endif
-        incoming?.alphaValue = 1; outgoing = nil; incoming = nil
+        incoming?.alphaValue = 1; outgoing = nil; incoming = nil; after.forEach { $0() }
     }
 
     /// Ends the hold (only hold `token`, when given): the outgoing view goes
