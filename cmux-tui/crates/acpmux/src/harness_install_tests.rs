@@ -116,5 +116,7 @@ fn an_unusable_launcher_is_not_an_install() {
     let path = dir.path().join("opencode");
     std::fs::write(&path, "#!/bin/sh\nexit 126\n").unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(result_line("opencode", &path).is_err());
+    for id in ["opencode", "muse"] {
+        assert!(result_line(id, &path).is_err(), "{id}");
+    }
 }
