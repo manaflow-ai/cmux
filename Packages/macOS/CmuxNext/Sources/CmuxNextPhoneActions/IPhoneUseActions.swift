@@ -1,3 +1,4 @@
+public import AppKit
 public import CmuxNextActions
 import CmuxNextCompat
 public import CmuxNextPhone
@@ -9,12 +10,14 @@ public struct IPhoneUseActions {
     public init() {}
     /// Wires iPhone Use once at launch: the setting the rules read, the approval card, the drivers, the saved
     /// approvals, and `activityChanged` (the menu bar's list) whenever the driven phones change.
+    /// `window`: the cmux window in front, which the approval card shows over (``IPhoneUseApprovalPrompt``).
     public static func wire(_ phones: PhoneService, mode: @escaping @MainActor () -> IPhoneUseMode,
+                            window: @escaping @MainActor () -> NSWindow? = { nil },
                             activityChanged: @escaping @MainActor () -> Void) {
         let use = phones.iPhoneUse
         use.mode = mode
         // The session's question closures own the card for the app's life.
-        IPhoneUseApprovalPrompt().follow(use)
+        IPhoneUseApprovalPrompt(window: window).follow(use)
         phones.drivers.registerBuiltIns()
         // task-owner: the app's life; reads the saved approvals once.
         Task { await use.loadSaved() }
