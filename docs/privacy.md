@@ -64,6 +64,15 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
   records automatically 30 days after they arrive (retention of `cmux-ios-telemetry-prod` and `-preview`, set
   2026-12-08), and the policy says so; a deletion request that quotes the diagnostic code (founders@cmux.com) is
   honored sooner.
+  Accounts of the cmux team itself (a verified `manaflow.ai` email; no one else, whatever the build) also send a
+  session timeline (`cmux-next-ios/docs/OBSERVABILITY.md`, "Session timeline"), on in production since 2026-12-11:
+  one record per step of the app's connection to a Mac (launch, network change, dial, link, channel, request, list
+  load, banner), from the iPhone and from that account's Mac. It is stored with the account id, holds the same kind
+  of fields as the records above (numbers, flags, fixed codes, and hashes of ids; never content, names, paths or free
+  text), goes to the same store with the same 30 day deletion, is capped at 4 MB a day per device, and stops when the
+  person turns off Record Session Timeline (Settings > Developer > Session Timeline), which also deletes what the
+  device kept. The service decides who may send it from the account's verified email and refuses the records from
+  every other account.
   Crash, hang and out-of-memory reports go to the iPhone app's own Sentry project (`manaflow/cmux-next-ios`), whose
   address is a build setting (`CMUX_SENTRY_DSN`, never in the repository), so it has no row below. A report holds
   stack traces, the app's state (the `app`, `device`, `os`, `culture` and `runtime` contexts), device model and
@@ -274,7 +283,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `lh3.googleusercontent.com` | connects | images in agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
 | `linear.app` | connects | the Linear integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `mail.google.com` | connects | the Google integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
-| `mobile-api.cmux.dev` | connects | the iPhone pairing API (production), and the iPhone's diagnostic and usage records (see Telemetry) | iPhone pairing requests with your account token; diagnostic and usage records of numbers, flags and fixed codes, with no content, sent with your account token when you are signed in | when you pair an iPhone; diagnostic records: always for cmux team accounts and TestFlight builds, in the App Store build only when Share diagnostics is on | don't pair an iPhone; turn Share diagnostics off (cmux team accounts and TestFlight builds: not a setting) |
+| `mobile-api.cmux.dev` | connects | the iPhone pairing API (production), and the iPhone's diagnostic and usage records (see Telemetry) | iPhone pairing requests with your account token; diagnostic and usage records of numbers, flags and fixed codes, with no content, sent with your account token when you are signed in | when you pair an iPhone; diagnostic records: always for cmux team accounts and TestFlight builds, in the App Store build only when Share diagnostics is on; the session timeline: cmux team accounts at `manaflow.ai` only, from the iPhone and that account's Mac | don't pair an iPhone; turn Share diagnostics off (cmux team accounts and TestFlight builds: not a setting); the session timeline: turn Record Session Timeline off |
 | `models.dev` | connects | the public model list the daemon's live model catalog reads (new models in the model picker) | a plain download request, no account data | when the daemon refreshes its catalog | no setting yet |
 | `monitoring.googleapis.com` | connects | only `cmux vm pool` (the CI runner pool tool, run by cmux's own CI with its own Google Cloud credential): reads the pool instances' CPU use; never run by the app | the CI pool's own requests with cmux CI's credential | only `cmux vm pool`, run by cmux's own CI | the app never runs it |
 | `o4507547940749312.ingest.us.sentry.io` | connects | crash and error reports, scrubbed (below), only when telemetry is on | crash and error reports, scrubbed | only after you turn telemetry on | `app.sendAnonymousTelemetry` off (the default) |
@@ -476,7 +485,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `hf.co` | identifier | a git host name, so it is not shown as one of your computers |
 | `huggingface.co` | identifier | a git host name, so it is not shown as one of your computers |
 | `repl.co` | identifier | a shared hosting domain, so sites under it are told apart |
-| `manaflow.ai` | identifier | an email domain of the cmux team: an account under it gets the team's verbose connectivity diagnostics, and the iPhone app reports its major connectivity incidents to the cmux mobile service for the team's Slack; nothing is sent to the domain itself |
+| `manaflow.ai` | identifier | an email domain of the cmux team: an account under it gets the team's verbose connectivity diagnostics and sends the session timeline (see Telemetry), and the iPhone app reports its major connectivity incidents to the cmux mobile service for the team's Slack; nothing is sent to the domain itself |
 | `manaflow.com` | identifier | an email domain of the cmux team, as `manaflow.ai` |
 | `amazonaws.com` | identifier | a shared hosting domain, so sites under it are told apart |
 | `www.apple.com` | identifier | an XML or SVG namespace, never fetched |
