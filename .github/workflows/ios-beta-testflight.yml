@@ -84,7 +84,7 @@ jobs:
 
   # First, before anything builds or reads a secret: who started the run, and what it builds.
   guard:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: Guard (a maintainer cuts the RC, from feat-cmux-next)
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it off hosted overflow
@@ -581,7 +581,7 @@ jobs:
 
   # What to Test (no secrets): the person's text, or the changes since the last cmux β build.
   notes:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: What to Test (no secrets)
     needs: [guard, stamp]
     if: "!cancelled() && needs.guard.result == 'success' && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"

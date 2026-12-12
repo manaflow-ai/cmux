@@ -47,7 +47,7 @@ class IOSWorkflowDispatchRefTests(unittest.TestCase):
         triggers = workflow.get("on", workflow.get(True))
 
         self.assertIn("pull_request", triggers)
-        self.assertIn("merge_group", triggers)
+        self.assertNotIn("merge_group", triggers)
         self.assertIn("paths", triggers["pull_request"])
 
         ios_tests = workflow["jobs"]["ios-tests"]

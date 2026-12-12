@@ -160,10 +160,6 @@ class PathFilterTests(unittest.TestCase):
         events(document)["pull_request_target"]["paths"] = ["backend/**"]
         self.assertTrue(any("backend migrations applied" in f for f in self.check(document)))
 
-    def test_paths_ignore_on_merge_group_is_rejected(self) -> None:
-        document = self.backend_migrations()
-        events(document)["merge_group"]["paths-ignore"] = ["docs/**"]
-        self.assertTrue(any("`merge_group` with `paths-ignore`" in f for f in self.check(document)))
 
     def test_paths_on_push_is_allowed(self) -> None:
         # push never gates a pull request, so web-complexity-trusted.yml's

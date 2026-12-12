@@ -790,7 +790,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md
       - name: Is this runner's own Bun package cache warm
@@ -2387,7 +2387,7 @@ jobs:
   # checks nothing out and reads nothing the gates jobs wrote. A skipped
   # panic-ratchet (nothing to rejudge) does not fail it.
   post:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: post cmux-next/fast-gates
     needs: [resolve, fast-gates, panic-ratchet, compile-route, compile-rust, compile-ios-rust, cargo-locks, compile-swift-tests, compile-swift, compile-ts]
     # A valid receipt posted the status itself; an audited one is judged here again by the gates.

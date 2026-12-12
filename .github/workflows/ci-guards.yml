@@ -943,7 +943,7 @@ jobs:
       - name: Validate iOS package conventions for this change
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           python3 tests/test_ci_ios_conventions_diff.py
@@ -969,7 +969,7 @@ jobs:
       - name: Validate no new iOS loading placeholders
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           python3 tests/test_ci_ios_loading_placeholders.py
@@ -1047,7 +1047,7 @@ jobs:
       - name: Validate Python test execution registry
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         env:
-          CMUX_TEST_REGISTRY_BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || '' }}
+          CMUX_TEST_REGISTRY_BASE_REF: ${{ github.event.pull_request.base.ref || '' }}
         run: |
           set -euo pipefail
           args=()
@@ -1092,7 +1092,7 @@ jobs:
         # On a pull request, check --base also refuses a New or Improved
         # highlight nothing can picture (no clip spec, no gallery line).
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           failed=()
           check="python3 scripts/cmux-next/media/whats-new-clips.py check"
@@ -1169,7 +1169,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       # TypeScript is pinned exactly in agent-chat's devDependencies, so this
       # check uses the locked local compiler instead of fetching one at runtime.
@@ -2674,7 +2674,7 @@ jobs:
       - name: Validate a change adds no cache an untrusted job writes and a release job trusts
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         env:
-          CMUX_RELEASE_CACHE_TRUST_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          CMUX_RELEASE_CACHE_TRUST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 tests/test_ci_release_caches_trusted_writers.py
 
       - name: Validate rust-cache keeps self-hosted runners' ~/.cargo/bin
@@ -3989,7 +3989,7 @@ jobs:
           git merge-base origin/main HEAD
 
       - name: Bind package policy to synthetic merge base
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        if: ${{ github.event_name == 'pull_request' }}
         env:
           CHECKED_OUT_SHA: ${{ github.sha }}
         run: |

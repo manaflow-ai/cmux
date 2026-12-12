@@ -101,7 +101,7 @@ env:
 
 jobs:
   linux:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: linux
     # The land tier (#54886's condition, tests/test_head_tier.py land_tier_condition): a ready head into feat-cmux-next
     # runs this job only once it is handed to land (`ready-to-land` or `full-ci`), not on every push; then the label guard.
@@ -767,7 +767,7 @@ jobs:
   # push of a ready-to-land pull request skips this, and only the `labeled` event adding ready-to-land or full-ci runs
   # it, as CI_PR_LINUX_AT_LAND does for linux (pr_router.py ios_fast_at_land).
   ios-fast-runner:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: ios fast verdict runner
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-27-ios-fast-unset-switch.md
     # A pull request does not build the iPhone app. Nightly, iOS INTERNAL, and a push of feat-cmux-next do.

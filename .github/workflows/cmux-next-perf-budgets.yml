@@ -673,7 +673,7 @@ jobs:
             echo "the Mac pass in flight; its result starts a new run of this workflow."; } >> "$GITHUB_STEP_SUMMARY"
 
   linux:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: perf cron part (Linux) ${{ matrix.part }}
     needs: [ci-infra-overlay, plan]
     # A tick's parts (the plan's linux_matrix), or the one long part of a run of its own (inputs.linux_matrix, with

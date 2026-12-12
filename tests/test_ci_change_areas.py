@@ -1923,11 +1923,11 @@ def test_macos_test_references_fail_open_without_ci_workflow() -> None:
 
 
 def ci_router_trigger_problems(workflow: str) -> list[str]:
-    """Why ci.yml would not run its router on every pull request event and every merge group.
+    """Why ci.yml would not run its router on every pull request event.
 
     The only path filter allowed is the docs-only block scripts/ci/docs_only_paths.py writes under pull_request
-    (#47195): docs-only-fallback.yml calls ci.yml when that block could have skipped it wrongly. merge_group takes
-    no filter at all, since a merge group must always get its required checks."""
+    (#47195): docs-only-fallback.yml calls ci.yml when that block could have skipped it wrongly. There is no merge
+    queue, so no merge_group trigger (RFD 0217 cut row R27)."""
     spec = importlib.util.spec_from_file_location("docs_only_paths_for_router", ROOT / "scripts" / "ci" / "docs_only_paths.py")
     assert spec and spec.loader
     docs = importlib.util.module_from_spec(spec)
@@ -1944,10 +1944,8 @@ def ci_router_trigger_problems(workflow: str) -> list[str]:
     block = "\n".join(docs.block("    "))
     if "paths" in pull_request and block not in workflow:
         problems.append("the docs-only block drifted from scripts/ci/docs_only_paths.py")
-    if "merge_group" not in on:
-        problems.append("no merge_group trigger")
-    elif on["merge_group"] not in (None, "", {}):
-        problems.append(f"merge_group has a filter: {on['merge_group']!r}")
+    if "merge_group" in on:
+        problems.append("a merge_group trigger (RFD 0217 cut it: there is no merge queue)")
     if len(re.findall(r"(?m)^\s*paths:", workflow)) != workflow.count(docs.BEGIN):
         problems.append("a paths: filter outside the docs-only block")
     if re.search(r"(?m)^\s*paths-ignore:", workflow):
@@ -1955,14 +1953,13 @@ def ci_router_trigger_problems(workflow: str) -> list[str]:
     return problems
 
 
-def test_ci_router_runs_on_every_pr_and_merge_group() -> None:
+def test_ci_router_runs_on_every_pr() -> None:
     assert ci_router_trigger_problems(CI_WORKFLOW.read_text(encoding="utf-8")) == []
 
 
-def test_ci_router_trigger_check_catches_a_filtered_merge_group_or_extra_paths() -> None:
+def test_ci_router_trigger_check_catches_a_merge_group_or_extra_paths() -> None:
     workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert ci_router_trigger_problems(workflow.replace("  merge_group:\n", "  merge_group:\n    types: [checks_requested]\n", 1))
-    assert ci_router_trigger_problems(workflow.replace("  merge_group:\n", "", 1))
+    assert ci_router_trigger_problems(workflow.replace("  workflow_call:\n", "  merge_group:\n  workflow_call:\n", 1))
     assert ci_router_trigger_problems(workflow.replace("  workflow_call:\n", "  push:\n    paths: [\"x/**\"]\n  workflow_call:\n", 1))
     assert ci_router_trigger_problems(workflow.replace(", labeled, ready_for_review]", ", labeled, unlabeled, ready_for_review]", 1))
     assert ci_router_trigger_problems(workflow.replace(", ready_for_review]", "]", 1))
@@ -5392,7 +5389,7 @@ def test_history_guard_uses_shallow_synthetic_merge_parent() -> None:
     assert "github.event_name == 'workflow_dispatch'" in block
     assert "Bind package policy to synthetic merge base" in block
     assert "github.event_name == 'pull_request'" in block
-    assert "github.event_name == 'merge_group'" in block
+    assert "merge_group" not in block
     for guard_job in GUARD_JOBS:
         assert "fetch-depth: 0" not in workflow_job_block(guard_job, GUARD_WORKFLOW)
 

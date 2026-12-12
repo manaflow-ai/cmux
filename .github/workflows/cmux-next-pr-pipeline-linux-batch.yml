@@ -47,7 +47,7 @@ jobs:
       CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   linux:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     # Six machines, not one: about 84 steps at once on one 16-vCPU pool VM ran 11 of them past their bounds in the
     # first 15 minutes (job 141446000189, 11-29), its alone cargo builds were SIGKILLed, and the job before it ran out
     # of disk (141198680755). Each leg runs a sixth of the steps, split by bound (ci_steps.py shard_of; CI_RUN_SHARD
