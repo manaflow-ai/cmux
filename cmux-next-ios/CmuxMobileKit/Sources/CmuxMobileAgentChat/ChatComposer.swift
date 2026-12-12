@@ -61,6 +61,10 @@ struct ChatComposer: View {
     @Environment(\.chatPromptSent) private var promptSent
     /// Where the draft is drawn, read as it is sent: the message flies from there (`ChatSendMotion`).
     @State private var fieldProbe = ChatComposerFieldProbe()
+    /// A message that starts a turn was just sent and the chat does not show its turn as running
+    /// yet (the store takes the shown turn in a main-actor turn later): the send button is Stop
+    /// already (`shownPrimary`).
+    @State private var sentAwaitsTurn = false
     @State private var planMode = false
     /// Accessibility sizes give the model pill its own row (`card`).
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -131,6 +135,8 @@ struct ChatComposer: View {
             if focused { expandRequested = false }
         }
         .onAppear { if expandOnAppear { expand() } }
+        // The sent message's turn runs: the button is the running turn's Stop from here on.
+        .onChange(of: store.isRunningSteady) { _, running in if running, sentAwaitsTurn { sentAwaitsTurn = false } }
         #if DEBUG
         .task {
             let arguments = ProcessInfo.processInfo.arguments
@@ -329,10 +335,10 @@ struct ChatComposer: View {
                 // with nothing: the send arrow comes with a draft, as ChatGPT's does. Both grow in
                 // and fade, and shrink and fade out (`composerSendTransition`, T18): the voice
                 // button and send cross-fade in the same trailing place.
-                if primaryState == .empty || primaryState == .stop, voice.isAvailable {
+                if shownPrimary == .empty || shownPrimary == .stop, voice.isAvailable {
                     voiceButton.composerSendTransition()
                 }
-                if primaryState != .empty { primaryButton.composerSendTransition() }
+                if shownPrimary != .empty { primaryButton.composerSendTransition() }
             }
             // The row makes room for the send button on the same spring, so the context ring
             // beside it glides rather than jumps; with Reduce Motion it moves at once and only
@@ -688,7 +694,7 @@ struct ChatComposer: View {
     /// What the row's trailing controls are: the send button shown or not, and voice beside it.
     /// Changes of it animate the row (stop to queue is the same button, which animates its own fill).
     private var sendSlot: [Bool] {
-        [primaryState != .empty, (primaryState == .empty || primaryState == .stop) && voice.isAvailable]
+        [shownPrimary != .empty, (shownPrimary == .empty || shownPrimary == .stop) && voice.isAvailable]
     }
 
     private var primaryState: PrimaryState {
@@ -705,7 +711,7 @@ struct ChatComposer: View {
         return Button {
             voice.toggle(source)
         } label: {
-            let style = ComposerVoiceStyle(primaryIsVisible: primaryState == .stop, active: active)
+            let style = ComposerVoiceStyle(primaryIsVisible: shownPrimary == .stop, active: active)
             Image(systemName: "waveform")
                 .font(.system(size: style.isFilled ? 15 : 17, weight: style.isFilled ? .semibold : .regular))
                 .foregroundStyle(active ? Color.cmuxMobileOnAccent : Color.primary)
@@ -721,7 +727,7 @@ struct ChatComposer: View {
     }
 
     private var primaryButton: some View {
-        let state = primaryState
+        let state = shownPrimary
         return Button {
             switch state {
             case .stop: store.cancel()
@@ -804,7 +810,34 @@ struct ChatComposer: View {
             ChatSentPrompt(promptID: $0, text: trimmed, hasAttachments: hadAttachments, textOrigin: origin,
                            opensTurn: opensTurn, at: CACurrentMediaTime())
         })
+        if promptID != nil, opensTurn { holdStopUntilTheTurnRuns() }
         if CmuxMobilePreferences.dismissKeyboardAfterSend() { focus.wrappedValue = false }
+    }
+
+    /// What the send button shows: `primaryState`, and Stop from the tap that sent a message
+    /// which starts a turn until that turn runs.
+    ///
+    /// The field empties in the tap's update and the turn shows as running a main-actor turn
+    /// later. In between `primaryState` is `.empty`, so the send button was taken out of the row
+    /// and Stop put in as a new view a few milliseconds later, while the composer was collapsing
+    /// under the keyboard going down: SwiftUI drew the new button from the row's leading edge and
+    /// moved it to the trailing end over the collapse (a real Mac and iPhone, 2026-12-12: the
+    /// circle over "Reply…" at the composer's left for 200 ms). Before messages showed at once
+    /// the turn started after the collapse had ended, so the base never drew this. Held, the
+    /// button is one view from the tap on: the arrow becomes the stop square where it is.
+    private var shownPrimary: PrimaryState {
+        let state = primaryState
+        return state == .empty && sentAwaitsTurn ? .stop : state
+    }
+
+    private func holdStopUntilTheTurnRuns() {
+        guard !store.isRunningSteady else { return }
+        sentAwaitsTurn = true
+        // A message no turn takes (refused, or come back to the composer) gets its button back.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            sentAwaitsTurn = false
+        }
     }
 
     // MARK: Attachments, queue, slash commands
