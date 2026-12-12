@@ -312,6 +312,8 @@ extension LiveCoordinator {
             let known = macID.map(WorkspaceSync.pagedBefore) ?? false
             return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
                                                                                         pages: pages, known: known,
+                                                                                        since: macID.flatMap(WorkspaceSync.heldCursor),
+                                                                                        snapshot: macID.map(WorkspaceSync.snapshotsFirstPage) ?? false,
                                                                                         compressed: !args.isEmpty)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
