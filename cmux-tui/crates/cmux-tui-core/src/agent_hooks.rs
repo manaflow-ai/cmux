@@ -373,6 +373,17 @@ pub fn stamp_agent_hook_observed_now(ingress: &mut JournalIngress) {
     }
 }
 
+/// `normalized.supervisor` of a hook whose launch a supervisor compacts itself.
+pub const SUPERVISOR_MANAGED: &str = "managed";
+
+/// Stamp that a supervisor runs the agent's launch and compacts it (`normalized.supervisor`, e.g.
+/// [`SUPERVISOR_MANAGED`]): the daemon's terminal warm compaction leaves such a session to it.
+pub fn stamp_agent_hook_supervisor(ingress: &mut JournalIngress, supervisor: &str) {
+    if let Some(normalized) = ingress.payload.get_mut("normalized").and_then(Value::as_object_mut) {
+        normalized.insert("supervisor".into(), Value::String(supervisor.into()));
+    }
+}
+
 /// Stamp the original observation time when a plugin replays an unconfirmed handoff.
 pub fn stamp_agent_hook_observed_at(ingress: &mut JournalIngress, observed_at_ms: u64) {
     if let Some(normalized) = ingress.payload.get_mut("normalized").and_then(Value::as_object_mut) {

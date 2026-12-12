@@ -33,6 +33,7 @@
 //! - it has not already compacted after that request.
 //!
 //! Other harnesses (Codex, OpenCode, ...) arm nothing: their transcripts name no cache expiry.
+//! Nor does a Claude whose launch a supervisor already compacts ([`command_for`]).
 //!
 //! The timer: one thread, started with the daemon ([`Mux::start_terminal_warm_compact`]), holding
 //! only a weak reference to the mux; a command channel carries finished turns to it, and the
@@ -483,35 +484,9 @@ impl Mux {
         ingress: &crate::JournalIngress,
         terminal: &TerminalPublicId,
     ) {
-        let command = match ingress.kind.as_str() {
-            "agent.turn.completed" => {
-                let payload = &ingress.payload;
-                if payload.pointer("/adapter/id").and_then(Value::as_str) != Some("claude") {
-                    return;
-                }
-                let normalized = payload.get("normalized");
-                let Some(transcript) = normalized
-                    .and_then(|n| n.get("transcript_path"))
-                    .and_then(Value::as_str)
-                    .filter(|path| !path.is_empty())
-                else {
-                    return;
-                };
-                Command::TurnEnded {
-                    terminal: terminal.clone(),
-                    session: normalized
-                        .and_then(|n| n.get("agent_session_id"))
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    transcript: PathBuf::from(transcript),
-                }
-            }
-            "agent.turn.started" | "agent.session.started" | "agent.session.ended" => {
-                Command::Forget(terminal.clone())
-            }
-            _ => return,
-        };
-        self.send_terminal_warm_compact(command);
+        if let Some(command) = command_for(&ingress.kind, &ingress.payload, terminal) {
+            self.send_terminal_warm_compact(command);
+        }
     }
 
     /// The terminal was removed: the timer forgets it (`purge_terminal_side_tables`).
@@ -541,6 +516,45 @@ impl Mux {
             return None;
         }
         self.surface(record.surface)
+    }
+}
+
+/// What a committed agent hook tells the timer, if anything.
+///
+/// A Claude whose hook names a supervisor (`normalized.supervisor`, which the hook helper stamps
+/// when the launch's supervisor compacts its idle prompt itself) is forgotten instead of armed:
+/// arming here too would compact one session twice (cmux#56072).
+fn command_for(kind: &str, payload: &Value, terminal: &TerminalPublicId) -> Option<Command> {
+    match kind {
+        "agent.turn.completed" => {
+            if payload.pointer("/adapter/id").and_then(Value::as_str) != Some("claude") {
+                return None;
+            }
+            let normalized = payload.get("normalized");
+            if normalized
+                .and_then(|n| n.get("supervisor"))
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
+            {
+                return Some(Command::Forget(terminal.clone()));
+            }
+            let transcript = normalized
+                .and_then(|n| n.get("transcript_path"))
+                .and_then(Value::as_str)
+                .filter(|path| !path.is_empty())?;
+            Some(Command::TurnEnded {
+                terminal: terminal.clone(),
+                session: normalized
+                    .and_then(|n| n.get("agent_session_id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                transcript: PathBuf::from(transcript),
+            })
+        }
+        "agent.turn.started" | "agent.session.started" | "agent.session.ended" => {
+            Some(Command::Forget(terminal.clone()))
+        }
+        _ => None,
     }
 }
 

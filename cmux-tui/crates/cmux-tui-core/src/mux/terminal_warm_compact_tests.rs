@@ -478,3 +478,52 @@ fn the_compacted_record_follows_the_terminal() {
     timer.turn_ended(&terminal(3), Some(armed_for(&fake, start)));
     assert!(timer.already_compacted(&terminal(3), "msg_1"));
 }
+
+fn stop_payload(supervisor: Option<&str>) -> Value {
+    let mut normalized = json!({"transcript_path":"/tmp/t.jsonl","agent_session_id":"s-1"});
+    if let Some(supervisor) = supervisor {
+        normalized["supervisor"] = json!(supervisor);
+    }
+    json!({"adapter":{"id":"claude"},"normalized":normalized})
+}
+
+/// cmux#56072: a plain terminal `claude` arms on its Stop; one `sr2 claude` supervises is left
+/// to sr2's own idle `/compact` (subrouter-internal#108), so one session never compacts twice.
+#[test]
+fn a_plain_claude_arms_and_an_sr2_supervised_one_is_left_to_sr2() {
+    let id = terminal(1);
+    match command_for("agent.turn.completed", &stop_payload(None), &id) {
+        Some(Command::TurnEnded { terminal, session, transcript }) => {
+            assert_eq!(terminal, id);
+            assert_eq!(session.as_deref(), Some("s-1"));
+            assert_eq!(transcript, PathBuf::from("/tmp/t.jsonl"));
+        }
+        other => panic!("plain claude should arm, got {other:?}"),
+    }
+    let sr2 = stop_payload(Some(crate::agent_hooks::SUPERVISOR_MANAGED));
+    assert!(matches!(
+        command_for("agent.turn.completed", &sr2, &id),
+        Some(Command::Forget(terminal)) if terminal == id
+    ));
+    let codex = json!({"adapter":{"id":"codex"},"normalized":{"transcript_path":"/tmp/t"}});
+    assert!(command_for("agent.turn.completed", &codex, &id).is_none());
+    assert!(matches!(command_for("agent.turn.started", &json!({}), &id), Some(Command::Forget(_))));
+    assert!(command_for("agent.tool.started", &stop_payload(None), &id).is_none());
+}
+
+#[test]
+fn the_supervisor_stamp_lands_in_normalized() {
+    let mut ingress = crate::agent_hook_journal_ingress(
+        "claude",
+        "Stop",
+        Some(&terminal(1).to_string()),
+        json!({"session_id":"s-1","transcript_path":"/tmp/t.jsonl"}),
+    )
+    .unwrap();
+    crate::stamp_agent_hook_supervisor(&mut ingress, crate::SUPERVISOR_MANAGED);
+    assert_eq!(ingress.kind, "agent.turn.completed");
+    assert!(matches!(
+        command_for(&ingress.kind, &ingress.payload, &terminal(1)),
+        Some(Command::Forget(_))
+    ));
+}
