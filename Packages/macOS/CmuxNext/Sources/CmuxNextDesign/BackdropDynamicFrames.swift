@@ -1,5 +1,6 @@
 public import Foundation
 import ImageIO
+import CmuxNextDesignTokens
 
 /// How a dynamic macOS wallpaper changes (`appearance.backgroundDynamic`).
 public nonisolated enum BackdropDynamicMode: String, CaseIterable, Sendable {
@@ -12,15 +13,15 @@ public nonisolated enum BackdropDynamicMode: String, CaseIterable, Sendable {
 /// The frame schedule of a dynamic HEIC, read from its `apple_desktop` metadata once per file and
 /// cached: sun positions (`solar`), fractions of the day (`h24`), and its light and dark frames
 /// (`apr`, and the `ap` pair the other two carry).
-public nonisolated struct BackdropDynamicFrames: Equatable, Sendable {
+public nonisolated struct BackdropDynamicFrames: Equatable, Sendable, Encodable {
     /// A frame shown while the sun is nearest this position.
-    public struct SolarFrame: Equatable, Sendable {
+    public struct SolarFrame: Equatable, Sendable, Encodable {
         public let position: SunPosition
         public let index: Int
     }
 
     /// A frame shown from this fraction of the local day (0 midnight, 0.5 noon).
-    public struct ClockFrame: Equatable, Sendable {
+    public struct ClockFrame: Equatable, Sendable, Encodable {
         public let time: Double
         public let index: Int
     }
@@ -32,20 +33,10 @@ public nonisolated struct BackdropDynamicFrames: Equatable, Sendable {
     public let dark: Int
 
     /// The frame of `date`: the sun's nearest position for a solar picture, the latest clock
-    /// frame for an h24 one, else the light frame while the sun is above ``SunPosition/darkAltitude``.
+    /// frame for an h24 one, else the light frame while the sun is above ``SunPosition/darkAltitude``
+    /// (cmux-design-core's `wallpaper.dynamicFrame`).
     public func frame(at date: Date, location: BackdropLocation, calendar: Calendar) -> Int {
-        if !solar.isEmpty {
-            let sun = location.sunPosition(at: date)
-            return solar.min { $0.position.angle(to: sun) < $1.position.angle(to: sun) }?.index ?? light
-        }
-        if !clock.isEmpty {
-            let wall = calendar.dateComponents([.hour, .minute, .second], from: date)
-            let fraction = Double((wall.hour ?? 0) * 3_600 + (wall.minute ?? 0) * 60 + (wall.second ?? 0)) / 86_400
-            let sorted = clock.sorted { $0.time < $1.time }
-            // Before the first frame of the day: the last one, from the evening before.
-            return (sorted.last { $0.time <= fraction } ?? sorted.last)?.index ?? light
-        }
-        return location.sunPosition(at: date).isDark ? dark : light
+        DesignCore.value("wallpaper.dynamicFrame", FramesAsk(self, date, location, calendar), else: light)
     }
 
     /// The frames of the picture at `url` (its metadata only, no decode); nil for a file without
@@ -80,9 +71,10 @@ public nonisolated struct BackdropDynamicFrames: Equatable, Sendable {
     }
 
     /// When the frame shown after `date` next changes, to the second; nil when it holds for the
-    /// next two days (or `frame` never changes).
+    /// next two days (or `frame` never changes). cmux-design-core's `wallpaper.dynamicNextChange`.
     public func nextChange(after date: Date, location: BackdropLocation, calendar: Calendar) -> Date? {
-        Self.nextChange(after: date) { frame(at: $0, location: location, calendar: calendar) }
+        DesignCore.value("wallpaper.dynamicNextChange", FramesAsk(self, date, location, calendar), as: Double?.self, else: nil)
+            .map(Date.init(timeIntervalSince1970:))
     }
 
     /// The first instant after `date` where `value` differs from its value at `date`: stepped in
@@ -103,5 +95,20 @@ public nonisolated struct BackdropDynamicFrames: Equatable, Sendable {
             low = high
         }
         return nil
+    }
+}
+
+/// The `{frames, t, location, zone}` request of the dynamic frame ops.
+private nonisolated struct FramesAsk: Encodable {
+    let frames: BackdropDynamicFrames
+    let t: Double
+    let location: BackdropLocation
+    let zone: BackdropZone
+
+    init(_ frames: BackdropDynamicFrames, _ date: Date, _ location: BackdropLocation, _ calendar: Calendar) {
+        self.frames = frames
+        t = date.timeIntervalSince1970
+        self.location = location
+        zone = BackdropZone(calendar.timeZone, around: date)
     }
 }
