@@ -425,3 +425,36 @@ export function useVideoInfo(
     return probing || framing || hearing;
   }).length;
 }
+
+// DEBUG-ONLY (never merged): times a granted local video through the page host as the tile's click does.
+if (typeof window !== "undefined") {
+  const run = async (round: number) => {
+    const { loadPlayableMedia } = await import("../chips/replyMediaModel");
+    const t0 = performance.now();
+    const url = await loadPlayableMedia("/Users/cmux/cmuxclips/clip-b.mov");
+    const t1 = performance.now();
+    if (!url) {
+      void fetch(`cmux-page://cmux.agent/__media/dbg-r${round}-nourl.mov`).catch(() => {});
+      return;
+    }
+    const video = document.createElement("video");
+    video.muted = true;
+    video.preload = "auto";
+    video.style.cssText = "position:fixed;left:0;top:0;width:320px;height:180px;z-index:99999";
+    const done = new Promise<string>((resolve) => {
+      video.addEventListener("loadeddata", () => resolve("frame"));
+      video.addEventListener("error", () => resolve("error"));
+      setTimeout(() => resolve("stall"), 16000);
+    });
+    video.src = url;
+    document.body.appendChild(video);
+    const how = await done;
+    const t2 = performance.now();
+    void fetch(
+      `cmux-page://cmux.agent/__media/dbg-r${round}-${how}-url${Math.round(t1 - t0)}-frame${Math.round(t2 - t1)}.mov`,
+    ).catch(() => {});
+    video.remove();
+  };
+  setTimeout(() => void run(1), 8000);
+  setTimeout(() => void run(2), 30000);
+}
