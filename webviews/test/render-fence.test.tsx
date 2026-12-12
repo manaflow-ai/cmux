@@ -81,7 +81,7 @@ test("a closed cmux-render fence draws as a render card named by its page's titl
   const card = host.querySelector(".acpmux-render-card");
   expect(card).not.toBeNull();
   expect(card!.querySelector(".acpmux-render-card-title")?.textContent).toBe("Desk clamp");
-  // Nothing runs until the reader presses Run, as for a render tool call.
+  // Nothing runs until the reader presses Run, as for a render tool call in the WebKit pane.
   expect(host.querySelector("iframe")).toBeNull();
   act(() => button("Run")!.click());
   const frame = host.querySelector("iframe")!;

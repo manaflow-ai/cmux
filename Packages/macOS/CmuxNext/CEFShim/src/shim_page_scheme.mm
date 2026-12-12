@@ -482,24 +482,6 @@ class PageFactory : public CefSchemeHandlerFactory {
       frame_url = frame->GetURL().ToString();
       if (CefRefPtr<CefFrame> parent = frame->GetParent()) parent_url = parent->GetURL().ToString();
     }
-    const std::string url = request->GetURL().ToString();
-    if (IsArtifactFrameURL(url)) {
-      if (domain_ != "cmux.agent" || request->GetMethod().ToString() != "GET" ||
-          request->GetResourceType() != RT_SUB_FRAME ||
-          ArtifactNavigationRefused(main_frame, frame_url, parent_url, url)) {
-        static char kBody[] = "Forbidden";
-        return Respond(403, "Forbidden", "text/plain", Headers(), kBody, sizeof(kBody) - 1);
-      }
-      CefResponse::HeaderMap headers;
-      headers.emplace("Content-Security-Policy", kArtifactCSP);
-      headers.emplace("Permissions-Policy", kArtifactPermissionsPolicy);
-      headers.emplace("Cache-Control", "no-store");
-      headers.emplace("X-Content-Type-Options", "nosniff");
-      headers.emplace("Referrer-Policy", "no-referrer");
-      // A cross-origin isolated chat (OwnRendererHeaders) loads this frame only with a COEP of its own.
-      for (auto& [name, value] : OwnRendererHeaders(domain_, false, 0, 0)) headers.emplace(name, value);
-      return Respond(200, "OK", "text/html", headers, kArtifactDocument, sizeof(kArtifactDocument) - 1);
-    }
     // An agent chat's top document is answered after one UI turn: whether it gets a renderer of its
     // own is the app's word (OwnRendererHeaders), and the app may name the browser in the turn that
     // created it.
@@ -608,6 +590,49 @@ class PageFactory : public CefSchemeHandlerFactory {
   IMPLEMENT_REFCOUNTING(PageFactory);
 };
 
+// The artifact frame's host (kArtifactFrameHost): it answers only the exact bootstrap document, to a
+// GET for a sub frame that ArtifactNavigationRefused admits (an empty direct child of the agent page
+// or the Artifacts page), and refuses everything else. Its own host is its own site, so Chromium puts
+// the frame in a renderer apart from the chat's. Stateless, so Create may run on any thread.
+class ArtifactFrameFactory : public CefSchemeHandlerFactory {
+ public:
+  CefRefPtr<CefResourceHandler> Create(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString&,
+                                       CefRefPtr<CefRequest> request) override {
+    const bool main_frame = request->GetResourceType() == RT_MAIN_FRAME;
+    std::string frame_url;
+    std::string parent_url;
+    if (frame) {
+      frame_url = frame->GetURL().ToString();
+      if (CefRefPtr<CefFrame> parent = frame->GetParent()) parent_url = parent->GetURL().ToString();
+    }
+    const std::string url = request->GetURL().ToString();
+    if (url != kArtifactFrameURL || request->GetMethod().ToString() != "GET" ||
+        request->GetResourceType() != RT_SUB_FRAME || ArtifactNavigationRefused(main_frame, frame_url, parent_url, url)) {
+      static char kBody[] = "Forbidden";
+      CefResponse::HeaderMap headers;
+      headers.emplace("X-Content-Type-Options", "nosniff");
+      return new CefStreamResourceHandler(403, "Forbidden", "text/plain", headers,
+                                          CefStreamReader::CreateForData(kBody, sizeof(kBody) - 1));
+    }
+    CefResponse::HeaderMap headers;
+    headers.emplace("Content-Security-Policy", kArtifactCSP);
+    headers.emplace("Permissions-Policy", kArtifactPermissionsPolicy);
+    headers.emplace("Cache-Control", "no-store");
+    headers.emplace("X-Content-Type-Options", "nosniff");
+    headers.emplace("Referrer-Policy", "no-referrer");
+    // A cross-origin isolated chat (OwnRendererHeaders) loads this frame only with a COEP of its own,
+    // and, the frame being on another site now, only when its answer may be embedded cross-origin.
+    // Who may embed it is still only frame-ancestors (kArtifactCSP): the agent page and the Artifacts page.
+    for (auto& [name, value] : OwnRendererHeaders(kOwnRendererPageId, false, 0, 0)) headers.emplace(name, value);
+    headers.emplace("Cross-Origin-Resource-Policy", "cross-origin");
+    return new CefStreamResourceHandler(200, "OK", "text/html", headers,
+                                        CefStreamReader::CreateForData(kArtifactDocument, sizeof(kArtifactDocument) - 1));
+  }
+
+ private:
+  IMPLEMENT_REFCOUNTING(ArtifactFrameFactory);
+};
+
 // Page id -> its factory (UI thread).
 std::map<std::string, CefRefPtr<PageFactory>>& pages() {
   static std::map<std::string, CefRefPtr<PageFactory>> map;
@@ -622,6 +647,7 @@ void StopDeferredPageRequests() { g_page_requests_stopping.store(true); }
 
 void RegisterPageSchemes(CefRefPtr<CefRequestContext> context) {
   if (!context) return;
+  context->RegisterSchemeHandlerFactory(kCmuxPageScheme, kArtifactFrameHost, new ArtifactFrameFactory());
   for (auto& [id, factory] : pages()) {
     context->RegisterSchemeHandlerFactory(kCmuxPageScheme, id, factory);
   }
@@ -629,6 +655,7 @@ void RegisterPageSchemes(CefRefPtr<CefRequestContext> context) {
 
 void InstallPageSchemes() {
   g_global_ready = true;
+  CefRegisterSchemeHandlerFactory(kCmuxPageScheme, kArtifactFrameHost, new ArtifactFrameFactory());
   for (auto& [id, factory] : pages()) {
     CefRegisterSchemeHandlerFactory(kCmuxPageScheme, id, factory);
   }

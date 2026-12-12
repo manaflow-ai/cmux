@@ -89,7 +89,7 @@ test("exact agent and artifacts page origins have native rendering; other origin
     locate(url);
     await draw("<p>trusted preview</p>");
     expect(button("Preview")).toBeDefined();
-    expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+    expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
   }
   // Keep the existing bundled agent host while refusing other hosts on that scheme.
   locate("cmux-agent://pane/index.html");
@@ -112,7 +112,7 @@ for (const url of trusted) {
     const passive = host.querySelector("iframe");
     expect(passive).not.toBeNull();
     // Inert markup goes to the shared host's offline frame, whose policy allows no connection.
-    expect(passive!.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+    expect(passive!.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
     expect(passive!.getAttribute("srcdoc")).toBeNull();
 
     const code = "<script>document.body.textContent='one'</script>";
@@ -121,7 +121,7 @@ for (const url of trusted) {
     expect(host.querySelector("iframe")).toBeNull();
     act(() => button("Run")!.click());
     const running = host.querySelector("iframe")!;
-    expect(running.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+    expect(running.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
     expect(running.getAttribute("sandbox")).toBe("allow-scripts");
     expect(running.getAttribute("srcdoc")).toBeNull();
 
@@ -129,7 +129,7 @@ for (const url of trusted) {
     act(() => root!.unmount());
     root = undefined;
     await draw(code);
-    expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+    expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
     await draw("<script>document.body.textContent='two'</script>");
     expect(button("Run")).toBeDefined();
     expect(host.querySelector("iframe")).toBeNull();
@@ -159,13 +159,13 @@ test("the shared preview independently enforces host capability and resets Run o
   }
   locate("cmux-page://cmux.artifacts/");
   drawPreview("<p>static preview</p>");
-  expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+  expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
   const code = "<script>document.title='shared'</script>";
   drawPreview(code);
   expect(host.querySelector("iframe")).toBeNull();
   act(() => button("Run")!.click());
   const frame = host.querySelector("iframe")!;
-  expect(frame.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+  expect(frame.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
   expect(frame.getAttribute("srcdoc")).toBeNull();
 
   const sent: unknown[] = [];
@@ -202,7 +202,7 @@ test("trusted native origins use the native endpoint even with a gallery-looking
     act(() => root!.render(<ArtifactPreview html="<script>void 0</script>" title="Preview" />));
     act(() => button("Run")!.click());
     const frame = host.querySelector("iframe")!;
-    expect(frame.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+    expect(frame.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
     expect(frame.getAttribute("srcdoc")).toBeNull();
   }
 });

@@ -1,10 +1,10 @@
 // Passive previews run public-safe markup in srcdoc. Explicit Run uses the native /artifact endpoint,
 // whose response CSP and navigation delegate also deny self-navigation (CSP cannot).
 export const ARTIFACT_FRAME_URL = "cmux-agent://render/artifact";
-export const SHARED_ARTIFACT_FRAME_URL = "cmux-page://cmux.agent/__artifact";
+export const SHARED_ARTIFACT_FRAME_URL = "cmux-page://cmux.render/__artifact";
 
-/// Only the native agent pane origins and the Artifacts page (which shares the agent page's opaque
-/// artifact host) provide the offline script frame. Other shared pages and web pages retain
+/// Only the native agent pane origins and the Artifacts page (which frames the same `cmux.render`
+/// endpoint) provide the offline script frame. Other shared pages and web pages retain
 /// source-only previews; the public gallery supplies its own fixture frame below.
 export function artifactFrameURL(): string | undefined {
   if (typeof location === "undefined") return undefined;

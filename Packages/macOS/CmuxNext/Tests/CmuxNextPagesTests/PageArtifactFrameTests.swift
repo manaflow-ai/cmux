@@ -8,7 +8,7 @@ struct PageArtifactFrameTests {
 
     @Test func artifactEndpointUsesOpaqueSandboxAndOneShotBootstrap() async throws {
         let handler = PageSchemeHandler(page: page, root: URL(fileURLWithPath: "/missing"), devServer: nil)
-        let url = try #require(URL(string: "cmux-page://cmux.agent/__artifact"))
+        let url = try #require(URL(string: "cmux-page://cmux.render/__artifact"))
         let reply = try #require(await handler.reply(to: url))
         #expect(reply.response.statusCode == 200)
         #expect(reply.response.value(forHTTPHeaderField: "Content-Security-Policy")?.contains("sandbox allow-scripts") == true)
@@ -17,11 +17,11 @@ struct PageArtifactFrameTests {
         #expect(reply.response.value(forHTTPHeaderField: "Content-Security-Policy")?.contains("frame-src 'none'") == true)
         #expect(reply.response.value(forHTTPHeaderField: "Content-Security-Policy")?.contains("form-action 'none'") == true)
         #expect(String(decoding: reply.body, as: UTF8.self).contains("cmux-render-ready"))
-        #expect(await handler.reply(to: URL(string: "cmux-page://cmux.agent/__artifact?copy=1")!) == nil)
+        #expect(await handler.reply(to: URL(string: "cmux-page://cmux.render/__artifact?copy=1")!) == nil)
     }
 
     @Test func artifactNavigationAllowsOnlyDirectBlankChildAndInitialSrcdoc() throws {
-        let endpoint = try #require(URL(string: "cmux-page://cmux.agent/__artifact"))
+        let endpoint = try #require(URL(string: "cmux-page://cmux.render/__artifact"))
         let pageURL = try #require(URL(string: "cmux-page://cmux.agent/"))
         let blank = try #require(URL(string: "about:blank"))
         let srcdoc = try #require(URL(string: "about:srcdoc"))

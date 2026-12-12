@@ -1,6 +1,6 @@
-// A render that names an earlier render's id updates that page in place (cx-ncc.94): the card the
-// first call drew shows the new page, the update draws no card of its own, the new page waits for
-// Run as any page does, and the side panel lists the earlier page as a previous version. The id is
+// A render that names an earlier render's id updates that page (cx-ncc.94): the page draws once, at
+// the newest call, with the new page (the earlier call draws nothing), the new page waits for Run as
+// any page does in the WebKit pane, and the side panel lists the earlier page as a previous version. The id is
 // the one `cmux mcp`'s render returns (cmux-tui tests/mcp_render_update.rs pins the same value).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
@@ -83,7 +83,7 @@ const button = (label: string) =>
 /// The transcript's render rows for `rows`, as the pane draws them.
 async function draw(rows: AcpmuxRow[], open?: (artifact: unknown) => void) {
   const { createRoot } = await import("react-dom/client");
-  const { RenderToolCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
+  const { RenderInlineToolCall } = await import("../src/agent-session/acpmux/conversation/RenderInline");
   const { RenderPages, renderPages } = await import("../src/agent-session/acpmux/conversation/renderCall");
   const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
   root ??= createRoot(host);
@@ -93,7 +93,7 @@ async function draw(rows: AcpmuxRow[], open?: (artifact: unknown) => void) {
         <RenderPages.Provider value={renderPages(rows)}>
           {rows.flatMap((row) => {
             const tool = row.items?.[0]?.tool;
-            return tool ? [<RenderToolCard key={row.id} tool={tool} />] : [];
+            return tool ? [<RenderInlineToolCall key={row.id} tool={tool} />] : [];
           })}
         </RenderPages.Provider>
       </ArtifactContext.Provider>,
@@ -104,7 +104,7 @@ async function draw(rows: AcpmuxRow[], open?: (artifact: unknown) => void) {
 const cards = () => [...host.querySelectorAll(".acpmux-render-card")];
 const title = () => cards()[0]?.querySelector(".acpmux-render-card-title")?.textContent;
 
-test("a render naming an earlier render's id updates that card in place, and the new page waits for Run", async () => {
+test("a render naming an earlier render's id updates that page, and the new page waits for Run", async () => {
   await draw([original]);
   expect(cards()).toHaveLength(1);
   expect(title()).toBe("Desk clamp");

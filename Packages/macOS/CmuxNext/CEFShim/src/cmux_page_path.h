@@ -319,8 +319,9 @@ inline std::vector<std::pair<std::string, std::string>> PageResponseHeaders(cons
 // alone isolates nothing (the new browsing context group finds the same SiteInfo's renderer).
 //
 // An isolated document may embed only frames and workers that answer with a COEP of their own, so
-// every other `cmux.agent` response (the page's module workers, its `__artifact` frame) carries
-// `Cross-Origin-Embedder-Policy: credentialless`; for a shared chat that only keeps those workers'
+// every other `cmux.agent` response (the page's module workers) carries
+// `Cross-Origin-Embedder-Policy: credentialless`, and the artifact frame on `cmux.render` answers
+// with the same COEP plus `Cross-Origin-Resource-Policy: cross-origin` (shim_page_scheme.mm); for a shared chat that only keeps those workers'
 // own cross-origin no-cors requests uncredentialed. A top document of another chat gets nothing.
 //
 // `owner_browser_id` is the browser the app names (cmux_shim_page_own_renderer): the most recently

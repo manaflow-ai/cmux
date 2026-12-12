@@ -1,4 +1,4 @@
-// The render frame's stylesheet (RenderCard.tsx hands it over; AgentPaneRenderFrame.swift puts it
+// The render frame's stylesheet (RenderCard.tsx and RenderInline.tsx hand it over; AgentPaneRenderFrame.swift puts it
 // first in the page's head). It gives the page the pane's theme as `--cmux-*` variables and a base
 // stylesheet, so a page with no CSS of its own already reads as part of the chat: the pane's font,
 // type scale, links, headings, tables, buttons, inputs and code, in the pane's light or dark, on a
@@ -19,8 +19,15 @@ export const RENDER_TOKENS: ReadonlyArray<readonly [name: string, source: string
   ["--cmux-surface", "--agent-surface-elevated", "color-mix(in srgb, CanvasText 5%, transparent)"],
   ["--cmux-border", "--agent-border", "color-mix(in srgb, CanvasText 12%, transparent)"],
   ["--cmux-accent", "--agent-accent", "LinkText"],
+  // Status and diff colors, from the pane's terminal palette (shared/styles.css); the pane always
+  // sets them, so the fallback is only plain text.
+  ["--cmux-ok", "--agent-status-success", "CanvasText"],
+  ["--cmux-warn", "--agent-status-warning", "CanvasText"],
+  ["--cmux-danger", "--agent-danger", "CanvasText"],
+  ["--cmux-added", "--agent-diff-add", "CanvasText"],
+  ["--cmux-removed", "--agent-diff-del", "CanvasText"],
   ["--cmux-primary", null, "color-mix(in srgb, var(--cmux-text) 92%, transparent)"],
-  ["--cmux-primary-text", "--agent-on-accent", "light-dark(#fff, #141413)"],
+  ["--cmux-primary-text", "--agent-on-accent", "Canvas"],
   ["--cmux-control", null, "color-mix(in srgb, var(--cmux-text) 6%, transparent)"],
   ["--cmux-control-hover", null, "color-mix(in srgb, var(--cmux-text) 11%, transparent)"],
   ["--cmux-font", "--cv-font", "-apple-system, BlinkMacSystemFont, system-ui, sans-serif"],
@@ -81,7 +88,7 @@ const BASE = [
   ":where(button,input,select,textarea){font:inherit;color:inherit}",
   ":where(button,input[type=button],input[type=submit],input[type=reset]){min-height:26px;padding:0 11px;",
   "border:0;border-radius:var(--cmux-radius);font-weight:500;background:var(--cmux-control);",
-  `box-shadow:inset 0 0 0 1px var(--cmux-border);cursor:default;transition:background-color ${MOTION_MS.micro}ms ease-out,transform 80ms ease-out}`,
+  `box-shadow:inset 0 0 0 1px var(--cmux-border);cursor:default;transition:background-color ${MOTION_MS.micro}ms ease-out,transform ${MOTION_MS.quick}ms ease-out}`,
   ":where(button:hover,input[type=button]:hover,input[type=submit]:hover){background:var(--cmux-control-hover)}",
   ":where(button:active,input[type=button]:active,input[type=submit]:active){transform:scale(0.98)}",
   ":where(button.primary,button[data-primary]){background:var(--cmux-primary);color:var(--cmux-primary-text);box-shadow:none}",

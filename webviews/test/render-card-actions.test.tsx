@@ -57,7 +57,7 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   const { canRender, renderFrameURL } = await import("../src/agent-session/acpmux/conversation/renderCardModel");
 
   expect(canRender()).toBe(true);
-  expect(renderFrameURL()).toBe("cmux-page://cmux.agent/__artifact");
+  expect(renderFrameURL()).toBe("cmux-page://cmux.render/__artifact");
 
   let resolvePending: (() => void) | undefined;
   const received: RenderActionPayload[] = [];
@@ -80,7 +80,7 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   act(() => runBtn.click());
 
   const iframe = host.querySelector("iframe")!;
-  expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+  expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
   expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
   expect(iframe.getAttribute("allow")).toBe("");
 
@@ -486,4 +486,57 @@ test("Compact render cards shrink to reported content height down to 40px floor"
     );
   });
   expect(iframe.style.height).toBe("40px");
+});
+
+test("on cmux.agent a render tool call runs inline with no Run, a draft chip's text reaches the chat, and a page past the cap stays in the side panel", async () => {
+  const { RenderInlineToolCall } = await import("../src/agent-session/acpmux/conversation/RenderInline");
+  const { RenderActionContext } = await import("../src/agent-session/acpmux/conversation/renderFrame");
+  const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
+  const html = "<title>Tall</title><button data-cmux-draft='Ship the thicker jaw'>Thicker</button>";
+  const received: RenderActionPayload[] = [];
+  const opened: unknown[] = [];
+  act(() => {
+    root!.render(
+      <ArtifactContext.Provider value={(artifact) => opened.push(artifact)}>
+        <RenderActionContext.Provider value={{ sessionId: "s-inline", onAction: async (payload) => void received.push(payload) }}>
+          <RenderInlineToolCall
+            tool={{ id: "toolu_inline", title: "mcp__cmux__render", status: "completed", inputSummary: JSON.stringify({ html }) }}
+          />
+        </RenderActionContext.Provider>
+      </ArtifactContext.Provider>,
+    );
+  });
+  // No card and no Run: the frame is there from the first draw, on the out-of-process endpoint.
+  expect(host.querySelector(".acpmux-render-card")).toBeNull();
+  expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Run"))).toBe(false);
+  const iframe = host.querySelector(".acpmux-render-inline iframe") as HTMLIFrameElement;
+  expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
+  expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+  iframe.getBoundingClientRect = () =>
+    ({ top: 10, left: 10, bottom: 130, right: 410, width: 400, height: 120, x: 10, y: 10, toJSON: () => ({}) }) as DOMRect;
+  const target = iframe.contentWindow!;
+  const posted: { actionToken?: string }[] = [];
+  target.postMessage = ((msg: { actionToken?: string }) => posted.push(msg)) as typeof target.postMessage;
+  const send = (data: Record<string, unknown>) =>
+    act(() => void dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data, source: target, origin: "null" })));
+
+  send({ type: "cmux-render-ready" });
+  send({ type: "cmux-render-action", token: posted[0]!.actionToken, action: "draft-reply", text: "Ship the thicker jaw" });
+  expect(received).toEqual([{ action: "draft-reply", text: "Ship the thicker jaw" }]);
+  // The frame's size is frozen while an action is pending; let it settle.
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  // A page that grows with its frame (100vh): past the cap it folds and offers only Open preview, and
+  // it stays there when its next report is shorter, so it never grows without end.
+  const buttons = () => [...host.querySelectorAll(".acpmux-render-inline-more")].map((b) => b.textContent);
+  send({ type: "cmux-render-size", height: 3000 });
+  expect(buttons()).toEqual(["Expand", "Open preview"]);
+  send({ type: "cmux-render-size", height: 9000 });
+  expect(buttons()).toEqual(["Open preview"]);
+  expect(iframe.style.height).toBe("2400px");
+  send({ type: "cmux-render-size", height: 3000 });
+  expect(buttons()).toEqual(["Open preview"]);
+  expect(iframe.style.height).toBe("2400px");
 });

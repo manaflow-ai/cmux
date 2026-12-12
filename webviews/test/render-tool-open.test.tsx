@@ -1,7 +1,9 @@
 // l10n-allow-file: test fixture page titles, not shipped UI.
-// A render tool call's card in the real pane (AcpmuxApp on a stand-in for the app's pane bridge, as
-// the gallery's agent pane host mounts it): Open shows the page in the side panel, as a
-// ```cmux-render fence's card does (cx-ncc.94), and a call with no title reads the page's <title>.
+// A render tool call's card in the real WebKit pane (AcpmuxApp on a stand-in for the app's pane
+// bridge, as the gallery's agent pane host mounts it). WebKit has no out-of-process frames, so here a
+// page waits for Run (a `cmux.agent` chat runs it inline: render-card-actions.test.tsx). Open shows
+// the page in the side panel, as a ```cmux-render fence's card does (cx-ncc.94), and a call with no
+// title reads the page's <title>.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "./support/domTeardown";
@@ -64,7 +66,7 @@ const PAGE = "<title>Desk clamp</title><p>Jaw 3°</p>";
 
 /// The pane with one ended turn whose render tool call passed `input`; the app's bridge answers
 /// `ready` and then delivers the chat's snapshot, as the gallery's agent pane host does.
-async function pane(input: Record<string, unknown>) {
+async function pane(input: Record<string, unknown>, retry?: Record<string, unknown>) {
   const { activity, assistant, chat, summary, tool, user } = fixtures;
   const rows = [
     user("Draw the clamp", 3, { id: "u1" }),
@@ -75,6 +77,18 @@ async function pane(input: Record<string, unknown>) {
     ),
     assistant("Here is the clamp.", 2.8, { id: "r1" }),
     summary(2.8, { id: "s1", status: "completed", toolCount: 1 }),
+    ...(retry
+      ? [
+          user("It did not show, try again", 2, { id: "u2" }),
+          activity(
+            [tool("mcp__cmux__render", "other", "completed", { id: "toolu_2", inputSummary: JSON.stringify(retry) })],
+            1.9,
+            { id: "a2" },
+          ),
+          assistant("Here it is again.", 1.8, { id: "r2" }),
+          summary(1.8, { id: "s2", status: "completed", toolCount: 1 }),
+        ]
+      : []),
   ];
   const snapshot = chat(rows);
   (dom.window as unknown as { webkit: unknown }).webkit = {
@@ -108,10 +122,12 @@ async function pane(input: Record<string, unknown>) {
 
 const card = () => dom.window.document.querySelector(".acpmux-render-card");
 
-test("Open on a render tool call's card shows its page in the side panel", async () => {
+test("on the WebKit pane a render tool call's page waits for Run, and Open shows it in the side panel", async () => {
   const root = await pane({ html: PAGE, title: "Desk clamp" });
   try {
     expect(card()).not.toBeNull();
+    expect(card()!.querySelector("iframe")).toBeNull();
+    expect([...card()!.querySelectorAll("button")].some((b) => b.textContent?.includes("Run"))).toBe(true);
     const open = card()!.querySelector<HTMLButtonElement>('button[aria-label="Open preview"]');
     expect(open).not.toBeNull();
     // The pointer's whole press, as a person's click lands.
@@ -147,6 +163,21 @@ test("a render tool card's row has no row Copy over the card's Open; a prompt's 
     // A prompt has no floating row Copy either (it sat alone at the row's top left; Leo 2026-10-21).
     expect(document.querySelector("article.acpmux-user .acpmux-row__copy")).toBeNull();
     expect(document.querySelector('article.acpmux-user .cv-user__actions button[aria-label="Copy"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("a retry that names the earlier page draws in the reply that retried it", async () => {
+  const { renderId } = await import("../src/agent-session/acpmux/conversation/renderCall");
+  // The same page again, as an agent sends it when the first showed nothing.
+  const root = await pane({ html: PAGE, title: "Desk clamp" }, { html: PAGE, title: "Desk clamp", id: renderId(PAGE) });
+  try {
+    const document = dom.window.document;
+    const pages = [...document.querySelectorAll(".acpmux-render-card")];
+    expect(pages).toHaveLength(1);
+    // It draws in the retry's row, under the retry's prompt, not back in the first reply.
+    expect(pages[0]!.closest(".acpmux-row")?.getAttribute("data-row-id")).toBe("render-toolu_2");
   } finally {
     await act(async () => root.unmount());
   }
