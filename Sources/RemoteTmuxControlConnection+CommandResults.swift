@@ -36,6 +36,12 @@ extension RemoteTmuxControlConnection {
         let targetGone = errorLines.joined(separator: " ")
             .localizedCaseInsensitiveContains("find pane")
         for kind in skipped {
+            // tmux will never answer a skipped raw query, so settle it now rather than at its timeout.
+            if case let .rawQuery(token) = kind {
+                removeRawQueryTimeout(token)
+                rawQueryCompletions.removeValue(forKey: token)?(.error(errorLines))
+                continue
+            }
             // A skipped `continue` normally leaves this client's output for the pane paused,
             // which only a fresh client repairs. A pane that is gone has no output to resume.
             if case .paneOutputContinue = kind, targetGone { continue }
@@ -94,7 +100,7 @@ extension RemoteTmuxControlConnection {
                 completion(false)
             }
             if case let .rawQuery(token) = kind {
-                rawQueryTimeoutTasks.removeValue(forKey: token)?.cancel()
+                removeRawQueryTimeout(token)
                 rawQueryCompletions.removeValue(forKey: token)?(.error(lines))
             }
             // A rejected per-window size normally means the server predates
@@ -379,7 +385,7 @@ extension RemoteTmuxControlConnection {
             // lines → classifyAndEmitReflow defaults to no-reflow (safe).
             classifyAndEmitReflow(paneId: paneId, rawValue: lines.first ?? "", source: "oneshot")
         case let .rawQuery(token):
-            rawQueryTimeoutTasks.removeValue(forKey: token)?.cancel()
+            removeRawQueryTimeout(token)
             rawQueryCompletions.removeValue(forKey: token)?(.lines(lines))
         case let .activityQuery(token):
             guard let completion = activityQueryCompletions.removeValue(forKey: token) else { break }

@@ -100,6 +100,55 @@ enum RemoteTmuxRetryDelay {
     }
 }
 
+/// The time source raw-query timeouts read and set timers on, as offsets from a fixed start.
+///
+/// Setting a timer is a synchronous call that returns the timer, so a clock a test advances by
+/// hand knows exactly when each timer is set or cancelled and can fire it from the call that
+/// moves time past its deadline. A timeout's behavior can then be checked without waiting it out.
+struct RemoteTmuxTimeoutClock {
+    let now: @MainActor () -> Duration
+    /// Runs `fire` on the main actor once ``now`` reaches `deadline`, unless the returned timer is
+    /// cancelled first.
+    let schedule: @MainActor (
+        _ deadline: Duration, _ fire: @escaping @MainActor @Sendable () -> Void
+    ) -> RemoteTmuxTimeoutTimer
+
+    static func live() -> RemoteTmuxTimeoutClock {
+        let start = ContinuousClock.now
+        return RemoteTmuxTimeoutClock(
+            now: { start.duration(to: .now) },
+            schedule: { deadline, fire in
+                let task = Task { @MainActor in
+                    let remaining = deadline - start.duration(to: .now)
+                    if remaining > .zero {
+                        // Round up so the wait never ends before the deadline.
+                        let (seconds, attoseconds) = remaining.components
+                        let milliseconds = Int(seconds) * 1_000
+                            + Int((attoseconds + 999_999_999_999_999) / 1_000_000_000_000_000)
+                        await RemoteTmuxRetryDelay.wait(milliseconds: milliseconds)
+                    }
+                    guard !Task.isCancelled else { return }
+                    fire()
+                }
+                return RemoteTmuxTimeoutTimer(cancel: { task.cancel() })
+            })
+    }
+}
+
+/// A timer set on a ``RemoteTmuxTimeoutClock``.
+struct RemoteTmuxTimeoutTimer {
+    /// Stops the timer. A cancelled timer never fires.
+    let cancel: @MainActor () -> Void
+}
+
+/// A waiting raw query's timeout: when it was sent, how long tmux may stay silent, and what to do
+/// when it does.
+struct RemoteTmuxRawQueryTimeout {
+    let sentAt: Duration
+    let window: Duration
+    let reconnectOnTimeout: Bool
+}
+
 /// Live coordinator for the multiplexer (`remoteTmux.multiplexer.beta.enabled`).
 ///
 /// Owns the hidden aggregate view session for one host and drives ONE
