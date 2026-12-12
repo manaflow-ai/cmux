@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # The Mac daemon's allocator A/B on the chat-size bench's daemon_mb (scripts/cmux-next/chat-size-ratio.py): one
 # NIGHTLY, two copies, each with its daemon (Contents/Resources/bin/cmux, which bin/acpmux links to) replaced by the
-# cmux-tui binary built at this commit, A with the system allocator the Mac ships, B with the bench-only
-# `mimalloc-mac` feature (mimalloc with the musl packages' options, crates/cmux-tui/src/bin/cmux-tui.rs). Both copies
-# are re-sealed ad hoc the same way (swap-binary.sh seal), so the arms differ only by the allocator. A measurement:
-# the shipped Mac build keeps the system allocator.
+# cmux-tui binary built at this commit, A with the system allocator (the bench-only `mac-malloc` feature), B as the
+# Mac build ships (mimalloc with the musl packages' options, crates/cmux-tui/src/bin/cmux-tui.rs). Both copies
+# are re-sealed ad hoc the same way (swap-binary.sh seal), so the arms differ only by the allocator.
 #
 # Leo, 2026-11-19: "we need to be able to have infinite chats, infinitely long chats".
 #
@@ -48,8 +47,8 @@ build() {  # ARM FEATURES...
   cp "$work/target/release/cmux-tui" "$work/cmux-$arm"
   echo "CSDAB build $arm s=$((SECONDS - start)) mimalloc_symbols=$(nm "$work/cmux-$arm" 2>/dev/null | grep -c 'mi_option_set')"
 }
-build A
-build B --features mimalloc-mac
+build A --features mac-malloc
+build B
 rm -rf "$work/target"  # its disk, before the 1 GB chats
 
 for arm in A B; do
