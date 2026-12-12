@@ -2278,6 +2278,11 @@ function TranscriptView({
   const observerCatchUpRows = useRef<Set<HTMLElement> | undefined>(undefined);
   /// This render draws a scroll that outruns the warm rows (a fling: `warmOutrun`). Its rows are measured by their observer in the browser's layout pass, not read in the commit: ~30 new rows a frame made the commit's read lay them all out inside React's work, then again for placement (cmuxterm-hq docs/findings/2026-11-20-cmux-scroll-frame-cost.md).
   const flingMount = useRef(false);
+  /// This render draws a chat just switched to. A row placed at a height kept for it (keptLayouts.ts) at
+  /// this width is read by its observer, which reports a size that moved before paint: read in the commit,
+  /// every mounted row laid the whole page out inside the switch's long task (bench/settled-page.bench.ts
+  /// chat_switch, ~28 ms of getBoundingClientRect under the profiler), then again for the paint.
+  const switchMount = useRef(false);
   const measurementCache = useRef(new Map<string, import("./model").PreparedRow>());
   // This transcript's layout arrays, reused across estimates (model.ts LayoutBuffers).
   const [layoutBuffers] = useState(() => new LayoutBuffers());
@@ -2669,7 +2674,7 @@ function TranscriptView({
       // observer's size alone does not change.
       const fling = flingMount.current;
       if (
-        (fling || (versionOnly && tokenRows.get(rowsRef.current) === true)) &&
+        (fling || switchMount.current || (versionOnly && tokenRows.get(rowsRef.current) === true)) &&
         typeof ResizeObserver !== "undefined"
       ) {
         const known = drawnRef.current.get(id);
@@ -4614,6 +4619,7 @@ function TranscriptView({
       : warmAnchor(layout, rows, liveWarmAt, warmStep);
   heldWarmAt.current = sessionSwitched ? undefined : warmAt;
   flingMount.current = warmOutrun && !sessionSwitched;
+  switchMount.current = sessionSwitched;
   // A chat's first followed frame (cold open, at its latest row) mounts only the rows it shows;
   // history above and warm rows are stand-ins at estimated boxes until that frame paints, then mount
   // in full (effect below). Built in the first commit they were about 3/4 of its render and page
