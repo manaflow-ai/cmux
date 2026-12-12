@@ -4153,7 +4153,9 @@ def build_swift_app(repo: Path, planned: dict, source: str, out: Path) -> Path:
     if kind == "dir":
         build.append("--working-tree")
     else:
-        build += ["--ref", planned["head"], "--workspace", f"app-try:{planned['head']}"]
+        # A clean exact-ref app can use a healthy build of the same signed tree under another tag.
+        # Working-tree requests stay isolated because their local patch is not represented by the ref.
+        build += ["--ref", planned["head"], "--workspace", f"app-try:{planned['head']}", "--any-tag"]
     submitted = _ci_run(build, cwd=tree)
     try:
         job = str(json.loads(submitted.stdout)["id"])

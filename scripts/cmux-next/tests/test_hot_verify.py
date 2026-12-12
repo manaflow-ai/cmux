@@ -887,7 +887,7 @@ class PlanTest(unittest.TestCase):
                                       ("artifact", 2, "no artifact\n", "cmux-ci artifact job-9: no artifact"),
                                       # A step that failed and said nothing: each of the 3 messages says so, and
                                       # does not end at its colon.
-                                      ("build", 1, "", "app-try:%s: no output" % self.fx.base),
+                                      ("build", 1, "", "--any-tag: no output"),
                                       ("build", 0, "", "no job id: no output"),
                                       ("artifact", 2, "", "cmux-ci artifact job-9: no output")):
             with self.subTest(step=step, code=code), \
@@ -947,7 +947,8 @@ class PlanTest(unittest.TestCase):
             built = hv.build_swift_app(self.fx.repo, planned, f"sha:{head}", scratch)
         self.assertEqual(built.name, "cmux DEV.app")
         self.assertEqual(calls[0][0], [ci, "build", "cmux", "--builder", "linux", "--backend-mode", "local",
-                                      "--tag", f"app-try-{head[:12]}", "--ref", head, "--workspace", f"app-try:{head}"])
+                                      "--tag", f"app-try-{head[:12]}", "--ref", head, "--workspace", f"app-try:{head}",
+                                      "--any-tag"])
         self.assertEqual(calls[0][1]["cwd"], self.fx.repo)
         self.assertEqual(calls[1][0], [ci, "wait", "--timeout", str(hv.APP_BUILD_UNREAD), "job-1"])
 
@@ -1037,6 +1038,7 @@ class PlanTest(unittest.TestCase):
             hv.build_swift_app(self.fx.repo, planned, f"dir:{self.fx.repo}", scratch)
         self.assertIn("--working-tree", calls[0][0])
         self.assertNotIn("--ref", calls[0][0])
+        self.assertNotIn("--any-tag", calls[0][0])
         self.assertEqual(calls[0][1]["cwd"], self.fx.repo)
 
     def test_run_on_swift_uses_the_fleet_app_before_launch(self):
