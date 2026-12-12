@@ -32,6 +32,10 @@ export type SealedPageAsk = {
   limit?: number;
   maxBytes?: number;
   kinds?: readonly string[];
+  /// A `turn-window-v1` read (direct/turnWindow.ts): its turns and cursor key the page, and `beforeSeq`
+  /// (the seq the window ends before, never sent) seals it. A window answers only the same window ask.
+  turns?: number;
+  cursor?: string;
 };
 
 type Kept = { chat: string; result: unknown; bytes: number; shape: string; lo: number; hi: number };
@@ -39,7 +43,12 @@ type ChatJournal = { lastSeq: number; createdAt?: number };
 
 /// What an ask reads besides its cursors: a kept page answers a slice only to an ask of the same kinds.
 function askShape(ask: SealedPageAsk): string {
-  return [ask.sessionId, ask.afterSeq === undefined ? "" : "after", (ask.kinds ?? []).join(",")].join("\u0000");
+  return [
+    ask.sessionId,
+    ask.afterSeq === undefined ? "" : "after",
+    (ask.kinds ?? []).join(","),
+    ask.turns === undefined ? "" : "window",
+  ].join("\u0000");
 }
 
 export function sealedPageKey(ask: SealedPageAsk): string {
@@ -50,6 +59,8 @@ export function sealedPageKey(ask: SealedPageAsk): string {
     ask.limit ?? "",
     ask.maxBytes ?? "",
     (ask.kinds ?? []).join(","),
+    ask.turns ?? "",
+    ask.cursor ?? "",
   ].join("\u0000");
 }
 
@@ -94,7 +105,9 @@ export class SealedPages {
   /// A kept page that holds `beforeSeq`, answered from its records below it (see the header).
   private slice(ask: SealedPageAsk): unknown {
     const before = ask.beforeSeq;
-    if (ask.afterSeq !== undefined || typeof before !== "number" || !Number.isFinite(before)) return undefined;
+    // A window keeps whole turns and chains its cursor: a slice of another page would break both.
+    if (ask.afterSeq !== undefined || ask.turns !== undefined || typeof before !== "number" || !Number.isFinite(before))
+      return undefined;
     const shape = askShape(ask);
     for (const [key, kept] of this.kept) {
       if (kept.shape !== shape || before <= kept.lo || before > kept.hi) continue;

@@ -94,4 +94,18 @@ describe("SealedPages", () => {
     expect(pages.get({ sessionId: "a", beforeSeq: 80, limit: 400, kinds: ["other"] })).toBeUndefined();
     expect(pages.get({ sessionId: "a", afterSeq: 10, beforeSeq: 80, limit: 400, kinds })).toBeUndefined();
   });
+
+  test("a turn window answers only the same window ask, never a slice", () => {
+    const pages = new SealedPages();
+    const kinds = ["transcript"];
+    const window = { sessionId: "a", beforeSeq: 100, turns: 24, cursor: "w1.100", limit: 400, kinds };
+    pages.note(window, page(60, 99, 500, { cursor: "w1.60" }));
+    expect((pages.get(window) as { cursor: string }).cursor).toBe("w1.60");
+    expect(pages.get({ ...window, cursor: "w1.99" })).toBeUndefined();
+    expect(pages.get({ ...window, turns: 8 })).toBeUndefined();
+    // A window is no page for a beforeSeq read, nor sliced for another window inside it.
+    expect(pages.get({ sessionId: "a", beforeSeq: 100, limit: 400, kinds })).toBeUndefined();
+    expect(pages.get({ sessionId: "a", beforeSeq: 80, limit: 400, kinds })).toBeUndefined();
+    expect(pages.get({ ...window, beforeSeq: 80, cursor: "w1.80" })).toBeUndefined();
+  });
 });

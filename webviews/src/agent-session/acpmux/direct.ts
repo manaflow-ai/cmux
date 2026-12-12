@@ -346,6 +346,14 @@ import {
   journalEndOf,
 } from "./direct/records";
 import {
+  OLDER_REST_WINDOW_TURNS,
+  OLDER_WINDOW_TURNS,
+  TURN_WINDOW_CAPABILITY,
+  TurnWindowCursors,
+  windowReplyAsPage,
+} from "./direct/turnWindow";
+import { composerSettingsSnapshot } from "./composerSettings";
+import {
   OLDER_PAGE_RECORDS,
   HELD_KEPT,
   HELD_IN_VIEW,
@@ -12728,6 +12736,7 @@ export class AcpmuxDirectClient {
       commands: this.commands,
       canLoadOlder,
       ...(noOlderTurns ? { noOlderTurns: true } : {}),
+      ...(this.pagesByTurnWindow() ? { turnWindowHistory: true } : {}),
       ...(earlierPrompts.length ? { earlierPrompts } : {}),
       ...(promptCount !== undefined ? { promptCount } : {}),
       historyFrom: this.firstSeq,
@@ -18399,10 +18408,16 @@ export class AcpmuxDirectClient {
   }
   /// `_acpmux/events` for an older page: a page read before that cannot change answers from
   /// memory (`sealedPages`), else it is read and kept if it cannot change.
-  private sealedEvents(ask: SealedPageAsk & { kinds: string[] }, deadline?: number): Promise<any> {
+  /// `sent` is what goes to the daemon when it differs from the key (a turn window sends its cursor, not
+  /// `beforeSeq`).
+  private sealedEvents(
+    ask: SealedPageAsk & { kinds: string[] },
+    deadline?: number,
+    sent: SealedPageAsk & { kinds: string[] } = ask,
+  ): Promise<any> {
     const kept = this.sealedPages.get(ask);
     if (kept) return Promise.resolve(kept);
-    return this.typed("_acpmux/events", ask, deadline).then((result: any) => {
+    return this.typed("_acpmux/events", sent, deadline).then((result: any) => {
       this.sealedPages.note(ask, result);
       return result;
     });
@@ -18415,15 +18430,36 @@ export class AcpmuxDirectClient {
       ahead!.pages.delete(before);
       return kept;
     }
-    return this.sealedEvents({
-      sessionId,
-      beforeSeq: before,
+    const caps = {
       limit: rest ? OLDER_REST_PAGE_RECORDS : OLDER_PAGE_RECORDS,
       maxBytes: rest ? OLDER_REST_PAGE_BYTES : OLDER_PAGE_BYTES,
       // "transcript" omits preset approvals (paging.rs); locally they come with the older page
       // that holds them.
       kinds: ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])],
+    };
+    if (!this.pagesByTurnWindow()) return this.sealedEvents({ sessionId, beforeSeq: before, ...caps });
+    // Whole turns before `before` (direct/turnWindow.ts); the reply's cursor chains the next read. A window
+    // read before was answered from memory too (`sealedPages`, keyed by its turns and cursor, sealed by
+    // `before`), so the revisit win of #72336 holds with windows on.
+    const cursors = this.turnWindowCursors;
+    const ask = {
+      sessionId,
+      turns: rest ? OLDER_REST_WINDOW_TURNS : OLDER_WINDOW_TURNS,
+      cursor: cursors.before(sessionId, before),
+      ...caps,
+    };
+    return this.sealedEvents({ ...ask, beforeSeq: before }, undefined, ask).then((result: any) => {
+      cursors.note(sessionId, records(result?.events)[0]?.seq, result?.cursor);
+      return windowReplyAsPage(result);
     });
+  }
+  /// Cursors of `turn-window-v1` replies (direct/turnWindow.ts), for the chat open now.
+  private turnWindowCursors = new TurnWindowCursors();
+  /// Whether older pages read whole-turn windows: the optional `boundedChatWindow` setting must be on and
+  /// the daemon must offer `turn-window-v1` (#71241). Without either, the `beforeSeq` page and whole-chat
+  /// scrollbar remain (snapshot `turnWindowHistory`).
+  private pagesByTurnWindow(): boolean {
+    return composerSettingsSnapshot().boundedChatWindow && this.capabilities?.has(TURN_WINDOW_CAPABILITY) === true;
   }
   /// After an older read, reads OLDER_AHEAD_PAGES ahead for `olderPage`; failed pages are
   /// reread on ask.
