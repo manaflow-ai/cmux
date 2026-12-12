@@ -1,6 +1,7 @@
 //! Metadata loading after the listener starts. Exact-id reads install just that chat; names
 //! and operations over the whole session set wait for the index, never for the chat logs.
 use super::*;
+use crate::agent_host;
 
 pub(super) struct StoreLoad {
     pub ready: tokio::sync::watch::Sender<bool>,
@@ -8,6 +9,21 @@ pub(super) struct StoreLoad {
     /// Which chats' agent hosts may run: the start's read, then read again as hosts start and
     /// end (`host_view.rs`). What a row's residency reads.
     pub hosts: Arc<host_view::HostView>,
+    /// The agent hosts the previous daemon handed over, read once by the start
+    /// (`Hub::start_host_records`).
+    pub handed_hosts: std::sync::Mutex<HandedHosts>,
+}
+
+/// What the start knows of the agent hosts the previous daemon left running.
+#[derive(Debug, Default)]
+pub(super) enum HandedHosts {
+    /// The table is not read yet.
+    #[default]
+    Unread,
+    /// The sessions it listed, still matching `hosts/` when it was read.
+    Listed(Vec<String>),
+    /// No table, a stale one, or adoption has read the hosts: `hosts/` is listed.
+    List,
 }
 
 impl StoreLoad {
@@ -15,6 +31,7 @@ impl StoreLoad {
         Self {
             ready: tokio::sync::watch::channel(!loading).0,
             total: Default::default(),
+            handed_hosts: Default::default(),
             hosts: Default::default(),
         }
     }
@@ -41,7 +58,8 @@ impl Hub {
         };
         tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: store listed");
         // The small index the chat logs load by (`log_load.rs`): agent hosts still running.
-        let read = Self::read_live_host_sessions();
+        // The previous daemon's table names them when it left one (`agent_host/handoff_table.rs`).
+        let read = self.start_live_host_sessions();
         // Records that can not be read may hide a host whose lines adoption holds again: an off
         // push waits for adoption then too (`full_access_turned_off`).
         let unknown = read.is_none();
@@ -175,12 +193,13 @@ impl Hub {
             }
             // Unknown liveness is kept for adoption; it never turns a possibly running turn
             // into a lost one. The full pass makes the same conservative choice.
-            let read = Self::read_live_host_sessions();
+            // One record read for this chat, not a walk of every host's (`record_may_be_live`).
+            let may_be_live = agent_host::record_may_be_live(&id);
             // Its row reads the host this read found, before the full pass seeds every chat's.
-            if read.as_ref().is_some_and(|h| h.contains(&id)) {
+            if may_be_live == Some(true) {
                 hub.store_load.hosts.add(&id);
             }
-            let hosted = read.is_none_or(|h| h.contains(&id));
+            let hosted = may_be_live != Some(false);
             {
                 let mut plan = hub.load_plan.lock().unwrap_or_else(|e| e.into_inner());
                 if hosted {

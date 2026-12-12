@@ -178,6 +178,74 @@ impl Hub {
         Self::read_host_records().map(|records| records.live)
     }
 
+    /// The start's host records: those of the hosts the previous daemon handed over when its
+    /// table still matches `hosts/` (`agent_host/handoff_table.rs`), read one by one, else a
+    /// listing. The store load reads them first, then adoption (`adopt_agent_hosts`), which ends
+    /// the table's use: every later read lists the folder.
+    pub(super) fn start_host_records(
+        &self,
+        dir: &std::path::Path,
+        last: bool,
+    ) -> anyhow::Result<(
+        Vec<(std::path::PathBuf, agent_host::HostRecord)>,
+        Vec<agent_host::UnreadableRecord>,
+    )> {
+        use super::store_load::HandedHosts;
+        let mut handed = self.store_load.handed_hosts.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*handed, HandedHosts::Unread) {
+            let path = agent_host::handoff_table::table_path();
+            *handed = match agent_host::handoff_table::take(dir, &path) {
+                Some(listed) => HandedHosts::Listed(listed),
+                None => HandedHosts::List,
+            };
+        }
+        let read = match &*handed {
+            HandedHosts::Listed(listed) => agent_host::handoff_table::load_listed(dir, listed),
+            _ => agent_host::load_records(dir),
+        };
+        if last {
+            *handed = HandedHosts::List;
+        }
+        read
+    }
+
+    /// For a stop: the sessions whose host may still run, and every session with a record, live
+    /// or not, for the table the stop hands to the next daemon (`hand_over_hosts`).
+    pub(super) fn read_hosts_for_handoff()
+    -> Option<(std::collections::HashSet<String>, Vec<String>)> {
+        let dir = agent_host::hosts_dir();
+        let (good, bad) = agent_host::load_records(&dir).ok()?;
+        let all = good
+            .iter()
+            .map(|(_, r)| r.session_id.clone())
+            .chain(bad.iter().map(|b| b.session_id.clone()))
+            .collect();
+        Some((Self::host_records_of(&dir, good, bad).0.live, all))
+    }
+
+    /// The stop's last word on its agent hosts: the table of every one with a record, which the
+    /// next daemon's start reads instead of listing `hosts/` (`agent_host/handoff_table.rs`).
+    /// `all`: [`Hub::read_hosts_for_handoff`]'s, None when the records could not be read (no
+    /// table then: the next start lists the folder). Its stamp is taken now, after this stop
+    /// ended or detached its hosts, so any record or lock added or removed later makes it stale.
+    pub(super) fn hand_over_hosts(all: Option<Vec<String>>) {
+        let path = agent_host::handoff_table::table_path();
+        let written = match all {
+            Some(all) => agent_host::handoff_table::write(&agent_host::hosts_dir(), &path, all),
+            None => agent_host::handoff_table::clear(&path),
+        };
+        if let Err(e) = written {
+            tracing::warn!("agent hosts: the table for the next daemon was not written: {e:#}");
+        }
+    }
+
+    /// [`Hub::read_live_host_sessions`] for the store load: by [`Hub::start_host_records`].
+    pub(super) fn start_live_host_sessions(&self) -> Option<std::collections::HashSet<String>> {
+        let dir = agent_host::hosts_dir();
+        let (good, bad) = self.start_host_records(&dir, false).ok()?;
+        Some(Self::host_records_of(&dir, good, bad).0.live)
+    }
+
     /// The host records as the full-access bound reads them, or `None` when they cannot be read.
     pub(super) fn read_host_records() -> Option<HostRecords> {
         Self::read_host_records_in(&agent_host::hosts_dir()).map(|(records, _)| records)
@@ -376,8 +444,7 @@ impl Hub {
         dir: &Path,
         off: &OffLatch,
     ) -> Option<Arc<ChildAgent>> {
-        let (good, _) = agent_host::load_records(dir).ok()?;
-        let (_, record) = good.into_iter().find(|(_, r)| r.session_id == session.id)?;
+        let record = agent_host::load_record(dir, &session.id).ok().flatten()?.ok()?;
         // A prompt can reach a host before the start's pass: one left in an ended login is ended
         // here too (`login_hosts.rs`), and the caller starts a fresh agent once it is gone.
         if self.end_host_of_other_login(session, dir, &record).await.is_some() {
@@ -491,13 +558,13 @@ impl Hub {
 
     /// Whether a host for `session` may still run (a live or unproven record).
     pub(super) fn host_record_live(session_id: &str) -> bool {
-        Self::live_host_sessions().contains(session_id)
+        agent_host::record_may_be_live(session_id) == Some(true)
     }
 
-    /// Whether the host records prove that no host for `session` runs. Records that cannot be
-    /// read prove nothing (review 66 of #23322).
+    /// Whether the host record proves that no host for `session` runs. A failed read proves
+    /// nothing (review 66 of #23322).
     pub(super) fn host_record_gone(session_id: &str) -> bool {
-        Self::read_live_host_sessions().is_some_and(|live| !live.contains(session_id))
+        agent_host::record_may_be_live(session_id) == Some(false)
     }
 
     /// Reattach every running agent host. Called once at daemon start,
@@ -519,7 +586,7 @@ impl Hub {
         // Pooled sessions of a previous daemon were never taken: end them.
         self.sweep_pool_hosts().await;
         let dir = agent_host::hosts_dir();
-        let (good, bad) = match agent_host::load_records(&dir) {
+        let (good, bad) = match self.start_host_records(&dir, true) {
             Ok(records) => records,
             Err(e) => {
                 tracing::warn!("agent hosts: {e:#}");
@@ -662,23 +729,20 @@ impl Hub {
             return;
         }
         let dir = agent_host::hosts_dir();
-        let Ok((good, bad)) = agent_host::load_records(&dir) else { return };
-        let record = good.iter().find(|(_, r)| r.session_id == session.id).map(|(_, r)| r.clone());
-        let host = record
-            .as_ref()
-            .map(|r| (Some(r.start_nonce.clone()), Some(r.host_pid)))
-            .or_else(|| {
-                bad.iter()
-                    .find(|b| b.session_id == session.id)
-                    .map(|b| (b.start_nonce.clone(), b.host_pid))
-            });
-        let Some((nonce, host_pid)) = host else { return };
+        let Ok(Some(record)) = agent_host::load_record(&dir, &session.id) else { return };
+        let (nonce, host_pid) = match &record {
+            Ok(record) => (Some(record.start_nonce.clone()), Some(record.host_pid)),
+            Err(record) => (record.start_nonce.clone(), record.host_pid),
+        };
         if end_host_blocking(dir.clone(), session.id.clone(), nonce, host_pid).await {
-            if let Some(record) = record {
-                agent_host::remove_artifacts(&dir, &record);
-                self.hosts_changed(None);
-            } else if let Some(b) = bad.iter().find(|b| b.session_id == session.id) {
-                let _ = crate::home_fs::remove_file(&b.path);
+            match &record {
+                Ok(record) => {
+                    agent_host::remove_artifacts(&dir, record);
+                    self.hosts_changed(None);
+                }
+                Err(record) => {
+                    let _ = crate::home_fs::remove_file(&record.path);
+                }
             }
             self.append(session, "mux", "host_ended", json!({}));
             self.hosts_changed(Some(&session.id));
