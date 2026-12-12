@@ -1532,6 +1532,17 @@ final class ChatScrollBench: NSObject {
         port.scrollView?.benchDecelerating = false
         NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": false])
         var summary: [String: Any] = ["summary": true, "ok": error == nil, "memMaxMB": num(memMaxMB, 0)]
+        // What a Jump to top showed that it must not, over the whole run, as a label a UI test reads
+        // (`ChatJumpTopLandsUITests`): frames rested short of the chat's first turn, rows put in above after.
+        func top(_ key: String) -> Int { results.reduce(0) { $0 + (($1["top"] as? [String: Any])?[key] as? Int ?? 0) } }
+        if let window = port.scrollView?.window {
+            let mark = UILabel(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            mark.alpha = 0.01
+            mark.isAccessibilityElement = true
+            mark.accessibilityIdentifier = "chat-bench-top"
+            mark.accessibilityLabel = "short \(top("shortFrames")) inserts \(top("insertsAbove")) holdMoves \(top("holdMoves")) ok \(error == nil ? 1 : 0)"
+            window.addSubview(mark)
+        }
         if let error { summary["error"] = error }
         for name in passes {
             let lines = results.filter { $0["pass"] as? String == name }
