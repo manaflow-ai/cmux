@@ -96,3 +96,36 @@ async fn a_live_record_the_replay_pages_carried_goes_once() {
     }
     assert_eq!(seqs, [8, 9, 10]);
 }
+
+#[tokio::test]
+async fn status_reaches_a_restored_client_while_attach_waits_for_the_store() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    // Leave the store loading. Neither chat in the frame has a UUID, so neither
+    // attach can finish via a point lookup, but the daemon can answer status.
+    let mut config = crate::config::Config::default();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new_loading(config, store, crate::mailbox::Mailbox::memory());
+    let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+    let serving = tokio::spawn(crate::server::stream::serve_stream_from(
+        hub.clone(),
+        server,
+        None,
+        false,
+        crate::sender_harness::SocketPeer::Unknown,
+        None,
+        Some(state()),
+    ));
+    let request = Message::request(9, method::MUX_STATUS, json!({})).to_line();
+    client.write_all(request.as_bytes()).await.unwrap();
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(2), BufReader::new(client).read_line(&mut line))
+        .await
+        .expect("status waited for the replayed attaches")
+        .unwrap();
+    serving.abort();
+    let reply: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(reply["id"], 9);
+    assert_eq!(reply["result"]["personInstance"], json!(hub.run_id()));
+}
