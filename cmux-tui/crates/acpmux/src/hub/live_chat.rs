@@ -219,6 +219,7 @@ mod tests {
                         offset,
                         codex_items: false,
                         open: None,
+                        ..Default::default()
                     });
                 }
                 hub.set_status(&s, SessionStatus::Closed);
