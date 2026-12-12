@@ -454,14 +454,14 @@ pub fn mcp_list() -> Value {
 /// The instructions an agent gets with the server (MCP `instructions`).
 pub const INSTRUCTIONS: &str = "cmux Computer Use is built in (nothing to install; `machine` reaches \
 your other machines). Tool names here are short: call the listed tool ending in that name. Each call \
-is a model turn: use the fewest. A window_id can be the window's title or app name; each action \
-returns what changed and a screenshot, so never look to check one. When the task names the window \
-and its controls, your first call is one batch whose steps name elements by target {role, label}, \
-not get_ui_tree; look first only when you cannot name a control. Menu commands are in the tree's menu bar. \"No change\" means it did nothing: \
-try another way. Act in the background; use delivery foreground only when status says the person \
-allowed it, for a system-wide shortcut or to bring a window to them. If refused, take the setup step \
-it names, else call status and tell the person which Settings > Computer Use setting would allow it; \
-never change it yourself.";
+is a model turn: use the fewest. A window_id can be a window title or app name; each action returns \
+what changed and a screenshot: never look to check one. When the task names a window and its \
+controls, first call one batch whose steps name elements by target {role, label}, not get_ui_tree; \
+look first only if you cannot name a control. Menu commands are in the tree's menu bar. \"No change\" \
+means it did nothing: try another way. Act in the background; use delivery foreground only when \
+status says the person allowed it, for a system-wide shortcut or to show them a window. If refused, \
+take the setup step it names, else call status and tell the person which Settings > Computer Use \
+setting allows it; never change it yourself.";
 
 #[cfg(test)]
 #[path = "tools_tests.rs"]

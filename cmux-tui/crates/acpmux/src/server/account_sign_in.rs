@@ -75,6 +75,12 @@ use crate::rpc::{RpcError, method};
 #[cfg(all(test, acpmux_tests_server))]
 mod tests;
 
+/// The account lifecycle recorded around [`handle`], and the methods that read it.
+pub(super) mod lifecycle;
+mod state;
+/// Sign-ins and sign-outs made outside cmux, pushed as account changes.
+pub(super) mod watch;
+
 /// The methods `handle` answers.
 pub(super) const METHODS: &[&str] = &[
     method::MUX_ACCOUNT_SIGN_IN,
