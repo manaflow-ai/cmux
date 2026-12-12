@@ -7495,6 +7495,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" await-job --job macos-matrix-nightly --marker "macOS matrix passed" --hold-minutes 180 --daily
+      - name: Stop the unfinished advisory size report before signing
+        if: ${{ !env.LEFT_SLOT }}
+        run: python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$RUNNER_TEMP/nightly-helper-builds" size-budget
       - name: Refuse stray processes before the Sparkle key
         if: ${{ !env.LEFT_SLOT }}
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
