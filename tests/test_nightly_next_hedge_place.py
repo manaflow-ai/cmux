@@ -204,36 +204,9 @@ class Wiring(unittest.TestCase):
         self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'", one)
 
 
-class Reader(unittest.TestCase):
-    """The poll reads on the CI pool's hours first and falls back to the job token only when every pool refuses."""
 
-    def run_reader(self, answers):
-        import io
-        import urllib.error
-        from unittest import mock
-        seen = []
-
-        def fake(request, *_a, **_k):
-            token = request.get_header("Authorization").split()[-1]
-            seen.append(token)
-            code = answers.get(token, 200)
-            if code != 200:
-                raise urllib.error.HTTPError(request.full_url, code, "refused", {}, io.BytesIO(b"{}"))
-            return 200, b'{"jobs": []}', {}
-        with mock.patch.object(place_mod.gh_http, "request", side_effect=fake):
-            get = place_mod.reader(place_mod.read_tokens({"POOL_TOKENS": "pool1 pool2", "GITHUB_TOKEN": "job"}))
-            self.assertEqual(get("repos/o/r/actions/runs/1/attempts/1/jobs"), {"jobs": []})
-            self.assertEqual(get("repos/o/r/actions/runs/1/attempts/1/jobs"), {"jobs": []})
-        return seen
-
-    def test_pool_token_first(self):
-        self.assertEqual(self.run_reader({}), ["pool1", "pool1"])
-
-    def test_spent_pool_moves_on_and_job_token_is_last(self):
-        self.assertEqual(self.run_reader({"pool1": 403, "pool2": 429}), ["pool1", "pool2", "job", "job"])
-
-    def test_no_pool_reads_on_the_job_token(self):
-        self.assertEqual(place_mod.read_tokens({"GITHUB_TOKEN": "job"}), ["job"])
+class PoolWiring(unittest.TestCase):
+    """The placer polls on the CI pool tokens first (cmux-infra nightly_next_hedge_place.py read_tokens)."""
 
     def test_workflow_passes_the_pool(self):
         text = WORKFLOW.read_text(encoding="utf-8")
