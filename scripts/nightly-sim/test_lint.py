@@ -52,8 +52,308 @@ def test_nightly_yml_is_clean():
     assert not bad, bad
 
 
+NEXT = "github.ref == 'refs/heads/nightly-next'"
+NOT_NEXT = "github.ref != 'refs/heads/nightly-next'"
+INLINE01 = "bash scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh"
+
+
+def decide(sparse):
+    return wf({"name": "Check out the revision under consideration", "if": NOT_NEXT, "uses": "actions/checkout@v6"},
+              {"name": "Check out the NEXT decision helper", "if": NEXT, "uses": "actions/checkout@v6",
+               "with": {"sparse-checkout": sparse, "sparse-checkout-cone-mode": False}},
+              {"name": "Read the Node pins", "id": "node-pins", "run": INLINE01})
+
+
+def test_script_left_out_of_a_sparse_checkout_is_flagged():
+    # Run 48679416459 (2026-12-11): decide's nightly-next sparse checkout had no inline-01: exit 127.
+    w = decide("/scripts/ci/nightly-steps/decide.cjs\n/.node-version\n")
+    assert "script-not-checked-out" in rules(w)
+
+
+def test_script_in_the_sparse_list_passes():
+    w = decide("/scripts/ci/nightly-steps/decide.cjs\n/scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh\n")
+    assert "script-not-checked-out" not in rules(w)
+    w = decide("/scripts/ci/nightly-steps/\n")
+    assert "script-not-checked-out" not in rules(w)
+
+
+def test_cone_mode_directory_and_full_checkout_pass():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "scripts/ci"}},
+           {"name": "R", "run": INLINE01})
+    assert "script-not-checked-out" not in rules(w)
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "web"}},
+           {"name": "R", "run": INLINE01})
+    assert "script-not-checked-out" in rules(w)
+
+
+def test_cone_mode_exact_file_and_dynamic_full_checkout_pass():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "scripts/ci/package-test-lane.sh",
+            }}, {"name": "R", "run": "bash scripts/ci/package-test-lane.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "${{ env.VIA_STEP == '1' && 'scripts/ci' || '' }}",
+            }}, {"name": "R", "run": "bash scripts/ci/package-test-lane.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+
+def test_prefetch_widens_a_sparse_checkout_for_later_scripts():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "/scripts/ci/prefetch-sparse-checkout.sh\n",
+                "sparse-checkout-cone-mode": False,
+            }},
+           {"name": "Widen", "run": "bash scripts/ci/prefetch-sparse-checkout.sh < scripts/ci/path-route-sparse-checkout.txt"},
+           {"name": "Later", "run": "bash scripts/ci/reset-stale-submodules.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+
+def test_working_directory_resolves_scripts_and_artifact_checkouts():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6"},
+           {"name": "Build", "working-directory": "cmux-next-ios/rust", "run": "./scripts/build-linux-ffi.sh"})
+    assert "script-missing" not in rules(w)
+
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"path": ".ui-shells-scenes"}},
+           {"name": "Check", "working-directory": ".ui-shells-scenes",
+            "run": "python3 scripts/cmux-next/check-ui-shell-scenes.py"})
+    assert "script-missing" not in rules(w)
+
+
+def test_nightly_workflows_have_every_started_script_checked_out():
+    import yaml
+    bad = []
+    for f in sorted((ROOT / ".github/workflows").glob("nightly*.yml")):
+        w = yaml.safe_load(f.read_text())
+        bad += [(f.name, x) for x in lint.lint(w, ROOT, None) if x["rule"] == "script-not-checked-out"]
+    assert not bad, bad
+
+
+def test_removed_script_in_a_sibling_nightly_workflow_fails(tmp_path=None):
+    import tempfile
+    d = Path(tempfile.mkdtemp())
+    (d / ".github/workflows").mkdir(parents=True)
+    (d / "scripts/ci").mkdir(parents=True)
+    (d / "scripts/ci/there.sh").write_text("#!/bin/bash\n")
+    body = "jobs:\n  j:\n    runs-on: x\n    steps:\n      - uses: ./.github/actions/gone\n      - run: bash scripts/ci/{}\n"
+    (d / ".github/workflows/nightly-sign.yml").write_text(body.format("gone.sh"))
+    found = lint.sibling_findings(d, d / ".github/workflows/nightly.yml")
+    assert {f["rule"] for f in found} == {"script-missing", "action-missing"}, found
+    (d / ".github/workflows/nightly-sign.yml").write_text(body.format("there.sh"))
+    assert {f["rule"] for f in lint.sibling_findings(d, d / ".github/workflows/nightly.yml")} == {"action-missing"}
+
+
+def test_sibling_yaml_checks_paths_without_running_full_graph_lint():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        workflows = root / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "nightly-main.yml").write_text("jobs: {}\n")
+        (workflows / "nightly-sign.yaml").write_text(
+            "jobs:\n  sign:\n    runs-on: mac\n    steps:\n"
+            "      - run: bash scripts/ci/gone.sh\n"
+            "      - uses: ./.github/actions/gone\n"
+        )
+        (workflows / "nightly-not-a-workflow.txt").write_text("[")
+        with patch.object(lint, "lint", side_effect=AssertionError("full lint is unnecessary here")):
+            findings = lint.sibling_findings(root, workflows / "nightly-main.yml")
+        assert [(item["rule"], item["job"]) for item in findings] == [
+            ("script-missing", "nightly-sign.yaml:sign"),
+            ("action-missing", "nightly-sign.yaml:sign"),
+        ], findings
+
+
+def test_every_nightly_workflow_starts_only_scripts_in_the_tree():
+    bad = lint.sibling_findings(ROOT, ROOT / ".github/workflows/nightly.yml")
+    assert not bad, bad
+
+
+def test_comment_and_quoted_text_are_not_script_invocations():
+    # cmux-tui-artifacts.yml tree-preflight mentions (scripts/release/cut-rc.sh) in a # comment and
+    # inside a double-quoted echo "::error::..." string; neither executes the script.
+    w = decide("/scripts/ci/nightly-steps/decide.cjs\n")
+    w["jobs"]["j"]["steps"][-1] = {
+        "name": "Advise",
+        "run": (
+            "# Cut with (scripts/release/cut-rc.sh makes one)\n"
+            'echo "::error::cut with (scripts/release/cut-rc.sh)"\n'
+            "echo 'hint: (scripts/release/cut-rc.sh)'\n"
+        ),
+    }
+    found = lint.lint(w, ROOT, None)
+    assert not any(f["rule"] in {"script-not-checked-out", "script-missing"} for f in found), found
+
+    # Command substitutions inside double quotes and directly quoted script paths still count.
+    w_exec = decide("/scripts/ci/nightly-steps/decide.cjs\n")
+    w_exec["jobs"]["j"]["steps"][-1] = {
+        "name": "Exec",
+        "run": (
+            'out="$(bash scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh)"\n'
+            'bash "scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh"\n'
+        ),
+    }
+    exec_found = [f for f in lint.lint(w_exec, ROOT, None) if f["rule"] == "script-not-checked-out"]
+    assert len(exec_found) == 2, exec_found
+
+
+def test_reusable_workflow_call_outputs_satisfy_needs_output_check():
+    import tempfile
+    d = Path(tempfile.mkdtemp())
+    (d / ".github/workflows").mkdir(parents=True)
+    (d / ".github/workflows/callee.yml").write_text(
+        "on:\n  workflow_call:\n    outputs:\n      built:\n        value: ${{ jobs.b.outputs.built }}\n"
+        "jobs:\n  b:\n    runs-on: x\n    outputs:\n      built: true\n    steps:\n      - run: echo ok\n"
+    )
+    ok_wf = {
+        "jobs": {
+            "call": {"uses": "./.github/workflows/callee.yml"},
+            "down": {
+                "needs": "call",
+                "if": "needs.call.outputs.built == 'true'",
+                "runs-on": "x",
+                "steps": [{"run": "echo ${{ needs.call.outputs.built }}"}],
+            },
+        }
+    }
+    assert not [f for f in lint.lint(ok_wf, d, None) if f["rule"] == "output-undefined"]
+
+    bad_wf = {
+        "jobs": {
+            "call": {"uses": "./.github/workflows/callee.yml"},
+            "down": {
+                "needs": "call",
+                "if": "needs.call.outputs.nope == 'true'",
+                "runs-on": "x",
+                "steps": [{"run": "echo ${{ needs.call.outputs.also_nope }}"}],
+            },
+        }
+    }
+    bad = [f for f in lint.lint(bad_wf, d, None) if f["rule"] == "output-undefined"]
+    assert len(bad) == 2, bad
+
+
+
+def test_nightly_decide_keeps_git_until_saved_data_guard_finishes():
+    # 48816147688 spent three fetch attempts in safe_storage_keys.py after
+    # the preceding always() cleanup removed the mirror-borrowing .git.
+    workflow = lint.sim.load_yaml(ROOT / ".github/workflows/nightly.yml")
+    steps = workflow["jobs"]["decide"]["steps"]
+    guard, = (index for index, step in enumerate(steps) if step.get("id") == "saved-data")
+    cleanup, = (index for index, step in enumerate(steps)
+                if step.get("name") == "Drop the mirror-borrowing git store")
+    assert guard < cleanup, "the cookie/password guard needs the Git checkout for both revisions"
+    assert "always()" in steps[cleanup]["if"], "failed guard runs still need mirror cleanup"
+
+
+def test_lay_step_after_sparse_checkout_supplies_scripts_ci():
+    # RFD 0284: a sparse checkout followed by "Lay ci-stable scripts/ci" (download-artifact into scripts/ci)
+    # has scripts/ci at run time; nightly-sim flagged 27 of these in cmux-next.yml (cmux#80527).
+    co = {"uses": "actions/checkout@v6", "with": {"sparse-checkout": "/scripts/ci/one.sh\n", "sparse-checkout-cone-mode": "false"}}
+    lay = {"name": "Lay ci-stable scripts/ci (RFD 0284)", "uses": "actions/download-artifact@v7",
+           "with": {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}}
+    run = {"run": "bash scripts/ci/other.sh"}
+    job = {"steps": [co, lay, run]}
+    assert not list(lint.not_checked_out(job)), "the lay step lays scripts/ci"
+    job = {"steps": [co, run]}
+    assert list(lint.not_checked_out(job)), "without the lay step scripts/ci/other.sh is missing"
+    job = {"steps": [co, {**lay, "with": {**lay["with"], "path": "elsewhere"}}, run]}
+    assert list(lint.not_checked_out(job)), "a lay elsewhere does not cover scripts/ci"
+
+
+def test_verify_signed_nightly_uses_ranged_download_with_rc_budget():
+    import expr
+    import yaml
+
+    wf_data = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+    job = wf_data["jobs"]["verify-signed-nightly"]
+    steps = job["steps"]
+    ranged_idx = next(
+        (i for i, s in enumerate(steps) if isinstance(s, dict) and s.get("id") == "fetch-signed-app"),
+        None,
+    )
+    fallback_idx = next(
+        (i for i, s in enumerate(steps) if isinstance(s, dict) and s.get("name") == "Download signed app"),
+        None,
+    )
+    assert ranged_idx is not None and fallback_idx is not None and ranged_idx < fallback_idx, (ranged_idx, fallback_idx)
+    ranged, fallback = steps[ranged_idx], steps[fallback_idx]
+    assert ranged.get("continue-on-error") is True, ranged
+    assert "fetch_run_artifact.py" in str((ranged.get("with") or {}).get("script") or ""), ranged
+    assert (ranged.get("env") or {}).get("ARTIFACT") == (fallback.get("with") or {}).get("name")
+    assert (ranged.get("env") or {}).get("FETCH_DEST") == (fallback.get("with") or {}).get("path")
+    assert "steps.fetch-signed-app.outcome != 'success'" in str(fallback.get("if") or ""), fallback
+    for track in ("rc", "nightly-next", "classic"):
+        ev = expr.Evaluator({"needs": {"decide": {"outputs": {"track": track}}}}, {})
+        job_minutes = int(expr.render(job["timeout-minutes"], ev))
+        step_minutes = int(expr.render(ranged["timeout-minutes"], ev))
+        if track == "rc":
+            assert step_minutes >= 18, (track, step_minutes)
+            assert job_minutes - step_minutes >= 25, (track, job_minutes, step_minutes)
+        else:
+            assert step_minutes == 5 and job_minutes == 40, (track, job_minutes, step_minutes)
+
+
+def test_script_under_a_working_directory_resolves_from_it():
+    # ci-web.yml runs ./scripts/run-tests.sh with working-directory: web; it is web/scripts/run-tests.sh.
+    step = {"name": "web tests", "working-directory": "web", "run": "./scripts/run-tests.sh"}
+    assert not list(lint.missing_scripts({}, step, 0, ROOT)), "web/scripts/run-tests.sh is in the tree"
+    job = {"defaults": {"run": {"working-directory": "webviews"}}}
+    step = {"name": "bindings", "run": "node scripts/check-duplicate-bindings.mjs"}
+    assert not list(lint.missing_scripts(job, step, 0, ROOT)), "job defaults.run applies"
+    step = {"name": "gone", "working-directory": "web", "run": "./scripts/no-such-script.sh"}
+    assert list(lint.missing_scripts({}, step, 0, ROOT)), "a script missing under the directory is still flagged"
+    # pr-router's route job checks the repo out into .ci-sparse/pr-router-route and runs there: the repo root.
+    co = {"uses": "actions/checkout@v6", "with": {"path": ".ci-sparse/pr-router-route"}}
+    job = {"steps": [co]}
+    step = {"name": "Route", "working-directory": ".ci-sparse/pr-router-route", "run": "python3 -I scripts/ci/pr_router.py route"}
+    assert not list(lint.missing_scripts(job, step, 0, ROOT)), "a checkout path is the repo root"
+    step = {**step, "run": "python3 -I scripts/ci/no_such_router.py"}
+    assert list(lint.missing_scripts(job, step, 0, ROOT)), "still flags a script gone from the checkout"
+
+
+def test_publish_nightly_variant_parallel_download_has_rc_budget():
+    """publish-nightly downloads 3 variants (~2.8 GB) on rc; 10m times out mid-download (run 48783133945 attempt 4)."""
+    import expr
+    import yaml
+
+    wf_data = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+    job = wf_data["jobs"]["publish-nightly"]
+    steps = job["steps"]
+    ranged_idx = next(
+        (i for i, s in enumerate(steps) if isinstance(s, dict) and s.get("name") == "Download nightly variant artifacts (parallel)"),
+        None,
+    )
+    fallback_idx = next(
+        (i for i, s in enumerate(steps) if isinstance(s, dict) and s.get("name") == "Download nightly variant artifacts"),
+        None,
+    )
+    assert ranged_idx is not None and fallback_idx is not None and ranged_idx < fallback_idx, (ranged_idx, fallback_idx)
+    ranged, fallback = steps[ranged_idx], steps[fallback_idx]
+    assert ranged.get("continue-on-error") is True, ranged
+    assert "steps.variants-parallel.outcome != 'success'" in str(fallback.get("if") or ""), fallback
+    for track in ("rc", "nightly-next", "classic"):
+        ev = expr.Evaluator({"needs": {"decide": {"outputs": {"track": track}}}}, {})
+        job_minutes = int(expr.render(job["timeout-minutes"], ev))
+        step_minutes = int(expr.render(ranged["timeout-minutes"], ev))
+        if track == "rc":
+            assert step_minutes >= 35, (track, step_minutes)
+            assert job_minutes - step_minutes >= 120, (track, job_minutes, step_minutes)
+        else:
+            assert step_minutes == 10, (track, step_minutes)
+
 if __name__ == "__main__":
+    import time
+
+    _start = time.monotonic()
+    _count = 0
     for _n, _f in sorted(globals().items()):
         if _n.startswith("test_"):
             _f()
+            _count += 1
             print("pass", _n)
+    if not _count:
+        raise SystemExit("no nightly lint tests ran")
+    print(f"Ran {_count} tests in {time.monotonic() - _start:.3f}s")
+    print("OK")
