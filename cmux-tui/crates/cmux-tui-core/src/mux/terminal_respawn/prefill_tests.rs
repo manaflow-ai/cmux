@@ -17,7 +17,33 @@ fn known_harnesses_resume_valid_sessions_only() {
         resume_command("muse", "01a14ec1-9cca-7b72-832c-5148ab7bcd41", None).as_deref(),
         Some("muse resume 01a14ec1-9cca-7b72-832c-5148ab7bcd41")
     );
-    assert_eq!(resume_command("opencode", "abc", None), None);
+    assert_eq!(
+        resume_command("opencode", "ses_d9bb0c53", None).as_deref(),
+        Some("opencode --session ses_d9bb0c53")
+    );
+    assert_eq!(resume_command("opencode", "a;b", None), None);
+}
+
+/// 2026-12-11: loginwindow SIGTERMed the owner daemon at
+/// an update's relaunch, and the opencode in a surviving shell with it.
+#[cfg(unix)]
+#[test]
+fn an_agent_lost_while_away_names_the_owner_stop_only_when_recent() {
+    let stop = r#"{"at_ms":1000,"daemon_pid":76725,"event":"daemon_signal","sender":{"name":"loginwindow","parent_name":null,"ppid":1},"sender_pid":414,"sender_uid":0,"signal":15}"#;
+    let log = format!("{stop}\n{{\"event\":\"terminal_respawned\",\"at_ms\":1500}}\nnot json\n");
+    assert_eq!(owner_stop_in(&log, 4000).as_deref(), Some("SIGTERM from loginwindow"));
+    assert_eq!(owner_stop_in(&log, 1000 + OWNER_STOP_WINDOW_MS + 1), None);
+    assert_eq!(owner_stop_in(&log, 999), None);
+    assert_eq!(owner_stop_in("{\"event\":\"terminal_respawned\"}\n", 4000), None);
+    let unnamed = stop.replace("loginwindow", "");
+    assert_eq!(owner_stop_in(&unnamed, 4000).as_deref(), Some("SIGTERM"));
+    let (title, body) = lost_agent_notice("opencode", Some("SIGTERM from loginwindow"));
+    assert_eq!(title, "opencode resumed");
+    assert_eq!(
+        body,
+        "opencode ended while cmux restarted (SIGTERM from loginwindow). cmux started its session again in this tab."
+    );
+    assert_eq!(lost_agent_notice("antigravity", None).0, "agy resumed");
 }
 
 #[test]

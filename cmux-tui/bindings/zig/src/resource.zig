@@ -2048,6 +2048,17 @@ fn optionalObjectString(
     };
 }
 
+fn optionalObjectBool(
+    object: raw.wire.Object,
+    name: []const u8,
+) !?bool {
+    const value = object.get(name) orelse return null;
+    return switch (value) {
+        .bool => |item| item,
+        else => error.ExpectedBool,
+    };
+}
+
 fn detailObject(value: raw.wire.Value) !raw.wire.Object {
     return switch (value) {
         .object => |object| object,
@@ -7011,6 +7022,10 @@ pub const WorkspaceSnapshot = struct {
     focused: bool,
     /// Catalog-defined forward-compatible fields.
     extra: ?raw.wire.Object,
+    pinned: ?bool = null,
+    group_id: ?[]const u8 = null,
+    group_name: ?[]const u8 = null,
+    sidebar_position: ?u32 = null,
 };
 
 pub const TerminalExitOutcome = union(enum) {
@@ -7923,6 +7938,19 @@ fn optionalUnsigned(
 ) !?Int {
     const value = object.get(name) orelse return null;
     return try unsignedValue(Int, value, minimum);
+}
+
+fn optionalNullableUnsigned(
+    comptime Int: type,
+    object: raw.wire.Object,
+    name: []const u8,
+    minimum: Int,
+) !?Int {
+    const value = object.get(name) orelse return null;
+    return switch (value) {
+        .null => null,
+        else => try unsignedValue(Int, value, minimum),
+    };
 }
 
 fn strictOptionalString(
@@ -9273,6 +9301,15 @@ fn decodeWorkspaceSnapshot(value: raw.wire.Value) !WorkspaceSnapshot {
         .name = try objectString(object, "name"),
         .index = try objectUnsigned(u32, object, "index", 0),
         .focused = try objectBool(object, "focused"),
+        .pinned = try optionalObjectBool(object, "pinned"),
+        .group_id = try optionalNullableString(object, "group_id"),
+        .group_name = try optionalNullableString(object, "group_name"),
+        .sidebar_position = try optionalNullableUnsigned(
+            u32,
+            object,
+            "sidebar_position",
+            0,
+        ),
         .extra = try optionalExtra(object),
     };
 }
