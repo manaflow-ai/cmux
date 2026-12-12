@@ -52,10 +52,35 @@ class TickCheckoutRetryTest(unittest.TestCase):
                 self.assertLessEqual(mirror['timeout-minutes'], 6)
                 self.assertIn('sparse-checkout set --cone', mirror['run'])
         request = next(s for s in self.jobs['request']['steps'] if s.get('id') == 'mirror')['run']
-        self.assertIn('serve "$ws/.tick-tooling" "$TOOLS_SHA" scripts .github', request)
-        self.assertRegex(request, r'serve "\$ws" "\$sha"\n')  # the branch stays whole: request-nightly-next.sh reads it
+        self.assertIn('git -C "$ws" update-ref --no-deref HEAD "$sha"', request)
+        self.assertIn('git -C "$tool_dir" sparse-checkout set --cone scripts .github', request)
+        self.assertRegex(request, r'git -C "\$tool_dir" [^\n]*checkout [^\n]*"\$TOOLS_SHA"')
+        self.assertNotRegex(request, r'(?m)^[^#\n]*checkout [^\n]*"\$sha"')
         unstick = next(s for s in self.jobs['unstick']['steps'] if s.get('id') == 'mirror')['run']
         self.assertIn('sparse-checkout set --cone scripts .github', unstick)
+
+    def test_the_mirror_writes_the_pinned_source_only_after_admission(self):
+        steps = self.jobs['request']['steps']
+        by_id = {step['id']: step for step in steps if 'id' in step}
+        rolling = by_id['rolling']
+        materialize = by_id['mirror-source']
+        fallback = by_id['mirror-source-fallback']
+        retry = next(step for step in steps if step.get('if') == "steps.mirror-source-fallback.outcome == 'failure'")
+        request = by_id['request']
+        order = (rolling, materialize, fallback, retry, request)
+        self.assertEqual(sorted(order, key=steps.index), list(order))
+        self.assertEqual(materialize['if'], request['if'] + " && steps.mirror.outputs.served == 'true'")
+        self.assertTrue(materialize['continue-on-error'])
+        self.assertLessEqual(materialize['timeout-minutes'], 6)
+        self.assertEqual(materialize['env']['TICK_SOURCE_SHA'], '${{ steps.mirror.outputs.sha }}')
+        self.assertIn('checkout -q --force --detach "$TICK_SOURCE_SHA"', materialize['run'])
+        self.assertEqual(fallback['if'], "steps.mirror-source.outcome == 'failure'")
+        self.assertEqual(fallback['with']['ref'], '${{ steps.mirror.outputs.sha }}')
+        self.assertEqual(fallback['with']['path'], '.tick-source')
+        self.assertEqual(request['env']['TICK_SOURCE_FROM_FALLBACK'], "${{ steps.mirror-source.outcome == 'failure' && '1' || '0' }}")
+        body = request['run']
+        self.assertLess(body.index('tick_tooling="$PWD/.tick-tooling"'), body.index('cd .tick-source'))
+        self.assertIn('"${tick_tooling}/scripts/ci/nightly_next_precheck_scan.py"', body)
 
     def test_the_sparse_tooling_holds_every_path_the_workflow_uses(self):
         used = set(re.findall(r'\.tick-tooling/([^/\s"\']+)/', self.text))

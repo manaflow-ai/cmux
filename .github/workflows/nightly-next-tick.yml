@@ -141,9 +141,9 @@ jobs:
       # nothing, and ticks 47668050318, 47671353803 and 47678594877 failed in checkout. So the tooling is the
       # two directories a tick runs from it (scripts/ and .github/, about 1,000 files; every script below and
       # the helpers they load sit there), sparse here where every object is local (no promisor fetch, unlike
-      # actions/checkout's sparse mode below), and the branch, which request-nightly-next.sh reads whole
-      # (webviews' bundle key and strings), gets 6 minutes.
-      - name: Check out the branch and the tooling from the host's git mirror
+      # actions/checkout's sparse mode below). The rolling rule uses Git objects and tooling only.
+      # Materialize the branch for the promotion request, which reads web bundle inputs and strings.
+      - name: Prepare branch history and tooling from the host's git mirror
         id: mirror
         continue-on-error: true
         timeout-minutes: 6
@@ -167,18 +167,20 @@ jobs:
           done
           ws="$GITHUB_WORKSPACE"
           trap 'rm -rf -- "$ws/.git" "$ws/.tick-tooling"' ERR
-          serve() { # <dir> <sha> [<sparse dir>...]
-            local d="$1" c="$2"
-            shift 2
+          init_from_mirror() {
+            local d="$1"
             git init -q "$d"
             echo "$m/objects" > "$d/.git/objects/info/alternates"
             git -C "$d" remote add origin "https://github.com/$GITHUB_REPOSITORY"
-            if (( $# )); then git -C "$d" sparse-checkout set --cone "$@"; fi
-            git -C "$d" -c advice.detachedHead=false checkout -q --detach "$c"
           }
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-          serve "$ws" "$sha"
-          serve "$ws/.tick-tooling" "$TOOLS_SHA" scripts .github
+          init_from_mirror "$ws"
+          git -C "$ws" update-ref --no-deref HEAD "$sha"
+          tool_dir="$ws/.tick-tooling"
+          init_from_mirror "$tool_dir"
+          git -C "$tool_dir" sparse-checkout set --cone scripts .github
+          git -C "$tool_dir" -c advice.detachedHead=false checkout -q --detach "$TOOLS_SHA"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "served=true" >> "$GITHUB_OUTPUT"
           echo "served $sha and the tooling at $TOOLS_SHA from the host mirror (github.com git fetches this job: 0)"
       # A reset fetch is tried once more: tick 45696501186's successor (2026-11-25 21:37Z) died in
@@ -392,6 +394,38 @@ jobs:
           GH_APP_TOKEN_ATTEMPTS: "1"
         run: python3 .tick-tooling/scripts/ci/nightly_next_rolling.py --repo "$GITHUB_REPOSITORY" --tip "$(git rev-parse HEAD)" --window-minutes "$WINDOW_MINUTES" --slots "$NIGHTLY_NEXT_SLOTS" --cadence-minutes "$CADENCE_MINUTES" $HOLD_ONLY
 
+      - name: Materialize the promotion source from the host's git mirror
+        id: mirror-source
+        if: vars.NIGHTLY_NEXT_TRAIN != 'on' && steps.rolling.outputs.go != 'false' && steps.mirror.outputs.served == 'true'
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          TICK_SOURCE_SHA: ${{ steps.mirror.outputs.sha }}
+        run: git -c advice.detachedHead=false checkout -q --force --detach "$TICK_SOURCE_SHA"
+
+      # If writing the mirror's tree fails, retry the same pinned SHA in a separate
+      # directory. The checkout action can clean it without removing the tick tooling.
+      - name: Check out the pinned promotion source
+        id: mirror-source-fallback
+        if: steps.mirror-source.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 8
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          ref: ${{ steps.mirror.outputs.sha }}
+          path: .tick-source
+          fetch-depth: 150
+      - name: Check out the pinned promotion source (retry)
+        if: steps.mirror-source-fallback.outcome == 'failure'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 4
+        with:
+          persist-credentials: false
+          ref: ${{ steps.mirror.outputs.sha }}
+          path: .tick-source
+          fetch-depth: 150
+
       # Bounded: on 2026-11-26 ticks sat 30+ minutes here (one walked 35 refused commits from
       # 02:06 to 02:35Z, single commits taking up to 5 minutes in rate-limit waits), so the
       # next tick queued behind each one and the feed stood still from 23:41Z until a promotion
@@ -404,6 +438,7 @@ jobs:
         if: vars.NIGHTLY_NEXT_TRAIN != 'on' && steps.rolling.outputs.go != 'false'
         timeout-minutes: 25
         env:
+          TICK_SOURCE_FROM_FALLBACK: ${{ steps.mirror-source.outcome == 'failure' && '1' || '0' }}
           GH_TOKEN: ${{ github.token }}
           # The cadence: request-nightly-next.sh dispatches a promotion only from here.
           NIGHTLY_NEXT_PROMOTE: "1"
@@ -419,6 +454,10 @@ jobs:
           READY_SHA: ${{ inputs.ready_sha }}
         run: |
           set -euo pipefail
+          tick_tooling="$PWD/.tick-tooling"
+          if [[ "${TICK_SOURCE_FROM_FALLBACK:-0}" == 1 ]]; then
+            cd .tick-source
+          fi
           # The tip's cmux-tui tree is often still publishing, so walk back
           # the commits that fast-forward from nightly-next, newest first, until one has a
           # published, daemon-tested tree (6., below); the script then picks the newest
@@ -662,7 +701,8 @@ jobs:
           plan="$RUNNER_TEMP/precheck-plan.txt"
           : > "$plan"
           scan_started=$SECONDS
-          if ! timeout -k 5 "${TICK_SCAN_SECONDS:-180}" python3 .tick-tooling/scripts/ci/nightly_next_precheck_scan.py \
+          if ! timeout -k 5 "${TICK_SCAN_SECONDS:-180}" \
+              python3 "${tick_tooling}/scripts/ci/nightly_next_precheck_scan.py" \
               --repo "$GITHUB_REPOSITORY" --shas-file "$walk" --promoted "$promoted" --published "$published" > "$plan.tmp"; then
             echo "::warning title=nightly-next tick::the precheck scan failed; every commit is asked"
             : > "$plan.tmp"
