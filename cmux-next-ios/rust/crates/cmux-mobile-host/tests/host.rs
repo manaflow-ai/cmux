@@ -474,6 +474,7 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
             "cloud-acpmux-v1",
             "needs-you-v1",
             "appearance-v1",
+            "daemon-deflate-stream-v1",
             "browser-stream-v1",
             "browser-video-track-v1",
             "surface-stream-v1",
@@ -1096,6 +1097,117 @@ async fn an_upload_past_the_old_100_mib_cap_is_saved_whole() {
     let path = std::path::PathBuf::from(reply["path"].as_str().unwrap());
     assert!(path.starts_with(&fixture.uploads), "{path:?}");
     assert_eq!(std::fs::metadata(&path).unwrap().len(), size);
+}
+
+/// Opens `upload-resume` for `bytes` and reads the Mac's first frame: how much it holds. An
+/// upload whose earlier channel is still ending is `busy` for a moment.
+async fn open_resumable(
+    link: &cmux_mobile_link::Link,
+    id: &str,
+    name: &str,
+    bytes: &[u8],
+    hash: &str,
+) -> (Channel, u64) {
+    for _ in 0..200 {
+        let mut channel = link
+            .open(
+                "upload-resume",
+                serde_json::json!({"name": name, "size": bytes.len().to_string(), "id": id, "sha256": hash}),
+            )
+            .await
+            .unwrap();
+        let first = json_frame(channel.recv().await);
+        if let Some(offset) = first["offset"].as_u64() {
+            return (channel, offset);
+        }
+        assert_eq!(first["error"], "busy", "{first}");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the upload stayed busy");
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A resumable upload cut at random places, by a closed channel or by a whole dropped link,
+/// goes on from what the Mac holds each time and is saved byte for byte; the answer a phone
+/// lost is given again without a second copy; bytes that are not the file's are never saved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resumable_upload_goes_on_after_drops_and_saves_the_same_bytes() {
+    let fixture = fixture(FakeOptions::default()).await;
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize
+    };
+    for round in 0..4 {
+        let bytes: Vec<u8> = (0..(700_000 + next() % 900_000)).map(|_| next() as u8).collect();
+        let hash = sha256_hex(&bytes);
+        let id = format!("resume-test-{round}");
+        let mut connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+        let mut resumed_from = Vec::new();
+        let reply = loop {
+            let (mut channel, offset) = open_resumable(&connected.link, &id, "clip.bin", &bytes, &hash).await;
+            let offset = usize::try_from(offset).unwrap();
+            resumed_from.push(offset);
+            // Most tries stop somewhere short of the end.
+            let last_try = resumed_from.len() > 5;
+            let stop = if last_try { bytes.len() } else { offset + next() % (bytes.len() - offset + 1) };
+            for chunk in bytes[offset..stop].chunks(64 * 1024) {
+                channel.send(Bytes::copy_from_slice(chunk)).await.unwrap();
+            }
+            if stop == bytes.len() {
+                let (reply, code) = drain(&mut channel).await;
+                assert_eq!(code, "eof", "{}", String::from_utf8_lossy(&reply));
+                break serde_json::from_slice::<serde_json::Value>(&reply).unwrap();
+            }
+            if next() % 2 == 0 {
+                channel.close("cancelled", "cut").await;
+            } else {
+                // The whole link goes, as on a network change; the next try is on a new one.
+                connected.link.close("cut");
+                connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial again");
+            }
+        };
+        // Each try went on from at least where the one before it began: nothing was sent twice
+        // from zero once the Mac held bytes.
+        assert!(resumed_from.windows(2).all(|pair| pair[0] <= pair[1]), "{resumed_from:?}");
+        assert_eq!(reply["size"].as_u64(), Some(bytes.len() as u64));
+        let path = std::path::PathBuf::from(reply["path"].as_str().unwrap());
+        assert!(std::fs::read(&path).unwrap() == bytes, "round {round}: saved bytes differ");
+
+        // The phone that never read that answer opens again: the same answer, no second file.
+        let (mut again, offset) = open_resumable(&connected.link, &id, "clip.bin", &bytes, &hash).await;
+        assert_eq!(offset, bytes.len() as u64);
+        let (reply_again, code) = drain(&mut again).await;
+        assert_eq!(code, "eof");
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&reply_again).unwrap(), reply);
+        let folder = path.parent().unwrap();
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1, "round {round}: one file in {folder:?}");
+    }
+
+    // Bytes that do not hash to what the phone said are dropped, and the next try starts at 0.
+    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+    let bytes = vec![7u8; 100_000];
+    let wrong = sha256_hex(b"something else");
+    let (mut channel, offset) =
+        open_resumable(&connected.link, "resume-test-wrong", "w.bin", &bytes, &wrong).await;
+    assert_eq!(offset, 0);
+    channel.send(Bytes::from(bytes.clone())).await.unwrap();
+    let (reply, code) = drain(&mut channel).await;
+    assert_eq!(code, "hash_mismatch", "{}", String::from_utf8_lossy(&reply));
+    let (_channel, offset) =
+        open_resumable(&connected.link, "resume-test-wrong", "w.bin", &bytes, &wrong).await;
+    assert_eq!(offset, 0);
+    // A name that is not an upload's is refused before any byte.
+    let mut bad = connected
+        .link
+        .open("upload-resume", serde_json::json!({"name": "x", "size": 1, "id": "../x", "sha256": wrong}))
+        .await
+        .unwrap();
+    assert_eq!(drain(&mut bad).await.1, "bad_request");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

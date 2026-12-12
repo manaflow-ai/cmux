@@ -69,7 +69,7 @@ impl Peer {
             } else {
                 0
             };
-            // A peer down for a day or more is parked on an hourly retry (`PeerLink::retry_delay`).
+            // A peer down past `COLD_AFTER_MS` is parked on an hourly retry (`Link::retry_delay`).
             // Scheduled before the notice goes out: the hub saves `next_retry_at` to the peer
             // cache while handling it, so a daemon restart mid-wait keeps the parked deadline.
             let delay = (!restarting).then(|| {
