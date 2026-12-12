@@ -15923,6 +15923,10 @@ export class AcpmuxDirectClient {
     const wanted = sessionIds.filter((sessionId) => {
       if (!sessionId || sessionId === this.selectedSessionId || this.readingAhead.has(sessionId)) return false;
       if (this.listedCold(sessionId)) return false;
+      // A chat this page opened keeps its own tail, which `rememberReadAhead` never replaces. One read
+      // ahead before it was opened still had `readAheadAt`, so each transcript move re-read its whole
+      // newest page (up to 256 KiB, `readAheadOn` has no read-ahead tail to add to) and dropped it.
+      if (keptTail(sessionId) && !readAheadTail(sessionId)) return false;
       const nothingAt = this.readAheadNothing.get(sessionId);
       if (nothingAt !== undefined && nothingAt === transcriptSeq(this.sessions.find((s) => s.sessionId === sessionId)))
         return false;
