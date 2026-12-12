@@ -97,9 +97,10 @@ fn main() {
         .unwrap_or_else(|_| fail("CARGO_MANIFEST_DIR is not set"));
     let here = Path::new(&here);
     let root = here.join("wallpapers");
-    println!("cargo:rerun-if-changed={}", root.display());
+    // Package-relative paths so warm targets reused across worktrees/slots stay fresh.
+    println!("cargo:rerun-if-changed=wallpapers");
     for f in ["src/program.rs", "src/prelude.wgsl", "src/scene_prelude.wgsl", "src/epilogue.wgsl"] {
-        println!("cargo:rerun-if-changed={}", here.join(f).display());
+        println!("cargo:rerun-if-changed={f}");
     }
     check_frame_layout();
     check_scene_layout();
@@ -108,7 +109,7 @@ fn main() {
 
     // The scene engine, once.
     let engine_path = root.join(SCENE_ENGINE);
-    println!("cargo:rerun-if-changed={}", engine_path.display());
+    println!("cargo:rerun-if-changed=wallpapers/{SCENE_ENGINE}");
     let Ok(engine_source) = std::fs::read_to_string(&engine_path) else {
         fail(&format!("wallpapers/{SCENE_ENGINE}: missing"))
     };
@@ -136,13 +137,13 @@ fn main() {
     for dir in folders {
         let Some(folder) = dir.file_name().and_then(|n| n.to_str()) else { continue };
         let manifest = dir.join("wallpaper.json");
-        println!("cargo:rerun-if-changed={}", dir.display());
-        println!("cargo:rerun-if-changed={}", manifest.display());
+        println!("cargo:rerun-if-changed=wallpapers/{folder}");
+        println!("cargo:rerun-if-changed=wallpapers/{folder}/wallpaper.json");
         let manifest_lit = text_lit(&manifest);
         let entry = if let Some(file) = scene_file(&manifest) {
             // A scene: its file's bytes, drawn by the engine.
             let scene_path = dir.join(&file);
-            println!("cargo:rerun-if-changed={}", scene_path.display());
+            println!("cargo:rerun-if-changed=wallpapers/{folder}/{file}");
             if !scene_path.is_file() {
                 fail(&format!("wallpapers/{folder}: no {file}"));
             }
@@ -152,7 +153,7 @@ fn main() {
             )
         } else {
             let program_path = dir.join("wallpaper.wgsl");
-            println!("cargo:rerun-if-changed={}", program_path.display());
+            println!("cargo:rerun-if-changed=wallpapers/{folder}/wallpaper.wgsl");
             let Ok(source) = std::fs::read_to_string(&program_path) else {
                 fail(&format!("wallpapers/{folder}: no wallpaper.wgsl"))
             };

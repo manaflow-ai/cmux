@@ -440,10 +440,23 @@ public final class AgentChatSurface {
     /// A prompt was sent from the composer: a reader scrolled up is brought to it with Jump to
     /// bottom's motion (the Mac's `scrollToBottomOnSend`, on by default); a following reader's
     /// transcript rises to it on the follow (I57).
-    func sentPrompt() {
+    ///
+    /// The message itself shows at once, before the Mac has it: it leaves the field and lands where
+    /// it rests, the top of the view for one that starts a turn (`ChatSendMotion`; Aziz, 2026-12-11).
+    func sentPrompt(_ sent: ChatSentPrompt? = nil) {
+        // Room for its answer is kept under the turn it starts (`ChatTranscriptLayout.sentRow`).
+        if let sent, sent.opensTurn { sentPromptID = sent.promptID }
+        if let sent, let scroller {
+            scroller.promptSent(sent)
+            return
+        }
         guard !following else { return }
         scrollToBottom()
     }
+
+    /// The message the person sent last from this chat's composer, while the transcript keeps room
+    /// under its turn (`ChatTranscriptList.keepSentRoom` clears it once a later turn starts).
+    @ObservationIgnored var sentPromptID: String?
 
     /// The transcript as Markdown (Share transcript).
     public static func transcriptText(_ store: AgentChatStore) -> String {
@@ -1083,7 +1096,7 @@ public struct AgentChatBottomStack: View {
             }
         }
         // A prompt sent from the composer brings a reader who scrolled up down to it (I57).
-        .environment(\.chatPromptSent, ChatPromptSentAction { [surface] in surface.sentPrompt() })
+        .environment(\.chatPromptSent, ChatPromptSentAction { [surface] sent in surface.sentPrompt(sent) })
     }
 }
 

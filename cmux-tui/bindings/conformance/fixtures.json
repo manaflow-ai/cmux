@@ -46,6 +46,10 @@
           "first": {
             "workspace_id": "ws_33333333333333333333333333333333",
             "name": "api β",
+            "pinned": true,
+            "group_id": "conformance-group",
+            "group_name": "SDK conformance",
+            "sidebar_position": 0,
             "generation": "generation-conformance",
             "revision": "18446744073709551615",
             "replayed": false
@@ -53,6 +57,10 @@
           "second": {
             "workspace_id": "ws_33333333333333333333333333333333",
             "name": "api β",
+            "pinned": true,
+            "group_id": "conformance-group",
+            "group_name": "SDK conformance",
+            "sidebar_position": 0,
             "generation": "generation-conformance",
             "revision": "18446744073709551615",
             "replayed": true
