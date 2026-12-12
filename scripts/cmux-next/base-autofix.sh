@@ -811,7 +811,8 @@ fi
 # both files are put back and the break is left to a person. #73277 (the 2026-11-22 iPhone revert) removed the test
 # target, so the step is gated on its file, not only the crate: else every run printed "no test target named
 # `phone_api_contract`" as a left (base autofix run 48353199152).
-if (( phone_api )) && [[ -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs" ]]; then
+# The missing-test case is reported below as a left, so the gate here is the flag only.
+if (( phone_api )); then
   phone_api_dir=cmux-next-ios/rust/crates/cmux-mobile-api
   phone_api_files=("$phone_api_dir/phone-api.json" "$phone_api_dir/phone-api.surface.json")
   if [[ ! -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs" ]]; then
