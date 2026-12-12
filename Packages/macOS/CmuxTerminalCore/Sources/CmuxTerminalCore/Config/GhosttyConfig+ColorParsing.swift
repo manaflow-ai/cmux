@@ -8,8 +8,7 @@ extension GhosttyConfig {
             return color
         }
 
-        guard GhosttyRuntimeCInterop.initialize() == GHOSTTY_SUCCESS else { return nil }
-        guard let config = ghostty_config_new() else { return nil }
+        guard let config = GhosttyRuntimeCInterop.makeConfiguration() else { return nil }
         defer { ghostty_config_free(config) }
 
         let directive = "foreground = \(value)"
