@@ -36,10 +36,10 @@ cmux_bundle_vpn_reason() {
   done
   if [[ -x "$codesign" ]]; then
     ents="$("$codesign" -d --entitlements :- "$app" 2>/dev/null || true)"
-    if grep -q "com.apple.developer.networking.networkextension" <<<"$ents"; then
+    if printf '%s\n' "$ents" | grep -q "com.apple.developer.networking.networkextension"; then
       echo "its entitlements ask for a Network Extension (com.apple.developer.networking.networkextension)"; return 0
     fi
-    if grep -q "com.apple.developer.system-extension.install" <<<"$ents"; then
+    if printf '%s\n' "$ents" | grep -q "com.apple.developer.system-extension.install"; then
       echo "its entitlements ask to install a system extension (com.apple.developer.system-extension.install)"; return 0
     fi
   fi
