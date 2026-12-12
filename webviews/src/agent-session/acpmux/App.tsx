@@ -397,7 +397,7 @@ import { lingeringTrayItems, trayItemEnd, useTrayLinger, TRAY_LINGER_MS } from "
 import { useSubagentTrayPlacement } from "./subagents/subagentTrayPlacement";
 import { AnnotationLayer } from "./annotations/AnnotationLayer";
 import { setQuoteReplySink } from "./conversation/selectionReplyModel";
-import { agentTone, agentTones } from "./subagents/agentTones";
+import { agentTone, agentTones, pinAgentTone } from "./subagents/agentTones";
 import { useSummaryCard, useSummaryColumn } from "./summary/cardState";
 import { chatHasSummaryContent } from "./summary/summaryContent";
 import { createWorkflowAdapter, workflowDetailRequest, type WorkflowDetailRequest } from "./summary/foldWorkflows";
@@ -8656,6 +8656,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       pickedProject.current = undefined;
       dropCloudAgentPickForAdoption();
       clearCloudModePick();
+      // Pin the parent chat's subagent tone before rendering so the subagent pane matches the parent's color.
+      if (adoption.revealTurn && adoption.subagentTone !== undefined) {
+        const agent = revealedSubagent(adoption.revealTurn);
+        if (agent !== undefined) pinAgentTone(agent, adoption.subagentTone);
+      }
       void runAdoption(adoption);
     },
     [runAdoption],
