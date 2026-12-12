@@ -3,7 +3,7 @@
 //! first machine when it did instead of guessing (cmux-platform Census.ts
 //! `UpdaterLook`).
 //!
-//! The block holds fixed codes and times (Unix ms) only. No session name and
+//! The block holds fixed codes, commit IDs and times (Unix ms) only. No session name and
 //! no error text leaves the machine: a busy check's reason is the kind of
 //! thing that held it, never the names.
 //!
@@ -11,11 +11,9 @@
 //!   `older`, `rolled-back-before`, `held` (reason `connect-hold`), `busy`
 //!   (reasons `turn`, `carrier`, `unread`, joined by `+`), `swapped`, `off`
 //!   or `failed` (reason: the step it stopped at, [`failed_step`]).
-//! - `seen_at` and `waited` describe the last update run: when a check first
-//!   found a build to take (it was held, busy, or swapped at once), and the
-//!   run's last wait (`held:<reason>` or `busy:<reason>`). A run ends at its
-//!   swap or at a check that finds nothing to take. The next held, busy or
-//!   swap check starts a new one.
+//! - `offered_commit`, `seen_at` and `waited` describe the last update run:
+//!   the offered build, when it first appeared, and the run's last wait
+//!   (`held:<reason>` or `busy:<reason>`). A new offer starts a fresh run.
 //! - `swapped` is the last flip: the build's commit (12 characters) and when,
 //!   and once the new build served, `turns_lost`: how many sessions mid-turn
 //!   at the flip's restarts its acpmux did not keep (0 is the goal; absent:
@@ -57,6 +55,8 @@ pub struct Look {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered_commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,18 +121,36 @@ fn short(commit: &str) -> String {
 
 impl Look {
     /// `prev` after one check that found `seen` at `at` (Unix ms).
-    pub fn next(prev: Option<Look>, seen: Seen, at: u64) -> Look {
+    pub fn next(prev: Option<Look>, seen: Seen, at: u64, offered_commit: Option<&str>) -> Look {
         let prev = prev.unwrap_or_default();
-        // A run is open while its last check was held, busy, off or failed.
-        let open = prev.seen_at.is_some()
+        let offered_swap = prev.swapped.as_ref().is_some_and(|swap| {
+            prev.offered_commit.as_deref().is_some_and(|commit| swap.commit == short(commit))
+                // A swap reconstructed from an older pending record has second precision.
+                && prev.seen_at.is_some_and(|at| swap.at / 1000 >= at / 1000)
+        });
+        // An offerless failure can bridge two checks for an active offer. A
+        // completed or withdrawn offer must not be reopened by that failure.
+        let open = !offered_swap
+            && prev.seen_at.is_some()
             && matches!(prev.outcome.as_str(), "held" | "busy" | "off" | "failed");
         let mut look = Look { at, reason: None, ..prev };
-        let start_run = |look: &mut Look| {
-            if !open {
+        let offered_commit = match &seen {
+            Seen::Swapped(commit) => Some(commit.as_str()),
+            _ => offered_commit,
+        };
+        if let Some(commit) = offered_commit {
+            if !open || look.offered_commit.as_deref() != Some(commit) {
+                look.offered_commit = Some(commit.to_owned());
                 look.seen_at = Some(at);
                 look.waited = None;
             }
-        };
+        } else if !offered_swap
+            && (!open || matches!(seen, Seen::Current | Seen::Older | Seen::RolledBackBefore))
+        {
+            look.offered_commit = None;
+            look.seen_at = None;
+            look.waited = None;
+        }
         look.outcome = match seen {
             Seen::Current => "current".to_owned(),
             Seen::Older => "older".to_owned(),
@@ -143,19 +161,16 @@ impl Look {
                 "failed".to_owned()
             }
             Seen::Held(reason) => {
-                start_run(&mut look);
                 look.waited = Some(format!("held:{reason}"));
                 look.reason = Some(reason);
                 "held".to_owned()
             }
             Seen::Busy(reason) => {
-                start_run(&mut look);
                 look.waited = Some(format!("busy:{reason}"));
                 look.reason = Some(reason);
                 "busy".to_owned()
             }
             Seen::Swapped(commit) => {
-                start_run(&mut look);
                 look.swapped = Some(Swap { commit: short(&commit), at, turns_lost: None });
                 "swapped".to_owned()
             }
@@ -169,7 +184,7 @@ impl Look {
     pub fn with_pending(look: Option<Look>, commit: &str, at: u64) -> Look {
         match look {
             Some(look) if look.swapped.as_ref().is_some_and(|s| s.commit == short(commit)) => look,
-            prev => Look::next(prev, Seen::Swapped(commit.to_owned()), at),
+            prev => Look::next(prev, Seen::Swapped(commit.to_owned()), at, None),
         }
     }
 
@@ -278,6 +293,29 @@ pub fn seen_of(outcome: &super::role::Outcome) -> Seen {
         Outcome::Updating(commit) => Seen::Swapped(commit.clone()),
         Outcome::Failed(why) => Seen::Failed(failed_step(why)),
     }
+}
+
+/// Outcome for `update status` and Cloud (`look.rs`); `prefix`: the step.
+pub(super) fn save_outcome(
+    paths: &Paths,
+    outcome: &super::role::Outcome,
+    prefix: &str,
+    offered_commit: Option<&str>,
+) {
+    let mut state = super::load_state(paths);
+    let line = format!("{prefix}{}", outcome.line());
+    if state.last.as_deref() != Some(line.as_str()) {
+        eprintln!("cmux-host: updater: {line}");
+    }
+    state.last = Some(line);
+    state.last_at = super::role::now();
+    state.look = Some(Look::next(
+        state.look.take(),
+        seen_of(outcome),
+        super::role::wall_ms(),
+        offered_commit,
+    ));
+    let _ = super::save_state(paths, &state);
 }
 
 /// The `updater` block of the machine's next status report: the updater's

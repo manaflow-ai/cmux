@@ -88,8 +88,32 @@ pub enum First {
     /// `current` now links the channel's build (this commit): the process starts
     /// over on it before anything reports.
     Flipped(String),
+    /// The channel offers a newer build outside this machine's rollout share.
+    Staged(String),
     /// Ready on the image's build (why): the normal updater takes the channel's later.
     OnImage(String),
+}
+
+impl First {
+    pub(super) fn outcome(&self) -> Option<Outcome> {
+        Some(match self {
+            Self::NotFirst(_) => return None,
+            Self::Current(commit) => Outcome::Current(commit.clone()),
+            Self::Flipped(commit) => Outcome::Updating(commit.clone()),
+            Self::Staged(why) => Outcome::Staged(why.clone()),
+            Self::OnImage(why) => Outcome::Failed(why.clone()),
+        })
+    }
+
+    fn save_check(&self, paths: &Paths, prefix: &str, observation: &super::look::FirstReady) {
+        if let Some(outcome) = self.outcome() {
+            let offered_commit = observation
+                .channel_commit
+                .as_deref()
+                .filter(|_| observation.image_behind == Some(true));
+            super::look::save_outcome(paths, &outcome, prefix, offered_commit);
+        }
+    }
 }
 
 /// Why this machine does not take the step, if it does not.
@@ -171,6 +195,13 @@ pub(super) fn after_restore<C>(
     let started = Instant::now();
     let mut observation = observation_at_start(paths);
     let first = restore_step(paths, target, deadline, io, last_look, restart, &mut observation);
+    if matches!(first, First::Flipped(_)) {
+        log(&format!(
+            "before the first bind: updated in {} ms; restarting the service",
+            started.elapsed().as_millis()
+        ));
+    }
+    first.save_check(paths, "before the first bind: ", &observation);
     record_first_ready(paths, started, observation, &first);
     first
 }
@@ -207,7 +238,10 @@ fn restore_step<C>(
         Ok(Decision::RolledBack) => {
             return First::OnImage("the channel's build was rolled back here".to_owned());
         }
-        Ok(Decision::Staged(why)) => return First::OnImage(why),
+        Ok(Decision::Staged(why)) => {
+            observation.image_behind = Some(true);
+            return First::Staged(why);
+        }
         Err(e) => return First::OnImage(e),
     }
     let mut read = Read { payload: Some(payload), io, last_look, commit: None };
@@ -275,13 +309,7 @@ pub(super) fn before_ready(
     let started = Instant::now();
     let mut observation = observation_at_start(paths);
     let first = step(paths, target, deadline, deadline, io, &mut observation);
-    let outcome = match &first {
-        First::NotFirst(_) => return first,
-        First::Current(commit) => Outcome::Current(commit.clone()),
-        First::Flipped(commit) => Outcome::Updating(commit.clone()),
-        First::OnImage(why) => Outcome::Failed(why.clone()),
-    };
-    role::save_outcome(paths, &outcome, "before the first ready: ");
+    first.save_check(paths, "before the first ready: ", &observation);
     record_first_ready(paths, started, observation, &first);
     first
 }
@@ -318,9 +346,11 @@ fn record_first_ready(
         _ => "on_image",
     }
     .to_owned();
-    if let First::OnImage(why) = first {
-        observation.reason = Some(super::look::failed_step(why).to_owned());
-    }
+    observation.reason = match first {
+        First::Staged(_) => Some("rollout".to_owned()),
+        First::OnImage(why) => Some(super::look::failed_step(why).to_owned()),
+        _ => None,
+    };
     observation.update_ms =
         observation.image_behind.map(|behind| if behind { observation.check_ms } else { 0 });
     let mut state = load_state(paths);
@@ -378,7 +408,10 @@ fn step(
         Ok(Decision::RolledBack) => {
             return First::OnImage("the channel's build was rolled back here".to_owned());
         }
-        Ok(Decision::Staged(why)) => return First::OnImage(why),
+        Ok(Decision::Staged(why)) => {
+            observation.image_behind = Some(true);
+            return First::Staged(why);
+        }
         Err(e) => return First::OnImage(e),
     };
     if let Err(e) = role::stage_with(paths, &plan, |bin, file| io.download(bin, file)) {
