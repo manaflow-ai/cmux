@@ -48,7 +48,7 @@ jobs:
   run:
     # The stack pair is not for a fork's pull request.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    # Holds the agent test account (CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD), as auto-journey.yml.
+    # Holds the agent test account (CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD), as cloud-vm-dogfood.yml's paused reads.
     environment:
       name: cmux-next-vm-image-dev
       deployment: false

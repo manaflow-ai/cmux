@@ -103,10 +103,6 @@ path = "tests/test_attachment_caps_guard.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_auto_journal_nightly_artifact.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_backdrop_art_generator.py"
 lane = "linux-guard"
 
@@ -1242,6 +1238,10 @@ reason = "Run by the lane that changes the Debug and Labs key report or its case
 
 [[test]]
 path = "tests/test_resources_plist_unique_keys.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_retired_auto_store_callers.py"
 lane = "linux-guard"
 
 [[test]]
