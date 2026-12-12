@@ -157,6 +157,7 @@ impl Peer {
             remote_purge_fences: StdMutex::new(HashSet::new()),
             outage_ended: AtomicBool::new(false),
             purge_tombstones: Default::default(),
+            mesh_node: StdMutex::new(None),
             health: StdMutex::new(None),
             health_asking: AtomicBool::new(false),
             watch_key: StdMutex::new(None),

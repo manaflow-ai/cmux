@@ -423,11 +423,23 @@ fn row_of(session_id: &str, fields: &Fields<'_>) -> Value {
 }
 
 impl Hub {
+    // Peer names can differ from join names. Compare the public node keys from
+    // host_health with the hub's daemon IDs, never display names or session titles.
+    fn peer_nodes(&self) -> std::collections::HashSet<String> {
+        self.peers
+            .load()
+            .values()
+            .filter_map(|peer| {
+                peer.mesh_node.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+            })
+            .collect()
+    }
+
     /// Read the address book's rows of this person's other machines into the list
     /// (`mesh_book::mine`).
     pub(crate) fn apply_mesh_book(
         &self,
-        book: AddressBook,
+        mut book: AddressBook,
         own_user: &str,
         own_daemon: Option<&str>,
     ) {
@@ -447,6 +459,10 @@ impl Hub {
             book.machines_changed.notify_waiters();
         }
         let beats = beats(&book, own_user, own_daemon);
+        // Keep the carrier and offline evidence above intact. Only the visible
+        // machines and their sessions are superseded by the configured peer.
+        let nodes = self.peer_nodes();
+        book.daemons.retain(|d| !nodes.contains(&d.daemon_id));
         let cloud = cloud_hosts(&book, own_user, own_daemon, &skip);
         {
             let mut held = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
@@ -708,7 +724,8 @@ impl Hub {
     pub(crate) fn mesh_book_route_machines(&self) -> Vec<(String, String)> {
         let ssh: std::collections::HashSet<String> = self.peers.load().keys().cloned().collect();
         let mut machines = self.mesh_book_machines();
-        machines.retain(|(_, host)| !ssh.contains(host));
+        let nodes = self.peer_nodes();
+        machines.retain(|(id, host)| !ssh.contains(host) && !nodes.contains(id));
         machines
     }
 
