@@ -747,7 +747,7 @@ impl Mux {
         // session from creating terminals.
         let first_adoption = orphan_hosts::placed_on_adoption(&terminal)
             && registry.terminal_resource_id(terminal_id)?.is_none();
-        if first_adoption && !has_restored_placements {
+        let placed_in_new_screen = if first_adoption && !has_restored_placements {
             // Cloud snapshot template, first adoption: its builder's placement
             // was wiped with the builder's registry, so it gets a new one here.
             // The template marker stays on the durable row, so a later daemon
@@ -758,12 +758,14 @@ impl Mux {
                 &terminal.workspace_key,
                 surface,
             )?;
+            true
         } else if has_restored_placements || surface.resource_identity().is_none() {
             anyhow::ensure!(
                 !self.consume_terminal_adoption_insert_failure(),
                 "injected terminal adoption topology failure"
             );
             insert_restored_terminal_runtime_checked(&mut state, surface)?;
+            false
         } else {
             // One-release import path for a host that predates public content
             // identities. Give it a real initial placement so the normal
@@ -773,7 +775,8 @@ impl Mux {
                 &terminal.workspace_key,
                 surface,
             )?;
-        }
+            true
+        };
 
         let revision = match commit_terminal_lifecycle(
             &mut registry,
@@ -790,15 +793,8 @@ impl Mux {
                 return Err(error);
             }
         };
-        if let Some(public_id) = restored_public_id {
-            let mut names = self.restored_tab_names.lock().unwrap_or_else(PoisonError::into_inner);
-            for placement in state.placements_of_content(&ContentPublicId::Terminal(public_id)) {
-                if let (Some(name), Some(surface)) =
-                    (names.remove(placement), state.surfaces.get(placement))
-                {
-                    surface.set_name(Some(name));
-                }
-            }
+        if let Some(public_id) = &restored_public_id {
+            self.name_restored_tabs(&state, public_id);
         }
         #[cfg(test)]
         test_hooks::run_committed_before_route_publish_hook();
@@ -813,7 +809,7 @@ impl Mux {
         self.publish_adopted_detached_terminal(terminal_id);
         // Clients read tab liveness from the tree: an adopting tab is live now.
         if self.clear_pending_terminal(terminal_id) {
-            self.emit(MuxEvent::TreeChanged);
+            self.emit_adoption_live(terminal_id, restored_public_id.as_ref(), placed_in_new_screen);
         }
         // Adoption makes the terminal's resource surface available. Retry
         // only hooks scoped to this terminal, not the entire pending table.

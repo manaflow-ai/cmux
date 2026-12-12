@@ -43,6 +43,78 @@ pub(super) fn recoverable(
 }
 
 impl Mux {
+    /// An adopted terminal is live now, and clients read a tab's liveness from the tree. Each
+    /// tab that shows the terminal says so in its own `tab-changed`. A start adopts every host
+    /// the last daemon left, one after another, and a `tree-changed` for each made a delta
+    /// client read the whole tree again each time (1 to 7 more reads of 6.9 MB after each
+    /// update of a session of 1,488 workspaces). A terminal no tab shows changes no tree field
+    /// and sends no tree event; its `terminal-registry-changed` went out before this. An
+    /// adoption that placed the terminal in a new screen (`placed_in_new_screen`), or a
+    /// terminal without a public id, changed what no keyed delta carries: `tree-changed`.
+    #[cfg(any(unix, windows))]
+    pub(super) fn emit_adoption_live(
+        &self,
+        terminal_id: &str,
+        public_id: Option<&TerminalPublicId>,
+        placed_in_new_screen: bool,
+    ) {
+        match public_id {
+            Some(public_id) if !placed_in_new_screen => {
+                self.emit_terminal_tabs_changed(public_id);
+                self.emit_recovered_workspaces_changed(terminal_id, public_id);
+            }
+            _ => self.emit(MuxEvent::TreeChanged),
+        }
+    }
+
+    /// Each tab that shows the adopted terminal `public_id` takes the name it had before the
+    /// restart, once (`restored_tab_names`).
+    #[cfg(any(unix, windows))]
+    pub(super) fn name_restored_tabs(&self, state: &State, public_id: &TerminalPublicId) {
+        let mut names = self.restored_tab_names.lock().unwrap_or_else(PoisonError::into_inner);
+        for placement in state.placements_of_content(&ContentPublicId::Terminal(public_id.clone()))
+        {
+            if let (Some(name), Some(surface)) =
+                (names.remove(placement), state.surfaces.get(placement))
+            {
+                surface.set_name(Some(name));
+            }
+        }
+    }
+
+    /// After a recovered terminal re-attached with no `tree-changed`: `Workspace.recovered`
+    /// reads the runtime of every tab of a workspace (`workspace-recovered-v1`), so each
+    /// workspace that shows the terminal may be a recovery workspace again, which no tab
+    /// delta says. Each sends its own entity. Nothing for a terminal that is not a
+    /// recovered one (the common case).
+    #[cfg(any(unix, windows))]
+    fn emit_recovered_workspaces_changed(&self, terminal_id: &str, public_id: &TerminalPublicId) {
+        if !self.presentation_snapshot().recovered_terminals.contains(terminal_id) {
+            return;
+        }
+        let workspaces = self.with_state(|state| {
+            let mut workspaces = Vec::new();
+            for placement in
+                state.placements_of_content(&ContentPublicId::Terminal(public_id.clone()))
+            {
+                let workspace = state
+                    .pane_of(*placement)
+                    .and_then(|pane| state.screen_of(pane))
+                    .and_then(|(workspace, _)| state.workspaces.get(workspace))
+                    .map(|workspace| workspace.id);
+                if let Some(workspace) = workspace
+                    && !workspaces.contains(&workspace)
+                {
+                    workspaces.push(workspace);
+                }
+            }
+            workspaces
+        });
+        for workspace in workspaces {
+            self.emit(MuxEvent::WorkspacePresentationChanged(workspace));
+        }
+    }
+
     /// Import the live host `record`, which no registry row names, as a
     /// terminal of the recovery workspace (`workspace`, created on first
     /// use). The ordinary adoption handshake follows.

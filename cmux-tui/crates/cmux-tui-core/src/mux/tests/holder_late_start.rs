@@ -24,6 +24,7 @@ use super::*;
 use crate::holder_runtime::HolderService;
 use crate::mux::holder_late::{HolderClock, set_holder_clock_for_test};
 
+mod adoption_events;
 mod quick_terminal;
 
 const TERMINAL: &str = "0000000000004000800000000000002b";
@@ -378,9 +379,23 @@ impl Session {
     }
 
     fn with_terminals(name: &'static str, terminals: &[(&str, &str)]) -> Self {
+        Self::with_terminals_launched_as(
+            name,
+            terminals,
+            &serde_json::json!({"command":["/bin/sh"]}),
+        )
+    }
+
+    /// The same, with `launch_spec` in the row of each terminal.
+    fn with_terminals_launched_as(
+        name: &'static str,
+        terminals: &[(&str, &str)],
+        launch_spec: &Value,
+    ) -> Self {
         let root = std::env::temp_dir()
             .join(format!("cmux-mux-{name}-{}", crate::workspace_registry::new_uuid_v4()));
-        let mut tabs = registry_with_running_terminals(&root, name, terminals).into_iter();
+        let mut tabs =
+            registry_with_running_terminals(&root, name, terminals, launch_spec).into_iter();
         let tab = tabs.next().unwrap();
         let second_tab = tabs.next();
         let host_root = crate::terminal_host_runtime::terminal_host_root(&root, name);
@@ -520,11 +535,13 @@ impl Drop for KeptShell {
 
 /// One workspace with one pane and one tab for each of `terminals` (a
 /// terminal id and its incarnation), each terminal running, as a daemon that
-/// stopped left them. The tabs, in the order of `terminals`.
+/// stopped left them, with `launch_spec` in each row. The tabs, in the order
+/// of `terminals`.
 fn registry_with_running_terminals(
     root: &Path,
     session: &str,
     terminals: &[(&str, &str)],
+    launch_spec: &Value,
 ) -> Vec<TabPublicId> {
     let workspace = RegistryWorkspace {
         id: 1,
@@ -574,7 +591,7 @@ fn registry_with_running_terminals(
                 workspace_key: workspace.key.clone(),
                 incarnation: None,
                 lifecycle: TerminalLifecycle::Launching,
-                launch_spec: serde_json::json!({"command":["/bin/sh"]}),
+                launch_spec: launch_spec.clone(),
                 exit: None,
                 on_exit: TerminalOnExit::Close,
             },
