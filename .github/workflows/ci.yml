@@ -713,6 +713,14 @@ jobs:
                   > "$trusted_root/scripts/cmux-next/web-bundle-key.py" 2>/dev/null \
                   || rm -f "$trusted_root/scripts/cmux-next/web-bundle-key.py"
               fi
+              # The router imports its scripts/ci siblings (ci_process_tree's
+              # bounded process runs). A base without one keeps the router
+              # that does not import it.
+              if [ "$trusted_ok" = true ]; then
+                git show "$trusted_base:scripts/ci/ci_process_tree.py" \
+                  > "$trusted_root/scripts/ci/ci_process_tree.py" 2>/dev/null \
+                  || rm -f "$trusted_root/scripts/ci/ci_process_tree.py"
+              fi
               if [ "$trusted_ok" != true ]; then
                 echo "Could not load trusted base router; running all CI areas." >&2
                 emit_all_areas
