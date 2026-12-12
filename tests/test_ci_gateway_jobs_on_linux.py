@@ -242,7 +242,6 @@ PACKED_NO_CLIENT_KNOWN = frozenset({
     "cmux-next-perf-budgets.yml#measure",
     "cmux-next-web-perf.yml#stress-measure",
     "ios-review-gate.yml#gate-products-fleet",
-    "screen-stream-eval.yml#eval",
     "stable-next.yml#perf-budgets-fleet",
 })
 
