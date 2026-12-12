@@ -475,7 +475,7 @@ def test_release_build_waits_for_linux_preflight_admission() -> None:
         "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
         " || github.event_name == 'pull_request'"
         " && github.event.pull_request.head.repo.full_name != github.repository"
-        " && 'ubuntu-24.04' || 'cmux-linux' }}"
+        " && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
     ) in admission
     assert 'TARGET_JOB: "linux-preflight"' in admission
     assert "actions/runs/{run_id}/jobs?filter=latest&per_page=100" in admission
@@ -4029,6 +4029,9 @@ def _runs_on_is_linux(runs_on: str) -> bool:
 def test_macos_admission_gate_needs_every_fast_linux_only_job() -> None:
     jobs = _ci_jobs()
     entry = {"changes", "static-preflight"}
+    # ci-infra-overlay only lays scripts/ci for the jobs after it (#78543): a
+    # job behind it still starts right after the entry jobs.
+    setup = {"ci-infra-overlay"}
     # The gate is derived, not hand-picked: every job that starts right after
     # the entry jobs and runs only on Linux. A job with any Mac runner is
     # already billed and slow, so waiting on it would save nothing. A job
@@ -4037,8 +4040,8 @@ def test_macos_admission_gate_needs_every_fast_linux_only_job() -> None:
     expected = entry | {
         key
         for key in jobs
-        if key not in entry | {"macos-admission-gate"}
-        and set(_job_needs(jobs, key)) <= entry
+        if key not in entry | setup | {"macos-admission-gate"}
+        and set(_job_needs(jobs, key)) <= entry | setup
         and _job_runs_only_on_linux(jobs[key])
         and jobs[key].get("continue-on-error") is not True
     }
@@ -4080,7 +4083,9 @@ def test_macos_admission_gate_uses_job_results_not_polling() -> None:
     # second red job for it.
     assert "needs.static-preflight.result == 'success'" in gate
     assert "needs.changes.outputs.macos != 'false'" in gate
-    assert "macos" not in gate.split("runs-on:", 1)[1].split("\n", 1)[0]
+    # The CI_LINUX_SPLIT key names the job (ci/macos-admission-gate), not a Mac label.
+    gate_runs_on = gate.split("runs-on:", 1)[1].split("\n", 1)[0]
+    assert "macos" not in re.sub(r"\['ci/[\w-]+'\]", "", gate_runs_on), gate_runs_on
     # No API budget: GITHUB_TOKEN requests are shared by every workflow.
     assert "    permissions: {}" in gate
     step = workflow_job_step_script("macos-admission-gate", "Decline macOS after a failed Linux gate")
@@ -4962,16 +4967,12 @@ def product_runner_output(key: str) -> str:
 
 
 PRODUCT_RUNNER_OUTPUT = product_runner_output(PRODUCT_RUNNER_KEYS["cli-product-tests"])
-# Compile admission may take the pinned labels admission-placement outputs in
-# this attempt (scripts/ci/admission_placement.py, spread-first) or, on attempt
-# 1, those pr_admission_runner carries (pr_runner_pool.py, warm affinity), a
-# JSON array whose first label is always pr_root_runner; CMUX_PRODUCT_RUNNER
-# restates it, the root label, which the consumers take.
-WARM_ADMISSION = ("needs.admission-placement.outputs.attempt == github.run_attempt && "
-                  "needs.admission-placement.outputs.runner && fromJSON(needs.admission-placement.outputs.runner) || "
-                  "github.run_attempt == 1 && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner)")
-WARM_ADMISSION_FIRST = WARM_ADMISSION.replace("fromJSON(needs.admission-placement.outputs.runner)",
-                                              "fromJSON(needs.admission-placement.outputs.runner)[0]") + "[0]"
+# Compile admission may take, on attempt 1, the labels pr_admission_runner
+# carries (pr_runner_pool.py, warm affinity), a JSON array whose first label is
+# always pr_root_runner; CMUX_PRODUCT_RUNNER restates it, the root label, which
+# the consumers take. (#75170 deleted the admission-placement picker.)
+WARM_ADMISSION = "github.run_attempt == 1 && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner)"
+WARM_ADMISSION_FIRST = WARM_ADMISSION + "[0]"
 
 
 # An overflow run's compile alone may take a free 12vcpu slot the picker names
@@ -5062,18 +5063,6 @@ def test_app_host_product_consumers_run_on_the_producers_pool_and_xcode() -> Non
     assert cells is not None, "cli-product-tests: runs-on matrix does not resolve"
     assert [late_placement_route(workflow, "cli-product-tests", cell) for cell in cells] == [PRODUCT_RUNNER_OUTPUT]
     assert workflow_jobs.effective_env(workflow, cli)["CMUX_CI_XCODE_APP"] == PRODUCT_XCODE_OUTPUT
-
-
-def test_late_placement_must_keep_the_admissions_xcode() -> None:
-    # late-placement picks the owned root label for the admission's Xcode. If it
-    # stopped reading that output, its label could name another Xcode, and
-    # every consumer taking it would be reported.
-    workflow = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))
-    assert product_consumer_route_violations(workflow) == []
-    place = next(step for step in workflow["jobs"]["late-placement"]["steps"] if step.get("id") == "place")
-    place["env"]["ADMISSION_XCODE_APP"] = "${{ inputs.pr_xcode_app }}"
-    reported = {line.split(":", 1)[0] for line in product_consumer_route_violations(workflow)}
-    assert {"cli-product-tests"} <= reported, reported
 
 
 def test_product_consumer_guard_follows_a_new_admission_route() -> None:
@@ -5876,10 +5865,8 @@ def test_package_lane_routing_leaves_the_full_suite_jobs_alone() -> None:
         for job in yaml.safe_load(workflow)["jobs"]
         if "inputs.full_suite == 'true'" in workflow_job_block(job, MACOS_WORKFLOW)
     }
-    # admission-placement restates compile admission's condition, so it runs
-    # only when admission does.
     assert gated_jobs == full_suite_only | {
-        "swift-package-tests", "macos-compile-admission", "admission-placement", "cli-product-tests"
+        "swift-package-tests", "macos-compile-admission", "cli-product-tests"
     }, gated_jobs
     # Package routing must not independently request the shell regressions.
     cli_condition = next(
