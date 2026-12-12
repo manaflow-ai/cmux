@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import AVKit
 import CmuxConversationCore
+import CmuxConversationGeometry
 import UIKit
 
 enum ConversationVideoStrings {
@@ -49,6 +50,13 @@ enum ConversationVideoStrings {
     }
 
     static var ok: String { String(localized: "conversation.video.ok", defaultValue: "OK", bundle: .module) }
+
+    // The viewer's video controls (VoiceOver's names for them).
+    static var play: String { String(localized: "conversation.video.play", defaultValue: "Play", bundle: .module) }
+    static var pause: String { String(localized: "conversation.video.pause", defaultValue: "Pause", bundle: .module) }
+    static var skipBack: String { String(localized: "conversation.video.skipBack", defaultValue: "Skip Back 10 Seconds", bundle: .module) }
+    static var skipForward: String { String(localized: "conversation.video.skipForward", defaultValue: "Skip Forward 10 Seconds", bundle: .module) }
+    static var position: String { String(localized: "conversation.video.position", defaultValue: "Playback Position", bundle: .module) }
 }
 
 /// A video's length on its card and in the drawer, as Photos marks a video: white semibold digits
@@ -157,13 +165,34 @@ final class ComposerVideoProgress: UIView {
     }
 }
 
-/// What a video's tile in the transcript draws over its poster: Messages' centered play disc (a
-/// translucent blur with a white triangle) and the length at the bottom leading corner.
+/// What a video's tile in the transcript draws over its poster: Messages' centered play button, a
+/// 34 pt disc, flat inside (the poster under it blurred away, a quarter white over that), with a
+/// near-black rounded triangle (``ConversationVideoPreview``; measured from Messages, which draws no
+/// length in the bubble: VoiceOver still reads it).
 final class ConversationVideoOverlay: UIView {
-    private let disc = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-    private let play = UIImageView(image: UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)))
+    private let disc = UIView()
+    /// The poster under the disc, blurred: a few pixels of it scaled up. (A blur effect view
+    /// draws nothing inside the bubble's mask or a fading flight; this does.)
+    private let backdrop = CALayer()
+    private let tint = CALayer()
+    private let play = CAShapeLayer()
     private let spinner = UIActivityIndicatorView(style: .medium)
-    private let badge = ComposerVideoBadge()
+    private var backdropKey: BackdropKey?
+
+    private struct BackdropKey: Equatable {
+        var poster: ObjectIdentifier
+        var rect: CGRect
+    }
+
+    /// The tile's picture, for the disc's blur.
+    var poster: UIImage? {
+        didSet { if poster !== oldValue { setNeedsLayout() } }
+    }
+
+    /// The disc's size against the measured 34 pt: the flight back into the bubble draws it larger.
+    var scale: CGFloat = 1 {
+        didSet { if scale != oldValue { setNeedsLayout() } }
+    }
 
     /// A received video is being read before it plays: the disc spins instead of the triangle.
     var isLoading = false {
@@ -173,26 +202,20 @@ final class ConversationVideoOverlay: UIView {
         }
     }
 
-    var clock: String? {
-        didSet {
-            badge.clock = clock ?? ""
-            badge.isHidden = clock == nil
-            setNeedsLayout()
-        }
-    }
-
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         disc.clipsToBounds = true
-        play.tintColor = .white
-        play.contentMode = .center
-        disc.contentView.addSubview(play)
-        spinner.color = .white
+        disc.backgroundColor = UIColor(white: 0.35, alpha: 1)
+        backdrop.contentsGravity = .resize
+        backdrop.magnificationFilter = .linear
+        tint.backgroundColor = UIColor.white.withAlphaComponent(ConversationVideoPreview.discTint).cgColor
+        play.fillColor = UIColor.black.withAlphaComponent(ConversationVideoPreview.glyphOpacity).cgColor
+        for layer in [backdrop, tint, play] { disc.layer.addSublayer(layer) }
+        spinner.color = .black
         spinner.hidesWhenStopped = true
-        disc.contentView.addSubview(spinner)
+        disc.addSubview(spinner)
         addSubview(disc)
-        addSubview(badge)
         accessibilityIdentifier = "conversation.video.overlay"
     }
 
@@ -201,14 +224,43 @@ final class ConversationVideoOverlay: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let diameter: CGFloat = 48
-        disc.frame = CGRect(x: bounds.midX - diameter / 2, y: bounds.midY - diameter / 2, width: diameter, height: diameter)
-        disc.layer.cornerRadius = diameter / 2
-        // The triangle sits a little right of center, as the eye expects.
-        play.frame = disc.bounds.offsetBy(dx: 2, dy: 0)
+        disc.frame = ConversationVideoPreview.discFrame(in: bounds.size, scale: scale)
+        disc.layer.cornerRadius = disc.bounds.width / 2
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [backdrop, tint, play] { layer.frame = disc.bounds }
+        play.path = ConversationVideoPreview.glyphPath(in: ConversationVideoPreview.glyphFrame(inDisc: disc.bounds.width))
+        updateBackdrop()
+        CATransaction.commit()
         spinner.center = CGPoint(x: disc.bounds.midX, y: disc.bounds.midY)
-        let size = badge.sizeThatFits(bounds.size)
-        badge.frame = CGRect(x: 12, y: bounds.height - 10 - size.height, width: size.width, height: size.height)
+        spinner.transform = CGAffineTransform(scaleX: 0.8 * scale, y: 0.8 * scale)
+    }
+
+    /// Draws the poster's part under the disc into a few pixels; the layer scales them up smooth.
+    private func updateBackdrop() {
+        guard let poster, poster.size.width > 0, poster.size.height > 0, bounds.width > 0, bounds.height > 0 else {
+            backdrop.contents = nil
+            backdropKey = nil
+            return
+        }
+        let unit = ConversationVideoPreview.backdropUnitRect(tile: bounds.size, imageSize: poster.size, scale: scale)
+        // The same part of the same poster (a flight changes the size, not the part): keep it.
+        let rounded = CGRect(x: (unit.minX * 50).rounded() / 50, y: (unit.minY * 50).rounded() / 50,
+                             width: (unit.width * 50).rounded() / 50, height: (unit.height * 50).rounded() / 50)
+        let key = BackdropKey(poster: ObjectIdentifier(poster), rect: rounded)
+        guard key != backdropKey, unit.width > 0, unit.height > 0 else { return }
+        backdropKey = key
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let side: CGFloat = 6
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            context.cgContext.interpolationQuality = .medium
+            let width = side / unit.width
+            let height = side / unit.height
+            poster.draw(in: CGRect(x: -unit.minX * width, y: -unit.minY * height, width: width, height: height))
+        }
+        backdrop.contents = image.cgImage
     }
 }
 
@@ -231,7 +283,8 @@ extension UIViewController {
         topPresented.present(alert, animated: true)
     }
 
-    /// Plays a video full screen (AVKit's player, its own controls and Picture in Picture).
+    /// Plays a video full screen in AVKit's player: the way in for a video that has no poster to
+    /// fly out of its bubble (one with a poster opens in the viewer, as a photo does).
     func presentVideoPlayer(url: URL) {
         let player = AVPlayerViewController()
         player.player = AVPlayer(url: url)

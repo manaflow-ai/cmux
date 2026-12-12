@@ -1,0 +1,28 @@
+{
+  "id": "chief-media-opens-as-messages",
+  "title": "A photo or video in a conversation opens out of its bubble and goes back into it as Messages does (the picture fades in while it grows; closing, the bubble's own picture flies back with the finger's velocity, lands a little small and settles, by Close, a flick or a released drag; a short drag springs back), a video's bubble shows Messages' play button (a 34 pt light disc with a dark triangle, no length) and opens in the same viewer and plays there with Quick Look's controls, and a tile whose picture or poster is not there yet holds its final size under a sweeping band that is still under Reduce Motion, light and dark",
+  "source": [
+    "aziz:2026-12-12"
+  ],
+  "kit": [],
+  "ui": [
+    "ChiefMediaOpenUITests",
+    "ChiefMacVideoCaptureUITests"
+  ],
+  "swift": [
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationPhotoFlightTests"},
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationVideoPreviewTests"},
+    {"package": "Packages/iOS/CmuxConversation", "filter": "ConversationMediaShimmerTests"}
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationPhotoFlight.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationVideoPreview.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationPhotoViewer.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationVideoViews.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationMediaShimmerView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationCells.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationImageLoader.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Apps.swift",
+    "cmux-next-ios/UITests/ChiefMediaOpenUITests.swift"
+  ]
+}

@@ -19,6 +19,16 @@ final class ConversationImageLoader {
         cache.totalCostLimit = 48 << 20
     }
 
+    /// `-cmux-conversation-media-load-delay SECONDS` in a DEBUG build: every picture arrives that
+    /// much later, so a simulator run shows the tiles' loading state. Zero otherwise.
+    private static var debugLoadDelay: Double {
+        #if DEBUG
+        return max(0, UserDefaults.standard.double(forKey: "cmux-conversation-media-load-delay"))
+        #else
+        return 0
+        #endif
+    }
+
     func cachedImage(for attachment: ConversationAttachment, pixelWidth: CGFloat) -> UIImage? {
         cache.object(forKey: key(attachment, pixelWidth) as NSString)
     }
@@ -28,7 +38,9 @@ final class ConversationImageLoader {
         if let cached = cache.object(forKey: key as NSString) { return cached }
         if let task = inFlight[key] { return await task.value }
         let session = session
+        let delay = Self.debugLoadDelay
         let task = Task<UIImage?, Never>.detached(priority: .userInitiated) {
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             let data: Data?
             if attachment.kind == .video {
                 // A video draws its poster (made here, or read from the owner), never its bytes.

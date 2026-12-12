@@ -1,0 +1,338 @@
+import XCTest
+
+/// Photos and videos open out of their bubble and go back into it as in Messages, a video's bubble
+/// shows Messages' play button, and a tile whose picture is not there yet shows a loading band
+/// (Aziz, 2026-12-12: "make it so that the transition for leaving and entering a video / image
+/// matches imessage perfectly and that the way the video is previewed is the same with the play
+/// button and all"; and a sweeping-gradient loading state for pictures and videos).
+///
+/// The demo Chief's history carries a photo I sent (`-cmux-mobile-chief-shapes`, msg_local_10) and a
+/// recording Chief sent (`-cmux-mobile-chief-mac-video`, msg_local_10 of that scene). Every step
+/// prints `CHIEFMEDIA <step> wall=<time>` to cut the run's recording; the spring, the fades and the
+/// play button's size are CmuxConversationGeometry's unit tests against the measured frames.
+final class ChiefMediaOpenUITests: XCTestCase {
+    private enum Scene {
+        case photo, video
+
+        var argument: String { self == .photo ? "-cmux-mobile-chief-shapes" : "-cmux-mobile-chief-mac-video" }
+        var lastRow: String { self == .photo ? "conversation.message.msg_local_15" : "conversation.message.msg_local_10" }
+    }
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    override func tearDown() {
+        XCUIDevice.shared.appearance = .light
+    }
+
+    // MARK: Flows
+
+    /// A photo: tap opens it full screen, Close flies it back; a short drag lets go and it stays;
+    /// a longer drag closes it. The bubble is where it was after each.
+    @MainActor
+    func testPhotoOpensAndClosesIntoItsBubble() throws {
+        for dark in [false, true] {
+            let name = "photo-\(dark ? "dark" : "light")"
+            let app = launch(.photo, dark: dark)
+            let row = app.cells["conversation.message.msg_local_10"]
+            reveal(row, in: app)
+            let bubble = try self.bubble(in: row, app)
+            let resting = bubble.frame
+            step(app, "\(name)-0-bubble")
+            let viewer = app.descendants(matching: .any).matching(identifier: "conversation.photoViewer").firstMatch
+
+            step(app, "\(name)-1-open")
+            bubble.tap()
+            try require(viewer.waitForExistence(timeout: 10), "the photo viewer", app)
+            pause(1.0)
+            step(app, "\(name)-2-opened")
+            try closeByButton(app, viewer, name: "\(name)-3-close")
+            XCTAssertEqual(bubble.frame.midY, resting.midY, accuracy: 1, "the bubble is where it was after Close")
+
+            bubble.tap()
+            try require(viewer.waitForExistence(timeout: 10), "the photo viewer, again", app)
+            pause(1.0)
+            step(app, "\(name)-4-drag-cancel")
+            drag(app, by: 50, hold: 0.4)
+            pause(0.8)
+            try require(viewer.exists, "the viewer after a short drag", app)
+            step(app, "\(name)-5-drag-commit")
+            drag(app, by: 230, hold: 0)
+            try require(gone(viewer), "the viewer closed by the drag", app)
+            pause(0.8)
+            step(app, "\(name)-6-closed")
+            XCTAssertEqual(bubble.frame.midY, resting.midY, accuracy: 1, "the bubble is where it was after the drag")
+            app.terminate()
+        }
+    }
+
+    /// A video: tap flies its poster out of the bubble and it plays; a tap shows the controls
+    /// (Pause, the skips, the scrubber); Close and a drag fly it back to the bubble's play button.
+    @MainActor
+    func testVideoOpensPlaysAndClosesIntoItsBubble() throws {
+        for dark in [false, true] {
+            let name = "video-\(dark ? "dark" : "light")"
+            let app = launch(.video, dark: dark)
+            let row = app.cells["conversation.message.msg_local_10"]
+            try require(row.label.contains("Video, 0:03"), "the row reads its video's length to VoiceOver", app)
+            let resting = row.frame
+            // The poster is there (the play button draws over it).
+            pause(1.5)
+            step(app, "\(name)-0-bubble")
+            let tile = row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+            let player = app.descendants(matching: .any).matching(identifier: "conversation.video.player").firstMatch
+            let viewer = app.descendants(matching: .any).matching(identifier: "conversation.photoViewer").firstMatch
+
+            step(app, "\(name)-1-open")
+            tile.tap()
+            try require(player.waitForExistence(timeout: 20), "the video in the viewer", app)
+            try require(viewer.exists, "the viewer the video opened in (not the system player)", app)
+            pause(1.2)
+            step(app, "\(name)-2-playing")
+            // The controls come with a tap.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+            let playPause = app.buttons["conversation.video.playPause"]
+            try require(playPause.waitForExistence(timeout: 5), "the play/pause button", app)
+            try require(app.buttons["conversation.video.skipBack"].exists && app.buttons["conversation.video.skipForward"].exists, "the skip buttons", app)
+            try require(app.descendants(matching: .any).matching(identifier: "conversation.video.scrubber").firstMatch.exists, "the scrubber", app)
+            pause(0.4)
+            step(app, "\(name)-3-controls")
+            // The button offers the other action after a tap (Pause while it plays; the 0:03 clip may have ended).
+            let offered = playPause.label
+            try require(["Play", "Pause"].contains(offered), "the button named Play or Pause (\(offered))", app)
+            playPause.tap()
+            try require(wait(playPause, label: offered == "Pause" ? "Play" : "Pause"), "the other action after a tap on \(offered)", app)
+            step(app, "\(name)-4-toggled")
+            try closeByButton(app, viewer, name: "\(name)-5-close")
+            XCTAssertEqual(row.frame.midY, resting.midY, accuracy: 1, "the row is where it was after Close")
+
+            tile.tap()
+            try require(player.waitForExistence(timeout: 20), "the video in the viewer, again", app)
+            pause(1.0)
+            step(app, "\(name)-6-drag-cancel")
+            drag(app, by: 50, hold: 0.4)
+            pause(0.8)
+            try require(viewer.exists, "the viewer after a short drag", app)
+            step(app, "\(name)-7-drag-commit")
+            drag(app, by: 230, hold: 0)
+            try require(gone(viewer), "the viewer closed by the drag", app)
+            pause(0.8)
+            step(app, "\(name)-8-closed")
+            XCTAssertEqual(row.frame.midY, resting.midY, accuracy: 1, "the row is where it was after the drag")
+            app.terminate()
+        }
+    }
+
+    /// A picture that has not arrived (`-cmux-conversation-media-load-delay`): its tile stands at
+    /// its final size with a band sweeping across it, the picture then appears in the same frame;
+    /// with Reduce Motion (`-cmux-conversation-reduce-motion`) the band does not move.
+    @MainActor
+    func testLoadingBandSweepsHoldsTheSizeAndIsStillUnderReduceMotion() throws {
+        for dark in [false, true] {
+            for reduceMotion in [false, true] {
+                let name = "loading-\(dark ? "dark" : "light")\(reduceMotion ? "-reduce-motion" : "")"
+                var extra = ["-cmux-conversation-media-load-delay", "20"]
+                if reduceMotion { extra += ["-cmux-conversation-reduce-motion", "YES"] }
+                let app = launch(.photo, dark: dark, extra: extra)
+                let row = app.cells["conversation.message.msg_local_10"]
+                reveal(row, in: app)
+                let bubble = try self.bubble(in: row, app)
+                let waiting = bubble.frame
+                // Six looks at the tile over a second and a half: a sweep (0.7 s of every 1.4 s) crosses some of them.
+                var shots: [XCUIScreenshot] = []
+                for index in 0..<6 {
+                    shots.append(XCUIScreen.main.screenshot())
+                    if index == 2 { step(app, "\(name)-0-waiting") }
+                    pause(0.22)
+                }
+                let moved = zip(shots, shots.dropFirst()).map { difference($0, $1, in: waiting) }.max() ?? -1
+                print("CHIEFMEDIA-BAND \(name) moved=\(String(format: "%.3f", moved))")
+                if reduceMotion {
+                    XCTAssertLessThan(moved, 0.05, "the band is still under Reduce Motion")
+                } else {
+                    XCTAssertGreaterThan(moved, 0.15, "the band sweeps while the picture loads")
+                }
+                // The picture arrives in the same frame: nothing shifted.
+                let before = XCUIScreen.main.screenshot()
+                var arrived = false
+                for _ in 0..<70 where !arrived {
+                    pause(0.5)
+                    arrived = difference(before, XCUIScreen.main.screenshot(), in: waiting) > 4
+                }
+                try require(arrived, "the picture in the tile", app)
+                pause(0.6)
+                step(app, "\(name)-1-arrived")
+                XCTAssertEqual(bubble.frame.minY, waiting.minY, accuracy: 0.5, "the tile's top did not move")
+                XCTAssertEqual(bubble.frame.height, waiting.height, accuracy: 0.5, "the tile kept its height")
+                XCTAssertEqual(bubble.frame.width, waiting.width, accuracy: 0.5, "the tile kept its width")
+                // Loaded: nothing sweeps any more.
+                let still = difference(XCUIScreen.main.screenshot(), { pause(0.3); return XCUIScreen.main.screenshot() }(), in: waiting)
+                XCTAssertLessThan(still, 0.05, "no band over the loaded picture")
+                app.terminate()
+            }
+        }
+    }
+
+    /// A video whose poster has not arrived: the band under its play button, light and dark.
+    @MainActor
+    func testVideoPosterLoadingKeepsThePlayButton() throws {
+        for dark in [false, true] {
+            let name = "loading-video-\(dark ? "dark" : "light")"
+            let app = launch(.video, dark: dark, extra: ["-cmux-conversation-media-load-delay", "20"])
+            let row = app.cells["conversation.message.msg_local_10"]
+            let waiting = row.frame
+            pause(0.5)
+            step(app, "\(name)-0-waiting")
+            pause(0.35)
+            step(app, "\(name)-1-waiting")
+            var arrived = false
+            let before = XCUIScreen.main.screenshot()
+            for _ in 0..<50 where !arrived {
+                pause(0.5)
+                arrived = difference(before, XCUIScreen.main.screenshot(), in: waiting) > 4
+            }
+            try require(arrived, "the poster in the tile", app)
+            pause(0.6)
+            step(app, "\(name)-2-arrived")
+            XCTAssertEqual(row.frame.minY, waiting.minY, accuracy: 0.5, "the row did not move")
+            XCTAssertEqual(row.frame.height, waiting.height, accuracy: 0.5, "the row kept its height")
+            app.terminate()
+        }
+    }
+
+    // MARK: Steps
+
+    @MainActor
+    private func launch(_ scene: Scene, dark: Bool, extra: [String] = []) -> XCUIApplication {
+        XCUIDevice.shared.appearance = dark ? .dark : .light
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open", scene.argument,
+                                "-cmuxMobile.settings.appearance", dark ? "dark" : "light"] + extra
+        app.launch()
+        XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 30), "Chief's composer\n\(app.debugDescription)")
+        XCTAssertTrue(app.cells[scene.lastRow].waitForExistence(timeout: 30), "the scene's last message\n\(app.debugDescription)")
+        return app
+    }
+
+    /// The row's bubble element: for a photo alone, the photo's tile.
+    @MainActor
+    private func bubble(in row: XCUIElement, _ app: XCUIApplication) throws -> XCUIElement {
+        let bubble = row.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'conversation.bubble.'")).firstMatch
+        try require(bubble.waitForExistence(timeout: 10), "the row's bubble", app)
+        return bubble
+    }
+
+    /// Close, after a tap brings the controls where they open hidden.
+    @MainActor
+    private func closeByButton(_ app: XCUIApplication, _ viewer: XCUIElement, name: String) throws {
+        let close = app.buttons["conversation.photoViewer.close"]
+        if !(close.exists && close.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        }
+        try require(close.waitForExistence(timeout: 5), "the Close button", app)
+        pause(0.5)
+        step(app, name)
+        close.tap()
+        try require(gone(viewer), "the viewer closed by its button", app)
+        pause(0.8)
+        step(app, "\(name)d")
+    }
+
+    /// A drag down from the middle of the screen by `points`, held `hold` seconds before the lift
+    /// (held: let go at rest, so only the distance decides).
+    @MainActor
+    private func drag(_ app: XCUIApplication, by points: CGFloat, hold: TimeInterval) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: 0, dy: points))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: XCUIGestureVelocity(rawValue: 420), thenHoldForDuration: hold)
+    }
+
+    @MainActor
+    private func gone(_ element: XCUIElement) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+        return XCTWaiter().wait(for: [expectation], timeout: 10) == .completed
+    }
+
+    @MainActor
+    private func wait(_ element: XCUIElement, label: String) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
+        return XCTWaiter().wait(for: [expectation], timeout: 5) == .completed
+    }
+
+    /// Scrolls the transcript until `cell` is fully on screen above the composer.
+    @MainActor
+    private func reveal(_ cell: XCUIElement, in app: XCUIApplication) {
+        let composer = app.textViews["conversation.composer.text"]
+        for _ in 0..<12 {
+            if cell.exists, cell.isHittable, cell.frame.maxY < composer.frame.minY - 8, cell.frame.minY > 120 { return }
+            let transcript = app.collectionViews.firstMatch
+            if !cell.exists || cell.frame.minY <= 120 {
+                transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+                    .press(forDuration: 0.01, thenDragTo: transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+            } else {
+                transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                    .press(forDuration: 0.01, thenDragTo: transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
+            }
+        }
+        XCTAssertTrue(cell.exists && cell.isHittable, "\(cell.identifier) on screen\n\(app.debugDescription)")
+    }
+
+    // MARK: Helpers
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    /// How much two screenshots differ inside `rect` (screen points): the mean absolute difference
+    /// of their gray levels, 0...255, at 48 x 48 samples. Negative when either could not be read.
+    private func difference(_ a: XCUIScreenshot, _ b: XCUIScreenshot, in rect: CGRect) -> Double {
+        guard let first = samples(a, rect), let second = samples(b, rect), first.count == second.count, !first.isEmpty else { return -1 }
+        var sum = 0
+        for index in first.indices { sum += abs(Int(first[index]) - Int(second[index])) }
+        return Double(sum) / Double(first.count)
+    }
+
+    private func samples(_ shot: XCUIScreenshot, _ rect: CGRect) -> [UInt8]? {
+        let image = shot.image
+        let scale = image.scale
+        let crop = CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale).integral
+        guard let cropped = image.cgImage?.cropping(to: crop) else { return nil }
+        let side = 48
+        var pixels = [UInt8](repeating: 0, count: side * side)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(cropped, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        return drawn ? pixels : nil
+    }
+
+    /// A screenshot named for the step, and its wall clock for the recording.
+    @MainActor
+    private func step(_ app: XCUIApplication, _ name: String) {
+        print("CHIEFMEDIA \(name) wall=\(Date().timeIntervalSince1970)")
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "chiefmedia~~\(name)"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    @MainActor
+    private func require(_ ok: Bool, _ what: String, _ app: XCUIApplication) throws {
+        guard !ok else { return }
+        step(app, "miss-\(what.replacingOccurrences(of: " ", with: "-"))")
+        print("CHIEFMEDIA-TREE \(what)\n\(app.debugDescription)")
+        throw Miss(what: what)
+    }
+
+    /// A step that did not happen; thrown, so the test stops there and says which.
+    struct Miss: LocalizedError {
+        var what: String
+        var errorDescription: String? { "missing: \(what)" }
+    }
+}

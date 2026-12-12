@@ -297,7 +297,7 @@ final class ChiefVideoUITests: XCTestCase {
         try require(reply.waitForExistence(timeout: 45), "Chief's answer with \"\(text)\"", app)
     }
 
-    /// The bubble plays the video full screen (AVKit's player); closed again after a few seconds.
+    /// The bubble plays the video full screen (it opens out of its bubble into the viewer); closed again after a few seconds.
     @MainActor
     private func play(_ app: XCUIApplication, _ label: String, _ name: String) throws {
         let bubble = app.descendants(matching: .any)
