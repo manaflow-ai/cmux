@@ -18,6 +18,9 @@ extension BrowserChromeView {
         forwardButton.target = self
         backButton.menuProvider = { [weak self] in self?.backForwardMenu(forward: false) }
         forwardButton.menuProvider = { [weak self] in self?.backForwardMenu(forward: true) }
+        // A middle click on Back or Forward opens that entry in a new tab, as in Chrome.
+        backButton.onMiddleClick = { [weak self] event in _ = self?.openHistoryEntryInNewTab(offset: -1, flags: event.modifierFlags, button: 2) }
+        forwardButton.onMiddleClick = { [weak self] event in _ = self?.openHistoryEntryInNewTab(offset: 1, flags: event.modifierFlags, button: 2) }
         reloadButton.menuProvider = { [weak self] in self?.reloadMenu() }
     }
 
@@ -55,15 +58,46 @@ extension BrowserChromeView {
             item.image = NSImage.menuSymbol("globe")
             menu.addItem(item)
         }
+        // A middle click on a row opens its entry in a new tab, as in Chrome; AppKit runs rows on left
+        // and right clicks only (MenuMiddleClickWatcher).
+        MenuMiddleClickWatcher.attach(to: menu) { [weak self] item, flags in
+            _ = self?.openHistoryEntryInNewTab(offset: item.tag, flags: flags, button: 2)
+        }
         return menu.themeRows(in: themeScope.fullStrength)
     }
 
     /// The row's entry through the tab's host, which runs it as the palette does; a tab with no host
     /// goes there itself.
     @objc func goToBackForwardEntry(_ sender: NSMenuItem) {
+        if MenuMiddleClickWatcher.middleClickRan(in: sender.menu) { return }
+        if openHistoryEntryInNewTab(offset: sender.tag, event: NSApp.currentEvent) { return }
         addressBar.revert()
         if let delegate = tab.delegate { return delegate.browserTab(tab, didRequest: .goToHistoryEntry(offset: sender.tag)) }
         (tab as? any BrowserBackForwardListing)?.goToEntry(offset: sender.tag)
+    }
+}
+
+extension BrowserChromeView {
+    /// A Cmd-click, Cmd-Shift-click, Shift-click or middle click on Back, Forward or a row of their menus opens
+    /// that entry (`offset` from the current one) in a new tab through the tab's host, as Chrome does
+    /// (`BrowserHistoryEntryClick`, the person's `browser.links.*`). False when the click goes to the entry in
+    /// the tab itself: a plain click, a key, no host, or a tab that cannot list its entries.
+    func openHistoryEntryInNewTab(offset: Int, event: NSEvent?) -> Bool {
+        guard let event else { return false }
+        switch event.type {
+        case .leftMouseDown, .leftMouseUp: return openHistoryEntryInNewTab(offset: offset, flags: event.modifierFlags, button: 0)
+        case .otherMouseDown, .otherMouseUp: return openHistoryEntryInNewTab(offset: offset, flags: event.modifierFlags, button: event.buttonNumber)
+        default: return false
+        }
+    }
+
+    func openHistoryEntryInNewTab(offset: Int, flags: NSEvent.ModifierFlags, button: Int) -> Bool {
+        guard let disposition = BrowserHistoryEntryClick.newTab(flags: flags, button: button, mapping: BrowserHistoryEntryClick.mapping(of: tab)),
+              let delegate = tab.delegate,
+              let list = (tab as? any BrowserBackForwardListing)?.navigationList(),
+              let url = (offset < 0 ? list.back : list.forward).first(where: { $0.offset == offset })?.entry.url else { return false }
+        delegate.browserTab(tab, didRequest: .openURL(url, disposition))
+        return true
     }
 }
 
