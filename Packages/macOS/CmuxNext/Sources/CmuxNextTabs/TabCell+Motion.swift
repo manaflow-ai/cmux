@@ -117,10 +117,30 @@ enum TabOcclusion {
             cover.metrics.pillFrame(slotWidth: frame.width, height: height).offsetBy(dx: frame.minX, dy: frame.minY)
         }
         var masked: [TabID: CFTimeInterval] = [:]
+        // Where the pill is from now until it rests, read once: a tab that does not move and that the pill never
+        // reaches is not crossed at any sample, so its samples are not taken (a strip of 200 tabs took 24 of each
+        // on every new tab).
+        var reach: ClosedRange<CGFloat>?
+        func pillReach() -> ClosedRange<CGFloat> {
+            if let reach { return reach }
+            let times = MotionPath.times(from: now, to: coverPath.end, count: MotionPath.sampleCount(seconds: coverPath.end - now))
+            let pills = times.map { pill(coverPath.frame(at: $0)) } + [pill(cover.frame)]
+            let least: CGFloat = pills.map(\.minX).min() ?? 0, most: CGFloat = pills.map(\.maxX).max() ?? 0
+            let found: ClosedRange<CGFloat> = (least - 1)...(max(least, most) + 1)
+            reach = found
+            return found
+        }
         for (id, cell) in cells {
             guard crosses(cell, id, selected: selected, cover: cover, band: band) else {
                 cell.occlude(visible: nil)
                 continue
+            }
+            if coverPath.end > now + settle, cell.layer.animationKeys()?.isEmpty != false {
+                let reach = pillReach()
+                if cell.frame.maxX < reach.lowerBound || cell.frame.minX > reach.upperBound {
+                    cell.occlude(visible: nil)
+                    continue
+                }
             }
             let path = Path(cell, now: now)
             let end = max(coverPath.end, path.end)

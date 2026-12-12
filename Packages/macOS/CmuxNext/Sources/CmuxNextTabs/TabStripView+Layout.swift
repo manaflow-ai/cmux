@@ -291,6 +291,7 @@ extension TabStripView {
             if let cell = cells[id] {
                 // A tab dropped back may still carry its lift's moves.
                 TabStripMove.cancel(cell.layer)
+                cell.restedSince = nil
                 cell.frame = cellFrame(place, isPinned: cell.item.isPinned, mapping: mapping)
                 // Its parts end the path they followed (a resize already laid them out at rest).
                 if cell.innerPath != nil { cell.layoutLayers() }
@@ -337,6 +338,9 @@ extension TabStripView {
             move.addScroll(scrollPart(isPinned: false), to: scrollProbe)
         }
         var trailing: CGFloat = 0
+        // What can show while the scrolls in flight run, this change's too; whether a tab out of it owes a later change.
+        let sight = self.sight(scale: scale)
+        var owes = false
         for (id, cell) in cells {
             guard let place = placed[id] else { continue }
             let isPinned = cell.item.isPinned
@@ -344,21 +348,28 @@ extension TabStripView {
             if let parent = tabsLayer(isPinned: isPinned), cell.layer.superlayer !== parent { parent.addSublayer(cell.layer) }
             let frame = cellFrame(place, isPinned: isPinned)
             let opacity = Float(min(max(place.alpha, 0), 1))
+            let scrolled = scrollPart(isPinned: isPinned)
             var moved = false
             // A tab still moving from an earlier change joins one that moves a target: it restarts from where it shows on
             // this change's curve, so every tab of the strip moves on one curve and neighbours stay edge to edge.
             let restarts = move?.restarts(cell.layer) ?? false
-            // A tab the scroll alone moves keeps its place on screen: its scroll part and the rest cancel.
-            if let move, restarts || frame != cell.frame || opacity != cell.layer.opacity || abs(scrollPart(isPinned: isPinned)) > 0.01 {
+            if rests(cell, id, at: frame, opacity: opacity, scrolled: scrolled, in: sight) {
+                // Out of sight until every scroll in flight has ended, and the scroll alone moves it: at its place at
+                // once, with no motion and no layout of its parts (`TabStripView+Rest`).
+                owes = rest(cell, at: frame, skipping: abs(scrolled) > 0.01 ? move : nil) || owes
+            } else if let move, restarts || frame != cell.frame || opacity != cell.layer.opacity || abs(scrolled) > 0.01 {
+                // A tab the scroll alone moves keeps its place on screen: its scroll part and the rest cancel.
+                wake(cell, before: move.generation)
                 // The root moves; its parts follow its width path (`TabCell.retimeInner`), its mask the pill's (`TabOcclusion`).
                 let before = TabStripMove.snapshot(cell.layer, depth: 0, masks: false)
                 let resized = frame.size != cell.frame.size
                 cell.setFrame(frame, laysOut: false)
                 cell.layer.opacity = opacity
-                moved = move.animate(from: before, closing: dying.contains(id), scroll: scrollPart(isPinned: isPinned), restarts: restarts)
+                moved = move.animate(from: before, closing: dying.contains(id), scroll: scrolled, restarts: restarts)
                 // A new width path (a resize, or a restart that replaced the one in flight): the parts follow it.
                 if resized || restarts { cell.layoutLayers() }
             } else {
+                wake(cell)
                 cell.frame = frame
                 cell.layer.opacity = opacity
             }
@@ -378,7 +389,8 @@ extension TabStripView {
             trailing = max(trailing, place.maxX)
         }
         applyGroupFrames(offset: offset, tabY: tabY, tabHeight: tabHeight, pixel: pixel, move: move, scroll: scrollPart(isPinned: false))
-        framedCells = FramedCells(basis: cellFrameBasis(mapping: mapping), trailing: trailing, count: cells.count)
+        // A tab that rests owes its scroll parts or a pixel of its size: the next width change walks every cell (`followWidth`).
+        framedCells = owes ? nil : FramedCells(basis: cellFrameBasis(mapping: mapping), trailing: trailing, count: cells.count)
         let buttonWidth = metrics.newTabButtonWidth
         let buttonX = tabsClip.frame.minX + min(trailing - offset, viewportWidth) + newTabLeadingGap
         // A tab's height in every look (`Metrics.tabBarControlSide`), the pane ⋮'s too, centered on the tabs.

@@ -198,6 +198,37 @@ struct TabStripMove {
         add(motion.additive("position.x", from: NSNumber(value: Double(offset)), to: NSNumber(value: 0)), to: layer, as: "scroll")
     }
 
+    /// The move whose scroll part `key` names (`tab.move.<generation>.scroll`); nil for any other key.
+    static func scrollGeneration(_ key: String) -> Int? {
+        guard key.hasPrefix(keyPrefix), key.hasSuffix(scrollSuffix) else { return nil }
+        return Int(key.dropFirst(keyPrefix.count).dropLast(scrollSuffix.count))
+    }
+
+    /// The most the scroll parts on `probe` (the strip's scroll probe, which takes every one) can still move a layer,
+    /// either way: the whole travel of each, so a part's curve, a spring's overshoot or two parts of opposite ways
+    /// never pass it. A part whose travel cannot be read counts as endless: then every tab can show.
+    static func scrollTravel(on probe: CALayer) -> CGFloat {
+        var travel: CGFloat = 0
+        for key in probe.animationKeys() ?? [] where scrollGeneration(key) != nil {
+            guard let from = (probe.animation(forKey: key) as? CABasicAnimation)?.fromValue as? NSNumber else { return .infinity }
+            travel += abs(CGFloat(from.doubleValue))
+        }
+        return travel
+    }
+
+    /// Gives `layer` the scroll parts of the moves `generations` that still run on `probe` and that it does not carry,
+    /// each as it runs there (the same travel, curve and begin): from then on it shows what a layer that took every
+    /// one of them shows (`TabStripView.wake`).
+    static func joinScroll(_ layer: CALayer, from probe: CALayer, generations: Range<Int>) {
+        let own = layer.animationKeys() ?? []
+        for key in probe.animationKeys() ?? [] where !own.contains(key) {
+            guard let generation = scrollGeneration(key), generations.contains(generation),
+                  let part = probe.animation(forKey: key)?.copy() as? CAAnimation else { continue }
+            part.beginTime = layer.convertTime(probe.convertTime(part.beginTime, to: nil), from: nil)
+            layer.add(part, forKey: key)
+        }
+    }
+
     /// The frame `layer` shows at media time `time`: its model plus every animation on it, evaluated as the render
     /// server does (`MotionPath`). Not `presentation()`: that is the state of the last commit, so it leaves out every
     /// move added since (two opens in one main-thread turn, a script's burst, a busy main thread) and is nil for a
