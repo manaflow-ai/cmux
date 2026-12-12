@@ -133,10 +133,15 @@ HOSTED_LOOP_JOBS = {
     "release-unadopted-nightly-next-source": "releases the R2 reservation after a failed or skipped signer",
     **(MANUAL_HOSTED_LOOP_JOBS if HAS_MANUAL_SOURCE_ADMISSION else {}),
 }
-# #80865 (RFD 0021) moved runner-preflight, a light secret-free gate, off cmux-need-xl onto decide's nightly-only
-# minis (*nightly-control-runner), so no preflight is off the minis now; RunnerPreflight below holds its route.
-HOSTED_PREFLIGHT_JOBS: dict[str, str] = {}
-PREFLIGHT = "runner-preflight"
+# The pin can precede the workflow update. Preflight shares decide's Mac route
+# in the serial layout and has its own owned Linux route in the parallel layout.
+# The preflight now takes the nightly control route (&nightly-control-runner: the nightly-only minis), so it is
+# on our minis and needs no hosted listing.
+HOSTED_PREFLIGHT_JOBS = (
+    {} if RAW["jobs"]["decide"].get("needs") == "runner-preflight"
+    or "vars.CI_NIGHTLY_ONLY_RUNNER" in str(RAW["jobs"]["runner-preflight"].get("runs-on", ""))
+    else {"runner-preflight": "checks runner availability in parallel with decide"}
+)
 # Secret-free Linux controls on our own persistent Linux pool, cmux-linux: one label for every own-branch Linux job.
 HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{JIT_LABEL}' }}}}"
 # A fork takes GitHub-hosted Ubuntu.
@@ -201,9 +206,11 @@ def without_rc_dry(runs_on: str) -> str:
     return RC_DRY_CLAUSE.sub("${{ ", runs_on, count=1)
 
 
-# #76712: on attempt 1 a one-job nightly-next run takes the NIGHTLY's own secret Linux label, any other run the reserved
-# label; a rerun or loop retry decide's nightly-only minis (test_client_resolver_uses_the_secret_lane_for_fresh_one_job_next_runs).
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.one_job == 'true' && 'cmux-need-secret-nightly' || 'cmux-need-xl') || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+ONE_JOB_PINNED_CREDENTIALED_RUNS_ON = NIGHTLY_PINNED_CREDENTIALED_RUNS_ON.replace(
+    "&& 'cmux-need-xl' ||",
+    "&& (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.one_job == 'true' && "
+    "'cmux-need-secret-nightly' || 'cmux-need-xl') ||", 1)
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
 # label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
 # fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
@@ -274,11 +281,9 @@ def manaflow_routes(name: str) -> list[str] | None:
 # generate-nightly-deltas' own hold.
 EXCLUSIVE_PUBLISHERS = ("promote-nightly-next",
                         "republish-nightly-deltas", "promote-nightly-next-acked")
-# #80769 (RFD 0217 signer split): publish-nightly left the signer Mac for the NIGHTLY's one-job secret Linux label, which
-# no pull request job may name. No Mac to hold, so no claim gate or claim; it still empties the workspace first and wipes
-# its credentials last (PublishOnNightlyLinux).
-PUBLISH_ON_NIGHTLY_LINUX = "publish-nightly"
-PUBLISH_ON_NIGHTLY_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
+# #80769 moved publish-nightly off the whole Mac onto the one-job secret Linux VM (NIGHTLY_LINUX) on every attempt: no
+# claim (its claim step moved to generate-nightly-deltas); it still empties its workspace first and wipes last.
+JIT_PUBLISHERS = {"publish-nightly": "uploads, tags and feeds on the one-job secret Linux VM (#80769)"}
 # Of those, the ones that need no sign pick: promote-nightly-next and its retired (if: false) acked twin share a route.
 PROMOTE_ROUTE = ("promote-nightly-next", "promote-nightly-next-acked")
 SIGNER = "glaeda-trusted-next-signing"
@@ -333,7 +338,10 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 continue
             if name in NIGHTLY_PINNED_CREDENTIALED_JOBS or name in MATRIX_CONTROL_JOBS:
                 # Attempt 1 the reserved nightly label no PR job can name; else decide's nightly-only route.
-                if rc_dry_free_cells(job) != [NIGHTLY_PINNED_CREDENTIALED_RUNS_ON]:
+                # #76712 gave the shared anchor (&shared-runs-on-3) the client resolver's one-job arm: a fresh
+                # one-job nightly-next run takes the secret JIT VM first, never a shared mini.
+                if rc_dry_free_cells(job) not in ([NIGHTLY_PINNED_CREDENTIALED_RUNS_ON],
+                                                  [ONE_JOB_PINNED_CREDENTIALED_RUNS_ON]):
                     failures[name] = "a credentialed pinned control takes the reserved label, then the nightly-only minis"
                 continue
             if name in MATRIX_LIGHT_JOBS:
@@ -567,6 +575,13 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
                     self.assertTrue(route.rstrip(" }").endswith(
                         "'glaeda-trusted-next-signing'"))
 
+    def test_a_jit_publisher_takes_only_the_nightly_linux_vm(self) -> None:
+        for name in JIT_PUBLISHERS:
+            with self.subTest(job=name):
+                self.assertEqual(manaflow_routes(name), [f"${{{{  '{NIGHTLY_LINUX}' }}}}"])
+                self.assertEqual(steps(name)[0].get("id"), "clean-workdir")
+                self.assertEqual(steps(name)[-1].get("id"), "wipe-credentials")
+
     def test_claim_gate_first_then_claim_and_clean_workdir_before_any_secret(self) -> None:
         for name in EXCLUSIVE_PUBLISHERS:
             if name == REPUBLISH_ON_NIGHTLY_LINUX:
@@ -590,7 +605,7 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
                 self.assertEqual(credential_names(JOBS[name].get("env") or {}), set())
 
     def test_credentials_are_wiped_after_the_job(self) -> None:
-        for name in (*EXCLUSIVE_PUBLISHERS, PUBLISH_ON_NIGHTLY_LINUX):
+        for name in EXCLUSIVE_PUBLISHERS:
             with self.subTest(job=name):
                 last = steps(name)[-1]
                 self.assertEqual(last.get("id"), "wipe-credentials")
@@ -598,32 +613,6 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
                 run = str(last.get("run", ""))
                 self.assertIn('find "$tmp" -mindepth 1 -maxdepth 1', run)
                 self.assertIn('find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf', run)
-
-
-class PublishOnNightlyLinux(unittest.TestCase):
-    def test_route_is_the_nightly_secret_linux_label_on_every_attempt(self) -> None:
-        self.assertEqual(workflow_jobs.runs_on_cells(JOBS[PUBLISH_ON_NIGHTLY_LINUX]), [PUBLISH_ON_NIGHTLY_LINUX_RUNS_ON])
-
-    def test_clean_workdir_first_and_no_mac_claim(self) -> None:
-        job_steps = steps(PUBLISH_ON_NIGHTLY_LINUX)
-        clean = job_steps[0]
-        self.assertEqual(clean.get("id"), "clean-workdir")
-        self.assertNotIn("if", clean)
-        self.assertRegex(str(clean.get("run", "")), r'find "\$ws" -mindepth 1 -maxdepth 1 -exec rm -rf')
-        self.assertFalse(credential_names(clean))
-        self.assertFalse(any(CLAIM in str(step.get("run", "")) for step in job_steps))
-        self.assertFalse(any(step.get("id") == CLAIM_GATE_ID for step in job_steps))
-        self.assertEqual(credential_names(JOBS[PUBLISH_ON_NIGHTLY_LINUX].get("env") or {}), set())
-
-
-class RunnerPreflight(unittest.TestCase):
-    def test_preflight_takes_the_nightly_only_minis_and_holds_no_secret(self) -> None:
-        self.assertEqual(rc_dry_free_cells(JOBS[PREFLIGHT]), [NIGHTLY_CONTROL_RUNS_ON])
-        self.assertEqual(credential_names(JOBS[PREFLIGHT]), set())
-
-
-# The steps run below are promote-nightly-next's: a publisher that still holds the whole Mac (claim gate, clean, wipe).
-OWNED_STEPS_JOB = "promote-nightly-next"
 
 
 class OwnedWorkdirSteps(unittest.TestCase):
@@ -661,7 +650,7 @@ class OwnedWorkdirSteps(unittest.TestCase):
                    "RUNNER_OS": runner_os, "GITHUB_OUTPUT": str(output)}
             if claim:
                 env["GLAEDA_JOB_CLAIM"] = claim
-            result = subprocess.run(["/bin/bash", "-e", "-c", str(steps(OWNED_STEPS_JOB)[0]["run"])],
+            result = subprocess.run(["/bin/bash", "-e", "-c", str(steps("generate-nightly-deltas")[0]["run"])],
                                     capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
             return result, output.read_text() if output.exists() else ""
 
@@ -674,8 +663,7 @@ class OwnedWorkdirSteps(unittest.TestCase):
         self.assertEqual(output, "claim=owned\n")
 
     def test_clean_empties_the_workspace_on_an_owned_mac(self) -> None:
-        clean = steps(OWNED_STEPS_JOB)[1]
-        self.assertEqual(clean.get("run"), steps(PUBLISH_ON_NIGHTLY_LINUX)[0].get("run"))
+        clean = next(step for step in steps("publish-nightly") if step.get("id") == "clean-workdir")
         self.assertEqual(self.run_step(clean, "glaeda-runner-cmux15-glaeda-nightly-only-3", "macOS"),
                          (set(), {"gh-app-token", "_runner_file_commands"}))
         self.assertEqual(self.run_step(clean, "GitHub Actions 12", "Linux")[0], {"nightly-out", ".publish-tooling", "appcast.xml"})
@@ -685,8 +673,7 @@ class OwnedWorkdirSteps(unittest.TestCase):
         self.assertEqual(self.run_step(clean, "GitHub Actions 12", "Linux", fleet=True)[0], {"nightly-out", ".publish-tooling", "appcast.xml"})
 
     def test_wipe_removes_tokens_and_files_but_the_runners_own(self) -> None:
-        wipe = steps(OWNED_STEPS_JOB)[-1]
-        self.assertEqual(wipe.get("run"), steps(PUBLISH_ON_NIGHTLY_LINUX)[-1].get("run"))
+        wipe = steps("publish-nightly")[-1]
         self.assertEqual(self.run_step(wipe, "glaeda-runner-cmux7s-glaeda-nightly-only-4", "macOS"), (set(), {"_runner_file_commands"}))
         self.assertEqual(self.run_step(wipe, "GitHub Actions 12", "Linux")[1], {"gh-app-token", "_runner_file_commands"})
         self.assertEqual(self.run_step(wipe, "GitHub Actions 12", "macOS", fleet=True), (set(), {"_runner_file_commands"}))
