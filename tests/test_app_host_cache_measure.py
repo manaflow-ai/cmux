@@ -35,13 +35,14 @@ cas.mkdir(exist_ok=True)
 data = Path('Sources/AppDelegate.swift').read_text()
 incremental = 'identical incremental input' in data
 mode = os.environ['CMUX_CI_ENABLE_APP_COMPILATION_CACHE']
-call = dict(mode=mode, incremental=incremental, source=data,
+call = dict(mode=mode, incremental=incremental, source=data, cwd=os.getcwd(),
+            edited=sum('identical incremental input' in f.read_text() for f in Path('Sources').rglob('*.swift')),
             derived=derived, cas=str(cas), profile=os.environ['CMUX_PRODUCT_PROFILE'],
             module_cache=os.environ['CMUX_CI_MODULE_CACHE_PATH'],
             remote_settings=os.environ['CMUX_FLEET_CAS_SETTINGS'],
             global_off=os.environ.get('CMUX_CI_DISABLE_COMPILATION_CACHE'),
             restored=(cas / 'seed').exists())
-with open('calls.jsonl', 'a') as f:
+with open(os.environ.get('FAKE_CALLS', 'calls.jsonl'), 'a') as f:
     f.write(json.dumps(call) + '\n')
 if incremental and mode == os.environ.get('FAKE_FAIL_MODE'):
     sys.exit(17)
@@ -108,6 +109,38 @@ class CacheMeasureTests(unittest.TestCase):
             self.assertGreater(arm['archive_bytes'], 0)
         self.assertEqual(self.source.read_bytes(), self.original)
         self.assertEqual(self.source.stat().st_mtime_ns, self.mtime)
+
+    def test_cold_scenario_carries_only_cas_to_fresh_paths(self):
+        for index in range(5):
+            (self.root / 'Sources' / f'File{index}.swift').write_text(f'let value{index} = {index}\n')
+        self.env['FAKE_CALLS'] = str(self.state.parent / 'calls.jsonl')
+        measure.measure_cold(self.root, self.state, self.output, self.env, self.receipt, edit_count=3)
+        calls = [json.loads(line) for line in Path(self.env['FAKE_CALLS']).read_text().splitlines()]
+        builds = [c for c in calls if 'cas' in c]
+        self.assertEqual([c['mode'] for c in builds], ['0'] * 3 + ['1'] * 3)
+        seeds, cleans, prs = builds[0::3], builds[1::3], builds[2::3]
+        for seed in seeds:
+            self.assertEqual(seed['cwd'], str(self.root))
+            self.assertFalse(seed['restored'])
+            self.assertEqual(seed['edited'], 0)
+        for case, edited in ((cleans, 0), (prs, 3)):
+            for call in case:
+                self.assertNotEqual(call['cwd'], str(self.root))
+                self.assertTrue(call['restored'])
+                self.assertEqual(call['edited'], edited)
+                self.assertNotEqual(call['derived'], seeds[0]['derived'])
+        self.assertEqual(len({c['cwd'] for c in cleans + prs}), 2)
+        self.assertEqual(len({c['cas'] for c in builds}), 1)
+        for call in builds:
+            self.assertEqual(call['profile'], 'app-host')
+            self.assertIsNone(call['global_off'])
+        self.assertEqual(self.receipt['mutation']['files'], 3)
+        for arm in self.receipt['arms']:
+            self.assertEqual(arm['status'], 'completed')
+            self.assertGreater(arm['archive_bytes'], 0)
+            self.assertEqual(set(arm['builds']), {'clean', 'pr'})
+            self.assertEqual(arm['builds']['pr']['app_target']['swift_compile_events'], 1)
+        self.assertEqual(self.source.read_bytes(), self.original)
 
     def test_failed_second_build_restores_source_and_keeps_partial_receipt(self):
         self.env['FAKE_FAIL_MODE'] = '1'
