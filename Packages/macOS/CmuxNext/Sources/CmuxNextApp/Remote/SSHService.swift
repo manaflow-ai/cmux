@@ -220,7 +220,7 @@ final class SSHService {
     private func nonEmpty(_ text: String?) -> String? { (text?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 } }
 
     func reconnect(_ session: SSHMachineSession, byPerson: Bool = true) {
-        guard !policyDisabled, byPerson || !session.waitsForUser else { return } // only a person takes over a session in use (G5)
+        guard !policyDisabled, byPerson || (!session.waitsForUser && session.autoConnect) else { return logger.info("reconnect of \(session.host.label, privacy: .public) left to the person (in use, or disconnected by the person)") } // only a person takes over a session in use (G5) or connects one the person disconnected (a chat page's reconnect on its link drop undid a Disconnect: R13)
         if byPerson { session.connectingWindow = actingWindow() } // its "Connecting to…" row lists in the asking window (#31490)
         // A retry gets a fresh error from the new attempt. Do not let the
         // recovery sheet copy the previous attempt while the link is working.
