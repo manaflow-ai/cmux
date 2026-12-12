@@ -1725,6 +1725,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                                           keyboardDragging: keyboardDragging)
         }
         guard surface.showJump != shown else { return }
+        // SwiftUI observes `showJump`, and this pass can run inside SwiftUI's graph update (the
+        // stack's drawn-height report, `updateUIViewController`): the animated write waits for the
+        // update to end and is worked out again then (`ChatGraphUpdate`). Written here it aborted
+        // the app.
+        guard !ChatGraphUpdate.isRunning else {
+            ChatGraphUpdate.afterUpdate { [weak self] in self?.updateJump() }
+            return
+        }
         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { surface.showJump = shown }
         jumpHost?.view.isUserInteractionEnabled = shown
     }
@@ -2314,8 +2322,12 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
         controller.onUserScroll = onUserScroll
         // Read here so SwiftUI calls update when they change.
         _ = (surface.stackHeight, surface.stackMaxY, surface.composerFocused, surface.showJump)
-        controller.isEmpty = isEmpty
-        controller.update(store: store, empty: empty, dock: dock, jump: jump)
+        // This runs inside SwiftUI's graph update: what the controller tells SwiftUI waits for it
+        // to end (`ChatGraphUpdate`).
+        ChatGraphUpdate.run {
+            controller.isEmpty = isEmpty
+            controller.update(store: store, empty: empty, dock: dock, jump: jump)
+        }
         configureRows(controller.rowContext)
         // Read here so SwiftUI calls update when the chat's Text and Width change.
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))
