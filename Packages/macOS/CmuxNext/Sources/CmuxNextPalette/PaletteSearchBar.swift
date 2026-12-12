@@ -37,6 +37,13 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     private var placeholder = ""
     /// The text width the placeholder was last fitted to.
     private var placeholderWidth: CGFloat = 0
+
+    #if DEBUG
+    var captureDebugDescription: String {
+        let color = field.textColor?.description ?? "nil"
+        return "field=\(field.frame)/hidden=\(field.isHidden)/ancestorHidden=\(field.isHiddenOrHasHiddenAncestor) string=\(field.stringValue.debugDescription) textColor=\(color) magnifier=\(magnifier.frame)/hidden=\(magnifier.isHidden)"
+    }
+    #endif
     private var style: PaletteScopeChipStyle = .token
     private var depth = 0
     private var isLoading = false

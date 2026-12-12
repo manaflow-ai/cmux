@@ -52,7 +52,13 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     #if DEBUG
     var captureDebugDescription: String {
         let available = table.visibleRect
-        return "list=\(frame) hidden=\(isHidden) table=\(table.frame) rows=\(rows.count) tableRows=\(table.numberOfRows) visible=\(available) cells=\(cellsAsked)"
+        var cells: [String] = []
+        table.enumerateAvailableRowViews { _, row in
+            guard cells.count < 3 else { return }
+            let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false)
+            cells.append("r\(row):\(cell.map { String(describing: type(of: $0)) } ?? "nil")/\(cell?.frame ?? .zero)")
+        }
+        return "list=\(frame) hidden=\(isHidden) ancestorHidden=\(isHiddenOrHasHiddenAncestor) table=\(table.frame) rows=\(rows.count) tableRows=\(table.numberOfRows) visible=\(available) cells=\(cellsAsked) available=\(cells.joined(separator: ","))"
     }
     #endif
     /// The row a middle press went down on (`onMiddleClick`).
