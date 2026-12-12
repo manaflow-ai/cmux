@@ -5,10 +5,8 @@ public import Foundation
 /// The agent pane's changes view reads git through the session host:
 /// `git.diff`, `git.status`, `git.files.search` and `git.checkpoint.diff` with the chat session's
 /// folder as `path`.
-/// The reads use a daemon connection of their own. The daemon answers one
-/// connection's requests in order, and a read can take seconds in a large
-/// repository, so on the control connection it would hold terminal and
-/// layout commands behind it. Commits and pushes (`git.commit`,
+/// The reads use a daemon connection of their own. This keeps even a large Git
+/// response off the control connection's reply stream. Commits and pushes (`git.commit`,
 /// `git.push`) use a second connection, `writes`, for the same reason: a
 /// hook or a slow remote holds one for up to two minutes.
 public final class AgentPaneGitLink {
@@ -21,8 +19,7 @@ public final class AgentPaneGitLink {
     private var userLink: AgentPaneGitLink?
     private let hello: ClientHelloIdentity?
     private var opening: Task<DaemonConnection, any Error>?
-    /// Reads and drops the connection's tree events: every handshake
-    /// subscribes, and nothing here uses them.
+    /// Drains the connection's local lifecycle events, including reconnects.
     private var drain: Task<Void, Never>?
 
     public convenience init(daemon: DaemonService, clientName: String = "cmux-next-agent-git") {
@@ -219,7 +216,7 @@ public final class AgentPaneGitLink {
         return Task {
             let connection = DaemonConnection(
                 configuration: DaemonConnection.Configuration(
-                    clientName: clientName, treeEvents: .coarse, terminalEnvironment: nil, clientHello: hello),
+                    clientName: clientName, subscribesToEvents: false, terminalEnvironment: nil, clientHello: hello),
                 endpointProvider: { try await daemon.endpoint() })
             do {
                 try await connection.start()
