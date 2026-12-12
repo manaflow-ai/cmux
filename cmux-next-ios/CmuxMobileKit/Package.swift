@@ -472,7 +472,7 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
         // CryptoKit's API for CmuxMobileNotifications (`import Crypto` where CryptoKit is absent).
         .package(url: "https://github.com/apple/swift-crypto.git", exact: "3.15.1"),
     ]
-    for target in package.targets where target.name == "CmuxMobileNotifications" || target.name == "CmuxMobileNotificationsTests" {
+    for target in package.targets where ["CmuxMobileNotifications", "CmuxMobileNotificationsTests", "CmuxMobileTransport", "CmuxMobileTransportTests"].contains(target.name) {
         target.dependencies.append(.product(name: "Crypto", package: "swift-crypto"))
     }
     // RFD 0051 route 2: the Swift binding over the Linux build of the Rust FFI, opt-in so the ios-kit
