@@ -136,7 +136,8 @@ expect(1, "r2-key", bucket, "nightly-next/drill/appcast-arm64.xml", env={**ENV, 
 expect(0, "r2-key", bucket, "nightly-next/appcast-arm64.xml", env={**ENV, "GITHUB_WORKFLOW_REF":
        "manaflow-ai/cmux/.github/workflows/nightly-next-rollback.yml@refs/heads/nightly-next"})
 
-if failures:
-    print("FAIL: nightly-next guard\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next guard")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next guard\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next guard")

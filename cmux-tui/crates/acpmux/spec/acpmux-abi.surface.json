@@ -1,6 +1,12 @@
 {
   "revision": 5,
   "surface": {
+    "event:_acpmux/accounts_changed": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "event:_acpmux/admission_waiting": {
       "/*untyped*": {
         "ty": "json",
@@ -3842,6 +3848,18 @@
       }
     },
     "request:_acpmux/accounts": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/accounts/models": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/accounts/state": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -9635,6 +9653,12 @@
       },
       "/when": {
         "ty": "json"
+      }
+    },
+    "request:_acpmux/chat/select": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
       }
     },
     "request:_acpmux/chat_export": {
@@ -34877,6 +34901,18 @@
         "nullable": true
       }
     },
+    "response:_acpmux/accounts/models": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/accounts/state": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/agent_hold": {
       "/data/*untyped*": {
         "ty": "json",
@@ -36557,6 +36593,12 @@
       }
     },
     "response:_acpmux/chat/route.set": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/chat/select": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true

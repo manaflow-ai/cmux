@@ -72,18 +72,44 @@ extension RemoteLocalhostService {
         Self.machineKey(registryID: egress.localhostIsThisMac ? id + "#this-mac" : id)
     }
 
+    /// The derived Chromium store and proxy listener key of Cloud machine `id`, used strictly for pages egressing
+    /// from the Cloud machine (`.automatic` loopback and `.cloud` all hosts). Local-egress pages (`.automatic`
+    /// non-loopback and `.local`) run in the user's local browser profile store (`machineStore == nil`) so local
+    /// cookies apply directly from this Mac without ever being copied or exposed to the Cloud VM.
+    func cloudStoreKey(machine id: String) -> String {
+        Self.machineKey(registryID: id)
+    }
+
+    /// Configures a Cloud browser tab at `url` for machine `id` under its current egress choice:
+    /// local-egress URLs use the user's local browser profile store with a navigation guard; Cloud-egress
+    /// URLs stay isolated in the machine's derived store behind `RemoteLocalhostProxy`.
+    func cloudBrowserConfiguration(_ base: BrowserTabConfiguration, machine id: String, url: URL?) async -> BrowserTabConfiguration? {
+        var configuration = base
+        switch RemoteLocalhostStorePlan.plan(cloudEgress: cloudBrowserEgress(machine: id), url: url) {
+        case .profile(let guardMode):
+            configuration.machineStore = nil
+            configuration.navigationGuard = guardMode
+            return configuration
+        case .derived:
+            return await proxiedConfiguration(configuration, machine: id, url: url)
+        case .blank:
+            return nil
+        }
+    }
+
     /// What a change of a machine's egress asks of its open tabs.
     public enum EgressChange: Sendable, Equatable {
         /// Nothing changed (not a Cloud browser's machine, or the same choice).
         case none
         /// Same store, new route: reload the tabs.
         case reload
-        /// Another store (localhost changed sides): re-create the tabs' pages in it.
+        /// Another store or navigation guard: re-create the tabs' pages cleanly.
         case recreate
     }
 
-    /// Sets Cloud or SSH browser machine `id`'s egress. A listener of the store it uses takes the new route at
-    /// once, and the connections opened on the old route end.
+    /// Sets Cloud browser machine `id`'s egress. Switching to `.local` closes the Cloud derived listener
+    /// completely; switching between `.automatic` and `.cloud` updates the derived listener's route and drops
+    /// open connections. Returns `.recreate` so every open tab moves into its new store and navigation guard.
     @discardableResult
     public func setCloudBrowserEgress(_ egress: CloudBrowserEgress, machine id: String) async -> EgressChange {
         if let proxied = proxyMachines[id], proxied.everyHost {
@@ -93,18 +119,16 @@ extension RemoteLocalhostService {
             choices[id] = egress == defaultEgress(machine: id) ? nil : egress
             cloudEgress = choices
             saveCloudEgress(choices)
-            let oldKey = cloudStoreKey(machine: id, egress: old), newKey = cloudStoreKey(machine: id, egress: egress)
-            if proxy.machinePorts[newKey] != nil {
-                // A failed listen leaves the next page of the machine to bind it again with the new route.
-                _ = try? await proxy.listen(for: newKey, route: proxyRoute(proxied, machine: id))
+            let key = cloudStoreKey(machine: id)
+            if egress == .local {
+                // Every site now runs in the user's local browser profile store: close the Cloud derived
+                // listener completely so lingering Service Workers or unrecreated tabs cannot reuse it.
+                proxy.closeListener(for: key)
+            } else if proxy.machinePorts[key] != nil {
+                // A failed listen leaves the next Cloud-egress page to bind it again with the new route.
+                _ = try? await proxy.listen(for: key, route: proxyRoute(proxied, machine: id))
+                proxy.dropConnections(for: key)
             }
-            if oldKey == newKey {
-                proxy.dropConnections(for: oldKey)
-                return .reload
-            }
-            // Store key changed (to or from `.local`): close the old store's listener completely so
-            // lingering Service Workers or unrecreated tabs cannot keep using the old route.
-            proxy.closeListener(for: oldKey)
             return .recreate
         }
         guard let daemon = machines.daemon(machine: id), !daemon.isLocal,
