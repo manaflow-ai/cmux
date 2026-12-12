@@ -26,16 +26,11 @@ export async function POST(request: Request): Promise<Response> {
       const accessToken = authorization.slice("bearer ".length).trim();
       const refreshToken = request.headers.get("x-stack-refresh-token")?.trim() ?? "";
       if (accessToken && refreshToken) {
-        // The route may have served its user from the positive verification
-        // cache. Remove that exact pair before returning so a follow-up VM
-        // request on this process cannot reuse the stale verdict while Stack
-        // Auth revocation is still in flight.
+        // Clear any verification cached by other routes before Stack finishes
+        // revoking the session.
         invalidateNativeAuthCacheForTokens({ accessToken, refreshToken });
       }
-      // The device registry can answer from a shared identity snapshot without
-      // asking Stack at all, so sign-out must drop that row too. Otherwise the
-      // signed-out account keeps team-scoped registry access on every instance
-      // until the snapshot ages out.
+      // Clear the saved identity as well as the in-process token entry.
       await deleteIdentitySnapshot(user.id);
       const result = await runVmRoute(revokeUserVmAccess({ userId: user.id }), { request });
       if (!result.ok) return result.response;
@@ -45,5 +40,6 @@ export async function POST(request: Request): Promise<Response> {
         cleanupFailures: result.value.cleanupFailures,
       });
     },
+    { accountCleanupOnly: true },
   );
 }

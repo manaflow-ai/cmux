@@ -45,7 +45,7 @@ import {
 } from "../../../../services/iroh/routeHandler";
 import {
   unauthorized,
-  verifyRequestFromSnapshot,
+  verifyRequest,
   verifyRequestIdentity,
 } from "../../../../services/vms/auth";
 import { rateLimitDeploymentPartition } from "../../../../services/rateLimitPartition";
@@ -154,7 +154,10 @@ const productionDeps: RelayTokenDeps = {
   isDevRateLimitBypassAllowed: async ({ request, userId, clientNamespace }) => {
     if (!isDevelopmentRelayClientNamespace(clientNamespace)) return false;
     try {
-      const user = await verifyRequestFromSnapshot(request);
+      const user = await verifyRequest(request, {
+        allowCookie: false,
+        requireFreshTeamMembership: true,
+      });
       return user?.id === userId && isAuthorizedDevRelayRateLimitBypass({
         clientNamespace,
         teamIds: user.teamIds,

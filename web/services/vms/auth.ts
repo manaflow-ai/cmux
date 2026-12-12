@@ -121,7 +121,9 @@ type VerifyRequestOptions = {
    * partial one would later deny a team the user really belongs to.
    */
   readonly forceCompleteTeamList?: boolean;
-  /** Publication management must recheck every membership and ignore stale team selection. */
+  /** Authenticate user-owned cleanup without resolving or caching team access. */
+  readonly accountCleanupOnly?: boolean;
+  /** Recheck every membership and ignore stale team selection. */
   readonly requireFreshTeamMembership?: boolean;
 };
 
@@ -173,8 +175,10 @@ function nativeAuthCacheKey(
 }
 
 function reusableNativeAuthCacheKey(tokens: NativeStackTokens, options: VerifyRequestOptions): string | null {
-  return options.subrouterAuthorizationSignal === undefined && !options.requireFreshTeamMembership
-    ? nativeAuthCacheKey(tokens, options) : null;
+  if (options.accountCleanupOnly || options.requireFreshTeamMembership || options.subrouterAuthorizationSignal) {
+    return null;
+  }
+  return nativeAuthCacheKey(tokens, options);
 }
 
 function nativeAuthTokenFingerprint(tokens: NativeStackTokens): string {
@@ -639,12 +643,13 @@ async function verifyNativeRequest(
       const writeSnapshot = () => writeIdentitySnapshot(resolved.user, {
         completeTeamList: resolved.completeTeamList,
       });
-      // The snapshot is a best-effort optimization. A deadline-gated caller
-      // must not spend its Stack budget waiting for a database connection:
-      // production traces showed this upsert idle 6-11 s behind a saturated
-      // pool, which alone pushed /api/coderouter/organizations past 10 s.
-      if (options.subrouterAuthorizationSignal) deferIdentitySnapshotWrite(writeSnapshot);
-      else await writeSnapshot();
+      // Fresh authorization already has its answer. Keep the best-effort
+      // upsert off the response path, where database contention can stall it.
+      if (options.subrouterAuthorizationSignal || options.requireFreshTeamMembership) {
+        deferIdentitySnapshotWrite(writeSnapshot);
+      } else {
+        await writeSnapshot();
+      }
     }
     return resolved?.user ?? null;
   }
@@ -751,30 +756,6 @@ async function isAccountDeletionTombstoned(userId: string): Promise<boolean> {
     isBlockingAccountDeletionTombstone(deletion);
 }
 
-/**
- * The caller's complete team membership, freshly listed from Stack for this
- * request, or null when it cannot be established (Stack error, throttle, or no
- * session). Never answered from a cache or an identity snapshot.
- *
- * Tunnel enrollment uses this to decide which team networks to keep: the
- * route's normal verification resolves only the selected team, and treating
- * that one team as the whole membership would detach every other team.
- */
-export async function verifyCompleteTeamMembership(
-  request: Request,
-  expectedUserId: string,
-): Promise<readonly string[] | null> {
-  try {
-    const user = await verifyRequest(request, {
-      requireFreshTeamMembership: true,
-      forceCompleteTeamList: true,
-    });
-    return user?.id === expectedUserId ? user.teamIds : null;
-  } catch {
-    return null;
-  }
-}
-
 export type VerifiedIdentity = {
   readonly id: string;
   /** How the identity was established; surfaced for logs and tests. */
@@ -852,7 +833,7 @@ export async function verifyStackUserById(
   if (!user) return null;
   const resolved = await authedUserFromStackUser(user as unknown as StackUserLike, {
     requestedTeamId: options.requestedTeamId,
-    forceCompleteTeamList: true,
+    requireFreshTeamMembership: true,
   });
   return resolved?.user ?? null;
 }
@@ -946,7 +927,9 @@ async function authedUserFromStackUser(
   if (!options.allowDeletingAccount && await isAccountDeletionAuthBlocked(user)) {
     return null;
   }
-  const { selectedTeam, listedTeams, completeTeamList } = await resolveStackTeamMembership(user, options);
+  const { selectedTeam, listedTeams, completeTeamList } = options.accountCleanupOnly
+    ? { selectedTeam: null, listedTeams: [], completeTeamList: false }
+    : await resolveStackTeamMembership(user, options);
   const teamIds = uniqueStrings([
     selectedTeam?.id,
     ...listedTeams.map((team) => team.id),

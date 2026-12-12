@@ -25,7 +25,6 @@ import {
 import {
   unauthorized,
   verifyRequest,
-  verifyRequestFromSnapshot,
   type AuthedUser,
 } from "../../../services/vms/auth";
 import { requestedVmTeamIdFromRequest } from "../../../services/vms/routeHelpers";
@@ -155,8 +154,10 @@ export async function POST(request: Request): Promise<Response> {
   if (rateLimitResponse) return rateLimitResponse;
   let user: Awaited<ReturnType<typeof verifyRequest>>;
   try {
-    user = await verifyRequestFromSnapshot(request, {
+    user = await verifyRequest(request, {
       requestedTeamId: requestedVmTeamIdFromRequest(request),
+      allowCookie: false,
+      requireFreshTeamMembership: true,
     });
   } catch (error) {
     return authProviderErrorResponse(error, "devices.post.auth");
@@ -419,8 +420,10 @@ export async function GET(request: Request): Promise<Response> {
   if (rateLimitResponse) return rateLimitResponse;
   let user: Awaited<ReturnType<typeof verifyRequest>>;
   try {
-    user = await verifyRequestFromSnapshot(request, {
+    user = await verifyRequest(request, {
       requestedTeamId: requestedVmTeamIdFromRequest(request),
+      allowCookie: false,
+      requireFreshTeamMembership: true,
     });
   } catch (error) {
     return authProviderErrorResponse(error, "devices.get.auth");
@@ -496,6 +499,7 @@ export async function PATCH(request: Request): Promise<Response> {
     user = await verifyRequest(request, {
       requestedTeamId: requestedVmTeamIdFromRequest(request),
       allowCookie: false,
+      requireFreshTeamMembership: true,
     });
   } catch (error) {
     return authProviderErrorResponse(error, "devices.patch.auth");
@@ -538,12 +542,10 @@ export async function DELETE(request: Request): Promise<Response> {
   if (rateLimitResponse) return rateLimitResponse;
   let user: Awaited<ReturnType<typeof verifyRequest>>;
   try {
-    // Unregistering a device removes a row other members of the team can see,
-    // so it verifies live rather than trusting an identity snapshot that could
-    // be up to a TTL behind a team removal. It is user-initiated and rare.
     user = await verifyRequest(request, {
       requestedTeamId: requestedVmTeamIdFromRequest(request),
       allowCookie: false,
+      requireFreshTeamMembership: true,
     });
   } catch (error) {
     return authProviderErrorResponse(error, "devices.delete.auth");

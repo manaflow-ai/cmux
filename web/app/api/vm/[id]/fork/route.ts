@@ -7,7 +7,6 @@ import {
   vmCreateLikeErrorResponders,
   withAuthedVmApiRoute,
   resolveVmProvisioningAccountScope,
-  reverifyVmRequestForTeam,
   runAfterResponse,
 } from "../../../../../services/vms/routeHelpers";
 import { preconnectFreestyle } from "../../../../../services/vms/drivers/freestyle";
@@ -59,14 +58,7 @@ export async function POST(
       const body = parsedBody.body;
       const { id } = await params;
       const requestedBillingTeamId = stringField(body, "billingTeamId") ?? stringField(body, "teamId") ?? requestedVmTeamIdFromRequest(request);
-      const reverified = await reverifyVmRequestForTeam({
-        request,
-        user: initialUser,
-        requestedBillingTeamId,
-        authErrorLabel: "/api/vm.fork.team-auth",
-      });
-      if (!reverified.ok) return reverified.response;
-      const user = reverified.user;
+      const user = initialUser;
       const account = await resolveVmProvisioningAccountScope(user, request, { requestedBillingTeamId });
       if (!account.ok) return account.response;
       const entitlements = account.entitlements;

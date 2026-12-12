@@ -26,7 +26,6 @@ import {
   vmActiveLimitExceededResponse,
   vmErrorResponse,
   resolveVmProvisioningAccountScope,
-  reverifyVmRequestForTeam,
   type VmWorkflowErrorOverrides,
 } from "../../../../services/vms/routeHelpers";
 import { runVmRoute } from "../../../../services/vms/routeWorkflow";
@@ -49,18 +48,7 @@ export async function runBaseRoute(input: {
   if (!parsed.ok) return parsed.response;
 
   const requestedBillingTeamId = parsed.body.billingTeamId || requestedVmTeamIdFromRequest(input.request);
-  const reverified = await reverifyVmRequestForTeam({
-    request: input.request,
-    user: input.user,
-    requestedBillingTeamId,
-    authErrorLabel: `/api/vm.base-${input.operation}.team-auth`,
-    // Keep the second Stack round trip inside the "auth" stage the way POST
-    // /api/vm does, so a cross-team Base open does not show up as unattributed
-    // time in the span.
-    measure: (run) => measureVmAsync(input.timing, "auth", run),
-  });
-  if (!reverified.ok) return reverified.response;
-  const user = reverified.user;
+  const user = input.user;
   const account = await resolveVmProvisioningAccountScope(user, input.request, { requestedBillingTeamId });
   if (!account.ok) return account.response;
   const entitlements = account.entitlements;

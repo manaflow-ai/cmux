@@ -76,7 +76,6 @@ import {
   vmMemoryRequiresPlanResponse,
   vmMemoryUnavailableResponse,
   resolveVmProvisioningAccountScope,
-  reverifyVmRequestForTeam,
   runAfterResponse,
   type VmWorkflowErrorOverrides,
 } from "../../../services/vms/routeHelpers";
@@ -754,8 +753,7 @@ type CreateAccountScope =
   | { readonly ok: false; readonly response: Response };
 
 /**
- * The caller's billing scope for this create: re-verify when a team outside
- * the cached membership is requested, then resolve entitlements with the
+ * Resolve the caller's billing scope against current membership, with the
  * read-time Pro reconcile.
  */
 async function resolveCreateAccount(input: {
@@ -767,15 +765,7 @@ async function resolveCreateAccount(input: {
 }): Promise<CreateAccountScope> {
   const { request, span, timing } = input;
   const requestedBillingTeamId = input.body.billingTeamId || requestedVmTeamIdFromRequest(request);
-  const reverified = await reverifyVmRequestForTeam({
-    request,
-    user: input.user,
-    requestedBillingTeamId,
-    authErrorLabel: "/api/vm.create.team-auth",
-    measure: (run) => measureVmAsync(timing, "auth", run),
-  });
-  if (!reverified.ok) return reverified;
-  let user = reverified.user;
+  let user = input.user;
   // Read-time reconcile: a Stripe subscription change is corrected here
   // right before paid limits apply. Best-effort — billing reads must
   // not block VM creation, so the whole reconcile races a hard
@@ -801,7 +791,10 @@ async function resolveCreateAccount(input: {
     try {
       if (await reconcileProPlan(true)) {
         const reconciledUser = await measureVmAsync(timing, "auth", () =>
-          verifyRequest(request, { requestedTeamId: requestedBillingTeamId })
+          verifyRequest(request, {
+            requestedTeamId: requestedBillingTeamId,
+            requireFreshTeamMembership: true,
+          })
         );
         if (reconciledUser) user = reconciledUser;
         account = await measureVmAsync(timing, "entitlements", () =>

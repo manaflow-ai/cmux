@@ -317,14 +317,17 @@ describe("VM REST auth", () => {
     expect(revokeUserVmAccess).not.toHaveBeenCalled();
   });
 
-  test("revokes only the authenticated account's endpoint leases", async () => {
+  test("revokes only the authenticated account's endpoint leases without listing teams", async () => {
+    const listTeams = mock(async () => {
+      throw new Error("Stack team listing unavailable");
+    });
     (getUser as unknown as { mockResolvedValue(value: unknown): void }).mockResolvedValue({
       id: "user-signout",
       displayName: "Signout User",
       primaryEmail: "signout@example.com",
       selectedTeam: null,
       clientReadOnlyMetadata: {},
-      listTeams: async () => [],
+      listTeams,
     });
     (runVmWorkflow as unknown as { mockImplementation(next: () => Promise<unknown>): void }).mockImplementation(
       async () => ({ revoked: 2, cleanupFailures: 0 }),
@@ -343,6 +346,7 @@ describe("VM REST auth", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, revoked: 2 });
     expect(revokeUserVmAccess).toHaveBeenCalledWith({ userId: "user-signout" });
+    expect(listTeams).not.toHaveBeenCalled();
   });
 
   test("rejects unauthenticated provisioning before reaching Postgres or providers", async () => {
@@ -554,7 +558,7 @@ describe("VM REST auth", () => {
       idempotencyKey: "idem-1",
       memoryMb: 8192,
     }));
-    expect(listTeams).not.toHaveBeenCalled();
+    expect(listTeams).toHaveBeenCalledTimes(1);
     expect(runVmWorkflow).toHaveBeenCalled();
   });
 
@@ -760,19 +764,12 @@ describe("VM REST auth", () => {
     expect(readInput.teamIdsComplete).toBe(true);
   });
 
-  test("tunnel POST marks the team list incomplete when the fresh membership listing fails", async () => {
-    let listCalls = 0;
+  test("tunnel POST stops before enrolling when membership is unavailable", async () => {
     getUser.mockResolvedValue({
       ...authedStackUser(),
       listTeams: async () => {
-        listCalls += 1;
         throw new Error("stack unavailable");
       },
-    });
-    runVmWorkflow.mockResolvedValue({
-      tunnelId: "tunnel-test", provider: "freestyle", deviceFingerprint: "device-test",
-      routes: [], network: { id: "home", cidr: "10.1.0.0/24", cidrV6: null },
-      networks: [], created: false, rotated: false,
     });
     const payload = Buffer.from(JSON.stringify({ refresh_token_id: "session-test", iat: 1_700_000_000 })).toString("base64url");
     const headers = { authorization: `Bearer access-token.${payload}.test`, "x-stack-refresh-token": "refresh-token" };
@@ -780,11 +777,8 @@ describe("VM REST auth", () => {
       method: "POST", headers,
       body: JSON.stringify({ deviceId: "device-test", deviceFingerprint: "device-test", tunnelPurpose: "browser", clientPublicKey: Buffer.alloc(32, 1).toString("base64") }),
     }));
-    expect(posted.status).toBe(200);
-    expect(listCalls).toBeGreaterThan(0);
-    const enrollInput = (enrollVmTunnel as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]?.[0] as { teamIds?: readonly string[]; teamIdsComplete?: boolean };
-    expect(enrollInput.teamIds).toEqual(["team-1"]);
-    expect(enrollInput.teamIdsComplete).toBe(false);
+    expect(posted.status).toBe(503);
+    expect(enrollVmTunnel).not.toHaveBeenCalled();
   });
 
   test("tunnel POST and GET forward authenticated team membership", async () => {
@@ -1812,7 +1806,7 @@ describe("VM REST auth", () => {
     expect(listTeams).toHaveBeenCalledTimes(1);
   });
 
-  test("validates a JSON body team id only when it differs from the selected team", async () => {
+  test("uses the verified membership for a JSON body billing team", async () => {
     process.env.CMUX_VM_ALLOW_FREE_PROVISIONING = "1";
     const listTeams = mock(async () => [
       {
@@ -1858,8 +1852,8 @@ describe("VM REST auth", () => {
     );
 
     expect(response.status).toBe(200);
-    // initial auth + team-mismatch re-verify + pro-plan reconcile user fetch
-    expect(getUser).toHaveBeenCalledTimes(3);
+    // The initial authorization and the independent plan reconcile each fetch the user.
+    expect(getUser).toHaveBeenCalledTimes(2);
     expect(listTeams).toHaveBeenCalledTimes(1);
     expect(createVm).toHaveBeenCalledWith(expect.objectContaining({
       billingCustomerType: "team",
@@ -1870,11 +1864,7 @@ describe("VM REST auth", () => {
   });
 
   test("honors a JSON body team id on the Base routes too", async () => {
-    // The same body-supplied team the test above exercises on POST /api/vm.
-    // Stack hands back only the selected team unless a team was requested at
-    // verify time, and the header and query reader never sees the JSON body, so
-    // a provisioning route that skips the re-verify refuses a genuine member of
-    // team-2 with vm_billing_team_not_found.
+    // The team chosen in the body can differ from the user's selected team.
     const listTeams = mock(async () => [
       { id: "team-1", clientReadOnlyMetadata: { cmuxVmPlan: "pro" } },
       { id: "team-2", clientReadOnlyMetadata: { cmuxVmPlan: "pro" } },
@@ -1922,11 +1912,7 @@ describe("VM REST auth", () => {
   });
 
   test("rejects a body team id the caller does not belong to on the Base routes", async () => {
-    // The re-verify widens the team list; it does not decide membership. That
-    // decision stays in resolveBillingContext, which searches the refreshed
-    // user's teams. So the body path has to refuse a non-member exactly like
-    // the header path does on POST /api/vm, and has to refuse it before the
-    // workflow runs.
+    // Billing resolves the body team against the same current membership as a header team.
     getUser.mockResolvedValue(authedStackUser());
 
     for (const [operation, route, workflow] of [
