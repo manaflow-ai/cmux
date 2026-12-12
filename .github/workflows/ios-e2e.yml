@@ -1,9 +1,9 @@
 name: iOS E2E
 
 # End-to-end Mac-to-iPhone gate: one macOS runner builds and runs the tagged
-# Mac app and iOS simulator app, while a Blacksmith Linux runner serves a fresh
-# per-run backend: the iroh-v2 and presence Durable Object Workers, Postgres,
-# and an Iroh relay. The apps sign in with Stack, pair and fetch relay
+# Mac app and iOS simulator app and serves a fresh per-run backend on the same
+# machine over loopback: the iroh-v2 and presence Durable Object Workers,
+# Postgres, and an Iroh relay. The apps sign in with Stack, pair and fetch relay
 # credentials through iroh-v2, then the terminal data path is forced through
 # the per-run relay. Topology, ACLs, secrets, and the promotion plan live in
 # docs/ci/ios-e2e.md.
@@ -18,11 +18,6 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     branches: [feat-cmux-next]
   workflow_dispatch:
-    inputs:
-      backend_only:
-        description: "Bring up and health-check the per-run backend, then stop (no macOS job)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -46,21 +41,16 @@ concurrency:
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-  # Deterministic backend name: the macOS job must address the backend while
-  # both run, and job outputs only publish when a job completes. run_attempt
-  # keeps a rerun from colliding with a not-yet-expired ephemeral node.
-  CMUX_E2E_BACKEND_TAILNET_HOSTNAME: cmux-e2e-backend-${{ github.run_id }}-${{ github.run_attempt }}
   # Host of every backend origin. Its publicly trusted certificate was issued
-  # once (ios-e2e secrets CMUX_E2E_TLS_CERT/KEY); no node carries the name,
-  # and each runner maps it in /etc/hosts to this run's backend
+  # once (ios-e2e secrets CMUX_E2E_TLS_CERT/KEY); the macOS runner maps it in
+  # /etc/hosts to loopback, where this run's backend listens
   # (docs/ci/ios-e2e.md#tls).
   CMUX_E2E_BACKEND_NAME: cmux-e2e-backend.tail137216.ts.net
-  # Released by the macOS job over Tailscale SSH (no GitHub API polling).
-  CMUX_E2E_BACKEND_DONE_FILE: /tmp/e2e-backend-done-${{ github.run_id }}-${{ github.run_attempt }}
   # iroh-relay release the backend serves: the version manaflow-ai/cmux-relay
   # wraps, pinned by digest.
   IROH_RELAY_VERSION: v1.0.2
-  IROH_RELAY_SHA256: 3d6c37a66f8b21da620f9d83ce4682639aa2de9910bbf1e8e7981cf8478964ea
+  # The aarch64-apple-darwin build (the macOS runner runs the backend itself).
+  IROH_RELAY_SHA256: 3be17f1b669ddcf43b8a807cb9a2cf964523280c94408e1596d7cfb313ed05f3
 
 jobs:
   ci-infra-overlay:
@@ -151,7 +141,6 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          BACKEND_ONLY: ${{ inputs.backend_only }}
           # Off until the Tailscale trust credential behind TS_E2E_OIDC_CLIENT_ID
           # admits pull_request runs: today it admits only this workflow's
           # workflow_dispatch, so every PR run's tailnet join was refused 403 and
@@ -162,9 +151,6 @@ jobs:
         run: |
           set -euo pipefail
           run_clients=true
-          if [ "${BACKEND_ONLY:-false}" = "true" ]; then
-            run_clients=false
-          fi
           run_e2e=true
           web_changed=false
           if [ "$EVENT_NAME" = "pull_request" ]; then
@@ -207,241 +193,17 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "route: run_e2e=$run_e2e web_changed=$web_changed backend_tag=$backend_tag"
 
-  backend:
-    # A fresh backend for this run (scripts/e2e/backend-up.sh): iroh-v2 and
-    # presence in local workerd, Postgres, and iroh-relay, published on the
-    # tailnet by Tailscale Serve. Nothing is compiled, so bring-up is process
-    # start, and it overlaps the macOS job's app builds. It holds until the
-    # macOS job touches its done-file; the macOS job therefore does not
-    # `needs:` it and waits on its health endpoints instead.
-    needs: route
-    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ( (!cancelled() && !failure() && needs.route.result == 'success') && needs.route.outputs.run_e2e == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) ) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    # The backend needs a fresh host with root and Docker: it starts Postgres in Docker, edits /etc/hosts and
-    # joins the tailnet as a new node. Owned hosts give none of that. They already run Tailscale (run
-    # 46363566973, 2026-11-30), where the tailnet preflight refuses by design, and their run user has neither
-    # the docker group nor sudo. Since 2026-12-04 owned hosts also serve cmux-need-secret and GCP serves
-    # no JIT label, so this job failed there on its first Docker call (run 47393547622: "permission denied
-    # while trying to connect to the docker API"; `sudo: a password is required`). It takes GitHub-hosted
-    # Ubuntu, the one-job label for root / fresh-host jobs (#69303, scripts/ci/check_runs_on_pools.py ONE_JOB_MARK).
-    runs-on: ubuntu-24.04 # ephemeral-required: joins the tailnet as a fresh host, runs Docker and sudo, holds the ios-e2e environment
-    # Outlives the macOS job's 340 (GitHub-hosted jobs stop at 360).
-    timeout-minutes: 355
-    environment: ios-e2e
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      # Only what the backend runs: a full checkout of this repository is the
-      # slowest step otherwise.
-      - name: Checkout backend sources
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            workers/iroh-v2
-            workers/presence
-            scripts/e2e
-          # Cone mode always checks out the repository root's files, the Node pins setup-node
-          # reads below included (tests/test_ci_change_areas.py _pins_a_checkout_has).
-          sparse-checkout-cone-mode: true
-
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
-      - name: Is this runner's own Bun package cache warm
-        id: bun-warm
-        timeout-minutes: 1
-        shell: bash
-        run: |
-          d="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
-          if [[ "${RESTORE_ON_WARM:-}" != 1 && -n "$(find "$d" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
-            echo "warm=true" >> "$GITHUB_OUTPUT"
-            echo "$d is already filled from this runner's earlier jobs; the cache archive is not unpacked over it"
-          fi
-        env:
-          RESTORE_ON_WARM: ${{ vars.CI_BUN_CACHE_RESTORE_WARM }}
-
-      # Bun's package cache, not node_modules, and actions/cache, not a sticky
-      # disk: a sticky-disk key is repository-wide, so any branch's workflow
-      # could mount it and plant code this job would then run while holding
-      # the Stack server key. actions/cache is branch-scoped (a run reads only
-      # its own ref's and the default branch's entries), and `bun install
-      # --frozen-lockfile` checks packages against the lockfile's integrity
-      # hashes as it links them from this cache.
-      - name: Restore Bun package cache
-        if: steps.bun-warm.outputs.warm != 'true'
-        id: bun-cache
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/.bun/install/cache
-          key: ios-e2e-bun-${{ hashFiles('workers/iroh-v2/bun.lock', 'workers/presence/bun.lock') }}
-          restore-keys: ios-e2e-bun-
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        shell: bash
-        continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-
-      # wrangler requires Node 22; the runner image ships 20.
-      - name: Setup Node
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version-file: .node-version-22
-
-      # Postgres's image pull runs behind the installs.
-      - name: Install dependencies
-        run: |
-          set -euo pipefail
-          docker pull -q postgres:16-alpine >/dev/null &
-          pull=$!
-          (cd workers/iroh-v2 && bun install --frozen-lockfile) &
-          iroh=$!
-          (cd workers/presence && bun install --frozen-lockfile) &
-          presence=$!
-          wait "$iroh"
-          wait "$presence"
-          wait "$pull"
-
-      - name: Save Bun package cache
-        if: ${{ (steps.bun-cache.outputs.cache-hit != 'true') && steps.bun-warm.outputs.warm != 'true' && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/.bun/install/cache
-          key: ios-e2e-bun-${{ hashFiles('workers/iroh-v2/bun.lock', 'workers/presence/bun.lock') }}
-
-      # The release tarball is cached and its digest is checked on every run,
-      # hit or miss, so a cache entry can never substitute the binary.
-      - name: Restore iroh-relay archive
-        id: relay-cache
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ runner.temp }}/iroh-relay-archive
-          key: iroh-relay-${{ env.IROH_RELAY_VERSION }}-${{ env.IROH_RELAY_SHA256 }}
-
-      - name: Download iroh-relay archive
-        if: steps.relay-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/iroh-relay-archive"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/iroh-relay-archive/iroh-relay.tar.gz" \
-            "https://github.com/n0-computer/iroh/releases/download/${IROH_RELAY_VERSION}/iroh-relay-${IROH_RELAY_VERSION}-x86_64-unknown-linux-musl.tar.gz"
-
-      - name: Verify and extract iroh-relay
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/iroh-relay-archive/iroh-relay.tar.gz"
-          echo "${IROH_RELAY_SHA256}  $archive" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/iroh-relay"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/iroh-relay" ./iroh-relay
-
-      - name: Save iroh-relay archive
-        if: ${{ (steps.relay-cache.outputs.cache-hit != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ runner.temp }}/iroh-relay-archive
-          key: iroh-relay-${{ env.IROH_RELAY_VERSION }}-${{ env.IROH_RELAY_SHA256 }}
-
-      # Its own userspace tailscaled with its own socket and in-memory state:
-      # the runner host is itself a tailnet node, and joining through the
-      # host's daemon would re-register that node and then log it out.
-      - name: Join tailnet (isolated node)
-        env:
-          TS_OIDC_CLIENT_ID: ${{ vars.TS_E2E_OIDC_CLIENT_ID }}
-          TS_OIDC_AUDIENCE: ${{ vars.TS_E2E_OIDC_AUDIENCE }}
-          TS_TAGS: tag:e2e-backend
-          TS_HOSTNAME: ${{ env.CMUX_E2E_BACKEND_TAILNET_HOSTNAME }}
-          # Tailscale SSH server: the macOS job releases this holder as
-          # `runner`, the only SSH the ACL grants into tag:e2e-backend.
-          TS_EXTRA_ARGS: --ssh
-        run: ./scripts/e2e/tailnet-join-isolated.sh up
-
-      # The ACL admits Tailscale SSH into tag:e2e-backend as `runner` only, and
-      # the macOS job's release is `ssh runner@... touch` of the done-file that
-      # `backend-up.sh hold` waits for. A two-slot pool VM (runner name ending
-      # -2) runs this job as runner2, so check what the release needs: a local
-      # runner account that can write the done-file where this job sees it.
-      - name: Check the SSH login user
-        run: |
-          set -euo pipefail
-          job_user="$(id -un)"
-          [ "$job_user" = runner ] && exit 0
-          fail() {
-            echo "::error::[infra-preflight] backend runs as $job_user and $1; the tailnet ACL admits SSH as runner only"
-            exit 1
-          }
-          id -u runner >/dev/null 2>&1 || fail "this host has no runner account"
-          probe="$(dirname "$CMUX_E2E_BACKEND_DONE_FILE")/e2e-backend-ssh-probe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          sudo -n -u runner touch "$probe" 2>/dev/null || fail "runner cannot write $(dirname "$probe")"
-          [ -f "$probe" ] || fail "runner's $(dirname "$probe") is not this job's"
-          sudo -n -u runner rm -f "$probe"
-          echo "backend runs as $job_user; runner can write the done-file directory, so the release reaches this hold"
-
-      - name: Start per-run backend
-        env:
-          CMUX_E2E_IROH_RELAY_BIN: ${{ runner.temp }}/iroh-relay/iroh-relay
-          # ios-e2e environment secrets: the dev Stack project of the CI
-          # account. Environment-only: backend-up.sh writes them to 0600
-          # .dev.vars files, never argv. No relay key: the relay is per run.
-          CMUX_E2E_STACK_PROJECT_ID: ${{ secrets.CMUX_E2E_STACK_PROJECT_ID }}
-          CMUX_E2E_STACK_PUBLISHABLE_KEY: ${{ secrets.CMUX_E2E_STACK_PUBLISHABLE_KEY }}
-          CMUX_E2E_STACK_SERVER_KEY: ${{ secrets.CMUX_E2E_STACK_SERVER_KEY }}
-          CMUX_E2E_TLS_CERT: ${{ secrets.CMUX_E2E_TLS_CERT }}
-          CMUX_E2E_TLS_KEY: ${{ secrets.CMUX_E2E_TLS_KEY }}
-        run: ./scripts/e2e/backend-up.sh up
-
-      - name: Serve until the macOS job finishes
-        if: needs.route.outputs.run_clients == 'true'
-        # Above the macOS job's own ceiling, so the backend is never the first
-        # thing to disappear under a live client.
-        timeout-minutes: 345
-        env:
-          CMUX_E2E_WAIT_TIMEOUT_SECONDS: "20400"
-        run: ./scripts/e2e/backend-up.sh hold
-
-      - name: Upload backend logs
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ios-e2e-backend-logs-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/e2e-backend/logs
-          if-no-files-found: warn
-          retention-days: 3  # retention-class: report
-
-      # Runs after the log upload. The runner host outlives the job: stop every process and delete the files
-      # that hold the Stack server key and the per-run keys.
-      - name: Stop per-run backend
-        if: always()
-        run: ./scripts/e2e/backend-up.sh down
-
-      - name: Leave tailnet (isolated node)
-        if: always()
-        run: ./scripts/e2e/tailnet-join-isolated.sh down
-
   mac-ios-e2e:
     # The Mac and simulator share one runner. That removes the runner-to-runner
     # network shortcut while relay-only policy keeps terminal traffic on the
     # same Iroh path the gate is meant to exercise.
-    # Deliberately not `needs: backend`: the backend holds until this job
-    # releases it, so waiting for its completion would deadlock.
+    # The per-run backend (workerd iroh-v2 and presence, Postgres, iroh-relay)
+    # runs on this same runner, reached over loopback: no second job and no
+    # tailnet.
     needs: route
     if: ${{ github.event_name != 'pull_request' && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ( (!cancelled() && !failure() && needs.route.result == 'success') && needs.route.outputs.run_clients == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) ) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    # A one-job hosted Mac: the tailnet join needs a fresh host. MACOS_RUNNER_IOS and
-    # MACOS_RUNNER_PR name owned Macs that already run Tailscale, where
-    # require-fresh-tailnet-host.sh fails by design, and the Blacksmith Macs are retired (#68244).
-    # 240 minutes: on the 3-core hosted image with no build cache the helper Rust builds take
-    # 43 minutes and the Mac app build was still running after 55 more when the old 120-minute
-    # ceiling cancelled run 48024282187 (also 47901138144); the simulator build and the test follow.
-    runs-on: macos-26 # ephemeral-required: joins the tailnet as a fresh host; an owned Mac already runs Tailscale (require-fresh-tailnet-host.sh)
+    # A fresh hosted Mac: the Stack server key and the dev.vars it writes never touch a persistent host.
+    runs-on: macos-26 # ephemeral-required: holds the ios-e2e environment secrets (Stack server key, backend TLS key) and runs the per-run backend
     # A cold "Build and launch Mac app" took 2 h 46 min (run 48049421757) and 3 h 33 min (run
     # 48159895440: 43 min of helper Rust builds, then xcodebuild 9732 s); at 240 the second was
     # cancelled before the iOS build started, with no verdict. The build caches below make a warm run
@@ -450,7 +212,6 @@ jobs:
     environment: ios-e2e
     permissions:
       contents: read
-      id-token: write
       actions: read  # reload.sh's same-tree cmux-tui run check reads the artifacts runs
     env:
       CMUX_E2E_TAG: ${{ needs.route.outputs.backend_tag }}
@@ -521,11 +282,6 @@ jobs:
           ) > "$HOME/.secrets/cmuxterm-dev.env"
           chmod 600 "$HOME/.secrets/cmuxterm-dev.env"
 
-      # A runner that already runs Tailscale (a self-hosted fleet host) would
-      # have its own node re-registered and then logged out by the join below.
-      - name: Refuse a runner that already runs Tailscale
-        run: ./scripts/e2e/require-fresh-tailnet-host.sh
-
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -533,27 +289,46 @@ jobs:
           merge-multiple: true
           path: scripts/ci
 
-      - name: Join tailnet
-        uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
+      - name: Setup Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          oauth-client-id: ${{ vars.TS_E2E_OIDC_CLIENT_ID }}
-          audience: ${{ vars.TS_E2E_OIDC_AUDIENCE }}
-          tags: tag:ci
-          # The macOS install dominated this step (44 s); reuse it across runs.
-          use-cache: "true"
-          # Keep the runner's own DNS: with MagicDNS as the system resolver a
-          # hosted macos-26 image resolves no public name, and the app build's
-          # libtailscale fetch failed on "Could not resolve host: github.com"
-          # (run 46603788832, 2026-12-01). Peers are reached by `tailscale ip`
-          # (backend-env.sh hosts, the release below), never by MagicDNS.
-          args: --accept-dns=false
+          node-version-file: .node-version-22
 
-      # --accept-dns=false is not enough on macOS: the action itself sets the
-      # runner's DNS to 100.100.100.100 when the tailnet has MagicDNS, and that
-      # resolver then answers no public name (files.cmux.com unreadable, runs
-      # 46986922167 and 47142737742 stuck in the same-tree wait and cancelled).
-      - name: Give the runner back its own DNS
-        run: ./scripts/ci/macos-tailnet-keep-dns.sh
+      - name: Install backend dependencies
+        run: |
+          set -euo pipefail
+          brew list postgresql@16 >/dev/null 2>&1 || brew install postgresql@16 >/dev/null &
+          pg=$!
+          (cd workers/iroh-v2 && bun install --frozen-lockfile) &
+          iroh=$!
+          (cd workers/presence && bun install --frozen-lockfile) &
+          presence=$!
+          wait "$iroh"
+          wait "$presence"
+          wait "$pg"
+
+      # The release archive's digest is checked on every run.
+      - name: Download and verify iroh-relay
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/iroh-relay"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/iroh-relay.tar.gz" \
+            "https://github.com/n0-computer/iroh/releases/download/${IROH_RELAY_VERSION}/iroh-relay-${IROH_RELAY_VERSION}-aarch64-apple-darwin.tar.gz"
+          echo "${IROH_RELAY_SHA256}  $RUNNER_TEMP/iroh-relay.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/iroh-relay.tar.gz" -C "$RUNNER_TEMP/iroh-relay" ./iroh-relay
+
+      - name: Start per-run backend
+        env:
+          CMUX_E2E_IROH_RELAY_BIN: ${{ runner.temp }}/iroh-relay/iroh-relay
+          # ios-e2e environment secrets: the dev Stack project of the CI
+          # account. Environment-only: backend-up.sh writes them to 0600
+          # .dev.vars files, never argv. No relay key: the relay is per run.
+          CMUX_E2E_STACK_PROJECT_ID: ${{ secrets.CMUX_E2E_STACK_PROJECT_ID }}
+          CMUX_E2E_STACK_PUBLISHABLE_KEY: ${{ secrets.CMUX_E2E_STACK_PUBLISHABLE_KEY }}
+          CMUX_E2E_STACK_SERVER_KEY: ${{ secrets.CMUX_E2E_STACK_SERVER_KEY }}
+          CMUX_E2E_TLS_CERT: ${{ secrets.CMUX_E2E_TLS_CERT }}
+          CMUX_E2E_TLS_KEY: ${{ secrets.CMUX_E2E_TLS_KEY }}
+        run: ./scripts/e2e/backend-up.sh up
 
       - name: Point the apps at this run's backend
         run: |
@@ -842,13 +617,12 @@ jobs:
           [ "$(xcrun simctl spawn "$CMUX_E2E_SIM_UDID" defaults read "$ios_bundle_id" cmux.iroh.v2.config.CMUX_IROH_V2_FORCE_RELAY)" = "1" ]
           echo "relay policy: Mac and iOS simulator forced to relayOnly" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Wait for the per-run backend
-        # Normally already up: it started while the apps were compiling.
-        timeout-minutes: 11
+      - name: Check the per-run backend still answers
+        timeout-minutes: 3
         run: |
           set -euo pipefail
-          ./scripts/e2e/backend-env.sh hosts 300
-          ./scripts/e2e/backend-env.sh wait 300
+          ./scripts/e2e/backend-env.sh hosts
+          ./scripts/e2e/backend-env.sh wait 60
 
       - name: Sign in and pair simulator
         run: |
@@ -903,18 +677,21 @@ jobs:
           xcrun simctl shutdown "$CMUX_E2E_SIM_UDID" 2>/dev/null || true
           xcrun simctl delete "$CMUX_E2E_SIM_UDID" || true
 
-      - name: Release the backend
-        # Always, pass or fail: this touch ends the backend job's hold. It rides
-        # Tailscale SSH as `runner`, the only SSH the ACL grants into
-        # tag:e2e-backend. Best-effort: a missed signal only costs the backend
-        # its own bounded wait. The /etc/hosts line goes too.
+      - name: Upload backend logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ios-e2e-backend-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e-backend/logs
+          if-no-files-found: warn
+          retention-days: 3  # retention-class: report
+
+      # Runs after the log upload: stop every backend process and delete the
+      # files that hold the Stack server key and the per-run keys.
+      - name: Stop per-run backend
         if: always()
         run: |
-          # The join keeps the runner's DNS (--accept-dns=false): address the peer by its tailnet IP.
-          backend_ip="$(tailscale ip -4 "$CMUX_E2E_BACKEND_TAILNET_HOSTNAME" 2>/dev/null || true)"
-          ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
-            "runner@${backend_ip:-$CMUX_E2E_BACKEND_TAILNET_HOSTNAME}" "touch '${CMUX_E2E_BACKEND_DONE_FILE}'" \
-            || echo "::warning::[infra-preflight] could not release ${CMUX_E2E_BACKEND_TAILNET_HOSTNAME}; its hold expires at its own bound"
+          ./scripts/e2e/backend-up.sh down
           ./scripts/e2e/backend-env.sh unhosts
 
       - name: Remove CI auth profile
@@ -928,7 +705,7 @@ jobs:
     # the route skipped the lane or the Mac job passed, red when the route ran
     # and the Mac job failed. Fork PRs are a neutral skip because secret-fenced
     # jobs cannot run there.
-    needs: [route, backend, mac-ios-e2e]
+    needs: [route, mac-ios-e2e]
     # Same tailnet gate as `route` (RFD 0023 "one router per push"): with it
     # off, a pull_request run starts no runner here either.
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (!cancelled() && (github.event_name != 'pull_request' || vars.IOS_E2E_PR_TAILNET == 'true')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
@@ -941,7 +718,6 @@ jobs:
           RUN_E2E: ${{ needs.route.outputs.run_e2e }}
           RUN_CLIENTS: ${{ needs.route.outputs.run_clients }}
           BACKEND_TAG: ${{ needs.route.outputs.backend_tag }}
-          BACKEND_RESULT: ${{ needs.backend.result }}
           MAC_IOS_RESULT: ${{ needs.mac-ios-e2e.result }}
           IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
@@ -966,7 +742,7 @@ jobs:
           {
             echo "### iOS E2E"
             echo "- route: $ROUTE_RESULT (run_e2e=${RUN_E2E:-<unset>}, backend tag=${BACKEND_TAG:-<unset>})"
-            echo "- backend: $BACKEND_RESULT · mac-ios-e2e: $MAC_IOS_RESULT"
+            echo "- mac-ios-e2e: $MAC_IOS_RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$IS_FORK" = "true" ]; then
             echo "- conclusion: neutral skip (fork PR; secret-fenced job cannot run)" >> "$GITHUB_STEP_SUMMARY"
@@ -975,10 +751,10 @@ jobs:
           # One verdict over the route, backend and client jobs (scripts/ci/needs_verdict.py): a job that judged nothing
           # (cancelled, abandoned, skipped though the route said run) is no verdict, never a pass and never this change's red,
           # and any failure wins. A job the route did not ask for may skip ("job?="); with no route verdict nothing is asked for.
-          backend=backend mac=mac-ios-e2e
-          if [ "$RUN_E2E" != "true" ]; then backend+="?"; mac+="?"; elif [ "$RUN_CLIENTS" != "true" ]; then mac+="?"; fi
+          mac=mac-ios-e2e
+          if [ "$RUN_E2E" != "true" ] || [ "$RUN_CLIENTS" != "true" ]; then mac+="?"; fi
           verdict=0
-          needs_verdict "iOS E2E" "route=$ROUTE_RESULT" "$backend=$BACKEND_RESULT" "$mac=$MAC_IOS_RESULT" || verdict=$?
+          needs_verdict "iOS E2E" "route=$ROUTE_RESULT" "$mac=$MAC_IOS_RESULT" || verdict=$?
           case "$verdict" in
             0) echo "- conclusion: pass$([ "$RUN_E2E" != "true" ] && echo ' (route skipped the lane)')" ;;
             3) echo "- conclusion: no verdict" ;;
