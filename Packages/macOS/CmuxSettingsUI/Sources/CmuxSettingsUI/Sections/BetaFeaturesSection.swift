@@ -16,6 +16,7 @@ public struct BetaFeaturesSection: View {
     @State private var remoteTmuxOriginHostTitles: DefaultsValueModel<Bool>
     @State private var workspaceTodoControls: DefaultsValueModel<Bool>
     @State private var clickByHint: DefaultsValueModel<Bool>
+    @State private var cmuxIconPack: DefaultsValueModel<Bool>
     @State private var workspaceTodosChecklistStyle: DefaultsValueModel<WorkspaceTodoChecklistStyle>
     /// `DisableCustomSidebars` (MDM): same treatment for the interpreted
     /// custom sidebars opt-in.
@@ -32,6 +33,7 @@ public struct BetaFeaturesSection: View {
         _remoteTmuxOriginHostTitles = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.betaFeatures.remoteTmuxOriginHostTitles))
         _workspaceTodoControls = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.betaFeatures.workspaceTodoControls))
         _clickByHint = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.betaFeatures.windowHints))
+        _cmuxIconPack = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.betaFeatures.cmuxIconPack))
         _workspaceTodosChecklistStyle = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.betaFeatures.workspaceTodosChecklistStyle))
     }
 
@@ -63,6 +65,8 @@ public struct BetaFeaturesSection: View {
                 SettingsCardDivider()
                 workspaceTodosChecklistStyleRow
                 SettingsCardDivider()
+                cmuxIconPackRow
+                SettingsCardDivider()
                 clickByHintRow
             }
         }
@@ -88,6 +92,7 @@ public struct BetaFeaturesSection: View {
             workspaceTodoControls,
             workspaceTodosChecklistStyle,
             clickByHint,
+            cmuxIconPack,
         ]
         models.forEach { $0.startObserving() }
     }
@@ -158,6 +163,21 @@ public struct BetaFeaturesSection: View {
             .labelsHidden()
             .pickerStyle(.segmented)
             .accessibilityIdentifier("SettingsBetaWorkspaceTodosChecklistStylePicker")
+        }
+    }
+
+    @ViewBuilder
+    private var cmuxIconPackRow: some View {
+        SettingsCardRow(
+            configurationReview: .json("icons.beta.cmuxPack.enabled"),
+            searchAnchorID: "setting:betaFeatures:cmuxIconPack",
+            String(localized: "settings.betaFeatures.cmuxIconPack", defaultValue: "cmux Icon Pack (Preview)"),
+            subtitle: String(localized: "settings.betaFeatures.cmuxIconPack.subtitle", defaultValue: "Opts into the cmux semantic icon pack rollout. Icons without a generated pack asset continue to use SF Symbols.")
+        ) {
+            Toggle("", isOn: Binding(get: { cmuxIconPack.current }, set: { cmuxIconPack.set($0) }))
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityIdentifier("SettingsBetaCmuxIconPackToggle")
         }
     }
 
