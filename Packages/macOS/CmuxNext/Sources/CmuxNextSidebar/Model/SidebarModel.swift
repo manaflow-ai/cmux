@@ -586,7 +586,13 @@ public final class SidebarModel {
         // A set that adds and closes several loose rows (a batch of sessions started and ended, a row moved to another
         // computer's list): the list takes each out and splices each in the same way (cmuxterm-hq#13493).
         let edits = splicesEdits && filterText.isEmpty && added == nil && removal == nil ? looseEdits(pair) : nil
+        // A set that only adds one workspace to a group (a create from a row in a group): that member row splices in too.
+        let member = filterText.isEmpty && added == nil && removal == nil && edits == nil ? SidebarSection.memberInsertion(pair) : nil
         setDisplayedSections(next, change: pair) // the store skips an unchanged list
+        memberInsertion = member.map {
+            SidebarMemberInsertion(from: from, to: sectionsRevision, content: contentRevision, section: storedSections[$0.section],
+                                   node: $0.node, member: $0.member, before: pair.old[$0.section])
+        }
         rowEdits = edits.map { SidebarLooseEdits(from: from, to: sectionsRevision, content: contentRevision, sections: $0) }
         rowInsertion = added.map {
             SidebarRowInsertion(from: from, to: sectionsRevision, content: contentRevision, section: storedSections[$0.section], node: $0.node,
@@ -612,6 +618,8 @@ public final class SidebarModel {
     /// The last structural set when it only added one loose workspace row (`setSections`); the list reads it at the
     /// reload that shows that set (its `to` is the current `sectionsRevision`).
     @ObservationIgnored public private(set) var rowInsertion: SidebarRowInsertion?
+    /// The last structural set when it only added one workspace to a group (`setSections`), read as `rowInsertion`.
+    @ObservationIgnored private(set) var memberInsertion: SidebarMemberInsertion?
     /// The last structural set when it only closed or moved one loose workspace row (`setSections`), read as `rowInsertion`.
     @ObservationIgnored public internal(set) var rowRemoval: SidebarRowRemoval?
     /// Off, a close or a move lays the list out in full as before the removal splice (a bench's before numbers).
