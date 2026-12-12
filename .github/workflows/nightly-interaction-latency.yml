@@ -44,6 +44,11 @@ jobs:
     container: ubuntu:24.04
     # The fleet step's 120 minutes plus setup, plus the state read's rate-limit waits.
     timeout-minutes: 180
+    # The pool tokens stay behind the routing environment, a secrets-only one, so no deployment
+    # (tests/test_supplychain_security.py).
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       actions: read
       contents: read
@@ -179,6 +184,11 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The script's 90-minute bench budget plus setup, plus the state read's rate-limit waits.
     timeout-minutes: 160
+    # The pool tokens stay behind the routing environment, a secrets-only one, so no deployment
+    # (tests/test_supplychain_security.py).
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       actions: read
       contents: read

@@ -8015,6 +8015,9 @@ jobs:
     continue-on-error: true
     runs-on: *need-secret-runner
     timeout-minutes: 50
+    # The pool tokens stay behind the routing environment, as this file's other routing jobs keep them
+    # (tests/test_supplychain_security.py).
+    environment: *routing-agent-environment
     permissions:
       actions: read
       contents: read
@@ -9228,6 +9231,9 @@ jobs:
     # Why: 2026-11-26-report-nightly-failure-3.md
     runs-on: *shared-runs-on-1
     timeout-minutes: 55
+    # The cmux-bot App key stays behind the routing environment, as this file's other routing jobs keep it
+    # (tests/test_supplychain_security.py).
+    environment: *routing-agent-environment
     permissions:
       contents: read
       issues: write
