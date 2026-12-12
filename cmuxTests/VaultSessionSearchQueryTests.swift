@@ -154,6 +154,49 @@ struct VaultSessionSearchRankingTests {
         #expect(ranked.map(\.id) == ["b", "a"])
     }
 
+    /// Issue #72931: the only session with the word in its title came 4th,
+    /// behind three newer sessions that only mention it in their transcripts.
+    @Test
+    func titleMatchOutranksNewerTranscriptOnlyMatches() {
+        let titleHit = makeEntry(id: "title", title: "Fix flaky deploy", modified: Date(timeIntervalSince1970: 100))
+        let newer1 = makeEntry(id: "n1", title: "Refactor sidebar", modified: Date(timeIntervalSince1970: 200))
+        let newer2 = makeEntry(id: "n2", title: "Update docs", modified: Date(timeIntervalSince1970: 300))
+        let newer3 = makeEntry(id: "n3", title: "Bump version", modified: Date(timeIntervalSince1970: 400))
+        let query = VaultSessionSearchQuery.parse("deploy")
+        let ranked = VaultSessionSearchRanking.rank([newer3, newer2, newer1, titleHit], query: query)
+        #expect(ranked.map(\.id) == ["title", "n3", "n2", "n1"])
+    }
+
+    @Test
+    func recencyOrdersWithinTitleAndTranscriptGroups() {
+        let oldTitle = makeEntry(id: "t-old", title: "deploy script", modified: Date(timeIntervalSince1970: 100))
+        let newTitle = makeEntry(id: "t-new", title: "deploy fix", modified: Date(timeIntervalSince1970: 300))
+        let oldBody = makeEntry(id: "b-old", title: "other", modified: Date(timeIntervalSince1970: 200))
+        let newBody = makeEntry(id: "b-new", title: "other", modified: Date(timeIntervalSince1970: 400))
+        let query = VaultSessionSearchQuery.parse("deploy")
+        let ranked = VaultSessionSearchRanking.rank([oldBody, oldTitle, newBody, newTitle], query: query)
+        #expect(ranked.map(\.id) == ["t-new", "t-old", "b-new", "b-old"])
+    }
+
+    /// A title hit needs every free-text term in the title; a partial title
+    /// match ranks with the transcript-only matches.
+    @Test
+    func partialTitleMatchDoesNotCountAsTitleHit() {
+        let partial = makeEntry(id: "partial", title: "deploy notes", modified: Date(timeIntervalSince1970: 200))
+        let full = makeEntry(id: "full", title: "flaky deploy", modified: Date(timeIntervalSince1970: 100))
+        let query = VaultSessionSearchQuery.parse("flaky deploy")
+        let ranked = VaultSessionSearchRanking.rank([partial, full], query: query)
+        #expect(ranked.map(\.id) == ["full", "partial"])
+    }
+
+    @Test
+    func operatorOnlyQueryRanksByRecency() {
+        let old = makeEntry(id: "a", title: "anything", modified: Date(timeIntervalSince1970: 100))
+        let new = makeEntry(id: "b", title: "else", modified: Date(timeIntervalSince1970: 200))
+        let ranked = VaultSessionSearchRanking.rank([old, new], query: VaultSessionSearchQuery.parse("agent:claude"))
+        #expect(ranked.map(\.id) == ["b", "a"])
+    }
+
     @Test
     func dedupesByIdKeepingFirstOccurrence() {
         let first = makeEntry(id: "a", title: "metadata copy")

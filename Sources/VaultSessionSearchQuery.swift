@@ -155,8 +155,8 @@ struct VaultSessionSearchQuery: Equatable, Sendable {
         return textTerms.allSatisfy { haystack.contains($0) }
     }
 
-    /// True when every free-text term appears in the entry title. Used as the
-    /// ranking tie-break (title hits outrank transcript-only hits).
+    /// True when every free-text term appears in the entry title. Ranking puts
+    /// these title hits ahead of every other match (issue #72931).
     nonisolated func matchesTitle(_ entry: SessionEntry) -> Bool {
         guard !textTerms.isEmpty else { return false }
         let title = entry.displayTitle.lowercased()
@@ -164,27 +164,33 @@ struct VaultSessionSearchQuery: Equatable, Sendable {
     }
 }
 
-/// Recency-first ranking for merged session search results.
+/// Ranking for merged session search results: title hits first, then
+/// recency within each group.
 enum VaultSessionSearchRanking {
     /// Dedupes by `SessionEntry.id` (first occurrence wins) and sorts:
-    /// newest `modified` first; ties prefer title matches; final tie-break on
-    /// the stable entry id so ordering is deterministic.
+    /// sessions whose title contains every free-text term first, so a session
+    /// searched for by its title is not buried under newer sessions that only
+    /// mention the words elsewhere (issue #72931); then newest `modified`
+    /// first; final tie-break on the stable entry id so ordering is
+    /// deterministic. A query with no free text ranks by recency alone.
     nonisolated static func rank(
         _ entries: [SessionEntry],
         query: VaultSessionSearchQuery
     ) -> [SessionEntry] {
         var seen: Set<String> = []
-        var deduped: [SessionEntry] = []
-        deduped.reserveCapacity(entries.count)
+        var decorated: [(entry: SessionEntry, titleHit: Bool)] = []
+        decorated.reserveCapacity(entries.count)
         for entry in entries where seen.insert(entry.id).inserted {
-            deduped.append(entry)
+            // Computed once per entry: the comparator would otherwise
+            // lowercase both titles on every comparison.
+            decorated.append((entry, query.matchesTitle(entry)))
         }
-        return deduped.sorted { lhs, rhs in
-            if lhs.modified != rhs.modified { return lhs.modified > rhs.modified }
-            let lhsTitle = query.matchesTitle(lhs)
-            let rhsTitle = query.matchesTitle(rhs)
-            if lhsTitle != rhsTitle { return lhsTitle }
-            return lhs.id < rhs.id
-        }
+        return decorated.sorted { lhs, rhs in
+            if lhs.titleHit != rhs.titleHit { return lhs.titleHit }
+            if lhs.entry.modified != rhs.entry.modified {
+                return lhs.entry.modified > rhs.entry.modified
+            }
+            return lhs.entry.id < rhs.entry.id
+        }.map(\.entry)
     }
 }
