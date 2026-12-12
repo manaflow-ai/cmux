@@ -59,6 +59,21 @@ import Testing
         #expect(Self.argb(tab.pageGround) == Self.navy)
     }
 
+    @Test func anAdoptedPageKeepsThePanesGroundUntilItsBackgroundReadAnswers() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let tab = try rig.attachedTab()
+        tab.reachedFirstRealPage()
+        tab.settleAdoptedPageBackground()
+        #expect(!tab.documentSettled, "adoption does not expose an opaque fallback immediately")
+        #expect(ShimLog.transparent.last == 1, "the adopted page stays see-through while its background is unknown")
+
+        await rig.until { ShimLog.evaluates > 0 }
+        rig.answerEvaluate(#"{"result":{"type":"object","value":[11,42,74]}}"#)
+        await rig.until { tab.documentSettled }
+        #expect(Self.argb(tab.pageGround) == Self.navy)
+    }
+
     /// A fork without the see-through switch (API 17) keeps the page opaque on its theme base: the host, the resize gap
     /// and the closing ground take that color too, so nothing under the page claims a see-through page it is not.
     @Test func aForkWithoutTheSeeThroughSwitchKeepsTheLoadingBase() throws {
@@ -77,14 +92,15 @@ import Testing
         #expect(Self.argb(tab.pageGround) == Self.navy)
     }
 
-    /// A `color-scheme: dark` page with no background of its own: Blink paints its dark canvas over the white page
-    /// base, so the base stays white (as Chrome's) and the pane closes on the dark canvas, not white.
-    @Test func aDarkSchemePageWithNoBackgroundClosesOnTheDarkCanvasOverAWhiteBase() async throws {
+    /// A `color-scheme: dark` page with no background of its own: Blink paints its dark canvas, so the page base and
+    /// the closing ground use the same dark color instead of flashing or leaving a white resize gap.
+    @Test func aDarkSchemePageWithNoBackgroundUsesTheDarkCanvasForPageAndClosingGround() async throws {
         let rig = try Rig()
         defer { rig.close() }
         let tab = try await rig.settledTab(answer: #""dark""#)
         #expect(Self.argb(tab.pageGround) == PageBackground.chromiumDarkCanvasARGB)
-        #expect(ShimLog.backgrounds.last == PageBackground.engineDefaultARGB, "the page base stays Chromium's white")
+        #expect(ShimLog.backgrounds.last == PageBackground.chromiumDarkCanvasARGB,
+                "the page base follows Chromium's dark canvas")
     }
 
     @Test func aSeeThroughCmuxPageKeepsThePanesGround() async throws {

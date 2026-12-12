@@ -34,7 +34,7 @@ extension CEFTab {
         PageBackground.chromiumARGB(
             pastFirstRealPage: pastFirstRealPage,
             documentSettled: documentSettled,
-            document: pageBackdropARGB,
+            document: pageBackdropARGB ?? (pageCanvasDark ? PageBackground.chromiumDarkCanvasARGB : nil),
             newTab: PageBackground.themeARGB(in: container, surface: .newTabPage),
             loading: PageBackground.themeARGB(in: container))
     }
@@ -129,8 +129,8 @@ extension CEFTab {
     }
 
     /// A real page committed, or a page opened this tab (a popup,
-    /// target=_blank): Chromium's white default from now on, kept across tab
-    /// moves and popups (fork API 12).
+    /// target=_blank). Page-created tabs begin on the pane ground while their
+    /// already-running document is sampled, then use that document's base.
     ///
     /// - Parameter settled: the tab already holds a painted document, so no
     ///   event of ours will settle it. A tab adopted after Chromium created
@@ -142,6 +142,14 @@ extension CEFTab {
         if settled { documentSettled = true }
         applyPageBackground()
         applyOcclusion()
+    }
+
+    /// A browser Chromium created for a page-opened tab may already have a document, while its
+    /// adoption has not delivered any load events to cmux. Keep its first frame on the pane ground
+    /// until the document background read answers, just as a normal navigation does.
+    func settleAdoptedPageBackground() {
+        guard pastFirstRealPage, !documentSettled else { return }
+        documentDidPaint()
     }
 
     /// The tab's view moved or its theme scope changed: a page still on
@@ -158,9 +166,9 @@ extension CEFTab {
     /// committed document paints, then the document's own background once
     /// read, else white), so a theme change of another room or workspace never
     /// repaints it.
-    func applyPageBackground() {
+    func applyPageBackground(to browser: Int32? = nil) {
         applyHostBackdrop()
-        guard let browser = browserID, let shim = runtime.shim else { return }
+        guard let browser = browser ?? browserID, let shim = runtime.shim else { return }
         // The color stays the page's color whenever it is not see-through (and on a fork without API 17).
         if let pageThemeSurface {
             _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
