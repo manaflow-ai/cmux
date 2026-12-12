@@ -147,14 +147,24 @@ final class BrowserPageRequests: BrowserTabDelegate {
         return true
     }
 
+    /// A page the undo toast hid: its close ends the hide (true: nothing else
+    /// to do), its activate restores it. Its own method so browserTab(_:didRequest:)
+    /// stays inside the type-check budget (cmux#74058: 582 ms against 500 ms).
+    private func undoToastTookIntent(_ page: any BrowserTab, _ intent: BrowserTabIntent) -> Bool {
+        guard let key = services?.cache.key(of: page), let undo = services?.closedTabs?.undoToasts else { return false }
+        if case .close = intent, undo.pageHides.pageClosed(key) {
+            undo.pageClosing.end(key)
+            return true
+        }
+        if case .activate = intent { undo.pageHides.restore(key) }
+        return false
+    }
+
     func browserTab(_ page: any BrowserTab, didRequest intent: BrowserTabIntent) {
         // A popup panel's page: the panel handles it (window.close closes
         // the panel), except links it opens in tabs (its opener's pane).
         if let services, services.popups.handle(page, intent) { return }
-        if let key = services?.cache.key(of: page), let undo = services?.closedTabs?.undoToasts {
-            if case .close = intent, undo.pageHides.pageClosed(key) { undo.pageClosing.end(key); return }
-            if case .activate = intent { undo.pageHides.restore(key) }
-        }
+        if undoToastTookIntent(page, intent) { return }
         if let services, services.cache.key(of: page) == nil {
             if case .close = intent {
                 // Not installed yet: its daemon tab is still being created.
