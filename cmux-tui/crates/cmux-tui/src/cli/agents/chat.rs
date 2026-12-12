@@ -329,7 +329,7 @@ impl ChatRoute {
             Err(error)
                 if global.app_socket.is_some()
                     && matches!(
-                        error["code"].as_str(),
+                        error.get("code").and_then(Value::as_str),
                         Some("app.transport" | "app.unreachable")
                     ) =>
             {
@@ -387,7 +387,7 @@ fn same_socket(left: &Path, right: &Path) -> bool {
 }
 
 fn other_acpmux(answer: &Value) -> Option<PathBuf> {
-    let app = PathBuf::from(answer["socket_path"].as_str().filter(|path| !path.is_empty())?);
+    let app = PathBuf::from(answer.get("socket_path")?.as_str().filter(|path| !path.is_empty())?);
     (!same_socket(&acp::own_socket(), &app)).then_some(app)
 }
 
