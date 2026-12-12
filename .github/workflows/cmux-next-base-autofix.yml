@@ -1313,14 +1313,26 @@ jobs:
           CMUX_GHOSTTY_VT_ZIG_CPU: baseline
         run: ./scripts/install-zig-ci.sh
 
-      # This runner's kept target (a cmux-runner-pool-* runner keeps its HOME between jobs); elsewhere it does nothing
-      # and the job builds cold, as the autofix job would.
+      # On Blacksmith (CI_OVERFLOW_LINUX_L, where this job goes while the overflow is on) the kept target lives on a
+      # sticky disk; without one, every run there built all of the repairs cold and was cancelled at timeout-minutes
+      # (run 49010573640). Only feat-cmux-next commits the disk.
+      - name: Mount the warm cargo target (Blacksmith)
+        if: ${{ steps.areas.outputs.build == 'true' && startsWith(runner.name, 'blacksmith') }}
+        continue-on-error: true
+        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
+        with:
+          key: cmux-next-base-autofix-cargo-warm-v1
+          path: /home/runner/cmux-next-base-autofix-cargo-warm
+          commit: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'on-change' || 'false' }}
+
+      # This runner's kept target (a cmux-runner-pool-* runner keeps its HOME between jobs, a Blacksmith runner the
+      # sticky disk above); elsewhere it does nothing and the job builds cold, as the autofix job would.
       - name: Link this runner's warm cargo target
         id: warm
         if: steps.areas.outputs.build == 'true'
         timeout-minutes: 5
         continue-on-error: true
-        run: bash scripts/ci/pool-warm-target.sh restore base-autofix-cargo
+        run: bash scripts/ci/pool-warm-target.sh restore base-autofix-cargo /home/runner/cmux-next-base-autofix-cargo-warm
 
       # Always writes cargo.txt, so the autofix job takes this result (an empty patch when nothing needed repair) and
       # does not build again.
@@ -1331,6 +1343,11 @@ jobs:
           CMUX_GHOSTTY_VT_ZIG_CPU: baseline
           # The same budget as base-autofix-repair.sh gives each cargo step in the autofix job.
           CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S: "900"
+        # Six cargo steps of 900 s each are 90 min, past the job's 40: a cold run was cancelled mid-build, so it
+        # never reached "Record this runner's warm cargo target" and the next run started cold again (run 49002351778,
+        # job 150724571548). All of them share one deadline (CMUX_BASE_AUTOFIX_CARGO_DEADLINE, 27 min from here), so
+        # the step ends in time to record what it built and hand over cargo.txt; the next run continues that build.
+        timeout-minutes: 30
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/cargo-repairs"
@@ -1338,6 +1355,7 @@ jobs:
           mapfile -t flags < "$out/cargo.flags"
           if ((${#flags[@]})); then
             start=$(date +%s)
+            export CMUX_BASE_AUTOFIX_CARGO_DEADLINE=$((start + 27 * 60))
             scripts/cmux-next/base-autofix.sh --cargo-only --no-fmt "${flags[@]}" "$GITHUB_WORKSPACE" > "$out/cargo.txt" \
               || echo "left: the cargo repairs failed (see the cargo-repairs job log)" >> "$out/cargo.txt"
             echo "cargo repairs took $(( $(date +%s) - start )) s (warm target: ${CARGO_TARGET_DIR:-none})" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -1349,10 +1367,12 @@ jobs:
           git diff --binary --ignore-submodules=all -- . ':(exclude)scripts/ci' > "$out/cargo.patch"
           git diff --stat --ignore-submodules=all -- . ':(exclude)scripts/ci' | tail -1
 
+      # keep=true is a pool miss: record keeps this job's tree for the next job (linked is only a hit). Gated on
+      # linked alone, a pool miss never kept anything, so every later job missed too (job 150724571548).
       - name: Record this runner's warm cargo target
-        if: ${{ !cancelled() && steps.warm.outputs.linked == 'true' }}
+        if: ${{ !cancelled() && (steps.warm.outputs.linked == 'true' || steps.warm.outputs.keep == 'true') }}
         continue-on-error: true
-        run: bash scripts/ci/pool-warm-target.sh record base-autofix-cargo
+        run: bash scripts/ci/pool-warm-target.sh record base-autofix-cargo /home/runner/cmux-next-base-autofix-cargo-warm
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
