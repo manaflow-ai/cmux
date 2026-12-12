@@ -267,7 +267,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pr_runner_pool import MAX_RUN_JOBS  # noqa: E402
 from pr_runner_pool import persistent as owned_pool  # noqa: E402
 from pr_runner_pool import CAPABILITY_LABELS, pool_label, root_label, side_label  # noqa: E402
-from pr_runner_pool import LANE_LABEL, version_free  # noqa: E402
+from pr_runner_pool import LANE_LABEL, need_class, version_free  # noqa: E402
 from pr_runner_pool import OWNED_POOL_LEAD_LINUX  # noqa: E402
 from pr_runner_pool import SIM_FIRST_CAPABILITY, sim_first  # noqa: E402
 from pr_runner_pool import GitHub as PoolClient  # noqa: E402
@@ -846,6 +846,10 @@ def lane_label(job: Mapping[str, Any]) -> str | None:
     """The feat-cmux-next lane label (pr_runner_pool.LANE_LABEL: session, fast, dev, nightly) a job asked for, or
     the version-free owned label (pr_runner_pool.version_free(): mac-std, mac-light, mac-gui, ...), which like a lane
     label is no pool of the pickers but its own queue."""
+    need = need_class(job.get("labels") or ())
+    if need:
+        # An RFD 0185 need class (cmux-mac, a size word, capability words): its own queue, keyed by its words.
+        return need
     return next((str(label) for label in job.get("labels") or ()
                  if LANE_LABEL.fullmatch(str(label)) or version_free(str(label))), None)
 

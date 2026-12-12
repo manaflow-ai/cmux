@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 import owned_build_state as state  # noqa: E402
 import git_fixture_env  # noqa: F401  (disables git auto maintenance)
 
-OWNED = "(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-'))"
+OWNED = "(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'cmux-mac'))"
 
 
 def run(function, *args):

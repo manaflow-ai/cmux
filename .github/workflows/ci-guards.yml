@@ -1285,6 +1285,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_side_lane_capability_labels.py
 
+      - name: Validate every owned-Mac reader takes the RFD 0185 need words
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_need_class_routing.py
+
       - name: Validate that no job runs on a GitHub-hosted Mac
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_github_hosted_macos.py

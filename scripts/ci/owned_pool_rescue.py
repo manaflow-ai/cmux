@@ -1035,6 +1035,11 @@ def job_pool(job: Mapping[str, Any]) -> str | None:
     ios_runner_pool.py placed there, so a job queued on it past the budget, held in its setup or
     refused is moved to retry_runs_on like one on a pool label.
     """
+    need = pr_runner_pool.need_class(job.get("labels") or [])
+    if need:
+        # An RFD 0185 need class (pr_runner_pool.need_class(): cmux-mac, a size word, capability words): owned Macs,
+        # one queue like a version-free label's, keyed by its words.
+        return need
     for label in job.get("labels") or []:
         if (persistent(str(label)) or pr_runner_pool.sim_first(str(label))
                 or TRUSTED_LABEL.fullmatch(str(label)) or LANE_LABEL.fullmatch(str(label))
@@ -6700,7 +6705,8 @@ def step_stall_seconds(step: str) -> int:
 def owned_mac_label(label: Any) -> bool:
     """A label of the owned Macs: a glaeda- one, or one of glaeda's version-free labels (mac-std, mac-light,
     mac-gui, ...: pr_runner_pool.version_free())."""
-    return isinstance(label, str) and (label.startswith("glaeda-") or pr_runner_pool.version_free(label))
+    return isinstance(label, str) and (label.startswith("glaeda-") or pr_runner_pool.version_free(label)
+                                       or pr_runner_pool.need_class(label.split("+")) == label)
 
 
 def owned_mac(job: Mapping[str, Any]) -> str | None:
@@ -7047,7 +7053,7 @@ def owned_compatible(source: str, destination: str) -> str:
     A version-free label (mac-std, ...) names no Xcode, so neither side of a move may be one: its job runs the
     Xcode its lane pins, which no label says the other label's runners have."""
     for label in (source, destination):
-        if pr_runner_pool.version_free(label):
+        if pr_runner_pool.version_free(label) or pr_runner_pool.need_class(label.split("+")) == label:
             return f"{label} names no Xcode, so {destination} is not known to carry what {source}'s job selects"
     here, there = OWNED_LABEL.fullmatch(source), OWNED_LABEL.fullmatch(destination)
     if here is None or there is None:
