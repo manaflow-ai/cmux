@@ -1,0 +1,15 @@
+  |     ^^^^^^^^^^^^^
+
+warning: constant `MUSE_ACP` is never used
+   --> crates/acpmux/src/config/discover.rs:197:11
+    |
+197 | pub const MUSE_ACP: &str = "muse-acp";
+    |           ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+
+running 33 tests
+..........................{"n":1}{"n":1}{"n":1}.{"n":1}{"n":1}{"n":1}{"n":1}{"n":1}{"n":1}{"n":1}......
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 12271 filtered out; finished in 1.15s
+

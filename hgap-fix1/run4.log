@@ -1,0 +1,108 @@
+warning: unused imports: `WRAP_UP_MAX_FACT` and `WRAP_UP_MAX_LEARNED`
+   --> crates/acpmux/src/acpmux_mcp.rs:140:38
+    |
+140 | pub(crate) use crate::memory_inbox::{WRAP_UP_MAX_FACT, WRAP_UP_MAX_LEARNED};
+    |                                      ^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `crate::bounded_child`
+  --> crates/acpmux/src/cli/mod.rs:13:16
+   |
+13 | pub(crate) use crate::bounded_child;
+   |                ^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::owned_child`
+  --> crates/acpmux/src/cli/mod.rs:80:16
+   |
+80 | pub(crate) use crate::owned_child;
+   |                ^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `base64::Engine`
+  --> crates/acpmux/src/wireguard.rs:25:5
+   |
+25 | use base64::Engine;
+   |     ^^^^^^^^^^^^^^
+
+warning: unused import: `std::io::Read`
+ --> crates/acpmux/src/config.rs:6:5
+  |
+6 | use std::io::Read;
+  |     ^^^^^^^^^^^^^
+
+warning: constant `MUSE_ACP` is never used
+   --> crates/acpmux/src/config/discover.rs:197:11
+    |
+197 | pub const MUSE_ACP: &str = "muse-acp";
+    |           ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `write` is never used
+   --> crates/acpmux/src/worker_lock.rs:101:19
+    |
+ 74 | impl<T> RwLock<T> {
+    | ----------------- method in this implementation
+...
+101 |     pub(crate) fn write(&self) -> LockResult<RwLockWriteGuard<'_, T>> {
+    |                   ^^^^^
+
+
+running 1 test
+handoff_gap_initialized: take-over 0 done
+handoff_gap_initialized: take-over 1 done
+handoff_gap_initialized: take-over 2 done
+handoff_gap_initialized: take-over 3 done
+handoff_gap_initialized: take-over 4 done
+handoff_gap_initialized: take-over 5 done
+handoff_gap_initialized: take-over 6 done
+handoff_gap_initialized: take-over 7 done
+handoff_gap_initialized: take-over 8 done
+handoff_gap_initialized: take-over 9 done
+handoff_gap_initialized: take-over 10 done
+handoff_gap_initialized: take-over 11 done
+handoff_gap_initialized: take-over 12 done
+handoff_gap_initialized: take-over 13 done
+handoff_gap_initialized: take-over 14 done
+handoff_gap_initialized: take-over 15 done
+handoff_gap_initialized: take-over 16 done
+handoff_gap_initialized: take-over 17 done
+handoff_gap_initialized: take-over 18 done
+handoff_gap_initialized: take-over 19 done
+handoff_gap_initialized: take-over 0: 384 ms
+handoff_gap_initialized: take-over 1: 151 ms
+handoff_gap_initialized: take-over 2: 194 ms
+handoff_gap_initialized: take-over 3: 148 ms
+handoff_gap_initialized: take-over 4: 176 ms
+handoff_gap_initialized: take-over 5: 149 ms
+handoff_gap_initialized: take-over 6: 151 ms
+handoff_gap_initialized: take-over 7: 168 ms
+handoff_gap_initialized: take-over 8: 193 ms
+handoff_gap_initialized: take-over 9: 135 ms
+handoff_gap_initialized: take-over 10: 138 ms
+handoff_gap_initialized: take-over 11: 188 ms
+handoff_gap_initialized: take-over 12: 482 ms
+handoff_gap_initialized: take-over 13: 196 ms
+handoff_gap_initialized: take-over 14: 148 ms
+handoff_gap_initialized: take-over 15: 161 ms
+handoff_gap_initialized: take-over 16: 190 ms
+handoff_gap_initialized: take-over 17: 176 ms
+handoff_gap_initialized: take-over 18: 151 ms
+handoff_gap_initialized: take-over 19: 154 ms
+test handoff_gap::handoff_gap_initialized_across_take_overs_under_load has been running for over 60 seconds
+handoff-gap-initialized: p50_ms=161 p95_ms=384 max_ms=482 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+HANDOFF_GAP_INITIALIZED {"duplicate_events":0,"events_seen":143,"failed_requests":0,"gaps_ms":[384,151,194,148,176,149,151,168,193,135,138,188,482,196,148,161,190,176,151,154],"lost_events":0,"max_ms":482,"n":20,"p50_ms":161,"p95_ms":384,"path":"acpmux-take-over-initialized","prompt_answer":null,"prompt_cut":false,"redials":0,"schema":"acpmux.handoff-gap-initialized.v1","unknown_turns":0,"unreached":0}
+
+thread 'handoff_gap::handoff_gap_initialized_across_take_overs_under_load' (2915813) panicked at crates/acpmux/tests/durable_agents/handoff_gap.rs:474:32:
+the held prompt's connection ended with no answer
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+handoff_gap::handoff_gap_initialized_across_take_overs_under_load --- FAILED
+
+failures:
+
+failures:
+    handoff_gap::handoff_gap_initialized_across_take_overs_under_load
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 223 filtered out; finished in 70.97s
+
+error: test failed, to rerun pass `-p acpmux --test durable_agents`

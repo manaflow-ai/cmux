@@ -1,0 +1,96 @@
+warning: unused imports: `WRAP_UP_MAX_FACT` and `WRAP_UP_MAX_LEARNED`
+   --> crates/acpmux/src/acpmux_mcp.rs:140:38
+    |
+140 | pub(crate) use crate::memory_inbox::{WRAP_UP_MAX_FACT, WRAP_UP_MAX_LEARNED};
+    |                                      ^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `crate::bounded_child`
+  --> crates/acpmux/src/cli/mod.rs:13:16
+   |
+13 | pub(crate) use crate::bounded_child;
+   |                ^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::owned_child`
+  --> crates/acpmux/src/cli/mod.rs:80:16
+   |
+80 | pub(crate) use crate::owned_child;
+   |                ^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `base64::Engine`
+  --> crates/acpmux/src/wireguard.rs:25:5
+   |
+25 | use base64::Engine;
+   |     ^^^^^^^^^^^^^^
+
+warning: unused import: `std::io::Read`
+ --> crates/acpmux/src/config.rs:6:5
+  |
+6 | use std::io::Read;
+  |     ^^^^^^^^^^^^^
+
+warning: constant `MUSE_ACP` is never used
+   --> crates/acpmux/src/config/discover.rs:197:11
+    |
+197 | pub const MUSE_ACP: &str = "muse-acp";
+    |           ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `write` is never used
+   --> crates/acpmux/src/worker_lock.rs:101:19
+    |
+ 74 | impl<T> RwLock<T> {
+    | ----------------- method in this implementation
+...
+101 |     pub(crate) fn write(&self) -> LockResult<RwLockWriteGuard<'_, T>> {
+    |                   ^^^^^
+
+
+running 1 test
+handoff_gap_initialized: take-over 0 done
+handoff_gap_initialized: take-over 1 done
+handoff_gap_initialized: take-over 2 done
+handoff_gap_initialized: take-over 3 done
+handoff_gap_initialized: take-over 4 done
+handoff_gap_initialized: take-over 5 done
+handoff_gap_initialized: take-over 6 done
+handoff_gap_initialized: take-over 7 done
+handoff_gap_initialized: take-over 8 done
+handoff_gap_initialized: take-over 9 done
+handoff_gap_initialized: take-over 10 done
+handoff_gap_initialized: take-over 11 done
+handoff_gap_initialized: take-over 12 done
+handoff_gap_initialized: take-over 13 done
+handoff_gap_initialized: take-over 14 done
+handoff_gap_initialized: take-over 15 done
+handoff_gap_initialized: take-over 16 done
+handoff_gap_initialized: take-over 17 done
+handoff_gap_initialized: take-over 18 done
+handoff_gap_initialized: take-over 19 done
+handoff_gap_initialized: take-over 0: 352 ms
+handoff_gap_initialized: take-over 1: 140 ms
+handoff_gap_initialized: take-over 2: 144 ms
+handoff_gap_initialized: take-over 3: 150 ms
+handoff_gap_initialized: take-over 4: 189 ms
+handoff_gap_initialized: take-over 5: 162 ms
+handoff_gap_initialized: take-over 6: 147 ms
+handoff_gap_initialized: take-over 7: 142 ms
+handoff_gap_initialized: take-over 8: 178 ms
+handoff_gap_initialized: take-over 9: 160 ms
+handoff_gap_initialized: take-over 10: 150 ms
+handoff_gap_initialized: take-over 11: 185 ms
+handoff_gap_initialized: take-over 12: 143 ms
+handoff_gap_initialized: take-over 13: 178 ms
+handoff_gap_initialized: take-over 14: 261 ms
+handoff_gap_initialized: take-over 15: 173 ms
+handoff_gap_initialized: take-over 16: 172 ms
+handoff_gap_initialized: take-over 17: 186 ms
+handoff_gap_initialized: take-over 18: 143 ms
+handoff_gap_initialized: take-over 19: 144 ms
+handoff-gap-initialized: p50_ms=160 p95_ms=261 max_ms=352 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+HANDOFF_GAP_INITIALIZED {"duplicate_events":0,"events_seen":147,"failed_requests":0,"gaps_ms":[352,140,144,150,189,162,147,142,178,160,150,185,143,178,261,173,172,186,143,144],"lost_events":0,"max_ms":352,"n":20,"p50_ms":160,"p95_ms":261,"path":"acpmux-take-over-initialized","prompt_answer":{"id":2,"jsonrpc":"2.0","result":{"_meta":{"acpmux":{"promptId":"01a26bb5-c502-767f-bbc7-ec3e9f423e7f","turnId":"01a26bb5-c503-74c4-b1b1-a934888e37e1","turnSeq":10}},"stopReason":"cancelled"}},"prompt_cut":false,"redials":0,"schema":"acpmux.handoff-gap-initialized.v1","unknown_turns":0,"unreached":0}
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 223 filtered out; finished in 10.85s
+

@@ -1,0 +1,15 @@
+run 1 rc=0 handoff-gap-initialized: p50_ms=199 p95_ms=387 max_ms=1022 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+run 2 rc=0 handoff-gap-initialized: p50_ms=155 p95_ms=234 max_ms=374 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+run 3 rc=0 handoff-gap-initialized: p50_ms=160 p95_ms=261 max_ms=352 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+run 4 rc=101 handoff-gap-initialized: p50_ms=161 p95_ms=384 max_ms=482 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+run 5 rc=0 handoff-gap-initialized: p50_ms=166 p95_ms=378 max_ms=1071 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+run 6 rc=0 handoff-gap-initialized: p50_ms=290 p95_ms=1074 max_ms=1200 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+run 7 rc=0 handoff-gap-initialized: p50_ms=178 p95_ms=742 max_ms=1890 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+run 8 rc=0 handoff-gap-initialized: p50_ms=163 p95_ms=368 max_ms=994 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+run 9 rc=0 handoff-gap-initialized: p50_ms=186 p95_ms=1610 max_ms=2800 failed=1 lost_events=0 dup_events=32 unknown_turns=0 n=20
+run 10 rc=0 handoff-gap-initialized: p50_ms=227 p95_ms=739 max_ms=1209 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+run 11 rc=0 handoff-gap-initialized: p50_ms=180 p95_ms=420 max_ms=490 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+run 12 rc=101 handoff-gap-initialized: p50_ms=248 p95_ms=2174 max_ms=2611 failed=3 lost_events=0 dup_events=58 unknown_turns=0 n=20
+run 13 rc=101 handoff-gap-initialized: p50_ms=547 p95_ms=3773 max_ms=6783 failed=7 lost_events=0 dup_events=0 unknown_turns=0 n=20
+run 14 rc=101 handoff-gap-initialized: p50_ms=1634 p95_ms=9446 max_ms=16184 failed=24 lost_events=0 dup_events=17 unknown_turns=0 n=20
+run 15 rc=0 handoff-gap-initialized: p50_ms=167 p95_ms=393 max_ms=438 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
