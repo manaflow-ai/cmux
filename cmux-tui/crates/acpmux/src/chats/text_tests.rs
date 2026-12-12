@@ -85,7 +85,7 @@ fn an_ascii_query_finds_a_letter_that_lowercases_to_ascii_also_after_a_restart()
     let plain =
         Doc::new(Stamp { updated_ms: 0, messages: None }, &[turn("caf\u{e9} \u{2014} ok", "")]);
     assert!(!plain.folds_to_ascii);
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn a_chat_is_read_again_only_when_it_changed_and_a_gone_chat_is_dropped() {
     assert_eq!(text.held().0, 1, "b is gone");
     let found = text.search(&needle("ANSWER"));
     assert_eq!(found.keys().collect::<Vec<_>>(), ["codex:a"]);
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn a_query_is_answered_from_memory_once_until_the_text_changes() {
     assert!(Arc::ptr_eq(&first, &text.search(&needle("DEPLOY"))), "the same words: kept");
     text.update(&[chat("a", 2)], &|_| Some(vec![turn("x", "fine now")]));
     assert!(text.search(&needle("deploy")).is_empty(), "the text changed: searched again");
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 /// A key typed onto the query searches only the chats the query before found; a text change, a
@@ -194,7 +194,7 @@ fn a_narrowing_query_searches_the_last_hits_until_the_text_changes() {
     let at = text.scanned();
     assert_eq!(keys(&text.search(&needle("dive"))), ["codex:b"]);
     assert_eq!(text.scanned() - at, 3, "a word that does not hold the last one: every chat");
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn a_hit_has_a_short_snippet_around_the_words_with_their_characters() {
         .map(|at| chars[at.as_u64().unwrap() as usize])
         .collect();
     assert_eq!(lit, "Cachekey");
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn the_text_is_saved_private_and_read_back_and_chats_off_empty_it() {
     again.update(&[chat("a", 1)], &|_| panic!("read again"));
     again.update(&[], &|_| None);
     assert_eq!(again.held(), (0, 0));
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 #[test]
@@ -254,7 +254,187 @@ fn a_stamp_only_change_does_not_rewrite_the_saved_text() {
     // The chat index stamp moved, but the transcript content did not.
     text.update(&[chat("a", 2)], &|_| Some(turns.clone()));
     assert_eq!(text.saves(), saved, "a metadata-only stamp update rewrote the text index");
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
+}
+
+/// The saved files beside `path` (the copy and anything written next to it), their bytes.
+fn saved_files(path: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let dir = path.parent().expect("a folder");
+    let stem = path.file_stem().and_then(|s| s.to_str()).expect("a name").to_owned();
+    std::fs::read_dir(dir)
+        .expect("the folder")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&stem)))
+        .filter_map(|p| std::fs::read(&p).ok().map(|bytes| (p, bytes)))
+        .collect()
+}
+
+fn remove_saved(path: &std::path::Path) {
+    for (file, _) in saved_files(path) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// The NIGHTLY's daemon rewrote all of its saved copy (79 MB, 9,539 chats) at each timed save
+/// while only a few chats had changed (2026-12-07: 0.35 MB/s of the 0.71 MB/s it wrote). A timed
+/// save now writes the text of the chats that changed and the small metadata, not every chat's
+/// text; a restart reads the newest text back.
+#[test]
+fn a_timed_save_writes_the_chats_that_changed_not_every_chat() {
+    const CHATS: usize = 200;
+    let text = index();
+    let read = |entry: &ChatEntry| {
+        let id = &entry.session_id;
+        let answer = format!("{id} round{} {}", entry.updated_ms, "filler ".repeat(1200));
+        Some(vec![turn("prompt", &answer)])
+    };
+    let chats = |changed: i64| -> Vec<IndexedChat> {
+        (0..CHATS).map(|c| chat(&format!("c{c:03}"), if c == 0 { changed } else { 1 })).collect()
+    };
+    text.update(&chats(1), &read);
+    let (saves, first) = text.saves();
+    assert_eq!(saves, 1, "the first pass saves");
+    for round in 2..=4 {
+        text.make_save_due();
+        text.update(&chats(round), &read);
+    }
+    let (saves, total) = text.saves();
+    assert_eq!(saves, 4, "each changed pass saved");
+    let per_save = (total - first) / 3;
+    println!(
+        "TEXT-SAVE chats={CHATS} first_save_bytes={first} one_chat_changed_save_bytes={per_save}"
+    );
+    assert!(
+        per_save * 10 < first,
+        "a save after one of {CHATS} chats changed wrote {per_save} bytes, the first {first}"
+    );
+    let again = ChatText::new(text.path.clone());
+    again.load();
+    assert_eq!(again.held().0, CHATS, "every chat read back");
+    assert!(again.search(&needle("c000 round4")).contains_key("codex:c000"));
+    assert!(again.search(&needle("c000 round3")).is_empty(), "an older text is not found");
+    assert!(again.search(&needle("c199 round1")).contains_key("codex:c199"));
+    remove_saved(&text.path);
+}
+
+/// A chat gone takes its text off the disk at once: no saved file holds a word of it, also after
+/// earlier saves kept older texts of it.
+#[test]
+fn a_gone_chats_text_leaves_every_saved_file_at_once() {
+    let text = index();
+    let read = |entry: &ChatEntry| {
+        let word = if entry.session_id == "a" { "alphasecretword" } else { "bravo" };
+        Some(vec![turn("x", &format!("{word} {}", entry.updated_ms))])
+    };
+    text.update(&[chat("a", 1), chat("b", 1)], &read);
+    text.make_save_due();
+    text.update(&[chat("a", 2), chat("b", 1)], &read);
+    assert!(
+        saved_files(&text.path)
+            .iter()
+            .any(|(_, bytes)| bytes.windows(15).any(|w| w == b"alphasecretword")),
+        "a's text was saved"
+    );
+    text.update(&[chat("b", 1)], &read);
+    for (file, bytes) in saved_files(&text.path) {
+        assert!(
+            !bytes.windows(15).any(|w| w == b"alphasecretword"),
+            "{} still holds the gone chat's text",
+            file.display()
+        );
+    }
+    let again = ChatText::new(text.path.clone());
+    again.load();
+    assert_eq!(again.held().0, 1);
+    assert_eq!(again.search(&needle("bravo")).len(), 1);
+    remove_saved(&text.path);
+}
+
+/// The live daemon (2026-12-07) wrote its whole texts file (80 MB) when 16,812 chats left the
+/// chat index, though none of them had text in it (each was read empty). A chat gone with no text
+/// in the texts file rewrites only the metadata.
+#[test]
+fn a_gone_chat_with_no_saved_text_does_not_rewrite_the_texts_file() {
+    let text = index();
+    let read = |entry: &ChatEntry| match entry.session_id.as_str() {
+        "e" => Some(Vec::new()),
+        id => Some(vec![turn("x", &format!("{id} {}", "words ".repeat(400)))]),
+    };
+    text.update(&[chat("a", 1), chat("b", 1), chat("e", 1)], &read);
+    let data = text.path.with_extension("data");
+    let before = std::fs::read(&data).expect("the texts file");
+    let (saves, _) = text.saves();
+    text.update(&[chat("a", 1), chat("b", 1)], &read);
+    let (after_saves, _) = text.saves();
+    assert_eq!(after_saves, saves + 1, "the metadata is saved at once without the gone chat");
+    assert_eq!(std::fs::read(&data).expect("the texts file"), before, "the texts file is kept");
+    let again = ChatText::new(text.path.clone());
+    again.load();
+    assert_eq!(again.held().0, 2);
+    remove_saved(&text.path);
+}
+
+/// A chat let go of for room keeps its text in the texts file (no doc holds it). When it is then
+/// gone from the chat index, its text leaves the disk at once, also after a restart.
+#[test]
+fn a_chat_let_go_of_for_room_then_gone_leaves_every_saved_file() {
+    let path = std::env::temp_dir().join(format!("acpmux-text-{}.json", uuid::Uuid::now_v7()));
+    let text = ChatText::with_total(path.clone(), 4096);
+    let read = |entry: &ChatEntry| {
+        let words = match (entry.session_id.as_str(), entry.updated_ms) {
+            ("a", _) => format!("alphasecretword {}", "a ".repeat(500)),
+            (_, 1) => "bravo".to_owned(),
+            _ => "bravo ".repeat(580),
+        };
+        Some(vec![turn("x", &words)])
+    };
+    let holds_secret = || {
+        saved_files(&path)
+            .iter()
+            .any(|(_, bytes)| bytes.windows(15).any(|w| w == b"alphasecretword"))
+    };
+    text.update(&[chat("b", 1), chat("a", 1)], &read);
+    assert_eq!(text.held().0, 2);
+    text.make_save_due();
+    text.update(&[chat("b", 2), chat("a", 1)], &read);
+    assert_eq!(text.held().0, 1, "a was let go of for room");
+    assert!(holds_secret(), "a's text is still in the texts file, held by no doc");
+    let again = ChatText::with_total(path.clone(), 4096);
+    again.load();
+    again.update(&[chat("b", 2)], &read);
+    assert!(!holds_secret(), "a gone chat let go of for room left its text on the disk");
+    let last = ChatText::with_total(path.clone(), 4096);
+    last.load();
+    assert_eq!(last.held().0, 1);
+    assert_eq!(last.search(&needle("bravo")).len(), 1);
+    remove_saved(&path);
+}
+
+/// A run that stopped between an append and its metadata leaves texts no metadata names, maybe a
+/// chat's that is gone since. The next run's first pass writes the texts file anew without them.
+#[test]
+fn texts_past_the_metadata_leave_the_disk_at_the_next_runs_first_pass() {
+    use std::io::Write as _;
+    let text = index();
+    let read = |entry: &ChatEntry| Some(vec![turn("x", &format!("{} words", entry.session_id))]);
+    text.update(&[chat("a", 1)], &read);
+    let data = text.path.with_extension("data");
+    let mut file = std::fs::OpenOptions::new().append(true).open(&data).expect("the texts file");
+    file.write_all(b"orphansecretword").expect("an append");
+    drop(file);
+    let again = ChatText::new(text.path.clone());
+    again.load();
+    assert_eq!(again.held().0, 1);
+    again.update(&[chat("a", 1)], &read);
+    for (file, bytes) in saved_files(&text.path) {
+        assert!(
+            !bytes.windows(16).any(|w| w == b"orphansecretword"),
+            "{} still holds text no metadata names",
+            file.display()
+        );
+    }
+    remove_saved(&text.path);
 }
 
 #[test]
@@ -272,7 +452,7 @@ fn a_gone_chat_leaves_the_saved_copy_at_once_and_the_first_pass_marks_it_filled(
     let off = ChatText::new(text.path.clone());
     off.load();
     assert_eq!(off.held(), (0, 0), "chats off: nothing saved");
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 /// Leo's history holds more text than the bound, so every pass runs at it: the newest chat grows
@@ -344,7 +524,7 @@ fn at_the_bound_a_pass_writes_nothing_and_reads_only_what_changed() {
     let again = ChatText::new(text.path.clone());
     again.load();
     assert!(again.search(&needle("prompt of c00")).is_empty(), "c00's text left the saved copy");
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 #[test]
@@ -366,7 +546,7 @@ fn a_damaged_or_oversized_saved_copy_is_left_out() {
     let big = ChatText::new(text.path.clone());
     big.load();
     assert_eq!(big.held(), (0, 0));
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 /// A pseudo-random word list (an LCG: the same in every run).
@@ -466,7 +646,7 @@ fn search_bench() {
         at(0.95),
         took[took.len() - 1]
     );
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 /// A save under the held home is whole or not there: its copy is written and synced beside the
@@ -623,7 +803,7 @@ fn the_trigram_set_never_drops_a_hit_and_a_word_no_chat_says_reads_no_text() {
     assert!(text.search(&needle("zqxjvw")).is_empty());
     assert_eq!(text.scanned() - scanned, 60, "every chat is asked");
     assert_eq!(text.read() - read, 0, "no chat's text is read for a word none says");
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 #[test]
@@ -676,7 +856,7 @@ fn saved_text_is_served_from_the_file_not_the_heap() {
     }
     assert!(again.search(&needle("changed a")).contains_key("codex:a"));
     assert!(again.search(&needle("prompt of a")).is_empty());
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 #[test]
@@ -728,7 +908,7 @@ fn a_short_word_skips_chats_without_it_and_its_hit_counts_every_message() {
     let hit = ChatText::hit(&found["codex:a"], &needle("zq")).expect("hit");
     assert_eq!(hit["matches"], 3, "every message holding the word: {hit}");
     assert_eq!(hit["snippet"], "zq again", "the newest one: {hit}");
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 /// A credential pasted into a chat never reaches `chat-index/text-v2.bin` in clear (card
@@ -757,16 +937,18 @@ fn a_secret_said_in_a_chat_is_not_saved_in_clear() {
     });
     let mut doc = Doc::new(Stamp { updated_ms: 0, messages: None }, &[turn("start", "ok")]);
     doc.edit(1, &[turn(&said[1], &said[2])], 0);
-    let saved = std::fs::read(&text.path).expect("the index was saved");
+    // Every saved file: the metadata and the texts beside it.
+    let saved: Vec<u8> = saved_files(&text.path).into_iter().flat_map(|(_, bytes)| bytes).collect();
+    assert!(!saved.is_empty(), "the index was saved");
     let held = |s: &str| saved.windows(s.len()).any(|w| w == s.as_bytes());
     let doc_text = doc.text.to_string();
     for secret in [&hex, &b64, &pat] {
-        assert!(!held(secret), "text-v2.bin holds a credential in clear ({} bytes)", secret.len());
+        assert!(!held(secret), "a saved file holds a credential in clear ({} bytes)", secret.len());
         assert!(!doc_text.contains(secret.as_str()), "a followed chat's text holds a credential");
     }
     assert!(held("zephyrine") && held("Client secret"), "the words around it are kept");
     assert!(text.search(&needle("zephyrine")).contains_key("codex:a"), "the chat is still found");
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 /// A transcript that cannot be read is tried once: a pass after an unrelated index change does
@@ -857,7 +1039,7 @@ fn a_change_reads_only_the_chats_it_names_not_every_chat() {
     let read_fresh = |_: &ChatEntry| Some(vec![turn("quokka", "ok")]);
     assert!(text.follow_changes(&[fresh], &[], &read_fresh));
     assert!(text.search(&needle("quokka")).contains_key("gemini:new"));
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 /// Before the first whole pass, and at the bound, a batch is not enough: the caller runs a whole
@@ -875,7 +1057,7 @@ fn before_the_first_pass_or_past_the_bound_a_change_asks_for_a_whole_pass() {
     let mut grown = read_chat("a", 3);
     grown.entry.updated_ms = 3;
     assert!(!text.follow_changes(&[grown], &[], &big), "past the bound: a whole pass");
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
 
 /// What the text thread costs per index change at Lawrence's scale (29,321 chats, a tenth of
@@ -924,5 +1106,5 @@ fn text_pass_cost_bench() {
         chats.len()
     );
     let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_file(&text.path);
+    remove_saved(&text.path);
 }
