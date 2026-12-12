@@ -941,7 +941,7 @@ enum KeyboardShortcutSettings {
         guard !shortcut.hasChord else {
             return .rejected(.reservedBySystem)
         }
-        guard shortcut.hasPrimaryModifier else {
+        guard shortcut.hasSystemWideHotkeyModifier else {
             return .rejected(.systemWideHotkeyRequiresModifier)
         }
         guard shortcut.carbonHotKeyRegistration != nil,
@@ -1578,10 +1578,6 @@ struct ShortcutStroke: Equatable, Hashable {
         if option { flags.insert(.option) }
         if control { flags.insert(.control) }
         return flags
-    }
-
-    var hasPrimaryModifier: Bool {
-        command || option || control
     }
 
     var keyEquivalent: KeyEquivalent? {
@@ -2387,9 +2383,9 @@ struct StoredShortcut: Codable, Equatable, Hashable {
         firstStroke.modifierFlags
     }
 
-    var hasPrimaryModifier: Bool {
+    var hasSystemWideHotkeyModifier: Bool {
         guard !isUnbound else { return false }
-        return firstStroke.hasPrimaryModifier
+        return firstStroke.cmuxSettingsShortcutStroke.hasSystemWideHotkeyModifier
     }
 
     var keyEquivalent: KeyEquivalent? {

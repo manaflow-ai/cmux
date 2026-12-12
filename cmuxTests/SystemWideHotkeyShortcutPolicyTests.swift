@@ -54,6 +54,40 @@ extension GlobalSearchShortcutBehaviorTests {
         )
     }
 
+    @Test func showHideAllWindowsAcceptsShiftSpaceAndRejectsShiftLetter() {
+        let shiftSpace = StoredShortcut(
+            key: "space",
+            command: false,
+            shift: true,
+            option: false,
+            control: false,
+            keyCode: 49
+        )
+
+        #expect(
+            shiftSpace.carbonHotKeyRegistration ==
+                CarbonHotKeyRegistration(keyCode: 49, modifiers: UInt32(shiftKey))
+        )
+        #expect(
+            KeyboardShortcutSettings.Action.showHideAllWindows.normalizedRecordedShortcutResult(shiftSpace) ==
+                .accepted(shiftSpace)
+        )
+
+        let shiftLetter = StoredShortcut(
+            key: "j",
+            command: false,
+            shift: true,
+            option: false,
+            control: false,
+            keyCode: 38
+        )
+
+        #expect(
+            KeyboardShortcutSettings.Action.showHideAllWindows.normalizedRecordedShortcutResult(shiftLetter) ==
+                .rejected(.systemWideHotkeyRequiresModifier)
+        )
+    }
+
     @Test func registrationPolicyContainsOnlyExplicitlySystemWideActions() {
         #expect(SystemWideHotkeySettings.action == .showHideAllWindows)
         #expect(KeyboardShortcutSettings.Action.allCases.filter(\.isSystemWideHotkey) == [.showHideAllWindows])

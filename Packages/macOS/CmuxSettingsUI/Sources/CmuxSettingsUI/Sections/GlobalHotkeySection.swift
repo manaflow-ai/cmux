@@ -51,7 +51,7 @@ public struct GlobalHotkeySection: View {
                 .accessibilityIdentifier("SettingsGlobalHotkeySection")
             mainCard
             SettingsCardNote(
-                String(localized: "settings.globalHotkey.note", defaultValue: "Use Command, Option, or Control with another key. No extra macOS permission is required.")
+                String(localized: "settings.globalHotkey.note", defaultValue: "Use Command, Option, or Control with another key, or Shift with Space. No extra macOS permission is required.")
             )
             .accessibilityIdentifier("SettingsGlobalHotkeyNote")
         }

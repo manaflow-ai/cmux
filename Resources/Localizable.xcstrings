@@ -326391,55 +326391,55 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use Command, Option, or Control with another key. No extra macOS permission is required."
+            "value": "Use Command, Option, or Control with another key, or Shift with Space. No extra macOS permission is required."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Command、Option、または Control と別のキーを組み合わせてください。追加の macOS 権限は不要です。"
+            "value": "Command、Option、または Control と別のキーを組み合わせるか、Shift と Space を組み合わせてください。追加の macOS 権限は不要です。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Command, Option 또는 Control과 다른 키를 함께 사용하세요. 추가 macOS 권한이 필요하지 않습니다."
+            "value": "Command, Option 또는 Control과 다른 키를 함께 사용하거나, Shift와 Space를 함께 사용하세요. 추가 macOS 권한이 필요하지 않습니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请用 Command、Option 或 Control 搭配其他键。无需额外的 macOS 权限。"
+            "value": "请用 Command、Option 或 Control 搭配其他键，或用 Shift 搭配空格键。无需额外的 macOS 权限。"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Verwenden Sie die Befehls-, Wahl- oder Steuerungstaste zusammen mit einer anderen Taste. Es ist keine zusätzliche macOS-Berechtigung erforderlich."
+            "value": "Verwenden Sie die Befehls-, Wahl- oder Steuerungstaste zusammen mit einer anderen Taste oder die Umschalttaste mit der Leertaste. Es ist keine zusätzliche macOS-Berechtigung erforderlich."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Utilisez Commande, Option ou Contrôle avec une autre touche. Aucune autorisation macOS supplémentaire n’est requise."
+            "value": "Utilisez Commande, Option ou Contrôle avec une autre touche, ou Maj avec Espace. Aucune autorisation macOS supplémentaire n’est requise."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "استخدم Command أو Option أو Control مع مفتاح آخر. لا يلزم إذن إضافي من نظام macOS."
+            "value": "استخدم Command أو Option أو Control مع مفتاح آخر، أو Shift مع Space. لا يلزم إذن إضافي من نظام macOS."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use Comando, Opción o Control con otra tecla. No se requiere ningún permiso adicional de macOS."
+            "value": "Use Comando, Opción o Control con otra tecla, o Mayúsculas con Espacio. No se requiere ningún permiso adicional de macOS."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "搭配使用 Command、Option 或 Control 與另一個按鍵。不需要額外的 macOS 權限。"
+            "value": "搭配使用 Command、Option 或 Control 與另一個按鍵，或以 Shift 搭配空白鍵。不需要額外的 macOS 權限。"
           }
         }
       }
@@ -384794,55 +384794,55 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "System-wide hotkeys must include Command, Option, or Control."
+            "value": "System-wide hotkeys must include Command, Option, or Control, or be Shift+Space."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "システム全体のホットキーには Command、Option、または Control を含める必要があります。"
+            "value": "システム全体のホットキーには Command、Option、または Control を含めるか、Shift+Space にする必要があります。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "全局热键必须包含 Command、Option 或 Control。"
+            "value": "全局热键必须包含 Command、Option 或 Control，或者使用 Shift+空格键。"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Systemweite Hotkeys müssen die Befehls-, Wahl- oder Steuerungstaste enthalten."
+            "value": "Systemweite Hotkeys müssen die Befehls-, Wahl- oder Steuerungstaste enthalten oder Umschalttaste+Leertaste sein."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Les raccourcis globaux du système doivent inclure Commande, Option ou Contrôle."
+            "value": "Les raccourcis globaux du système doivent inclure Commande, Option ou Contrôle, ou être Maj+Espace."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يجب أن تتضمن مفاتيح الاختصار على مستوى النظام Command أو Option أو Control."
+            "value": "يجب أن تتضمن مفاتيح الاختصار على مستوى النظام Command أو Option أو Control، أو أن تكون Shift+Space."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Los atajos globales del sistema deben incluir Command, Option o Control."
+            "value": "Los atajos globales del sistema deben incluir Command, Option o Control, o ser Mayúsculas+Espacio."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "全域快速鍵必須包含 Command、Option 或 Control。"
+            "value": "全域快速鍵必須包含 Command、Option 或 Control，或使用 Shift+空白鍵。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "시스템 전체 단축키에는 Command, Option 또는 Control이 포함되어야 합니다."
+            "value": "시스템 전체 단축키에는 Command, Option 또는 Control이 포함되거나 Shift+Space여야 합니다."
           }
         }
       }
