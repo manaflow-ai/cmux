@@ -232,7 +232,9 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
 /// `cmux app perf ...`: the loop commands here; `doctor` remains in `perf_doctor`.
 pub(super) fn parse_app(rest: &[String]) -> Result<AppCommand, UsageError> {
     match rest.get(1).map(String::as_str) {
-        Some("profile" | "compare" | "ab" | "sim") => Ok(AppCommand::Perf(parse(&rest[1..])?)),
+        Some("profile" | "compare" | "ab" | "sim") => {
+            Ok(AppCommand::Perf(parse(rest.get(1..).unwrap_or_default())?))
+        }
         _ => perf_doctor::parse(rest),
     }
 }

@@ -793,8 +793,9 @@ impl<'a> Session<'a> {
             self.cmux(&["action", "run", "newTab", "--name", &route.name, "--focus", "--wait"])?;
         let created: Value = serde_json::from_slice(&output)
             .map_err(|error| format!("newTab returned invalid JSON: {error}"))?;
-        let workspace = created["created"]
-            .as_array()
+        let workspace = created
+            .get("created")
+            .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
@@ -825,7 +826,7 @@ impl<'a> Session<'a> {
 
     fn read_terminal_pane(&mut self, workspace: &str, panes: usize) -> Result<String, String> {
         let result = self.request("snapshot.get", json!({ "after": "sync" }), STEP_TIMEOUT)?;
-        let topology = &result["topology"];
+        let topology = result.get("topology").unwrap_or(&Value::Null);
         selected_terminal_pane(topology, workspace, panes).map(str::to_owned).ok_or_else(|| {
             format!(
                 "expected {workspace} with {panes} terminal pane(s) selected in the app, focus is {}",
