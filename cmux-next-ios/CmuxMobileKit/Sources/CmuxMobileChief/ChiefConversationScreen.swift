@@ -610,6 +610,12 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         let host = UIHostingController(rootView: bar)
         host.view.backgroundColor = .clear
         host.sizingOptions = .intrinsicContentSize
+        // The bar is placed under the header, never under a bar, and its height is its content's
+        // alone. A host that counts safe area measured the status bar and the navigation bar over
+        // it (116 pt on an iPhone 17 Pro) while it showed nothing, the first time the screen laid
+        // out with the host still at the top: an empty strip that tall under the header took
+        // every touch that began in it, and the transcript kept its room (2026-12-12).
+        host.safeAreaRegions = []
         return host
     }()
 
