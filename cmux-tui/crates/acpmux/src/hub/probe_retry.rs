@@ -271,6 +271,13 @@ impl Hub {
         self.probe_state().view(harness)
     }
 
+    /// Whether no background spare of `harness` starts: its probe failed here (a published
+    /// reason) or is being retried (checking), as the base skipped it from its first failure.
+    pub(crate) fn probe_bars_a_spare(&self, harness: &str) -> bool {
+        let (reason, _, checking) = self.probe_view(harness);
+        reason.is_some() || checking
+    }
+
     /// Every harness's published reason (`probeError`).
     pub(crate) fn probe_errors(&self) -> HashMap<String, String> {
         self.probe_state().errors()

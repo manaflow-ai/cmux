@@ -1366,3 +1366,22 @@ fn a_chat_start_racing_an_exhausted_probe_failure_leaves_no_stale_unavailable() 
 fn a_chat_start_racing_a_retried_probe_failure_leaves_it_answered() {
     assert_answered(&a_probe_failure_racing(0, started));
 }
+
+/// A harness in its retry window (checking) gets no background spare, as the base skipped it from
+/// its first failed probe; past its tries it stays barred, and an answer lifts the bar.
+#[tokio::test]
+async fn no_background_spare_starts_during_a_retry_window() {
+    use super::super::probe_retry::ProbeKind;
+    let hub = hub(&["acme-acp"]);
+    let hour = std::time::Duration::from_secs(3600);
+    assert!(!hub.probe_bars_a_spare("acme"));
+    hub.probe_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
+    assert!(hub.probe_checking("acme"));
+    assert!(hub.probe_bars_a_spare("acme"), "a harness being retried gets no spare");
+    for _ in 0..super::super::probe_retry::PROBE_RETRY_DELAYS.len() {
+        hub.probe_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
+        assert!(hub.probe_bars_a_spare("acme"));
+    }
+    hub.clear_probe_error("acme").await;
+    assert!(!hub.probe_bars_a_spare("acme"), "an answer lifts the bar");
+}
