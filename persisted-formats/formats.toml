@@ -181,6 +181,7 @@ key = "cmux.acpmux.detail"
 
 [[storage_key]]
 key = "cmux.acpmux.cloud.signedIn"
+retired = "A cached auth verdict is not user work; each page reads the current account from the app instead of trusting a previous session's boolean."
 
 [[storage_key]]
 key = "cmux.acpmux.cloudLastPick"
