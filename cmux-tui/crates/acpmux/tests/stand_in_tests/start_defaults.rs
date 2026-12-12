@@ -500,3 +500,74 @@ async fn a_catalog_default_the_harness_does_not_offer_is_not_used() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A new chat through `session/new` in `cwd`, on `harness` when named, opened for the person
+/// (`openedForPerson`) or not: the harness it runs and the model acpmux set on it.
+async fn open_chat(
+    app: &mut Client,
+    calls: &Path,
+    harness: Option<&str>,
+    cwd: &Path,
+    for_person: bool,
+) -> (String, Option<String>) {
+    let mut meta = json!({});
+    if let Some(h) = harness {
+        meta["harness"] = json!(h);
+    }
+    if for_person {
+        meta["openedForPerson"] = json!(true);
+    }
+    let params = json!({"cwd": cwd, "mcpServers": [], "_meta": {"acpmux": meta}});
+    let made = app.call("session/new", params).await;
+    let model = take_calls(calls).into_iter().find(|(k, _)| k == "model").map(|(_, v)| v);
+    (made["_meta"]["acpmux"]["harness"].as_str().unwrap_or_default().to_owned(), model)
+}
+
+/// User 2026-12-08: chats Chief opened with `cmux agents chat new` started on another agent and
+/// model ("Auto", "YOLO") than the person's New Tab showed (Gemini 4 Neon, Full access). A chat
+/// opened for the person (`openedForPerson`) that names no agent starts on their New Tab pick in
+/// its folder, else on their last pick anywhere, on the model picked there; one that names its
+/// agent starts on the model last picked on it. A saved default still wins over a pick, as on the
+/// New Tab, and a chat not opened for the person keeps the daemon's own default harness.
+#[tokio::test]
+async fn a_chat_opened_for_the_person_starts_on_their_new_tab_pick() {
+    let (dir, calls) = home("person-pick");
+    let daemon = hub(&dir);
+    let mut app = client(&daemon);
+    std::fs::create_dir_all(dir.join("picked")).unwrap();
+    let picked = dir.join("picked").canonicalize().unwrap();
+    let other = dir.canonicalize().unwrap();
+    // The picks the person's app pushes (`_acpmux/new_chat_picks_set`, the person only).
+    daemon
+        .person
+        .set_new_chat_picks(&json!({
+            "global": {"harness": "codex", "model": "gpt-6-astra"},
+            "folders": [{"folder": picked, "harness": "claude", "model": "claude-sonnet-5-5"}],
+            "harnesses": [
+                {"harness": "claude", "model": "claude-sonnet-5-5"},
+                {"harness": "codex", "model": "gpt-6-astra"},
+            ],
+        }))
+        .unwrap();
+    let on = |h: &str, m: &str| (h.to_owned(), Some(m.to_owned()));
+
+    // The folder's own pick, then the pick anywhere.
+    let got = open_chat(&mut app, &calls, None, &picked, true).await;
+    assert_eq!(got, on("claude", "claude-sonnet-5-5"));
+    let got = open_chat(&mut app, &calls, None, &other, true).await;
+    assert_eq!(got, on("codex", "gpt-6-astra"));
+    // An agent named for the chat: the model last picked on it.
+    let got = open_chat(&mut app, &calls, Some("claude"), &other, true).await;
+    assert_eq!(got, on("claude", "claude-sonnet-5-5"));
+    // Not opened for the person: the daemon's default harness on its catalog default.
+    let got = open_chat(&mut app, &calls, None, &picked, false).await;
+    assert_eq!(got, on("codex", "gpt-6.2-sol"));
+
+    // A saved default (`acpmux defaults`, a pick in a chat) wins over the New Tab's pick.
+    let codex = app.new_chat("codex").await;
+    app.call("session/set_model", json!({"sessionId": codex, "modelId": "gpt-6-luna"})).await;
+    take_calls(&calls);
+    let got = open_chat(&mut app, &calls, None, &other, true).await;
+    assert_eq!(got, on("codex", "gpt-6-luna"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

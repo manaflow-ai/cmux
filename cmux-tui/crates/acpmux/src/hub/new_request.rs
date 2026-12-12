@@ -257,3 +257,7 @@ pub(super) fn claude_resume_refusal(
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "claude_resume_tests.rs"]
 mod claude_resume_tests;
+
+#[path = "person_pick.rs"]
+mod person_pick;
+pub(super) use person_pick::PersonStart;
