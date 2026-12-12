@@ -13,12 +13,23 @@ import Testing
     final class ScriptedEngine: BrowserPageEngine {
         let calls = Mutex<[BrowserPageOperation]>([])
         let respond: @Sendable (BrowserPageOperation, Int) throws -> JSONValue
+        /// The page the engine reports showing (its `state` URL and the origin it probes).
+        let pageURL: String
 
-        init(_ respond: @escaping @Sendable (BrowserPageOperation, Int) throws -> JSONValue) {
+        init(pageURL: String = "https://example.com/", _ respond: @escaping @Sendable (BrowserPageOperation, Int) throws -> JSONValue) {
+            self.pageURL = pageURL
             self.respond = respond
         }
 
         func run(_ operation: BrowserPageOperation, tabID: String, url: String?) async throws -> JSONValue {
+            // The page reads (the login guard's origin reads around a `--function` wait and a
+            // capture, BrowserLoginGuards; the loopback check before a CI capture): not the
+            // operation's own steps, so not recorded.
+            switch operation {
+            case .state: return ["url": .string(pageURL)]
+            case .evaluateIsolated: return ["value": ["origin": .string(Self.origin(pageURL)), "opener": false]]
+            default: break
+            }
             let index = calls.withLock { calls in
                 calls.append(operation)
                 return calls.count - 1
@@ -27,12 +38,18 @@ import Testing
         }
 
         var operations: [BrowserPageOperation] { calls.withLock { $0 } }
+
+        static func origin(_ url: String) -> String {
+            guard let parts = URLComponents(string: url), let scheme = parts.scheme, let host = parts.host,
+                  scheme == "http" || scheme == "https" else { return "null" }
+            return "\(scheme)://\(host)" + (parts.port.map { ":\($0)" } ?? "")
+        }
     }
 
-    func install(allowsUnsafeCapture: Bool = false, allowsLoopbackCapture: Bool = false,
+    func install(allowsUnsafeCapture: Bool = false, allowsLoopbackCapture: Bool = false, pageURL: String = "https://example.com/",
                  _ respond: @escaping @Sendable (BrowserPageOperation, Int) throws -> JSONValue) -> (ControlRouter, ScriptedEngine) {
         let router = ControlRouter(identity: testIdentity(), executor: RecordingExecutor(), configuration: .loadTolerant)
-        let engine = ScriptedEngine(respond)
+        let engine = ScriptedEngine(pageURL: pageURL, respond)
         BrowserPageService(engine: engine, leases: BrowserTabLeases(), allowsUnsafeCapture: allowsUnsafeCapture,
                            allowsLoopbackCapture: allowsLoopbackCapture).install(on: router)
         var snapshot = ControlSnapshot.sample()
@@ -152,9 +169,8 @@ import Testing
                                ("http://[::1]:9000/", true), ("https://example.com/", false),
                                ("http://127.0.0.1.example.com/", false), ("http://user:pw@127.0.0.1/", false),
                                ("file:///etc/hosts", false), ("about:blank", false)] {
-            let (router, engine) = install(allowsLoopbackCapture: true) { operation, _ in
-                if case .state = operation { return ["url": .string(url), "title": "t"] }
-                return ["png_base64": "iVBO", "width": 800, "height": 600]
+            let (router, engine) = install(allowsLoopbackCapture: true, pageURL: url) { _, _ in
+                ["png_base64": "iVBO", "width": 800, "height": 600]
             }
             let result = await router.handle(ControlRequest(method: "browser.page.screenshot", params: ["tab": "tab_0123"]))
             let shot = engine.operations.contains { if case .screenshot = $0 { true } else { false } }

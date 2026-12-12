@@ -332,6 +332,9 @@ public struct ConversationMessage: Sendable, Hashable, Codable, Identifiable {
     public var deliveredQuietly: Bool
     /// I tapped Notify Anyway for this quietly delivered message.
     public var notifiedAnyway: Bool
+    /// Cards an agent posted in the message (`card` parts): a live browser,
+    /// a Secure Store sign-in, next-step chips. `text` holds only its text.
+    @ConversationEmptyWhenMissing public var cards: [ConversationCard]
     /// The one line a reply's quote shows when `text` is not it: an agent's
     /// Markdown as its words ("Table: Before / After", "2 images"), made where the
     /// Markdown is read. Nil when the quote is `text`.
@@ -364,6 +367,7 @@ public struct ConversationMessage: Sendable, Hashable, Codable, Identifiable {
         systemEvent: ConversationSystemEvent? = nil,
         deliveredQuietly: Bool = false,
         notifiedAnyway: Bool = false,
+        cards: [ConversationCard] = [],
         previewText: String? = nil
     ) {
         self.id = id
@@ -392,12 +396,16 @@ public struct ConversationMessage: Sendable, Hashable, Codable, Identifiable {
         self.systemEvent = systemEvent
         self.deliveredQuietly = deliveredQuietly
         self.notifiedAnyway = notifiedAnyway
+        self.cards = cards
         self.previewText = previewText
     }
 
     /// The words a reply's quote of this message shows: ``previewText`` when set,
-    /// else `text`.
-    public var quoteText: String { previewText ?? text }
+    /// else `text`; a message of cards only quotes its cards' text.
+    public var quoteText: String {
+        let quoted = previewText ?? text
+        return quoted.isEmpty && !cards.isEmpty ? textWithCards : quoted
+    }
 
     /// A Send Later message still waiting on the server (or failed to send).
     public var isScheduled: Bool { scheduledAt != nil && seq == nil }

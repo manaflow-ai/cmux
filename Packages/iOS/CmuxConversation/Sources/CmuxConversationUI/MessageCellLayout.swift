@@ -79,6 +79,8 @@ struct MessageCellLayout {
     var linkCard: ConversationLinkCardLayout? = nil
     /// The card is the last balloon, so it (not the text bubble) carries the tail.
     var linkCardIsLast = false
+    /// Browser or Secure Store card and next-step chips belonging to the row.
+    var cards: ConversationCardCellLayout? = nil
     /// Poll card, its "Add Choice" stamp and its "Poll vote failed." line.
     var poll: PollCellLayout? = nil
     /// The translation caption ("Show Original") under a translated bubble.
@@ -91,7 +93,7 @@ struct MessageCellLayout {
     /// Every balloon of the row (text, emoji, link card, pictures, documents), without the tail's drop: what
     /// VoiceOver outlines and a reply swipe grabs, whichever part the person touches.
     var balloonsFrame: CGRect {
-        let pieces = [bubbleFrame, emojiFrame, linkCardFrame].compactMap { $0 } + imageFrames + fileFrames
+        let pieces = [bubbleFrame, emojiFrame, linkCardFrame, cards?.cardFrame].compactMap { $0 } + imageFrames + fileFrames
         return pieces.reduce(CGRect.null) { $0.union($1) }
     }
 
@@ -547,6 +549,10 @@ extension MessageCellLayout {
         var textFrame: CGRect?
         var emojiFrame: CGRect?
         var audioFrame: CGRect?
+        // Next-step chips ride inside the reply's text bubble, under its text.
+        let nextSteps = message.nextSteps
+        var chipsFrame: CGRect?
+        var chipsLayout: ConversationChipsLayout?
         let bodyText = model.bodyText
 
         /// Messages' rich link width: the preview balloon max for this transcript.
@@ -590,33 +596,71 @@ extension MessageCellLayout {
                     y: y, width: size.width, height: size.height
                 )
                 y += rowHeight
-            } else if !bodyText.isEmpty {
+            } else if !bodyText.isEmpty || nextSteps != nil {
                 let hPad = t.bubbleHorizontalPadding, vPad = t.bubbleVerticalPadding
-                let size = BubbleTextCache.shared.size(of: text, width: bubbleTextWidth(width: width, margins: margins))
-                let textHeight = max(size.height, t.bubbleFont.lineHeight)
+                let hasText = !bodyText.isEmpty
+                let size = hasText ? BubbleTextCache.shared.size(of: text, width: bubbleTextWidth(width: width, margins: margins)) : .zero
+                let textHeight = hasText ? max(size.height, t.bubbleFont.lineHeight) : 0
                 // ChatKit rounds the balloon up to the pixel grid ("Are we still on
                 // for dinner tonight?" is 249.70 pt of text in a 278.00 x 40.33
                 // balloon at @3x); the text keeps its 14 pt leading inset and the
                 // rounding lands on the trailing side.
-                let bodyWidth = max(pixelCeil(size.width + 2 * hPad), t.minBubbleWidth)
+                var bodyWidth = max(pixelCeil(size.width + 2 * hPad), t.minBubbleWidth)
+                var chipsHeight: CGFloat = 0
+                if let nextSteps {
+                    bodyWidth = maxBubbleWidth
+                    let chips = ConversationCardStyle.chipsLayout(nextSteps.choices, width: bodyWidth - 2 * hPad)
+                    chipsLayout = chips
+                    chipsHeight = chips.height + (hasText ? ConversationCardStyle.chipsTopGap : 0)
+                }
                 // ChatKit rounds the text's height to the nearest pixel and adds
                 // the insets: 42.67 pt for a 22.674 pt line at XL, 57.33 for
                 // 33.41 at AX1 (40.33 at Large either way). Rows then land on the
                 // pixel grid where Messages puts them (232.33, 276.67, 321.00).
-                let h = pixelRound(textHeight) + 2 * vPad
+                let textBlock = hasText ? pixelRound(textHeight) : 0
+                let h = textBlock + chipsHeight + 2 * vPad
                 let frame = bubbleRect(bodyWidth: bodyWidth, y: y, height: h)
                 bubbleFrame = frame
                 let bodyMinX = model.isOutgoing ? frame.minX : frame.minX + t.tailWidth
-                textFrame = CGRect(
-                    x: bodyMinX + (bodyWidth > size.width + 2 * hPad + 1 ? (bodyWidth - size.width) / 2 : hPad),
-                    y: frame.minY + vPad,
-                    width: size.width,
-                    height: textHeight
-                )
+                if hasText {
+                    let centered = nextSteps == nil && bodyWidth > size.width + 2 * hPad + 1
+                    textFrame = CGRect(
+                        x: bodyMinX + (centered ? (bodyWidth - size.width) / 2 : hPad),
+                        y: frame.minY + vPad,
+                        width: size.width,
+                        height: textHeight
+                    )
+                }
+                if let chipsLayout {
+                    chipsFrame = CGRect(
+                        x: bodyMinX + hPad, y: frame.minY + vPad + textBlock + (hasText ? ConversationCardStyle.chipsTopGap : 0),
+                        width: bodyWidth - 2 * hPad, height: chipsLayout.height
+                    )
+                }
                 y += h
             }
             if model.linkSplit?.cardFirst == false { placeLinkCard() }
         }
+
+        // Browser and Secure Store cards are untailed balloons below the content.
+        var cardFrame: CGRect?
+        var cardLayout: ConversationCardLayout?
+        if let card = message.browserCard.map(ConversationCard.browser) ?? message.signInCard.map(ConversationCard.signIn),
+           let layout = ConversationCardStyle.cardLayout(card, maxWidth: maxBubbleWidth) {
+            if bubbleFrame != nil || linkCardFrame != nil || emojiFrame != nil || !imageFrames.isEmpty || !fileFrames.isEmpty {
+                y += t.groupedSpacing
+            }
+            let frame = CGRect(
+                x: model.isOutgoing ? outgoingBodyTrailing - layout.size.width : incomingBodyLeading,
+                y: y, width: layout.size.width, height: layout.size.height
+            )
+            cardFrame = frame
+            cardLayout = layout
+            y += layout.size.height
+        }
+        let cards: ConversationCardCellLayout? = cardFrame == nil && chipsFrame == nil
+            ? nil
+            : ConversationCardCellLayout(cardFrame: cardFrame, card: cardLayout, chipsFrame: chipsFrame, chips: chipsLayout)
 
         /// Messages stacks each photo at the full image width, 4 pt apart; a
         /// tall photo is capped in height and aspect-fills (it never narrows).
@@ -659,8 +703,8 @@ extension MessageCellLayout {
             + [(.bubble, bubbleFrame), (.emoji, emojiFrame), (.linkCard, linkCardFrame)].compactMap { piece, frame in frame.map { (piece, $0) } }
         let last = placed.max { $0.1.maxY < $1.1.maxY }
         let lastPiece = last?.0
-        let linkCardIsLast = lastPiece == .linkCard
-        let primary = last?.1 ?? CGRect(x: incomingBodyLeading, y: y, width: 40, height: 1)
+        let linkCardIsLast = cardFrame == nil && lastPiece == .linkCard
+        let primary = cardFrame ?? last?.1 ?? CGRect(x: incomingBodyLeading, y: y, width: 40, height: 1)
         let firstContent = placed.min { $0.1.minY < $1.1.minY }?.1 ?? primary
         // Body rect (no tail) of the first content block.
         let firstBody: CGRect = {
@@ -681,7 +725,7 @@ extension MessageCellLayout {
         }
 
         // Same rule as the row's tail reservation below: every balloon but an emoji's has a tail.
-        let drawsTail = model.showsTail && lastPiece != nil && lastPiece != .emoji
+        let drawsTail = model.showsTail && cardFrame == nil && lastPiece != nil && lastPiece != .emoji
 
         var avatarFrame: CGRect?
         if model.showsAvatar {
@@ -742,7 +786,7 @@ extension MessageCellLayout {
         }
 
         var thread: ConversationReplyThread?
-        let pieces = imageFrames + fileFrames + [bubbleFrame, emojiFrame, audioFrame, linkCardFrame].compactMap { $0 }
+        let pieces = imageFrames + fileFrames + [bubbleFrame, emojiFrame, audioFrame, linkCardFrame, cardFrame].compactMap { $0 }
         let replyTop = pieces.min { $0.minY < $1.minY } ?? primary
         let replyAvatarTop = !model.isOutgoing && model.reservesAvatarColumn ? (avatarFrame?.minY ?? primary.maxY) : nil
         if let quoteFrame, let quote = model.replyQuote {
@@ -777,6 +821,7 @@ extension MessageCellLayout {
 
         var content = imageFrames.reduce(bubbleFrame ?? emojiFrame ?? .null) { $0.union($1) }
         if let linkCardFrame { content = content.union(linkCardFrame) }
+        if let cardFrame { content = content.union(cardFrame) }
         content = fileFrames.reduce(content) { $0.union($1) }
         if content.isNull { content = primary }
         // The tail hangs below the lowest balloon; reserve it in the row and the lifted preview.
@@ -827,7 +872,8 @@ extension MessageCellLayout {
             linkCardIsLast: linkCardIsLast,
             translationFrame: translationFrame,
             fileFrames: fileFrames,
-            lastPiece: lastPiece
+            lastPiece: lastPiece,
+            cards: cards
         )
     }
 }

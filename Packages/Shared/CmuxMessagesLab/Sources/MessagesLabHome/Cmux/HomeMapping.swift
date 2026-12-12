@@ -145,7 +145,7 @@ enum HomeMapping {
     /// stay one text bubble, a URL in a sentence gets no card. So the local
     /// send and the message HomeStore stores show the same bubbles.
     static func projectedParts(_ item: TranscriptItem, summary: ConversationSummary?, media: Media = { _ in nil },
-                               links: Links = { _ in nil }, videos: HomeWebVideos? = nil) -> (parts: [Part], owners: [Int]) {
+                               links: Links = { _ in nil }, videos: HomeWebVideos? = nil, cards: HomeChiefCardContext = HomeChiefCardContext()) -> (parts: [Part], owners: [Int]) {
         guard !item.isRetracted else { return ([], []) }
         // A Feed row in the main Chief's transcript: one muted caption line, not a bubble from the Chief.
         if let row = item.feedRow, let caption = HomeAgentFoldRowProvider.part(feed: row) { return ([caption], [0]) }

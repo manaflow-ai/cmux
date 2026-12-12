@@ -45,6 +45,25 @@ fn a_question_part_is_text_and_its_payload() {
 }
 
 #[test]
+fn a_chief_card_part_passes_whole_and_an_unreadable_one_is_text() {
+    let browser = json!({"type": "card", "kind": "browser", "surface": "computer", "step": "Opening Settings",
+                         "live": true, "target": "machine:m_42"});
+    assert_eq!(op("part", json!({"part": browser}))["part"]["card"]["_0"], browser);
+    let chips = json!({"type": "card", "kind": "next_steps", "choices": ["Check the thread"]});
+    assert_eq!(op("part", json!({"part": chips}))["part"]["card"]["_0"], chips);
+    for bad in [
+        json!({"type": "card", "kind": "browser", "step": ""}),
+        json!({"type": "card", "kind": "sign_in"}),
+        json!({"type": "card", "kind": "next_steps", "choices": [" "]}),
+        json!({"type": "card", "kind": "browser", "step": "x", "surface": "phone"}),
+        json!({"type": "card", "kind": "poll", "step": "x"}),
+    ] {
+        let reply = op("part", json!({"part": bad}));
+        assert!(reply["part"].get("text").is_some(), "{bad}: {reply}");
+    }
+}
+
+#[test]
 fn an_unknown_work_status_reads_as_running() {
     let reply = op("part", json!({"part": {"type": "work", "session": "s1", "status": "paused"}}));
     assert_eq!(reply["part"]["work"]["_0"]["status"], "running");

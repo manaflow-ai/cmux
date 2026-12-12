@@ -5,7 +5,8 @@ extension BrowserPageOperation {
     public var actsOnDocument: Bool {
         switch self {
         case .state, .cookies: false
-        case .navigate, .back, .forward, .reload, .evaluate, .evaluateAsync, .screenshot, .input, .upload: true
+        case .navigate, .back, .forward, .reload, .evaluate, .evaluateAsync, .evaluateIsolated, .screenshot, .input, .upload:
+            true
         }
     }
 

@@ -248,7 +248,7 @@ final class MessageCell: UICollectionViewCell {
             bubble.isHidden = false
             textLabel.isHidden = layout.textFrame == nil
             bubble.side = model.isOutgoing ? .trailing : .leading
-            bubble.hasTail = model.showsTail && layout.lastPiece == .bubble
+            bubble.hasTail = model.showsTail && layout.lastPiece == .bubble && layout.cards?.cardFrame == nil
             bubble.fillColor = model.isOutgoing
                 ? (message.delivery?.isFailed == true && ConversationTheme.bubbleColors?.sent == nil ? ConversationTheme.failedBubble : ConversationTheme.sentFill)
                 : ConversationTheme.receivedFill
@@ -488,7 +488,7 @@ final class MessageCell: UICollectionViewCell {
             view.isHidden = false
             // Images take the bubble outline; the last one in a run gets the
             // tail, which hangs below the full-height photo as in Messages.
-            let tailed = model.showsTail && index == layout.imageFrames.count - 1 && layout.lastPiece == .image
+            let tailed = model.showsTail && index == layout.imageFrames.count - 1 && layout.lastPiece == .image && layout.cards?.cardFrame == nil
             var frame = layout.imageFrames[index]
             if tailed { frame.size.height += ConversationTheme.tailDrop }
             view.frame = frame
