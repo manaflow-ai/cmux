@@ -1373,11 +1373,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                 // handoff: a stopped service causes one immediate retry, then normal backoff.
                 _ = next_signal(term.as_mut()) => {
                     term_backstop::test_hold_unread();
-                    let from = term_sender::settled().await.map(term_sender::describe);
-                    match &from {
-                        Some(from) => tracing::warn!("stopping: SIGTERM from {from} (a restart handoff)"),
-                        None => tracing::warn!("stopping: SIGTERM (a restart handoff)"),
-                    }
+                    let Some(from) = term_sender::accept_daemon_term().await else { continue };
+                    let suffix = from.as_deref().map(|s| format!(" from {s}")).unwrap_or_default();
+                    tracing::warn!("stopping: SIGTERM{suffix} (a restart handoff)");
                     supervision::stopping(cmux_supervise_core::StopCause::Intentional(format!(
                         "SIGTERM from {}",
                         from.as_deref().unwrap_or("an unknown sender")
