@@ -78,6 +78,10 @@ public final class RemoteLayerHelper {
     private var pendingGeometry: RemoteLayerMessage.Geometry?
     /// Until when the accessibility tree waits: 0.15 seconds after the last resize.
     private var resizeQuiet: DispatchTime?
+    /// Pointer motion not replayed yet (``RemoteLayerMotionBurst``).
+    private var motion = RemoteLayerMotionBurst()
+    /// When the accessibility tree was last sent (``RemoteLayerAccessibilityPacing``).
+    private var accessibilitySent: DispatchTime?
 
     public init(name: String, view: NSView) {
         _ = RemoteLayerApplication.shared
@@ -156,6 +160,8 @@ public final class RemoteLayerHelper {
         sentContext = 0
         lastTextState = nil
         pendingGeometry = nil
+        motion = RemoteLayerMotionBurst()
+        accessibilitySent = nil
         // Fences only from the process on the other end of this socket: cmux. The inbox lets go of those the view cannot
         // draw in time on its own thread, and says so from there: the main thread may be the reason.
         let wire = channel.channel
@@ -178,6 +184,7 @@ public final class RemoteLayerHelper {
         channel = nil
         fenceInbox = nil
         pendingGeometry = nil
+        motion = RemoteLayerMotionBurst()
         window.hostActive = false
         window.hostFocused = false
         endLiveResize()
@@ -248,6 +255,15 @@ public final class RemoteLayerHelper {
         }
         // Anything else sees the pane's newest size first (input coordinates are relative to it).
         applyPendingGeometry()
+        if case .mouse(let mouse) = message, RemoteLayerMotionBurst.isMotion(mouse) {
+            // Replayed after the rest of this read and the reads already waiting, at the newest point.
+            let (first, starts) = motion.hold(mouse)
+            if let first { replay(first) }
+            if starts { DispatchQueue.main.async { [weak self] in self?.replayPendingMotion() } }
+            return
+        }
+        // Anything else (a click, a key, a scroll) comes after the motion before it.
+        replayPendingMotion()
         switch message {
         case .hello(let hello):
             window.hostActive = hello.active
@@ -302,6 +318,16 @@ public final class RemoteLayerHelper {
         default:
             break
         }
+    }
+
+    /// Replays the newest pointer motion of a burst; its ack covers the ones it stood for (acks count up to their seq).
+    private func replayPendingMotion() {
+        if let pending = motion.take() { replay(pending) }
+    }
+
+    private func replay(_ mouse: RemoteLayerMessage.Mouse) {
+        input.mouse(mouse)
+        acknowledge(mouse.seq)
     }
 
     /// Input `seq` is handled: the ack follows the events the input caused (AppKit handles posted mouse events on the
@@ -536,10 +562,11 @@ public final class RemoteLayerHelper {
         }
         guard !accessibilityPending else { return }
         accessibilityPending = true
-        if let quiet = resizeQuiet, quiet > .now() {
-            // A live resize lays the view out every frame; its tree goes once the resize stops, and the time stays
-            // with drawing the frames.
-            DispatchQueue.main.asyncAfter(deadline: quiet) { [weak self] in
+        // A live resize lays the view out every frame: its tree goes once the resize stops. A view changing on every
+        // input (a drag) sends it at most every `RemoteLayerAccessibilityPacing.interval`. The time stays with drawing
+        // the frames.
+        if let wait = RemoteLayerAccessibilityPacing.wait(now: .now(), resizeQuiet: resizeQuiet, lastSent: accessibilitySent) {
+            DispatchQueue.main.asyncAfter(deadline: wait) { [weak self] in
                 self?.accessibilityPending = false
                 self?.contentChanged()
             }
@@ -550,7 +577,10 @@ public final class RemoteLayerHelper {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.accessibilityPending = false
-            if let tree = self.accessibility.treeIfChanged() { self.send(.accessibilityTree(.init(nodes: tree))) }
+            if let tree = self.accessibility.treeIfChanged() {
+                self.accessibilitySent = .now()
+                self.send(.accessibilityTree(.init(nodes: tree)))
+            }
         }
     }
 

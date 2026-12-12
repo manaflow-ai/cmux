@@ -197,7 +197,37 @@ final class SampleView: NSView, NSTextFieldDelegate {
         let stamp = String(format: "%.3f", ProcessInfo.processInfo.systemUptime.truncatingRemainder(dividingBy: 1000))
         lines.append("\(stamp) \(line)")
         if lines.count > 300 { lines.removeFirst(lines.count - 300) }
-        logView.string = lines.joined(separator: "\n")
+        unshownLines += 1
+        // Shown once per turn of the main run loop, however many lines came in it (a slider drag logs every value):
+        // the log is redrawn once a frame at most, not once a line.
+        guard unshownLines == 1 else { return }
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            // main-proof: blocks performed on RunLoop.main run on the main thread
+            MainActor.assumeIsolated { self?.showLog() }
+        }
+    }
+
+    private var unshownLines = 0
+
+    /// Appends the lines logged since the last time to the text view and drops the oldest past 300, instead of setting
+    /// its whole text: laying out 300 lines on every slider value took most of a frame.
+    private func showLog() {
+        guard unshownLines > 0, let storage = logView.textStorage else { return }
+        let fresh = lines.suffix(min(unshownLines, lines.count))
+        unshownLines = 0
+        let attributes: [NSAttributedString.Key: Any] = [.font: logView.font ?? .monospacedSystemFont(ofSize: 11, weight: .regular),
+                                                          .foregroundColor: NSColor.textColor]
+        storage.beginEditing()
+        storage.append(NSAttributedString(string: (storage.length == 0 ? "" : "\n") + fresh.joined(separator: "\n"), attributes: attributes))
+        let text = storage.string as NSString
+        var drop = 0
+        var count = 0
+        text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: [.byLines, .substringNotRequired, .reverse]) { _, _, enclosing, stop in
+            count += 1
+            if count > 300 { drop = NSMaxRange(enclosing); stop.pointee = true }
+        }
+        if drop > 0 { storage.deleteCharacters(in: NSRange(location: 0, length: drop)) }
+        storage.endEditing()
         logView.scrollToEndOfDocument(nil)
         onContent?()
     }
