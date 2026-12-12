@@ -132,6 +132,10 @@ async fn opencode_composer_permission_modes_are_local_policy_switches() {
         acpmux::server::Origin::LocalApp,
     ));
     let mut unproved = TestClient { tx: in_tx, rx: out_rx, next: 0 };
+    unproved
+        .request(method::INITIALIZE, json!({"protocolVersion": 1, "clientInfo": {"name": "unproved-app"}}))
+        .await
+        .unwrap();
     let denied = unproved
         .request(method::SESSION_SET_MODE, json!({"sessionId": id, "modeId": "cmux-opencode-ask"}))
         .await
