@@ -2519,7 +2519,11 @@ Mac's hostd) leave the device the way URLSession's do. No wire change; `cmux-mob
   allocation) but drops every datagram carrying a WireGuard message, bare or
   inside TURN over UDP. A tunnel that has no route (nothing from its peer
   authenticated) for 3 s on the dialing phone, 6 s on the answering Mac, from
-  its start or after a roam, takes a TURN allocation over TCP or TLS
+  its start or after a roam (1.5 s on the Mac from the start of a dial that
+  neither side brought a TURN relayed address to: the phone's allocation
+  missed the dial and the Mac's UDP looked open, so nothing but a direct
+  path can answer, and the phone's own TURN over TLS is not coming first),
+  takes a TURN allocation over TCP or TLS
   (timeline mark `wg_silent_turn_tls`) and announces it as a roam does,
   through signaling too (`wg-endpoints`), so the peer sends there. Until its
   next roam that side takes TURN over TCP or TLS only. A side already on TURN

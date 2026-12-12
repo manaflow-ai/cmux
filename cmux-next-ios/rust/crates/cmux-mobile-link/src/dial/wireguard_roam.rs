@@ -404,6 +404,29 @@ pub(super) const SILENT_TUNNEL_DIALER: Duration = Duration::from_secs(3);
 /// The same for the answering Mac, longer: the phone's own TURN over TLS
 /// usually fixes it first, and then the Mac needs none.
 pub(super) const SILENT_TUNNEL_ANSWER: Duration = Duration::from_secs(6);
+/// The answering Mac's first wait when neither side brought a TURN relayed
+/// address to the dial (the phone's offer named none, and the Mac's UDP
+/// looked open so it took none): only a direct path can carry the tunnel,
+/// and one that works answers a handshake repeated at 0.25 and 0.75 s. A
+/// phone behind a carrier NAT that no direct path crosses, whose own TURN
+/// allocation missed the dial, has nothing to fix it with: the Mac's TURN
+/// over TLS is the first relayed address either side gets, so it does not
+/// wait the 6 s out (2026-12-10, a phone in a moving car: every rebuild of
+/// the link took 6.0 to 6.9 s, 6.0 s of it this wait).
+pub(super) const SILENT_TUNNEL_ANSWER_NO_RELAYED: Duration = Duration::from_millis(1500);
+
+/// How long a tunnel that starts with no route waits before it takes TURN
+/// over TLS ([`Session::escalate_when_silent`]'s first wait). `any_relayed`:
+/// either side brought a TURN relayed address to the dial.
+pub(super) const fn silent_tunnel_first_wait(dialer: bool, any_relayed: bool) -> Duration {
+    if dialer {
+        SILENT_TUNNEL_DIALER
+    } else if any_relayed {
+        SILENT_TUNNEL_ANSWER
+    } else {
+        SILENT_TUNNEL_ANSWER_NO_RELAYED
+    }
+}
 
 /// What [`Session::escalate`] did.
 enum Escalated {
@@ -645,8 +668,9 @@ impl Session {
         }
     }
 
-    /// Watch `path` for a tunnel that hears nothing from its peer for `after`
-    /// while it has no route (from its start, or after a roam): UDP answers
+    /// Watch `path` for a tunnel that hears nothing from its peer while it has
+    /// no route (for `first` from its start, for `after` once a route came and
+    /// went or a roam held the first look): UDP answers
     /// (STUN, TURN's own requests) yet nothing carries WireGuard over it, as
     /// behind a firewall that drops WireGuard. Take TURN over TLS then and
     /// tell the peer (through signaling too, which still works), and keep to
@@ -655,6 +679,7 @@ impl Session {
     pub(super) fn escalate_when_silent(
         self: &Arc<Self>,
         mut path: watch::Receiver<LinkPath>,
+        first: Duration,
         after: Duration,
     ) {
         if super::super::turn::turn_servers(&self.options.ice_servers).1.is_none() {
@@ -663,6 +688,10 @@ impl Session {
         let weak = Arc::downgrade(self);
         let relay_shared = Arc::clone(&self.relay_shared);
         tokio::spawn(async move {
+            // The tunnel's start has its own wait (`silent_tunnel_first_wait`);
+            // a route lost later waits `after`.
+            let mut after = first.min(after);
+            let later = after.max(first);
             loop {
                 if path.wait_for(|path| *path == LinkPath::NoPath).await.is_err() {
                     return;
@@ -673,7 +702,8 @@ impl Session {
                 // (RelayClock::turn_window). TURN over TLS first, the relay only
                 // when that fails too.
                 let mut gather = relay_shared.gathering_turn();
-                let route = tokio::time::timeout(after, path.wait_for(|path| *path != LinkPath::NoPath))
+                let waited = std::mem::replace(&mut after, later);
+                let route = tokio::time::timeout(waited, path.wait_for(|path| *path != LinkPath::NoPath))
                     .await
                     .map(|changed| changed.is_ok());
                 match route {
@@ -685,7 +715,7 @@ impl Session {
                 if session.closed.load(Ordering::Relaxed) {
                     return;
                 }
-                match session.escalate(after).await {
+                match session.escalate(waited).await {
                     Escalated::Allocated => gather.allocated(),
                     Escalated::NotNeeded | Escalated::Failed => {}
                     Escalated::Roaming => {
@@ -1514,6 +1544,18 @@ mod tests {
             serde_json::from_str::<RoamMessage>(r#"{"t":"reach"}"#).unwrap(),
             RoamMessage::Reach { from: None, via: None }
         );
+    }
+
+    /// The answering Mac waits its 6 s only while a relayed address either
+    /// side brought may still carry the tunnel; with none it takes TURN over
+    /// TLS after 1.5 s. The dialing phone's wait is its own.
+    #[test]
+    fn the_answer_waits_less_for_a_dial_with_no_relayed_address() {
+        assert_eq!(silent_tunnel_first_wait(false, true), SILENT_TUNNEL_ANSWER);
+        assert_eq!(silent_tunnel_first_wait(false, false), SILENT_TUNNEL_ANSWER_NO_RELAYED);
+        assert_eq!(silent_tunnel_first_wait(true, true), SILENT_TUNNEL_DIALER);
+        assert_eq!(silent_tunnel_first_wait(true, false), SILENT_TUNNEL_DIALER);
+        assert!(SILENT_TUNNEL_ANSWER_NO_RELAYED < SILENT_TUNNEL_DIALER);
     }
 
     /// A relay clock whose tunnel started `ago`, with nothing heard.
