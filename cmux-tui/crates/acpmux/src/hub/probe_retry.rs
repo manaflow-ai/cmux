@@ -17,7 +17,10 @@
 //! started on it, ends the streak.
 //!
 //! A sign-in failure of a chat's start (`lifecycle_cold_start.rs`) is no probe: it is recorded at
-//! once, as before, so new chats stop routing to a signed-out harness.
+//! once, as before, so new chats stop routing to a signed-out harness. It is confirmed, not
+//! transient: a later probe that fails or times out leaves it standing (no checking), and only an
+//! answer (a probe that lists, a chat that starts) clears it. The views mark it
+//! `probeErrorConfirmed`, so a pane's stored catalog keeps it unavailable too.
 
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
@@ -54,6 +57,8 @@ pub(crate) enum AfterFailure {
 #[derive(Debug, Default)]
 pub(crate) struct ProbeRetries {
     failures: HashMap<String, usize>,
+    /// Harnesses whose chat start was refused (sign-in, auth): stands until an answer.
+    confirmed: std::collections::HashSet<String>,
 }
 
 impl ProbeRetries {
@@ -73,7 +78,18 @@ impl ProbeRetries {
 
     /// `harness` answered (a probe listed, a chat started): its streak ends. Whether it was checking.
     pub(crate) fn answered(&mut self, harness: &str) -> bool {
+        self.confirmed.remove(harness);
         self.failures.remove(harness).is_some_and(|n| n <= PROBE_RETRY_DELAYS.len())
+    }
+
+    /// A chat start of `harness` was refused (sign-in, auth): no probe failure clears it.
+    pub(crate) fn confirm(&mut self, harness: &str) {
+        self.confirmed.insert(harness.to_owned());
+    }
+
+    /// Whether `harness`'s recorded reason is a confirmed chat-start refusal.
+    pub(crate) fn confirmed(&self, harness: &str) -> bool {
+        self.confirmed.contains(harness)
     }
 
     /// A retry of `harness` is pending: unknown, not unavailable.
@@ -133,15 +149,19 @@ impl Hub {
             AfterFailure::Retry(tries) => {
                 let wait = delays[tries];
                 tracing::info!(agent = %harness, error = %reason, ?wait, "model probe failed; trying again");
-                // The harness reads as checking now: open pickers re-read and stop showing any
-                // older reason (a stale probeError) for it.
-                let stale = self
-                    .probe_errors
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(harness)
-                    .is_some();
-                if stale || tries == 0 {
+                // A confirmed chat-start refusal (sign-in, auth) is no transient failure: it stays
+                // unavailable while the retry runs, and only an answer clears it. Otherwise the
+                // harness reads as checking now: open pickers re-read and stop showing any older
+                // reason (a stale probeError) for it.
+                let confirmed = self.probe_error_confirmed(harness);
+                let stale = !confirmed
+                    && self
+                        .probe_errors
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(harness)
+                        .is_some();
+                if !confirmed && (stale || tries == 0) {
                     self.announce_harnesses().await;
                 }
                 let hub = self.clone();
@@ -154,6 +174,18 @@ impl Hub {
                 });
             }
         }
+    }
+
+    /// A chat start of `harness` was refused (sign-in, auth): recorded at once and confirmed, so no
+    /// later probe failure or timeout turns it into checking; only an answer clears it.
+    pub(super) async fn record_start_refusal(&self, harness: &str, error: String) {
+        self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).confirm(harness);
+        self.record_probe_error(harness, error).await;
+    }
+
+    /// Whether `harness`'s `probeError` is a confirmed chat-start refusal (`probeErrorConfirmed`).
+    pub(crate) fn probe_error_confirmed(&self, harness: &str) -> bool {
+        self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).confirmed(harness)
     }
 
     /// Whether `harness` is between a failed probe and its retry (`probeChecking`).

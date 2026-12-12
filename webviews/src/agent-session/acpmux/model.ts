@@ -1720,6 +1720,9 @@ export type AcpmuxSnapshot = {
     unavailable?: string;
     /** `unavailable` is only a failed model probe (timeout, rate limit): the harness may run. */
     probeFailed?: boolean;
+    /** `unavailable` is a confirmed chat-start refusal (sign-in, auth: `probeErrorConfirmed`): no
+     * stored catalog turns it into checking; only acpmux's answer clears it. */
+    refusalConfirmed?: true;
     /** acpmux is retrying a failed model probe (`probeChecking`, hub/probe_retry.rs): unknown, never
      * unavailable. The picker says Checking… */
     checking?: true;

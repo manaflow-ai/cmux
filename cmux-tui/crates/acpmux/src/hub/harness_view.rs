@@ -52,6 +52,9 @@ impl Hub {
                 }
                 if let Some(r) = self.probe_errors.lock().unwrap().get(name) {
                     o.insert("probeError".into(), json!(r));
+                    if self.probe_error_confirmed(name) {
+                        o.insert("probeErrorConfirmed".into(), json!(true));
+                    }
                 } else if self.probe_checking(name) {
                     o.insert("probeChecking".into(), json!(true));
                 }

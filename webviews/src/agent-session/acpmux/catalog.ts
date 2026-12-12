@@ -85,10 +85,10 @@ export class HarnessCatalogCache {
 /// failed, or was being retried, when it was stored is unknown now, so it reads as checking, never
 /// as the stored "Unavailable" (Leo 2026-12-12: "eliminate the sometimes a harness showing as
 /// unavailable bug"). A launcher refusal (`unavailable` without `probeFailed`) is acpmux's config
-/// and stays.
+/// and stays, and so does a confirmed chat-start refusal (`refusalConfirmed`: sign-in, auth).
 export function unknownUntilFetched(catalog: HarnessCatalog): HarnessCatalog {
   return catalog.map((entry) => {
-    if (!entry.probeFailed) return entry;
+    if (!entry.probeFailed || entry.refusalConfirmed) return entry;
     const { unavailable: _unavailable, probeFailed: _probeFailed, ...rest } = entry;
     return { ...rest, checking: true as const };
   });

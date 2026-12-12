@@ -1164,18 +1164,48 @@ async fn an_answer_ends_the_checking_streak() {
     assert!(!hub.probe_checking("acme"));
 }
 
-/// A reason recorded earlier (a chat's sign-in failure) does not pin the harness unavailable
-/// while a later probe of it is being retried: the retry decides.
+/// A confirmed chat-start refusal (a sign-in failure) is no transient failure: a later probe
+/// that times out leaves it unavailable, never checking. Only an answer (a probe that lists, a
+/// chat that starts) clears it.
 #[tokio::test]
-async fn an_older_reason_gives_way_to_a_retry_in_flight() {
+async fn a_confirmed_auth_error_stays_unavailable_through_a_probe_timeout() {
     use super::super::probe_retry::ProbeKind;
     let hub = hub(&["acme-acp"]);
-    hub.record_probe_error("acme", "Authentication required".into()).await;
+    hub.record_start_refusal("acme", "Authentication required".into()).await;
+    let hour = std::time::Duration::from_secs(3600);
+    let mut changes = hub.subscribe_harness_changes();
+    hub.probe_failed_after(
+        "acme",
+        "the model probe timed out after 60 s".into(),
+        ProbeKind::Acp,
+        [hour; 2],
+    )
+    .await;
+    assert!(changes.try_recv().is_err(), "nothing changed for open pickers");
+    let row = acme_row(&hub).await;
+    assert_eq!(row["probeError"], json!("Authentication required"));
+    assert_eq!(row["probeErrorConfirmed"], json!(true));
+    assert!(row.get("probeChecking").is_none(), "{row}");
+    hub.probe_failed_after("acme", "network".into(), ProbeKind::Acp, [hour; 2]).await;
+    assert_eq!(acme_row(&hub).await["probeError"], json!("Authentication required"));
+
+    hub.clear_probe_error("acme").await;
+    let row = acme_row(&hub).await;
+    assert!(row.get("probeError").is_none() && row.get("probeChecking").is_none(), "{row}");
+    assert!(!hub.probe_error_confirmed("acme"));
+}
+
+/// A timeout on a harness with no confirmed error reads as checking, with no `probeError` or
+/// `probeErrorConfirmed`, and is probed again.
+#[tokio::test]
+async fn a_timeout_with_no_confirmed_error_reads_checking() {
+    use super::super::probe_retry::ProbeKind;
+    let hub = hub(&["acme-acp"]);
     let hour = std::time::Duration::from_secs(3600);
     hub.probe_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
     let row = acme_row(&hub).await;
     assert_eq!(row["probeChecking"], json!(true));
-    assert!(row.get("probeError").is_none(), "{row}");
+    assert!(row.get("probeError").is_none() && row.get("probeErrorConfirmed").is_none(), "{row}");
 }
 
 /// A harness whose probe failed is probed again on the next read (a picker open) a minute after,

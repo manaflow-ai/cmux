@@ -424,6 +424,10 @@ impl Hub {
             }
             if let Some(reason) = probe_errors.get(name) {
                 entry.set("probeError", json!(reason));
+                if self.probe_error_confirmed(name) {
+                    // A chat start was refused (sign-in): it stands until an answer, never checking.
+                    entry.set("probeErrorConfirmed", json!(true));
+                }
             } else if self.probe_checking(name) {
                 // A failed probe is being retried (`probe_retry.rs`): unknown, not unavailable.
                 entry.set("probeChecking", json!(true));

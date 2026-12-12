@@ -52,3 +52,22 @@ test("a stored catalog's failed probe draws as checking until acpmux answers", (
   expect(read?.catalog[0]?.checking).toBe(true);
   expect(read?.catalog[0]?.unavailable).toBeUndefined();
 });
+
+test("a confirmed chat-start auth error stays unavailable, live and stored", () => {
+  const [entry] = mergeModelCatalog(names, {
+    harnesses: [
+      {
+        harness: "opencode",
+        models: [],
+        probeError: "Authentication required",
+        probeErrorConfirmed: true,
+      },
+    ],
+  });
+  expect(entry?.unavailable).toBe("Authentication required");
+  expect(entry?.refusalConfirmed).toBe(true);
+  expect(entry?.checking).toBeUndefined();
+  const [stored] = unknownUntilFetched([entry!]);
+  expect(stored?.unavailable).toBe("Authentication required");
+  expect(stored?.checking).toBeUndefined();
+});
