@@ -1110,6 +1110,105 @@ async fn an_updated_harness_shows_its_new_reasoning_levels_without_a_restart() {
     assert_eq!(levels(&hub).unwrap(), ["low", "medium", "high", "xhigh"]);
 }
 
+/// Leo 2026-12-12: "eliminate the sometimes a harness showing as unavailable bug". One failed
+/// background probe (a 60 s timeout on a loaded Mac, a CLI mid-update) marked a working harness
+/// unavailable until a read 15 min later. Now it reads as checking, with no `probeError`, while
+/// its retry waits; the retry here never fires (an hour's wait).
+#[tokio::test]
+async fn a_failed_probe_reads_checking_not_unavailable_while_its_retry_waits() {
+    use super::super::probe_retry::ProbeKind;
+    let hub = hub(&["acme-acp"]);
+    let hour = std::time::Duration::from_secs(3600);
+    let mut changes = hub.subscribe_harness_changes();
+    hub.probe_failed_after(
+        "acme",
+        "the model probe timed out after 60 s".into(),
+        ProbeKind::Acp,
+        [hour; 2],
+    )
+    .await;
+    assert!(changes.try_recv().is_ok(), "open pickers hear it is checking");
+    let row = acme_row(&hub).await;
+    assert_eq!(row["probeChecking"], json!(true));
+    assert!(row.get("probeError").is_none(), "{row}");
+    assert!(hub.probe_errors.lock().unwrap().is_empty());
+}
+
+/// A failure that outlasts every try stands as `probeError`, and is no longer checking.
+#[tokio::test]
+async fn a_failure_past_every_retry_stands() {
+    use super::super::probe_retry::{PROBE_RETRY_DELAYS, ProbeKind};
+    let hub = hub(&["acme-acp"]);
+    let hour = std::time::Duration::from_secs(3600);
+    for _ in 0..=PROBE_RETRY_DELAYS.len() {
+        hub.probe_failed_after("acme", "signed out".into(), ProbeKind::Acp, [hour; 2]).await;
+    }
+    let row = acme_row(&hub).await;
+    assert_eq!(row["probeError"], json!("signed out"));
+    assert!(row.get("probeChecking").is_none(), "{row}");
+}
+
+/// An answer (a probe that lists, a chat that starts) ends a checking streak at once, and
+/// watchers hear the harness is ready.
+#[tokio::test]
+async fn an_answer_ends_the_checking_streak() {
+    use super::super::probe_retry::ProbeKind;
+    let hub = hub(&["acme-acp"]);
+    let hour = std::time::Duration::from_secs(3600);
+    hub.probe_failed_after("acme", "network".into(), ProbeKind::Acp, [hour; 2]).await;
+    let mut changes = hub.subscribe_harness_changes();
+    hub.clear_probe_error("acme").await;
+    assert!(changes.try_recv().is_ok(), "the picker re-reads: no longer checking");
+    let row = acme_row(&hub).await;
+    assert!(row.get("probeChecking").is_none() && row.get("probeError").is_none(), "{row}");
+    assert!(!hub.probe_checking("acme"));
+}
+
+/// A reason recorded earlier (a chat's sign-in failure) does not pin the harness unavailable
+/// while a later probe of it is being retried: the retry decides.
+#[tokio::test]
+async fn an_older_reason_gives_way_to_a_retry_in_flight() {
+    use super::super::probe_retry::ProbeKind;
+    let hub = hub(&["acme-acp"]);
+    hub.record_probe_error("acme", "Authentication required".into()).await;
+    let hour = std::time::Duration::from_secs(3600);
+    hub.probe_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
+    let row = acme_row(&hub).await;
+    assert_eq!(row["probeChecking"], json!(true));
+    assert!(row.get("probeError").is_none(), "{row}");
+}
+
+/// A harness whose probe failed is probed again on the next read (a picker open) a minute after,
+/// not `LIVE_MAX_AGE` (15 min) after; a healthy one keeps the 15 min.
+#[tokio::test]
+async fn a_failed_harness_is_reprobed_on_read_after_a_minute() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "opencode": {"argv": ["opencode", "acp"]},
+    }));
+    let t0 = std::time::Instant::now();
+    hub.acp_ages.lock().unwrap().started("antigravity", t0);
+    hub.acp_ages.lock().unwrap().started("opencode", t0);
+    hub.probe_errors.lock().unwrap().insert("opencode".into(), "timed out".into());
+    let minute = t0 + super::super::probe_retry::FAILED_REPROBE_AGE;
+    assert_eq!(
+        hub.stale_acp_probes(minute).await,
+        std::collections::BTreeSet::from(["opencode".to_owned()])
+    );
+    assert!(hub.stale_acp_probes(minute).await.is_empty(), "one probe per read");
+}
+
+async fn acme_row(hub: &Hub) -> Value {
+    let catalog = hub.models_catalog().await;
+    catalog["harnesses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|h| h["harness"] == "acme")
+        .cloned()
+        .expect("acme row")
+}
+
 #[tokio::test]
 async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launch() {
     let hub = hub(&["/usr/bin/muse", "acp"]);
