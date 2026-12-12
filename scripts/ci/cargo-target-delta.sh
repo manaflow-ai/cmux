@@ -136,6 +136,60 @@ drop_stale_sessions() { # <file list, one path per line, sorted>
   mv -f "$1.kept" "$1"
 }
 
+# CARGO_DELTA_UNITS (space-separated files of `cargo --message-format=json` output from this run's builds): of the
+# files apply copied, keep only those of a unit some build here used, built or found fresh. A unit is its 16-hex hash
+# (.fingerprint/<pkg>-<hash>/, deps/<name>-<hash>.*, build/<pkg>-<hash>/), the same hash the paths in Cargo's
+# compiler-artifact and build-script-executed lines carry. Without it every unit any earlier seed built came along
+# for good: Cargo never deletes a unit whose hash moved, and pack re-packed every applied file. The clippy seed for
+# inputs a0882faa25fd00a7 grew to 12,197 units (4,831 of them acpmux's: 13 hashes of each of its 376 targets),
+# 83,833 files, 3.6 GB; its readers spent 190-222 s restoring it (compile jobs 142293025300, 142353378988,
+# 2026-12-01) against 32 s for a one-generation 18,919-file delta (142351221136). A file outside any unit is kept,
+# and with no usable list nothing is dropped: a unit left out only costs a reader a rebuild, never correctness.
+keep_used_units() { # stdin: applied paths; stdout: the kept ones
+  local -a sources=()
+  local f
+  for f in ${CARGO_DELTA_UNITS:-}; do [[ -f "$f" && ! -L "$f" ]] && sources+=("$f"); done
+  if (( ${#sources[@]} == 0 )); then cat; return 0; fi
+  python3 -I -c '
+import json, re, sys
+HASH = re.compile(r"-([0-9a-f]{16})(?=[./]|$)")
+UNIT = re.compile(r"(?:^|/)(?:\.fingerprint|build|incremental)/[^/]+-([0-9a-f]{16})(?:/|$)"
+                  r"|(?:^|/)(?:deps|examples)/[^/]*-([0-9a-f]{16})(?:\.[^/]*)?$")
+used = set()
+for source in sys.argv[1:]:
+    with open(source, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if not line.startswith("{"):
+                continue
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(item, dict) or item.get("reason") not in ("compiler-artifact", "build-script-executed"):
+                continue
+            paths = list(item.get("filenames") or []) + [item.get("executable") or "", item.get("out_dir") or ""]
+            for path in paths:
+                if isinstance(path, str):
+                    used.update(HASH.findall(path))
+dropped = 0
+units = set()
+for path in sys.stdin:
+    path = path.rstrip("\n")
+    match = UNIT.search(path)
+    unit = match and (match.group(1) or match.group(2))
+    if used and unit and unit not in used:
+        dropped += 1
+        units.add(unit)
+        continue
+    print(path)
+if used:
+    print(f"cargo delta: this run used {len(used)} units; left out {dropped} applied files of {len(units)} units it did not use",
+          file=sys.stderr)
+else:
+    print("cargo delta: CARGO_DELTA_UNITS named no unit; every applied file kept", file=sys.stderr)
+' "${sources[@]}"
+}
+
 pack() {
   if [[ ! -f "$stamp" ]]; then
     echo "cargo delta: no stamp $stamp (apply did not run); nothing packed"
@@ -156,7 +210,7 @@ pack() {
     (cd "$target" && find . \( -type f -o -type l \) \( -newer "$stamp" -o \( -path '*/incremental/*' -cnewer "$stamp" \) \) -printf '%P\n')
     [[ ! -f "$list" ]] || while IFS= read -r path; do
       [[ -n "$path" && ( -f "$target/$path" || -L "$target/$path" ) ]] && printf '%s\n' "$path"
-    done < "$list"
+    done < "$list" | keep_used_units
   } | grep -v -x -e "$manifest_name" -e "$source_name" -e '.cmux-testbox-cpu' | sort -u > "$files" || true
   drop_stale_sessions "$files"
   if [[ -s "$files" ]]; then

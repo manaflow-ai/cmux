@@ -111,6 +111,14 @@ jobs:
       - name: Record the job's deadline
         run: echo "JOB_END_EPOCH=$(( $(date +%s) + 55 * 60 ))" >> "$GITHUB_ENV"
 
+      # Every clippy run below appends the units Cargo used (built or fresh) here, and pack keeps only those of the
+      # units the delta it applied carried (cargo-target-delta.sh keep_used_units). Without it the delta never shed a
+      # unit whose hash had moved, and grew to 83,833 files a reader spent 190-222 s restoring.
+      - name: Start the list of units this run uses
+        run: |
+          : > "$RUNNER_TEMP/clippy-seed-units.jsonl"
+          echo "CMUX_CARGO_UNITS_OUT=$RUNNER_TEMP/clippy-seed-units.jsonl" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -295,6 +303,9 @@ jobs:
       - name: Pack the workspace delta
         id: pack
         if: ${{ steps.cargo-home.outputs.ok == 'true' && !startsWith(runner.name, 'fsr-') }}
+        env:
+          # The panic ratchet writes its own JSON (cmux-tui-clippy-changed.py panic_ratchet); the other runs tee theirs.
+          CARGO_DELTA_UNITS: ${{ runner.temp }}/clippy-seed-units.jsonl ${{ runner.temp }}/panic-clippy.jsonl
         run: |
           set -euo pipefail
           bash scripts/ci/cargo-target-delta.sh pack "$CARGO_TARGET_DIR" "$RUNNER_TEMP/clippy-seed.stamp" \
