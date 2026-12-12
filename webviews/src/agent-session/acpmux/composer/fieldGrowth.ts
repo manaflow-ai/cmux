@@ -134,6 +134,16 @@ export function growthHoldsText(scroller: HTMLElement): boolean {
   return motion !== undefined && !motion.reveal;
 }
 
+/** Puts back the effect `follow` took off `animation` to read the field's natural height, on the clock
+ *  it ran on. An animation with no effect is finished: it holds its current time and drops its start
+ *  time, so given its effect back it played on from a new start resolved a frame later. Each same-end
+ *  call mid-move (a tile's render, a key on the same line) drew one still frame: the composer rose
+ *  15.9 px, held a frame, then rose 85 px more (oneMotion.ts `restart`, composer-moves-as-one). */
+function reattach(animation: Animation, effect: AnimationEffect | null, startTime: CSSNumberish | null): void {
+  animation.effect = effect;
+  if (startTime !== null && animation.startTime !== startTime) animation.startTime = startTime;
+}
+
 /** Keyframes and timing of a move from `from` to `to` px on `arm`, over at most `remaining` ms. */
 function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?: number) {
   const frame = (height: number): Keyframe => ({ height: `${height}px` });
@@ -350,10 +360,11 @@ export function fieldGrowth(external: () => boolean): Plugin {
         // Measure with the effect detached. A second keystroke on the same line must leave the
         // original Animation intact, including its listeners and the transcript following it.
         const effect = running?.animation.effect;
+        const startTime = running?.animation.startTime ?? null;
         if (running) running.animation.effect = null;
         const to = measuredTo ?? field.getBoundingClientRect().height;
         if (running?.ridden && Math.abs(to - running.to) < 0.5) {
-          running.animation.effect = effect ?? null;
+          reattach(running.animation, effect ?? null, startTime);
           return;
         }
         shown = to;
@@ -367,7 +378,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const full = arm !== "instant" && motionMode(field.ownerDocument) === "full";
         const moves = full && !outside;
         if (running && moves && Math.abs(to - running.to) < 0.5) {
-          running.animation.effect = effect ?? null;
+          reattach(running.animation, effect ?? null, startTime);
           field.scrollTop = running.reveal ? scrolled : 0;
           if (afterLayout) holdFirstFrame(field, from / scale);
           return;
