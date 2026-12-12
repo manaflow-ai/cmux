@@ -86,7 +86,7 @@ struct AgentTabContent {
         let newTab = view.map { $0.model.newTab != nil } ?? pane.services.agentTabs.isNewTabPage(key)
         // A New Tab page with no saved image of its own draws the last New Tab frame (cx-ec99), one
         // in Chromium too: that page lies outside the window until it painted (``AgentPaneView/holdChromiumPageUntilPainted()``).
-        let newTabFrame = { (view?.model.newTab).flatMap { AgentPaneNewTabFrame.shared.cover(size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance, screen: $0) } }
+        let newTabFrame = { (view?.model.newTab).flatMap { AgentPaneNewTabFrame.shared.cover(in: paneView, size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance, screen: $0) } }
         let saved = { images.takeCoveringPicture(images.slot(key, machine: pane.daemon.machineID), newTab: newTab, size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance, in: paneView) }
         let picture = { saved() ?? newTabFrame() }
         if paneView.launchImageView == nil, let picture = picture() { paneView.showLaunchImage(picture.image, at: picture.page) } else if paneView.launchImageView == nil {

@@ -9,7 +9,9 @@ extension AgentPaneView {
     /// Keeps this view's page clear until its next frame; `drawn` runs then, in the transaction that shows it.
     /// A page whose frame is never reported (a hung web process) shows after `limit` all the same.
     /// `overPicture`: the page's picture stands in under this view until then, so the chat's ground stays out too.
-    public func hideMovedPage(limit: Duration = .seconds(3), overPicture: Bool = false, until drawn: @escaping () -> Void) {
+    /// `rethemed`: the page moved under another theme. The frame asked here is asked before the move gives it that
+    /// theme, so it can still draw the old one: the page then shows after the next frame, asked once it has it.
+    public func hideMovedPage(limit: Duration = .seconds(3), overPicture: Bool = false, rethemed: Bool = false, until drawn: @escaping () -> Void) {
         pageContent.alphaValue = 0
         if overPicture { ground.isHidden = true }
         let deadline = DemandTimer(owner: "newTab.moveCover.deadline")
@@ -17,13 +19,19 @@ extension AgentPaneView {
             withExtendedLifetime(deadline) {}
             self?.revealMovedPage()
         }
-        redraw.afterNextFrame { [weak self] in
+        let show = { [weak self] in
             deadline.cancel()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             self?.revealMovedPage()
             drawn()
             CATransaction.commit()
+        }
+        redraw.afterNextFrame { [weak self] in
+            guard rethemed, let self else { return show() }
+            // In its pane by now: the theme of where it is goes to the page (nothing when the move sent it already).
+            applyTheme()
+            redraw.afterNextFrame { show() }
         }
     }
 
