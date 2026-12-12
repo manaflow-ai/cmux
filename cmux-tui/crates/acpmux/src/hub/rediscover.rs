@@ -22,6 +22,9 @@ impl Hub {
     /// in a loop; free when the head resolves, and a name discovery never adds (a typo, a
     /// profile this host was never given) keeps its refusal at once.
     pub(super) async fn rediscover_head(&self, harness: Option<&str>, preset: Option<&str>) {
+        // The startup's reload after the login environment runs beside the first starts; one
+        // it can change waits for it (`startup.rs`).
+        self.wait_login_catalog(harness, preset).await;
         if crate::harness_fixture::active().is_some() {
             return;
         }
