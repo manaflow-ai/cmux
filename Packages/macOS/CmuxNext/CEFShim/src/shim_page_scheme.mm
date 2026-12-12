@@ -58,14 +58,13 @@ class DynamicResource : public CefResourceHandler {
     response_length = streaming_ ? stream_.length : static_cast<int64_t>(body_.size());
   }
   bool Read(void* data_out, int bytes_to_read, int& bytes_read, CefRefPtr<CefResourceReadCallback> callback) override;
-  // CEF skips a Range request's answer to its first byte before reading it (PlanPageSkip): a ranged
-  // answer already starts there.
+  // CEF skips a Range request's answer to its first byte before reading it (PlanPageSkip): a 206
+  // that starts at that byte is already there; any other answer fails the skip, as before.
   bool Skip(int64_t bytes_to_skip, int64_t& bytes_skipped, CefRefPtr<CefResourceSkipCallback>) override {
     std::lock_guard<std::mutex> lock(mutex_);
-    const PageSkip skip = PlanPageSkip(status_, bytes_to_skip, static_cast<int64_t>(body_.size() - offset_));
-    offset_ += static_cast<size_t>(skip.consumed);
-    bytes_skipped = skip.skipped > 0 ? skip.skipped : -2;  // net::ERR_FAILED
-    return skip.skipped > 0;
+    const int64_t skipped = PlanPageSkip(status_, range_headers_, bytes_to_skip);
+    bytes_skipped = skipped > 0 ? skipped : -2;  // net::ERR_FAILED
+    return skipped > 0;
   }
   void Cancel() override;
 
