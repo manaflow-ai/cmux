@@ -358,7 +358,6 @@
 {"file":"agent-session/acpmux/run-board/styles.css","kind":"spacing","property":"padding","values":{"26px 28px 16px":1,"15px 14px 0":1,"3px":1,"5px 10px":1,"6px 0 6px 12px":1,"10px 14px":1,"19px 12px":1,"22px":2,"10px":1,"6px 12px":1,"26px 34px":1,"20px 16px":1,"17px 16px":1,"12px 14px":1,"7px 10px":1,"20px":1,"18px":1}}
 {"file":"agent-session/acpmux/run-board/styles.css","kind":"spacing","property":"padding-block","values":{"10px":1}}
 {"file":"agent-session/acpmux/run-board/styles.css","kind":"token-copy","property":"gap","values":{"2px":1}}
-{"file":"agent-session/acpmux/run-board/variants/compare/styles.css","kind":"easing","property":"transition","values":{"border-color var(--cmux-motion-micro, 120ms) ease, box-shadow var(--cmux-motion-micro, 120ms) ease":1}}
 {"file":"agent-session/acpmux/run-board/variants/compare/styles.css","kind":"font-weight","property":"font-weight","values":{"450":1,"520":3,"530":1,"550":7,"570":2,"650":2}}
 {"file":"agent-session/acpmux/run-board/variants/compare/styles.css","kind":"height","property":"height","values":{"7px":1,"2px":1,"1px":1,"4px":1}}
 {"file":"agent-session/acpmux/run-board/variants/compare/styles.css","kind":"height","property":"min-height","values":{"30px":1,"128px":1,"34px":1,"300px":1,"220px":1,"268px":1}}
@@ -536,7 +535,6 @@
 {"file":"agent-session/acpmux/turnChanges/turnChanges.css","kind":"height","property":"height","values":{"22px":3}}
 {"file":"agent-session/acpmux/turnChanges/turnChanges.css","kind":"height","property":"min-height","values":{"22px":1}}
 {"file":"agent-session/acpmux/turnChanges/turnChanges.css","kind":"token-copy","property":"outline","values":{"1.5px":1}}
-{"file":"agent-session/acpmux/WhereMenu.gallery.tsx","kind":"spacing","property":"padding-top","values":{"360px":1}}
 {"file":"agent-session/guest/guest.css","kind":"font-weight","property":"font-weight","values":{"500":1}}
 {"file":"agent-session/guest/guest.css","kind":"token-copy","property":"outline","values":{"1.5px":3}}
 {"file":"gallery/fixtures/inlineChips.gallery.css","kind":"font-weight","property":"font-weight","values":{"500":1}}
@@ -547,7 +545,6 @@
 {"file":"gallery/fixtures/VisualMediaBoard.css","kind":"color","property":"color","values":{"#fff":3}}
 {"file":"gallery/fixtures/VisualMediaBoard.css","kind":"color","property":"text-shadow","values":{"0 1px 4px #000":2}}
 {"file":"gallery/fixtures/VisualMediaBoard.css","kind":"duration","property":"transition","values":{"opacity .15s ease-out":1}}
-{"file":"gallery/fixtures/VisualMediaBoard.css","kind":"easing","property":"transition","values":{"opacity var(--cmux-motion-standard, 180ms) ease-out":1}}
 {"file":"gallery/fixtures/VisualMediaBoard.css","kind":"height","property":"height","values":{"1px":1}}
 {"file":"gallery/fixtures/VisualMediaBoard.css","kind":"height","property":"min-height","values":{"30px":1}}
 {"file":"gallery/fixtures/VisualMediaBoard.css","kind":"radius","property":"border-radius","values":{"5px":1}}
@@ -607,7 +604,7 @@
 {"file":"optchat-inspector/styles.css","kind":"spacing","property":"padding-top","values":{"1px":1}}
 {"file":"optchat-inspector/styles.css","kind":"token-copy","property":"gap","values":{"2px":1}}
 {"file":"optchat-inspector/styles.css","kind":"token-copy","property":"padding","values":{"2px":3}}
-{"file":"pages/apps/styles.css","kind":"easing","property":"transition","values":{"border-color var(--cmux-motion-micro, 120ms) ease, background var(--cmux-motion-micro, 120ms) ease, transform var(--cmux-motion-micro, 120ms) ease":1,"transform var(--cmux-motion-micro) ease":1}}
+{"file":"pages/apps/styles.css","kind":"easing","property":"transition","values":{"transform var(--cmux-motion-micro) ease":1,"border-color var(--cmux-motion-micro, 120ms) ease, background var(--cmux-motion-micro, 120ms) ease, transform var(--cmux-motion-micro, 120ms) ease":1}}
 {"file":"pages/apps/styles.css","kind":"font-weight","property":"font-weight","values":{"500":4,"650":1,"700":1}}
 {"file":"pages/apps/styles.css","kind":"height","property":"height","values":{"13px":1,"44px":1,"9px":1,"11px":1,"220px":1,"18px":1,"14px":1,"112px":1}}
 {"file":"pages/apps/styles.css","kind":"height","property":"min-height","values":{"150px":1,"220px":2,"180px":1}}
@@ -638,7 +635,6 @@
 {"file":"pages/changelog/styles.css","kind":"token-copy","property":"padding","values":{"2px":3}}
 {"file":"pages/changelog/updatedCardDrag.gallery.tsx","kind":"color","property":"background","values":{"#2a2a2a":1}}
 {"file":"pages/changelog/updatedCardDrag.gallery.tsx","kind":"color","property":"color","values":{"#d4d4d4":1}}
-{"file":"pages/changelog/updateSurfaces.css","kind":"easing","property":"transition","values":{"color var(--cmux-motion-micro, 120ms) ease-out":1,"opacity var(--cmux-motion-micro, 120ms) ease-out":1}}
 {"file":"pages/changelog/updateSurfaces.css","kind":"font-weight","property":"font-weight","values":{"500":2}}
 {"file":"pages/changelog/updateSurfaces.css","kind":"height","property":"height","values":{"18px":1}}
 {"file":"pages/changelog/updateSurfaces.css","kind":"radius","property":"border-radius","values":{"var(--cmux-sidebar-card-radius, 10px)":1}}
@@ -658,7 +654,6 @@
 {"file":"pages/cloud/styles.css","kind":"spacing","property":"padding","values":{"18px var(--page-edge) 10px":1,"8px 10px":1,"6px 10px":1,"0 18px 24px":1,"14px 0 6px":1,"10px 12px":1,"3px 10px":1,"2px 6px":1,"14px 0 4px":1,"3px 8px":1,"3px 0":1,"1px 6px":1,"6px 8px":2,"20px var(--page-edge) 28px":1,"24px 28px":1,"6px 14px":1,"14px 14px 12px":1,"3px 14px":1,"20px":1}}
 {"file":"pages/cloud/styles.css","kind":"spacing","property":"padding-top","values":{"14px":1,"6px":2}}
 {"file":"pages/cloud/styles.css","kind":"token-copy","property":"padding","values":{"2px":1}}
-{"file":"pages/debug-settings/styles.css","kind":"easing","property":"transition","values":{"transform var(--cmux-motion-micro, 120ms) ease":1}}
 {"file":"pages/debug-settings/styles.css","kind":"height","property":"height","values":{"6px":1,"1px":1,"22px":1,"18px":1,"14px":1,"10px":1}}
 {"file":"pages/debug-settings/styles.css","kind":"height","property":"min-height","values":{"26px":1}}
 {"file":"pages/debug-settings/styles.css","kind":"radius","property":"border-radius","values":{"5px":2,"9px":1}}
@@ -897,8 +892,6 @@
 {"file":"ui/Select.gallery.css","kind":"height","property":"min-height","values":{"200px":1}}
 {"file":"ui/Select.gallery.css","kind":"radius","property":"border-radius","values":{"7px":1}}
 {"file":"ui/Select.gallery.css","kind":"spacing","property":"padding","values":{"36px 24px":1,"7px 10px":1}}
-{"file":"ui/srOnly.css","kind":"height","property":"height","values":{"1px":1}}
-{"file":"ui/srOnly.css","kind":"spacing","property":"margin","values":{"-1px":1}}
 {"file":"ui/StatusGlyph.gallery.css","kind":"spacing","property":"gap","values":{"6px":1}}
 {"file":"ui/StatusGlyph.gallery.css","kind":"spacing","property":"padding","values":{"6px 10px":1}}
 {"file":"ui/ThemeBall.gallery.tsx","kind":"spacing","property":"gap","values":{"10px":2}}
@@ -926,3 +919,10 @@
 {"file":"viewer-empty/styles.css","kind":"height","property":"height","values":{"13px":1,"30px":1}}
 {"file":"viewer-empty/styles.css","kind":"height","property":"min-height","values":{"132px":1}}
 {"file":"viewer-empty/styles.css","kind":"spacing","property":"padding","values":{"0 1px":1,"1px 3px":1}}
+{"file":"agent-session/acpmux/WhereMenu.gallery.tsx","kind":"spacing","property":"padding-top","values":{"360px":1}}
+{"file":"agent-session/acpmux/run-board/variants/compare/styles.css","kind":"easing","property":"transition","values":{"border-color var(--cmux-motion-micro, 120ms) ease, box-shadow var(--cmux-motion-micro, 120ms) ease":1}}
+{"file":"gallery/fixtures/VisualMediaBoard.css","kind":"easing","property":"transition","values":{"opacity var(--cmux-motion-standard, 180ms) ease-out":1}}
+{"file":"pages/changelog/updateSurfaces.css","kind":"easing","property":"transition","values":{"color var(--cmux-motion-micro, 120ms) ease-out":1,"opacity var(--cmux-motion-micro, 120ms) ease-out":1}}
+{"file":"pages/debug-settings/styles.css","kind":"easing","property":"transition","values":{"transform var(--cmux-motion-micro, 120ms) ease":1}}
+{"file":"ui/srOnly.css","kind":"height","property":"height","values":{"1px":1}}
+{"file":"ui/srOnly.css","kind":"spacing","property":"margin","values":{"-1px":1}}
