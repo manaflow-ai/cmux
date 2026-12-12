@@ -38,6 +38,7 @@ struct AntigravityHookSessionSnapshotRestoreTests {
                 "source": "agent-hook",
             ],
             "isRestorable": true,
+            "lastModelName": "Gemini 4 Neon",
             "updatedAt": 1_780_000_000.0,
         ]
         let store = try JSONSerialization.data(
@@ -82,5 +83,11 @@ struct AntigravityHookSessionSnapshotRestoreTests {
             .replacingOccurrences(of: "'", with: "'\\''")
         #expect(resumeCommand.contains(escapedConversation))
         #expect(resumeCommand.contains(escapedPermissionFlag))
+        // The hook-observed model must thread from the store record into the
+        // snapshot and back out as `--model` on the rendered resume command
+        // (https://github.com/manaflow-ai/cmux/issues/69923).
+        let escapedModelFlag = "'--model' 'Gemini 4 Neon'"
+            .replacingOccurrences(of: "'", with: "'\\''")
+        #expect(resumeCommand.contains(escapedModelFlag))
     }
 }

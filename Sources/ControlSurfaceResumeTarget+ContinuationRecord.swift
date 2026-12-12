@@ -17,6 +17,7 @@ extension TerminalController {
             ?? agent.workingDirectory
             ?? launchCommand?.workingDirectory
         let permissionMode = binding?.permissionMode ?? agent.permissionMode
+        let modelName = binding?.modelName ?? agent.modelName
         let mode: AgentRestoreRequestMode = agent.kind.restoreMode == .relaunchCommand
             ? .relaunchAgent
             : .resumeAgent
@@ -24,7 +25,8 @@ extension TerminalController {
             ? agent.preparedResumeArguments(
                 launchCommand: launchCommand,
                 workingDirectory: workingDirectory,
-                observedPermissionMode: permissionMode
+                observedPermissionMode: permissionMode,
+                observedModelName: modelName
             )
             : nil
         let forkArguments = agent.preparedForkArguments(
@@ -55,7 +57,8 @@ extension TerminalController {
             forkArgumentsWorkingDirectory: forkArguments == nil ? nil : workingDirectory,
             legacyForkCommand: agent.forkCommand(
                 restoringWorkingDirectory: workingDirectory
-            )
+            ),
+            modelName: modelName
         )
     }
 
@@ -114,7 +117,8 @@ extension TerminalController {
             legacyCommand: compatibilityBinding?.inlineStartupInput,
             forkArguments: forkArguments,
             forkArgumentsWorkingDirectory: forkArguments == nil ? nil : workingDirectory,
-            legacyForkCommand: nil
+            legacyForkCommand: nil,
+            modelName: binding.modelName
         )
     }
 
@@ -140,11 +144,13 @@ extension TerminalController {
             sessionId: checkpointID,
             workingDirectory: workingDirectory,
             launchCommand: binding.launchCommand,
-            permissionMode: binding.permissionMode
+            permissionMode: binding.permissionMode,
+            modelName: binding.modelName
         ).preparedResumeArguments(
             launchCommand: binding.launchCommand,
             workingDirectory: workingDirectory,
-            observedPermissionMode: binding.permissionMode
+            observedPermissionMode: binding.permissionMode,
+            observedModelName: binding.modelName
         )
     }
 
@@ -166,7 +172,10 @@ extension TerminalController {
             sessionId: checkpointID,
             workingDirectory: workingDirectory,
             launchCommand: binding.launchCommand,
-            permissionMode: binding.permissionMode
+            permissionMode: binding.permissionMode,
+            // The fork planner ignores the model today (no antigravity fork
+            // form); carried for parity with the snapshot the binding replaced.
+            modelName: binding.modelName
         ).preparedForkArguments(
             launchCommand: binding.launchCommand,
             workingDirectory: workingDirectory,

@@ -747,6 +747,62 @@ import Testing
         #expect(invocation.environment["CMUX_CUSTOM_CODEX_PATH"] == executable)
     }
 
+    @Test func antigravityRestoreAppliesHookObservedModelName() throws {
+        let conversationID = "antigravity-conversation-model-123"
+        let request = AgentRestoreRequest(
+            mode: .resumeAgent,
+            kind: "antigravity",
+            checkpointID: conversationID,
+            source: "agent-hook",
+            workingDirectory: "/tmp/work",
+            environment: [:],
+            launchCommand: AgentLaunchCommand(
+                executablePath: "agy",
+                arguments: ["agy"]
+            ),
+            preparedArguments: nil,
+            observedPermissionMode: nil,
+            observedModelName: "Gemini 4 Neon"
+        )
+        let invocation = try #require(AgentRestorePlanner(isExecutableFile: { _ in false }).invocation(
+            for: request,
+            ambientEnvironment: [:]
+        ))
+
+        #expect(invocation.arguments == [
+            "agy", "--conversation", conversationID,
+            "--model", "Gemini 4 Neon",
+        ])
+    }
+
+    @Test func antigravityRestoreKeepsLaunchModelOverObservedModelName() throws {
+        let conversationID = "antigravity-conversation-model-456"
+        let request = AgentRestoreRequest(
+            mode: .resumeAgent,
+            kind: "antigravity",
+            checkpointID: conversationID,
+            source: "agent-hook",
+            workingDirectory: "/tmp/work",
+            environment: [:],
+            launchCommand: AgentLaunchCommand(
+                executablePath: "agy",
+                arguments: ["agy", "--model", "Gemini 4 Hydrogen"]
+            ),
+            preparedArguments: nil,
+            observedPermissionMode: nil,
+            observedModelName: "Gemini 4 Neon"
+        )
+        let invocation = try #require(AgentRestorePlanner(isExecutableFile: { _ in false }).invocation(
+            for: request,
+            ambientEnvironment: [:]
+        ))
+
+        #expect(invocation.arguments == [
+            "agy", "--conversation", conversationID,
+            "--model", "Gemini 4 Hydrogen",
+        ])
+    }
+
     @Test func antigravityRestoreUsesWrapperShimAndCapturedExecutable() throws {
         let executable = "/opt/antigravity preview/bin/agy"
         let conversationID = "antigravity-conversation-123"

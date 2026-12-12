@@ -342,6 +342,7 @@ extension TerminalController {
                 )
             },
             permissionMode: inputs.permissionMode,
+            modelName: inputs.modelName,
             autoResume: inputs.autoResume,
             resumeEvidenceProvenance: inputs.resumeEvidenceProvenance,
             updatedAt: Date.now.timeIntervalSince1970

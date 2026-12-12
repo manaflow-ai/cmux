@@ -188,7 +188,8 @@ extension CMUXCLI {
                 preparedArgumentsWorkingDirectory: normalizedRestoreWorkingDirectory(
                     record.preparedArgumentsWorkingDirectory
                 ),
-                observedPermissionMode: record.permissionMode
+                observedPermissionMode: record.permissionMode,
+                observedModelName: record.modelName
             )
             let planner = AgentRestorePlanner(
                 executableFileResolver: AgentRestoreExecutableFileResolver(),
@@ -547,6 +548,7 @@ extension CMUXCLI {
                 (object["fork_arguments_working_directory"] as? String)
                 ?? (object["prepared_fork_arguments_working_directory"] as? String),
             permissionMode: object["permission_mode"] as? String,
+            modelName: object["model_name"] as? String,
             legacyCommand: legacyCommand,
             legacyForkCommand: legacyForkCommand
         )

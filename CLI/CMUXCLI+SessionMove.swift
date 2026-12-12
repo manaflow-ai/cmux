@@ -140,6 +140,7 @@ extension CMUXCLI {
             workingDirectory: outcome.destinationWorkingDirectory,
             environment: nil,
             observedPermissionMode: hookRecord?.lastPermissionMode,
+            observedModelName: hookRecord?.lastModelName,
             launcherConfigurationDirectory: localWorkingDirectory
         ) ?? agentSurfaceResumeCommand(
             kind: "claude",
