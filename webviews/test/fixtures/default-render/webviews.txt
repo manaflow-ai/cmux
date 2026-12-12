@@ -96,6 +96,7 @@ experiment live-turn-clock = top
 experiment live-turn-work = folded
 experiment menu-row-states = off
 experiment menu-style-v2 = off
+experiment moment-tips = off
 experiment new-tab-composer-trailing-gap = tight
 experiment new-tab-icon-column = pad
 experiment one-row-per-call = morph
