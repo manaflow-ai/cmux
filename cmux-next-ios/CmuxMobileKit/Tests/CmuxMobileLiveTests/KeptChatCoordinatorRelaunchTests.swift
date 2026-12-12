@@ -134,7 +134,7 @@ private struct NeverAnsweringDialer: MacLinkDialer {
         let attaches = requests.all.filter { $0.method == "_acpmux/attach" }
         #expect(attaches.count == 1)
         #expect((attaches.first?.params["afterSeq"] as? NSNumber)?.intValue == 600, "the attach reads after the head's newest seq")
-        #expect(attaches.first?.params["maxBytes"] == nil, "a forward read from the kept copy, not a first open")
+        #expect(attaches.first?.params["beforeSeq"] != nil, "a read after the kept copy (tail-first, capped as an open), not a first open")
         Kept.expectInOrderThroughNewest(chat)
         #expect(chat.turns.count == headTurns + 3)
 
