@@ -181,6 +181,14 @@ runs:
           echo "::add-mask::$cred"
           git -C "$dest" config --local http.https://github.com/.extraheader "$cred" || fail "persist-credentials"
         fi
+        if [ "$MC_PERSIST" = "true" ]; then
+          # A later git push or fetch to origin needs the credential actions/checkout would have stored.
+          [ -d "$dest/.git" ] || fail "persist-credentials needs a .git (no sparse, or sparse with keep-git)"
+          [ -n "${MC_TOKEN:-}" ] || fail "persist-credentials with no token"
+          cred="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$MC_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$cred"
+          git -C "$dest" config --local http.https://github.com/.extraheader "$cred" || fail "persist-credentials"
+        fi
         # A later call of this action must still find it, even when this checkout's tree predates it.
         if [ ! -f "$selfdir/action.yml" ]; then
           mkdir -p "$selfdir" && g archive "$MC_SELF_SHA" -- .github/actions/mirror-checkout/action.yml | tar -x -O > "$selfdir/action.yml" || true
