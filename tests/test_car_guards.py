@@ -522,15 +522,21 @@ class CarGuardsWorkflow(unittest.TestCase):
 
     def test_it_runs_on_ci_runners_only_and_holds_no_secret(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertEqual(workflow_jobs.secret_names(text), set())
-        for name, job in self.workflow()["jobs"].items():
+        # The dispatchable workflow fetches the public overlay without a key.
+        overlay = self.workflow()["jobs"][workflow_jobs.CI_INFRA_OVERLAY_JOB]
+        self.assertEqual(overlay.get("uses"), "./.github/workflows/ci-infra-overlay.yml")
+        self.assertIs(overlay["with"]["public"], True)
+        self.assertEqual(set(overlay) - {"if", "uses", "with"}, set(), "the overlay caller runs nothing here")
+        here = workflow_jobs.without_ci_infra_overlay(self.workflow())
+        self.assertEqual(workflow_jobs.secret_names(here), set())
+        for name, job in here["jobs"].items():
             with self.subTest(job=name):
                 self.assertEqual(workflow_jobs.secret_names(job), set())
                 cells = workflow_jobs.runs_on_cells(job)
                 self.assertIsNotNone(cells, f"{name}: runs-on has a matrix value nothing resolves")
                 self.assertTrue(cells, f"{name}: no runs-on")
                 for runs_on in cells:
-                    self.assertRegex(runs_on, r"blacksmith-|ubuntu-|macos-26")
+                    self.assertRegex(runs_on, r"blacksmith-|ubuntu-|macos-26|\bcmux-(?:linux|mac)\b")
                     self.assertNotRegex(runs_on.lower(), r"self-hosted|glaeda|cosmic|air-blue")
         mac_steps = self.workflow()["jobs"]["mac"]["steps"]
         restore = next(s for s in mac_steps if "cache-restore" in str(s.get("uses", "")))

@@ -35,8 +35,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: nightly-interaction-latency
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The benches on an exclusive build-fleet Linux worker (scripts/measure/interaction-latency-linux.sh). The fleet
   # controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route to the

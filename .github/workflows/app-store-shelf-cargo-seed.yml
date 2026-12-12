@@ -72,6 +72,18 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # The key hashes CARGO_HOME, so the seed builds under the one the nightly shelf job uses on every host and slot
+      # (scripts/ci/nightly-steps/inline-15-keep-the-shelf-build-in-the-ru.sh: <root>/app-store-shelf/cargo-home).
+      # Seeding under this instance's own CARGO_HOME matched no consumer: nightly run 48981756705 (2026-12-12) found no
+      # entry and built 760 crates cold, 31 min against 16.
+      - name: Use the shelf jobs' CARGO_HOME
+        run: |
+          cargo_home="${CMUX_FLEET_RUST_TARGET_ROOT:-${CI_SHARED_CACHE_DIR:-$HOME/.cache/cmux-build-fleet}/rust-targets}"
+          cargo_home="${cargo_home%/}/app-store-shelf/cargo-home"
+          mkdir -p "$cargo_home"
+          echo "CARGO_HOME=$cargo_home" >> "$GITHUB_ENV"
+          echo "shelf seed: CARGO_HOME=$cargo_home"
+
       - name: Key the cargo build in R2
         id: r2-cargo-key
         run: bash scripts/ci/app-store-shelf-cargo-key.sh --seed >> "$GITHUB_OUTPUT"
