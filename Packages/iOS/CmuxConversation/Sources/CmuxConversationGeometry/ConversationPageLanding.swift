@@ -17,9 +17,17 @@ import CoreGraphics
 /// A finger holding the transcript past its top waits too: that is where
 /// the scrub ends, and where the spinner is all the reader sees. The page
 /// lands as the finger moves back or lifts, the bounce back included.
+///
+/// A status-bar tap's scroll to the top waits as well
+/// (`ConversationScrollToTop`): UIKit animates the offset to the top of what
+/// was loaded at the tap and writes it on every frame, so a page that landed
+/// meanwhile was either chased into or stopped the scroll short of the top.
+/// The page lands when the scroll is over, the reader at rest.
 // lint:allow namespace-type -- vendored CmuxConversation snapshot
 public enum ConversationPageLanding {
-    public static func waits(isTracking: Bool, isDecelerating: Bool, offsetY: CGFloat, topInset: CGFloat) -> Bool {
+    public static func waits(isTracking: Bool, isDecelerating: Bool, offsetY: CGFloat, topInset: CGFloat,
+                             isScrollingToTop: Bool = false) -> Bool {
+        if isScrollingToTop { return true }
         guard isTracking else { return false }
         return isDecelerating || offsetY < -topInset - 0.5
     }
