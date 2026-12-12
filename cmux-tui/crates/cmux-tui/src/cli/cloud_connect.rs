@@ -328,7 +328,7 @@ pub(super) fn run(
     notice: &mut dyn FnMut(&Value),
 ) -> Result<Value, String> {
     match command {
-        Command::OpenRouter => openrouter_login(io.daemon, notice),
+        Command::OpenRouter => openrouter_login(io, notice),
         Command::Help => Ok(json!({ "usage": HELP })),
         Command::Connections => io.daemon.call(method::MUX_CONNECTIONS, json!({})),
         Command::Remove { id, keychain_account } => {
@@ -448,7 +448,7 @@ pub(super) fn check_secret(secret: &str) -> Result<(), String> {
 use acpmux::claude_token::store::new_account;
 
 /// The `store` prefixes of the Keychain items `connect` writes (`new_account(store)`: `STORE-<8 hex>`).
-const MODEL_KEY_STORES: &[&str] = &["claude-token", "anthropic", "openai"];
+const MODEL_KEY_STORES: &[&str] = &["claude-token", "anthropic", "openai", "openrouter"];
 
 /// Whether `account` is a `new_account(store)` item: `STORE-` then 8 lowercase hex.
 fn is_item_of(account: &str, store: &str) -> bool {
@@ -555,49 +555,37 @@ fn wait(io: &Io<'_>, attempt: &str, timeout: Duration, keep: bool) -> Result<Val
     }
 }
 
-/// The daemon owns the loopback listener, verifier, key exchange and Keychain write.
-fn openrouter_login(daemon: &dyn Daemon, notice: &mut dyn FnMut(&Value)) -> Result<Value, String> {
-    let begun = daemon.call(
-        method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN,
-        json!({"provider": "openrouter", "servesCloud": false}),
-    )?;
-    let attempt = begun["attempt"].as_str().filter(|id| !id.is_empty()).ok_or("No attempt id")?;
-    let params = json!({"attempt": attempt});
-    let cancel = || {
-        let _ = daemon.call(method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL, params.clone());
-    };
-    let Some(url) = begun["verification_url"].as_str().filter(|url| {
-        url.starts_with("https://openrouter.ai/auth?") && !url.chars().any(char::is_control)
-    }) else {
-        cancel();
-        return Err("Invalid OpenRouter approval link".into());
-    };
-    notice(&json!({"provider": "openrouter", "url": url, "status": "pending"}));
-    loop {
-        let reply = match daemon
-            .call_or_interrupt(method::MUX_CONNECTIONS_SUBSCRIPTION_WAIT, params.clone())
-        {
-            Ok(Some(reply)) => reply,
-            result => {
-                cancel();
-                return Err(result.err().unwrap_or_else(|| "OpenRouter sign-in cancelled".into()));
-            }
-        };
-        match reply["status"].as_str() {
-            Some("pending") => continue,
-            Some("done") => return Ok(reply),
-            Some("cancelled") => return Err("OpenRouter sign-in cancelled".into()),
-            _ => {
-                let message = match reply["error"].as_str() {
-                    Some("expired_token") => "The OpenRouter approval link expired.",
-                    Some("keychain") => "Could not save the OpenRouter key in Keychain.",
-                    Some("route") => "Could not add the OpenRouter account to cmux.",
-                    _ => "OpenRouter sign-in failed. You can also add an API key.",
-                };
-                return Err(message.into());
-            }
+/// The terminal owns this new approval. Only the app can use subscription.begin.
+fn openrouter_login(io: &Io<'_>, notice: &mut dyn FnMut(&Value)) -> Result<Value, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    let key = runtime.block_on(async {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => Err("OpenRouter sign-in cancelled"),
+            result = acpmux::openrouter_login(|url| {
+                notice(&json!({"provider": "openrouter", "url": url, "status": "pending"}));
+            }) => result.map_err(|code| match code {
+                "expired_token" => "The OpenRouter approval link expired.",
+                "network" => "Could not connect to OpenRouter.",
+                _ => "OpenRouter sign-in failed. You can also add an API key.",
+            }),
         }
-    }
+    })?;
+    save_openrouter(io, &key)
+}
+
+fn save_openrouter(io: &Io<'_>, key: &str) -> Result<Value, String> {
+    check_secret(key)?;
+    add(
+        io,
+        "openrouter",
+        key,
+        method::MUX_CONNECTIONS_KEY_ADD,
+        json!({ "provider": "openrouter", "servesCloud": false }),
+        &None,
+    )
 }
 
 fn show_pending(value: &Value, output: OutputMode) {

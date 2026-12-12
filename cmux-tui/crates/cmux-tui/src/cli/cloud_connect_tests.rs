@@ -62,10 +62,6 @@ impl Daemon for FakeDaemon {
                 connections.remove(index);
                 Ok(state(&connections))
             }
-            method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN => Ok(json!({
-                "attempt": "or1", "verification_url": "https://openrouter.ai/auth?code_challenge=x"
-            })),
-            method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL => Ok(json!({"status": "cancelled"})),
             method::MUX_CONNECTIONS_CHATGPT_BEGIN => {
                 Ok(json!({"attempt": "a1", "url": "https://auth.openai.com/oauth/authorize?x=1"}))
             }
@@ -256,27 +252,26 @@ fn api_key_stores_under_the_provider_and_calls_key_add() {
 }
 
 #[test]
-fn openrouter_picker_uses_local_browser_approval_and_cancels_on_interrupt() {
-    for interrupted in [false, true] {
-        let daemon = FakeDaemon::default();
-        daemon.waits.borrow_mut().extend([
-            Some(json!({"status": "pending"})),
-            (!interrupted).then(|| json!({"status": "done", "connection_id": "openrouter-key"})),
-        ]);
-        let mut notices = Vec::new();
-        let result = super::openrouter_login(&daemon, &mut |v| notices.push(v.clone()));
-        assert_eq!(notices.len(), 1);
-        assert_eq!(notices[0]["url"], "https://openrouter.ai/auth?code_challenge=x");
-        let calls = daemon.calls.borrow();
-        assert_eq!(calls[0].1, json!({"provider": "openrouter", "servesCloud": false}));
-        assert_eq!(calls[1].0, method::MUX_CONNECTIONS_SUBSCRIPTION_WAIT);
-        assert_eq!(calls[1].1, json!({"attempt": "or1"}));
-        if interrupted {
-            assert!(result.is_err());
-            assert_eq!(calls[3].0, method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL);
-        } else {
-            assert_eq!(result.unwrap()["connection_id"], "openrouter-key");
-        }
+fn openrouter_picker_stores_only_a_local_reference_and_rolls_back_on_failure() {
+    for refuse_add in [false, true] {
+        let daemon = FakeDaemon { refuse_add, ..Default::default() };
+        let keychain = FakeKeychain::default();
+        let key = "fixture-openrouter-key";
+        let result = super::save_openrouter(&io(&daemon, &keychain), key);
+        assert_eq!(result.is_err(), refuse_add);
+        let (account, _, stored) = keychain.stored.borrow()[0].clone();
+        assert_eq!(stored, key);
+        assert!(account.starts_with("openrouter-"));
+        assert_eq!(daemon.methods(), [method::MUX_CONNECTIONS, method::MUX_CONNECTIONS_KEY_ADD]);
+        assert_eq!(
+            daemon.calls.borrow()[1].1,
+            json!({
+                "provider": "openrouter", "servesCloud": false,
+                "secret": format!("keychain:cmux-model-key/{account}")
+            })
+        );
+        assert_eq!(keychain.deleted.borrow().contains(&account), refuse_add);
+        assert!(!format!("{result:?}").contains(key));
     }
 }
 

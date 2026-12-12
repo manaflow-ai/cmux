@@ -284,6 +284,7 @@ pub mod spec_exec;
 pub mod stop_note;
 mod subscription_store;
 mod subscriptions;
+pub use subscriptions::openrouter::openrouter_login;
 /// GitHub's MCP server needs the Cloud agent's unix socket (`github_mcp.rs`): elsewhere it is
 /// never offered, and the command says so.
 #[cfg(not(unix))]
