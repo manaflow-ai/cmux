@@ -429,16 +429,19 @@ async fn steps(
     // The freeze ended; the move ends once the target's heartbeat lists the chat, so `HOST/NAME`
     // resolves the moment this returns (a target that listed it before answering says no
     // `listPending`). A failed ask leaves the next timed heartbeat to list it.
+    let mut ready_ms = commit_ms;
     if moved.get("listPending") == Some(&Value::Bool(true)) {
         let ask = json!({"listed": field(&sent, "transferId"), "daemonId": daemon});
         let listed = src.request("_acpmux/transfer_hub", ask).await;
+        ready_ms = elapsed_ms(timing.started);
         if let Some(out) = timings.as_object_mut() {
-            out.insert("listedAfterMs".into(), json!(elapsed_ms(timing.started)));
+            out.insert("listedAfterMs".into(), json!(ready_ms));
             if let Some(ms) = listed.as_ref().ok().and_then(|l| l.get("listedMs")) {
                 out.insert("listedMs".into(), ms.clone());
             }
         }
     }
+    timing.ready(&mut timings, ready_ms);
     prep.finish(&mut timings, [resolve_ms, checkout_ms, precopy_ms], staged.is_some());
     if let (Some(out), Some(steps)) = (timings.as_object_mut(), precopy_steps) {
         out.insert("precopySteps".into(), steps);
@@ -547,6 +550,8 @@ impl Timing {
             "answerMs": self.answer_ms,
             "commitMs": commit_ms,
             "freezeMs": commit_ms.saturating_sub(self.begin_ms),
+            // The move's body on the wire: sent to the target's answer that it holds the chat.
+            "transferMs": self.answer_ms.saturating_sub(self.sent_ms),
             "carriedRunningTurn": self.carried,
             "beginWaits": self.waits.len(),
         });
@@ -582,6 +587,19 @@ impl Timing {
             }
         }
         value
+    }
+
+    /// Adds `thawMs` (the target's answer to the chat resolving there: the source's commit,
+    /// then the target's listing when it was pending) and `blackoutMs` (the freeze's start to
+    /// that same moment: an upper bound on how long the chat took no input) to TIMINGS.
+    /// READY_MS is that moment on this move's clock. The round-trip probe reads both
+    /// (`offload_roundtrip_probe.py` PHASES), and before them the board's thaw and blackout rows
+    /// stayed unknown.
+    fn ready(&self, timings: &mut Value, ready_ms: u64) {
+        if let Some(out) = timings.as_object_mut() {
+            out.insert("thawMs".into(), json!(ready_ms.saturating_sub(self.answer_ms)));
+            out.insert("blackoutMs".into(), json!(ready_ms.saturating_sub(self.begin_ms)));
+        }
     }
 }
 
