@@ -459,6 +459,31 @@ class FlaggedBuilder(DedicatedBuilder):
             self.assertTrue(state.release_lease(self.home))
             self.assertEqual(lease.read_text(), '')
 
+    def test_prebuild_releases_only_its_own_tree_before_upload(self):
+        import yaml
+        jobs = yaml.safe_load((ROOT / state.BUILD_WORKFLOW).read_text())['jobs']
+        for job in ('nightly-next-build', 'nightly-next-prebuild'):
+            with self.subTest(job=job):
+                steps = jobs[job]['steps']
+                ids = [step.get('id') for step in steps]
+                self.assertIn('release-prebuild-tree', ids)
+                release = ids.index('release-prebuild-tree')
+                self.assertLess(ids.index('prebuild-pack'), release)
+                self.assertLess(release, ids.index('up_app'))
+                step = steps[release]
+                self.assertIn("steps.prebuild-pack.outcome == 'success'", step['if'])
+                self.assertIn('!env.LEFT_SLOT', step['if'])
+                self.assertTrue(step['continue-on-error'])
+                with mock.patch.dict(os.environ, {'RUNNER_TRACKING_ID': 'producer', 'GITHUB_JOB': job}):
+                    self.build()
+                lease = self.kept_tree() / state.ONE_JOB_LEASE
+                original = lease.read_bytes()
+                for tracking in ('other', '', 'producer'):
+                    env = {'HOME': str(self.home), 'PATH': os.environ['PATH'], 'GITHUB_JOB': job,
+                           'PUBLISH_TOOLING': str(ROOT / 'scripts'), 'RUNNER_TRACKING_ID': tracking}
+                    subprocess.run(['bash', '-e', '-c', step['run']], cwd=self.workspace, env=env, check=True)
+                    self.assertEqual(lease.read_bytes(), b'' if tracking == 'producer' else original)
+
     def test_it_builds_from_one_fixed_source_path_not_the_workspace(self):
         env_file = self.root / 'github-env'
         env_file.write_text('')
