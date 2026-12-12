@@ -73,8 +73,30 @@ fn is_ready_at(binary: &Path, marker: &Path, expected_sha256: &str) -> bool {
         })
 }
 
+/// The version of a finished runtime at `binary`, pinned or not: `codex`, its code-mode host and
+/// a readiness marker naming a version and a hash. A runtime an older acpmux installed stays the
+/// one to run after acpmux's pin moves on: refusing it would leave a machine whose only Codex it
+/// is with no Codex at all until someone installs again (Leo, 2026-11-30: "there's prob a lot
+/// more lifecycle flows we need to audit and just have down pat for everybody").
+fn installed_version_at(binary: &Path, marker: &Path) -> Option<String> {
+    if !binary.is_file() || !binary.with_file_name(HOST).is_file() {
+        return None;
+    }
+    let ready: serde_json::Value = serde_json::from_slice(&std::fs::read(marker).ok()?).ok()?;
+    ready.get("sha256").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty())?;
+    ready.get("version").and_then(serde_json::Value::as_str).map(str::to_owned)
+}
+
 pub fn status() -> serde_json::Value {
-    serde_json::json!({"version": VERSION, "path": managed_path(), "ready": is_ready()})
+    let installed = installed_version_at(&managed_path(), &ready_path());
+    serde_json::json!({
+        "version": VERSION,
+        "path": managed_path(),
+        "ready": is_ready(),
+        "installed": installed,
+        // An older pin's runtime still runs; `acpmux harness codex-runtime install` moves it on.
+        "stale": installed.as_deref().is_some_and(|v| v != VERSION),
+    })
 }
 
 pub async fn install() -> Result<serde_json::Value> {
@@ -215,7 +237,9 @@ fn prune(base: &Path) {
     for entry in entries.filter_map(Result::ok) {
         let name = entry.file_name();
         let text = name.to_string_lossy();
-        let ours = text.starts_with(&format!("{VERSION}-")) || text.starts_with(".staging-");
+        // Any pin's install directory (`0.156.1-PID-NANOS`), so one an older pin left is
+        // removed once `current` names a newer one.
+        let ours = is_install_dir(&text) || text.starts_with(".staging-");
         let named = current.as_deref().is_some_and(|link| link.as_os_str() == name);
         let recent = entry
             .metadata()
@@ -229,14 +253,26 @@ fn prune(base: &Path) {
     }
 }
 
+/// `VERSION-PID-NANOS`, as `install` names its directories, for any version.
+#[cfg(unix)]
+fn is_install_dir(name: &str) -> bool {
+    let mut parts = name.splitn(2, '-');
+    let version = parts.next().unwrap_or_default();
+    parts.next().is_some_and(|rest| !rest.is_empty())
+        && version.split('.').count() == 3
+        && version.split('.').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The Codex binary to run: the one on PATH, else the managed runtime once it is ready.
 pub fn codex_binary() -> Option<String> {
     crate::config::which("codex")
         .or_else(|| configured_path().map(|path| path.to_string_lossy().into_owned()))
 }
 
+/// The managed runtime, once one is finished: the pinned one, or one an older pin installed.
 pub fn configured_path() -> Option<PathBuf> {
-    is_ready().then(managed_path)
+    (is_ready() || installed_version_at(&managed_path(), &ready_path()).is_some())
+        .then(managed_path)
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
