@@ -14,7 +14,7 @@
 // Billing, where the packs and the plan are. A spend cap (Manage billing) and the per-seat plan keep their one
 // button. No other way on is offered here: the data-tier switch, the person's own account and This Mac are in the
 // model picker and Settings.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { Dialog, DialogDescription, DialogTitle } from "../../ui/Dialog";
 import { callNative } from "./callNative";
@@ -43,8 +43,25 @@ const appHandlers = cloudLimitAppHandlers();
 
 /// The limits whose dialog the person closed or answered, for this page's life.
 const seen = new Set<string>();
+type SheetClaim = { kind: "native" | "page"; key: string };
+let activeSheet: SheetClaim | undefined;
+
+function claimSheet(kind: SheetClaim["kind"], key: string): SheetClaim | undefined {
+  if (activeSheet) return undefined;
+  const claim = { kind, key } satisfies SheetClaim;
+  activeSheet = claim;
+  return claim;
+}
+
+function releaseSheet(claim: SheetClaim): void {
+  if (activeSheet === claim) activeSheet = undefined;
+}
+
 /** Tests only: every limit opens its dialog again. */
-export const resetCloudLimitSheetsForTest = () => seen.clear();
+export const resetCloudLimitSheetsForTest = () => {
+  seen.clear();
+  activeSheet = undefined;
+};
 
 /** What the app's dialog shows, in the person's language: the two paying buttons it may offer, and Later. */
 export type NativeLimitAsk = { title: string; lines: string[]; upgrade?: string; credits?: string; later: string };
@@ -97,7 +114,7 @@ export function CloudLimitActions({
   const seenKey = `${said.kind}:${said.windowHours ?? ""}:${said.resetsAt ?? ""}`;
   // The page's own card. It opens by itself once for a limit when the app has no dialog for it; after it was
   // closed, the chat's line reopens it (and a remount, on coming back to the chat, does not put it in front again).
-  const [open, setOpen] = useState(() => !appAsks && actions.length > 0 && !seen.has(seenKey));
+  const [open, setOpen] = useState(false);
   const run = (action: AppAction) => {
     if (busy) return;
     setBusy(action);
@@ -123,8 +140,17 @@ export function CloudLimitActions({
     : undefined;
   const usage = [words.window, words.used, words.resets].filter(Boolean).join(" ");
   const asking = useRef(false);
+  const pageClaim = useRef<SheetClaim | undefined>(undefined);
+  const openPage = () => {
+    const claim = claimSheet("page", seenKey);
+    if (!claim) return;
+    pageClaim.current = claim;
+    setOpen(true);
+  };
   const askApp = () => {
     if (!app || asking.current) return;
+    const claim = claimSheet("native", seenKey);
+    if (!claim) return;
     asking.current = true;
     seen.add(seenKey);
     void app({
@@ -138,28 +164,41 @@ export function CloudLimitActions({
     }).then(
       (reply) => {
         asking.current = false;
+        releaseSheet(claim);
         if (reply?.answer === "upgrade") upgrade();
         else if (reply?.answer === "credits") run("buy-credits");
       },
       // The app could not ask (an older app, a pane not on screen): the page's own card.
       () => {
         asking.current = false;
-        setOpen(true);
+        releaseSheet(claim);
+        openPage();
       },
     );
   };
   // The app's dialog opens by itself once for a limit, as the page's card does.
-  const first = useRef(appAsks && !seen.has(seenKey));
-  useEffect(() => {
+  const first = useRef(actions.length > 0 && !seen.has(seenKey));
+  useLayoutEffect(() => {
     if (!first.current) return;
     first.current = false;
-    askApp();
+    if (appAsks) askApp();
+    else openPage();
     // Once, for the limit this card was drawn with.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [appAsks, askApp, openPage]);
+  useEffect(() => () => {
+    const claim = pageClaim.current;
+    if (!claim) return;
+    pageClaim.current = undefined;
+    releaseSheet(claim);
+  });
   const close = () => {
     seen.add(seenKey);
     setOpen(false);
+    const claim = pageClaim.current;
+    if (claim) {
+      pageClaim.current = undefined;
+      releaseSheet(claim);
+    }
   };
   const status = (
     <>
@@ -188,7 +227,7 @@ export function CloudLimitActions({
             className="acpmux-cloud-ask__button"
             data-action="options"
             data-role="default"
-            onClick={() => (appAsks ? askApp() : setOpen(true))}
+            onClick={() => (appAsks ? askApp() : openPage())}
           >
             {t("cloudLimit.options")}
           </Button>
