@@ -489,6 +489,10 @@ pub const MOVE_SETTLE_MS: u32 = 40;
 pub const KEY_MS: u32 = 12;
 /// One drag frame.
 pub const FRAME_MS: u32 = 16;
+/// The home gesture: the cursor rests at the bottom edge this long before the press.
+pub const HOME_SETTLE_MS: u32 = 300;
+/// The home gesture: the press is held this long before the drag starts.
+pub const HOME_HOLD_MS: u32 = 100;
 
 struct Planner {
     screen: (f64, f64),
@@ -542,14 +546,17 @@ impl Planner {
         self.steps.push(step(consumer(0), 60));
     }
 
-    /// The home gesture: a quick swipe up from the bottom edge. `pause` holds midway (the app switcher).
+    /// The home gesture: the cursor drawn at the bottom edge first, a press held a moment, then a quick drag up.
+    /// Measured on iOS 27.2 with AssistiveTouch: a press that lands with the cursor's first move to the edge, or
+    /// a drag that starts the instant the button goes down, is often read as a touch on the app instead (the app
+    /// stays up). `pause` holds at the top of the drag (the app switcher).
     fn home_swipe(&mut self, pause_ms: u32) -> Result<(), PlanError> {
         let (width, height) = self.screen;
-        let from = (width / 2.0, height - 2.0);
-        let to = (width / 2.0, height * 0.5);
-        self.at(0, from, MOVE_SETTLE_MS)?;
-        self.at(1, from, 30)?;
-        let frames = 15;
+        let from = (width / 2.0, height - 1.0);
+        let to = (width / 2.0, height * 0.43);
+        self.at(0, from, HOME_SETTLE_MS)?;
+        self.at(1, from, HOME_HOLD_MS)?;
+        let frames = 10;
         for frame in 1..=frames {
             let t = f64::from(frame) / f64::from(frames);
             let point = (from.0, from.1 + (to.1 - from.1) * t);
