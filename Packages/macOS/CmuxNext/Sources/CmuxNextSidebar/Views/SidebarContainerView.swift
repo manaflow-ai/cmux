@@ -388,10 +388,7 @@ public final class SidebarContainerView: NSView {
         layoutFloatShadow()
         // Every frame of the width slide moves the panel: its titlebar row keeps clear of the band's edge.
         sidebarView.keepTitlebarControlsClearOfBand(originInWindow: panelOriginInWindow)
-        guard isWidthAnimating else {
-            refreshHover()
-            return
-        }
+        // Coalesce layout churn; PointerHover walks every hover target in the window.
         hoverRefresh.scheduleIfIdle(after: Self.hoverRefreshDelay) { @MainActor [weak self] in self?.refreshHover() }
     }
 
