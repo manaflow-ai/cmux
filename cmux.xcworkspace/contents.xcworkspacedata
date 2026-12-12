@@ -80,6 +80,9 @@
          location = "group:CmuxPagePushBound">
       </FileRef>
       <FileRef
+         location = "group:CmuxRemoteLayerKit">
+      </FileRef>
+      <FileRef
          location = "group:CmuxScreenKit">
       </FileRef>
       <FileRef

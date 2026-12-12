@@ -83,7 +83,10 @@ with open(os.path.join(APP, "Contents/Info.plist"), "rb") as f:
 BINARY = os.path.join(APP, "Contents/MacOS", INFO["CFBundleExecutable"])
 SAMPLE = os.path.join(APP, "Contents/Library/RemoteLayerSample/cmux-remote-layer-sample")
 TAG = opts.tag
-SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
+# The run's own control socket (CMUX_NEXT_SOCKET_PATH below), in its output folder: never a build's default socket.
+SOCKET = os.path.join(OUT, f"cmux-{TAG}.sock")
+if len(SOCKET.encode()) > 100:  # a Unix socket path holds 104 bytes: a long artifacts folder gets a short one of its own
+    SOCKET = os.path.join(tempfile.mkdtemp(prefix="rlp-"), "cmux.sock")
 say("app", APP, "bundle", INFO.get("CFBundleIdentifier"), "sample", os.path.exists(SAMPLE))
 
 THEME_DIRS = [d for d in glob.glob(os.path.join(APP, "Contents/Resources/**/themes"), recursive=True) if os.path.isdir(d)]
@@ -154,7 +157,8 @@ class Run:
             os.unlink(SOCKET)
         self.write_config(theme)
         env = dict(os.environ)
-        env.update({"CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_CONFIG_FILE": self.config, "CMUX_NEXT_STATE_ROOT": self.state_root,
+        env.update({"CMUX_NEXT_SOCKET_PATH": SOCKET, "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_CONFIG_FILE": self.config,
+                    "CMUX_NEXT_STATE_ROOT": self.state_root,
                     "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_TEST_WINDOW_SCREEN": "last",
                     "CMUX_NEXT_TEST_WINDOW_FRAME": opts.frame})
         log = open(os.path.join(self.dir, "app.log"), "a")
