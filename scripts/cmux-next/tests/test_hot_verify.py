@@ -28,10 +28,12 @@ _spec = importlib.util.spec_from_file_location("git_fixture_env", HERE.parents[2
 git_fixture_env = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(git_fixture_env)
 
-_spec = importlib.util.spec_from_file_location("hot_verify", ENGINE)
-hv = importlib.util.module_from_spec(_spec)
-sys.modules["hot_verify"] = hv
-_spec.loader.exec_module(hv)
+hv = sys.modules.get('hot_verify')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+if hv is None:
+    _spec = importlib.util.spec_from_file_location('hot_verify', ENGINE)
+    hv = importlib.util.module_from_spec(_spec)
+    sys.modules['hot_verify'] = hv
+    _spec.loader.exec_module(hv)
 # The real reader, kept before PlanTest.setUp replaces it so no test reads the live controller.
 REAL_POOL_METRICS = hv._linux_pool_metrics
 # No test submits a real fleet build: a look that reaches build_swift_app without its own _ci_client patch finds no
