@@ -16,6 +16,10 @@ func TestTmuxCompatStoreRejectsSymlinkedLock(t *testing.T) {
 	if err := os.WriteFile(victim, []byte("untouched"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	// WriteFile's mode is masked by the umask; pin the mode the test asserts on.
+	if err := os.Chmod(victim, 0644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(victim, tmuxCompatStoreURL()+".lock"); err != nil {
 		t.Fatal(err)
 	}
