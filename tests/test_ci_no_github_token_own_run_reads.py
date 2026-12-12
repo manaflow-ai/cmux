@@ -87,6 +87,11 @@ BASELINE: set[str] = {
     # pipeline was skipped, after fast-gates ended (a needs), failing open to "unnamed". Its name is the failed job of
     # a reusable workflow, which no output carries yet; a candidate for an output of cmux-next-fast-gates.yml.
     "pr-router.yml: Post the verdict",
+    # Added 2026-12-12 (cmux#80524 landed while this check was red elsewhere): qcow2-grant and qcow2 run at once and
+    # swap a one-time public key and the encrypted URLs as artifacts, so the waiter reads the other job's upload while
+    # it runs; no needs output can carry it. The read goes out on a CI pool token first (pool-token-pick.sh).
+    "cloud-vm-image-qcow2.yml: Encrypt the URLs to the qcow2 job's one-time public key",
+    "cloud-vm-image-qcow2.yml: Receive the presigned URLs from qcow2-grant",
     # The same post, kept identical to pr-router.yml's (tests/test_ci_ios_fast_dispatch.py); FAST_GATES is '' here,
     # so the read never runs.
     "ios-fast-verdict-dispatch.yml: Post the verdict",
