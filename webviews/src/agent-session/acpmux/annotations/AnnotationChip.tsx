@@ -16,6 +16,7 @@ import { removeAnnotation, clearAnnotations, annotationTag, type ResponseAnnotat
 import { editAnnotation, flashAnnotation, revealAnnotation } from "./annotationActions";
 import "../../../annotations/annotations.css";
 import { useKeptHover } from "./useKeptHover";
+import { MINIMAL_SCROLLER_ATTRIBUTE, SHOWN_SCROLLER_ATTRIBUTE, followShownScrollerFade } from "../../../scrollers";
 
 const POPOVER_WIDTH = 384;
 const SIDE_OFFSET = 6;
@@ -163,13 +164,18 @@ export function AnnotationList({
     onGo(annotation);
   };
 
+  const [listNode, setListNode] = useState<HTMLElement | null>(null);
+  useEffect(() => (listNode ? followShownScrollerFade(listNode) : undefined), [listNode]);
+
   return createPortal(
     <Surface
       ref={(element: HTMLElement | null) => {
         if (cardRef) cardRef.current = element;
+        setListNode(element);
       }}
       role="hoverCard"
       className="cv-annotation-list"
+      {...{ [SHOWN_SCROLLER_ATTRIBUTE]: "", [MINIMAL_SCROLLER_ATTRIBUTE]: "" }}
       style={style}
       onPointerEnter={onEnter}
       onPointerLeave={onLeave}
