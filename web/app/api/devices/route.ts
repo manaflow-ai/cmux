@@ -39,6 +39,7 @@ import {
 } from "../../../services/account/deletionLock";
 import { sanitizeServerPublishedRoutes } from "../../../services/iroh/publicationPolicy";
 import { enforceNativeIngressRateLimit } from "../../../services/nativeIngressRateLimit";
+import { readBoundedJsonRecord } from "../../../services/subrouter/boundedJson";
 import {
   presenceTouchIntervalMs,
   registrationIsUnchanged,
@@ -73,6 +74,10 @@ type TeamResolution =
   | { ok: true; teamId: string }
   | { ok: false; response: Response };
 
+function readBoundedJson(request: Request) {
+  return readBoundedJsonRecord(request, MAX_REQUEST_BYTES);
+}
+
 /**
  * Resolve the team this request operates on and reject teams the caller is not a
  * member of. A requested team (`X-Cmux-Team-Id` / `?teamId=`) must appear in the
@@ -93,32 +98,6 @@ function resolveTeam(request: Request, user: AuthedUser): TeamResolution {
     return { ok: true, teamId: requested };
   }
   return { ok: true, teamId: user.selectedTeamId ?? user.billingTeamId };
-}
-
-async function readBoundedJson(
-  request: Request,
-): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; status: number }> {
-  const lengthHeader = request.headers.get("content-length");
-  if (lengthHeader && Number(lengthHeader) > MAX_REQUEST_BYTES) {
-    return { ok: false, status: 413 };
-  }
-  let raw: string;
-  try {
-    raw = await request.text();
-  } catch {
-    return { ok: false, status: 400 };
-  }
-  if (raw.length > MAX_REQUEST_BYTES) return { ok: false, status: 413 };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { ok: false, status: 400 };
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { ok: false, status: 400 };
-  }
-  return { ok: true, value: parsed as Record<string, unknown> };
 }
 
 function trimmedString(value: unknown): string {

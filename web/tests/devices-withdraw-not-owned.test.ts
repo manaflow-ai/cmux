@@ -57,6 +57,35 @@ beforeEach(() => {
 });
 
 describe("PATCH /api/devices withdrawal", () => {
+  test("rejects an oversized streamed body before reading the next chunk", async () => {
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls === 1) {
+          controller.enqueue(new Uint8Array(16 * 1024 + 1));
+        } else {
+          controller.error(new Error("body was read past the 16 KiB limit"));
+        }
+      },
+    }, { highWaterMark: 0 });
+    const request = new Request("https://cmux.test/api/devices", {
+      method: "PATCH",
+      headers: {
+        authorization: "Bearer access-2",
+        "x-stack-refresh-token": "refresh-2",
+        "content-type": "application/json",
+      },
+      body,
+      duplex: "half",
+    } as RequestInit & { duplex: "half" });
+
+    const response = await PATCH(request);
+    expect(response.status).toBe(413);
+    expect(pulls).toBe(1);
+    expect(withdrawals).toEqual([]);
+  });
+
   test("a device the caller does not own answers success with nothing withdrawn", async () => {
     const response = await PATCH(withdrawRequest());
     expect(response.status).toBe(200);
