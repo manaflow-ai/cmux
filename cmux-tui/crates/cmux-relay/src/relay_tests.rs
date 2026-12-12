@@ -1332,3 +1332,55 @@ async fn mux_socket_carries_a_client_control_and_its_circuit_as_two_streams() {
         }
     }
 }
+
+/// A paused VM's silent daemon control + standby sockets must not receive any error or close frame
+/// when their lease expires or past `control_idle_timeout` (any inbound packet wakes a paused VM).
+/// Once the daemon wakes and sends a Ping, the relay immediately answers `lease-expired`.
+#[tokio::test]
+async fn silent_daemon_and_standby_expiry_send_nothing_until_daemon_speaks() {
+    let config = RelayConfig {
+        ticket_secret: Some(vec![7; 32]),
+        ticket_issuer: "relay.test".into(),
+        lease_duration: Duration::from_millis(80),
+        control_idle_timeout: Duration::from_millis(200),
+        ..RelayConfig::default()
+    };
+    let server = TestServer::start(config.clone()).await;
+    let ticket = provider_ticket(&config, RelayPermission::Register, None, None);
+    let mut daemon = register(&server, ticket.clone()).await;
+    let mut standby = server.connect().await;
+    send_control(
+        &mut standby,
+        RelayControl::Standby { protocol: REMOTE_PROTOCOL_VERSION, slot: "slot-a".into(), ticket },
+    )
+    .await;
+    assert!(matches!(receive_control(&mut standby).await, RelayControl::Registered { .. }));
+
+    // Let the daemon lease expire silently and run cleanup.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    server.relay.cleanup_expired(Instant::now()).await;
+    assert_eq!(code_of(&connect_answer(&server, &config).await), ("slot-offline", true));
+
+    // Stay silent past `control_idle_timeout`: neither control nor standby may receive any frame.
+    let quiet = Duration::from_millis(300);
+    assert!(
+        timeout(quiet, daemon.next()).await.is_err(),
+        "silent expired daemon control socket received a frame or close that would wake a paused VM"
+    );
+    assert!(
+        timeout(quiet, standby.next()).await.is_err(),
+        "silent expired daemon standby socket received a frame or close that would wake a paused VM"
+    );
+
+    // Simulating VM resume: daemon sends Ping -> relay immediately replies lease-expired.
+    send_control(&mut daemon, RelayControl::Ping { nonce: 42, pausing: false }).await;
+    assert!(matches!(
+        receive_control(&mut daemon).await,
+        RelayControl::Error { code, retryable: true, .. } if code == "lease-expired"
+    ));
+    send_control(&mut standby, RelayControl::Ping { nonce: 43, pausing: false }).await;
+    assert!(matches!(
+        receive_control(&mut standby).await,
+        RelayControl::Error { code, retryable: true, .. } if code == "lease-expired"
+    ));
+}

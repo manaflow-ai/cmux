@@ -23,7 +23,9 @@ const wrapper = (runs: number[], phase: string, compare = 0, pair: Record<string
   }
   // A journey run writes its summary to --out and takes the next exit code; --compare exits COMPARE. --capacity-only
   // (a red's capacity read, #61877) is no journey run: exit 1, a red of the run's own, never counted as a call.
+  // cloud-test-sweep.ts (the probe account's sweep before a prod journey) logs its arguments and exits JOURNEY_FAKE_SWEEP.
   writeFileSync(join(bin, "bun"), `#!/usr/bin/env bash
+case "$1" in *cloud-test-sweep.ts) shift; echo "$*" >> "${dir}/sweeps"; echo "sweep order $(wc -l < "${dir}/calls" 2>/dev/null || echo 0)" >> "${dir}/sweeps"; exit ${extra.JOURNEY_FAKE_SWEEP ?? 0};; esac
 if [ "$2" = --compare ]; then echo compared; exit ${compare}; fi
 if [ "$2" = --capacity-only ]; then exit 1; fi
 out=""; while [ $# -gt 0 ]; do [ "$1" = --out ] && out="$2"; shift; done
@@ -44,7 +46,9 @@ echo run >> "${dir}/calls"; exit "$code"
     try { return readFileSync(join(dir, "cloud-journey", `${phase ? `${phase}-` : ""}test-team${suffix}`, "guest-updater.json"), "utf8") }
     catch { return null }
   }
-  return { code: r.exitCode, out: r.stdout.toString(), summary: readFileSync(summary, "utf8"), calls, firstReceipt: receipt(".first"), lastReceipt: receipt("") }
+  let sweeps = ""
+  try { sweeps = readFileSync(join(dir, "sweeps"), "utf8") } catch {}
+  return { code: r.exitCode, out: r.stdout.toString(), summary: readFileSync(summary, "utf8"), calls, sweeps, firstReceipt: receipt(".first"), lastReceipt: receipt("") }
 }
 
 describe("cloud-journey-ci.sh retry", () => {
@@ -191,6 +195,45 @@ describe("cloud-journey-ci.sh with no agent test account", () => {
     expect(baseline.calls).toBe(0)
     expect(baseline.code).toBe(0)
     expect(baseline.out).toContain("::error title=Cloud journey cannot run::")
+  })
+})
+
+// cmux-vm.yml run 48857611300 (2026-12-11 19:23Z, and 48860128079 after it): journey-production went red on both
+// attempts at the capacity preflight, quota_machines held 80/80 on the production probe account, 0 leaving soon:
+// Cloud chat leases left on that account, 16 of them paused or idle past 6 h, which only cloud-prod-test-sweep.yml
+// deletes and nothing had run it since 12-10. The prod journey now runs that sweep first, the way the HQ app-chat
+// probe sweeps before its first row (cmuxterm-hq docs/handbook/probe-leaks-what-it-creates.md).
+describe("cloud-journey-ci.sh sweeps the production probe account before a prod journey", () => {
+  const prod = { TARGET: "prod", GITHUB_ACTIONS: "true", CMUX_SWEEP_ENVIRONMENT: "cmux-next-cloud-journey" }
+  it("runs the probe-account sweep (6 h floor, not a dry run) before the first journey run", () => {
+    const r = wrapper([0], "", 0, undefined, prod)
+    expect(r.sweeps).toContain("--backend prod --production-probe-account --min-age-hours 6")
+    expect(r.sweeps).not.toContain("--dry-run")
+    expect(r.sweeps).toContain("sweep order 0")
+    expect(r.calls).toBe(1)
+    expect(r.code).toBe(0)
+    expect(r.out).toContain("result=pass")
+  })
+  it("a sweep that fails is a warning, never the journey's red", () => {
+    const r = wrapper([0], "", 0, undefined, { ...prod, JOURNEY_FAKE_SWEEP: "1" })
+    expect(r.sweeps).toContain("--production-probe-account")
+    expect(r.code).toBe(0)
+    expect(r.out).toContain("title=Cloud journey sweep::")
+    expect(r.out).toContain("result=pass")
+  })
+  it("sweeps nothing off production or outside the probe account's environment", () => {
+    expect(wrapper([0], "", 0, undefined, { GITHUB_ACTIONS: "true", CMUX_SWEEP_ENVIRONMENT: "cmux-next-cloud-journey" }).sweeps).toBe("")
+    expect(wrapper([0], "", 0, undefined, { TARGET: "prod" }).sweeps).toBe("")
+  })
+})
+
+describe("cmux-vm.yml journey-production runs in the probe account's sweep environment", () => {
+  it("sets CMUX_SWEEP_ENVIRONMENT on the prod journey step, in the cmux-next-cloud-journey environment", () => {
+    const yml = readFileSync(join(import.meta.dir, "../../.github/workflows/cmux-vm.yml"), "utf8")
+    const job = yml.slice(yml.indexOf("\n  journey-production:"), yml.indexOf("run: bash scripts/cmux-next/cloud-journey-ci.sh", yml.indexOf("\n  journey-production:")))
+    expect(job).toContain("name: cmux-next-cloud-journey")
+    expect(job).toContain("TARGET: prod")
+    expect(job).toContain("CMUX_SWEEP_ENVIRONMENT: cmux-next-cloud-journey")
   })
 })
 
