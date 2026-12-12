@@ -100,7 +100,10 @@ final class AppControl {
         // `video.frames` (agent tools `video_info`, `video_frames`); `feedback.submit` (`cmux feedback --email --body`).
         service.router.register(VideoControl().methods() + FeedbackControl().methods())
         let build = services.environment.build // `agent.acpmux`: the acpmux chat tabs use (`cmux agents chat new`, #23026)
-        service.router.register([.agentAcpmux {
+        service.router.register([.agentAcpmux(daemonSocket: { [daemon = services.daemon] in
+            let connection = await daemon.connection
+            return await connection?.readyLocalSocketPath
+        }) {
             let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
             return AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: ProcessInfo.processInfo.environment)
                 .map { ($0.socketPath, $0.home.path) }
