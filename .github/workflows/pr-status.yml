@@ -50,6 +50,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/pr_status.py
             .gitmodules
           sparse-checkout-cone-mode: false

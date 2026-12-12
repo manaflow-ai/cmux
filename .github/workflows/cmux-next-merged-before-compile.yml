@@ -59,6 +59,7 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/merged_before_compile.py
             .gitmodules
             scripts/ci/gh_pages.py

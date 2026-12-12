@@ -449,6 +449,7 @@ jobs:
           path: .fast-checks-tools
           persist-credentials: false
           sparse-checkout: |
+            /scripts/ci/
             # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
             /cmux-tui/crates/cmux-github-refs/
             /cmux-tui/rust-toolchain.toml

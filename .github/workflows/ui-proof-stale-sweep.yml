@@ -59,8 +59,10 @@ jobs:
         with:
           ref: feat-cmux-next
           sparse-checkout: |
+            /scripts/ci/
             /.gitmodules
             scripts/ci/ui_proof_verdict.py
+            scripts/ci/ui_shot_check.py
             scripts/ci/proof_record.py
             scripts/ci/gate_read.py
             scripts/ci/gh_http.py

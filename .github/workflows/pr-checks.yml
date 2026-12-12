@@ -415,12 +415,15 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/fleet_config.py
             ci/steps.toml
             ci/steps.d/
             scripts/ci/python_tests_reading_changes.py
             scripts/ci/shell_guards_reading_changes.py
             scripts/ci/focused_tests.py
+            scripts/ci/select_package_tests.py
+            scripts/ci/test_execution_registry.py
             tests/**/*.py
             tests/**/*.sh
             tests/**/*.bash

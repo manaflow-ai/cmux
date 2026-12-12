@@ -325,6 +325,7 @@ jobs:
           path: gate
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/
             .github/ios-review-gate-devices.json
             .github/scripts/ios_review_gate_devices.py
             scripts/ci/xcode-pins.txt

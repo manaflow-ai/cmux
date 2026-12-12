@@ -244,6 +244,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/pr_status.py
             .gitmodules
             scripts/ci/job_deadline.py
