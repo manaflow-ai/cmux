@@ -2679,6 +2679,8 @@ export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const ROOM_REFUSAL = /cloud\.quota\.(exceeded|vm_limit)\b/;
 /** How long a journey create that hits ROOM_REFUSAL waits for room before it fails: CLOUD_JOURNEY_ROOM_WAIT_MS, default 4 min. */
 export const ROOM_WAIT_MS = 240_000;
+/** How long the first-run fork POST keeps asking under one client key: past the copy's 5 min starting deadline. */
+export const FORK_RETRY_MS = 330_000;
 const ROOM_POLL_MS = 15_000;
 
 /**
@@ -8547,9 +8549,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           try {
           // A machine the platform has not seen yet answers the fork 404 for a while (cloud-fork-placement.ts retries
           // the same way), and a fork still being made answers 503 mutation.indeterminate "retry with the same client
-          // key" (staging run 3, 2026-11-29): ask again for up to 240 s under the same client key.
+          // key" (staging run 3, 2026-11-29): ask again under the same client key until past the copy's 5 min starting
+          // deadline. 240 s was too short: staging run 11 (2026-11-30) had a copy's create stuck for 270 s.
           let forked: Answer;
-          for (const until = Date.now() + 240_000; ;) {
+          for (const until = Date.now() + FORK_RETRY_MS; ;) {
             forked = await http("POST", `${platform}/v1/machines/${encodeURIComponent(created.id)}/fork`, { clientKey: `${tag}-first-run-fork` }, { authorization: `Bearer ${token}`, ...(forkTeam ? { "x-cmux-team": forkTeam } : {}) }, 180_000, true);
             if (!forkRetryable(forked.status, forked.body) || Date.now() > until) break;
             await sleep(3_000);
@@ -8579,7 +8582,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
                 await api.deleteMachine(m.id, `${tag}-first-run-fork-delete-${m.id}`).catch((e) => console.log(`first-run fork ${m.id} NOT deleted: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
               }
             }
-            const detail = `${parentNote}; the fork POST answered ${forked.status} mutation.indeterminate for 240 s; the team listed ${named}; ${readings.join("; ")} (each deleted)`;
+            const detail = `${parentNote}; the fork POST answered ${forked.status} mutation.indeterminate for ${FORK_RETRY_MS / 1000} s; the team listed ${named}; ${readings.join("; ")} (each deleted)`;
             if (problem) throw new Error(problem);
             // The team's other machines are not proof of a fork: run 9 read a setup VM and a failed one and passed while
             // the fork never came. G3 holds only on a machine the fork route returned, after one job there.
