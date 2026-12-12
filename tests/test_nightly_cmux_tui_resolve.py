@@ -52,15 +52,17 @@ def expand_step_aliases(source: str) -> str:
 text = expand_step_aliases(text)
 
 
-def expand_uses_aliases(source: str) -> str:
-    """Inline `uses: *name` with its `uses: &name action@sha` anchor, so a step that reuses the anchored
-    checkout action (nightly.yml's `*a-checkout`) is read as an actions/checkout step."""
-    anchors = dict(re.findall(r"^\s+(?:- )?uses: &([A-Za-z0-9_-]+) (\S+)", source, re.MULTILINE))
-    return re.sub(r"^(\s+(?:- )?uses: )\*([A-Za-z0-9_-]+)\s*$",
-                  lambda m: m.group(1) + anchors.get(m.group(2), "*" + m.group(2)), source, flags=re.MULTILINE)
+def expand_checkout_aliases(source: str) -> str:
+    """Expand checkout action and ref aliases for the text checks below."""
+    key = r"^([ ]+(?:- )?(?:uses|ref): )"
+    anchored = re.compile(key + r"&([\w-]+) (.+)$", re.MULTILINE)
+    alias = re.compile(key + r"\*([\w-]+)[ \t]*$", re.MULTILINE)
+    values = {match[2]: match[3] for match in anchored.finditer(source)}
+    source = anchored.sub(lambda match: match[1] + match[3], source)
+    return alias.sub(lambda match: match[1] + values.get(match[2], "*" + match[2]), source)
 
 
-text = expand_uses_aliases(text)
+text = expand_checkout_aliases(text)
 # The job block: from its key to the next job key (two-space indent), no YAML module needed.
 match = re.search(r"^  resolve-nightly-cmux-tui-client:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)", text, re.MULTILINE | re.DOTALL)
 job = match.group(1) if match else ""
@@ -133,25 +135,31 @@ matrix_tools = {
     "scripts/ci/nightly-steps/macos-matrix-gate.sh", "scripts/ci/nightly-steps/toolchain-verify.sh",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/fuzz/macos-matrix", "rust-toolchain.toml",
     "**/rust-toolchain.toml", ".node-version", ".node-version-22",
+    "scripts/ci/deadline_http.py", "scripts/ci/gh_http.py",
 }
+admission_tools = {"scripts/ci", ".github/scripts/nightly"}
+reel_tools = {"scripts", ".github/actions/pr-media-publish"}
 tool_checkouts = {
-    "admit-nightly-next-source": (1, {"scripts/ci"}),
-    "release-unadopted-nightly-next-source": (1, {"scripts/ci"}),
-    "macos-matrix-vm": (1, matrix_tools),
-    "macos-matrix-vm-fallback": (1, matrix_tools),
-    "publish-nightly-reel": (2, {"scripts", ".github/actions/pr-media-publish"}),
-    # The shadow comparison reads recent git history. It produces no public release.
-    "shadow-release-publisher": (1, set()),
+    "supersede-queued-nightly-next": [{"scripts/ci"}],
+    "admit-nightly-next-source": [admission_tools],
+    "admit-manual-nightly-next-source": [admission_tools],
+    "release-manual-nightly-next-source": [admission_tools],
+    "release-unadopted-nightly-next-source": [admission_tools],
+    "macos-matrix-vm": [matrix_tools],
+    "macos-matrix-vm-fallback": [matrix_tools],
+    "publish-nightly-reel": [reel_tools, reel_tools | {"/scripts/ci/"}],
+    # The shadow comparison reads recent git history and excludes the iOS verification tree.
+    "shadow-release-publisher": [{"/*", "!/cmux-next-ios/verify/"}],
 }
-for name, (count, sparse_paths) in tool_checkouts.items():
+for name, expected_paths in tool_checkouts.items():
     if name not in workflow_jobs:
         continue
     checkouts = [
         step.get("with", {}) for step in workflow_jobs[name]["steps"]
         if step.get("uses", "").startswith(("actions/checkout@", "./.github/actions/mirror-checkout"))
     ]
-    check(len(checkouts) == count, f"{name} must keep its tooling checkout")
-    for checkout in checkouts:
+    check(len(checkouts) == len(expected_paths), f"{name} must keep its tooling checkout")
+    for checkout, sparse_paths in zip(checkouts, expected_paths):
         ref = workflow_sha
         if name == "publish-nightly-reel" and not any(step.get("id") == "clips" for step in workflow_jobs[name]["steps"]):
             ref = "${{ needs.published-build.outputs.resolve_build_sha }}"
