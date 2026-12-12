@@ -264,11 +264,18 @@ fi
 # /proc on Linux, lsof elsewhere. With neither, nothing counts as idle.
 in_use_evidence=1
 if [ -d /proc/self/fd ]; then
-  for pid_dir in /proc/[0-9]*; do
-    readlink "$pid_dir/cwd" 2>/dev/null
-    readlink "$pid_dir/exe" 2>/dev/null
-    for fd in "$pid_dir"/fd/*; do readlink "$fd" 2>/dev/null; done
-  done | grep '^/' | sort -u > "$in_use_file"
+  # One find for every link: a readlink per open file forks thousands of times
+  # on a busy host (a CI runner host: about 30 s). Busybox find has no -printf,
+  # so it takes the readlink loop.
+  if find /proc/self/cwd -maxdepth 0 -printf '%l\n' >/dev/null 2>&1; then
+    find /proc/[0-9]*/cwd /proc/[0-9]*/exe /proc/[0-9]*/fd -maxdepth 1 -type l -printf '%l\n' 2>/dev/null
+  else
+    for pid_dir in /proc/[0-9]*; do
+      readlink "$pid_dir/cwd" 2>/dev/null
+      readlink "$pid_dir/exe" 2>/dev/null
+      for fd in "$pid_dir"/fd/*; do readlink "$fd" 2>/dev/null; done
+    done
+  fi | grep '^/' | sort -u > "$in_use_file"
 elif command -v lsof >/dev/null 2>&1; then
   lsof -n -F n 2>/dev/null | sed -n 's/^n//p' | grep '^/' | sort -u > "$in_use_file"
 else
@@ -281,7 +288,9 @@ build_cwds_file="$state_dir/build-cwds"
 build_evidence=1
 if [ -d /proc/self/fd ]; then
   for pid_dir in /proc/[0-9]*; do
-    case "$(cat "$pid_dir/comm" 2>/dev/null)" in
+    proc_comm=""
+    { read -r proc_comm < "$pid_dir/comm"; } 2>/dev/null
+    case "$proc_comm" in
       cargo|rustc|rustdoc|clippy-driver|sccache|cargo-clippy|cargo-nextest) readlink "$pid_dir/cwd" 2>/dev/null ;;
     esac
   done | grep '^/' | sort -u > "$build_cwds_file"
