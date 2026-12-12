@@ -410,6 +410,7 @@ mod reply_segment_tests;
 mod repo_sync;
 pub(crate) mod require_asking;
 mod resolve;
+mod restore_gate;
 mod restore_point;
 mod restore_writer;
 pub(crate) mod restricted;
@@ -1597,6 +1598,8 @@ pub struct Hub {
     pub(super) races_running: StdMutex<std::collections::HashSet<String>>,
     /// Creates admitted and still starting (`admission.rs`).
     pub(super) admitting: admission::Admitting,
+    /// Restored prompts waiting for their stage after a restart (`restore_gate.rs`).
+    pub(super) restore_gate: restore_gate::RestoreGate,
     /// Run slots of each session's sub-sessions (`subsession_runs.rs`).
     pub(super) subsession_runs: Arc<subsession_runs::Runs>,
     /// `_acpmux/wait` requests subscribed and not yet answered (`server/wait.rs`), shown
