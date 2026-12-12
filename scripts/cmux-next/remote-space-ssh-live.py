@@ -2081,8 +2081,8 @@ def removed_host():
     that reach the host, which only the person's Add (enroll) adds back: with such a peer R16 does not forget
     (UNVERIFIED). The host connected first (R13 leaves it disconnected); Space A follows the host's session (the Create a
     Space page's bind) and holds the run's window W1, Space B is bound by its default session only (`room update`) and
-    holds W2, a second window of W1's Space instance whose only workspace is a new one there (its others moved to W1: a
-    window with no workspace in another Space, which has no Space to fall back to). After the Forget both leave for a Space of This Mac that shows a
+    holds W2, made by New Window in Space B, whose only workspace is a new one there (a window with no workspace in
+    another Space, which has no Space to fall back to). After the Forget both leave for a Space of This Mac that shows a
     workspace within 30 s, never selecting or drawing one of This Mac in A or B; a switch into A is refused. Then the
     app quits keeping its sessions and launches: no window shows a workspace of This Mac in A or B and a switch into A is
     still refused. Last, the host comes back through the product's own add path (`remote.connect`, as T1), never a
@@ -2129,30 +2129,21 @@ def removed_host():
     row_of = lambda w: next((x for x in rpc("debug.windows").get("windows") or [] if x.get("id") == w), {})  # noqa: E731
     act("space.switch", {"space": a}, target={"kind": "window", "id": w1})
     in_space = lambda w, space: row_of(w).get("space") == space  # noqa: E731
-    # W2: a second window of W1's Space instance (a newWindow starts an instance of its own, whose switch into B shows
-    # B in a window of B's instance instead, rs-int-17 run 1): an open one (C8's, R9's), else a new one, kept when its
-    # switch into B lands in it and W1 stays in A.
-    w2 = None
-    for candidate in [w for w in window_ids() if w != w1] + ["new"]:
-        if candidate == "new":
-            before = set(window_ids())
-            act("newWindow")
-            candidate = wait(lambda: next(iter(set(window_ids()) - before), None), "the R16 new window", 20)
-        if candidate:
-            act("space.switch", {"space": b}, target={"kind": "window", "id": candidate})
-            if wait(lambda: in_space(candidate, b), f"window {candidate} in B", 15) and in_space(w1, a):
-                w2 = candidate
-                break
-            act("space.switch", {"space": a}, target={"kind": "window", "id": w1})
-    evidence["w2"] = w2
-    if not w2:
-        return record("reconnect", "R16", "UNVERIFIED", why="no second window of W1's Space instance could enter B", windows=window_ids(), **evidence)
-    # W2 holds no workspace in another Space: its workspaces of other Spaces move to W1 (the product's Move to Window),
-    # and its own workspace in B is a new one on B's computer (newTab in the window, the R5 path).
-    others = [x for x in row_of(w2).get("workspaces") or [] if x not in host_keys()]
-    ids = {(w or {}).get("key"): wid for wid, w in workspaces().items()}
-    moved = [act("moveWorkspaceToWindow", {"window": w1}, target={"kind": "workspace", "id": ids[k]}, focus=False) for k in others if k in ids]
-    act("newTab", {"focus": False}, target={"kind": "window", "id": w2})
+    # A switch into a Space of another instance shows it in a window of that instance: W1 is the window that shows A.
+    w1 = wait(lambda: w1 if in_space(w1, a) else next((w for w in window_ids() if in_space(w, a)), None), "a window in A", 20) or w1
+    evidence["w1"] = w1
+    # W2: New Window in Space B (`space.newWindow`, the person's menu item): a new window of B's instance (A and B are
+    # both in W1's: `room create` puts a Space in the active window's) whose only workspace is a new one on B's computer,
+    # so it holds no workspace in another Space. A plain newWindow starts an instance of its own, and a switch of an older
+    # window into B shows B in a window of B's instance instead (rs-int-17 runs 1 and 2).
+    before = set(window_ids())
+    made = act("space.newWindow", {"space": b})
+    w2 = wait(lambda: next((w for w in set(window_ids()) - before if in_space(w, b)), None), "the R16 window in B", 30)
+    evidence.update(w2=w2, new_window=str(made)[:200])
+    if not w2 or not in_space(w1, a):
+        return record("reconnect", "R16", "UNVERIFIED", why="New Window in Space B made no window in B, or W1 left A", windows=window_ids(),
+                      w1_row={k: row_of(w1).get(k) for k in ("space", "selected")}, **evidence)
+    moved = []
     in_host = lambda w, space: (lambda r: r.get("space") == space and r.get("selected") and r.get("selected") in host_keys())(row_of(w))  # noqa: E731
     alone = lambda: not [x for x in row_of(w2).get("workspaces") or [] if x not in host_keys()]  # noqa: E731
     if not wait(lambda: in_host(w1, a) and in_host(w2, b) and alone(), "W1 and W2 each show a host workspace in their Space; W2 holds no other", 60):
