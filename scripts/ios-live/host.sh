@@ -938,7 +938,35 @@ except OSError: pass
 os.set_inheritable(held[0], True)
 os.environ["IOS_LIVE_BUILD_SLOT"] = held[1]
 redirect()
-os.execvp(argv[0], argv)
+# SILENCE WATCHDOG: the build is a supervised child, not an exec. A build whose log goes quiet for
+# IOS_LIVE_SILENCE_S (default 1200 s) is killed and this leg fails with a named stop (exit 124); a bigger
+# timeout is not the fix (an xcodebuild sat 18.7 h, 2026-12-12). A leg with no watched log runs unwatched.
+import subprocess
+watch = log if log != "-" else os.environ.get("IOS_LIVE_SILENCE_FILE", "")
+silence = float(os.environ.get("IOS_LIVE_SILENCE_S") or 1200)
+if not watch or silence <= 0:
+    os.execvp(argv[0], argv)
+start = time.time()
+child = subprocess.Popen(argv, preexec_fn=os.setpgrp, pass_fds=(held[0],))
+def stop_group(sig):
+    try: os.killpg(child.pid, sig)
+    except OSError: pass
+for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    signal.signal(s, lambda n, f: stop_group(n))
+while child.poll() is None:
+    time.sleep(min(10, max(0.05, silence / 4)))
+    try: last = max(os.stat(watch).st_mtime, start)
+    except OSError: last = start
+    if child.poll() is None and time.time() - last > silence:
+        sys.stderr.write("ios-live: STOPPED %s: %s quiet for %d s (silence watchdog, IOS_LIVE_SILENCE_S=%d)\n" % (label or "build", watch, time.time() - last, silence))
+        stop_group(signal.SIGTERM)
+        for _ in range(100):
+            if child.poll() is not None: break
+            time.sleep(0.1)
+        stop_group(signal.SIGKILL)
+        child.wait()
+        sys.exit(124)
+sys.exit(child.returncode if child.returncode >= 0 else 128 - child.returncode)
 '
 # build_slot_run LABEL LOG CMD...: CMD under a build slot (build_slot_py run); its wait goes to build_wait_file.
 build_wait_file="$root/logs/build-wait.ms"
@@ -965,8 +993,8 @@ build_shims() {
   mkdir -p "$bin"
   printf '%s\n' "$build_slot_py" >"$bin/build-slot.py"
   for t in xcodebuild cargo; do
-    printf '#!/bin/bash\nexec %q -I %q shim %q %q %q --say=%q %q %q "$@"\n' \
-      "$py" "$bin/build-slot.py" "$base_root/logs" "$n" "$1/build-wait.ms" "$1/run.log" "$bin" "$t" >"$bin/$t"
+    printf '#!/bin/bash\nIOS_LIVE_SILENCE_FILE=${IOS_LIVE_SILENCE_FILE:-%q} exec %q -I %q shim %q %q %q --say=%q %q %q "$@"\n' \
+      "$1/run.log" "$py" "$bin/build-slot.py" "$base_root/logs" "$n" "$1/build-wait.ms" "$1/run.log" "$bin" "$t" >"$bin/$t"
     chmod +x "$bin/$t"
   done
 }
@@ -2687,7 +2715,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     # A tip that does not compile (2026-12-01: three base compile reds in four hours, each fixed forward within the
     # hour) is built once more at the newer tip when there is one, phone app included; the base that failed is kept
     # (failed_base) so the hold's keeper builds again only once the tip moves past it.
-    if ! build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag"; then
+    if ! IOS_LIVE_SILENCE_FILE="$root/logs/mac-build.log" build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag"; then
       mv "$root/logs/mac-build.log" "$root/logs/mac-build.first.log"
       if [[ "$ref" == "origin/$branch" && -z "$patch" && -z "${IOS_LIVE_PAIR_UP_AGAIN:-}" ]]; then
         git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
@@ -2700,7 +2728,7 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
       # the second build (cmux10s-mac-mini pair 1, 2026-12-05).
       (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") \
         >>"$root/logs/mac-build.first.log" 2>&1 || echo "ios-live: clearing $root/mac-dd failed (logs/mac-build.first.log)" >&2
-      build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
+      IOS_LIVE_SILENCE_FILE="$root/logs/mac-build.log" build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
         die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
     fi
     state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= heal_base= \
