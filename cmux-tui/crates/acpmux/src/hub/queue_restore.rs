@@ -397,6 +397,7 @@ impl Hub {
                 run: Arc::new(approved_rules(
                     PromptRun {
                         size: size.into(),
+                        images: Default::default(),
                         blocks,
                         display_parts,
                         control,

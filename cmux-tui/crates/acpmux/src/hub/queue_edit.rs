@@ -441,6 +441,7 @@ impl Hub {
             let size = super::queue_admission::content_bytes(&blocks, display_parts.as_ref());
             q.run = Arc::new(PromptRun {
                 size: size.into(),
+                images: Default::default(),
                 blocks,
                 display_parts,
                 control: stricter(q.run.control, control),
@@ -578,6 +579,7 @@ impl Hub {
                 super::queue::released(q)?;
                 let run = PromptRun {
                     size: q.run.size.clone(),
+                    images: q.run.images.clone(),
                     blocks: q.run.blocks.clone(),
                     display_parts: q.run.display_parts.clone(),
                     control,

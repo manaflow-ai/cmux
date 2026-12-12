@@ -192,6 +192,20 @@ pub(super) struct PromptRun {
     pub(super) message_sender: Option<Value>,
     /// What its content holds, measured once (`queue_admission::run_bytes`).
     pub(super) size: std::sync::OnceLock<u64>,
+    /// Its images as its queue row lists them (`prompt_images::named_sourced`), read once from
+    /// `blocks`: every list and watcher's row of a chat with a queued screenshot decoded its
+    /// base64 and hashed its bytes again (`Hub::row_inputs`, about 300 live rows per list under
+    /// duress). A run with other blocks starts with none read.
+    pub(super) images: std::sync::OnceLock<Vec<Value>>,
+}
+
+impl PromptRun {
+    /// Its images as its queue row lists them: read from its blocks once.
+    pub(super) fn listed_images(&self) -> &[Value] {
+        self.images.get_or_init(|| {
+            super::prompt_images::named_sourced(&self.blocks, self.display_parts.as_ref())
+        })
+    }
 }
 
 /// A prompt asking for its turn (`queue_slot`).
@@ -640,6 +654,7 @@ impl Hub {
                             );
                             let run = PromptRun {
                                 size: Default::default(),
+                                images: Default::default(),
                                 blocks: p.blocks.to_vec(),
                                 display_parts: p.display_parts.cloned(),
                                 control: p.control,
@@ -1063,6 +1078,7 @@ impl Hub {
                 withdraw: withdraw.clone(),
                 run: Arc::new(PromptRun {
                     size: size.into(),
+                    images: Default::default(),
                     blocks: p.blocks.to_vec(),
                     display_parts: p.display_parts.cloned(),
                     control: p.control,

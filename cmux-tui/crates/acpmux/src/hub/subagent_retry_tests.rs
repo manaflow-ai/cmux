@@ -553,6 +553,7 @@ async fn a_sub_session_retry_is_busy_while_its_parents_run_slots_are_full() {
 fn queued_prompt(prompt_id: &str, provenance: Option<Value>) -> crate::hub::queue::QueuedPrompt {
     let run = crate::hub::queue::PromptRun {
         size: Default::default(),
+        images: Default::default(),
         blocks: vec![json!({"type": "text", "text": "waits"})],
         display_parts: None,
         control: crate::hub::Control::Local,
