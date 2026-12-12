@@ -87,7 +87,7 @@ enum DebugAgentPane {
         case let .failure(failure): return .object(["error": .string(failure.message), "agent_panes": .array(failure.panes.map(JSONValue.string))])
         }
         let action = params["action"]?.stringValue ?? ""
-        keepRenderingWhenCovered(view.webView)
+        if let webView = view.webKitViewIfLoaded { keepRenderingWhenCovered(webView) } // `webView` would make one a person's Chromium chat lacks (#74662)
         actAsUser(action, gestures: view.model.transport.gestures)
         if action == "pid" {
             guard let pid = WebContentProcess.identifier(of: view.webView) else {
@@ -117,7 +117,7 @@ enum DebugAgentPane {
             // The relay's gesture record (no ticket value), for a live repro of a gesture refusal.
             let state = view.model.transport.gestures.debugState
             var fields: [String: JSONValue] = ["pane": .string(pane), "available": .bool(state.available), "scope_available": .bool(state.scopeAvailable), "tickets": .number(Double(state.tickets))]
-            fields["age_seconds"] = state.ageSeconds.map { .number($0) } ?? .null
+            (fields["age_seconds"], fields["last_judged"]) = (state.ageSeconds.map { .number($0) } ?? .null, view.model.transport.gestures.lastJudged.map { .string($0) } ?? .null)
             // A seeded prompt's ticket (cx-k21v gap 4): outstanding, and whether its one remote start was used.
             let seed = view.model.transport.gestures.seedTicketState
             fields["seed_ticket"] = .bool(seed.outstanding)
