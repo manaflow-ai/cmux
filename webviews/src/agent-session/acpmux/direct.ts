@@ -13245,8 +13245,7 @@ export class AcpmuxDirectClient {
     while (this.snapshotHold && this.shownSessionId !== this.selectedSessionId) await this.snapshotHold.released;
     // Read pending handoff; failure = connection problem, not a continuation.
     if (this.handoffSupported && this.selectedSessionId && !this.handoff.state.ready) {
-      await this.handoff.refresh().catch(() => undefined);
-      if (!this.handoff.state.ready) throw new Error(translate("error.notOpen"));
+      if (!(await this.handoff.readyWithin(SEND_HANDOFF_READ_MS))) throw new Error(translate("error.notOpen"));
     }
     if (emptyContinuation && !emptyContinuation()) throw staleContinuation();
     const record = this.handoff.state.record;
@@ -19430,6 +19429,8 @@ function staleContinuation(): Error & { code: string } {
 }
 
 const BOUND_SEND_TICKETS_KEPT = 16;
+/// How long a Send waits for its chat's handoff read (`readyWithin`) before it fails as a failed read does.
+const SEND_HANDOFF_READ_MS = 15_000;
 
 const reservePromptGesture = (promptId: string, sessionId?: string): Promise<string | undefined> => {
   try {

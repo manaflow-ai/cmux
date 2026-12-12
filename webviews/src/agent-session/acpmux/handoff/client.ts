@@ -62,6 +62,18 @@ export class HandoffClient {
     this.state = { ready: true, record: result === null ? undefined : handoffRecord(result) };
     this.changed();
   }
+  /// Whether the record is read by the time `ms` passes, reading it if not. A Send waits on this
+  /// before it goes, and a read acpmux never answers (the request has no deadline of its own) held
+  /// a Send after relaunch forever: its row drawn, the text still in the composer, no "Not sent"
+  /// (connection-reconnect-chat, 12-03 run 47016715256). Past `ms` the Send fails as a failed read does.
+  async readyWithin(ms: number): Promise<boolean> {
+    if (this.state.ready) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
+    await Promise.race([this.refresh().catch(() => undefined), late]);
+    clearTimeout(timer);
+    return this.state.ready === true;
+  }
   prepare(harness: string): Promise<Handoff | undefined> {
     if (this.preparing && this.preparing.sessionId === this.sessionId && this.preparing.harness === harness)
       return this.preparing.promise;
