@@ -125,6 +125,10 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
         crate::qos::enter(crate::qos::Role::AgentHost);
         return crate::agent_host::host::main();
     }
+    #[cfg(target_os = "macos")]
+    if let Some(run) = crate::warm_shell::subcommand(&args) {
+        return run;
+    }
     // A background task's runner (`bg_run.rs`): one task, no CLI.
     if args.first().is_some_and(|a| a == crate::bg_run::RUN_ARG) {
         crate::oom_rank::raise_agent();
@@ -803,6 +807,10 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, json_out),
             }
         }
+        Some(Command::Hooks(cmd)) => match crate::cli::hooks::run(cmd, cli.json).await {
+            0 => Ok(()),
+            code => errors::exit_code(code),
+        },
         Some(Command::Forum(cmd)) => {
             let json_out = cli.json;
             match crate::cli::forum::run(cmd, json_out).await {
