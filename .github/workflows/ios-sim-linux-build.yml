@@ -74,6 +74,27 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "building $sha"
 
+      # A packed cmux-ctl-linux-x64 slot runs these steps on a pool machine with no ~/.local/bin/cmux-ci (the gateway
+      # Mac before #78954 had one; run 48973380617 failed "cmux-ci is not installed"), so the job fetches the
+      # controller's client, sha256-checked, from this workflow's own commit: inputs.ref may predate the action.
+      - name: Checkout the fleet client action
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/actions/fleet-client
+            /scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
+          sparse-checkout-cone-mode: false
+
+      - uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+
       # Exit 0 is all three files (every product compiled, linked and assembled), 1 a failed build of this commit,
       # anything else no answer from the fleet.
       - name: Build on the build fleet
@@ -277,7 +298,14 @@ jobs:
           sparse-checkout: |
             cmux-next-ios/verify/screen-parity
             .gitmodules
+            .github/actions/fleet-client
+            /scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      # shots.sh fleet runs the client; the packed slot's pool machine has none installed (see build-fleet).
+      - uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: Take the shots on the fleet
         id: shots
         env:
