@@ -2063,6 +2063,9 @@ jobs:
         name: Build the web bundles (cmux-next)
         if: *shared-if-2
         env:
+          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
@@ -2126,6 +2129,9 @@ jobs:
           EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           BUILD_TRACK: *same-decide-track-4
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
+          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RC_ARM64_REUSE_DIR: ${{ steps.rc-arm64-product.outputs.products_dir }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
 
@@ -2471,6 +2477,9 @@ jobs:
         name: Build immutable SSH daemon assets once for every app variant
         if: *same-if-3
         env:
+          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           BUILD: ${{ needs.resolve-nightly-cmux-tui-client.outputs.daemon_build }}
           TRACK: *same-decide-track-4
           RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
@@ -5094,7 +5103,7 @@ jobs:
           name: macos-matrix-leg-${{ github.run_attempt }}-${{ matrix.major }}-${{ matrix.leg }}
           path: ${{ runner.temp }}/macos-matrix/leg.json
           if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          retention-days: 1  # retention-class: handoff
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-dmg-wait-on-a-shared-runner-the-vm-l-l5033.md
   macos-matrix-dmg:
@@ -7199,6 +7208,9 @@ jobs:
           EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           BUILD_TRACK: *same-decide-track-4
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
+          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
       - name: "Shadow: capture the fresh unsigned Release manifest"
         id: golden-shadow-capture
@@ -7977,6 +7989,8 @@ jobs:
       - name: Place the hedge off nightly-next-one's Mac
         id: place
         env:
+          # Polls every 30 s to 2 min for up to 45 min: on the CI pool's hours first, the job token last.
+          POOL_TOKENS: *pool-tokens
           GITHUB_TOKEN: ${{ github.token }}
           PICK: ${{ toJSON(needs.pick-nightly-next-signer.outputs) }}
         run: python3 .publish-tooling/scripts/ci/nightly_next_hedge_place.py
@@ -8056,6 +8070,9 @@ jobs:
       - name: Build the web bundles (cmux-next, unsigned store packages)
         if: steps.nightly-product.outputs.hit != 'true'
         env:
+          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
       - *x32
