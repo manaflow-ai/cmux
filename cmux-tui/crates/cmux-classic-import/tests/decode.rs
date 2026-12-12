@@ -511,3 +511,82 @@ fn classic_agy_keeps_the_exact_conversation_and_only_resumes_a_running_local_ter
         assert_eq!(saved.account_directory, None);
     }
 }
+
+#[test]
+fn classic_terminal_providers_keep_live_and_ended_ids_but_never_replay_launchers() {
+    for kind in [
+        "claude", "codex", "muse", "antigravity", "grok", "pi", "omp", "campfire", "amp", "cursor",
+        "gemini", "kiro", "opencode", "rovodev", "hermes-agent", "copilot", "codebuddy", "factory",
+        "qoder", "kimi", "ollama", "custom",
+    ] {
+        let binding = json!({"source": "agent-hook", "kind": kind, "checkpointId": "saved-id"});
+        let agent = json!({"kind": kind, "sessionId": "saved-id",
+            "launchCommand": {"executablePath": "/ignored", "arguments": ["--ignored"]}});
+        let snapshot = decode_one(json!({"panels": [
+            terminal("live", json!({"agent": agent, "resumeBinding": binding,
+                "wasAgentRunning": true, "scrollback": "previous output"})),
+            terminal("ended", json!({"resumeBinding": binding})),
+        ]}));
+        let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(tabs[0].scrollback.as_deref(), Some("previous output"));
+        assert!(!serde_json::to_string(&snapshot).unwrap().contains("ignored"));
+        for (index, tab) in tabs.iter().enumerate() {
+            if matches!(kind, "ollama" | "custom") {
+                assert!(tab.agent.is_none());
+                continue;
+            }
+            let saved = tab.agent.as_ref().unwrap();
+            assert_eq!(saved.harness, kind);
+            assert_eq!(saved.session_id, "saved-id");
+            assert_eq!(saved.auto_resume, index == 0);
+        }
+    }
+}
+
+#[test]
+fn classic_hook_only_resume_requires_a_live_local_terminal_and_explicit_opt_in() {
+    let hook = json!({"source": "agent-hook", "kind": "pi", "checkpointId": "saved-id",
+        "cwd": "/project", "autoResume": true, "launchFlavor": {"kind": "local"}});
+    let live = json!({"resumeBinding": hook, "wasAgentRunning": true});
+    let mut panels = vec![terminal("live", live.clone())];
+    for (index, (path, value)) in [
+        ("/wasAgentRunning", json!(false)),
+        ("/wasAgentRunning", Value::Null),
+        ("/resumeBinding/autoResume", json!(false)),
+        ("/resumeBinding/autoResume", Value::Null),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut stopped = live.clone();
+        *stopped.pointer_mut(path).unwrap() = value;
+        panels.push(terminal(&format!("stopped-{index}"), stopped));
+    }
+    let mut remote = live.clone();
+    remote["isRemoteTerminal"] = json!(true);
+    panels.push(terminal("remote", remote));
+    let mut conflict = live.clone();
+    conflict["agent"] = json!({"kind": "custom", "sessionId": "other-id"});
+    panels.push(terminal("conflict", conflict));
+    let snapshot = decode_one(json!({"panels": panels}));
+    let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+    assert_eq!(tabs.len(), 7);
+    for (index, tab) in tabs.iter().enumerate() {
+        let agent = tab.agent.as_ref().unwrap();
+        assert_eq!(agent.session_id, "saved-id");
+        assert_eq!(agent.working_directory.as_deref(), Some("/project"));
+        assert_eq!(agent.auto_resume, index == 0);
+    }
+}
+
+#[test]
+fn classic_missing_agent_directory_uses_launch_folder_before_the_shell_folder() {
+    let snapshot = decode_one(json!({"panels": [terminal("a", json!({
+        "workingDirectory": "/shell",
+        "agent": {"kind": "claude", "sessionId": "saved-id",
+            "launchCommand": {"workingDirectory": "/project"}}
+    }))]}));
+    let tab = snapshot.windows[0].workspaces[0].layout.tabs()[0];
+    assert_eq!(tab.agent.as_ref().unwrap().working_directory.as_deref(), Some("/project"));
+}

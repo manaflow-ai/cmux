@@ -394,6 +394,9 @@ impl Hub {
             if let Some(acp) = &acp {
                 add_variant_efforts(&mut models, &acp.efforts);
             }
+            if super::muse_effort::native(&profile.argv) {
+                super::muse_effort::catalog(&mut models);
+            }
             let disabled: &[String] = curated.as_ref().map_or(&[], |c| &c.disabled);
             drop_disabled(&mut models, disabled);
             if models.is_empty() {
