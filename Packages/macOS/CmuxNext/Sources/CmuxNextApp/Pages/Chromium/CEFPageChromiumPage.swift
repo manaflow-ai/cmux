@@ -54,6 +54,16 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
         didSet { tab.readyPageResource = readyResources.map { ready in { @MainActor url in ready(url).map { CEFPageResponse($0) } } } }
     }
 
+    var detachedResources: (@MainActor (URL, String?) -> (@Sendable () async -> PageChromiumResponse)?)? {
+        didSet {
+            tab.detachedPageResource = detachedResources.map { detached in
+                { @MainActor url, range in
+                    detached(url, range).map { read in { @Sendable in CEFPageResponse(await read()) } }
+                }
+            }
+        }
+    }
+
     private func listen() {
         guard onEvent != nil, !closed else {
             tab.clearPageEventHooks()

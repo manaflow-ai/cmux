@@ -9,7 +9,8 @@ import Foundation
 /// shows: `session` is read when the document asks, so a restored tab's chat (its model's session
 /// from the moment it was made) answers, and a page that shows no chat yet answers null.
 @MainActor
-final class AgentPageResources: PageDynamicResourceSource, PageRangedResourceSource, PageReadyResourceSource {
+final class AgentPageResources: PageDynamicResourceSource, PageRangedResourceSource, PageReadyResourceSource,
+    PageDetachedResourceSource {
     private let session: @MainActor () -> String?
     private let allowed: @MainActor () -> Bool
     /// The markdown viewer's bundled libraries (`Resources/markdown-viewer`), served at `__lib/`
@@ -125,5 +126,10 @@ final class AgentPageResources: PageDynamicResourceSource, PageRangedResourceSou
             return PageRangedResource(status: 200, headers: headers, data: image.data)
         }
         return await AgentPageMediaResource.shared.rangedResource(for: request, range: range)
+    }
+
+    /// A local file's media range, read and answered off the main actor (``AgentPageMediaResource``).
+    func detachedResource(for request: PageResourceRequest, range: String?) -> (@Sendable () async -> PageRangedResource?)? {
+        AgentPageMediaResource.shared.detachedResource(for: request, range: range)
     }
 }

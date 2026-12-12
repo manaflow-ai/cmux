@@ -243,6 +243,7 @@ extension PageWebView {
         }
         page.resources = { [weak self] url, range in await self?.chromiumResource(url, range: range) ?? .notFound }
         page.readyResources = { [weak self] url in self?.readyChromiumResource(url) }
+        page.detachedResources = { [weak self] url, range in self?.detachedChromiumResource(url, range: range) }
         // Every setup call goes out now, in order, in this turn, and the first document's load right
         // after them: the page runs DevTools calls in the order sent, so the load does not wait the
         // answers' round trip through the main thread (a warm chat open waited 279 ms there, between
@@ -594,6 +595,14 @@ extension PageWebView {
         guard let ready = dynamicResources as? any PageReadyResourceSource,
               let request = PageSchemeHandler.dynamicRequest(for: url, page: descriptor) else { return nil }
         return PageSchemeHandler.readyResponse(to: request, source: ready)
+    }
+
+    /// The page's off-main read for `url`, when its dynamic source has one
+    /// (``PageDetachedResourceSource``); nil asks ``chromiumResource(_:range:)``.
+    func detachedChromiumResource(_ url: URL, range: String?) -> (@Sendable () async -> PageChromiumResponse)? {
+        guard let detached = dynamicResources as? any PageDetachedResourceSource,
+              let request = PageSchemeHandler.dynamicRequest(for: url, page: descriptor) else { return nil }
+        return PageSchemeHandler.detachedResponse(to: request, range: range, source: detached)
     }
 
     /// `url`'s file of `page` at `root` for a Chromium page, including a browser tab without a
