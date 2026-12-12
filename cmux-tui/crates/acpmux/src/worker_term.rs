@@ -44,11 +44,11 @@ pub(crate) fn is_app_exit_subordinate_sweep(pid: i32) -> bool {
 
 #[cfg(target_os = "macos")]
 fn ps_command(pid: i32) -> Option<String> {
-    // bounded: /bin/ps -o command= -p <pid> reads one kernel process-table row and exits immediately.
     let output = std::process::Command::new("/bin/ps")
         .args(["-o", "command=", "-p", &pid.to_string()])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
+        // bounded: /bin/ps -o command= -p <pid> reads one kernel process-table row and exits immediately.
         .output()
         .ok()?;
     if !output.status.success() {
