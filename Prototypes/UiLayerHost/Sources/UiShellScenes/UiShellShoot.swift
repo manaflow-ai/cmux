@@ -40,6 +40,7 @@ public enum UiShellShoot {
         let realSidebar = UiShellSidebarWindow()
         let updatedCard = UiShellSidebarWindow()
         let toasts = CmuxToastPlaygroundWindow(center: .shared, window: { nil })
+        let classicImport = UiShellClassicImportWindow()
         // Names stay literal `UiShellScene(name: "...")`: scripts/cmux-next/check-ui-shell-scenes.py reads them.
         return [
             UiShellScene(name: "tabs", module: "CmuxNextTabs") { tabs.show() },
@@ -57,6 +58,10 @@ public enum UiShellShoot {
             UiShellScene(name: "updated-card", module: "CmuxNextSidebar") { updatedCard.show(updatedCard: true) },
             UiShellScene(name: "toasts", module: "CmuxNextDesign") {
                 toasts.show(themes: CmuxToastPlaygroundThemes(colors: colors))
+            },
+            // The classic import prompt on the app's dialog card: before, and the list of what comes over.
+            UiShellScene(name: "classic-import", module: "CmuxNextDesign", variants: UiShellClassicImportWindow.variants) { variant in
+                classicImport.show(variant: variant)
             },
         ]
     }
