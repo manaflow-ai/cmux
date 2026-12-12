@@ -97,7 +97,7 @@ else
   HOST_PRODUCTS=()
   while IFS= read -r product; do
     if [ -n "$product" ]; then HOST_PRODUCTS+=("$product"); fi
-  done <<< "$product_names"
+  done < <(printf '%s\n' "$product_names")
   products=("${HOST_PRODUCTS[@]}")
   # --build-all is the hosts' only compile before a merge: the gallery (every host's scenes in one app, not a host)
   # builds too, else a break in Sources/UiGallery reached feat-cmux-next unbuilt (cmux#77487, 2026-12-10).
