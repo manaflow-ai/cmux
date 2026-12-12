@@ -201,7 +201,9 @@ extension ScreenContentView {
             // pane this commit places shows its ground only for a report it is still owed: one whose producer went (an
             // older change left it late, and this one found no surface in it, or its content names another now) shows
             // its content again here.
-            let late = frameInput.commitSurfaces[pane] != nil && owesReport(pane, named: host.content.paneCommitSurfaces())
+            let surfaces = host.content.paneCommitSurfaces()
+            let keepsLastPicture = !surfaces.isEmpty && surfaces.allSatisfy { $0.commitKeepsLastPicture }
+            let late = !keepsLastPicture && frameInput.commitSurfaces[pane] != nil && owesReport(pane, named: surfaces)
             if late, !host.showsLateGround { lateSurfaceCommits += 1 }
             host.showsLateGround = late
         }
