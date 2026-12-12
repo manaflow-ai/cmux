@@ -72,6 +72,8 @@ public final class RemoteLayerHelper {
     private var accessibilityPending = false
     /// Tells the helper when AppKit enters and leaves a tracking loop (``RemoteLayerInput/tracking``).
     private var trackingLoops: RemoteLayerTrackingLoops?
+    /// Tells cmux after each commit, so its window shows the helper's new picture (``RemoteLayerFrameSignal``).
+    private var frameSignal: RemoteLayerFrameSignal?
     /// Where cmux sends resize fences for this connection (nil: none, the pane resizes without waiting).
     private var fenceInbox: RemoteLayerFenceInbox?
     /// The newest geometry not applied yet: a burst of them (a live resize) is applied once, at its newest.
@@ -114,6 +116,12 @@ public final class RemoteLayerHelper {
             guard let self else { return }
             input.tracking = tracking
             contentChanged()
+        }
+        // After each pass's commit: cmux commits its window then, or the window server would not show this one. The
+        // send is a write on this thread; it never wakes the run loop, so it cannot keep it from sleeping.
+        frameSignal = RemoteLayerFrameSignal { [weak self] in
+            guard let self, self.channel != nil else { return }
+            self.send(.frame)
         }
         let environment = ProcessInfo.processInfo.environment
         let arguments = CommandLine.arguments

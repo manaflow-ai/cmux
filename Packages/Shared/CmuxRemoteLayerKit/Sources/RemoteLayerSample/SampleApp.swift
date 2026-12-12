@@ -200,14 +200,11 @@ final class SampleView: NSView, NSTextFieldDelegate {
         unshownLines += 1
         // Shown once per turn of the main run loop, however many lines came in it (a slider drag logs every value):
         // the log is redrawn once a frame at most, not once a line.
-        guard unshownLines == 1 else { return }
-        RunLoop.main.perform(inModes: [.common]) { [weak self] in
-            // main-proof: blocks performed on RunLoop.main run on the main thread
-            MainActor.assumeIsolated { self?.showLog() }
-        }
+        logTurn.schedule()
     }
 
     private var unshownLines = 0
+    private lazy var logTurn = OncePerTurn { [weak self] in self?.showLog() }
 
     /// Appends the lines logged since the last time to the text view and drops the oldest past 300, instead of setting
     /// its whole text: laying out 300 lines on every slider value took most of a frame.
@@ -267,6 +264,30 @@ final class SampleView: NSView, NSTextFieldDelegate {
 }
 
 /// Logs every pointer and trackpad event it gets, and draws the last pinch and rotation.
+/// Runs `body` once at the end of the main run loop's current turn, however often ``schedule()`` is called in it.
+@MainActor
+final class OncePerTurn {
+    private let body: @MainActor () -> Void
+    private var queued = false
+
+    init(_ body: @escaping @MainActor () -> Void) {
+        self.body = body
+    }
+
+    func schedule() {
+        guard !queued else { return }
+        queued = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            // main-proof: blocks performed on RunLoop.main run on the main thread
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.queued = false
+                self.body()
+            }
+        }
+    }
+}
+
 final class GestureCanvas: NSView, NSMenuDelegate {
     var log: ((String) -> Void)?
     var accent: NSColor = .controlAccentColor { didSet { needsDisplay = true } }

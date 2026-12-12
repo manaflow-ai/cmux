@@ -34,6 +34,7 @@ extension RemoteLayerMessage: Codable {
         case "title": self = .title(try Title(from: decoder))
         case "error": self = .error(try ErrorReport(from: decoder))
         case "picture": self = .picture(try Picture(from: decoder))
+        case "frame": self = .frame
         default: self = .unknown(type)
         }
     }
@@ -70,7 +71,7 @@ extension RemoteLayerMessage: Codable {
         case .title(let p): try p.encode(to: encoder)
         case .error(let p): try p.encode(to: encoder)
         case .picture(let p): try p.encode(to: encoder)
-        case .quit, .unknown: break
+        case .quit, .frame, .unknown: break
         }
     }
 }

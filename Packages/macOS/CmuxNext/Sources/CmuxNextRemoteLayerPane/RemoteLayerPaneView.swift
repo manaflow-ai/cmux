@@ -30,6 +30,8 @@ public final class RemoteLayerPaneView: NSView {
 
     private let root = CALayer()
     private var remote: CALayer?
+    /// Commits cmux's window after each of the helper's commits, so the window server shows the helper's new picture.
+    private(set) lazy var frameNudge = RemoteLayerFrameNudge(view: self)
     /// The size of the picture the helper last drew (``RemoteLayerMessage/Resized``), or of the one it is about to draw
     /// in step with a fenced resize. Its top-left corner sits at the pane's top left whatever its size, so a picture of
     /// the old size, while the helper catches up, keeps the view's content where it was instead of moving it.
@@ -92,11 +94,14 @@ public final class RemoteLayerPaneView: NSView {
             host.contextId = id
             host.anchorPoint = .zero
             host.actions = Self.noActions
+            // The frame nudge steps its opacity just under 1: blended layer by layer, never drawn offscreen first.
+            host.allowsGroupOpacity = false
             root.insertSublayer(host, at: 0)
             remote = host
             contextID = id
             placePicture()
         }
+        frameNudge.host(remote)
         CATransaction.commit()
         // A gone helper's elements go with its picture; a new context keeps them until the helper sends its tree.
         if id == 0 {
@@ -105,6 +110,12 @@ public final class RemoteLayerPaneView: NSView {
             awaitedFence = nil
             canvasHeight = nil
         }
+    }
+
+    /// The helper committed a frame (``RemoteLayerMessage/frame``): cmux's window commits too, or the window server
+    /// would not show it.
+    func helperCommitted() {
+        frameNudge.helperCommitted()
     }
 
     /// The hosted picture's origin (the layer's bottom left, in this unflipped view): its top at the pane's top.
@@ -121,6 +132,8 @@ public final class RemoteLayerPaneView: NSView {
 
     /// Where the hosted picture's bottom-left corner sits in the pane (nil: no picture).
     var picturePosition: CGPoint? { remote?.position }
+    /// The hosted picture's opacity (nil: no picture): the frame nudge steps it.
+    var pictureOpacity: Float? { remote?.opacity }
 
     /// The helper drew a picture of this size (for fenced resize `fence`, if any), on a canvas of this height, if any.
     func pictureResized(width: Double, height: Double, fence: UInt64?, canvasHeight: Double?) {
@@ -341,6 +354,7 @@ public final class RemoteLayerPaneView: NSView {
 
     static let noActions: [String: any CAAction] = [
         "position": NSNull(), "bounds": NSNull(), "sublayers": NSNull(), "contents": NSNull(), "hidden": NSNull(),
+        "opacity": NSNull(),
     ]
 }
 

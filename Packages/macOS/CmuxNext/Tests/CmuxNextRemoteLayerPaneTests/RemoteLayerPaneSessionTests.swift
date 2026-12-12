@@ -336,6 +336,22 @@ struct RemoteLayerPaneSessionTests {
         window.close()
     }
 
+    @Test func theHelpersFramesCommitTheHostedPicture() async throws {
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher)
+        let nudge = session.view.frameNudge
+        #expect(session.view.pictureOpacity == 1)
+        let stepsBefore = nudge.steps
+        for _ in 0..<3 { helper.send(.frame) }
+        try await Self.until { nudge.framesSeen == 3 }
+        #expect(nudge.steps > stepsBefore)
+        #expect(nudge.steps <= stepsBefore + 3 * 2)  // at most one a frame plus one a refresh
+        #expect(session.view.pictureOpacity != nil)
+        #expect(session.report["frames_seen"] as? Int == 3)
+        #expect(session.phase == .running)
+        window.close()
+    }
+
     @Test func anAnsweredPingIsNoHang() async throws {
         let clock = ManualClock()
         let launcher = StandInLauncher()

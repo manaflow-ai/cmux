@@ -39,6 +39,8 @@ public enum RemoteLayerMessage: Equatable, Sendable {
     case title(Title)
     case error(ErrorReport)
     case picture(Picture)
+    /// The helper's context committed: cmux commits its window, so the window server shows the helper's new picture.
+    case frame
 
     case unknown(String)
 }
@@ -75,6 +77,7 @@ extension RemoteLayerMessage {
         case .title: "title"
         case .error: "error"
         case .picture: "picture"
+        case .frame: "frame"
         case .unknown(let type): type
         }
     }

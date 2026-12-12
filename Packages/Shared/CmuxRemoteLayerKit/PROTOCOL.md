@@ -100,6 +100,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 | `title` | `text` | The tab's title. An empty string goes back to `ready.name`. |
 | `error` | `message`, `fatal` | cmux shows `message` in a banner over the pane. With `fatal` true, cmux ends the helper and shows the pane as crashed. |
 | `picture` | `id`, `png`, `scale` | Your view as a PNG (base64) at `scale` pixels per point, answering `snapshot`. Keep it under 3 MiB encoded (render smaller if needed): a line the peer cannot take within cmux's 4 MiB queue ends the connection. An empty `png` means none. |
+| `frame` | none | Your context committed a change: cmux commits its window, so the window server shows it (see [Showing each frame](#showing-each-frame)). Send it after each commit that changed your picture; an idle helper sends none. |
 
 ## The context
 
@@ -126,6 +127,21 @@ What this means for a helper:
   top was.
 - If the id changes (the window was recreated, for example), send `context` again. cmux swaps the picture without
   an animation.
+
+## Showing each frame
+
+The window server puts a hosted context's new commit on screen when the window holding the `CALayerHost` commits
+too, not on its own. A helper whose picture changes while nothing in cmux does (a slider dragged in the pane, an
+animation) would stand still on screen for up to seconds, then jump. So after each commit that changed your picture,
+send `frame`: cmux makes a commit of its own over your picture, by a change no display shows (the hosted layer's
+opacity steps between 1, 0.9999 and 0.9998), once per run-loop turn of cmux's however many `frame`s it read, and
+once more at the next display refresh, for a commit of yours the window server took after cmux's.
+
+Send it from right after Core Animation commits: the Swift SDK sends it from a main run-loop observer that runs before
+the run loop waits (`kCFRunLoopBeforeWaiting`, in the common modes, so control tracking loops send it too), ordered
+after Core Animation's own commit observer (2,000,000). A pass that changed nothing commits nothing, but the observer
+cannot tell; the cost is one short line a pass while your app is busy. An idle helper's run loop sleeps and sends
+nothing. An older cmux skips `frame`.
 
 ## Resizing in step
 
@@ -296,7 +312,8 @@ The SDK does the protocol work: it sends `ready` and `context`, acks every input
 handled, and sends `textState`, `cursor` and `axTree` (at most once per run-loop turn, and during a live resize once
 it stops) when they change. It resizes in step with cmux (see [Resizing in step](#resizing-in-step)): a new size is
 laid out and drawn in the commit that carries cmux's fence, and a burst of sizes is drawn once, at the newest, releasing
-the burst's fences after that commit. It replays
+the burst's fences after that commit. It sends `frame` after each pass of the main run loop that may have committed
+(see [Showing each frame](#showing-each-frame)). It replays
 input as AppKit would deliver it: clicks and drags are posted to the app's event queue so control tracking loops
 work, keys go to the window, text goes to the first responder's `NSTextInputClient`, scrolls and gestures go to the
 view under the point, hover drives your tracking areas and cursor rects, and drops reach views registered for the
@@ -333,7 +350,10 @@ QuartzCore. At minimum:
    the `textState` an input changed before its `ack`: cmux routes the next key by the last `textState` it has, and
    that key can follow the `ack` at once. While a menu you opened is tracking, send `textState` with `accepts` false:
    cmux then sends keys raw, and your menu gets Escape, arrows and Return.
-6. Exit when the socket closes or `quit` arrives.
+6. Send `frame` after each Core Animation commit that changed your picture (see
+   [Showing each frame](#showing-each-frame)); without it your picture changes on screen only when cmux's window
+   happens to commit.
+7. Exit when the socket closes or `quit` arrives.
 
 Send every required field, even when it is 0 or empty. Parse numbers as 64-bit integers where they can be large:
 `NSNotFound` in `text` ranges is 9223372036854775807. Everything else (cursor, text state, drags, accessibility,

@@ -48,6 +48,7 @@ let everyCase: [RemoteLayerMessage] = {
         .picture(M.Picture(id: 7, png: "iVBORw0KGgo=", scale: 2)),
         .resized(M.Resized(width: 640.5, height: 480.25, fence: 9, canvasWidth: 2560, canvasHeight: 1440, committed: 123_456_789)),
         .fenceReleased(M.FenceReleased(fence: 12)),
+        .frame,
     ]
 }()
 
@@ -74,7 +75,7 @@ struct RemoteLayerFramingTests {
     func fixtureCoversEveryCase() {
         let types = everyCase.map(\.type)
         #expect(Set(types).count == types.count)
-        #expect(types.count == 28)
+        #expect(types.count == 29)
     }
 
     @Test("encoded messages are one line ending in a newline")
@@ -89,6 +90,7 @@ struct RemoteLayerFramingTests {
     @Test("t discriminators are pinned", arguments: [
         ("hello", 0), ("geometry", 1), ("mouse", 5), ("text", 9), ("axAction", 12), ("quit", 14),
         ("ready", 15), ("textState", 19), ("dragReply", 20), ("axTree", 21), ("error", 23), ("snapshot", 24), ("picture", 25),
+        ("frame", 28),
     ])
     func discriminators(expected: String, index: Int) throws {
         let message = everyCase[index]
@@ -101,7 +103,7 @@ struct RemoteLayerFramingTests {
     func everyTypeOnWire() throws {
         let expected = ["hello", "geometry", "appearance", "focus", "activation", "mouse", "scroll", "gesture", "key", "text",
                         "edit", "drag", "axAction", "ping", "quit", "ready", "context", "ack", "cursor", "textState",
-                        "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized", "fenceReleased"]
+                        "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized", "fenceReleased", "frame"]
         var wire: [String] = []
         for message in everyCase { wire.append(try #require(try jsonObject(message)["t"] as? String)) }
         #expect(wire == expected)
@@ -115,6 +117,9 @@ struct RemoteLayerFramingTests {
         #expect(Set(object.keys) == ["t", "seq", "kind", "x", "y", "button", "buttonNumber", "clicks", "modifiers", "pressure"])
         let quit = try jsonObject(.quit)
         #expect(Set(quit.keys) == ["t"])
+        let frame = try jsonObject(.frame)
+        #expect(Set(frame.keys) == ["t"])
+        #expect(frame["t"] as? String == "frame")
     }
 
     @Test("an unknown t decodes as .unknown and does not fail")

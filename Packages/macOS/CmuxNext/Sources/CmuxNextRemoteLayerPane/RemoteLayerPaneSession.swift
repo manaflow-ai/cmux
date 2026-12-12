@@ -295,8 +295,8 @@ public final class RemoteLayerPaneSession {
         case .title(let title):
             self.title = title.text.isEmpty ? nil : title.text
             onTitle?(tabTitle)
-        case .picture(let picture):
-            pictures.answered(picture)
+        case .picture(let picture): pictures.answered(picture)
+        case .frame: view.helperCommitted()
         case .error(let report):
             lastError = report.message
             view.showError(report.message)
@@ -392,7 +392,8 @@ public final class RemoteLayerPaneSession {
                 "text_accepts": view.textState.accepts, "marked": view.hasMarkedText(),
                 "cursor": view.cursorName, "ax_nodes": view.accessibility.count, "focused": view.window?.firstResponder === view,
                 "size": [view.bounds.width, view.bounds.height], "scale": view.window?.backingScaleFactor ?? 0,
-                "dark": view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua]
+                "dark": view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
+                "frames_seen": view.frameNudge.framesSeen, "frame_steps": view.frameNudge.steps]
         return state.merging(resizing.report) { mine, _ in mine }
     }
 }
