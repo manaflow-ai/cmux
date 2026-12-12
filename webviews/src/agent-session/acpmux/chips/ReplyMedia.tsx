@@ -220,54 +220,6 @@ export function MediaPlayer({
     expandedPlayed.current = false;
     setExpanded(false);
   };
-  // Native element fullscreen of the inline player is not offered (VideoThumbnail sets
-  // controlsList="nofullscreen"): leaving it left the whole pane blank when the page lagged, and its
-  // bar has no Close. A fullscreen that still starts (a double click, a keyboard shortcut) is undone
-  // at once and opens the in-app viewer instead: Close at the top right, Escape, no window change.
-  useEffect(() => {
-    let disposed = false;
-    const takeoverPending = { current: false };
-    const fullscreenElement = () =>
-      document.fullscreenElement ?? (document as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement;
-    const finishTakeover = () => {
-      if (disposed || !takeoverPending.current || fullscreenElement()) return;
-      const reveal = () => {
-        if (disposed || !takeoverPending.current || fullscreenElement()) return;
-        takeoverPending.current = false;
-        setExpanded(true);
-      };
-      if (typeof requestAnimationFrame === "function") requestAnimationFrame(reveal);
-      else reveal();
-    };
-    const takeOver = () => {
-      const fullscreen = fullscreenElement();
-      if (fullscreen && media.current?.contains(fullscreen)) {
-        if (takeoverPending.current) return;
-        takeoverPending.current = true;
-      } else {
-        finishTakeover();
-        return;
-      }
-      inlineVideo.current?.pause();
-      try {
-        if (document.exitFullscreen) void document.exitFullscreen().then(finishTakeover, finishTakeover);
-        else {
-          (document as { webkitExitFullscreen?: () => void }).webkitExitFullscreen?.();
-          finishTakeover();
-        }
-      } catch {
-        finishTakeover();
-      }
-    };
-    document.addEventListener("fullscreenchange", takeOver);
-    document.addEventListener("webkitfullscreenchange", takeOver);
-    return () => {
-      disposed = true;
-      takeoverPending.current = false;
-      document.removeEventListener("fullscreenchange", takeOver);
-      document.removeEventListener("webkitfullscreenchange", takeOver);
-    };
-  }, []);
   const [short, setShort] = useState(false);
   useLayoutEffect(() => {
     if (kind !== "video") return;
@@ -304,6 +256,7 @@ export function MediaPlayer({
         name={name}
         autoPlay={autoPlay}
         onError={onError}
+        onFullscreen={() => setExpanded(true)}
         videoRef={(element) => {
           inlineVideo.current = element;
         }}
@@ -498,6 +451,7 @@ export function VideoThumbnail({
   name,
   autoPlay = false,
   onError,
+  onFullscreen,
   onPlay,
   videoRef,
   bar = false,
@@ -506,6 +460,8 @@ export function VideoThumbnail({
   name: string;
   /// Starts playing on mount with sound and controls, as a click on its Play would.
   autoPlay?: boolean;
+  /** Called after an unexpected native fullscreen transition has fully exited. */
+  onFullscreen?(): void;
   onError(): void;
   /** Called before explicit playback starts; return a position to continue from. */
   onPlay?(element: HTMLVideoElement): number | undefined;
@@ -517,6 +473,7 @@ export function VideoThumbnail({
 }) {
   const t = useT();
   const video = useRef<HTMLVideoElement>(null);
+  const fullscreenCallback = useRef(onFullscreen);
   const startedRef = useRef(false);
   const [started, setStarted] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -529,6 +486,54 @@ export function VideoThumbnail({
   const previewAllowed = useMediaPreviewAllowed() && !bar;
   const { shown, hover: setHover, dismiss } = useHoverIntent<boolean>({ delay: MEDIA_PREVIEW_DWELL });
   const previewing = previewAllowed && shown === true;
+
+  useLayoutEffect(() => {
+    fullscreenCallback.current = onFullscreen;
+  }, [onFullscreen]);
+
+  useEffect(() => {
+    let disposed = false;
+    let exitPending = false;
+    const fullscreenElement = () =>
+      document.fullscreenElement ?? (document as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement;
+    const finishExit = () => {
+      if (disposed || !exitPending || fullscreenElement()) return;
+      const reveal = () => {
+        if (disposed || !exitPending || fullscreenElement()) return;
+        exitPending = false;
+        fullscreenCallback.current?.();
+      };
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(reveal);
+      else reveal();
+    };
+    const takeOver = () => {
+      const fullscreen = fullscreenElement();
+      if (!fullscreen || !video.current?.contains(fullscreen)) {
+        finishExit();
+        return;
+      }
+      if (exitPending) return;
+      exitPending = true;
+      video.current.pause();
+      try {
+        if (document.exitFullscreen) void document.exitFullscreen().then(finishExit, finishExit);
+        else {
+          (document as { webkitExitFullscreen?: () => void }).webkitExitFullscreen?.();
+          finishExit();
+        }
+      } catch {
+        finishExit();
+      }
+    };
+    document.addEventListener("fullscreenchange", takeOver);
+    document.addEventListener("webkitfullscreenchange", takeOver);
+    return () => {
+      disposed = true;
+      exitPending = false;
+      document.removeEventListener("fullscreenchange", takeOver);
+      document.removeEventListener("webkitfullscreenchange", takeOver);
+    };
+  }, []);
 
   useEffect(() => {
     if (!previewAllowed) dismiss();
