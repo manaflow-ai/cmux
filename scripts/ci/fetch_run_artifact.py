@@ -23,7 +23,10 @@ An opt-in --prepared-dir reads only the exact repository-scoped ZIP matching the
 size and SHA-256 returned by the authorized runtime-token lookup. A cache miss
 or invalid chunk uses the normal ranged transfer. No store is enabled by default.
 
-Usage: fetch_run_artifact.py --name NAME --dest DIR [--prepared-dir PRIVATE_ROOT]
+An opt-in --lan-cache also tries verified local/peer ZIP bytes on owned Macs,
+and retains a verified cold download for subsequent consumers.
+
+Usage: fetch_run_artifact.py --name NAME --dest DIR [--prepared-dir PRIVATE_ROOT] [--lan-cache]
 Env: ACTIONS_RUNTIME_TOKEN, ACTIONS_RESULTS_URL.
 """
 from __future__ import annotations
@@ -49,6 +52,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 from prepared_artifact import prepared_archive  # noqa: E402
+from runtime_artifact_lan import RuntimeLan  # noqa: E402
 
 CHUNK = 1 << 20
 MIN_PART = 16 << 20
@@ -315,7 +319,7 @@ def setup_timeout(deadline: float, phase: str) -> float:
 
 def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts: int,
           budget: float | None = None, parent_pid: int | None = None,
-          prepared_dir: Path | None = None, repo: str = "") -> None:
+          prepared_dir: Path | None = None, repo: str = "", lan_cache: bool = False) -> None:
     started = setup_clock()
     probe_budget = DEFAULT_BUDGET if budget is None else budget
     if not math.isfinite(probe_budget) or probe_budget <= 0:
@@ -340,7 +344,15 @@ def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts
         # On a verified hit the cache never needs a signed payload URL.
         used_prepared = prepared_dir is not None and prepared_archive(
             prepared_dir, repo, artifact, archive, cancelled=lambda: _parent_gone(parent_pid))
-        if used_prepared:
+        lan = RuntimeLan.configured(artifact, repo) if lan_cache else None
+        lan_source = ""
+        if lan is not None and not used_prepared:
+            # Preserve most of the original transport budget for a remote
+            # fallback. The helper runs without the Actions runtime token.
+            remaining = probe_deadline - setup_clock()
+            lan_source = lan.restore(archive, timeout=min(remaining, probe_budget / 4),
+                                     cancelled=lambda: _parent_gone(parent_pid))
+        if used_prepared or lan_source:
             total = archive.stat().st_size
         else:
             if _parent_gone(parent_pid):
@@ -362,6 +374,8 @@ def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts
                 raise Failed(f"zip digest sha256:{sha.hexdigest()} is not the uploaded {digest}")
         staging.mkdir()
         names = extract(archive, staging)
+        if lan is not None and lan_source != "local":
+            lan.seed(archive, cancelled=lambda: _parent_gone(parent_pid))
         if _parent_gone(parent_pid):
             raise Failed("parent process exited; leaving destination untouched")
         # A competing producer can start between the parent check and rename.
@@ -371,6 +385,8 @@ def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts
     mb = total / 1e6
     if used_prepared:
         transport = "from prepared cache, zero blob requests"
+    elif lan_source:
+        transport = f"from verified {lan_source} cache, zero blob requests"
     else:
         transport = f"over {len(ranged.ranges)} ranges, {ranged.retries} range retries"
     print(f"{name}: {mb:.0f} MB in {seconds:.1f} s ({mb / max(seconds, 0.001):.1f} MB/s) {transport}, digest "
@@ -382,6 +398,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--name", required=True)
     parser.add_argument("--dest", required=True, type=Path)
     parser.add_argument("--prepared-dir", type=Path, help="trusted private cache root; opt-in only")
+    parser.add_argument("--lan-cache", action="store_true", help="verified owned-Mac LAN artifact reuse; opt-in only")
     parser.add_argument("--parts", type=int, default=16)
     parser.add_argument("--stall", type=float, default=20.0, help="seconds a range may send nothing")
     parser.add_argument("--attempts", type=int, default=5, help="tries per range")
@@ -402,7 +419,7 @@ def main(argv: list[str] | None = None) -> int:
         api = Api(results_url, token)
         fetch(api, args.name, args.dest, parts=args.parts, stall=args.stall,
               attempts=args.attempts, budget=args.budget, parent_pid=start_ppid,
-              prepared_dir=args.prepared_dir, repo=os.environ.get("GITHUB_REPOSITORY", ""))
+              prepared_dir=args.prepared_dir, repo=os.environ.get("GITHUB_REPOSITORY", ""), lan_cache=args.lan_cache)
     except (Failed, OSError, ValueError, zipfile.BadZipFile, urllib.error.URLError) as error:
         print(f"::warning title=Ranged artifact download::{args.name}: {error}; download-artifact takes over",
               file=sys.stderr)

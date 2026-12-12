@@ -698,7 +698,7 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
     m = DECLARED_NONE.search(body or "")
     if m:
         why = m.group("why").strip(" )") or "no reason given"
-        return "success", f"Declared no visual change: {why}"[:140]
+        return "success", f"{DECLARED_PREFIX}: {why}"[:140]
     preview = PREVIEW.format(pr=pr)
     got = [r for s in suites_for(need) if (r := records.get(s))]
     passing = [r for r in got if r.get("verdict") == "pass"]
@@ -1215,6 +1215,19 @@ def settled_success(status: dict | None) -> bool:
     "queue was full" 08:03Z, "pictures came without a receipt" 09:49Z; the newest status won and refused the merge).
     A pending or absent status is not settled: the look failure still bounds a real UI PR's unanswered look."""
     return bool(status and status.get("state") == "success")
+
+
+DECLARED_PREFIX = "Declared no visual change"
+
+
+def keeps_declared(state: str, status: dict | None) -> bool:
+    """Whether a route `pending` for this head must not be posted: the head's cmux/ui-proof already reads the PR
+    body's declared no visual change. The route's pending (pr_router.ui_status) is posted on every event, and the
+    gate job after it reposts the verdict, so the declared success flapped success -> pending -> success within
+    ~60 s on cmux#80531 (334fde8736ab, 23:41Z 2026-12-11) and land-judge read the pending: red_not_excused. The
+    gate job still runs after the route and rewrites the status if the declaration was removed."""
+    return bool(state == "pending" and status and status.get("state") == "success"
+                and (status.get("description") or "").startswith(DECLARED_PREFIX))
 
 
 def kept_look_failure(status: dict | None) -> tuple[str, str] | None:
@@ -1785,6 +1798,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "status":
         tokens = [t for t in os.environ.get("TOKENS", "").split() if t]
+        if args.state == "pending":
+            for token in tokens:
+                try:
+                    current = current_status(os.environ.get("REPO", ""), os.environ.get("SHA", ""), token)
+                except Exception:  # noqa: BLE001 - an unread status posts the pending as before
+                    continue
+                if keeps_declared(args.state, current):
+                    print(f"{STATUS_CONTEXT}: keeps success ({current.get('description')}); the pending is not posted")
+                    return 0
+                break
         ok = post_status(args.state, args.description, os.environ.get("REPO", ""), os.environ.get("SHA", ""), tokens,
                          os.environ.get("RUN_URL", ""))
         print(f"{STATUS_CONTEXT}: {args.state}: {args.description}" + ("" if ok else " (NOT posted)"))

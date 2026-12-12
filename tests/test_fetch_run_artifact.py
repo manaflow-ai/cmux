@@ -325,6 +325,85 @@ class FetchRunArtifact(unittest.TestCase):
         self.assertEqual(seen_budgets, [None, 45.0])
 
 
+class RuntimeLanIntegration(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.blob = make_zip({"signed-app.tar": b"verified bytes"})
+        self.digest = "sha256:" + hashlib.sha256(self.blob).hexdigest()
+        self.api = mock.Mock()
+        self.api.artifact.return_value = {
+            "id": 42, "name": "cmux-rc-signed-app-arm64-abcdef0",
+            "digest": self.digest, "size_in_bytes": len(self.blob),
+        }
+
+    def fetch(self, **kwargs):
+        fra.fetch(self.api, "cmux-rc-signed-app-arm64-abcdef0", self.root / "dest",
+                  parts=1, stall=1, attempts=1, budget=20, repo="manaflow-ai/cmux", **kwargs)
+
+    def test_authorized_lan_hit_avoids_blob_and_retains_verified_peer_zip(self):
+        lan = mock.Mock()
+        def restore(archive, **kwargs):
+            self.api.artifact.assert_called_once()
+            self.assertLessEqual(kwargs["timeout"], 5)
+            archive.write_bytes(self.blob)
+            return "lan"
+        lan.restore.side_effect = restore
+        with mock.patch.object(fra.RuntimeLan, "configured", return_value=lan):
+            self.fetch(lan_cache=True)
+        self.api.blob_url.assert_not_called()
+        self.assertEqual((self.root / "dest/signed-app.tar").read_bytes(), b"verified bytes")
+        lan.seed.assert_called_once()
+
+    def test_opt_in_miss_preserves_verified_remote_download_and_seeds_it(self):
+        lan = mock.Mock()
+        lan.restore.return_value = ""
+        self.api.blob_url.return_value = "https://example.invalid/blob"
+        with mock.patch.object(fra.RuntimeLan, "configured", return_value=lan), \
+             mock.patch.object(fra, "blob_size", return_value=len(self.blob)), \
+             mock.patch.object(fra, "Ranged") as ranged:
+            ranged.return_value.total = len(self.blob)
+            ranged.return_value.ranges = [(0, len(self.blob) - 1)]
+            ranged.return_value.retries = 0
+            ranged.return_value.run.side_effect = lambda: ranged.call_args.args[3].write_bytes(self.blob)
+            self.fetch(lan_cache=True)
+        self.api.blob_url.assert_called_once()
+        self.assertEqual((self.root / "dest/signed-app.tar").read_bytes(), b"verified bytes")
+        lan.seed.assert_called_once()
+
+    def test_denied_lookup_never_configures_lan(self):
+        self.api.artifact.side_effect = fra.Failed("denied")
+        with mock.patch.object(fra.RuntimeLan, "configured") as config:
+            with self.assertRaisesRegex(fra.Failed, "denied"):
+                self.fetch(lan_cache=True)
+            config.assert_not_called()
+        self.api.blob_url.assert_not_called()
+
+    def test_missing_digest_and_wrong_repo_refuse_lan_configuration(self):
+        artifact = self.api.artifact.return_value
+        env = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_RUN_ID": "17", "GITHUB_SHA": "a" * 40}
+        self.assertIsNone(fra.RuntimeLan.configured({**artifact, "digest": ""}, "manaflow-ai/cmux", env))
+        self.assertIsNone(fra.RuntimeLan.configured(artifact, "manaflow-ai/other", env))
+
+    def test_corrupt_peer_bytes_are_rejected_without_destination(self):
+        from runtime_artifact_lan import RuntimeLan
+        cache, peer = mock.Mock(), mock.Mock()
+        cache.ARCHIVE_NAME = "app-host-products.tar.gz"
+        cache.configured_existing_store.return_value = None
+        peer.PeerUnavailable = RuntimeError
+        identity = mock.Mock(archive_digest=self.digest[7:])
+        lan = RuntimeLan(cache, peer, Path("helper"), identity, len(self.blob))
+        def corrupt(_identity, dest, _helper, **kwargs):
+            dest.mkdir()
+            (dest / cache.ARCHIVE_NAME).write_bytes(b"x" * len(self.blob))
+            return {"hit": True}
+        peer.lan_fetch_exact.side_effect = corrupt
+        archive = self.root / "out.zip"
+        self.assertEqual(lan.restore(archive, timeout=10, cancelled=lambda: False), "")
+        self.assertFalse(archive.exists())
+
+
 class PreparedIntegrity(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()

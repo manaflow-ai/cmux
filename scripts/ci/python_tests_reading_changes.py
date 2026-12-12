@@ -59,9 +59,11 @@ def derived_inputs(root: Path = ROOT) -> list[str]:
     # that is itself unregistered or registered in another lane.
     # Only the module index, from git's listing: no scripts/ file is read, so a route job's sparse checkout
     # (ci_steps.BUILT_INPUTS_SPARSE) derives the same list as a full one.
-    reads = focused_tests.test_reads(root, corpus, focused_tests.python_modules(root))
+    inventory = focused_tests.tracked_inventory(root)
+    modules = focused_tests.python_modules(root, inventory=inventory)
+    reads = focused_tests.test_reads(root, corpus, modules, inventory=inventory)
     paths = set().union(*reads.values())
-    files = set(focused_tests.tracked(root, "."))
+    files = set(inventory if inventory is not None else focused_tests.tracked(root, "."))
     return sorted(f"{p}/**" if ((p not in files) if files else (root / p).is_dir()) else p for p in paths)
 
 

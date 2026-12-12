@@ -211,11 +211,13 @@ def python_imports(text: str) -> set[str]:
 PY_MODULE_DIRS = ("scripts/", "tests/")  # where tests import modules from (scripts/ci, tests/ helpers)
 
 
-def python_modules(root: Path) -> dict[str, list[str]]:
+def python_modules(root: Path, *, inventory: list[str] | None = None) -> dict[str, list[str]]:
     """Module stem -> the tracked scripts/ and tests/ .py paths of that stem, from git's listing alone (no file read):
     what test_reads() needs to find a test's helpers, so a sparse checkout without scripts/ derives the same reads."""
     modules: dict[str, list[str]] = {}
-    for path in tracked(root, "scripts") + tracked(root, "tests"):
+    paths = (tracked(root, "scripts") + tracked(root, "tests") if inventory is None
+             else (path for path in inventory if path.startswith(PY_MODULE_DIRS)))
+    for path in paths:
         if path.endswith(".py") and "/node_modules/" not in path:
             modules.setdefault(Path(path).stem, []).append(path)
     return modules
@@ -623,7 +625,14 @@ def tracked_folder_counts(files: set[str]) -> dict[str, int]:
     return counts
 
 
-def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]) -> dict[str, set[str]]:
+def tracked_inventory(root: Path) -> list[str] | None:
+    """One full Git index listing; distinguish an empty index from an unreadable one."""
+    listing = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True)
+    return [p for p in listing.stdout.split("\0") if p] if listing.returncode == 0 else None
+
+
+def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]], *,
+               inventory: list[str] | None = None) -> dict[str, set[str]]:
     """Per test: the tracked files, and the directories it enumerates (a glob, rglob, iterdir, walk or listdir in
     its source), that it spells with two or more segments outside scripts/ and tests/ (the import graph covers
     those), itself and through the tests/ helper modules it imports. A directory a source only names to open one
@@ -636,8 +645,9 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
     # local tool wrote) differs between a CI checkout, a lane's worktree and a laptop, so the derived read map
     # (python_tests_reading_changes.derived_inputs) drifted by the machine (cmux-next checks, Companion workflows,
     # 2026-12-01). No git: what is on disk.
-    listing = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True)
-    files = {p for p in listing.stdout.split("\0") if p} if listing.returncode == 0 else None
+    if inventory is None:
+        inventory = tracked_inventory(root)
+    files = set(inventory) if inventory is not None else None
     under = tracked_folder_counts(files or set())
 
     def on_disk(r: str) -> bool:

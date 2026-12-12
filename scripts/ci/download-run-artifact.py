@@ -455,6 +455,15 @@ def _publish_extracted(staging: Path, out: Path) -> None:
                 _publish_file_exclusive(src, dst)
 
 
+def default_range_attempts(pattern: str | None) -> int:
+    """The RC publisher tries ranges once; its existing action handles a miss."""
+    if (pattern and os.environ.get("GITHUB_REPOSITORY") == "manaflow-ai/cmux"
+            and os.environ.get("GITHUB_JOB") == "publish-nightly"
+            and os.environ.get("NIGHTLY_TRACK") == "rc"):
+        return 1
+    return 3
+
+
 def main() -> None:
     global PARENT_PID
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -465,9 +474,12 @@ def main() -> None:
     parser.add_argument("--out", required=True)
     parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID"))
     parser.add_argument("--connections", type=int, default=16)
-    parser.add_argument("--range-attempts", type=int, choices=(1, 2, 3), default=3,
-                        help="Attempts per artifact (default: 3). Reduce only when the caller has a fallback.")
+    parser.add_argument("--range-attempts", type=int, choices=(1, 2, 3),
+                        help="Attempts per artifact (RC publisher variants: 1; otherwise: 3).")
     args = parser.parse_args()
+    range_attempts = args.range_attempts if args.range_attempts is not None else default_range_attempts(args.pattern)
+    if range_attempts != 3:
+        print(f"parallel artifact download: {range_attempts} range attempt(s) per artifact", flush=True)
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     spares.extend(t for t in (os.environ.get("GH_TOKEN_SPARES") or "").split() if t != token)
     repo, run_id = os.environ.get("GITHUB_REPOSITORY"), args.run_id
@@ -495,7 +507,7 @@ def main() -> None:
                 archive = os.path.join(tmp, "artifact.zip")
                 staging = Path(tmp) / "extracted"
                 started = time.monotonic()
-                download(artifact, token, archive, max(1, args.connections), range_attempts=args.range_attempts)
+                download(artifact, token, archive, max(1, args.connections), range_attempts=range_attempts)
                 elapsed = time.monotonic() - started
                 print(f"downloaded {artifact['name']} ({artifact['size_in_bytes']} bytes) in {elapsed:.1f}s")
                 verify(archive, artifact)

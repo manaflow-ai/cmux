@@ -360,6 +360,21 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(unbounded, [])
 
 
+    def test_rc_publisher_range_miss_has_the_standard_artifact_fallback(self) -> None:
+        import yaml
+        job = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]["publish-nightly"]
+        self.assertEqual(job["env"]["NIGHTLY_TRACK"], "${{ needs.decide.outputs.track }}")
+        steps = job["steps"]
+        index = next(i for i, step in enumerate(steps) if step.get("id") == "variants-parallel")
+        fast, fallback = steps[index:index + 2]
+        self.assertTrue(fast["continue-on-error"])
+        self.assertIn("--pattern", fast["run"])
+        self.assertEqual(fallback["if"], "steps.variants-parallel.outcome != 'success'")
+        self.assertIn("download-artifact@", fallback["uses"])
+        self.assertEqual(fallback["with"]["pattern"], fast["env"]["VARIANT_PATTERN"])
+        self.assertEqual(fallback["with"]["path"], "nightly-out")
+
+
     def test_every_dsyms_download_action_is_a_fallback_behind_the_waiting_script(self) -> None:
         # Run 46137161280 (2026-11-28 10:53Z): sentry-dsyms-nightly's bare download-artifact died on
         # "API rate limit exceeded for installation"; the action cannot wait through a reset.

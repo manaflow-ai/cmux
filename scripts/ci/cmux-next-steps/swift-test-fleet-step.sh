@@ -73,6 +73,8 @@ step() {
 timeout_cmd=(bash "$root/scripts/ci/timeout.sh" --kill-after=30)
 
 pkg=Packages/macOS/CmuxNext
+# Bound the warm workspace's .build on every exit (pass, fail, early exit or a TERM), not only after a full run.
+trap 'bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 24' EXIT
 
 step "Select Xcode" . 5 ./scripts/select-ci-xcode.sh || { printf '%s\n' "${results[@]}"; exit 1; }
 
@@ -153,7 +155,6 @@ if [[ -s "$ACPMUX_HOME/daemon.pid" ]]; then
   fi
 fi
 rm -rf "$ACPMUX_HOME"
-bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 24
 echo "cmux-next swift test (fleet step):"
 printf -- '- %s\n' "${results[@]}"
 exit "$failed"

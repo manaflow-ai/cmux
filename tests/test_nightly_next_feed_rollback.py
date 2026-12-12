@@ -329,12 +329,17 @@ class WorkflowTests(unittest.TestCase):
         return self.text[start:start + 1 + nxt.start()] if nxt else self.text[start:]
 
     def test_no_pulled_json_failure_is_hidden(self):
-        # Only the host-mirror checkout steps may fail soft: their fallback is the github.com checkout.
+        # Only the host-mirror checkout steps may fail soft: their fallback is the github.com checkout. And job
+        # rollback's own pulled.json write (id record, cmux#80674), so the fix-forward still starts: its outcome goes out
+        # as pulled_json, and job pulled-json, which has no soft step, writes it whenever that is not success.
         doc = yaml.safe_load(self.text)
-        soft = [s.get("name") for j in doc["jobs"].values() for s in [j, *j.get("steps", [])]
+        soft = [s.get("name") for k, j in doc["jobs"].items() for s in [j, *j.get("steps", [])]
                 if "continue-on-error" in s and s.get("id") != "mirror-action"
-                and s.get("uses") != "./.github/actions/mirror-checkout"]
+                and s.get("uses") != "./.github/actions/mirror-checkout"
+                and not (k == "rollback" and s.get("id") == "record")]
         self.assertEqual(soft, [], "a failed pulled.json write must leave the run red")
+        self.assertEqual(doc["jobs"]["rollback"]["outputs"]["pulled_json"], "${{ steps.record.outcome }}")
+        self.assertIn("needs.rollback.outputs.pulled_json != 'success'", doc["jobs"]["pulled-json"]["if"])
 
     def test_pulled_json_is_its_own_job_that_a_rerun_reaches(self):
         job = self.job("pulled-json")

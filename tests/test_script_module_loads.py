@@ -352,19 +352,28 @@ ONE_OBJECT_PER_FILE = textwrap.dedent('''
         # this one red too (2026-12-11, five nightly tests red on workflow drift).
         except BaseException as error:
             unimportable[rel] = type(error).__name__ + ": " + str(error)[:200]
+    # All imports have finished. Resolve each exact path once within this snapshot;
+    # distinct spellings still undergo realpath so symlink aliases are detected.
+    root_prefix = os.path.realpath(root) + os.sep
+    resolved = {}
     def file_of(module):
         path = getattr(module, "__file__", None)
-        real = os.path.realpath(path) if path else ""
-        return real if real.startswith(os.path.realpath(root) + os.sep) else None
+        if not path:
+            return None
+        path = os.fspath(path)
+        if path not in resolved:
+            real = os.path.realpath(path)
+            resolved[path] = real if real.startswith(root_prefix) else None
+        return resolved[path]
     registered = {}
     for name, module in list(sys.modules.items()):
-        if isinstance(module, types.ModuleType) and file_of(module):
-            registered.setdefault(file_of(module), {})[id(module)] = name
+        if isinstance(module, types.ModuleType) and (path := file_of(module)):
+            registered.setdefault(path, {})[id(module)] = name
     held = {}
     for test in loaded:
         for value in vars(test).values():
-            if isinstance(value, types.ModuleType) and file_of(value) in registered:
-                held.setdefault(file_of(value), {})[id(value)] = test.__name__ + "." + value.__name__
+            if isinstance(value, types.ModuleType) and (path := file_of(value)) in registered:
+                held.setdefault(path, {})[id(value)] = test.__name__ + "." + value.__name__
     two = {}
     for path, objects in registered.items():
         every = {**held.get(path, {}), **objects}
@@ -523,6 +532,33 @@ class ScriptModuleLoadTests(unittest.TestCase):
                 for rel in required:
                     self.assertNotIn(rel, result["unimportable"])
                 self.assertLess(len(result["unimportable"]), len(order) // 10, result["unimportable"])
+
+    def test_module_path_snapshot_preserves_aliases_and_private_duplicates(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tests = root / "tests"
+            tests.mkdir()
+            (tests / "guard_shared_probe.py").write_text("x = 1\n")
+            (tests / "guard_alias_probe.py").symlink_to("guard_shared_probe.py")
+            (tests / "test_guard_alias_probe.py").write_text(
+                "import guard_shared_probe\nimport guard_alias_probe\nimport os\n"
+                "another = guard_shared_probe\n")
+            (tests / "test_guard_private_probe.py").write_text(
+                "import guard_shared_probe\nimport types\n"
+                "copy = types.ModuleType('private')\ncopy.__file__ = guard_shared_probe.__file__\n")
+            (tests / "test_guard_error_probe.py").write_text("raise SystemExit(3)\n")
+            order = ["tests/test_guard_alias_probe.py", "tests/test_guard_private_probe.py",
+                     "tests/test_guard_error_probe.py"]
+            for ordered in (order, list(reversed(order))):
+                done = subprocess.run([sys.executable, "-c", ONE_OBJECT_PER_FILE, str(root), json.dumps(ordered)],
+                                      cwd=root, capture_output=True, text=True, timeout=60,
+                                      env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+                result = json.loads(done.stdout.strip().splitlines()[-1])
+                self.assertEqual(result["two"], {"tests/guard_shared_probe.py": [
+                    "guard_alias_probe", "guard_shared_probe", "test_guard_private_probe.private"]})
+                self.assertEqual(result["unimportable"], {"tests/test_guard_error_probe.py": "SystemExit: 3"})
 
     def test_a_file_cmux_owns_is_not_held_but_a_carried_or_new_one_is(self):
         """A path load in a file cmux tracks and .github/ci-infra.manifest does not list (cmux's own) is no finding of

@@ -28,6 +28,42 @@ def artifact(id_: int, name: str, created: str, *, run: int = 77, expired: bool 
 
 
 class ModeTests(unittest.TestCase):
+    def test_only_rc_publisher_variant_downloads_default_to_one_attempt(self) -> None:
+        rc = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_JOB": "publish-nightly", "NIGHTLY_TRACK": "rc"}
+        for env, pattern, expected in (
+            (rc, "cmux-rc-variant-*", 1),
+            (rc, None, 3),
+            ({**rc, "NIGHTLY_TRACK": "nightly-next"}, "cmux-nightly-variant-*", 3),
+            ({**rc, "GITHUB_JOB": "verify-final-dmg-nightly"}, "cmux-rc-variant-*", 3),
+            ({**rc, "GITHUB_REPOSITORY": "example/cmux"}, "cmux-rc-variant-*", 3),
+            ({}, "cmux-rc-variant-*", 3),
+        ):
+            with self.subTest(env=env, pattern=pattern), mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(download.default_range_attempts(pattern), expected)
+
+    def test_rc_publisher_stall_runs_one_round_and_leaves_original_fallback_destination(self) -> None:
+        env = {"GH_TOKEN": "fixture", "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+               "GITHUB_JOB": "publish-nightly", "NIGHTLY_TRACK": "rc"}
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root) / "nightly-out"
+            out.mkdir()
+            previous = out / "already-verified.dmg"
+            previous.write_bytes(b"previous")
+            args = ["x", "--pattern", "cmux-rc-variant-*", "--out", str(out),
+                    "--run-id", "77", "--connections", "1"]
+            with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", args), \
+                    mock.patch.object(download, "find_artifacts", return_value=[artifact(1, "cmux-rc-variant-arm64", "1")]), \
+                    mock.patch.object(download, "blob_url", return_value="https://example.invalid/archive") as url, \
+                    mock.patch.object(download, "fetch_range", side_effect=OSError("stalled")) as fetch, \
+                    mock.patch.object(download, "verify") as verify:
+                with self.assertRaisesRegex(SystemExit, "incomplete after 1 attempt"):
+                    download.main()
+            self.assertEqual(url.call_count, 1)
+            self.assertEqual(fetch.call_count, 1)
+            verify.assert_not_called()
+            self.assertEqual(list(out.iterdir()), [previous])
+            self.assertEqual(previous.read_bytes(), b"previous")
+
     def test_same_second_duplicates_select_the_same_artifact_in_both_modes(self) -> None:
         name = "cmux-rc-prepared-app-universal-e2af5b0"
         stamp = "2026-12-11T11:21:12Z"

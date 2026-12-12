@@ -28,7 +28,8 @@ import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github/workflows/machine-vault-e2e.yml"
 SCRIPT = ROOT / "scripts/cmux-next/machine-vault-e2e.ts"
 DEV = "https://cmux-platform-development.debussy.workers.dev"
-RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}"
+# GitHub's hosted, thrown-away macos-26 since cmux#68244 retired the Blacksmith macOS labels.
+RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'macos-26' }}"
 RUN_STEP = "Vault, join, agent and cleanup"
 VAULT_MERGE = "4cfaaa8d3891d43b3e237c70b0dbf701feb92de2"
 MACHINE_ADD_MERGE = "657906ec79ebd3704cdf6be709e3a206be438754"
@@ -56,7 +57,7 @@ class MachineVaultE2EWorkflow(unittest.TestCase):
     def test_manual_dispatch_only(self) -> None:
         self.assertEqual(list(load()["on"].keys()), ["workflow_dispatch"])
         inputs = load()["on"]["workflow_dispatch"]["inputs"]
-        self.assertEqual(sorted(inputs), ["acpmux_ref", "bench", "calls", "join_channel", "name", "share", "share_install", "suite"])
+        self.assertEqual(sorted(inputs), ["acpmux_ref", "bench", "build_space", "calls", "join_channel", "name", "share", "share_install", "suite"])
         # Always the model stub: no input brings back a real model (Leo, 11-30: "remove all the true calls to models").
         self.assertEqual(inputs["join_channel"]["default"], "feat-cmux-next")
         self.assertEqual((inputs["suite"]["default"], inputs["suite"]["options"]), ("machine-vault", ["billing", "machine-join", "machine-vault"]))
@@ -140,7 +141,8 @@ class MachineVaultE2EWorkflow(unittest.TestCase):
     def test_suite_gates_are_disjoint(self) -> None:
         jobs = load()["jobs"]
         self.assertEqual(
-            {name: job["if"] for name, job in jobs.items()},
+            # ci-infra-overlay lays cmux-infra's scripts/ci for the suites (RFD 0284) and runs whichever suite is asked.
+            {name: job["if"] for name, job in jobs.items() if name != "ci-infra-overlay"},
             {
                 "e2e": "github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-vault'",
                 "billing": "github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'billing'",

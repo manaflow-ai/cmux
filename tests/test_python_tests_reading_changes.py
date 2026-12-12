@@ -102,6 +102,39 @@ class ReadsSelectTests(unittest.TestCase):
              mock.patch.object(focused_tests, "test_reads", side_effect=AssertionError("unexpected analysis")):
             self.assertEqual(step.derived_inputs(), [])
 
+    def test_derived_inputs_shares_one_git_inventory(self) -> None:
+        import python_tests_reading_changes as step
+
+        root = tree({
+            "docs/a/x.md": "x",
+            "docs/helper.md": "x",
+            "scripts/ci/helper.py": "pass\n",
+            "tests/helper.py": 'P = ROOT / "docs" / "helper.md"\n',
+            "tests/test_g.py": 'import helper\nD = sorted((ROOT / "docs" / "a").glob("*"))\n',
+            "tests/test-execution.d/a.toml": '[[test]]\npath = "tests/test_g.py"\nlane = "linux-guard"\n',
+        })
+        with mock.patch.object(focused_tests.subprocess, "run", wraps=subprocess.run) as git:
+            self.assertEqual(step.derived_inputs(root), ["docs/a/**", "docs/helper.md"])
+        listings = [c.args[0] for c in git.call_args_list if "ls-files" in c.args[0]]
+        self.assertEqual(listings, [["git", "-C", str(root), "ls-files", "-z"]])
+
+        inventory = focused_tests.tracked_inventory(root)
+        self.assertEqual(focused_tests.python_modules(root, inventory=inventory), focused_tests.python_modules(root))
+        corpus = focused_tests.python_tests(root)
+        modules = focused_tests.python_modules(root)
+        self.assertEqual(focused_tests.test_reads(root, corpus, modules, inventory=inventory),
+                         focused_tests.test_reads(root, corpus, modules))
+
+    def test_empty_inventory_is_not_a_disk_fallback(self) -> None:
+        root = tree({})
+        (root / "docs").mkdir()
+        (root / "docs/untracked.md").write_text("x")
+        corpus = {"tests/test_g.py": 'P = ROOT / "docs" / "untracked.md"\n'}
+        with mock.patch.object(focused_tests, "tracked_inventory", side_effect=AssertionError("extra listing")):
+            self.assertEqual(focused_tests.python_modules(root, inventory=[]), {})
+            self.assertEqual(focused_tests.test_reads(root, corpus, {}, inventory=[]),
+                             {"tests/test_g.py": set()})
+
     def test_a_sparse_checkout_derives_the_same_folders(self) -> None:
         """A folder a test enumerates is `dir/**` by git's listing, not the disk: a route job's sparse checkout lacks
         the folder on disk and must build the same list (ci_steps.BUILT_INPUTS_SPARSE)."""
