@@ -27,7 +27,10 @@ import glob, json, os, plistlib, re, signal, socket, subprocess, sys, time
 import tempfile
 
 import argparse
-from agent_pane_live_state import daemon_route_matches, daemon_status, matches_harness, ready_latency_ms, switched_chat
+from agent_pane_live_state import (
+    daemon_log_diagnostics, daemon_route_matches, daemon_status, focused_pane, matches_harness,
+    ready_latency_ms, settled_topology, switched_chat, terminal_at_cwd,
+)
 from live_build import fetch_build
 
 _parser = argparse.ArgumentParser()
@@ -70,6 +73,7 @@ from tag_teardown import TagTeardown, pty_count
 from state_wait import wait_until, wait_stable, StateWaitTimeout
 SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
 HOME_ACP = os.path.join(OUT, "acpmux-home")
+DAEMON_LOG = os.path.join(HOME_ACP, "daemon.log")
 ACP_SOCKET = os.path.join(tempfile.mkdtemp(prefix="hqnt-", dir="/tmp"), "acp.sock")  # a mkdtemp dir: a guessable /tmp name could be planted by another account
 
 def rpc(method, params=None, timeout=60):
@@ -90,9 +94,9 @@ def rpc(method, params=None, timeout=60):
     except (OSError, ValueError) as error:
         return {"error": str(error)}
 
-def pane(action, **params):
+def pane(action, *, timeout=40, **params):
     params = {k: v for k, v in params.items() if v is not None}
-    result = rpc("debug.agent_pane", dict(params, action=action), timeout=40)
+    result = rpc("debug.agent_pane", dict(params, action=action), timeout=timeout)
     if isinstance(result, dict) and isinstance(result.get("result"), str):
         try:
             result = dict(result, result=json.loads(result["result"]))
@@ -163,6 +167,7 @@ for TAG_STATE in (os.path.expanduser(f"~/Library/Application Support/cmux-next/t
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
 os.makedirs(HOME_ACP, exist_ok=True)
+daemon_log_start = os.path.getsize(DAEMON_LOG) if os.path.isfile(DAEMON_LOG) else 0
 config = os.path.join(OUT, "cmux.json")
 with open(config, "w") as f:
     f.write("{}\n")
@@ -200,57 +205,39 @@ try:
     snap = rpc("snapshot.get")
     say("windows", json.dumps(windows)[:2500])
     say("snapshot", json.dumps(snap)[:4000])
-    panes = [p for p in sorted(set(re.findall(r"pane_[A-Za-z0-9_-]+", json.dumps(snap)))) if p != "pane_chrome"]
-    if not panes:
-        # A fresh tag state shows a window with no workspace yet: wait for its first pane, else make one.
-        def first_panes():
-            found = [p for p in sorted(set(re.findall(r"pane_[A-Za-z0-9_-]+", json.dumps(rpc("snapshot.get"))))) if p != "pane_chrome"]
-            return found or None
-        panes = wait(first_panes, 20, 0.5)
-        if not panes:
-            say("new workspace", json.dumps(rpc("action.run", {"action": "workspace.newAtBottom", "focus": True}))[:300])
-            panes = wait(first_panes, 30, 0.5) or []
-    say("panes", panes)
-    PANE = panes[0] if panes else None
+    def read_topology():
+        return settled_topology(rpc("snapshot.get", timeout=2))
+
+    topology = wait_until(read_topology, "the initial workspace layout", timeout=90, interval=0.25)
+    if not topology.get("workspaces"):
+        workspace = rpc("action.run", {"action": "workspace.newAtBottom", "focus": True})
+        say("new workspace", json.dumps(workspace)[:300])
+        if not isinstance(workspace, dict) or workspace.get("ran") is not True:
+            raise SystemExit("could not create the harness workspace")
+    PANE = wait_until(lambda: focused_pane(read_topology()), "the focused pane", timeout=30, interval=0.25)
     WORK = os.path.join(OUT, "work")
     os.makedirs(WORK, exist_ok=True)
     WORK = os.path.realpath(WORK)
     split = rpc("action.run", {"action": "splitLeft", "target": f"pane:{PANE}", "args": {"cwd": WORK}})
     say("terminal split with cwd", WORK, json.dumps(split)[:300])
-    rooted = wait(lambda: WORK in json.dumps(rpc("snapshot.get")), 30, 0.5)
-    say("WORK is a tab cwd:", bool(rooted))
-    panes = [p for p in sorted(set(re.findall(r"pane_[A-Za-z0-9_-]+", json.dumps(rpc("snapshot.get"))))) if p != "pane_chrome"]
-    say("panes after split", panes, "agent pane", PANE)
-    # Show the workspace that holds the WORK terminal (a fresh window shows none), and use its pane.
-    snap_now = rpc("snapshot.get")
-    for ws in (snap_now.get("topology") or snap_now).get("workspaces", []):
-        for screen in ws.get("screens", []):
-            for p in screen.get("panes", []):
-                for t in p.get("tabs", []):
-                    if t.get("cwd") == WORK:
-                        PANE = p["id"]
-                        WORK_TAB = t["id"]
-                        say("focus WORK tab", t["id"], json.dumps(rpc("action.run", {"action": "tab.focus", "target": f"tab:{t['id']}", "focus": True}))[:200])
+    if not isinstance(split, dict) or split.get("ran") is not True:
+        raise SystemExit("could not split the focused pane")
+    PANE, work_tab = wait_until(lambda: terminal_at_cwd(read_topology(), WORK),
+                               "the split terminal's working directory", timeout=30, interval=0.25)
+    focused = rpc("action.run", {"action": "tab.focus", "target": f"tab:{work_tab}", "focus": True})
+    say("focus WORK tab", work_tab, json.dumps(focused)[:300])
+    if not isinstance(focused, dict) or focused.get("ran") is not True:
+        raise SystemExit("could not focus the split terminal")
     open_started = time.monotonic()
     opened = rpc("action.run", {"action": "palette.newAgentChat", "target": f"pane:{PANE}", "focus": True})
     say("open agent chat", json.dumps(opened)[:400])
-    if isinstance(opened, dict) and "error" in opened and "WORK_TAB" in globals():
+    if isinstance(opened, dict) and "error" in opened:
         # A pane id from the snapshot may not be the controller's key: target the WORK tab instead,
         # and let debug.agent_pane find the agent tab itself (pane omitted).
-        opened = rpc("action.run", {"action": "palette.newAgentChat", "target": f"tab:{WORK_TAB}", "focus": True})
+        opened = rpc("action.run", {"action": "palette.newAgentChat", "target": f"tab:{work_tab}", "focus": True})
         say("open agent chat by tab", json.dumps(opened)[:300])
         if not (isinstance(opened, dict) and "error" in opened):
             PANE = None
-    if isinstance(opened, dict) and "error" in opened:
-        # The first pane of a fresh workspace can be replaced by the split: use a pane that exists now.
-        for candidate in panes:
-            if candidate == PANE:
-                continue
-            opened = rpc("action.run", {"action": "palette.newAgentChat", "target": f"pane:{candidate}", "focus": True})
-            say("open agent chat in", candidate, json.dumps(opened)[:300])
-            if not (isinstance(opened, dict) and "error" in opened):
-                PANE = candidate
-                break
     if isinstance(opened, dict) and "error" in opened:
         # A pane is found only in a workspace a window shows (ActionScope): after the WORK tab was
         # focused, the focused pane takes the chat when no target is named.
@@ -259,14 +246,19 @@ try:
         if not (isinstance(opened, dict) and "error" in opened):
             PANE = None
     def state():
-        s = pane("chat_state", pane=PANE)
+        s = pane("chat_state", pane=PANE, timeout=2)
         return s if isinstance(s, dict) and "error" not in s and s.get("connection") else None
-    st = state()
+    def connected_state():
+        chat = state()
+        return chat if chat and chat["connection"] == "connected" else None
+
+    st = wait(state, 60, 0.5)
     if not st and isinstance(opened, dict) and not opened.get("created"):
         # The action ran on a pane but opened nothing there: open the chat in the focused pane.
         opened = rpc("action.run", {"action": "palette.newAgentChat", "focus": True})
         say("open agent chat again in the focused pane", json.dumps(opened)[:300])
         PANE = None
+        st = wait(state, 60, 0.5)
     route = rpc("agent.acpmux", timeout=5)
     home_matches, socket_matches = daemon_route_matches(route, HOME_ACP, ACP_SOCKET)
     status = None
@@ -274,9 +266,8 @@ try:
         status = wait_until(lambda: daemon_status(acp("_acpmux/status", timeout=1)),
                             "the isolated acpmux status", timeout=20, interval=0.25, raise_on_timeout=False)
     open_to_status_ms = ready_latency_ms(status, open_started, time.monotonic())
-    if status:
-        st = wait(lambda: (state() or {}).get("connection") == "connected", 20, 0.25)
-    chat_connection = (state() or {}).get("connection")
+    connected = wait(connected_state, 20, 0.25) if status else None
+    chat_connection = ((connected or state() or st) or {}).get("connection")
     report["daemon_startup"] = {
         "home_matches": home_matches,
         "socket_matches": socket_matches,
@@ -284,16 +275,17 @@ try:
         "chat_connection": chat_connection,
         "pid": status.get("pid") if status else None,
         "open_to_status_ms": open_to_status_ms,
-        "daemon_log_exists": os.path.isfile(os.path.join(HOME_ACP, "daemon.log")),
+        "daemon_log_exists": os.path.isfile(DAEMON_LOG),
+        "daemon_log_diagnostics": daemon_log_diagnostics(DAEMON_LOG, daemon_log_start) if not connected else [],
     }
     say("DAEMON STARTUP", json.dumps(report["daemon_startup"]))
     if not home_matches or not socket_matches:
         raise SystemExit("the app did not resolve the harness's isolated acpmux home and socket")
     if not status:
         raise SystemExit("the isolated acpmux socket did not answer status")
-    if chat_connection != "connected":
+    if not connected:
         raise SystemExit("the chat did not connect to the isolated daemon")
-    say("chat_state", json.dumps(state())[:1500])
+    say("chat_state", json.dumps(connected)[:1500])
     if STAGE == "readiness":
         raise SystemExit(0)
     say("daemon", {k: status.get(k) for k in ("pid", "build", "permissionPolicy")}, "pool", json.dumps(status.get("pool")))
