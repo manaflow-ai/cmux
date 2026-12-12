@@ -2549,6 +2549,13 @@
         "Seed the direct LAN handoff": {
           "plumbing": true,
           "note": "seeds the built app into the on-host product cache for the signer; continue-on-error"
+        },
+        "Start the bash 3.2 parse of the signing and notarize scripts": {
+          "pr": "signing-keychain-macos.yml:bash32-syntax:Parse every scripts/ci shell script with bash 3.2"
+        },
+        "Reuse the validated on-host Ghostty CLI helper": {
+          "plumbing": true,
+          "note": "restore-only helper cache reuse on a self-hosted nightly runner; no product check"
         }
       },
       "place-nightly-next-hedge": {
@@ -3151,6 +3158,9 @@
         },
         "Start the language packs beside the download publish": {
           "nightly_only": "starts publishing the language packs to R2 (publish-language-packs.sh; language-packs.py is tested by tests/test_cmux_next_language_packs.py)"
+        },
+        "Pack the one-job build source for the shelf": {
+          "nightly_only": "packs the one-job nightly build source for the shelf; pull requests do not publish the nightly source shelf"
         }
       },
       "published-build": {
