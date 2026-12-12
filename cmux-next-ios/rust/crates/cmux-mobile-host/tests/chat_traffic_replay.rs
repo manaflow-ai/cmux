@@ -206,7 +206,7 @@ fn list_row(chat: usize) -> String {
         let word = WORDS.get((state >> 33) as usize % WORDS.len()).copied().unwrap_or("row");
         text.push_str(word);
         let hex = "0123456789abcdef".get(..((state >> 40) % 16) as usize).unwrap_or(" ");
-        text.push_str(if (state >> 20) % 7 == 0 { hex } else { " " });
+        text.push_str(if (state >> 20).is_multiple_of(7) { hex } else { " " });
     }
     json!({"sessionId": format!("01a2{chat:04x}-392c-7c11-9f3a-5d2e8b7a{chat:04x}"), "name": format!("chat-{chat}"),
         "title": format!("Chat {chat}"), "harness": "claude", "cwd": "/Users/me/src/app", "status": "idle",
