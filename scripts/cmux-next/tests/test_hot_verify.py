@@ -1314,7 +1314,7 @@ class PublishOntoTreeTest(unittest.TestCase):
         self.now = 0.0
         self.polls = 0
 
-    def run(self, argv, **kw):
+    def fake_run(self, argv, **kw):
         argv = [str(a) for a in argv]
         self.calls.append(argv)
         if self.fail and self.fail in argv:
@@ -1328,7 +1328,7 @@ class PublishOntoTreeTest(unittest.TestCase):
             return self.polls > ready_after
         def sleep(seconds):
             self.now += seconds
-        return hv.publish_onto_tree(Path("/repo"), self.ONTO, "k" * 12, run=self.run, published=published,
+        return hv.publish_onto_tree(Path("/repo"), self.ONTO, "k" * 12, run=self.fake_run, published=published,
                                     sleep=sleep, clock=lambda: self.now)
 
     def test_pushes_the_tree_to_a_scratch_branch_dispatches_and_waits(self):
