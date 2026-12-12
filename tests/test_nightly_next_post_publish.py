@@ -158,6 +158,19 @@ POST_PUBLISH_JOBS = ["published-build", "publish-nightly-next-github", "keep-pub
 runnable = post_publish_runnable()
 if sorted(runnable) != sorted(POST_PUBLISH_JOBS):
     failures.append(f"a nightly_next_post_publish run must start only {POST_PUBLISH_JOBS}, not {runnable}")
+
+reel = job("publish-nightly-reel")
+discovery = reel.index("name: Find the PRs with clips")
+wrapper = reel.find("name: Enable GitHub API retries for reel publication")
+if not 0 <= wrapper < discovery:
+    failures.append("the GitHub API wrapper must be installed before reel discovery")
+if 'GH_BUDGET_WAIT_MAX_SECONDS: "0"' not in reel or "--clip-count" not in reel:
+    failures.append("reel discovery must be read-only and never wait for quota to reset")
+for name in ("Install ffmpeg", "Build and publish the reel"):
+    step = re.search(rf"^      - name: {re.escape(name)}\n(.*)$", reel, re.MULTILINE)
+    if not step or step.start() <= discovery or step.group(1).strip() != "if: steps.clips.outputs.found != 'false'":
+        failures.append(f"the reel must skip {name!r} when discovery finds no clips")
+
 published_in = job("published-in")
 if "needs.published-build.outputs.comment == 'true'" not in published_in:
     failures.append("published-in must comment only on a new build of the run that published (comment)")
@@ -242,7 +255,10 @@ else:
     if not archive_if or checkout_if != archive_if:
         failures.append("Checkout publish ref must run only when the source archive step runs")
 
-if failures:
-    print("FAIL: NEXT post-publication dependency contract\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: NEXT post-publication dependency contract")
+# Exit only when run: a test that exits at import ends whatever imported it (tests/test_script_module_loads.py imports
+# every shared test file, and its checks here read the ci-infra overlay's scripts/ci in CI).
+if __name__ == "__main__":
+    if failures:
+        print("FAIL: NEXT post-publication dependency contract\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: NEXT post-publication dependency contract")

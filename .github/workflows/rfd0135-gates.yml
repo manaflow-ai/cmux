@@ -117,8 +117,11 @@ jobs:
     if: ${{ !cancelled() && needs.unit.outputs.gates == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     # owned-pool-unfit: one acpmux lib rustc outgrows a shared Linux slot even at CARGO_BUILD_JOBS=1 (job
     # 144687725017, gates (lid-close), 2026-12-03, after #73838 capped cargo's jobs): no -j cap fits it, so each gate
-    # takes a one-job high-memory VM, the label the machine channel's x86_64 build uses.
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-build-highmem' }} # owned-pool-unfit: one acpmux rustc outgrows a shared slot
+    # takes a one-job owned build JIT VM (cmux-need-build-l, the machine channel's x86_64 retry label). It holds a secret
+    # (CI_INFRA_DEPLOY_KEY), so it stays on an owned label. cmux-need-build-highmem had no runner
+    # (tests/test_ci_runs_on_live_set.py), and cmux-owned-build-x64 had none online either (2026-12-11: 0 of 23 online,
+    # 5 jobs queued 70 min).
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-build-l' }} # owned-pool-unfit: one acpmux rustc outgrows a shared slot
     # A pull request runs one short lid (60 s) and no matrix; the nightly, 10 lids of 30 min at once and the matrix.
     timeout-minutes: 300
     strategy:
