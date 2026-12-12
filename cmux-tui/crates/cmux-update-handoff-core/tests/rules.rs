@@ -3,8 +3,8 @@
 
 use cmux_update_handoff_core::*;
 
-/// One way a relaunch differs from a clicked one, and the reason it then stays plain.
-type Case = (fn(&mut PlanInput), &'static str);
+/// One way a relaunch stays plain: what it changes, and the reason it gives.
+type PlainCase = (fn(&mut PlanInput), &'static str);
 
 fn beside() -> PlanInput {
     PlanInput { has_bundle: true, ..PlanInput::default() }
@@ -17,7 +17,7 @@ fn a_clicked_relaunch_of_an_installed_build_goes_beside() {
 
 #[test]
 fn every_other_relaunch_stays_the_plain_one() {
-    let cases: [Case; 5] = [
+    let cases: [PlainCase; 5] = [
         (|p| p.disabled = true, "disabled"),
         (|p| p.has_bundle = false, "no_bundle"),
         (|p| p.sparkle_staged = true, "sparkle_staged"),
