@@ -28,7 +28,10 @@ impl Hub {
         let mut point = self.read_inbox_point(session);
         // Every record through `through` is in the journal: a point saved at it skips them.
         let through = self.settled_seq(session);
-        let carry = self.inbox_point_saves(session);
+        // A validated point at the settled sequence already covers this journal. Replay it
+        // as usual, but avoid an atomic file replacement per idle chat on every restart.
+        let current = point.as_ref().is_some_and(|p| p.seq == through);
+        let carry = !current && self.inbox_point_saves(session);
         let mut seen: Vec<EventRecord> = Vec::new();
         let surge_on = self.surge_inbox_on();
         let mut counts = point.as_ref().map(|p| p.counts).unwrap_or_default();

@@ -11,6 +11,7 @@ struct PointStore {
     inner: Arc<dyn Store>,
     keeps: bool,
     points: Arc<StdMutex<HashMap<String, Vec<u8>>>>,
+    writes: Arc<std::sync::atomic::AtomicUsize>,
     /// The seq each read of the inbox kinds began past.
     from: Arc<StdMutex<Vec<u64>>>,
 }
@@ -32,6 +33,7 @@ impl PointStore {
             inner: Arc::from(inner),
             keeps,
             points: Default::default(),
+            writes: Default::default(),
             from: Default::default(),
         }
     }
@@ -105,6 +107,7 @@ impl Store for PointStore {
     }
     fn save_inbox_point(&self, id: &str, bytes: &[u8]) -> anyhow::Result<()> {
         if self.keeps {
+            self.writes.fetch_add(1, Ordering::SeqCst);
             self.points.lock().unwrap().insert(id.to_owned(), bytes.to_vec());
         }
         Ok(())
@@ -226,6 +229,37 @@ fn an_inbox_from_its_point_holds_what_the_whole_log_gives_and_reads_past_it_only
         second[0]["items"].as_array().unwrap().iter().filter_map(|i| i["id"].as_str()).collect();
     assert!(ids.contains(&"m619") && !ids.contains(&"m500") && !ids.contains(&"m401"));
     assert!(!ids.contains(&"m5"), "a resend of a trimmed message stays out");
+}
+
+#[test]
+fn restoring_a_current_inbox_point_skips_the_write_until_the_log_advances() {
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    hub.append(&s, "mux", "inbox_read", json!({"promptIds": []}));
+    hub.save_meta(&s);
+
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    let empty = restored(&s);
+    assert_eq!(store.writes.load(Ordering::SeqCst), 1);
+
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    assert_eq!(restored(&s), empty);
+    assert_eq!(store.writes.load(Ordering::SeqCst), 1);
+    message(&hub, &s, "new");
+    hub.save_meta(&s);
+
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    let populated = restored(&s);
+    assert_ne!(populated, empty);
+    assert_eq!(store.writes.load(Ordering::SeqCst), 2);
+
+    let (hub, s) = store.start();
+    hub.load_session_log(&s);
+    assert_eq!(restored(&s), populated);
+    assert_eq!(store.writes.load(Ordering::SeqCst), 2);
 }
 
 /// A point whose record is not the log's (an import replaced the log) is not read.
