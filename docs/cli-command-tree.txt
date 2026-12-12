@@ -583,6 +583,12 @@ command  find-window  aliases=-
   arg  --select  kind=flag  completion=-
   arg  --window  kind=option  completion=custom
   arg  query  kind=argument  completion=-
+command  focus-back  aliases=-
+  arg  --window  kind=option  completion=custom
+  arg  arguments  kind=argument  completion=-
+command  focus-forward  aliases=-
+  arg  --window  kind=option  completion=custom
+  arg  arguments  kind=argument  completion=-
 command  focus-pane  aliases=-
   arg  --pane  kind=option  completion=custom
   arg  --window  kind=option  completion=custom

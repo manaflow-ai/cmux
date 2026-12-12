@@ -1,6 +1,7 @@
 public import Foundation
 
-/// The outcome of `workspace.next` / `workspace.previous` / `workspace.last`,
+/// The outcome of `workspace.next` / `workspace.previous` / `workspace.last`
+/// and `workspace.focus_history.back` / `workspace.focus_history.forward`,
 /// after the coordinator has confirmed routing resolves a TabManager.
 ///
 /// All three legacy bodies share this shape: focus the window, navigate, and on
