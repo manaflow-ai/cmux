@@ -46,6 +46,8 @@ struct ChiefFailureToast: ViewModifier {
         let session = session
         let value = CmuxMobileToast(
             symbol: ToastSymbol.warning, text: failed.failure.toastTitle, detail: ChiefTurnFailure.toastDetail,
+            // retry-prompt-ok: it sends the person's message to Chief again, a new turn that can run agents; Chief's
+            // brain never reruns a failed turn by itself, so sending it again is theirs to choose.
             action: CmuxMobileToast.Action(String(localized: "mobile.chief.failure.tryAgain", defaultValue: "Try Again", bundle: .module)) {
                 session.retryFailedTurn()
             })
