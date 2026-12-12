@@ -108,6 +108,37 @@ type TuneRow =
 /// The Starred tab's id when the picker sends none (nothing starred yet).
 const STARRED_TAB = "\u0000starred";
 
+function normalizeStarredFamilies(families: readonly QuickFamily[], starredText: string): QuickFamily[] {
+  const starred = families.filter((family) => family.starred);
+  const regular = families.filter((family) => !family.starred);
+  if (starred.length === 0) {
+    return [{ id: STARRED_TAB, name: starredText, starred: true, models: [], more: [] }, ...regular];
+  }
+
+  const mergeModels = (key: "models" | "more") => {
+    const seen = new Set<string>();
+    return starred
+      .flatMap((family) => family[key])
+      .filter((model) => {
+        const modelKey = `${model.family}\u0000${model.id}\u0000${model.provider ?? ""}`;
+        if (seen.has(modelKey)) return false;
+        seen.add(modelKey);
+        return true;
+      });
+  };
+  return [
+    {
+      ...starred[0],
+      id: STARRED_TAB,
+      name: starredText,
+      starred: true,
+      models: mergeModels("models"),
+      more: mergeModels("more"),
+    },
+    ...regular,
+  ];
+}
+
 /// What an account glyph draws: an account's initial, a key for an API key, or a person for
 /// the harness's own login.
 type Face = { id: string; name: string; glyph?: "key" | "person" };
@@ -780,13 +811,25 @@ function Columns({
 
   // The Starred tab is always the rail's first, also before anything is starred.
   const starredText = t("picker.starred");
-  const list = useMemo<QuickFamily[]>(
+  const list = useMemo(() => normalizeStarredFamilies(families.list, starredText), [families.list, starredText]);
+  const starredModelCount = useMemo(
     () =>
-      families.list.some((family) => family.starred)
-        ? families.list
-        : [{ id: STARRED_TAB, name: starredText, starred: true, models: [], more: [] }, ...families.list],
-    [families.list, starredText],
+      list
+        .filter((family) => family.starred)
+        .reduce((count, family) => count + family.models.length + family.more.length, 0),
+    [list],
   );
+  const previousStarredModelCount = useRef(0);
+  useEffect(() => {
+    const removedLastStar = previousStarredModelCount.current > 0 && starredModelCount === 0;
+    if (removedLastStar && tab === STARRED_TAB) {
+      const fallback =
+        list.find((family) => !family.starred && family.id === families.current)?.id ??
+        list.find((family) => !family.starred)?.id;
+      if (fallback) setTab(fallback);
+    }
+    previousStarredModelCount.current = starredModelCount;
+  }, [families.current, list, starredModelCount, tab]);
   // Every model name the models column can show (each tab's models and Legacy ones; not providers, which
   // the effort column lists): the default width fits the widest (Lucas 2026-11-11: "the size of the
   // widest model name available to the user"), measured as the menu opens.
@@ -2510,27 +2553,7 @@ function Columns({
                 data-tune-fit={natural?.effort}
               >
                 <div className="acpmux-cols-search">
-                  <span className="acpmux-cols-corner">
-                    {tabs[0]?.starred && (
-                      <DrivenRow
-                        key={tabs[0].key}
-                        kind="tab"
-                        aria-selected={!query && tabs[0] === shownTab}
-                        aria-label={tabs[0].name}
-                        title={tabs[0].name}
-                        data-tooltip-side="left"
-                        className="acpmux-cols-tab"
-                        data-hl={!query && tabs[0] === shownTab ? "" : undefined}
-                        data-tab-key={tabs[0].key}
-                        onPick={() => {
-                          setCol(1);
-                          showTab(0);
-                        }}
-                      >
-                        <StarIcon filled={!query && tabs[0] === shownTab} />
-                      </DrivenRow>
-                    )}
-                  </span>
+                  <span className="acpmux-cols-corner" />
                   <SearchIcon size={14} />
                   <input
                     ref={fieldRef}
@@ -2562,7 +2585,6 @@ function Columns({
                     data-col-focus={col === 0 && railKeys ? "" : undefined}
                   >
                     {tabs.map((entry, index) => {
-                      if (index === 0 && entry.starred) return null;
                       const family = entry === shownTab && shown ? shown : leadRoute(entry, families.current);
                       const selected = !query && entry === shownTab;
                       // A started chat's own tab: the "used here" mark (UsedMark), drawn by the tab.

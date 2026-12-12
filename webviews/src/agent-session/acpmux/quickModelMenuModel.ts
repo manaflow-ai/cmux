@@ -386,15 +386,15 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
 }
 
 const INTERNAL_TRANSPORT_ROUTE = /(?:^|[-_])(?:acp|app-server|stdio)$|\((?:acp|app-server|stdio)\)\s*$/i;
-const SR2_ROUTE = /(?:^|[-_])sr2(?:$|[-_])|\bsr2\b/i;
+const SR_ROUTE = /(?:^|[-_])sr(?:2)?(?:$|[-_])|\bsr(?:2)?\b/i;
 
 const isInternalTransportRoute = (route: QuickFamily): boolean =>
   INTERNAL_TRANSPORT_ROUTE.test(route.id) || INTERNAL_TRANSPORT_ROUTE.test(route.name);
 
-const isSr2Route = (route: QuickFamily): boolean => SR2_ROUTE.test(route.id) || SR2_ROUTE.test(route.name);
+const isSrRoute = (route: QuickFamily): boolean => SR_ROUTE.test(route.id) || SR_ROUTE.test(route.name);
 
 /// Sibling routes of `tab` that can be switched to beside `ownerId`: only exposed for SR2 setups
-/// (hiding internal protocol transports such as `(acp)` and `(app-server)` and non-SR2 sibling
+/// (hiding internal protocol transports such as `(acp)` and `(app-server)` and non-SR sibling
 /// harnesses so the accounts view stays focused on accounts).
 export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
   if (!tab || tab.routes.length <= 1) return [];
@@ -407,8 +407,8 @@ export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | unde
       !route.unavailable &&
       !isInternalTransportRoute(route),
   );
-  const hasSr2 = (owner ? isSr2Route(owner) : false) || candidates.some(isSr2Route);
-  if (!hasSr2) return [];
+  const hasSr = (owner ? isSrRoute(owner) : false) || candidates.some(isSrRoute);
+  if (!hasSr) return [];
   return candidates;
 }
 

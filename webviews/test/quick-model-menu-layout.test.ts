@@ -269,17 +269,16 @@ await requireBrowserLane("quick-model-menu-layout.test.ts", async () => {
     }
   });
 
-  test("the target picker: themed symbols on top, a star and ⌘N on each row, Legacy models", async () => {
-    // Leo 2026-10-30: "we're going to go with the harness symbols at the top. like this, but symbols
-    // at the top, and themed, and combined with the effort side dropdown inside it".
+  test("the target picker: brand-colored symbols on top, a star and ⌘N on each row, Legacy models", async () => {
+    // Harness marks retain their provider colors in the rail, alongside the effort side dropdown.
     const page = await open("claude");
     try {
-      // Themed: the symbols draw in the text colour (no brand fill), the selected one lit.
+      // Provider symbols keep their brand colors, including the selected tab.
       const fills = await page
         .locator(".acpmux-quick-rail-tab .agent-mark")
         .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("fill")));
       expect(fills.length).toBeGreaterThan(0);
-      expect(fills.every((fill) => fill === "currentColor")).toBe(true);
+      expect(fills.every((fill) => fill !== "currentColor")).toBe(true);
       const colors = await page.locator(".acpmux-quick-rail-tab:not(.acpmux-quick-rail-add)").evaluateAll((nodes) =>
         nodes.map((node) => ({
           on: node.getAttribute("aria-pressed") === "true",
