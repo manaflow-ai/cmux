@@ -1812,7 +1812,7 @@ public final class ConversationViewController: UIViewController {
                     if case let .message(model) = newRows[indexPath.item] { return !model.isOutgoing } else { return false }
                 }) {
                     typingHandoffRowID = newIDs[handoff.item]
-                    if cell.avatarIfLoaded?.isHidden == false {
+                    if !cell.avatar.isHidden {
                         typingAvatarHandoff = (cell.avatar.convert(cell.avatar.bounds, to: collectionView), cell.avatar.initials)
                         UIView.performWithoutAnimation { cell.avatar.isHidden = true }
                     }
