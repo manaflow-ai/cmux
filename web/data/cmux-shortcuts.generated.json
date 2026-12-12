@@ -541,42 +541,6 @@
           "aliases": []
         },
         {
-          "id": "home.messageChiefFromAnyApp",
-          "title": {
-            "en": "Message the Chief from Any App",
-            "ar": "مراسلة Chief من أي تطبيق",
-            "bs": "Pošalji poruku Chiefu iz bilo koje aplikacije",
-            "da": "Skriv til Chief fra enhver app",
-            "de": "Chief aus jeder App eine Nachricht senden",
-            "es": "Enviar mensaje a Chief desde cualquier app",
-            "fr": "Écrire à Chief depuis n’importe quelle app",
-            "it": "Scrivi a Chief da qualsiasi app",
-            "ja": "どのアプリからでも Chief にメッセージ",
-            "km": "ផ្ញើសារទៅ Chief ពីកម្មវិធីណាមួយ",
-            "ko": "모든 앱에서 Chief에게 메시지 보내기",
-            "no": "Skriv til Chief fra hvilken som helst app",
-            "pl": "Napisz do Chiefa z dowolnej aplikacji",
-            "pt-BR": "Enviar mensagem ao Chief de qualquer app",
-            "ru": "Написать Chief из любого приложения",
-            "th": "ส่งข้อความถึง Chief จากแอปใดก็ได้",
-            "tr": "Herhangi bir uygulamadan Chief'e mesaj gönder",
-            "uk": "Написати Chief з будь-якої програми",
-            "vi": "Nhắn cho Chief từ mọi ứng dụng",
-            "zh-CN": "从任意应用给 Chief 发消息",
-            "zh-TW": "從任何 App 傳訊息給 Chief"
-          },
-          "shortcut": {
-            "key": "c",
-            "modifiers": [
-              "ctrl",
-              "opt",
-              "cmd"
-            ]
-          },
-          "chord": null,
-          "aliases": []
-        },
-        {
           "id": "home.replyToSelection",
           "title": {
             "en": "Reply to Selection",
@@ -1005,6 +969,41 @@
               "when": "topPage == home || surfaceKind == home-dock"
             }
           ]
+        },
+        {
+          "id": "window.toggleDockRight",
+          "title": {
+            "en": "Toggle Right Dock",
+            "ar": "تبديل الإرساء الأيمن",
+            "bs": "Uključi/isključi desni dok",
+            "da": "Slå højre dok til/fra",
+            "de": "Rechtes Dock ein-/ausblenden",
+            "es": "Mostrar u ocultar el panel derecho",
+            "fr": "Afficher/masquer le dock droit",
+            "it": "Mostra/nascondi dock destro",
+            "ja": "右ドックを切り替え",
+            "km": "បិទ/បើកចតខាងស្តាំ",
+            "ko": "오른쪽 도크 전환",
+            "no": "Slå høyre dokk av/på",
+            "pl": "Przełącz prawy dok",
+            "pt-BR": "Alternar dock direito",
+            "ru": "Показать или скрыть правую панель",
+            "th": "สลับด็อกด้านขวา",
+            "tr": "Sağ yuvayı aç/kapat",
+            "uk": "Показати або сховати праву панель",
+            "vi": "Bật/tắt neo bên phải",
+            "zh-CN": "切换右侧停靠",
+            "zh-TW": "切換右側停靠"
+          },
+          "shortcut": {
+            "key": "b",
+            "modifiers": [
+              "opt",
+              "cmd"
+            ]
+          },
+          "chord": null,
+          "aliases": []
         },
         {
           "id": "home.openChiefDock",
@@ -4472,7 +4471,20 @@
             ]
           },
           "chord": null,
-          "aliases": []
+          "aliases": [
+            {
+              "keys": [
+                {
+                  "key": "l",
+                  "modifiers": [
+                    "shift",
+                    "cmd"
+                  ]
+                }
+              ],
+              "when": null
+            }
+          ]
         },
         {
           "id": "focusLocation",
@@ -4537,41 +4549,6 @@
             "key": "`",
             "modifiers": [
               "ctrl"
-            ]
-          },
-          "chord": null,
-          "aliases": []
-        },
-        {
-          "id": "openBrowser",
-          "title": {
-            "en": "New Browser Tab",
-            "ar": "علامة تبويب متصفح جديدة",
-            "bs": "Novi tab preglednika",
-            "da": "Ny browserfane",
-            "de": "Neuer Browser-Tab",
-            "es": "Nueva pestaña de navegador",
-            "fr": "Nouvel onglet de navigateur",
-            "it": "Nuova scheda browser",
-            "ja": "新規ブラウザタブ",
-            "km": "ថេបកម្មវិធីរុករកថ្មី",
-            "ko": "새 브라우저 탭",
-            "no": "Ny nettleserfane",
-            "pl": "Nowa karta przeglądarki",
-            "pt-BR": "Nova Aba de Navegador",
-            "ru": "Новая вкладка браузера",
-            "th": "แท็บเบราว์เซอร์ใหม่",
-            "tr": "Yeni Tarayıcı Sekmesi",
-            "uk": "Нова вкладка браузера",
-            "vi": "Tab trình duyệt mới",
-            "zh-CN": "新建浏览器标签页",
-            "zh-TW": "新增瀏覽器標籤頁"
-          },
-          "shortcut": {
-            "key": "l",
-            "modifiers": [
-              "shift",
-              "cmd"
             ]
           },
           "chord": null,
@@ -4753,6 +4730,17 @@
                 {
                   "key": "]",
                   "modifiers": [
+                    "cmd"
+                  ]
+                }
+              ],
+              "when": "focus == content && !browserFocused"
+            },
+            {
+              "keys": [
+                {
+                  "key": "]",
+                  "modifiers": [
                     "shift",
                     "cmd"
                   ]
@@ -4796,6 +4784,17 @@
           },
           "chord": null,
           "aliases": [
+            {
+              "keys": [
+                {
+                  "key": "[",
+                  "modifiers": [
+                    "cmd"
+                  ]
+                }
+              ],
+              "when": "focus == content && !browserFocused"
+            },
             {
               "keys": [
                 {
@@ -7910,42 +7909,6 @@
           "shortcut": {
             "key": "",
             "modifiers": [
-              "cmd"
-            ]
-          },
-          "chord": null,
-          "aliases": []
-        },
-        {
-          "id": "sidebar.custom.toggle",
-          "title": {
-            "en": "Toggle Custom Sidebar",
-            "ar": "تبديل الشريط الجانبي المخصص",
-            "bs": "Uključi/isključi prilagođenu bočnu traku",
-            "da": "Slå tilpasset sidepanel til/fra",
-            "de": "Eigene Seitenleiste ein-/ausblenden",
-            "es": "Mostrar u ocultar barra lateral personalizada",
-            "fr": "Afficher ou masquer la barre latérale personnalisée",
-            "it": "Mostra/nascondi barra laterale personalizzata",
-            "ja": "カスタムサイドバーを切り替え",
-            "km": "បិទ/បើករបារចំហៀងផ្ទាល់ខ្លួន",
-            "ko": "사용자 지정 사이드바 전환",
-            "no": "Slå egendefinert sidepanel av/på",
-            "pl": "Przełącz własny pasek boczny",
-            "pt-BR": "Alternar barra lateral personalizada",
-            "ru": "Показать или скрыть свою боковую панель",
-            "th": "สลับแถบด้านข้างแบบกำหนดเอง",
-            "tr": "Özel kenar çubuğunu aç/kapat",
-            "uk": "Показати або сховати власну бічну панель",
-            "vi": "Bật/tắt thanh bên tùy chỉnh",
-            "zh-CN": "切换自定义边栏",
-            "zh-TW": "切換自訂側邊欄"
-          },
-          "shortcut": {
-            "key": "b",
-            "modifiers": [
-              "ctrl",
-              "opt",
               "cmd"
             ]
           },

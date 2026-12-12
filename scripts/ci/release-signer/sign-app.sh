@@ -38,6 +38,7 @@
 # hashes of signed files sealed as plain files (Contents/Resources/bin).
 # bash32-parse: skip (the rcodesign release signer, Linux (openssl where a Mac uses security); mapfile, declare -A)
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 # No trace prints a secret (an inherited SHELLOPTS can turn on allexport or xtrace).
 set +a +x
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

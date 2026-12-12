@@ -189,6 +189,7 @@ Stack is unavailable, never for a user or team with no such answer and never whe
 | `POST /v1/me/bootstrap` | `{teamId, devices:[{deviceId,kind,name}]}` (at most 4) → `{devices:[{device}\|{error}], macs:{macs}\|{error}, myMacs:{macs}\|{error}, ice:{iceServers,ttl,turn}\|{error}}`: the phone's launch in one round trip (added in 0.8.0). Each part is the response of its own route (`POST /v1/devices` with `teamId`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`, `GET /v1/ice`), run at once; a part's error does not fail the others. A 404 means an older service: make the separate calls |
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
 | `POST /v1/diagnostics/telemetry` | A batch of the phone's telemetry records (0.21.0; "Telemetry" below) → `202 {accepted, rejected:[{id,reason,index}], duplicates?, note?:"export_disabled"\|"telemetry_disabled"}`. Stack bearer optional: without one only a small anonymous batch (20 records, 8 KB) is taken; a bearer that does not verify is `401`. `400` for a bad envelope, `413` `payload_too_large` / `too_many_records`, `429` `rate_limited`, `502 user_unavailable` and `503 dedupe_unavailable` (both retried) |
+| `GET /v1/diagnostics/timeline` | Whether the caller's account records a verbose session timeline (`timeline-v1`; docs/OBSERVABILITY.md "Session timeline") → `200 {granted, why?:"disabled"\|"unverified"\|"not_manaflow"\|"agent_account"}`, decided from the account's verified primary email (exactly `manaflow.ai`), never from the request. `401` without a valid bearer, `502 user_unavailable` when the account cannot be looked up. A `timeline_event` record in a telemetry batch from any other caller is rejected `not_allowed` |
 | `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0, `mailbox-withdraw-v1` from 0.20.0, `telemetry-v1` and `mac-liveness-v1` from 0.21.0, and `telemetry:{enabled,sample_every}` (0.21.0) is the remote kill switch and sample dial; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
 
@@ -1382,7 +1383,8 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   256 KiB arrives as several data frames, and the receiver joins frames until
   they parse as one JSON value (at most 32 MiB from the phone).
   A phone that opens it with `{"compression":"deflate"}` (CMUX-563) gets each
-  message of 16 KiB or more from the Mac as one envelope instead of text:
+  message of 1 KiB or more from the Mac (16 KiB before 2026-12-10; a phone
+  reads an envelope of any size) as one envelope instead of text:
   `0x00`, the text length (u32 big-endian), the deflate length (u32 big-endian),
   then the raw deflate (RFC 1951) of the JSON text; smaller messages stay text.
   JSON never starts with `0x00`, and the lengths say where the envelope ends
@@ -2152,8 +2154,11 @@ Nothing here changes the wire; it is how a phone keeps a dial short.
 - The phone keeps its link device's signaling socket open between dials
   (and opens it at launch and on foreground, before any Mac is asked for);
   a dial reuses it. Signaling sockets send a WebSocket ping every 15 s and
-  close after 40 s without any inbound frame, so a kept socket is never a
-  dead TCP connection. Since 0.15.0 each keepalive also sends the text frame
+  close after 40 s without any inbound frame, or 10 s after a keepalive
+  ping that no frame followed (`PONG_WAIT`: a socket that died right after a
+  pong is found within 25 s, not at the third tick 40 to 45 s later, during
+  which its device is online to the service and deaf to every offer), so a
+  kept socket is never a dead TCP connection. Since 0.15.0 each keepalive also sends the text frame
   `ping`, which the hub answers with `pong` without waking (a hibernation
   auto-response) and whose time it keeps: it tells a Mac that is awake from
   one that slept with its socket half open ("Connectivity incidents"). An
