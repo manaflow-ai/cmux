@@ -73,7 +73,7 @@ public struct CmuxNextApp {
         // The bundled CLI's Cloud environment read, off the main thread while AppKit starts; the daemon starts after it.
         let cloudEnvironment = CloudEnvironmentBootstrap.startAtLaunch(work: work); let settingsRead = SettingsController.startLaunchRead(buildDefaults: .thisBuild) { DebugTimings.markLaunch($0) }; let debugTunablesRead = DebugSettingsService.startLaunchRead(launch: environment.launch) // and the settings + debug-tunables files: from AppDelegate's init they started ~37 ms later and tunables landed after frame 1
         DebugTimings.markLaunch("main.reads_started") // DEV and NIGHTLY crash at an exception's throw site (cx-r3q), before NSApp exists.
-        CrashOnExceptions.register(); DebugTimings.markLaunch("main.crash_handlers")
+        CrashOnExceptions.register(); DebugTimings.markLaunch("main.crash_handlers"); UserDefaults.standard.setVolatileDomain(["ApplePersistenceIgnoreState": true], forName: UserDefaults.argumentDomain) // CMUX-631: the app restores its own windows (restoreWhenLoaded); AppKit's saved-state read in finishLaunching ran before the Dock's bounce ended
         // Instantiate the CEF-ready subclass before anything touches NSApp.
         let app = CmuxApplication.shared; DebugTimings.markLaunch("main.nsapp_made")
         environment.openFirstLaunchOnboarding(screenReader: NSWorkspace.shared.isVoiceOverEnabled) // cmux 2.0's walk, once per channel (after CmuxApplication.shared)
