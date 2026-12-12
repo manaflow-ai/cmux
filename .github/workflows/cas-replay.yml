@@ -610,6 +610,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
+
       - name: Fail on a non-infrastructure R2 download error
         if: steps.seen.outputs.cache-hit != 'true' && steps.r2-download.outcome == 'failure' && steps.r2-download.outputs.failure_kind != 'infrastructure'
         run: exit 1

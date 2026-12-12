@@ -131,12 +131,6 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 if not public and not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
-            # A checkout of ci-infra/stable is the overlay's own source (RFD 0284 step 3): it lays ci-stable's
-            # scripts/ci at its path, as a lay step does (the CI pool mint checks it out into .ci-pool-mint).
-            w = step.get("with") if isinstance(step.get("with"), dict) else {}
-            if str(w.get("ref", "")).removeprefix("refs/heads/") == "ci-infra/stable":
-                laid = True
-                destinations.add((str(w.get("path", "")).rstrip("/") + "/scripts/ci").lstrip("/"))
             # The live-base compile preflight stages the overlay outside the checkout while it detaches the root.
             # It uses the same artifact shape as the ordinary lay step, but its name documents why it cannot write
             # scripts/ci yet. Treat the download as a lay for ordering purposes instead of mistaking its path for a
@@ -149,6 +143,13 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 destinations.add(str(with_args.get("path", "")).rstrip("/"))
                 if not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
+                continue
+            # A checkout of ci-infra/stable is the overlay's own source (RFD 0284 step 3): it lays ci-stable's
+            # scripts/ci at its path, as a lay step does (the CI pool mint checks it out into .ci-pool-mint).
+            w = step.get("with") if isinstance(step.get("with"), dict) else {}
+            if str(w.get("ref", "")).removeprefix("refs/heads/") == "ci-infra/stable":
+                laid = True
+                destinations.add((str(w.get("path", "")).rstrip("/") + "/scripts/ci").lstrip("/"))
                 continue
             if cmux_tree(step):
                 checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
