@@ -3418,36 +3418,22 @@
   }
 }
 
-/* ── Agent Tools (Use Outside cmux) ──────────────────────────────────────── */
-:root[data-settings-look="refined"] .settings .agent-tools-manual-row {
+/* ── Agent Tools (one row per agent; Use Outside cmux under each) ────────── */
+:root[data-settings-look="refined"] .settings .agent-tools-outside {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--look-px-6);
 }
 
-:root[data-settings-look="refined"] .settings .agent-tools-manual-head {
+:root[data-settings-look="refined"] .settings .agent-tools-manual-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--look-px-10);
-}
-
-:root[data-settings-look="refined"] .settings .agent-tools-manual-agent {
-  display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
 }
 
-:root[data-settings-look="refined"] .settings .agent-tools-mini-icon {
-  width: var(--look-px-22);
-  height: var(--look-px-22);
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  flex: none;
+:root[data-settings-look="refined"] .settings .agent-tools-manual-row .agent-tools-code {
+  flex: 1;
+  min-width: 0;
 }
 
 :root[data-settings-look="refined"] .settings .agent-tools-code {

@@ -14,8 +14,11 @@ import Testing
 
     @Test func theCLIsReportReadsAsAgentsWithCmuxToolsInCmux() async throws {
         let agents = try #require(AgentToolsAgent.agents(setupReport: try Self.fixture()))
-        #expect(agents.map(\.id) == ["claude", "codex"])
-        #expect(agents.map(\.state) == [.terminals, .terminals])
+        let installed = agents.filter(\.installed)
+        #expect(installed.map(\.id) == ["claude", "codex"])
+        #expect(installed.map(\.state) == [.terminals, .terminals])
+        #expect(agents.count > installed.count, "every agent cmux knows is listed, installed or not")
+        #expect(agents.filter { !$0.installed }.allSatisfy { $0.state == .notInstalled })
         #expect(AgentToolsAgent.manualCommands(setupReport: try Self.fixture()).isEmpty, "the fixture keeps only their count")
     }
 }

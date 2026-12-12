@@ -2333,12 +2333,48 @@ export class MockSettingsProvider {
     failed: false,
     choice: "on",
     rows: [
-      { id: "claude", name: "Claude Code", state: "terminals" },
-      { id: "codex", name: "Codex", state: "terminals" },
-    ],
-    manual: [
-      "claude mcp add --scope user cmux -- '/Applications/cmux NEXT.app/Contents/Resources/bin/cmux' mcp serve",
-      "codex mcp add cmux -- '/Applications/cmux NEXT.app/Contents/Resources/bin/cmux' mcp serve",
+      {
+        id: "claude",
+        name: "Claude Code",
+        state: "terminals",
+        installed: true,
+        manual:
+          "claude mcp add --scope user cmux -- '/Applications/cmux NEXT.app/Contents/Resources/bin/cmux' mcp serve",
+      },
+      {
+        id: "codex",
+        name: "Codex",
+        state: "terminals",
+        installed: true,
+        manual: "codex mcp add cmux -- '/Applications/cmux NEXT.app/Contents/Resources/bin/cmux' mcp serve",
+      },
+      {
+        id: "gemini",
+        name: "Gemini CLI",
+        state: "terminals",
+        installed: true,
+        chatsOnly: true,
+        manual: "gemini mcp add --scope user cmux '/Applications/cmux NEXT.app/Contents/Resources/bin/cmux' mcp serve",
+      },
+      {
+        id: "pi",
+        name: "Pi",
+        state: "notInstalled",
+        installed: false,
+        chatsOnly: true,
+        manual: null,
+        manualNote: "Pi has no MCP support by design",
+      },
+      {
+        id: "cursor",
+        name: "Cursor",
+        state: "notInstalled",
+        installed: false,
+        chatsOnly: true,
+        manual: null,
+        manualNote:
+          "Cursor's CLI has no `mcp add`; add cmux's server to ~/.cursor/mcp.json, then `cursor-agent mcp enable cmux`",
+      },
     ],
   };
   /** Agents on This Mac gestures the page sent (turnOn). */

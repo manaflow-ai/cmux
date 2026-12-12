@@ -1,4 +1,4 @@
-//! `cmux setup mcp [claude|codex ...]`: which coding agents get cmux's MCP
+//! `cmux setup mcp [AGENT ...]`: which coding agents get cmux's MCP
 //! server (`cmux mcp serve`, Computer Use behind it) when cmux starts them,
 //! and the lines a person can run to use it elsewhere. It writes nothing,
 //! but for `--remove CLIENT` (below).
@@ -35,11 +35,18 @@
 //! `cmux acp bridge connect` (`cmux-bridge`; `acpmux cli/bridge.rs`). Neither
 //! runs from Settings' cmux Tools row or this command.
 //!
+//! The agents are every one cmux knows by name (`acpmux::config::KNOWN_HARNESSES`, the table
+//! harness discovery reads, so a harness added there is listed here and in Settings), each with
+//! where cmux's tools reach it (`in_cmux`: its terminals and chats, or chats only) and its own
+//! `mcp add` line (`manual`), or why it has none (`manual_note`). Only Claude Code's and Codex's
+//! configs are read for a leftover entry.
+//!
 //! An installed agent is `terminals` while `agents.cmuxMcp` is on (the
 //! default) and the server serves these agents (`mcp.enabled` not false),
-//! else `planned`; one not installed is `not_applicable` (named and missing:
-//! `needs_user`, install it). The result is `needs_user` when the setting is
-//! on with `mcp.enabled` false (the server would refuse cmux's tools).
+//! else `planned`, and `no_tools` when its bridge refuses cmux's servers; one
+//! not installed is `not_applicable` (named and missing: `needs_user`, install
+//! it). The result is `needs_user` when the setting is on with `mcp.enabled`
+//! false (the server would refuse cmux's tools).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -49,6 +56,9 @@ use serde_json::{Value, json};
 use super::super::agents_doctor::{on_path, read_json, read_text};
 use super::super::fix_command::quote_arg;
 use super::{Outcome, Refusal};
+use acpmux::config::known_harnesses::{
+    InCmux, KNOWN_HARNESSES, KnownHarness, cursor_agent_launcher, known_harness,
+};
 use cmux_json::JsonSet as _;
 use cmux_tui_core::user_settings::AgentsCmuxMcp;
 
@@ -67,42 +77,81 @@ const RESTORABLE_ENV: [&str; 4] =
 /// The longest `claude mcp remove` or `codex mcp remove` may take.
 const CLI_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// One coding agent cmux knows by name (`acpmux::config::KNOWN_HARNESSES`, the table harness
+/// discovery reads too), so every agent cmux can start is listed, with its own `mcp add` line.
+#[derive(Clone, Copy)]
+struct Client(&'static KnownHarness);
+
+impl PartialEq for Client {
+    fn eq(&self, other: &Self) -> bool {
+        self.id() == other.id()
+    }
+}
+
+/// An agent whose own config cmux reads for a leftover `cmux` entry and can take one out of.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Client {
+enum Own {
     Claude,
     Codex,
 }
 
-const CLIENTS: [Client; 2] = [Client::Claude, Client::Codex];
-
 impl Client {
-    fn parse(id: &str) -> Option<Self> {
-        CLIENTS.into_iter().find(|client| client.id() == id)
+    /// Every agent Settings lists, in the registry's order.
+    fn all() -> Vec<Self> {
+        KNOWN_HARNESSES.iter().filter(|harness| harness.listed()).map(Self).collect()
     }
 
-    /// Its id, which is also its CLI.
+    fn parse(id: &str) -> Option<Self> {
+        known_harness(id).filter(|harness| harness.listed()).map(Self)
+    }
+
+    /// Its harness id (the agent marks' id).
     fn id(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::Codex => "codex",
-        }
+        self.0.id
     }
 
     fn name(self) -> &'static str {
-        match self {
-            Self::Claude => "Claude Code",
-            Self::Codex => "Codex",
+        self.0.name
+    }
+
+    /// Its own CLI, the program a person runs (`mcp add`, `mcp remove`).
+    fn cli(self) -> &'static str {
+        self.0.cli
+    }
+
+    fn own(self) -> Option<Own> {
+        match self.id() {
+            "claude" => Some(Own::Claude),
+            "codex" => Some(Own::Codex),
+            _ => None,
+        }
+    }
+
+    /// Whether its CLI is on `path` (Cursor's also as the `agent` launcher its installer links).
+    fn installed(self, path: Option<&std::ffi::OsStr>) -> bool {
+        on_path(path, self.cli()).is_some()
+            || (self.id() == "cursor"
+                && on_path(path, "agent")
+                    .is_some_and(|p| cursor_agent_launcher(&p.to_string_lossy())))
+    }
+
+    /// Where cmux's tools reach it when cmux starts it.
+    fn in_cmux(self) -> &'static str {
+        match self.0.in_cmux {
+            InCmux::TerminalsAndChats => "terminals_and_chats",
+            InCmux::Chats => "chats",
+            InCmux::Never => "never",
         }
     }
 
     /// The person's own config file the agent's CLI writes (user scope).
     fn config(self) -> Option<PathBuf> {
         let dir = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from);
-        match self {
-            Self::Claude => {
+        match self.own()? {
+            Own::Claude => {
                 dir("CLAUDE_CONFIG_DIR").or_else(|| dir("HOME")).map(|d| d.join(".claude.json"))
             }
-            Self::Codex => dir("CODEX_HOME")
+            Own::Codex => dir("CODEX_HOME")
                 .or_else(|| dir("HOME").map(|home| home.join(".codex")))
                 .map(|d| d.join("config.toml")),
         }
@@ -110,16 +159,16 @@ impl Client {
 
     /// The `mcp remove` arguments for the entry named `cmux`.
     fn remove_args(self) -> Vec<String> {
-        let scope: &[&str] = match self {
-            Self::Claude => &["--scope", "user"],
-            Self::Codex => &[],
+        let scope: &[&str] = match self.own() {
+            Some(Own::Claude) => &["--scope", "user"],
+            _ => &[],
         };
         ["mcp", "remove"].iter().chain(scope).chain(&[SERVER]).map(|a| (*a).to_owned()).collect()
     }
 
     /// `args` as the shell line a person runs.
     fn line(self, args: &[String]) -> String {
-        std::iter::once(self.id().to_owned())
+        std::iter::once(self.cli().to_owned())
             .chain(args.iter().map(|arg| quote_arg(arg)))
             .collect::<Vec<_>>()
             .join(" ")
@@ -129,13 +178,13 @@ impl Client {
     /// and is not exactly this build's [`Self::manual`] line (`cli`), which the
     /// person added on purpose. `Err` for a config it cannot read.
     fn leftover(self, cli: &str) -> Result<Option<Leftover>, String> {
-        let Some(file) = self.config() else { return Ok(None) };
+        let (Some(own), Some(file)) = (self.own(), self.config()) else { return Ok(None) };
         let shown = file.display();
-        let entry: Option<Value> = match self {
-            Self::Claude => read_json(&file)
+        let entry: Option<Value> = match own {
+            Own::Claude => read_json(&file)
                 .map_err(|error| format!("{shown}: {error}"))?
                 .and_then(|config| config.pointer(&format!("/mcpServers/{SERVER}")).cloned()),
-            Self::Codex => {
+            Own::Codex => {
                 let Some(text) = read_text(&file).map_err(|error| format!("{shown}: {error}"))?
                 else {
                     return Ok(None);
@@ -217,7 +266,7 @@ impl Client {
             args.push("--env".to_owned());
             args.push(format!("{key}={value}"));
         }
-        if self == Self::Claude {
+        if self.own() == Some(Own::Claude) {
             args.extend(["--scope".to_owned(), "user".to_owned()]);
         }
         // Never a secret: an entry with one is kept, so this runs only for one without; redacted
@@ -230,13 +279,16 @@ impl Client {
     }
 
     /// The line a person runs to give this agent cmux's server everywhere,
-    /// in its own config, with its own CLI. cmux never runs it.
-    fn manual(self, cli: &str) -> String {
-        let add = match self {
-            Self::Claude => "claude mcp add --scope user",
-            Self::Codex => "codex mcp add",
-        };
-        format!("{add} {SERVER} -- {} mcp serve", quote_arg(cli))
+    /// in its own config, with its own CLI (as its `mcp add --help` reads). cmux
+    /// never runs it. None for an agent with no one-line add ([`Self::note`]).
+    fn manual(self, cli: &str) -> Option<String> {
+        let args = self.0.mcp_add_args(SERVER, cli, &["mcp", "serve"])?;
+        Some(self.line(&args))
+    }
+
+    /// Why it has no manual line, when it has none.
+    fn note(self) -> Option<&'static str> {
+        self.0.mcp_note()
     }
 }
 
@@ -276,20 +328,22 @@ pub(super) fn run(args: &[String]) -> Result<Outcome, Refusal> {
     let choice = AgentsCmuxMcp::from_config_file(&settings);
     let serves = choice == AgentsCmuxMcp::On && enabled == Ok(true);
     let path = std::env::var_os("PATH");
-    let clients = if request.clients.is_empty() { CLIENTS.to_vec() } else { request.clients };
+    let clients = if request.clients.is_empty() { Client::all() } else { request.clients };
     let mut installed = false;
     let mut user_action = Value::Null;
     let rows: Vec<Value> = clients
         .iter()
         .map(|&client| {
-            let here = on_path(path.as_deref(), client.id()).is_some();
+            let here = client.installed(path.as_deref());
             installed |= here;
             let named = !request.named.is_empty() && request.named.contains(&client);
             let mut row = json!({
                 "id": client.id(),
                 "name": client.name(),
                 "installed": here,
+                "in_cmux": client.in_cmux(),
                 "manual": client.manual(&cli),
+                "manual_note": client.note(),
                 "leftover": Value::Null,
                 "user_action": Value::Null,
                 "error": Value::Null,
@@ -308,6 +362,8 @@ pub(super) fn run(args: &[String]) -> Result<Outcome, Refusal> {
             let serves = serves
                 && AgentsCmuxMcp::from_config_file_for(&settings, client.id()) == AgentsCmuxMcp::On;
             let state = match () {
+                // Its bridge refuses the MCP servers cmux hands a session.
+                _ if here && client.0.in_cmux == InCmux::Never => "no_tools",
                 _ if here && serves => "terminals",
                 _ if here => "planned",
                 _ if named => {
@@ -317,7 +373,7 @@ pub(super) fn run(args: &[String]) -> Result<Outcome, Refusal> {
                         "text": format!(
                             "Install {}: `{}` is not on PATH; `{setup}` says how",
                             client.name(),
-                            client.id()
+                            client.cli()
                         ),
                         "command": setup,
                         "url": Value::Null,
@@ -344,13 +400,19 @@ pub(super) fn run(args: &[String]) -> Result<Outcome, Refusal> {
             Err(error) => switch(&settings, Some(error.as_str())),
         };
     }
-    let manual: Vec<String> = clients.iter().map(|client| client.manual(&cli)).collect();
+    // The lines of the agents on this Mac (or named), in the rows' order; each row has its own.
+    let manual: Vec<String> = clients
+        .iter()
+        .zip(&rows)
+        .filter(|(_, row)| row["installed"] == true || row["state"] == "needs_user")
+        .filter_map(|(client, _)| client.manual(&cli))
+        .collect();
     let text = match () {
         _ if serves => format!(
-            "Claude Code and Codex you start in cmux (its terminals, agent chats and the Chief) \
-             get cmux's tools from cmux's server, named {SERVER}, reading {}, unless switched \
-             off in Settings > Agents (each client's state says). cmux changes no agent's own \
-             settings",
+            "Agents you start in cmux get cmux's tools from cmux's server, named {SERVER}, \
+             reading {}: Claude Code and Codex in its terminals and agent chats, every other \
+             agent in its agent chats (each client's `in_cmux` says), unless switched off in \
+             Settings > Agents (each client's state says). cmux changes no agent's own settings",
             settings.display()
         ),
         _ => format!(
@@ -377,7 +439,7 @@ pub(super) fn run(args: &[String]) -> Result<Outcome, Refusal> {
             "text": format!(
                 "To use cmux's tools in agents started outside cmux, the person can run these \
                  lines themselves; cmux never runs them. Each agent's own `mcp remove {SERVER}` \
-                 takes the entry out again"
+                 takes the entry out again. An agent with no line says why (its `manual_note`)"
             ),
             "commands": manual,
         },
@@ -554,8 +616,10 @@ fn parse(args: &[String]) -> Result<Request, Refusal> {
             }
             id => {
                 let client = Client::parse(id).ok_or_else(|| {
+                    let ids: Vec<&str> = Client::all().into_iter().map(Client::id).collect();
                     Refusal::Usage(format!(
-                        "cmux: setup mcp: no client {id:?}; give claude or codex"
+                        "cmux: setup mcp: no client {id:?}; give one of {}",
+                        ids.join(", ")
                     ))
                 })?;
                 if !request.named.contains(&client) {
@@ -586,6 +650,13 @@ fn parse(args: &[String]) -> Result<Request, Refusal> {
                     .into(),
             ));
         };
+        if client.own().is_none() {
+            return Err(Refusal::Usage(format!(
+                "cmux: setup mcp: --remove takes claude or codex: cmux reads no other agent's \
+                 own settings, so {} has no cmux entry for it to take out",
+                client.name()
+            )));
+        }
         request.remove = Some(*client);
     }
     request.clients = request.named.clone();

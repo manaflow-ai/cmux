@@ -109,7 +109,6 @@ src/pages/settings/components/AgentHarnesses.tsx	1
 src/pages/settings/components/AgentHooksSection.tsx	1
 src/pages/settings/components/AgentMcpServers.tsx	1
 src/pages/settings/components/AgentSettingsSection.tsx	3
-src/pages/settings/components/AgentToolsCard.tsx	1
 src/pages/settings/components/AllConnections.tsx	1
 src/pages/settings/components/AppUpdateCard.tsx	1
 src/pages/settings/components/ArchivedWorkspacesCard.tsx	1

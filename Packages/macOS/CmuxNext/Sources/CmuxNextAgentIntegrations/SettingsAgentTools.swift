@@ -2,10 +2,10 @@ public import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
 
-/// Settings > Agents > Give Agents cmux’s Tools: each coding agent found on this Mac and
-/// whether it gets cmux's MCP server when cmux starts it, beside the `agents.cmuxMcp` choice row
-/// (on by default), and the manual lines a person runs themselves to use cmux's tools in agents
-/// started elsewhere (`cmux setup mcp`'s `manual`; cmux never runs them). Turn On (shown once the
+/// Settings > Agents > Agents on This Mac: one row per coding agent cmux knows (`cmux setup mcp`'s
+/// clients, from cmux's harness registry, installed or not), whether it gets cmux's MCP server when
+/// cmux starts it, beside the `agents.cmuxMcp` choice row (on by default), and each agent's own
+/// line a person runs themselves to use cmux's tools when it starts elsewhere (cmux never runs it). Turn On (shown once the
 /// person turned the row off) sets the choice back to `on`. Remove takes out a `cmux` entry in an agent's own
 /// config that runs `cmux mcp serve`, used outside cmux (`cmux setup mcp --remove ID`); when cmux
 /// keeps it (settings it could not put back), the card shows the CLI's reason (`note`). Both run
@@ -43,7 +43,9 @@ final class SettingsAgentTools: PageProvider {
             "choice": .string(source.agentToolsChoice().rawValue),
             "rows": .array(rows.map {
                 ["id": .string($0.id), "name": .string($0.name), "state": .string($0.state.rawValue),
-                 "leftover": $0.leftover.map(JSONValue.string) ?? .null]
+                 "leftover": $0.leftover.map(JSONValue.string) ?? .null, "installed": .bool($0.installed),
+                 "chatsOnly": .bool($0.chatsOnly), "manual": $0.manual.map(JSONValue.string) ?? .null,
+                 "manualNote": $0.manualNote.map(JSONValue.string) ?? .null]
             }),
             "manual": .array(manual.map { .string($0) }),
             "note": note.map(JSONValue.string) ?? .null,

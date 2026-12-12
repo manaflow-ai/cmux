@@ -4,6 +4,11 @@ use std::collections::BTreeMap;
 
 use super::{HarnessKind, HarnessProfile, which};
 
+/// The agents cmux knows by name: the table this discovery and `cmux setup mcp` read.
+#[path = "known_harnesses.rs"]
+pub mod known_harnesses;
+use known_harnesses::KNOWN_HARNESSES;
+
 /// Look for agent adapters in the acpx config and on PATH.
 pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
     let acpx = dirs::home_dir()
@@ -342,44 +347,9 @@ pub fn discover_harnesses_from(
         agents.entry(CODEX_ACP.to_owned()).or_insert(adapter);
     }
     let codex_imported = agents.contains_key("codex");
-    for (name, bin) in [
-        ("codex", "codex-acp"),
-        ("claude", "claude"),
-        ("gemini", "gemini"),
-        ("opencode", "opencode"),
-        ("opencode-v2", "opencode2"),
-        ("deepseek", "dsh"),
-        // pi (earendil-works/pi) speaks ACP through the pi-acp adapter,
-        // which spawns `pi --mode rpc`: `bun add -g pi-acp`.
-        ("pi", "pi-acp"),
-        // Claude through the subrouter account pool: `sr claude proxy`.
-        // Only when a user names `claude-sr`; never a default or fallback.
-        ("claude-sr", "sr"),
-        // oh-my-pi (can1357/oh-my-pi), a pi fork with a native ACP server.
-        ("omp", "omp"),
-        // Prime Agent (PrimeIntellect-ai/prime-agent), a pi fork: `--mode acp`.
-        ("prime", "prime-agent"),
-        // Grok (xAI's grok CLI) speaks ACP itself: `grok agent stdio`.
-        ("grok", "grok"),
-        // Cursor's CLI speaks ACP itself: `cursor-agent acp` (newer installs
-        // name the launcher `agent`; see cursor_agent_launcher below).
-        ("cursor", "cursor-agent"),
-        // Hermes Agent (NousResearch/hermes-agent) speaks ACP itself:
-        // `hermes acp`. Its provider and model come from ~/.hermes
-        // (`hermes model`).
-        ("hermes", "hermes"),
-        // OpenClaw (openclaw/openclaw): `openclaw acp`, a bridge to its own Gateway. Its bridge
-        // refuses per-session MCP servers (`agent_tools::NO_SESSION_MCP_FAMILIES`); a Chief turn
-        // reaches it through the Chief's own OpenClaw home (optchat-chief `brain_home.rs`).
-        ("openclaw", "openclaw"),
-        // Google Antigravity's CLI speaks ACP itself since 1.5: `agy acp`
-        // (antigravity.google/docs/ide/extensions/acp). Without `agy`, the
-        // ACP Registry's `agy_acp_server.par` still takes `antigravity`.
-        ("antigravity", "agy"),
-        // Kiro CLI (Amazon's `kiro-cli`) speaks ACP itself: `kiro-cli acp`
-        // (kiro.dev/docs/cli/acp/).
-        ("kiro", "kiro-cli"),
-    ] {
+    // Every agent cmux knows by name (`known_harnesses.rs`, which Settings' agent list and `cmux
+    // setup mcp` read too): a program on PATH becomes its harness.
+    for (name, bin) in KNOWN_HARNESSES.iter().map(|harness| (harness.id, harness.bin)) {
         // An ~/.acpx entry keeps its name, except the reserved Claude names:
         // `claude` and `claude-sr` are acpmux's own Claude Code adapter
         // whenever their binary is on PATH (an ~/.acpx `claude` is usually
@@ -550,7 +520,7 @@ pub const CODEX_APP_SERVER: &str = "codex-app-server";
 
 /// True when the program at `path` resolves (through links) to Cursor's
 /// `cursor-agent` binary.
-fn cursor_agent_launcher(path: &str) -> bool {
+pub fn cursor_agent_launcher(path: &str) -> bool {
     std::fs::canonicalize(path)
         .ok()
         .and_then(|real| real.file_name().map(|n| n == "cursor-agent"))

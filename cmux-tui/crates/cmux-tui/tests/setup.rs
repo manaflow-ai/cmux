@@ -21,6 +21,8 @@ mod browser_import;
 mod cloud_machine;
 #[path = "setup/harness_auth.rs"]
 mod harness_auth;
+#[path = "setup/mcp.rs"]
+mod mcp;
 #[path = "setup/notifications.rs"]
 mod notifications;
 #[path = "setup/tailnet.rs"]
@@ -1252,6 +1254,7 @@ fn cmux_setup_mcp_never_writes_an_agents_own_config() {
                 .as_array()
                 .unwrap()
                 .iter()
+                .filter(|c| c["installed"] == true)
                 .map(|c| &c["state"])
                 .collect::<Vec<_>>();
             assert_eq!(states, [&json!(clients), &json!(clients)], "{answer}: {report}");
@@ -1575,40 +1578,6 @@ fn cmux_setup_mcp_never_prints_a_secret_in_a_cmux_entrys_command_or_args() {
         assert_eq!(kept["undo"], Value::Null);
         assert!(world.take_mcp_calls().is_empty(), "an entry with a secret was removed");
     }
-}
-
-/// The report the app reads (the fixture CmuxNext's tests read too): each installed agent and
-/// whether it gets cmux's server in cmux.
-#[test]
-fn cmux_setup_mcp_report_matches_the_apps_fixture() {
-    let world = World::new("mcpfixture").with_fake_mcp_clients();
-    let own = world.home.join(".config/cmux/cmux-next-tagged.json");
-    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
-    std::fs::write(&own, json!({"agents": {"cmuxMcp": "on"}}).to_string()).unwrap();
-    let output =
-        world.command(&["setup", "mcp"]).env("CMUX_NEXT_CONFIG_FILE", &own).output().unwrap();
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let project = |client: &Value| {
-        json!({
-            "id": client["id"],
-            "name": client["name"],
-            "installed": client["installed"],
-            "state": client["state"],
-            "user_action": client["user_action"].as_object().map(|a| json!({"kind": a["kind"]})),
-        })
-    };
-    let projected = json!({
-        "scope": report["scope"],
-        "state": report["state"],
-        "clients": report["clients"].as_array().unwrap().iter().map(project).collect::<Vec<_>>(),
-        "manual": {"commands": report["manual"]["commands"].as_array().unwrap().len()},
-    });
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-        "../../../Packages/macOS/CmuxNext/Tests/Fixtures/agent-tools/setup-mcp-terminals.json",
-    );
-    let expected: Value =
-        serde_json::from_str(&std::fs::read_to_string(&fixture).unwrap()).unwrap();
-    assert_eq!(projected, expected, "the app's fixture no longer matches the CLI: {report}");
 }
 
 /// Neither Claude Code nor Codex installed: nothing to wire, so `status`

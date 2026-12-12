@@ -6,6 +6,7 @@
       "id": "claude",
       "name": "Claude Code",
       "installed": true,
+      "in_cmux": "terminals_and_chats",
       "state": "terminals",
       "user_action": null
     },
@@ -13,9 +14,108 @@
       "id": "codex",
       "name": "Codex",
       "installed": true,
+      "in_cmux": "terminals_and_chats",
       "state": "terminals",
+      "user_action": null
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini CLI",
+      "installed": false,
+      "in_cmux": "chats",
+      "state": "not_applicable",
+      "user_action": null
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity CLI",
+      "installed": false,
+      "in_cmux": "chats",
+      "state": "not_applicable",
+      "user_action": null
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "installed": false,
+      "in_cmux": "chats",
+      "state": "not_applicable",
+      "user_action": null
+    },
+    {
+      "id": "pi",
+      "name": "Pi",
+      "installed": false,
+      "in_cmux": "chats",
+      "state": "not_applicable",
+      "user_action": null
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "installed": false,
+      "in_cmux": "chats",
+      "state": "not_applicable",
+      "user_action": null
+    },
+    {
+      "id": "grok",
+      "name": "Grok CLI",
+      "installed": false,
+      "in_cmux": "chats",
+      "state": "not_applicable",
+      "user_action": null
+    },
+    {
+      "id": "hermes",
+      "name": "Hermes Agent",
+      "installed": false,
+      "in_cmux": "chats",
+      "state": "not_applicable",
+      "user_action": null
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "installed": false,
+      "in_cmux": "chats",
+      "state": "not_applicable",
+      "user_action": null
+    },
+    {
+      "id": "omp",
+      "name": "oh-my-pi",
+      "installed": false,
+      "in_cmux": "chats",
+      "state": "not_applicable",
+      "user_action": null
+    },
+    {
+      "id": "prime",
+      "name": "Prime Agent",
+      "installed": false,
+      "in_cmux": "chats",
+      "state": "not_applicable",
+      "user_action": null
+    },
+    {
+      "id": "openclaw",
+      "name": "OpenClaw",
+      "installed": false,
+      "in_cmux": "never",
+      "state": "not_applicable",
+      "user_action": null
+    },
+    {
+      "id": "kiro",
+      "name": "Kiro",
+      "installed": false,
+      "in_cmux": "chats",
+      "state": "not_applicable",
       "user_action": null
     }
   ],
-  "manual": {"commands": 2}
+  "manual": {
+    "commands": 2
+  }
 }

@@ -1,6 +1,7 @@
-// Agents > Agents on This Mac, under the agents.cmuxMcp choice row (on by default): it lists each coding
-// agent and whether it gets cmux's tools when cmux starts it, Turn On (only while off) sets it on, the
-// manual lines for agents started elsewhere copy on a click, and only what a click asked for is sent.
+// Agents > Agents on This Mac, under the agents.cmuxMcp choice row (on by default): one list of every
+// coding agent cmux knows (installed ones first; the rest behind Show All Agents), whether each gets
+// cmux's tools when cmux starts it, Turn On (only while off) sets it on, each agent's own outside-cmux
+// line copies on a click (or it says why it has none), and only what a click asked for is sent.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { installDom } from "./testDom";
@@ -17,18 +18,40 @@ const states = (element: HTMLElement) =>
 const button = (element: HTMLElement, action: string) =>
   element.querySelector<HTMLButtonElement>(`[data-agent-tools-action="${action}"]`);
 
-test("the choice row and the card show on Agents; showing reads and changes nothing", async () => {
+test("the choice row and the card show on Agents; one row per installed agent; showing reads and changes nothing", async () => {
   const page = await renderPage({ path: "/settings/agents" });
   await settle();
   expect(page.container.querySelector('[data-row-key="agents.cmuxMcp"]')).not.toBeNull();
   const element = card(page.container);
   expect(element.textContent).toContain("Agents on This Mac");
   expect(element.textContent).toContain("Agents started inside cmux receive cmux tools automatically.");
-  expect(states(element)).toEqual(["claude:terminals", "codex:terminals"]);
-  expect(element.textContent).toContain("Active in cmux");
+  expect(states(element)).toEqual(["claude:terminals", "codex:terminals", "gemini:terminals"]);
+  const pill = (id: string) => element.querySelector(`[data-agent-tools="${id}"] .agent-tools-status`)!.textContent;
+  expect(pill("claude")).toBe("Active in cmux");
+  expect(pill("gemini")).toBe("Active in cmux chats");
+  // One list: no second section for the outside-cmux lines.
+  expect(element.querySelectorAll("section").length).toBe(1);
+  expect(element.textContent).not.toContain("Use cmux Tools Outside cmux");
   expect(button(element, "turnOn")).toBeNull();
   expect(page.provider.agentToolsRuns).toEqual([]);
   expect(ops(page.provider, "cmux.settings.agentTools.run")).toEqual([{ action: "refresh" }]);
+  page.unmount();
+});
+
+test("agents not on this Mac stay behind Show All Agents, marked Not installed", async () => {
+  const page = await renderPage({ path: "/settings/agents" });
+  await settle();
+  const element = card(page.container);
+  expect(states(element)).not.toContain("pi:notInstalled");
+  await act(async () => button(element, "showAll")!.click());
+  await settle();
+  expect(states(element)).toEqual(page.provider.agentTools.rows.map((row) => `${row.id}:${row.state}`));
+  expect(element.querySelector('[data-agent-tools="pi"] .agent-tools-status')!.textContent).toBe("Not installed");
+  expect(button(element, "showAll")!.textContent).toBe("Show Installed Only");
+  await act(async () => button(element, "showAll")!.click());
+  await settle();
+  expect(states(element)).toEqual(["claude:terminals", "codex:terminals", "gemini:terminals"]);
+  expect(page.provider.agentToolsRuns).toEqual([]);
   page.unmount();
 });
 
@@ -39,43 +62,64 @@ test("turned off: the agents say so; Turn On sets it on, then they get cmux's to
       provider.agentTools = {
         ...provider.agentTools,
         choice: "off",
-        rows: provider.agentTools.rows.map((row) => ({ ...row, state: "ready" as const })),
+        rows: provider.agentTools.rows.map((row) => (row.installed ? { ...row, state: "ready" as const } : row)),
       };
     },
   });
   await settle();
   const element = card(page.container);
-  expect(states(element)).toEqual(["claude:ready", "codex:ready"]);
+  expect(states(element)).toEqual(["claude:ready", "codex:ready", "gemini:ready"]);
   expect(element.textContent).toContain("Off in cmux");
   await act(async () => button(element, "turnOn")!.click());
   await settle();
   expect(page.provider.agentToolsRuns).toEqual([{ action: "turnOn" }]);
-  expect(states(element)).toEqual(["claude:terminals", "codex:terminals"]);
+  expect(states(element)).toEqual(["claude:terminals", "codex:terminals", "gemini:terminals"]);
   expect(element.textContent).toContain("Active in cmux");
   expect(button(element, "turnOn")).toBeNull();
   page.unmount();
 });
 
-test("the manual lines are labelled by agent, and Copy copies one with feedback; nothing runs them", async () => {
+test("each agent's Use Outside cmux opens its own line, and Copy copies it with feedback; nothing runs it", async () => {
   const page = await renderPage({ path: "/settings/agents" });
   await settle();
   const element = card(page.container);
-  const manual = element.querySelector<HTMLElement>("[data-agent-tools-manual]")!;
-  expect(manual.textContent).toContain("Use cmux Tools Outside cmux");
-  expect(manual.textContent).toContain("Claude Code");
-  expect(manual.textContent).toContain("Codex");
-  const lines = [...manual.querySelectorAll("[data-agent-tools-manual-line]")].map((line) => line.textContent);
-  expect(lines).toEqual(page.provider.agentTools.manual!);
-  const copyBtns = manual.querySelectorAll<HTMLButtonElement>('[data-agent-tools-action="copy"]');
-  await act(async () => copyBtns[1]!.click());
+  const row = (id: string) => element.querySelector<HTMLElement>(`[data-agent-tools="${id}"]`)!;
+  // Closed until asked.
+  expect(element.querySelector("[data-agent-tools-manual-line]")).toBeNull();
+  const codex = row("codex");
+  const toggle = codex.querySelector<HTMLButtonElement>('[data-agent-tools-action="outside"]')!;
+  expect(toggle.textContent).toBe("Use Outside cmux");
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => toggle.click());
   await settle();
-  expect(page.provider.clipboard).toBe(page.provider.agentTools.manual![1]!);
-  expect(copyBtns[1]!.textContent).toBe("Copied");
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  const expected = page.provider.agentTools.rows.find((r) => r.id === "codex")!.manual!;
+  expect(codex.querySelector("[data-agent-tools-manual-line]")!.textContent).toBe(expected);
+  expect(element.querySelectorAll("[data-agent-tools-manual-line]").length).toBe(1);
+  const copy = codex.querySelector<HTMLButtonElement>('[data-agent-tools-action="copy"]')!;
+  await act(async () => copy.click());
+  await settle();
+  expect(page.provider.clipboard).toBe(expected);
+  expect(copy.textContent).toBe("Copied");
   expect(page.provider.agentToolsRuns).toEqual([]);
   page.unmount();
 });
 
-test("an older host without the choice or manual lines still lists the agents", async () => {
+test("an agent whose CLI has no one-line add says why, with nothing to copy", async () => {
+  const page = await renderPage({ path: "/settings/agents" });
+  await settle();
+  const element = card(page.container);
+  await act(async () => button(element, "showAll")!.click());
+  await settle();
+  const pi = element.querySelector<HTMLElement>('[data-agent-tools="pi"]')!;
+  await act(async () => pi.querySelector<HTMLButtonElement>('[data-agent-tools-action="outside"]')!.click());
+  await settle();
+  expect(pi.querySelector("[data-agent-tools-manual-note]")!.textContent).toBe("Pi has no MCP support by design");
+  expect(pi.querySelector('[data-agent-tools-action="copy"]')).toBeNull();
+  page.unmount();
+});
+
+test("an older host, with the lines in one list and only installed rows, still gives each row its line", async () => {
   const page = await renderPage({
     path: "/settings/agents",
     setup: (provider) => {
@@ -83,15 +127,25 @@ test("an older host without the choice or manual lines still lists the agents", 
         loaded: true,
         applying: false,
         failed: false,
-        rows: [{ id: "codex", name: "Codex", state: "failed" }],
+        rows: [
+          { id: "claude", name: "Claude Code", state: "terminals" },
+          { id: "codex", name: "Codex", state: "failed" },
+        ],
+        manual: ["claude mcp add --scope user cmux -- /x/cmux mcp serve", "codex mcp add cmux -- /x/cmux mcp serve"],
       };
     },
   });
   await settle();
   const element = card(page.container);
-  expect(states(element)).toEqual(["codex:failed"]);
+  expect(states(element)).toEqual(["claude:terminals", "codex:failed"]);
   expect(element.querySelector(".badge-warning")).not.toBeNull();
-  expect(element.querySelector("[data-agent-tools-manual]")).toBeNull();
+  expect(button(element, "showAll")).toBeNull();
+  const codex = element.querySelector<HTMLElement>('[data-agent-tools="codex"]')!;
+  await act(async () => codex.querySelector<HTMLButtonElement>('[data-agent-tools-action="outside"]')!.click());
+  await settle();
+  expect(codex.querySelector("[data-agent-tools-manual-line]")!.textContent).toBe(
+    "codex mcp add cmux -- /x/cmux mcp serve",
+  );
   page.unmount();
 });
 

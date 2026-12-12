@@ -19,8 +19,9 @@ public enum AgentToolsChoice: String, Sendable, CaseIterable {
     }
 }
 
-/// One coding agent on this Mac and whether it gets cmux's tools when cmux starts it, as `cmux
-/// setup mcp` reports it.
+/// One coding agent cmux knows (`cmux setup mcp`'s `clients`: every agent in cmux's harness
+/// registry, installed or not), whether it gets cmux's tools when cmux starts it, and the line a
+/// person runs to give it cmux's server outside cmux.
 public nonisolated struct AgentToolsAgent: Sendable, Equatable {
     public enum State: String, Sendable {
         /// Installed; it gets no cmux tools in cmux (the choice is `off`).
@@ -29,12 +30,17 @@ public nonisolated struct AgentToolsAgent: Sendable, Equatable {
         case terminals
         /// The report could not be read.
         case failed
+        /// Not on this Mac.
+        case notInstalled
+        /// Installed, but its bridge refuses the MCP servers cmux gives a session.
+        case noTools
 
         /// Whether the agent gets cmux's tools when cmux starts it.
         public var givesTools: Bool { self == .terminals }
     }
 
-    /// `claude` or `codex` (`cmux setup mcp`'s client ids, also the page's agent marks).
+    /// The harness id (`claude`, `codex`, `gemini`, ...: `cmux setup mcp`'s client ids, also the
+    /// page's agent marks).
     public let id: String
     /// The product's own name ("Claude Code"), never translated.
     public let name: String
@@ -43,31 +49,50 @@ public nonisolated struct AgentToolsAgent: Sendable, Equatable {
     /// used outside cmux (not this build's own manual line), when there is one: Settings names it
     /// and offers Remove, which only the person's click runs. Nil for none.
     public let leftover: String?
+    /// Whether its CLI is on this Mac.
+    public let installed: Bool
+    /// True when cmux's tools reach it only in cmux's agent chats, not typed into a terminal.
+    public let chatsOnly: Bool
+    /// The line a person runs to give it cmux's server outside cmux (its own `mcp add`); nil when
+    /// its CLI has none (`manualNote` says why).
+    public let manual: String?
+    /// Why it has no manual line, in the CLI's words.
+    public let manualNote: String?
 
-    public init(id: String, name: String, state: State, leftover: String? = nil) {
+    public init(id: String, name: String, state: State, leftover: String? = nil, installed: Bool = true,
+                chatsOnly: Bool = false, manual: String? = nil, manualNote: String? = nil) {
         self.id = id
         self.name = name
         self.state = state
         self.leftover = leftover
+        self.installed = installed
+        self.chatsOnly = chatsOnly
+        self.manual = manual
+        self.manualNote = manualNote
     }
 }
 
 public nonisolated extension AgentToolsAgent {
-    /// The installed agents of a `cmux --json setup mcp` report (stdout, also of a failed run):
-    /// `terminals` gets cmux's tools in cmux, `failed` could not be read, any other state is
-    /// ready. An agent not installed is left out. Nil for no report.
+    /// Every agent of a `cmux --json setup mcp` report (stdout, also of a failed run), installed
+    /// or not: `terminals` gets cmux's tools in cmux, `failed` could not be read, `no_tools` never
+    /// gets them, one not installed is `notInstalled`, any other state is ready. Nil for no report.
     static func agents(setupReport data: Data) -> [AgentToolsAgent]? {
         guard let body = report(data), let clients = body["clients"] as? [[String: Any]] else { return nil }
         return clients.compactMap { client in
-            guard client["installed"] as? Bool == true, let id = client["id"] as? String else { return nil }
+            guard let id = client["id"] as? String else { return nil }
+            let installed = client["installed"] as? Bool == true
             let name = client["name"] as? String ?? id
             let state: State = switch client["state"] as? String {
+            case _ where !installed: .notInstalled
             case "terminals": .terminals
             case "failed": .failed
+            case "no_tools": .noTools
             default: .ready
             }
             let leftover = (client["leftover"] as? [String: Any])?["remove"] as? String
-            return AgentToolsAgent(id: id, name: name, state: state, leftover: leftover)
+            return AgentToolsAgent(id: id, name: name, state: state, leftover: leftover, installed: installed,
+                                   chatsOnly: client["in_cmux"] as? String == "chats",
+                                   manual: client["manual"] as? String, manualNote: client["manual_note"] as? String)
         }
     }
 
@@ -96,8 +121,8 @@ public protocol AgentToolsSource: AnyObject {
     /// The installed coding agents and whether each gets cmux's tools in cmux (`cmux setup mcp`,
     /// which writes nothing). Empty when none is installed or the CLI did not answer.
     func agentToolsAgents() async -> [AgentToolsAgent]
-    /// One `cmux setup mcp` run: the agents and the manual lines a person runs themselves to use
-    /// cmux's tools in agents started elsewhere. Nil when the CLI did not answer.
+    /// One `cmux setup mcp` run: every agent cmux knows (installed or not, each with its own manual
+    /// line) and the installed agents' manual lines. Nil when the CLI did not answer.
     func agentToolsReport() async -> AgentToolsReport?
     /// Takes out the `cmux` entry in agent `id`'s own config that runs `cmux mcp serve` (`cmux setup
     /// mcp --remove ID`), on the person's click only.
@@ -113,7 +138,8 @@ public nonisolated enum AgentToolsRemoval: Sendable, Equatable {
     case failed
 }
 
-/// One `cmux setup mcp` report: the installed agents and the manual lines.
+/// One `cmux setup mcp` report: every agent cmux knows (installed or not) and the installed ones'
+/// manual lines.
 public nonisolated struct AgentToolsReport: Sendable, Equatable {
     public let agents: [AgentToolsAgent]
     public let manual: [String]

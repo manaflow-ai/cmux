@@ -2074,10 +2074,20 @@ export type IntegrationRow = {
 
 /** One agent of Settings > Agents > Agents on This Mac: whether it gets cmux's MCP server when cmux starts it (`cmux setup mcp`). Name is never translated. */
 export type AgentToolsCardRow = {
+  /** Harness id from cmux's harness registry (`claude`, `codex`, `gemini`, ...; the agent marks' id). */
   id: string;
   name: string;
-  /** `terminals`: started in cmux, gets its tools; `ready`: not (`agents.cmuxMcp` is off). */
-  state: "ready" | "terminals" | "failed";
+  /** `terminals`: started in cmux, gets its tools; `ready`: not (`agents.cmuxMcp` is off);
+   * `notInstalled`: not on this Mac; `noTools`: its bridge refuses cmux's servers. */
+  state: "ready" | "terminals" | "failed" | "notInstalled" | "noTools";
+  /** Its CLI is on this Mac. Absent from older hosts, which list only installed agents. */
+  installed?: boolean;
+  /** cmux's tools reach it only in cmux's agent chats, not typed into a terminal. */
+  chatsOnly?: boolean;
+  /** The line the person runs to give it cmux's tools outside cmux (its own `mcp add`); null when its CLI has none. */
+  manual?: string | null;
+  /** Why it has no such line, in the CLI's words. */
+  manualNote?: string | null;
   /** Line removing a `cmux` entry in the agent's settings that runs `cmux mcp serve`, used outside cmux (not this build's manual line); null or absent for none. Runs only on the person's click. */
   leftover?: string | null;
 };
@@ -2093,7 +2103,7 @@ export type AgentToolsCardState = {
   /** `agents.cmuxMcp` now (`on` unless turned off). Absent from older hosts. */
   choice?: "on" | "off";
   rows: AgentToolsCardRow[];
-  /** Lines the person runs to use cmux's tools in agents started elsewhere (cmux never runs them). Absent from older hosts. */
+  /** Older hosts only: the lines, before each row carried its own (`AgentToolsCardRow.manual`). */
   manual?: string[];
   /** Why the last Remove kept the entry (settings cmux could not restore), in the CLI's words; null or absent otherwise. */
   note?: string | null;
