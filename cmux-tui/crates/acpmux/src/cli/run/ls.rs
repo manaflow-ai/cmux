@@ -706,13 +706,6 @@ async fn scoped_output_with_budget(
     {
         sessions.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
     }
-    // Only JSON and field projections can display links. Keep the text
-    // table cheap even when listing thousands of archived chats.
-    if json_out || fields.is_some() {
-        for session in &mut sessions {
-            add_session_links(session);
-        }
-    }
     // Read before `--fields` drops `peer`. A far read that missed its budget says so first.
     let scope = match (far_line, scope_line(&sessions)) {
         (Some(far), Some(scope)) => Some(format!("{far}\n{scope}")),
@@ -796,29 +789,6 @@ async fn scoped_output_with_budget(
     Ok((out, scope))
 }
 
-/// Enrich a list row with links when the daemon has retained the agent and tab identity.
-fn add_session_links(row: &mut Value) {
-    if !row["agent_link"].is_string()
-        && let Some(link) = crate::workspace_roster::summary_agent_link(row)
-    {
-        row.set("agent_link", Value::String(link));
-    }
-    let Some(obj) = row.as_object_mut() else { return };
-    if !obj.contains_key("tab_link") {
-        let tab_id =
-            obj.get("tabId").or_else(|| obj.get("tab_id")).and_then(Value::as_str).or_else(|| {
-                ["sessionEnv", "session_env", "env"].iter().find_map(|key| {
-                    obj.get(*key)
-                        .and_then(Value::as_object)
-                        .and_then(|env| env.get("CMUX_TAB_ID").and_then(Value::as_str))
-                })
-            });
-        if let Some(tab_id) = tab_id.and_then(crate::workspace_roster::tab_link) {
-            obj.insert("tab_link".into(), Value::String(tab_id));
-        }
-    }
-}
-
 /// The stderr line `acpmux ls` adds when `rows` come from more than this machine. A listing
 /// is every machine's sessions, and a script that reads it as its own sends to the fleet (a
 /// boot hook's recovery prompt reached other lanes' sessions, 2026-11-20). None when every row
@@ -853,31 +823,6 @@ fn outbox_line(status: &Value) -> Option<String> {
         "{n} message{s} queued here, not delivered yet ({} send --status)",
         crate::program_name::program()
     ))
-}
-
-#[cfg(all(test, acpmux_tests_cli))]
-mod workspace_roster_tests {
-    use super::*;
-
-    #[test]
-    fn list_row_gains_agent_and_tab_links_when_ids_are_present() {
-        let mut row = json!({
-            "family": "claude", "harness": "agent-a",
-            "agentSessionId": "01a26287-0000-4000-8000-000000000001",
-            "tabId": "tab_0123456789abcdef0123456789abcdef"
-        });
-        add_session_links(&mut row);
-        assert_eq!(row["agent_link"], "cmux://agent/claude/01a26287-0000-4000-8000-000000000001");
-        assert_eq!(row["tab_link"], "cmux://tab/tab_0123456789abcdef0123456789abcdef");
-    }
-
-    #[test]
-    fn list_row_leaves_links_absent_when_metadata_is_missing() {
-        let mut row = json!({"harness": "claude", "agentSessionId": null});
-        add_session_links(&mut row);
-        assert!(row.get("agent_link").is_none());
-        assert!(row.get("tab_link").is_none());
-    }
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

@@ -9,10 +9,9 @@ pub const AGENT_HARNESS_ENV: &str = "CMUX_AGENT_HARNESS";
 /// (a daemon an agent started carries that agent's session too, and a
 /// terminal Claude's answer to cmux's tools, [`super::TOOLS_ANSWER_ENV`]; a chat's own
 /// answer comes from its session env, applied after).
-pub const INHERITED_CALLER_ENV: [&str; 8] = [
+pub const INHERITED_CALLER_ENV: [&str; 7] = [
     "CMUX_TUI_TERMINAL_ID",
     "CMUX_SURFACE_ID",
-    "CMUX_TAB_ID",
     "CMUX_PANEL_ID",
     AGENT_SESSION_ENV,
     AGENT_SESSION_ID_ENV,

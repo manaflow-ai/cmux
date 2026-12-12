@@ -14,15 +14,3 @@ fn describe_lists_threads_and_messages() {
         "Thread #12 (pr:12), newest first:\n\n[blocker] from lane-a, promptId p1:\nrebase"
     );
 }
-
-#[test]
-fn workspace_roster_links_label_each_inbox_message() {
-    let thread = json!({"messages": [{
-        "from": "lane-a", "kind": "action", "promptId": "p1", "text": "hello",
-        "sender": {"agent_link": "cmux://agent/codex/session-a",
-                   "tab_link": "cmux://tab/tab_0123456789abcdef0123456789abcdef"}
-    }]});
-    assert!(describe(&thread).contains(
-        "from lane-a cmux://agent/codex/session-a cmux://tab/tab_0123456789abcdef0123456789abcdef, promptId p1"
-    ));
-}

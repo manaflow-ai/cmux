@@ -135,17 +135,6 @@ fn the_measured_refusals_run_only_their_meant_form() {
             eprintln!("receipt: acpmux {} -> parses as typed", args.join(" "));
             continue;
         };
-        // The CLI hands a cmux word to `cmux` before the intent layer reads it (entry.rs), so
-        // `acpmux whoami` runs `cmux whoami`, never a repair to `who`.
-        let argv: Vec<std::ffi::OsString> =
-            std::iter::once("acpmux").chain(args.iter().copied()).map(Into::into).collect();
-        if e.kind() == clap::error::ErrorKind::InvalidSubcommand
-            && crate::cli::cmux_forward::cmux_args(&argv, 1, false).is_some()
-        {
-            parses += n;
-            eprintln!("receipt: acpmux {} -> runs cmux {0}", args.join(" "));
-            continue;
-        }
         let r = fix(args);
         match r.outcome {
             Kind::Ran => {
