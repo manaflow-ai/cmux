@@ -1,6 +1,17 @@
 import type { TabKind } from "./newTabModel";
 import type { HarnessIconSpec } from "../shared/harnessIcons";
 
+/// One browser history or bookmark entry sent by the host for New Tab suggestions.
+export type OmnibarHistoryEntry = {
+  url: string;
+  title?: string;
+  icon?: string;
+  visits?: number;
+  typed?: number;
+  frecency?: number;
+  bookmarked?: boolean;
+};
+
 /// What the omnibar can suggest besides the typed text: the window's open tabs and
 /// workspaces (jumping to one beats opening a duplicate), recent sessions, folders,
 /// commands and browser history. The host sends it with the new tab page.
@@ -11,7 +22,8 @@ export type OmnibarContext = {
   sessions: { sessionId: string; title: string; harness?: string; icon?: HarnessIconSpec; detail?: string }[];
   folders: string[];
   commands: string[];
-  history: { url: string; title?: string; icon?: string }[];
+  history: OmnibarHistoryEntry[];
+  bookmarks?: OmnibarHistoryEntry[];
   /// Every Commands palette (Cmd-Shift-P) action the host can run here (`app.action`), in the
   /// palette's order: `detail` is its palette section, `keycaps` its shortcut.
   actions?: OmnibarAction[];
@@ -71,8 +83,12 @@ export const EMPTY_OMNIBAR: OmnibarContext = {
 
 /// Maximum entries accepted from the host for each NewTab source.
 export const MAX_NEW_TAB_ENTRIES = 40;
+/// Maximum frecency-ranked history entries accepted from the host (AgentPaneOmnibar.maximumHistoryEntries).
+export const MAX_NEW_TAB_HISTORY = 160;
 
 const string = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+const nonNegNumber = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 /// A favicon the host sent: an inline image only (the page's CSP allows `img-src data:`).
 const icon = (value: unknown) => {
   const text = string(value);
@@ -126,17 +142,38 @@ export function omnibarContext(value: unknown): OmnibarContext | undefined {
     commands: (Array.isArray(object.commands) ? object.commands : [])
       .flatMap((command) => string(command) ?? [])
       .slice(0, MAX_NEW_TAB_ENTRIES),
-    history: records(object.history)
-      .flatMap((entry) => {
-        const url = string(entry.url);
-        const title = string(entry.title);
-        return url ? [{ url, ...(title ? { title } : {}), ...icon(entry.icon) }] : [];
-      })
-      .slice(0, MAX_NEW_TAB_ENTRIES),
+    history: parseHistoryEntries(object.history, MAX_NEW_TAB_HISTORY),
+    ...(Array.isArray(object.bookmarks) ? { bookmarks: parseHistoryEntries(object.bookmarks, MAX_NEW_TAB_ENTRIES, true) } : {}),
     actions: omnibarActions(object.actions),
     ...(omnibarUses(object.uses) ? { uses: omnibarUses(object.uses) } : {}),
     ...(Array.isArray(object.profiles) ? { profiles: omnibarProfiles(object.profiles) } : {}),
   };
+}
+
+/// Reads history or bookmark page records, preserving optional frecency metadata.
+function parseHistoryEntries(value: unknown, limit: number, defaultBookmarked = false): OmnibarHistoryEntry[] {
+  return records(value)
+    .flatMap((entry): OmnibarHistoryEntry[] => {
+      const url = string(entry.url);
+      if (!url) return [];
+      const title = string(entry.title);
+      const visits = nonNegNumber(entry.visits);
+      const typed = nonNegNumber(entry.typed);
+      const frecency = nonNegNumber(entry.frecency);
+      const bookmarked = entry.bookmarked === true || defaultBookmarked;
+      return [
+        {
+          url,
+          ...(title ? { title } : {}),
+          ...icon(entry.icon),
+          ...(visits !== undefined ? { visits } : {}),
+          ...(typed !== undefined ? { typed } : {}),
+          ...(frecency !== undefined ? { frecency } : {}),
+          ...(bookmarked ? { bookmarked: true } : {}),
+        },
+      ];
+    })
+    .slice(0, limit);
 }
 
 /// Reads the host's browser profiles, dropping one without an id or a name.

@@ -258,18 +258,7 @@ public nonisolated struct AgentPaneOmnibar: Codable, Sendable, Equatable {
         }
     }
 
-    public struct Page: Codable, Sendable, Equatable {
-        public var url: String
-        public var title: String?
-        /// The page's site favicon as a `data:image/png` URL.
-        public var icon: String?
-
-        public init(url: String, title: String? = nil, icon: String? = nil) {
-            self.url = url
-            self.title = title
-            self.icon = icon
-        }
-    }
+    /// Page is defined in `NewTabHistoryFeed.swift`.
 
     /// A host-owned action the omnibar may invoke by id: a Commands palette (Cmd-Shift-P) row.
     public struct Action: Codable, Sendable, Equatable {
@@ -312,6 +301,8 @@ public nonisolated struct AgentPaneOmnibar: Codable, Sendable, Equatable {
 
     /// Bound for newly introduced recent project suggestions.
     public static let maximumEntries = 40
+    /// Bound for frecency-ranked history pages and rolled-up site roots sent to the New Tab page.
+    public static let maximumHistoryEntries = 160
     /// Bound for the browser profiles the page lists.
     public static let maximumProfiles = 200
     /// Bound for the action rows: every Commands palette action fits (hundreds), a runaway list does not.
@@ -395,8 +386,8 @@ public nonisolated struct AgentPaneOmnibar: Codable, Sendable, Equatable {
                     .merging(action.keycaps.map { ["keycaps": $0] } ?? [:]) { left, _ in left }
             },
             "commands": commands,
-            "history": history.map { optional([("url", $0.url), ("title", $0.title), ("icon", $0.icon)]) },
-            "bookmarks": bookmarks.map { optional([("url", $0.url), ("title", $0.title), ("icon", $0.icon)]) },
+            "history": history.map(Self.pageReply),
+            "bookmarks": bookmarks.map(Self.pageReply),
             "uses": uses,
         ].merging(profiles.map { ["profiles": $0.map { optional([("id", $0.id), ("name", $0.name), ("color", $0.color)]) }] } ?? [:]) { left, _ in left }
     }

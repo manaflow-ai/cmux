@@ -185,7 +185,7 @@ extension NewTabPage {
             guard let command = command(request.text) else { return }
             pane.newTerminalTab(cwd: cwd, typing: command, running: request.cloudProgram, named: request.cloudTerminal, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, chat: (machine: pane.daemon.machineID, key: key), then: closePage))
         case .browser:
-            let url = browserURL(request, services: services)
+            let url = browserURL(request, in: pane, explicitProfile: profile, services: services)
             let engine = BrowserEngineTag.engine(for: url)
             // A session-local browser tab is made and selected right away.
             if services.cache.browserTabs.isAvailable(in: pane.pane) {
@@ -233,9 +233,10 @@ extension NewTabPage {
                 target.newTerminalTab(cwd: cwd, typing: command, running: request.cloudProgram, named: request.cloudTerminal, placementOwner: placed != nil, then: services.agentTabs.cloudTerminals.marking(request.cloudTerminal != nil, chat: chat, then: landed))
                 return true
             case .browser:
-                let url = browserURL(request, services: services)
+                let profileID = request.profile.flatMap(\.existingID)
+                let url = browserURL(request, in: target, explicitProfile: profileID, services: services)
                 return target.newBrowserTab(url: url, engine: BrowserEngineTag.engine(for: url), background: placed != nil,
-                                            profile: request.profile.flatMap(\.existingID), placementOwner: placed != nil, then: landed)
+                                            profile: profileID, placementOwner: placed != nil, then: landed)
             case .agent:
                 return false
             }
@@ -252,14 +253,12 @@ extension NewTabPage {
             && ChatColumnPlacement.resolve(from: pane, services: pane.services, ignoringPages: true) == .dockChat
     }
 
-    /// The address a browser pick of the page goes to: a search, a cmux/Chromium page, or the typed
-    /// destination (typos fixed).
-    static func browserURL(_ request: AgentPaneOpenTab, services: AppServices) -> URL? {
-        let resolver = services.cache.suggestionEngine.resolver
-        let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return request.search
-            ? resolver.searchEngine.searchURL(for: text)
-            : ChromiumInternalURL(typed: text)?.url ?? resolver.commitTypoFix(for: text) ?? resolver.destination(for: request.text)?.url
+    /// The address a browser pick of the page goes to: a search, a cmux/Chromium page, or the typed destination (recording typed visits on non-incognito panes).
+    static func browserURL(_ request: AgentPaneOpenTab, in target: PaneController? = nil, explicitProfile: String? = nil, services: AppServices) -> URL? {
+        let resolver = services.cache.suggestionEngine.resolver, text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = request.search ? resolver.searchEngine.searchURL(for: text) : ChromiumInternalURL(typed: text)?.url ?? resolver.commitTypoFix(for: text) ?? resolver.destination(for: request.text)?.url
+        if !request.search, let url, let target, !services.cache.browserTabs.isIncognitoPane(target.pane) { services.cache.history(for: services.cache.browserTabs.resolveProfile(target.pane, explicitProfile).flatMap { BrowserProfileRecord.engineProfile(for: $0) } ?? .default).noteTyped(url) }
+        return url
     }
 
     /// Closes New Tab page `key` one frame after what it opened shows (``opensBeside(_:in:)`` keeps
