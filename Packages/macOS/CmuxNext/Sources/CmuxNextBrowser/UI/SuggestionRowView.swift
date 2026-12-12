@@ -33,14 +33,14 @@ final class SuggestionRowView: NSView {
     private(set) var suggestion: BrowserSuggestion
     /// The site icon of a row that names a site (Chrome draws each match's favicon), from
     /// the address bar (`AddressBarView.rowFavicon`). Nil: kind glyphs only.
-    var faviconSource: OmnibarFaviconSource?
+    var faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)?
     /// The page whose icon shows (or loads) now, and the load.
     private var faviconURL: URL?
     private(set) var faviconTask: Task<Void, Never>?
     /// True while the row draws a site icon instead of its kind glyph.
     private(set) var showsFavicon = false
 
-    init(suggestion: BrowserSuggestion, faviconSource: OmnibarFaviconSource? = nil) {
+    init(suggestion: BrowserSuggestion, faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? = nil) {
         self.suggestion = suggestion
         self.faviconSource = faviconSource
         super.init(frame: .zero)

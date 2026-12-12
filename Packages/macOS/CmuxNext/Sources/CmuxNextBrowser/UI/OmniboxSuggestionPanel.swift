@@ -37,7 +37,7 @@ final class OmniboxSuggestionPanel {
     private(set) var rowViewsMade = 0
 
     /// Site icons for page rows (`AddressBarView.rowFavicon`).
-    var faviconSource: OmnibarFaviconSource? {
+    var faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? {
         didSet { rows.forEach { $0.faviconSource = faviconSource } }
     }
 

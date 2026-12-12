@@ -181,7 +181,7 @@ struct OmnibarChromeGapsTests {
         let image = NSImage(size: NSSize(width: 32, height: 32))
         var asked: [URL] = []
         var known: [URL] = []
-        let source: OmnibarFaviconSource = { url, fetching in
+        let source: (URL, Bool) async -> NSImage? = { url, fetching in
             guard fetching else {
                 known.append(url)
                 return url.host == "example.com" ? image : nil

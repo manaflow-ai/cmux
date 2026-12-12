@@ -31,7 +31,7 @@ extension AppServices {
             let address = siteFaviconAddress(origin: origin), profile = browserProfiles.engineProfile(forTab: entry.key)
             let face = { self.favicons.face(for: address, profile: profile, tab: entry.tab, origin: origin,
                                             persist: !self.cache.browserTabs.isIncognitoTab(entry.key), fetching: fetching) }
-            if face() == nil { await favicons.fetched(address, profile: profile) }
+            if face() == nil { await favicons.pendingFetch(address, profile: profile)?.value }
             return face().map { NSImage(cgImage: $0.cgImage, size: .zero) }
         }
     }
