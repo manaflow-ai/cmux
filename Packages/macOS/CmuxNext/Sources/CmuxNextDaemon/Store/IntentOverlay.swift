@@ -91,14 +91,15 @@ import Foundation
             return .tabGroupCollapsed(id, collapsed: !collapsed)
         case .setRowHeights(let column, let heights):
             return setRowHeights(heights, of: column, in: store)
-        case .createTab(let paneHandle, let provisional):
+        case .createTab(let paneHandle, let provisional, let after):
             // A New Terminal Tab on a pending split's stand-in shows in the daemon's pane once that took it over.
             ProvisionalSplit.rememberStandInTarget(paneHandle, in: store)
             guard let shown = ProvisionalSplit.shownPane(paneHandle, in: store), let pane = store.panesByHandle[shown],
                   store.tabsBySurface[provisional.surface] == nil else { return nil }
             // The restore of a lift puts back the record that the lift took out: the stand-in keeps its one record.
             let tab = pane.takeLiftedTab(provisional.surface) ?? TabModel(provisional)
-            pane.insertTab(tab, at: pane.tabs.count)
+            let index = createTabInsertionIndex(after: after, in: pane, store: store, tab: tab)
+            pane.insertTab(tab, at: index)
             store.index.insert(tab, in: pane)
             return .createdTab(surface: provisional.surface, pane: shown)
         case .createWorkspace(let provisional, let index):
@@ -131,6 +132,49 @@ import Foundation
             if let pane = store.pane(holding: tab) { store.index.insert(tab, in: pane) }
             return .tabSnapshot(surface: surface, previous: previous)
         }
+    }
+
+    /// Matches daemon `browser_tab_create.rs` (`joined_group` / `insertion_index`): right after `after`
+    /// (walking settled stand-in replacements or cancelled sibling stand-ins' anchors so rapid link
+    /// opens stay in place), joining its tab group when grouped and never splitting another group's run.
+    private static func createTabInsertionIndex(after: SurfaceID?, in pane: PaneModel, store: DaemonStore, tab: TabModel) -> Int {
+        guard let after else { return pane.tabs.count }
+        var target: SurfaceID? = after
+        var hops = 0
+        while let current = target, !pane.tabs.contains(where: { $0.surface == current }), hops < 32 {
+            if let replaced = store.intentLog.replacement(ofStandInSurface: current), replaced != current {
+                target = replaced
+            } else if let parent = store.intentLog.entries.first(where: {
+                if case .createTab(_, let provisional, _) = $0.kind { return provisional.surface == current }
+                return false
+            }).flatMap({ entry -> SurfaceID? in
+                if case .createTab(_, _, let parentAfter) = entry.kind { return parentAfter }
+                return nil
+            }), parent != current {
+                target = parent
+            } else {
+                target = nil
+            }
+            hops += 1
+        }
+        guard let target, let anchorIndex = pane.tabs.firstIndex(where: { $0.surface == target }) else {
+            return pane.tabs.count
+        }
+        let anchor = pane.tabs[anchorIndex]
+        if let group = anchor.tabGroup {
+            if tab.tabGroup == nil {
+                var snap = tab.snapshot
+                snap.tabGroup = group
+                tab.update(snap)
+            }
+            return anchorIndex + 1
+        }
+        var slot = anchorIndex + 1
+        if slot < pane.tabs.count, let group = pane.tabs[slot].tabGroup,
+           slot > 0, pane.tabs[slot - 1].tabGroup == group {
+            while slot < pane.tabs.count, pane.tabs[slot].tabGroup == group { slot += 1 }
+        }
+        return slot
     }
 
     /// Writes `heights` onto the column's rows; nil when the column is not

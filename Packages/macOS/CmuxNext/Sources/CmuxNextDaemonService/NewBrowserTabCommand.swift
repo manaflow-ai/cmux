@@ -20,38 +20,50 @@ public struct NewBrowserTabCommand: Sendable {
     public let engine: String
     /// Its browser profile id; nil is `default`.
     public let profile: String?
+    /// The tab surface the stand-in appears right after (nil: end of the pane).
+    public let after: SurfaceID?
+    /// Optional initial title (e.g. an adopted page's live title); nil falls back to `url`.
+    public let title: String?
 
     /// - Parameters:
     ///   - pane: the pane the new tab goes in.
     ///   - url: the address it opens.
     ///   - engine: its engine tag (`cef`, `webkit`).
     ///   - profile: its browser profile id, nil for `default`.
-    public init(pane: PaneID, url: String, engine: String, profile: String?) {
+    ///   - after: the tab surface the stand-in goes right after, or nil for the end.
+    ///   - title: optional initial title for the stand-in tab.
+    public init(pane: PaneID, url: String, engine: String, profile: String?,
+                after: SurfaceID? = nil, title: String? = nil) {
         self.pane = pane
         self.url = url
         self.engine = engine
         self.profile = profile
+        self.after = after
+        self.title = title
     }
 
     /// The stand-in tab, and the work that creates the daemon's tab.
     public struct Pending {
-        /// The stand-in's tab id (`TabModel.id`), shown in the pane when ``NewBrowserTabCommand/intendNow(on:create:)`` returns.
+        /// The stand-in's tab id (`TabModel.id`), shown in the pane when ``NewBrowserTabCommand/intendNow(on:provisional:)`` returns.
         public let tab: String
         /// Its surface.
         public let surface: SurfaceID
-        /// Runs the create; returns the daemon's tab. `handOver` runs in the turn the daemon's tab
+        /// Runs `create`; returns the daemon's tab. `handOver` runs in the turn the daemon's tab
         /// takes the stand-in's place (not for a cancelled stand-in). Throws the create's error
         /// (the stand-in is gone then) or ``NewBrowserTabCancelled``.
-        public let send: @MainActor (_ handOver: @MainActor (SurfaceID) -> Void) async throws -> SurfaceID
+        public let send: @MainActor (_ create: @escaping @MainActor () async throws -> SurfaceID,
+                                     _ handOver: @MainActor (SurfaceID) -> Void) async throws -> SurfaceID
+        /// Drops the stand-in if `send` was never called (no-op once settled or rejected).
+        public let reject: @MainActor () -> Void
     }
 
-    /// Shows the stand-in now (the store's intent log), before any await. `create` sends
-    /// `new-frontend-browser-tab` and returns the daemon's surface.
+    /// Shows the stand-in now (the store's intent log), before any await.
     @MainActor
-    public func intendNow(on daemon: DaemonService, create: @escaping @MainActor () async throws -> SurfaceID) -> Pending {
-        let provisional = ProvisionalTab(), transaction = ClientTransactionID.generate(), store = daemon.store
-        store.intend(.createTab(pane: pane, provisional: provisional.browser(url: url, engine: engine, profile: profile)), transaction: transaction)
-        return Pending(tab: provisional.id, surface: provisional.surface) { handOver in
+    public func intendNow(on daemon: DaemonService, provisional: ProvisionalTab? = nil) -> Pending {
+        let provisional = provisional ?? ProvisionalTab(), transaction = ClientTransactionID.generate(), store = daemon.store
+        store.intend(.createTab(pane: pane, provisional: provisional.browser(url: url, engine: engine, profile: profile, title: title), after: after),
+                     transaction: transaction)
+        return Pending(tab: provisional.id, surface: provisional.surface, send: { create, handOver in
             let surface: SurfaceID
             do { surface = try await create() } catch {
                 store.rejectIntent(transaction)
@@ -66,7 +78,9 @@ public struct NewBrowserTabCommand: Sendable {
             if let sequence { store.noteSettled(transaction, at: sequence) } else { store.noteSettledAtNextSnapshot(transaction) }
             if cancelled { throw NewBrowserTabCancelled() }
             return surface
-        }
+        }, reject: {
+            store.rejectIntent(transaction)
+        })
     }
 }
 

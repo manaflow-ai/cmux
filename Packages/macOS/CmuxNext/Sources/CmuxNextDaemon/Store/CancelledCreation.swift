@@ -25,7 +25,7 @@ import Foundation
 
     private static func provisionalSurface(of intent: Intent) -> SurfaceID? {
         switch intent {
-        case .createTab(_, let provisional): provisional.surface
+        case .createTab(_, let provisional, _): provisional.surface
         case .splitPane(_, _, _, let provisional): provisional.surface
         case .dockTab(_, _, _, _, let standIn): standIn?.surface
         default: nil

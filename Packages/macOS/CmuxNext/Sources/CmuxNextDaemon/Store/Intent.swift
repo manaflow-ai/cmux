@@ -45,11 +45,11 @@ public enum Intent: Sendable, Hashable {
     /// `set-row-heights` (`rows-v1`): every row of `column`, in permille.
     /// A row divider release (plans/cmux-next/rows.md Z1).
     case setRowHeights(column: ColumnID, heights: [RowHeightValue])
-    /// A tab the client is creating (an agent chat tab, `new-conversation-tab`): `provisional`
-    /// shows at the end of `pane` until the daemon's tab replaces it (the intent settles) or the
-    /// creation fails. Its id and surface come from a ``ProvisionalTab``,
-    /// so neither can name a daemon tab.
-    case createTab(pane: PaneID, provisional: TabSnapshot)
+    /// A tab the client is creating (an agent chat tab, `new-conversation-tab`, or a browser tab):
+    /// `provisional` shows right after `after` (or at the end of `pane` when nil) until the daemon's
+    /// tab replaces it (the intent settles) or the creation fails. Its id and surface come from a
+    /// ``ProvisionalTab``, so neither can name a daemon tab.
+    case createTab(pane: PaneID, provisional: TabSnapshot, after: SurfaceID? = nil)
     /// `bind-conversation-tab-session`: agent chat tab `surface` shows acpmux `session` (the
     /// compare-and-swap's new value) and `harness` (when given) until the daemon's record has
     /// them or refuses them.
@@ -101,7 +101,7 @@ public enum Intent: Sendable, Hashable {
     /// under the id the daemon keeps.
     var standInTab: TabSnapshot? {
         switch self {
-        case .createTab(_, let provisional): provisional
+        case .createTab(_, let provisional, _): provisional
         case .createWorkspace(let provisional, _): provisional.tab
         case .splitPane(_, _, _, let provisional): provisional.tab
         case .dockTab(_, _, _, _, let standIn): standIn

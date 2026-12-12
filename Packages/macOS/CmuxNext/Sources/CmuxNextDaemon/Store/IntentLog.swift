@@ -209,7 +209,7 @@ struct IntentLog {
     /// sequence from the previous one no longer compares: an intent whose
     /// reply came settles with the new connection's first snapshot.
     mutating func connectionReplaced() {
-        replacedStandIns.removeAll(); closedTabs.removeAll() // another daemon may reuse their surfaces
+        replacedStandIns.removeAll(); replacedStandInSurfaces.removeAll(); closedTabs.removeAll() // another daemon may reuse their surfaces
         entries = entries.map { entry in
             var entry = entry
             if entry.settleSequence != nil {
@@ -244,9 +244,13 @@ struct IntentLog {
     /// observation step late, and a key acting on the stand-in it still selects acts on that tab
     /// (``DaemonCreations/replacement(ofStandIn:in:)``).
     private var replacedStandIns: [(standIn: String, surface: SurfaceID)] = []
+    /// The daemon surface each recently created stand-in surface became, so a sibling stand-in anchored
+    /// after an earlier stand-in keeps its slot after that earlier stand-in settles.
+    private var replacedStandInSurfaces: [(standIn: SurfaceID, surface: SurfaceID)] = []
     private static let replacedStandInLimit = 64
 
     func replacement(ofStandIn id: String) -> SurfaceID? { replacedStandIns.last { $0.standIn == id }?.surface }
+    func replacement(ofStandInSurface surface: SurfaceID) -> SurfaceID? { replacedStandInSurfaces.last { $0.standIn == surface }?.surface }
     func standIn(replacedBy surface: SurfaceID) -> String? { replacedStandIns.last { $0.surface == surface }?.standIn }
 
     /// The daemon tabs the person closed lately (bounded, newest last), still known after their close settled: a new
@@ -342,10 +346,13 @@ struct IntentLog {
         guard confirmed else { return }
         // A closed stand-in became nothing the person sees: its daemon tab is hidden and closed (``CancelledCreation``).
         if let entry = entries.first(where: { $0.transaction == transaction }), !entry.closeWhenCreated, !entry.standInClosed,
-           let standIn = entry.kind.standInTab?.tabResourceID?.rawValue {
+           let standInTab = entry.kind.standInTab, let standIn = standInTab.tabResourceID?.rawValue {
             replacedStandIns.removeAll { $0.standIn == standIn }
             replacedStandIns.append((standIn, surface))
             if replacedStandIns.count > Self.replacedStandInLimit { replacedStandIns.removeFirst(replacedStandIns.count - Self.replacedStandInLimit) }
+            replacedStandInSurfaces.removeAll { $0.standIn == standInTab.surface }
+            replacedStandInSurfaces.append((standInTab.surface, surface))
+            if replacedStandInSurfaces.count > Self.replacedStandInLimit { replacedStandInSurfaces.removeFirst(replacedStandInSurfaces.count - Self.replacedStandInLimit) }
         }
         entries = entries.map { entry in
             guard entry.transaction != transaction, entry.createdSurface == surface, !entry.createdConfirmed else { return entry }
