@@ -112,12 +112,12 @@ def unclean_merge(sha: str, parents: list[str]) -> str | None:
         return f"a merge of {len(parents)} parents is not a clean two-parent merge"
     need = [sha, *parents]
     if any(git("cat-file", "-e", f"{c}^{{commit}}") is None for c in need):
-        git("fetch", "-q", "--no-tags", *fetch_depth(), "origin", *need)
+        git("fetch", "--no-recurse-submodules", "-q", "--no-tags", *fetch_depth(), "origin", *need)
     base = merge_base(*parents)
     if not base:
         return "its parents' merge base could not be read, so it is not shown to be a clean merge"
     if git("cat-file", "-e", f"{base}^{{commit}}") is None:
-        git("fetch", "-q", "--no-tags", *fetch_depth(), "origin", base)
+        git("fetch", "--no-recurse-submodules", "-q", "--no-tags", *fetch_depth(), "origin", base)
     res = subprocess.run(["git", "merge-tree", "--write-tree", f"--merge-base={base}", *parents],
                          capture_output=True, text=True)
     tree = git("rev-parse", f"{sha}^{{tree}}")
