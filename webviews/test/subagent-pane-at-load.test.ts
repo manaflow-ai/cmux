@@ -293,18 +293,12 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     try {
       await revealAndWatch(page);
       await showsSubagent(page);
-      await page.evaluate(() => {
-        const pane = window as typeof window & { missingChat?: unknown };
-        (pane.cmuxAcpmuxActions ??= {})["chat.missing"] = async ({ session }) => {
-          pane.missingChat = session;
-        };
-      });
       knobs.chatMissing = true;
       dropSockets();
-      // A reconnect with retained rows reads the session list first and skips attach if the chat
-      // is absent. Wait for the pane to report the missing chat before advertising its return.
+      // The pane clears native action handlers when the socket closes. Wait for its snapshot to
+      // record the missing chat before the daemon advertises its return.
       await page.waitForFunction(
-        (sessionId) => (window as typeof window & { missingChat?: unknown }).missingChat === sessionId,
+        (sessionId) => window.cmuxAcpmuxDebug?.chatState().missingSession === sessionId,
         CHAT,
         { timeout: 20_000 },
       );
@@ -315,6 +309,14 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
           JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/session_changed", params: { kind: "updated", session } }),
         );
       await waitForAttachReplies(missingTimeAttaches + 1);
+      await page.waitForFunction(
+        (sessionId) => {
+          const chat = window.cmuxAcpmuxDebug?.chatState();
+          return chat?.sessionId === sessionId && chat.missingSession === null;
+        },
+        CHAT,
+        { timeout: 20_000 },
+      );
       await showsSubagent(page);
       expect(await parentFrames(page)).toEqual([]);
     } finally {
