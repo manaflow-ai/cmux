@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48906223110",
+  "recorded_at": "2026-12-12T00:44:18Z",
+  "reason": "cmux-tui 61c1db66be4d changes the image's cmux-tui (pinned 0cc96bbbea61)",
+  "dry_run": false,
+  "cmux_tui": "61c1db66be4d9faa1954804adf95bf922313b540",
+  "fixes": [
+    {
+      "sha": "61c1db66be4d9faa1954804adf95bf922313b540",
+      "mergedAt": "2026-12-12T00:13:46Z",
+      "subject": "fix(acpmux): Keychain test helpers take a grant's account too (#79447 base reds) (#80942)"
+    },
+    {
+      "sha": "bd3a73faeb9f47018c7824a35f6286ccc828f815",
+      "mergedAt": "2026-12-11T16:01:59-08:00",
+      "subject": "fix(acpmux): mesh_relay grant-reload test's sender carries a daemon id (#78608 base red) (#80925)"
+    },
+    {
+      "sha": "4466a9da9685358514574685fa0ee49483b55384",
+      "mergedAt": "2026-12-11T23:51:14Z",
+      "subject": "ci: clear short timeout ratchet base red (#80531)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-12T00:44:18Z",
+    "snapshot_id": "sh-b4dcc38c73ed4d4eb252906cf0f8a6c1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48906223110): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fd92e17cd09ec819b865b393b81c9dd15d3e0fab",
+    "image": "cloud-native-auto-61c1db66-48906223110-1",
+    "revision": "ci-48906223110-1",
+    "at": "2026-12-12T00:44:18Z"
+  },
+  "rolled_back": false
+}
