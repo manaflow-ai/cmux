@@ -753,7 +753,7 @@ f4d40e81b673d772804b52e7659c3b9472cab5fc8c70eeb836c7bd130e2640bf  scripts/ci/nig
 5e2b35a23836a25167b55cd9cc740bdc238b627886ff86edde2b10a5cc86ea99  scripts/ci/nightly-steps/dsyms-find-attempt.sh
 238c2901a944a901ed83b2c8d9527ef6bba253615fa366c6284e47b1aafa21c0  scripts/ci/nightly-steps/dsyms-keep-on-r2.sh
 8e7165728e80b95d988953fb8efe32afab46758c16f3ec2a07692cfef196d2c0  scripts/ci/nightly-steps/embed-provisioning-profile.sh
-2bf48050cd1b9ec7a3595e7ccfa599bff03aac033aad07b499e40c1c8bfaf4a3  scripts/ci/nightly-steps/ensure-gh.sh
+305349107d3f4bb1b27fc3bd0f480b03e54f0002a5c6fc3d8803c77d5ece9746  scripts/ci/nightly-steps/ensure-gh.sh
 949f361bb80a693b1b8b2e2d4d3d65db4ff8b51b447e85d1f8b63d80c85d6474  scripts/ci/nightly-steps/fetch-private-names.sh
 8044c534982a74a6051861c0ce6da19b1551eaeec060bc97cb12a4637528c3a3  scripts/ci/nightly-steps/final-dmg-mount.sh
 b2dc9e85a6bb1783171462f2a2b260b26fb09041718e0275996ca7f382a3630b  scripts/ci/nightly-steps/github-names-install-still-newest.sh
