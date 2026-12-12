@@ -179,8 +179,6 @@
     "cmux-tui/crates/acpmux/src/server/requests.rs": {"count": 2, "reason": "debt: sample host name in a doc comment, example or inline test; nothing depends on it. Use a neutral name (my-vm) when the file is next touched"},
     "cmux-tui/crates/acpmux/src/store.rs": {"count": 1, "reason": "debt: sample host name in a doc comment, example or inline test; nothing depends on it. Use a neutral name (my-vm) when the file is next touched"},
     "cmux-tui/crates/acpmux/tests/hub_integration/prompt_provenance.rs": {"count": 5, "reason": "debt: sample host name in a test fixture or mock; nothing connects to it. Use a neutral name (my-vm) when the file is next touched"},
-    "cmux-tui/crates/acpmux/tests/stand_in_tests/send_attach.rs": {"count": 2, "reason": "debt: sample host name in a test fixture or mock; nothing connects to it. Use a neutral name (my-vm) when the file is next touched"},
-    "cmux-tui/crates/acpmux/tests/stand_in_tests/send_attach_cli.rs": {"count": 1, "reason": "debt: sample host name in a test fixture or mock; nothing connects to it. Use a neutral name (my-vm) when the file is next touched"},
     "images/cmux-vm/machine-health/test_cmux_machine_health.py": {"count": 9, "reason": "debt: sample host name in a test fixture or mock; nothing connects to it. Use a neutral name (my-vm) when the file is next touched"},
     "schemas/deeplinks/agent-link.json": {"count": 8, "reason": "debt: sample ssh host name in a test fixture; nothing connects to it. Use a neutral name (my-vm) when the file is next touched"},
     "scripts/measure/hotkey-history.sh": {"count": 2, "reason": "safe: an HQ runbook anchor and a message saying never to build there"},
