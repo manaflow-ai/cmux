@@ -82,9 +82,16 @@ fn browser_tabs_agents_and_ended_agents_come_over() {
     assert_eq!(tabs[0].title, None);
     assert_eq!(
         tabs[1].agent,
-        Some(Agent { harness: "claude".into(), session_id: "s-1".into(), working_directory: None })
+        Some(Agent {
+            harness: "claude".into(),
+            session_id: "s-1".into(),
+            working_directory: None,
+            auto_resume: true,
+            account_directory: None,
+        })
     );
     assert_eq!(tabs[2].agent.as_ref().unwrap().working_directory.as_deref(), Some("/x"));
+    assert!(!tabs[2].agent.as_ref().unwrap().auto_resume);
     assert!(tabs[3..].iter().all(|tab| tab.agent.is_none()));
 }
 
@@ -353,4 +360,91 @@ fn a_read_saves_scrollback_is_its_replay_text() {
         Some("\u{1b}[0m$ ls\n\u{1b}[32mok\u{1b}[0m\u{1b}[0m\n")
     );
     assert_eq!(tabs[1].scrollback, None);
+}
+
+/// Classic's per-window Dock (`window.dock`, a `SessionSplitContainerSnapshot`) decodes with its
+/// splits, terminal directories, scrollback and browser tabs; an empty dock is skipped (cmux#74660).
+#[test]
+fn classic_window_dock_decodes_splits_tabs_and_skips_empty_docks() {
+    let bytes = serde_json::to_vec(&json!({
+        "version": 1,
+        "windows": [
+            {
+                "windowId": "win-1",
+                "tabManager": {
+                    "selectedWorkspaceIndex": 0,
+                    "workspaces": [{"stableId": "ws-1", "currentDirectory": "/tmp", "panels": [terminal(PANEL_A, json!({}))]}]
+                },
+                "dock": {
+                    "focusedPanelId": PANEL_A,
+                    "layout": {
+                        "type": "split",
+                        "split": {
+                            "orientation": "vertical",
+                            "dividerPosition": 0.4,
+                            "first": {"type": "pane", "pane": {"panelIds": [PANEL_A]}},
+                            "second": {"type": "pane", "pane": {"panelIds": [PANEL_B]}}
+                        }
+                    },
+                    "panels": [
+                        terminal(PANEL_A, json!({"workingDirectory": "/work/app", "scrollback": "$ lazygit\r\n"})),
+                        {
+                            "id": PANEL_B,
+                            "type": "browser",
+                            "customTitle": "Docs",
+                            "browser": {"urlString": "https://cmux.com/docs"}
+                        }
+                    ]
+                }
+            },
+            {
+                "windowId": "win-empty-dock",
+                "tabManager": {"workspaces": []},
+                "dock": {"layout": {"type": "pane", "pane": {"panelIds": []}}, "panels": []}
+            }
+        ]
+    }))
+    .unwrap();
+    let snapshot = decode::decode(&bytes, None, "/home/me").unwrap();
+    let dock = snapshot.windows[0].dock.as_ref().expect("window 0 dock decoded");
+    assert_eq!(dock.key, "dock:win-1");
+    assert_eq!(dock.name, "Dock");
+    assert_eq!(dock.working_directory, "/work/app");
+    let Layout::Split { orientation, ratio, .. } = &dock.layout else {
+        panic!("expected vertical split in dock, got {:?}", dock.layout);
+    };
+    assert_eq!(*orientation, Orientation::Vertical);
+    assert!((*ratio - 0.4).abs() < 1e-6);
+    let tabs = dock.layout.tabs();
+    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs[0].working_directory.as_deref(), Some("/work/app"));
+    assert_eq!(tabs[0].scrollback.as_deref(), Some("$ lazygit\r\n"));
+    assert_eq!(tabs[1].url.as_deref(), Some("https://cmux.com/docs"));
+    assert_eq!(tabs[1].title.as_deref(), Some("Docs"));
+    assert_eq!(snapshot.windows[1].dock, None);
+
+    // Missing local folders in the dock fall back to home, and scrollback replays cleanly.
+    let repaired = snapshot.opening_missing_folders("/home/me", &|_| false).replaying_scrollback();
+    let repaired_dock = repaired.windows[0].dock.as_ref().unwrap();
+    assert_eq!(repaired_dock.working_directory, "/home/me");
+    assert_eq!(repaired_dock.layout.tabs()[0].working_directory.as_deref(), Some("/home/me"));
+}
+
+#[test]
+fn classic_terminal_resume_preserves_only_matching_accounts_and_local_liveness() {
+    let agent = json!({"kind":"codex", "sessionId":"test", "launchCommand":{
+        "environment":{"CODEX_HOME":"/account one", "OTHER":"ignored"}, "arguments":["ignored"]
+    }});
+    let snapshot = decode_one(json!({"panels":[
+        terminal("a", json!({"agent":agent,"wasAgentRunning":true})),
+        terminal("b", json!({"agent":agent,"wasAgentRunning":false})),
+        terminal("c", json!({"agent":agent,"isRemoteTerminal":true})),
+        terminal("d", json!({"agent":agent,"resumeBinding":{"source":"cli"}})),
+    ]}));
+    let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+    let first = tabs[0].agent.as_ref().unwrap();
+    assert!(first.auto_resume);
+    assert_eq!(first.account_directory.as_deref(), Some("/account one"));
+    assert!(!serde_json::to_string(first).unwrap().contains("ignored"));
+    assert!(tabs[1..].iter().all(|tab| !tab.agent.as_ref().unwrap().auto_resume));
 }

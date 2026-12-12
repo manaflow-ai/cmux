@@ -58,6 +58,9 @@ pub struct Session {
     /// message acceptance/recovery touches this, never streamed tokens.
     /// Dedupe key is message id plus the target session for sender copies.
     pub(super) message_ids: StdMutex<Option<std::collections::HashSet<String>>>,
+    /// Prompt and inbox records joined by their prompt, digest, and turn ids. Loaded once from
+    /// the journal so resend dedupe never rescans cold segments.
+    pub(super) prompt_index: StdMutex<Option<super::prompt_dedupe_index::PromptDedupeIndex>>,
     /// Tool output snapshots held back from the log while a newer one may replace them
     /// (`store/deferred.rs`); taken only under `append_lock`.
     pub(super) log_deferral: StdMutex<crate::store::Deferral>,
@@ -562,6 +565,9 @@ pub struct Session {
     /// The turn a forced retry end is scheduled for (`turn_retry.rs`: a refused sign-in, a route
     /// that never answered): its later retries schedule no second end.
     pub(super) sign_in_refused_turn: StdMutex<Option<String>>,
+    /// Why acpmux, not the person, ended the last turn, until the next prompt says it
+    /// (`cut_cause.rs`).
+    pub(super) cut_cause: StdMutex<Option<String>>,
     /// The running turn's prompt line until Claude Code starts it (`queued_turn.rs`).
     pub(super) queued_prompt: StdMutex<super::queued_turn::QueuedPrompt>,
     /// Unix ms of the agent's last sign of its model at work (as `heard`); 0: none since load.

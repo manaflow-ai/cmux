@@ -78,19 +78,19 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// drawn over the page, and this strip under it shapes the system's edge to the bar
     /// (`TopBarEdgeShelf`).
     private let topShelf = TopBarEdgeShelf()
-    /// Like the embedded terminal, iOS 26 also needs a gradient fallback:
-    /// a bare top edge container alone does not obscure text under the clock.
-    private let topFade = EdgeFadeView(edge: .top)
     /// From the bottom stack's top to the page's bottom: the rows read up the transcript fade into
     /// the page under the composer or the approval panel, as they do under the clock and under the
     /// terminal's composer. Without it the rows showed sharp in the strip under the stack, and the
     /// stack looked like it floated over the chat (I25, 2026-12-04).
     ///
-    /// Drawn on every iOS, as the terminal's composer backing is. A bottom edge container
-    /// (`UIScrollEdgeElementContainerInteraction`) with no scroll pocket elements in it draws
-    /// nothing on iOS 27.2: UIKit made no bottom edge effect view for it, and the rows stayed sharp
-    /// under the stack. On the dock's host view, whose SwiftUI glass are pocket elements, it made an
-    /// effect view the host's full height (722 pt on a 17 Pro), and the tab has no host of ours.
+    /// Drawn by hand, as before (Aziz, 2026-12-06: only the top edge is the system's); iOS 27.2 also
+    /// has no system bottom edge for this stack. The stack is SwiftUI in its
+    /// own host (640 pt tall), so its glass cannot be the edge's container (an edge shaped to that
+    /// host covered 722 pt of a 17 Pro), and a container here draws no edge for a stand-in element:
+    /// an empty label, a clear label with text and an empty button drew none (rows stayed sharp under
+    /// the composer), and a glass view drew a glass panel with a hard top line, not the edge
+    /// (2026-12-06, NativeScrollEdgeParityUITests and ChatBottomEdgeUITests). Listed in
+    /// `scripts/cmux-next/native-scroll-edges-baseline.tsv` with this reason.
     private let bottomFade = EdgeFadeView(edge: .bottom)
     let emptyHost: UIHostingController<AnyView>
     private var dockHost: UIHostingController<AnyView>?
@@ -294,14 +294,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// The Mac's chat look (``CmuxMobileChatLook``), or nil for the stock chat: the transcript is
     /// clear over the chat's backdrop (`CmuxMobileChatBackdrop`, which the host draws behind it),
-    /// its rows take the theme's light or dark style and the top fade its ground.
+    /// its rows take the theme's light or dark style and the bottom fade its ground.
     func applyChatLook(_ look: CmuxMobileChatLook?) {
         loadViewIfNeeded()
         let background: UIColor = look == nil ? .cmuxMobileBackground : .clear
         if scrollView.backgroundColor != background { scrollView.backgroundColor = background }
         let style = look?.interfaceStyle ?? .unspecified
         if overrideUserInterfaceStyle != style { overrideUserInterfaceStyle = style }
-        topFade.ground = look?.groundColor
         bottomFade.ground = look?.groundColor
     }
 
@@ -359,11 +358,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if placement == .external {
             topShelf.scrollView = scrollView
             view.addSubview(topShelf)
-            if #unavailable(iOS 27) {
-                topFade.isUserInteractionEnabled = false
-                topFade.isAccessibilityElement = false
-                view.addSubview(topFade)
-            }
         }
 
         // Under the stack, above the rows; the stack's own views (and TabsKit's) draw over it.
@@ -552,7 +546,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if placement == .external {
             let chromeFrame = CGRect(x: 0, y: 0, width: view.bounds.width, height: top)
             if topShelf.frame != chromeFrame { topShelf.frame = chromeFrame }
-            if topFade.superview != nil, topFade.frame != chromeFrame { topFade.frame = chromeFrame }
         }
 
         // As in Messages, a transcript drag takes the keyboard once the finger
@@ -1415,6 +1408,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                                           keyboardDragging: keyboardDragging)
         }
         guard surface.showJump != shown else { return }
+        // SwiftUI observes `showJump`, and this pass can run inside SwiftUI's graph update (the
+        // stack's drawn-height report, `updateUIViewController`): the animated write waits for the
+        // update to end and is worked out again then (`ChatGraphUpdate`). Written here it aborted
+        // the app.
+        guard !ChatGraphUpdate.isRunning else {
+            ChatGraphUpdate.afterUpdate { [weak self] in self?.updateJump() }
+            return
+        }
         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { surface.showJump = shown }
         jumpHost?.view.isUserInteractionEnabled = shown
     }
@@ -1996,8 +1997,12 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
         controller.onUserScroll = onUserScroll
         // Read here so SwiftUI calls update when they change.
         _ = (surface.stackHeight, surface.stackMaxY, surface.composerFocused, surface.showJump)
-        controller.isEmpty = isEmpty
-        controller.update(store: store, empty: empty, dock: dock, jump: jump)
+        // This runs inside SwiftUI's graph update: what the controller tells SwiftUI waits for it
+        // to end (`ChatGraphUpdate`).
+        ChatGraphUpdate.run {
+            controller.isEmpty = isEmpty
+            controller.update(store: store, empty: empty, dock: dock, jump: jump)
+        }
         configureRows(controller.rowContext)
         // Read here so SwiftUI calls update when the chat's Text and Width change.
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))
@@ -2078,9 +2083,8 @@ final class ChatKeyboardTrace {
 #endif
 
 #if os(iOS)
-/// At the top: solid over the status bar, then fades to clear at the content inset so the
-/// first row at rest is unobscured. At the bottom, the mirror: clear at the stack's top, then
-/// solid to the page's bottom. Matches the embedded terminal's fallback.
+/// Clear at the stack's top, then solid to the page's bottom (`bottomFade`). The top is the
+/// system's edge (`TopBarEdgeShelf`).
 @MainActor
 private final class EdgeFadeView: UIView {
     private static let tail: CGFloat = 18

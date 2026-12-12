@@ -1250,7 +1250,7 @@ class PathRoutingStructure(unittest.TestCase):
             with self.subTest(job=job_id):
                 self.assertIn("github.event_name != 'pull_request'", step["if"])
                 self.assertTrue(step["continue-on-error"])
-                self.assertEqual(step["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+                self.assertEqual(step["with"]["client-id"], "${{ vars.CMUX_BOT_CLIENT_ID }}")
                 self.assertFalse(any(key.startswith("permission-") and value == "write"
                                      for key, value in step["with"].items()))
 
@@ -1805,6 +1805,13 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
     """
 
     CHECKOUT_FAILED = "steps.checkout.outcome == 'failure'"
+    # RFD 0284: the reset script is scripts/ci, so cmux-infra's ci-stable copy is laid over the checkout first
+    # (tests/test_ci_infra_overlay_steps.py). The lay only downloads into scripts/ci and touches no submodule.
+    LAY = "Lay ci-stable scripts/ci (RFD 0284)"
+
+    def is_lay(self, step: dict) -> bool:
+        return (step.get("name") == self.LAY and str(step.get("uses", "")).startswith("actions/download-artifact@")
+                and (step.get("with") or {}).get("path") == "scripts/ci")
 
     def on_failed_checkout(self, step: dict) -> bool:
         """A step of the failed checkout's retry: its condition is the failure, or the failure and more
@@ -1832,6 +1839,8 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                 with self.subTest(job=job_id):
                     after = index + 1
                     while after < len(job_steps) and self.on_failed_checkout(job_steps[after]):
+                        after += 1
+                    if after < len(job_steps) and self.is_lay(job_steps[after]):
                         after += 1
                     following = job_steps[after] if after < len(job_steps) else {}
                     self.assertIn(RESET_STALE_SUBMODULES, following.get("run", ""),
@@ -2760,6 +2769,12 @@ class FastTierStartsWarm(unittest.TestCase):
         self.assertNotIn("ci-cache-writer", text.replace("next-cache-writer", ""))
         for name, job in seed["jobs"].items():
             with self.subTest(job=name):
+                if name == "ci-infra-overlay":
+                    # RFD 0284's overlay caller fetches cmux-infra's scripts/ci and writes no bucket; its shape (a bare
+                    # call of ci-infra-overlay.yml, only CI_INFRA_DEPLOY_KEY) is tests/test_ci_infra_overlay_steps.py's.
+                    self.assertEqual(job.get("uses"), "./.github/workflows/ci-infra-overlay.yml")
+                    self.assertEqual(set(job.get("secrets") or {}), {"CI_INFRA_DEPLOY_KEY"})
+                    continue
                 self.assertIn("github.repository == 'manaflow-ai/cmux'", job.get("if", ""))
                 self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", job.get("if", ""))
                 if "uses" in job:
@@ -3303,14 +3318,16 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                 self.assertNotIn("needs.", runs_on)
                 # Switch on: an own run takes the overflow label; a fork never reads it.
                 # path_route is frozen-label (it holds a secret that must not reach a vendor runner): it reads no variable.
+                # It takes the owned pool's light slice (#78407), a literal label.
+                own = "cmux-fleet-linux-x64-light" if name == "path_route" else "cmux-linux"
                 switched = {"vars.CI_OVERFLOW_LINUX": "overflow-linux"}
-                want = "cmux-linux" if name == "path_route" else "overflow-linux"
+                want = own if name == "path_route" else "overflow-linux"
                 self.assertEqual(evaluate(runs_on, self.context(**switched)), want)
                 self.assertEqual(evaluate(runs_on, self.context(**switched, **{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 for attempt in (1, 2, 3):
-                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), "cmux-linux")
-                self.assertEqual(evaluate(runs_on, self.context(**{"github.event_name": "push"})), "cmux-linux")
+                    self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), own)
+                self.assertEqual(evaluate(runs_on, self.context(**{"github.event_name": "push"})), own)
                 self.assertEqual(evaluate(runs_on, self.context(**{"github.repository_owner": "someone"})),
                                  "ubuntu-24.04")
                 fork_pr = self.context(**{"github.event.pull_request.head.repo.full_name": "someone/cmux"})
@@ -3854,6 +3871,36 @@ class SameRepositoryPullRequestsRunTheirTiers(unittest.TestCase):
         same_tree["inputs.same_tree_origin"] = "push"
         self.assertFalse(evaluate(self.jobs()["daemon-test"]["if"], same_tree))
 
+    def test_pr_rescue_dispatch_requires_pull_request_same_tree_origin(self):
+        outputs = self.jobs()["macos-placement"]["outputs"]
+
+        def context(origin: str) -> dict:
+            values = self.context("workflow_dispatch", ref="refs/heads/topic",
+                                  same_tree_sha="a" * 40, same_tree_state="ready",
+                                  same_tree_tiers="daemon", same_tree_origin=origin)
+            values.update({
+                "github.run_attempt": 2,
+                "github.triggering_actor": "github-actions[bot]",
+                "vars.CI_BLACKSMITH_MACOS": "pr-rescue",
+                "vars.RUNNER_POOLS": json.dumps({"macos_26_large": "large", "macos_26": "small"}),
+                "env.CMUX_NEXT_PULL_DISPATCH": "true",
+                "steps.place.outputs.blacksmith_12_jobs": " daemon-test ",
+                "steps.place.outputs.blacksmith_6_jobs": "",
+                "steps.place.outputs.retry_jobs": "",
+                "steps.place.outputs.owned_jobs": "",
+            })
+            return values
+
+        for origin, expected_12, expected_6, expected_daemon in (
+            ("", "", "", ""),
+            ("pull_request", "large", "small", "large"),
+        ):
+            with self.subTest(origin=origin):
+                values = context(origin)
+                self.assertEqual(evaluate(outputs["rescue_runner_12"], values), expected_12)
+                self.assertEqual(evaluate(outputs["rescue_runner_6"], values), expected_6)
+                self.assertEqual(evaluate(outputs["daemon_rescue_runner"], values), expected_daemon)
+
     def test_web_bundles_run_only_for_a_tier_that_restores_them(self):
         only_fast = self.context()
         for tier in ("swift", "daemon", "generated"):
@@ -4014,7 +4061,6 @@ class HeavyMacCompilesBehindFullCi(unittest.TestCase):
             # The build fleet compiled the PR's head (app-compile-fleet), so no Mac Release compile is needed.
             "needs.app-compile-fleet.outputs.verdict": fleet,
             # The cheap gate (note-cheap-gate): Linux cargo is not red.
-            "needs.fast-tier-cargo.result": "success",
             # The shared web producer completed before the scheme consumer.
             "needs.web-bundles.result": "success",
             "needs.release-compile-fast.result": "skipped",
@@ -4173,7 +4219,6 @@ class BuildFleetGatewayJobsFallBack(unittest.TestCase):
             # The router succeeded: on a pull request its `!= 'false'` reads need that (#58306).
             "needs.path_route.result": "success",
             # The PR's live labels as path_route hands them (note-97, #57329): none.
-            "needs.path_route.outputs.labels": ",,",
             # The cheap gate (note-cheap-gate, #58899): Linux cargo is not red.
             "needs.fast-tier-cargo.result": "success",
             "needs.path_route.outputs.native": "true", "needs.path_route.outputs.swift_canary": "true",
@@ -4265,7 +4310,6 @@ class PullRequestCompileOnTheBuildFleet(unittest.TestCase):
             "github.repository_owner": "manaflow-ai", "vars.CI_COMPILE_CHECK_GATEWAY": gateway,
             "needs.path_route.outputs.native": native, "needs.push-head-preflight.outputs.current": "true",
             # The router succeeded: on a pull request its `!= 'false'` reads need that (#58306).
-            "needs.path_route.result": "success",
             "needs.fast-tier-cargo.result": "success",
             # The router ran: the job checks its result (#56987).
             "needs.path_route.result": "success",
@@ -4639,10 +4683,17 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                 "test", "shift", "break", "continue", ":", "case"}
 
     # No picker (2026-12-05-fast-tier-grant-label.md): the frozen mac-gateway label, which the controller places.
-    CLIENT_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }}"
+    # A fork pull request leads with a GitHub-hosted label: it never reaches a host we own (fork-reach guard).
+    CLIENT_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
+                      " || github.event_name == 'pull_request'"
+                      " && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'"
+                      " || 'mac-gateway' }}")
     # The steps a client job may take before its client: a credential-less sparse checkout of the fleet-client
-    # action, the stale-submodule reset and the action itself (it exports CMUX_CI_CLIENT).
-    SETUP_USES = ("actions/checkout", "./.github/actions/fleet-client")
+    # action, the RFD 0284 lay of ci-stable scripts/ci (this run's own overlay artifact: no token input, no
+    # other run or repository; tests/test_ci_infra_overlay_steps.py), the stale-submodule reset and the action
+    # itself (it exports CMUX_CI_CLIENT).
+    SETUP_USES = ("actions/checkout", "actions/download-artifact", "./.github/actions/fleet-client")
+    LAY_WITH = {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}
     SETUP_RUNS = ("scripts/ci/reset-stale-submodules.sh",)
 
     def jobs(self) -> dict:
@@ -4687,6 +4738,9 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                         self.assertIn(step["uses"].split("@")[0], self.SETUP_USES)
                         if step["uses"].startswith("actions/checkout"):
                             self.assertIs(step["with"]["persist-credentials"], False)
+                        if step["uses"].startswith("actions/download-artifact"):
+                            self.assertEqual(step.get("name"), "Lay ci-stable scripts/ci (RFD 0284)")
+                            self.assertEqual(step.get("with"), self.LAY_WITH, "only this run's overlay, no token")
                         continue
                     if step.get("run") in self.SETUP_RUNS:
                         continue

@@ -1649,7 +1649,9 @@ class DeeperReachTest(unittest.TestCase):
         self.assertEqual([g[0] for g in gallops], legs, skipped)
         # Once the first leg's gallop is green, it bisects and the next leg gallops: no leg waits on another's bisect.
         self.jobs[71] = ({legs[0]: ("pr-pipeline-linux", "success")}, True)
-        green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=f"probe pr-pipeline-linux linux-1 at {1:040x}")
+        # A Linux probe's title carries the checkout version (pmb.probe_prefix): one without it predates the pool
+        # mirror honoring the requested SHA and is not read as this gallop's green.
+        green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=pmb.probe_prefix("pr-pipeline-linux", "linux-1") + f"{1:040x}")
         gallops, skipped = go([green])
         self.assertEqual([g[0] for g in gallops], [legs[1]])
         self.assertIn(legs[2], skipped)
@@ -2556,19 +2558,21 @@ class JudgeDeferTest(unittest.TestCase):
         self.assertEqual(pmb.defer_seconds("x"), pmb.DEFER_DEFAULT_SECONDS)
 
     def test_main_marks_the_deferral_for_the_workflow_step(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"RUNNER_TEMP": tmp}), \
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"RUNNER_TEMP": tmp, "GITHUB_ENV": str(Path(tmp, "env"))}), \
                 mock.patch("sys.stdout"):
             self.assertEqual(pmb.defer_judge(pmb.RateLimitDeferred("x", 1832.0)), pmb.DEFER_EXIT)
             self.assertTrue(Path(tmp, pmb.DEFER_MARK).exists())
+            self.assertEqual(Path(tmp, "env").read_text(), "POST_MERGE_JUDGE_DEFERRED=1\n")
 
     def test_the_workflow_step_names_the_deferral(self) -> None:
         doc = yaml.safe_load(WORKFLOW.read_text())
         steps = doc["jobs"]["judge"]["steps"]
         names = [st.get("name") for st in steps]
         self.assertIn(pmb.DEFER_STEP, names)
-        step = steps[names.index(pmb.DEFER_STEP)]
-        self.assertIn(pmb.DEFER_MARK, step["run"])
+        self.assertIn(pmb.FAIL_STEP, names)
         judge = next(st for st in steps if st.get("id") == "judge")
+        self.assertTrue(judge["continue-on-error"])
+        self.assertIn("POST_MERGE_JUDGE_DEFERRED", steps[names.index(pmb.DEFER_STEP)]["if"])
         self.assertIn("POST_MERGE_JUDGE_DEFER_SECONDS", judge["env"])
 
     def test_the_tick_reruns_a_deferred_judge_alone_and_starts_no_batch(self) -> None:

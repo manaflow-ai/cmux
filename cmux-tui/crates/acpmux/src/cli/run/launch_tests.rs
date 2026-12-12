@@ -82,7 +82,7 @@ fn a_group_is_a_human_label_and_never_an_object_id() {
         assert!(error.contains("human label"), "{group:?}: {error}");
         assert!(error.contains("omit --group"), "{group:?}: {error}");
         // A usage error (exit 2) the --json envelope names, before any session is made.
-        let app = crate::cli::errors::classify(&refused);
+        let app = crate::errors::classify(&refused);
         assert_eq!(app.exit_status(), 2, "{group:?}");
         let envelope = app.envelope();
         assert_eq!(envelope["error"]["detail"], "group_name", "{envelope}");
@@ -273,8 +273,8 @@ fn a_stalled_group_open_ends_at_the_caller_deadline_as_a_timeout() {
         show_in_group("session-id", "lane-name", None, None, "g", Some(&cli), Some(deadline))
             .unwrap_err();
     assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
-    let app = error.downcast_ref::<crate::cli::errors::AppError>();
-    assert_eq!(app.map(|a| a.code), Some(crate::cli::errors::Code::Timeout), "{error:#}");
+    let app = error.downcast_ref::<crate::errors::AppError>();
+    assert_eq!(app.map(|a| a.code), Some(crate::errors::Code::Timeout), "{error:#}");
     assert!(error.to_string().contains("session lane-name was created"), "{error:#}");
     std::fs::remove_dir_all(dir).unwrap();
 }

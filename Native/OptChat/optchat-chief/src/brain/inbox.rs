@@ -270,7 +270,7 @@ impl Brain {
                 super::replies::ReplyParentLookup::Unavailable
             };
             let parent_message = match &parent_lookup {
-                super::replies::ReplyParentLookup::Found(m) => Some(m),
+                super::replies::ReplyParentLookup::Found(m) => Some(&**m),
                 _ => None,
             };
             let framed = self.reply_framed(
@@ -507,7 +507,7 @@ impl Brain {
                 framed
             };
             let parent_msg = match &reply_parent {
-                super::replies::ReplyParentLookup::Found(m) => Some(m),
+                super::replies::ReplyParentLookup::Found(m) => Some(&**m),
                 _ => None,
             };
             let framed = self.reply_framed(

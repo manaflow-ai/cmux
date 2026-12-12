@@ -172,6 +172,22 @@ class RefusedRead(unittest.TestCase):
              self.assertRaises(subprocess.CalledProcessError):
             attribution.main(argv)
 
+    def test_a_pr_status_quota_spent_skips_the_attribution_instead_of_failing(self):
+        import contextlib
+        import io
+
+        import cmux_next_push_attribution as attribution
+
+        argv = ["--repo", "o/r", "--run-id", "1", "--sha", "a" * 40]
+        out = io.StringIO()
+        with mock.patch.object(attribution, "attribute",
+                               side_effect=attribution.pr_status.QuotaSpent("POST issues: quota spent")), \
+             mock.patch.object(attribution, "git_only_suspects") as suspects, \
+             contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(out):
+            self.assertEqual(attribution.main(argv), 0)
+        self.assertIn("Attribution skipped", out.getvalue())
+        suspects.assert_called_once_with(argv)
+
     def test_a_refused_read_prints_ghs_message_and_body(self):
         # gh's message (with the HTTP status) goes to stderr and the body to stdout; both are captured,
         # so the job log showed only "returned non-zero exit status 1" (2026-11-13, 05:14Z to 05:40Z).
