@@ -517,7 +517,6 @@ const nextNotWriter = track === 'nightly-next' && shouldPublish && !notaryDispat
 if (nextNotWriter) {
   core.warning(`nightly-next writer is '${nextWriter || '<unset>'}' (repository variable NIGHTLY_NEXT_WRITER), not mac: this Mac pipeline builds and publishes nothing. Make the Mac the writer: gh variable set NIGHTLY_NEXT_WRITER -R manaflow-ai/cmux --body mac`);
 }
-core.setOutput('decision_reason', nextNotWriter ? 'Nightly-next is configured to use a different writer.' : decisionReason);
 core.setOutput('should_build', shouldBuild && !pushThrottled && !nextNotWriter ? 'true' : 'false');
 core.setOutput('head_sha', headSha);
 core.setOutput('force', forceBuild ? 'true' : 'false');
