@@ -28,7 +28,7 @@ import tempfile
 
 import argparse
 from agent_pane_live_state import (
-    daemon_log_diagnostics, daemon_route_matches, daemon_status, focused_pane, matches_harness,
+    daemon_log_diagnostics, daemon_route_matches, daemon_status, focused_terminal, matches_harness,
     ready_latency_ms, settled_topology, switched_chat, terminal_at_cwd,
 )
 from live_build import fetch_build
@@ -72,9 +72,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown, pty_count
 from state_wait import wait_until, wait_stable, StateWaitTimeout
 SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
-HOME_ACP = os.path.join(OUT, "acpmux-home")
+# Fleet step homes can inherit writable ACLs. acpmux checks every ancestor of
+# its state directory, so put the private home beside the short socket path.
+acpmux_directory = tempfile.TemporaryDirectory(prefix="hqnt-", dir=os.path.realpath("/tmp"))
+HOME_ACP = acpmux_directory.name
 DAEMON_LOG = os.path.join(HOME_ACP, "daemon.log")
-ACP_SOCKET = os.path.join(tempfile.mkdtemp(prefix="hqnt-", dir="/tmp"), "acp.sock")  # a mkdtemp dir: a guessable /tmp name could be planted by another account
+ACP_SOCKET = os.path.join(HOME_ACP, "acp.sock")
 
 def rpc(method, params=None, timeout=60):
     try:
@@ -166,8 +169,6 @@ for TAG_STATE in (os.path.expanduser(f"~/Library/Application Support/cmux-next/t
         aside_state.move_aside(TAG_STATE)  # keeps the newest 2 `.old-*` copies
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
-os.makedirs(HOME_ACP, exist_ok=True)
-daemon_log_start = os.path.getsize(DAEMON_LOG) if os.path.isfile(DAEMON_LOG) else 0
 config = os.path.join(OUT, "cmux.json")
 with open(config, "w") as f:
     f.write("{}\n")
@@ -208,13 +209,16 @@ try:
     def read_topology():
         return settled_topology(rpc("snapshot.get", timeout=2))
 
-    topology = wait_until(read_topology, "the initial workspace layout", timeout=90, interval=0.25)
-    if not topology.get("workspaces"):
-        workspace = rpc("action.run", {"action": "workspace.newAtBottom", "focus": True})
-        say("new workspace", json.dumps(workspace)[:300])
-        if not isinstance(workspace, dict) or workspace.get("ran") is not True:
-            raise SystemExit("could not create the harness workspace")
-    PANE = wait_until(lambda: focused_pane(read_topology()), "the focused pane", timeout=30, interval=0.25)
+    wait_until(read_topology, "the initial workspace layout", timeout=90, interval=0.25)
+    # The restored focus can belong to Home or an agent chat. A scripted workspace starts with a terminal.
+    workspace = rpc("action.run", {"action": "workspace.newAtBottom", "origin": "script", "focus": True, "wait": True})
+    say("new workspace", json.dumps(workspace)[:300])
+    created = workspace.get("created", []) if isinstance(workspace, dict) and workspace.get("ran") else []
+    workspace_id = next((item for item in created if isinstance(item, str) and item.startswith("ws_")), None)
+    if not workspace_id:
+        raise SystemExit("could not create the harness workspace")
+    PANE, _ = wait_until(lambda: focused_terminal(read_topology(), workspace_id),
+                         "the harness workspace's focused terminal", timeout=30, interval=0.25)
     WORK = os.path.join(OUT, "work")
     os.makedirs(WORK, exist_ok=True)
     WORK = os.path.realpath(WORK)
@@ -222,12 +226,14 @@ try:
     say("terminal split with cwd", WORK, json.dumps(split)[:300])
     if not isinstance(split, dict) or split.get("ran") is not True:
         raise SystemExit("could not split the focused pane")
-    PANE, work_tab = wait_until(lambda: terminal_at_cwd(read_topology(), WORK),
+    PANE, work_tab = wait_until(lambda: terminal_at_cwd(read_topology(), workspace_id, WORK),
                                "the split terminal's working directory", timeout=30, interval=0.25)
     focused = rpc("action.run", {"action": "tab.focus", "target": f"tab:{work_tab}", "focus": True})
     say("focus WORK tab", work_tab, json.dumps(focused)[:300])
     if not isinstance(focused, dict) or focused.get("ran") is not True:
         raise SystemExit("could not focus the split terminal")
+    wait_until(lambda: focused_terminal(read_topology(), workspace_id) == (PANE, work_tab),
+               "focus on the split terminal", timeout=30, interval=0.25)
     open_started = time.monotonic()
     opened = rpc("action.run", {"action": "palette.newAgentChat", "target": f"pane:{PANE}", "focus": True})
     say("open agent chat", json.dumps(opened)[:400])
@@ -276,7 +282,7 @@ try:
         "pid": status.get("pid") if status else None,
         "open_to_status_ms": open_to_status_ms,
         "daemon_log_exists": os.path.isfile(DAEMON_LOG),
-        "daemon_log_diagnostics": daemon_log_diagnostics(DAEMON_LOG, daemon_log_start) if not connected else [],
+        "daemon_log_diagnostics": daemon_log_diagnostics(DAEMON_LOG, 0) if not connected else [],
     }
     say("DAEMON STARTUP", json.dumps(report["daemon_startup"]))
     if not home_matches or not socket_matches:
