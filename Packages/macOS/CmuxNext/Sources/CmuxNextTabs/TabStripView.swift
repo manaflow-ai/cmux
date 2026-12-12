@@ -219,6 +219,9 @@ public final class TabStripView: NSView {
     var rowPasses = TabStripRowPasses()
     /// The strip's scroll offset (its target; a reveal's spring is a Core Animation move).
     var scrollOffset: CGFloat = 0
+    /// The new tab that stands at its place on screen while the strip scrolls to show it (`relayout`), and the key of
+    /// the move that holds it there against that scroll: while that runs, the tab before it still slides out from under it.
+    var standing: (id: TabID, key: String)?
     /// The last strip move's generation (`TabStripMove`).
     var moveGeneration = 0
     /// When a closing tab's or chip's last move ends: it goes then (`moveEnded`).

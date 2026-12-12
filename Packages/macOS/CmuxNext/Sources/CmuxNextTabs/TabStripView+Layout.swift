@@ -39,6 +39,17 @@ extension TabStripView {
                   keepsClosing: Bool = false) {
         let grows = growsAdded
         rowPasses.layouts &+= 1
+        // A selected new tab on a strip that still scrolls (held Cmd-T, a new tab during a reveal): that scroll ends
+        // where it shows now, as a wheel takes one over (`settleScroll`), so the strip slides from there on this
+        // change's one curve and neighbours stay edge to edge. Not beside a close: its frames are not written yet.
+        // Where the tab that stands for that scroll shows as the scroll ends. Its stand runs on after it, so by this
+        // change's begin it has crept off that place by what the lines between cost (more on a busy main thread).
+        var stoodX: CGFloat?
+        if grows, keepsSelectedInView, drag == nil, dying.isEmpty, scrollProbe.animationKeys()?.isEmpty == false {
+            stoodX = standing.flatMap { cells[$0.id] }.map { TabStripMove.shownFrame($0.layer).minX }
+            settleScroll()
+            applyFrames()
+        }
         result = TabLayoutEngine.layout(
             items: layoutItems(),
             availableWidth: viewportWidth,
@@ -59,6 +70,7 @@ extension TabStripView {
         // two move in lockstep on the same tween and never overlap (the proof's open overlap and the
         // cx-4t1tc hit test: a slot-based start sat under the still-shrinking previous tab).
         var previousMaxX: CGFloat?, previousPinned = false
+        let dropped = pendingDrop?.id // read before the loop gives the drop its place
         var starts: [TabID: TabPlace] = [:]
         for slot in result.slots where slot.id != Self.placeholderID {
             defer { if grows { (previousMaxX, previousPinned) = (starts[slot.id]?.maxX ?? shownMaxX(slot.id, at: move?.begin) ?? slot.maxX, slot.isPinned) } }
@@ -100,12 +112,41 @@ extension TabStripView {
             scrollOffset = TabScrollMath.offset(revealing: slot, current: scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth,
                                                 margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin, fixedLeading: scrollMapping.band)
         }
+        // On a strip that scrolls to show its selected new tab (Cmd-T, a reopened tab, a duplicate), the tab does not
+        // grow from nothing on the previous tab's edge: there it was cut by the strip's end until the scroll was over.
+        // It stands at its place on screen, whole, from its first frame, and the strip slides to it on the same tween;
+        // what it covers meanwhile is masked under its pill (`TabOcclusion`). A strip that does not scroll: as before.
+        let scrolled = scrollMapping.offset(isPinned: false) - mappingBefore.offset(isPinned: false)
+        var slides: TabID?
+        if let move, grows, keepsSelectedInView, abs(scrolled) > 0.5, let id = model.selectedID, id != dropped,
+           starts[id] != nil || isOpening(id), let place = placed[id], cells[id]?.item.isPinned == false {
+            starts[id] = TabPlace(x: place.x - scrolled, width: place.width)
+            // The tab that stood there for the scroll before this one (held Cmd-T) joins the slide under the new
+            // tab's pill: on the edge of the tab before it, which was still sliding out from under it, at its slot's
+            // width, masked by the side it is drawn on (`standingSides`). (Started no wider than the pill hid, it was
+            // still short at the next key: narrow, its title cut, clear of the pill.) Its stand ends here: the part that
+            // held it against the earlier scroll goes, and that scroll's part stays on it as on the tab before it, so the
+            // two keep one edge while both slides run. (Left standing, it lay over that tab by what the earlier slide owed.)
+            if let stood = standing, stood.id != id, starts[stood.id] == nil,
+               let cell = cells[stood.id], cell.layer.animation(forKey: stood.key) != nil, let rest = placed[stood.id],
+               abs((stoodX ?? TabStripMove.shownFrame(cell.layer, at: move.begin).minX) - scrollMapping.viewX(place.x, isPinned: false)) < 1,
+               let at = result.slots.firstIndex(where: { $0.id == stood.id }) {
+                let before = at > 0 ? result.slots[at - 1].id : nil
+                let edge = before.flatMap { before in cells[before]?.layer ?? before.chipGroupID.flatMap { groups.chips[$0]?.layer } }
+                    .map { mappingBefore.contentX(TabStripMove.shownFrame($0, at: move.begin).maxX, isPinned: false) } ?? rest.x
+                TabStripMove.cancel(cell.layer, keepsScroll: true)
+                let slid = mappingBefore.contentX(TabStripMove.shownFrame(cell.layer, at: move.begin).minX, isPinned: false) - rest.x
+                starts[stood.id] = TabPlace(x: edge - slid, width: rest.width)
+                slides = stood.id
+            }
+            standing = (id, "\(TabStripMove.keyPrefix)\(move.generation).position")
+        }
         // No motion (not animated, a tab there at once, a window with no screen): a closing tab's room is
         // already given away, so it goes now too, one consistent frame.
         if move == nil, !keepsClosing { for id in dying { removeTab(id) } }
         TabSeparatorVisibility.apply(to: self)
         // An opening tab first shows where it opens from; the move takes it to its slot.
-        if !starts.isEmpty { place(starts, mapping: mappingBefore) }
+        if !starts.isEmpty { place(starts, mapping: mappingBefore, slides: slides) }
         applyFrames(move: move?.joining(!starts.isEmpty || token == .tabClose || targets.changed(in: self)), scrollFrom: mappingBefore)
         noteNaturalWidth()
     }
@@ -184,7 +225,7 @@ extension TabStripView {
     func updateOcclusion(settle: CFTimeInterval = 0.001) {
         rowPasses.occlusion &+= 1
         let selected = model.selectedID.flatMap { dying.contains($0) ? nil : $0 }
-        occlusionEnds = TabOcclusion.update(cells: cells, selected: selected, band: scrollMapping.band, settle: settle)
+        occlusionEnds = TabOcclusion.update(cells: cells, selected: selected, band: scrollMapping.band, settle: settle, leads: standingSides(selected))
     }
 
     /// `result` by tab, built once per layout.
@@ -283,14 +324,14 @@ extension TabStripView {
 
     /// Shows the cells and chips of `places` there at once, at `mapping`'s scroll (where a new tab
     /// opens from, or a new chip first shows); `placed` is unchanged.
-    func place(_ places: [TabID: TabPlace], mapping: TabScrollMapping) {
+    func place(_ places: [TabID: TabPlace], mapping: TabScrollMapping, slides: TabID? = nil) {
         framedCells = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (id, place) in places {
             if let cell = cells[id] {
-                // A tab dropped back may still carry its lift's moves.
-                TabStripMove.cancel(cell.layer)
+                // A tab dropped back may still carry its lift's moves. `slides` keeps the scroll part it shares with its neighbours.
+                TabStripMove.cancel(cell.layer, keepsScroll: id == slides)
                 cell.frame = cellFrame(place, isPinned: cell.item.isPinned, mapping: mapping)
                 // Its parts end the path they followed (a resize already laid them out at rest).
                 if cell.innerPath != nil { cell.layoutLayers() }

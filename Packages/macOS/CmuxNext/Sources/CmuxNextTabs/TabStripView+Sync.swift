@@ -24,9 +24,20 @@ extension TabStripView {
             // The echo of a change the strip already shows does nothing, also while a closed tab slides
             // out: its move runs on the render server and its completion removes it.
             if input == last, isAtRest(closing: true) { return }
-            if isAtRest(), input.differsOnlyInSelection(from: last) { return syncSelection(input) }
+            // Not a tab selected while it still opens: the full sync stands it at its place (`isOpening`).
+            if isAtRest(), input.differsOnlyInSelection(from: last), !(input.selectedID.map { isOpening($0) } ?? false) { return syncSelection(input) }
         }
         sync(fromModel: true)
+    }
+
+    /// Whether tab `id` still opens: a strip move runs on its cell and it shows narrower than its place. Selected
+    /// then (a reopened tab the daemon lists first and the app selects on the reply), it stands whole at its place
+    /// with the strip sliding to it on the open's tween, as a tab selected in the sync that lists it does (`relayout`).
+    /// The selection alone scrolled to it on the reveal's spring, the tab cut by the strip's end until that settled.
+    /// A tab selected after its open ended scrolls in as any tab switch does.
+    func isOpening(_ id: TabID) -> Bool {
+        guard let cell = cells[id], let place = placed[id], TabStripMove.isMoving(cell.layer) else { return false }
+        return TabStripMove.shownFrame(cell.layer).width < place.width - 0.5
     }
 
     /// One tab or more: the pane lays out again, since a one-tab pane's row is no band over its chat
@@ -202,11 +213,13 @@ extension TabStripView {
         if newTabButton.isHidden != wasHidden { needsLayout = true }
 
         let selected = model.selectedID
-        let revealsSelection = selected.map(added.contains) ?? false
+        // A tab selected while it still opens stands at its place as a new selected tab does (`isOpening`).
+        let stands = cellsAnimate && !closing && selected != lastSelectedID && (selected.map { isOpening($0) } ?? false)
+        let revealsSelection = (selected.map(added.contains) ?? false) || stands
         // Fold an insert's reveal into the same strip move as its width and neighbour
         // reflow. Starting a second spring immediately after relayout retargets the
         // scroll independently and makes crowded strips jitter at the new tab's edge.
-        relayout(animated: animated || (styleChanged && !reduceMotion), added: added, growsAdded: cellsAnimate && adding,
+        relayout(animated: animated || (styleChanged && !reduceMotion), added: added, growsAdded: (cellsAnimate && adding) || stands,
                  token: cellsAnimate && closing && !adding ? .tabClose : nil,
                  keepsSelectedInView: revealsSelection)
         if let selected, selected != lastSelectedID, !revealsSelection { reveal(selected, animated: animated) }

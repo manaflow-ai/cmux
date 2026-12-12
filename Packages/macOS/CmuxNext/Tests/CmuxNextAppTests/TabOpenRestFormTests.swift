@@ -11,6 +11,8 @@ import Testing
 /// its icon alone for a few frames, then its icon and the x where the title belongs for one frame, then its icon and
 /// title. An opening tab shows its rest form from its first visible frame (icon and title, the x only when the rest
 /// form has it), laid out at rest and revealed by its growing width: no part it lacks at rest, no part changing.
+/// A selected new tab on a strip that scrolls to show it does not grow: it stands whole while the strip moves under
+/// it (`TabOpenOnScrollingStripTests`), and the same is asked of it on every frame of that move.
 ///
 /// Read from the layers' animations along the open (`MotionPath` and the parts' keyframes), as
 /// `TabInsertFrameStabilityTests` does; no window.
@@ -84,7 +86,11 @@ import Testing
             }
             let cell = try #require(strip.cells[id], "the new tab has no cell")
             let begin = try #require(TabCloseMotionTests.moveBegin([cell]), "the open started no strip move")
-            let end = try #require(MotionPath(cell.layer, "bounds.size", now: begin).end, "the new tab's width does not move")
+            // The open's frames: to the end of the tab's growth, or, for a tab that stands whole on a strip that
+            // scrolls to show it, to the end of the strip move it rides.
+            let grows = MotionPath(cell.layer, "bounds.size", now: begin).end
+            let moves = grows ?? MotionPath(cell.layer, "position", now: begin).end
+            let end = try #require(moves, "the new tab neither grows nor rides a strip move")
             try #require(end - begin > 1.0 / 120, "the open did not animate")
 
             // The rest form: what the tab shows once the open ends, laid out at its model width.
