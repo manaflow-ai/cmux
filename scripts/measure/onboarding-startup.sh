@@ -22,9 +22,6 @@ const browser = await chromium.launch();
 const rate = 6;
 const samples = [];
 const output = process.env.RECEIPTS;
-// The transparent webview normally sits over the native window. Give its white
-// text a contrasting backdrop only while taking screenshots, after timing.
-const backdrop = 'html { background: #20232a !important; }';
 
 async function measure(side, round) {
   const root = side === 'before' ? process.env.BEFORE_PAGES : process.env.AFTER_PAGES;
@@ -89,14 +86,21 @@ async function measure(side, round) {
       readyMs: Math.round(window.readyMs),
     }));
     const jsBytes = [...scripts.values()].reduce((total, size) => total + size, 0);
-    if (!round) await page.screenshot({ path: `${output}/${side}-splash.png`, style: backdrop });
+    if (!round) {
+      // The transparent overlay normally sits above a native window. Supply its
+      // backdrop after measurement so white text is legible in both captures.
+      await page.locator('#root').evaluate(root => {
+        root.style.setProperty('background-color', '#20232a', 'important');
+      });
+      await page.screenshot({ path: `${output}/${side}-splash.png` });
+    }
     await page.getByRole('button', { name: /Get Started/ }).click();
     const title = page.locator('.imm-tour-top .imm-tour-title');
     await title.waitFor({ state: 'visible' });
     await title.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
     const tourTitle = (await title.innerText()).trim();
     assert.ok(tourTitle);
-    if (!round) await page.screenshot({ path: `${output}/${side}-tour.png`, style: backdrop });
+    if (!round) await page.screenshot({ path: `${output}/${side}-tour.png` });
     assert.deepEqual(errors, []);
     const sample = { side, round, ...timing, jsBytes, tour: true, tourTitle };
     console.log(JSON.stringify(sample));
