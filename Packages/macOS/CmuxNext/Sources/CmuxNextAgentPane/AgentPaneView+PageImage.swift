@@ -9,16 +9,28 @@ extension AgentPaneView {
     /// (``PageImageBackground/cover(_:color:pageIsOpaque:keepsClearAreas:)``). Counted by who asks (`use`,
     /// ``pictureCounts``).
     public func pageImage(for use: PagePictureCounts.Use) async -> NSImage? {
-        // Read before and after: the page can move to or from Chromium while its picture is taken.
-        guard snapshotKeepsClearAreas || Self.pageIsOpaque(surfaceKind, in: self) else { return nil }
+        // A Chromium page clear anywhere (the New Tab page, a see-through window) is pictured as a PNG with its alpha
+        // (``PageWebView/picture(maxPixelWidth:)``): its JPEG snapshot shows those pixels black, so it had no picture,
+        // and an update's relaunch drew its pane blank until Chromium painted again (RFD 0082 path 1).
+        let clearPicture = !snapshotKeepsClearAreas && !Self.pageIsOpaque(surfaceKind, in: self)
+        guard !clearPicture || page != nil else { return nil }
         pictureCounts.asked(use)
-        let image = await snapshotPage()
+        let image = clearPicture ? await clearAreaPicture() : await snapshotPage()
         let under = performWithTheme { AgentPaneTheme.underPageColor(themeTokens, surface: surfaceKind) }
         // Drawn off the main actor: the engine's picture is encoded, and a page's worth of pixels is decoded and copied.
+        // Read before and after: the page can move to or from Chromium while its picture is taken.
         guard let cover = await PageImageBackground.cover(image, color: under, pageIsOpaque: Self.pageIsOpaque(surfaceKind, in: self),
-                                                          keepsClearAreas: snapshotKeepsClearAreas) else { return nil }
+                                                          keepsClearAreas: clearPicture || snapshotKeepsClearAreas) else { return nil }
         pictureCounts.drew(onMain: cover.drawnOnMain)
         return cover.image
+    }
+
+    /// The page as it last drew at the window's scale, its clear pixels kept (Chromium's PNG); nil with no page.
+    private func clearAreaPicture() async -> NSImage? {
+        guard let page else { return nil }
+        let size = page.bounds.size
+        guard let picture = await page.picture(maxPixelWidth: size.width * (window?.backingScaleFactor ?? 2)) else { return nil }
+        return NSImage(cgImage: picture, size: size)
     }
 
     /// A small picture of the page for a hover card (#51768), at most `maxPixelWidth` pixels wide: the page's

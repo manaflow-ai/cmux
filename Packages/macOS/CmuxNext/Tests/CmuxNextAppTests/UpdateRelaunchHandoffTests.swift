@@ -149,7 +149,27 @@ import Testing
         handoff.restore()
     }
 
-    /// With no save at the click (unsaved documents, or no pages to picture) the installed build opens at once.
+    /// A relaunch beside with no click before it (`cmux app relaunch`, the bench's simulated update) saves the pages itself.
+    @Test func aRelaunchBesideWithNoClickSavesThePagesFirst() async {
+        _ = NSApplication.shared
+        let updater = Self.updater()
+        let handoff = UpdateWindowHandoff(unsaved: QuitUnsavedRegistry())
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        var saves = 0, opened = 0
+        handoff.savesBeforeLeaving = { saves += 1; for await _ in gate { break } }
+        handoff.attach(to: updater)
+        updater.savesBeforeBeside?({ opened += 1 })
+        for _ in 0..<20 { await Task.yield() }
+        #expect(saves == 1)
+        #expect(opened == 0, "the installed build opened before the pages' pictures were saved")
+        release.finish()
+        await updater.savedForRelaunch?.value
+        for _ in 0..<20 where opened == 0 { await Task.yield() }
+        #expect(opened == 1)
+        handoff.restore()
+    }
+
+    /// With nothing to save the pictures the installed build opens at once.
     @Test func aRelaunchBesideWithNoSaveOpensAtOnce() {
         let updater = Self.updater()
         let handoff = UpdateWindowHandoff(unsaved: QuitUnsavedRegistry())

@@ -88,11 +88,12 @@ public final class UpdateWindowHandoff {
     /// A relaunch beside this copy (``UpdaterService/relaunchInstalled(_:)``): the installed build reads the pages'
     /// pictures as it launches and draws each over its pane until that pane's live page paints, and its Chromium starts
     /// only once this copy has exited. So it opens (`open`) once the click's save of the pages on screen ended (the
-    /// relaunch's ``clicked()``), or at ``saveLimit``: opened earlier, it read the last periodic pictures, or none, and
-    /// its Chromium panes stood empty from its show until this copy's exit and their first paint (RFD 0082 path 1, risk 2).
-    /// The running picture saver pauses so no later save replaces the set the build reads; the quit awaits the same save.
+    /// relaunch's ``clicked()``, when it is fresh, else one started here), or at ``saveLimit``: opened earlier, it read the
+    /// last periodic pictures, or none, and its Chromium panes stood empty from its show until this copy's exit and their
+    /// first paint (RFD 0082 path 1, risk 2). The running picture saver pauses so no later save replaces the set the build
+    /// reads; the quit awaits the same save. With unsaved documents, or nothing to save the pictures, it opens at once.
     public func saveBeforeBeside(then open: @escaping @MainActor () -> Void) {
-        guard hidden.isEmpty, besideOpen == nil, let save = clickSave?.task else { return open() }
+        guard hidden.isEmpty, besideOpen == nil, let save = besideSave() else { return open() }
         pausesPictures?()
         updater?.savedForRelaunch = save
         besideOpen = open
@@ -106,6 +107,16 @@ public final class UpdateWindowHandoff {
             self?.saveLimitTimer?.cancel()
             self?.openBeside(saved: true, after: ContinuousClock.now - started)
         }
+    }
+
+    /// The click's save when it is fresh (``clickSaveFreshness``), else a new one; nil with unsaved documents or no saver.
+    private func besideSave() -> Task<Void, Never>? {
+        let early = clickSave
+        clickSave = nil
+        if let early, ContinuousClock.now - early.started <= Self.clickSaveFreshness { return early.task }
+        guard unsaved.unsaved().isEmpty, let save = savesBeforeLeaving else { return nil }
+        // task-owner: one save of the pages on screen per relaunch beside; the quit awaits it (UpdaterService.savedForRelaunch).
+        return Task { await save() }
     }
 
     private func openBeside(saved: Bool, after waited: Duration) {
