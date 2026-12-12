@@ -1819,10 +1819,15 @@ function Columns({
   };
   /// An account switches in place: the model columns come back at once with the picked account
   /// in the footer, and a failed switch opens the accounts view again with its error.
+  // The harness the picker shows now: a failure that lands after the person moved to another tab
+  // leaves that tab alone.
+  const shownOwner = useRef(owner?.id);
+  shownOwner.current = owner?.id;
   const pickAccount = async (routeId: string | null) => {
+    const pickedOn = owner?.id;
     returnToModels();
     const ok = await accounts.pick(routeId);
-    if (!ok) setAccountView("accounts");
+    if (!ok && shownOwner.current === pickedOn) setAccountView("accounts");
   };
   // The inline account panel keeps two levels apart: the harnesses of this tab (its routes: transports,
   // launch setups such as `claude-sr2`), then the accounts of the selected harness.
@@ -1904,7 +1909,9 @@ function Columns({
     .map((key, index) => ({ key, index }))
     .sort((a, b) => placeOf(a.key) - placeOf(b.key) || a.index - b.index)
     .map((entry) => entry.key);
-  const accountsLoading = showAccountsForOwner && !!account && !accounts.list;
+  // Another harness's list still loading: only the loading row, never its CLI login marked current.
+  const harnessLoading = otherHarness && !accounts.list;
+  const accountsLoading = (showAccountsForOwner || otherHarness) && !!account && !accounts.list;
   const visibleAccountCount = showAccountsForOwner && accounts.list ? mergedGroups.length : notConnected ? 0 : 1;
   // Add account stays in the footer at every account count, so the footer reads the same everywhere.
   const showDirectFooterAdd = avatarShown && canAdd;
@@ -2085,7 +2092,8 @@ function Columns({
                 <div className="acpmux-cols-caption">{t("picker.accountsOn", { harness: harnessName })}</div>
               )}
               {accountRowKeys.map((key) => {
-                if (key === activeKey && !notConnected)
+                if (key === activeKey && !notConnected) {
+                  if (harnessLoading) return null;
                   return (
                     <DrivenRow
                       key={activeKey}
@@ -2111,6 +2119,7 @@ function Columns({
                       </span>
                     </DrivenRow>
                   );
+                }
                 const other = others.find((candidate) => candidate.key === key);
                 if (!other) return null;
                 return (

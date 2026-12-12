@@ -747,6 +747,7 @@ import { answerBlock, restartOwner, restartReaches } from "./subagents/restart";
 import { bridgedWatch } from "./watchBannerModel";
 import { type SubagentRows, runningGroups, subagentsIn } from "./subagents/subagentRows";
 import { foldOwnLog, subagentPaneView, useOwnLog, needsOwnLog, type OwnLogRecord } from "./subagents/subagentOwnLog";
+import { keptPaneSubagent } from "./subagents/subagentPaneKeep";
 import { lastReply as lastSubagentReply, SubagentReplyContext } from "./subagents/wholeReport";
 import { knownMark } from "../shared/AgentMark";
 import { useSenderIconLook } from "./subagents/senderIconLook";
@@ -790,7 +791,8 @@ import { useCheckpoints } from "./checkpoints/controller";
 import { PermissionPanel } from "./permissions/Panel";
 import { groupAskedCalls, groupsHoldStack } from "./permissions/askRows";
 import { usePermissionUpkeep } from "./permissions/upkeep";
-import { shapeThoughts } from "./conversation/thoughts";
+import { shapeThoughts, withTurnEndKept } from "./conversation/thoughts";
+import { TurnEndKeep, withoutTurnEndHidden } from "./conversation/turnEndKeep";
 import { checkpointStrings } from "./checkpoints/strings";
 import { QUICK_MESSAGES, useEscapeToDismiss, type PaneSurface } from "./paneSurface";
 import { QuickSurface } from "./QuickSurface";
@@ -1922,6 +1924,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   });
   /// Set when the next shaped rows close that Worked for with the view at the latest row: the transcript folds it in the turn's end motion (VirtualTranscript `heldWorkedClosing`).
   const heldWorkedClosing = useRef(false);
+  /// What a turn's end keeps on screen for a reader at the latest row until it is off it: the thought
+  /// the live turn drew and the folds the end would close (conversation/turnEndKeep.ts).
+  const turnEndKeep = useRef<TurnEndKeep | null>(null);
+  turnEndKeep.current ??= new TurnEndKeep();
+  /// The rows on screen now, following or not (VirtualTranscript `onScreenNow`).
+  const transcriptOnScreen = useRef<(() => readonly string[] | null) | undefined>(undefined);
+  /// Bumps when the turn end's keep lets go, so the rows shape again without it.
+  const [turnEndLetGo, letGoTurnEnd] = useReducer((count: number) => count + 1, 0);
+  /// Lets go of the turn end's keep once none of it is on screen (set below, read by `seenRows`).
+  const turnEndOffScreen = useRef<(() => void) | undefined>(undefined);
   // Reset once the render handing over those rows has committed; the transcript read it there.
   useLayoutEffect(() => {
     heldWorkedClosing.current = false;
@@ -1942,6 +1954,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// once its chat is. It shows the chat's other subagents in place, never in more panes.
   const [requestedSubagent, setRequestedSubagent] = useState<string>();
   const subagentPane = useRef(false);
+  /// The chat this pane's subagent showed under (subagents/subagentPaneKeep.ts): a chat change the
+  /// link made (the chat gone and back on a loaded Mac) keeps the subagent shown, never its chat.
+  const paneSubagentHome = useRef<string | undefined>(undefined);
   /// Pane opened on a subagent (`subagent:` reveal): while showing one, it uses the subagent's
   /// composer, not the chat's (`readOnlySubagent`).
   const [ownSubagentPane, setOwnSubagentPane] = useState(false);
@@ -2785,8 +2800,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Show Verbose Transcript (palette): this chat to Verbose and back.
   useVerboseToggleCommand(shownSessionId);
   const chatPresentation = presentationOfDetail(chatDetail);
-  // Normal (default) draws no thoughts; Thinking and Verbose do (thoughts.ts `withoutThoughts`).
-  const chatThoughts = showsThoughts(chatDetail);
+  // Normal (default) draws no thoughts for most harnesses; Thinking, Verbose, and Gemini /
+  // Antigravity sessions keep thoughts so tool calls do not strip them (thoughts.ts).
+  const listedSession = shownSessionId
+    ? snapshot.sessions.find((entry) => entry.sessionId === shownSessionId)
+    : undefined;
+  const chatThoughts = showsThoughts(chatDetail, {
+    family: snapshot.summary?.family,
+    harness: snapshot.summary?.harness ?? listedSession?.harness,
+    model:
+      snapshot.summary?.model ??
+      snapshot.summary?.confirmedModel ??
+      snapshot.summary?.sessionStart?.model ??
+      listedSession?.model,
+  });
   // Verbose draws each hook's run (conversation/hookRun.ts); the other levels leave them out.
   const chatHooks = showsHooks(chatDetail);
   // Leo's alternate -ing verbs need the explicit Rotate setting; otherwise this context stays
@@ -3004,11 +3031,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // Consecutive thoughts per step merge, empty ones drop; at levels with no thoughts (Normal) only
     // the streaming one stays (conversation/thoughts.ts); one newest "While you were away" card
     // (conversation/oneRecap.ts).
-    return shapeThoughts(
-      oneRecap(withHookRuns(rows, chatHooks), () => recapsDismissed),
-      rowsWorking,
-      chatThoughts,
-    );
+    const recapped = oneRecap(withHookRuns(rows, chatHooks), () => recapsDismissed);
+    // An ended turn's rows keep the thought the live turn drew until it is off screen, so the end
+    // takes nothing out from under a reader (conversation/turnEndKeep.ts). Shaped again when it lets go.
+    void turnEndLetGo;
+    // The rows on screen now (the live turn's, while it works): the end draws only the work rows
+    // the reader saw while it ran, until they are off screen (turnEndKeep.ts `undrawnTurnRows`).
+    const keep = turnEndKeep.current!;
+    const kept = keep.keptFor(shownSessionId, rowsWorking, recapped, transcriptOnScreen.current?.());
+    return shapeThoughts(withTurnEndKept(withoutTurnEndHidden(recapped, keep.hidden), kept), rowsWorking, chatThoughts);
   }, [
     snapshot.rows,
     snapshot.permissionGroups,
@@ -3017,6 +3048,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     chatThoughts,
     recapsDismissed,
     chatHooks,
+    shownSessionId,
+    turnEndLetGo,
   ]);
   // A call the permission panel asks about is drawn by the panel's row while waiting
   // (withoutAskedCalls).
@@ -3245,6 +3278,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         heldRuns,
         heldWorked,
         heldWorkedClosing,
+        turnEndKeep,
+        transcriptOnScreen,
         snapshot: {
           isWorking: rowsWorking,
           canLoadNewer: snapshot.canLoadNewer,
@@ -3589,6 +3624,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   if (subagentChat !== shownSessionId) {
     setSubagentChat(shownSessionId);
     setSubagentView(undefined);
+    // A pane opened on a subagent keeps it across a chat change the link made (a dropped socket, a
+    // refused or timed-out attach: the chat goes away and comes back). It shows again in the render
+    // that shows its chat (below) and waits on it meanwhile; only another chat shows that chat.
+    const keptSubagent = ownSubagentPane
+      ? keptPaneSubagent(subagentView ?? requestedSubagent, paneSubagentHome.current, shownSessionId)
+      : requestedSubagent;
+    if (keptSubagent !== requestedSubagent) setRequestedSubagent(keptSubagent);
     const kept = shownSessionId === undefined ? undefined : chatFolds.get(shownSessionId);
     if (subagentChat !== undefined)
       setChatFolds(
@@ -3643,6 +3685,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   if (requestedSubagent && shownSessionId && subagentChat === shownSessionId) {
     setSubagentView(requestedSubagent);
     setRequestedSubagent(undefined);
+    if (ownSubagentPane) paneSubagentHome.current = shownSessionId;
   }
   // A subagent's pane shows the subagent with the composer relayed to it (Composer.tsx `relay`),
   // never the chat's queue, pull request or turn controls. Once it shows a chat ("Subagent of", a
@@ -6374,7 +6417,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useShownSubagent(
     callNative,
     ownSubagentPane,
-    subagentView,
+    // The subagent the pane waits to show again counts as shown: a chat that left and came back at
+    // load never tells the app this tab shows the chat (AgentPaneModel shownSubagent), so a page
+    // built again later still opens on the subagent.
+    subagentView ?? (ownSubagentPane ? requestedSubagent : undefined),
     shownSubagentTitle,
     shownFacts,
     subagentRowMark(shownAgent, chatMark, senderBadge),
@@ -7058,6 +7104,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const seenRows = useCallback(
     (rows: readonly AcpmuxRow[]) => {
       if (shownSessionId) directClient.current?.markSeenRows(shownSessionId, rows);
+      // What a turn's end kept goes once it scrolled off screen (conversation/turnEndKeep.ts).
+      turnEndOffScreen.current?.();
     },
     [shownSessionId],
   );
@@ -8179,6 +8227,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     )
       releaseCalls();
   }, []);
+  // A turn's end kept what it would have taken off screen (conversation/turnEndKeep.ts): it goes once
+  // the reader is at the latest row and none of it is on screen, where nothing in view moves.
+  const letGoOffScreen = useCallback(() => {
+    const keep = turnEndKeep.current;
+    if (!keep?.holding || !followingTranscript.current) return;
+    if (!keep.release(transcriptOnScreen.current?.())) return;
+    letGoTurnEnd();
+    releaseCalls();
+  }, []);
+  turnEndOffScreen.current = letGoOffScreen;
+  useEffect(letGoOffScreen);
   /// Oldest row the followed transcript draws; the client sheds no held record above it (direct.ts `setKeepFrom`).
   const onTranscriptKeepFrom = useCallback(
     (rowId: string | null, at?: number) => directClient.current?.setKeepFrom(rowId, at),
@@ -11669,6 +11728,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   }
                                                                   inViewNow={
                                                                     quick || childRows ? undefined : transcriptInView
+                                                                  }
+                                                                  onScreenNow={
+                                                                    quick || childRows ? undefined : transcriptOnScreen
                                                                   }
                                                                   heldWorkedClosing={
                                                                     quick || childRows ? undefined : heldWorkedClosing

@@ -259,7 +259,7 @@ struct FirstLaunchOnboardingTests {
             savedAt: 1,
             classicRunning: false
         )
-        let spec = preview.dialogSpec(atLaunch: true)
+        let spec = preview.dialogSpec()
         #expect(spec.usesNeutralSheetStyle)
         #expect(!spec.usesTransientMaterial)
         #expect(!spec.leadsWithIcon)

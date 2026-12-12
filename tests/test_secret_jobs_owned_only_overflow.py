@@ -18,13 +18,26 @@ PENDING_MAC = {
 IN_79854 = {("cmux-machine-channel.yml", "plan"), ("cmux-machine-channel.yml", "request-image-roll"),
             ("cmux-next-media.yml", "hand-off"), ("nightly-speed.yml", "speed")}
 PENDING_MAC[("machine-vault-e2e.yml", "machine_join")] = "needs root on a disposable VM; owned runners are not disposable"
+# Routes feat-cmux-next merged after this test was written, each a settled decision; this list only shrinks.
+SPILL = "re-run spills to Namespace (cmux#80167; Leo, 2026-12-08: \"I think it's fine to go to blacksmith or namespace at the least\")"
+BASE_ROUTED = {pair: SPILL for pair in (
+    ("bench-baselines-nightly.yml", "record"), ("ci-compile-attribution.yml", "report"),
+    ("ci-compile-attribution.yml", "fix"), ("ci-pr-superseded-cancel.yml", "cancel"), ("ci.yml", "changes"),
+    ("cmux-next-base-autofix.yml", "push-preflight"), ("cmux-next-base-autofix.yml", "target-graph"),
+    ("cmux-next-base-autofix.yml", "ghosttykit-checksum"), ("cmux-next-dev-kick.yml", "kick"),
+    ("cmux-next-generated-catch-up.yml", "catch-up"), ("cmux-next-package-deps-heal.yml", "heal"),
+    ("stale-agent-prs.yml", "stale-agent-prs"), ("ui-proof-stale-sweep.yml", "sweep"),
+    ("web-bundle-matrix.yml", "report"),
+)}
+BASE_ROUTED[("cmux-next-pr-autofix.yml", "generated-exports")] = "reads the Linux overflow switch on feat-cmux-next"
+BASE_ROUTED[("cmux-next.yml", "generated-files-base-red")] = "pull_request-only overflow read after its CI_LINUX_SPLIT (cmux#79936)"
+BASE_ROUTED[("pr-router.yml", "route")] = "gate switch tail (tests/test_ci_namespace_overflow_read.py NS_GATE_JOBS)"
 FIXED = {
     "cloud-ops-served-by-platform.yml": ["compare"], "cmux-next-base-linux.yml": ["linux"],
     "cmux-next-base-tier-kick.yml": ["kick"], "cmux-next-fast-gates.yml": ["post"],
     "cmux-next-head-compile.yml": ["report"], "cmux-next-post-merge.yml": ["plan"],
-    "cmux-next-pr-autofix.yml": ["generated-exports"], "cmux-next.yml": ["generated-files-base-red"],
     "ios-link-ffi-cache-seed.yml": ["r2"], "nightly-next-launch-smoke.yml": ["pick"],
-    "pr-router.yml": ["ios-fast-status", "land-tier-status", "route", "ui-proof-status"],
+    "pr-router.yml": ["ios-fast-status", "land-tier-status", "ui-proof-status"],
     "test-ios.yml": ["runner"], "backend.yml": ["preview"], "cmux-tui-artifacts.yml": ["publish"],
     "gallery-advisory.yml": ["comment"],
 }
@@ -59,7 +72,7 @@ class SecretJobsStayOwned(unittest.TestCase):
         bad = []
         for path in sorted(WORKFLOWS.glob("*.yml")):
             for key, lines in jobs(path.read_text()).items():
-                if (path.name, key) in PENDING_MAC or (path.name, key) in IN_79854:
+                if (path.name, key) in PENDING_MAC or (path.name, key) in IN_79854 or (path.name, key) in BASE_ROUTED:
                     continue
                 if not any(SECRET.search(l) for l in lines):
                     continue
@@ -71,6 +84,8 @@ class SecretJobsStayOwned(unittest.TestCase):
     def test_pending_list_names_real_jobs(self):
         for (name, key) in PENDING_MAC:
             self.assertIn(key, jobs((WORKFLOWS / name).read_text()), f"{name}:{key} is gone; drop it from PENDING_MAC")
+        for (name, key) in BASE_ROUTED:
+            self.assertIn(key, jobs((WORKFLOWS / name).read_text()), f"{name}:{key} is gone; drop it from BASE_ROUTED")
 
 
 if __name__ == "__main__":
