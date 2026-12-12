@@ -28,6 +28,15 @@ import Testing
         #expect(hub.otherDevices.map(\.id) == [phone.id])
     }
 
+    @Test func otherDevicesExcludeCloudVmsButKeepExternalLinuxHosts() {
+        let cloud = HubDevice(id: "cloud-vm", name: "Cloud VM", platform: .linux, kind: "cloud", online: true)
+        let linux = HubDevice(id: "linux-host", name: "Build host", platform: .linux, online: true)
+        let hub = DeviceHub.fixture(devices: [cloud, linux])
+
+        #expect(cloud.isCloudDevice)
+        #expect(hub.otherDevices.map(\.id) == [linux.id])
+    }
+
     @Test func aPermissionsPushRefetchesThatHost() async {
         let stub = StubHub.routes(["GET /v1/permissions": (200, #"{"permissions":[{"viewerId":"v1","scope":"full"}]}"#)])
         let hub = makeHub(stub)
