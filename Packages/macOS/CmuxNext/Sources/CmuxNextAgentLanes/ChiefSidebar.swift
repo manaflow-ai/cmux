@@ -158,7 +158,7 @@ public final class ChiefSidebar {
     public static func opensChief(_ ref: LayoutItemRef) -> Bool { ref == SidebarLayoutDocument.homeRef || ref == .builtIn(.home) }
 
     /// The sidebar-item menu entries a layout item does not show: Hide on a non-app item, the
-    /// subagent fold on any item but the Chief, Archive on a band tile (`isTile`: Pinned, custom and app
+    /// subagent fold on every item (no subagent rows draw under the Chief, cmux#65795), Archive on a band tile (`isTile`: Pinned, custom and app
     /// sections draw no dimmed look; plans/cmux-next/archiving-DESIGN.md).
     public static func menuRemovals(isApp: Bool, isChief: Bool, isTile: Bool = false) -> Set<ActionID> {
         nonisolated struct Request: Encodable { var isApp: Bool; var isChief: Bool; var isTile: Bool }
