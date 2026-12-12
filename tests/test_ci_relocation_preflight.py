@@ -189,5 +189,36 @@ class RelocationPreflightTests(unittest.TestCase):
             audit.read_source_blobs(self.repo, {"0" * 40})
 
 
+    def test_stop_condition_fingerprint_move_from_80355(self):
+        # The scanner classifies FINGERPRINT_LIMIT via the nearby SOFT_BUDGET,
+        # not the constant's name. Keep the real declaration context in the fixture.
+        old = "cmux-tui/crates/acpmux/src/hub/stop_condition.rs"
+        new = "cmux-tui/crates/acpmux/src/stop_continue.rs"
+        snippet = ("/// The setting that turns it on (off unless `true`).\n"
+                   'pub(crate) const CONTINUE_SETTING: &str = "agents.harnessMagic.continue.enabled";\n'
+                   "/// The most continuations one turn gets with the feature on.\n"
+                   "pub(crate) const SOFT_BUDGET: u32 = 8;\n"
+                   "/// The longest a stop waits on the fingerprint; Claude Code waits 5 s on the callback.\n"
+                   "pub(crate) const FINGERPRINT_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);\n")
+        row = {"count": 1, "reason": "base-red catch-up 2026-11-28: added on base while this ratchet ran only on base pushes (feat PRs skip it without full-ci); remove or replace with liveness"}
+        self.write(old, snippet + "\nfn retained() {}\n")
+        self.write(audit.TIMEOUT, json.dumps({"allow": {f"{old}:rust-duration": row}}))
+        self.commit("before fingerprint extraction")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.write(old, "fn retained() {}\n")
+        self.write(new, snippet)
+        self.commit("move fingerprint declarations, stale baseline")
+        finding, = self.split_report()["findings"]
+        self.assertEqual(finding["status"], "candidate_transfer")
+        self.assertIn("FINGERPRINT_LIMIT", finding["source"])
+        self.assertEqual(finding["losses"][0]["row_after"], row)
+        self.assertIsNone(finding["gains"][0]["row_after"])
+        self.write(audit.TIMEOUT, json.dumps({"allow": {f"{new}:rust-duration": row}}))
+        self.commit("transfer the existing row")
+        finding, = self.split_report()["findings"]
+        self.assertIsNone(finding["losses"][0]["row_after"])
+        self.assertEqual(finding["gains"][0]["row_after"], row)
+
+
 if __name__ == "__main__":
     unittest.main()
