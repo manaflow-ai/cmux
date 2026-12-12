@@ -58,6 +58,11 @@ def expand(value: str, api_call_log: str = "") -> str:
     return value.replace("${{ vars.API_CALL_LOG }}", api_call_log)
 
 
+def loader() -> str:
+    """The NODE_OPTIONS loader the workflows set for JavaScript action steps (ci.yml's; every workflow has the same)."""
+    return str(yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["env"]["NODE_OPTIONS"])
+
+
 def gh_calls(text: str) -> list[list[str]]:
     return [line.split("gh-call\t", 1)[1].split("\t") for line in text.splitlines() if "gh-call\t" in line]
 
@@ -149,9 +154,40 @@ class Bootstrap(unittest.TestCase):
             self.assertEqual((first.returncode, second.returncode), (0, 0), first.stderr + second.stderr)
             named = [c for c in self.lines(first, second) if "gh-bucket" not in c[-1]]
             self.assertEqual(len(named), 2, first.stderr + second.stderr)
-            self.assertEqual(len(self.fetches()), 4, self.fetches())
+            self.assertEqual(len(self.fetches()), 5, self.fetches())
             self.assertTrue(all("/manaflow-ai/cmux/0123456789abcdef0123456789abcdef01234567/" in url
                                 for url in self.fetches()), self.fetches())
+        self.each_value(check)
+
+    def test_a_sparse_checkout_hooks_javascript_too(self) -> None:
+        # The fetched copy carries fetch_hook.cjs, so node in a job with no checkout copy is tagged as well
+        # (#81676 review F2: the curl list had only env.sh gh sitecustomize.py isolated.py).
+        hook = self.temp / "api-call-log" / "js" / "fetch_hook.cjs"
+        def check(value: str) -> None:
+            done = self.step(value, 'echo "$NODE_OPTIONS"', extra_env={"NODE_OPTIONS": loader()})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(done.stdout.strip(), f"--require={hook}", done.stderr)
+            self.assertTrue(hook.is_file(), self.fetches())
+        self.each_value(check)
+
+    def test_a_step_that_loads_no_log_still_drops_the_javascript_loader(self) -> None:
+        # A failed fetch or API_CALL_LOG=off loads no env.sh, so the loader stayed in NODE_OPTIONS for that step's
+        # own node runs, and a node older than 18.19 refuses --import at startup (#81676 review F1).
+        cases = ((loader(), "unset"),
+                 (f"--max-old-space-size=4096 {loader()} --no-warnings", "--max-old-space-size=4096 --no-warnings"),
+                 ("--no-warnings", "--no-warnings"))
+        script = 'echo "${NODE_OPTIONS-unset}"'
+        def check(value: str) -> None:
+            for given, want in cases:
+                for how in ("failed fetch", "off"):
+                    with self.subTest(given=given[:30], how=how):
+                        self.reset()
+                        if how == "off":
+                            done = self.step(value, script, extra_env={"NODE_OPTIONS": given}, api_call_log="off")
+                        else:
+                            done = self.step(value, script, extra_env={"NODE_OPTIONS": given, "CURL_FAIL": "1"})
+                        self.assertEqual(done.returncode, 0, done.stderr)
+                        self.assertEqual(done.stdout.strip(), want, done.stderr)
         self.each_value(check)
 
     def test_a_full_checkout_uses_its_own_copy_and_fetches_nothing(self) -> None:
