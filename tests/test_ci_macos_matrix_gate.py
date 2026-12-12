@@ -836,7 +836,15 @@ class MatrixJobWiringTest(unittest.TestCase):
             self.assertIn(need, matrix["needs"])
         self.assertTrue(matrix["if"].startswith("!cancelled() && "), "it runs after a leg failed, to say why")
         self.assertIn("needs.runner-preflight.outputs.vm_host != 'offline'", matrix["if"])
-        self.assertEqual(matrix["runs-on"], self.jobs["resolve-nightly-cmux-tui-client"]["runs-on"], "a cheap runner")
+        # A cheap runner: the Nightly's own control runner (*nightly-control-runner: owned, nightly-only, no secrets),
+        # never the saturated xl pool (cmux#79668, tests/test_nightly_light_jobs_not_xl.py). The anchor is compared
+        # where it is defined, whichever job carries it (runner-preflight until cmux#80773 moved it to
+        # nightly-handoff-gate's runner_label), so a move of the anchor is no red and a different expression is.
+        defined = re.findall(r"&nightly-control-runner (\$\{\{.*\}\})\s*$", NIGHTLY.read_text(), re.M)
+        self.assertEqual(len(defined), 1, "one *nightly-control-runner anchor")
+        self.assertEqual(matrix["runs-on"], defined[0], "a cheap runner")
+        self.assertIn("CI_NIGHTLY_ONLY_RUNNER", matrix["runs-on"])
+        self.assertNotIn("cmux-need-xl", matrix["runs-on"])
         steps, names = self.steps(MATRIX_JOB)
         agg = next(s for s in steps if "aggregate" in str(s.get("run", "")))
         self.assertEqual(agg["id"], "matrix")

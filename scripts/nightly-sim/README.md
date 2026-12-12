@@ -79,6 +79,16 @@ requested vCPU count: `cmux-linux-Nvcpu`, `cmux-owned-build-x64-Nvcpu`, `cmux-ne
 aliases, or any `-Nvcpu` label. A host serving `cmux-linux` serves its `cmux-linux-Nvcpu` sizes. The legacy
 `runners.labels` form remains glob matching, and omitting `runners` keeps every label live. A numeric `vcpu_fits` is
 a host capacity, while a boolean is a direct fit result.
+A host can specify `available_at` in simulated minutes (default 0). A job with a matching label and
+capacity waits until that point; the replay jumps there without sleeping. This models a recorded runner
+coming online. Set `slots` on a host to model a finite number of equal-sized runner slots;
+a start reserves one until completion or cancellation. Without `slots`, readiness-only behavior is unchanged.
+The simulator does not infer how many such slots fit a physical machine. Set `runners.ram_gib_by_job` to map
+workflow job IDs to measured minimum slot RAM, and put `ram_gib` on compatible hosts. An idle slot
+with unknown or insufficient RAM cannot admit a job with an explicit floor; unprofiled jobs retain
+the existing routing behavior. The floor is scenario data, not a change to production job placement.
+`test_routing.py` also fast-forwards a recorded docs fallback run using observed admission times, kept separately from the synthetic runner-registration scenarios.
+That fixture validates timing readback, not whether the replay can predict a particular host's availability.
 
 ## Invariants
 
