@@ -154,6 +154,9 @@ OWNED_SECRET_JOBS = {
     'find-nightly-next-recovery': 'reads the routing App key (ci-routing-agent) to pick the recovery signer; a credentialed control',
     'route-visual-gate-nightly': 'reads the routing App key (ci-routing-agent) to pick the visual gate mini; a credentialed control',
     'pick-nightly-next-signer': 'reads the glaeda-route App key for a read-only token to pick the signer Mac; a credentialed control',
+    'shadow-release-publisher': "the nightly-next R2 keys under release-next, on cmux-linux, owner-only on nightly-next "
+                                "(#75046): writes only R2's nightly-next/shadow/ prefix, which no app reads "
+                                "(test_ci_fork_runner_routing.RELEASE_JOBS_FORK_GATED)",
     'await-release-surface-ack': "retired (if: false); its environment is the release-surface ack, on the nightly-only pool",
     'promote-nightly-next': 'a main dispatch the signer refuses; ends on the nightly slot (test_no_signing_job_reads_an_owned_runner_variable)',
     'promote-nightly-next-acked': "retired (if: false) twin of promote-nightly-next, same route",
