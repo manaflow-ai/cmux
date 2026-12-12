@@ -12,9 +12,9 @@ use super::{DOCS_MAX_LIMIT, compact};
 
 /// What `cmux_exec` says about iPhone Use, with how to script it.
 pub(in crate::cli::mcp) const NOTE: &str = " It includes cmux iPhone Use: the ip_* tools see \
-    and drive a real iPhone connected to this Mac, not a simulator (Computer Use drives \
-    simulators) (ip.list_phones, ip.screenshot, ip.get_ui_tree, ip.tap({element}), \
-    ip.type_text, ip.swipe, ip.press_key, ...; ip.<tool> is cmux.ip_<tool>), without taking the \
+    and drive a real iPhone connected to this Mac, never a simulator (ip.list_phones, \
+    ip.screenshot, ip.get_ui_tree, ip.tap({element}), ip.type_text, ip.swipe, ip.press_key, \
+    ...; ip.<tool> is cmux.ip_<tool>), without taking the \
     person's focus; `cmux.docs(\"ip\")` lists them with their rules and example scripts. In a \
     script an acting ip call skips its screenshot unless you pass observe: true; return an \
     ip.screenshot result to see it.";
