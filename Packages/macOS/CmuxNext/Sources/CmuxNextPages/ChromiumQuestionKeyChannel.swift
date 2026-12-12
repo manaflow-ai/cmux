@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 
 /// An immutable reply captured by the private CEF key-target channel. Only that channel can
@@ -45,6 +46,8 @@ final class ChromiumQuestionKeyChannel {
     private var targets: Set<PageQuestionKeyTarget> = []
     private var received: ((PageQuestionKeySnapshot) -> Void)?
     private var setup: Task<Void, Never>?
+    /// Events ``receive(_:)`` parsed in full on the main actor; tests check the others are only scanned.
+    private(set) var parsedEvents = 0
     /// Called when Chromium destroys the execution context behind the cached binding.
     /// The page owner clears its cache and asks for a fresh install.
     var onInvalidated: (@MainActor () -> Void)?
@@ -144,18 +147,30 @@ final class ChromiumQuestionKeyChannel {
     /// a stale context, the wrong secret, and every replay are all refused synchronously.
     @discardableResult
     func receive(_ json: String) -> Bool {
-        guard let object = ChromiumPageHostWire.object(json), let method = object["method"] as? String else { return false }
-        if method == "Runtime.executionContextsCleared" {
+        // Every DevTools event of the page passes here first, on the main actor, including the page
+        // host's multi-megabyte binding calls that ``ChromiumPageHostBridge`` parses off it. Read only
+        // the head (a prefix scan): a full parse is for this channel's own few, small events
+        // (hang 702877e532: `JSONSerialization` of another binding's call held the main thread 4 s).
+        let head = DevToolsMessageHead(json: json)
+        switch head.method {
+        case "Runtime.executionContextsCleared":
             invalidate()
             onInvalidated?()
             return false
-        }
-        if method == "Runtime.executionContextDestroyed",
-           let params = object["params"] as? [String: Any], params["executionContextId"] as? Int == context {
+        case "Runtime.executionContextDestroyed":
+            guard let context, let object = ChromiumPageHostWire.object(json),
+                  let params = object["params"] as? [String: Any], params["executionContextId"] as? Int == context else { return false }
             invalidate()
             onInvalidated?()
             return false
+        case "Runtime.bindingCalled":
+            // The binding's name is random and only our isolated world holds it: another binding's
+            // call, however large, cannot contain it and is not parsed here.
+            guard let binding, head.contains(binding) else { return false }
+        default:
+            return false
         }
+        parsedEvents += 1
         guard let call = ChromiumPageHostWire.BindingCall(event: json), call.name == binding else { return false }
         guard let nonce, let context, call.contextID == context,
               call.payload.utf8.count <= 2 * PageQuestionKeyScript.maximumReplyBytes + 2048,
