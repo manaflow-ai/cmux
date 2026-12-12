@@ -19,32 +19,104 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 NOTE_TEXT = "cmux judge 4821"
 SAFE_URL = "https://example.com"
 
+# Text only Spotlight shows. iOS 27 brings Spotlight back, with its last query, when Home is pressed after an app was
+# opened from it, so a Home step must also prove Spotlight is gone, and an open step that Spotlight is.
+SPOTLIGHT_WORDS = ["Top Hit", "Siri Suggestions", "Search the Web", "Search in App"]
+
 TASKS: List[Dict[str, Any]] = [
     {"task": "settings", "steps": [
-        {"id": "settings.home", "do": "home"},
+        {"id": "settings.home", "do": "home", "check": "home_screen", "expect_absent": SPOTLIGHT_WORDS},
         {"id": "settings.open", "do": "launch", "bundle": "com.apple.Preferences", "app": "Settings",
-         "expect": ["General"]},
+         "expect": ["General"], "expect_absent": SPOTLIGHT_WORDS},
         {"id": "settings.scroll", "do": "scroll", "expect": ["General"]},
         {"id": "settings.general", "do": "tap", "target": "General", "expect": ["About"]},
         {"id": "settings.about", "do": "tap", "target": "About",
          "expect": ["Model Name", "iOS Version", "Software Version", "Serial Number"]},
         {"id": "settings.back", "do": "back", "expect": ["About"],
          "expect_absent": ["Model Name", "Serial Number"]},
-        {"id": "settings.leave", "do": "home"},
+        {"id": "settings.leave", "do": "home", "check": "home_screen", "expect_absent": SPOTLIGHT_WORDS},
     ]},
     {"task": "notes", "steps": [
-        {"id": "notes.open", "do": "launch", "bundle": "com.apple.mobilenotes", "app": "Notes"},
-        {"id": "notes.new", "do": "new_note"},
+        # Notes reopens where it was left (a folder list, a note, a draft's editor): its name, Folders or an editor
+        # proves it is in front.
+        {"id": "notes.open", "do": "launch", "bundle": "com.apple.mobilenotes", "app": "Notes",
+         "expect": ["Notes", "Folders"], "or_check": "note_editor", "expect_absent": SPOTLIGHT_WORDS},
+        # A new note is an empty editor with the keyboard up, not the list it was opened from.
+        {"id": "notes.new", "do": "new_note", "check": "note_editor", "expect_absent": SPOTLIGHT_WORDS},
         {"id": "notes.type", "do": "type", "text": NOTE_TEXT, "expect": [NOTE_TEXT]},
         {"id": "notes.delete", "do": "clear", "text": NOTE_TEXT, "expect_absent": [NOTE_TEXT]},
-        {"id": "notes.leave", "do": "home"},
+        {"id": "notes.leave", "do": "home", "check": "home_screen", "expect_absent": SPOTLIGHT_WORDS},
     ]},
     {"task": "safari", "steps": [
         {"id": "safari.open_url", "do": "open_url", "url": SAFE_URL, "app": "Safari",
          "expect": ["Example Domain", "for use in documentation"]},
-        {"id": "safari.leave", "do": "home"},
+        {"id": "safari.leave", "do": "home", "check": "home_screen", "expect_absent": SPOTLIGHT_WORDS},
     ]},
 ]
+
+
+def spotlight_visible(texts: Iterable[str]) -> bool:
+    """Spotlight is on screen (its section titles; an app's own search shows none of them)."""
+    words = " ".join(texts).lower()
+    return any(w.lower() in words for w in SPOTLIGHT_WORDS)
+
+
+def _search_word(text: str) -> bool:
+    # OCR reads the magnifier glyph as a letter or symbol: "Search", "Q Search", "@ Search".
+    words = _text(text).split()
+    return bool(words) and words[-1].lower() == "search" and len(words) <= 2
+
+
+def home_search_pill(items: Sequence[Dict[str, Any]], width: float, height: float) -> Optional[Dict[str, Any]]:
+    """The Home screen's Search pill (centred, above the dock), read off a screenshot. An app's search field is a
+    wide bar at the top or the bottom left, so it does not count."""
+    if width <= 0 or height <= 0:
+        return None
+    for i in items:
+        frame = i.get("frame") or []
+        if len(frame) != 4 or not _search_word(i.get("text", "")):
+            continue
+        cx, cy = center(frame)
+        if abs(cx - width / 2) < width * 0.12 and height * 0.6 < cy < height * 0.88:
+            return i
+    return None
+
+
+def home_screen_in_ocr(items: Sequence[Dict[str, Any]], width: float, height: float) -> bool:
+    """The Home screen: its Search pill, and no Spotlight and no keyboard."""
+    texts = [_text(i.get("text")) for i in items]
+    if spotlight_visible(texts) or keyboard_in_ocr(items):
+        return False
+    return home_search_pill(items, width, height) is not None
+
+
+def keyboard_in_ocr(items: Sequence[Dict[str, Any]]) -> bool:
+    """The onscreen keyboard: most of a letter row read as single letters."""
+    letters = {_text(i.get("text")).lower() for i in items if len(_text(i.get("text"))) == 1}
+    return len(letters & set("qwertyuiopasdfghjklzxcvbnm")) >= 12
+
+
+def search_field_in_ocr(items: Sequence[Dict[str, Any]], height: float) -> Optional[Dict[str, Any]]:
+    """The search field above the keyboard (its query, read at the field's left edge), when one is up."""
+    for i in items:
+        frame = i.get("frame") or []
+        if len(frame) == 4 and frame[0] < 70 and height * 0.5 < center(frame)[1] < height * 0.7:
+            return i
+    return None
+
+
+def note_editor_in_ocr(items: Sequence[Dict[str, Any]]) -> bool:
+    """A Notes editor ready for text: the keyboard and the formatting bar's Aa, and not the folder or note list."""
+    texts = [_text(i.get("text")) for i in items]
+    if spotlight_visible(texts) or any(t == "Folders" or t.endswith(" Note") or t.endswith(" Notes") for t in texts):
+        return False
+    return keyboard_in_ocr(items) and any(t == "Aa" for t in texts)
+
+
+def note_editor_in_tree(root: Optional[Dict[str, Any]]) -> bool:
+    """A Notes editor in the tree: the text view labelled Note."""
+    return any(n.get("type") == "TextView" and _text(n.get("label")) == "Note" for n in flatten(root))
+
 
 # Words that mean a passcode or password prompt is on screen: a keyboard driver must never type into one.
 # Phrases, not single words: Settings' own list shows "Face ID & Passcode" and "Passwords".
@@ -138,15 +210,24 @@ def _area(node: Dict[str, Any]) -> float:
     return float(f[2]) * float(f[3])
 
 
+# Letters Vision OCR reads as their Cyrillic or Greek look-alikes in Latin text ("cmux" came back as "сmux").
+_LOOKALIKES = str.maketrans("асеорхуіјѕкмнтвАСЕОРХУІЈЅКМНТВοαιкνρτ", "aceopxyijskmhtbACEOPXYIJSKMHTBoaiknpt")
+
+
+def _fold(text: str) -> str:
+    return _text(text).translate(_LOOKALIKES).lower()
+
+
 def find_in_ocr(items: Sequence[Dict[str, Any]], text: str, contains: bool = True) -> Optional[Dict[str, Any]]:
-    """The OCR item reading `text`: exact (case-insensitive) first, else one containing it."""
-    want = text.strip().lower()
-    exact = [i for i in items if _text(i.get("text")).lower() == want]
+    """The OCR item reading `text`: exact (case-insensitive, look-alike letters folded) first, else one containing
+    it."""
+    want = _fold(text)
+    exact = [i for i in items if _fold(i.get("text")) == want]
     if exact:
         return exact[0]
     if contains:
         for i in items:
-            if want in _text(i.get("text")).lower():
+            if want in _fold(i.get("text")):
                 return i
     return None
 
