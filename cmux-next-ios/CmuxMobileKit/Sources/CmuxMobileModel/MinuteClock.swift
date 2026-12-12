@@ -13,6 +13,10 @@ public final class MinuteClock {
     /// The time of the latest tick (launch, then each minute mark). Not
     /// rounded: a Mac seen 3 days before launch reads "3d", not "2d".
     public private(set) var now: Date
+    /// `now` for a surface clock, which is told of each tick and must not be a reader of `now`:
+    /// what reads `now` while a view's body runs is redrawn by the next tick, and a surface
+    /// clock is first made inside the body of the list that reads it.
+    @ObservationIgnored fileprivate private(set) var latest: Date
     @ObservationIgnored private var ticker: Task<Void, Never>?
     /// False for a held clock (tests): `setActive` never starts it.
     @ObservationIgnored private let ticks: Bool
@@ -22,6 +26,7 @@ public final class MinuteClock {
     /// `ticking: false` holds `now` (tests).
     public init(now: Date = Date(), ticking: Bool = true) {
         self.now = now
+        latest = now
         ticks = ticking
         if ticking { start() }
     }
@@ -46,6 +51,7 @@ public final class MinuteClock {
     /// A tick: the new time, for every reader of `now` and every surface clock that follows.
     /// The ticker's own step; a held clock's tests call it with a time.
     func tick(at date: Date) {
+        latest = date
         now = date
         surfaces.removeAll { $0() == nil }
         for surface in surfaces { surface()?.clockTicked() }
@@ -95,7 +101,11 @@ public final class SurfaceMinuteClock {
 
     public init(following clock: MinuteClock = .shared) {
         self.clock = clock
-        now = clock.now
+        // `latest`, not `now`: the Workspaces list makes its clock the first time its body reads
+        // it, and reading `now` there made that body a reader of the shared clock. The first
+        // minute mark after launch then ran the list's body again, shown or not (2026-12-12: once
+        // per launch, 21.5 ms inside a frame of a Chief conversation).
+        now = clock.latest
         clock.follow(self)
     }
 
@@ -117,7 +127,7 @@ public final class SurfaceMinuteClock {
     func hideAll() { showing.removeAll() }
 
     fileprivate func clockTicked() {
-        guard isShowing, now != clock.now else { return }
-        now = clock.now
+        guard isShowing, now != clock.latest else { return }
+        now = clock.latest
     }
 }

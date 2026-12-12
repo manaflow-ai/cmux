@@ -262,6 +262,24 @@ as lateness in something moving while nothing moved yet; and a long turn in the 
 would have been left out as its "response". A result from before carries no `cpuLead*`: the old rule
 stands for it.
 
+An open's response ends with the frame that shows the conversation, its commit included
+(`ChiefBenchOpenResponse`, 2026-12-12). A switch to the tab that kept the conversation is one stretch
+of work in two parts: the turn that puts the kept views back in the window, then UIKit's update of
+that refresh, which lays out, renders and commits. The recorder's frame callback can run between
+the two and found the conversation in the window there. One commit read two ways in two runs: a
+response frame of 68.1 ms and nothing late; or a response frame of 55.8 ms, an open of -7 ms (the
+callback had been waiting since before the request) and the commit's 18.4 ms as a late frame after
+the response. So a frame whose timestamp is before the request does not show the open, and the
+response ends with the frame after the first that does. `open-again` from before that date can carry
+one late frame that is this commit.
+
+`other pages' bodies` counts the SwiftUI body passes of the Workspaces page (its screen, list, rows
+and each row) while the phase ran, and `otherPages` in the result holds every count the list probe
+kept. Chief is the screen in every phase, so each pass is work inside a frame of the conversation
+for a page nobody sees. The opens have a few (the page is left by the tab switch); a pass anywhere
+else wants a reason. It is listed, not held to a target: the list still settles for a few seconds
+after launch in some runs (three passes in `top-tap`, one run of 2026-12-12, cause not found).
+
 `main late` is a rate over the phase's frames (`cpuSeconds`, first frame to last), and the phase's
 `seconds` is its wall time, which also holds the commands that begin and end it (5.0 s against 3.7 s
 in an open). Until 2026-12-10 the script took the response turn out of `rate × seconds`, which left
