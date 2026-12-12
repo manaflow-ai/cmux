@@ -5,7 +5,19 @@ import { MAIN_DOCK } from "../../src/agent-session/acpmux/composerSelectors";
 /// The composer's box, judged by where it paints.
 export const COMPOSER = `${MAIN_DOCK} .acpmux-composer-box`;
 
-export type FlowName = "send" | "thinking" | "compaction" | "compaction-steer" | "background" | "typing" | "reload";
+export type FlowName =
+  | "send"
+  | "thinking"
+  | "compaction"
+  | "compaction-steer"
+  | "background"
+  | "typing"
+  | "reload"
+  | "timestamp"
+  | "status"
+  | "shrink"
+  | "attachment"
+  | "since";
 export const FLOWS: FlowName[] = [
   "send",
   "thinking",
@@ -14,6 +26,16 @@ export const FLOWS: FlowName[] = [
   "background",
   "typing",
   "reload",
+  // The rest of the transcript-jump class (Leo, 2026-12-12: "there are many more cases like this, esp
+  // with the "new" line break thing and centered timestamps that we nede to catch."): a centered
+  // timestamp line arriving with a prompt sent hours after the last answer, tool status rows
+  // starting and finishing, the composer shrinking line by line at rest, an attachment chip
+  // coming and going, and the New line drawn on a return and dissipating.
+  "timestamp",
+  "status",
+  "shrink",
+  "attachment",
+  "since",
 ];
 /// Per flow: the worst stray move (px), the composer's move over a step (px) and Chromium's
 /// layout-shift score. A budget only comes down: a fix that lowers a flow's number lowers its row.
@@ -28,6 +50,11 @@ export const BUDGET: Record<FlowName, { stray: number; composer: number; cls: nu
   // from a bottom that stays put while the rows above follow as one.
   typing: { stray: 1, composer: 1, cls: 0.01 },
   reload: { stray: 1, composer: 1, cls: 0.01 },
+  timestamp: { stray: 1, composer: 1, cls: 0.01 },
+  status: { stray: 1, composer: 1, cls: 0.01 },
+  shrink: { stray: 1, composer: 1, cls: 0.01 },
+  attachment: { stray: 1, composer: 1, cls: 0.01 },
+  since: { stray: 1, composer: 1, cls: 0.01 },
 };
 /// Where base already shifts, the measured worst stands until a fix lowers it (a ratchet, per engine).
 /// WebKit, send, reply: the live "Thinking" row strays when the first reply chunk replaces it, on some
