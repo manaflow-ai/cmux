@@ -22,8 +22,9 @@ Per round, from the relaunch request (t0):
 Writes DIR/report.json and prints UPDATE-HANDOFF {json} (the medians, and per arm the rounds with a blank pane).
 `--shots` records every round as a video into DIR/shots-<arm>-<n>/ through CuaDriver: a fleet step's own
 screencapture holds no Screen Recording grant, so its pictures show only the desktop (tab_switch_capture.py). A Mac
-where CuaDriver cannot record prints `SHOTS-CANNOT reason` and the round still measures; one without ffprobe leaves
-blank_pane_ms out (``update-handoff-bench.py --blank DIR`` reads the videos again where it is). Each round also keeps
+where CuaDriver cannot record prints `SHOTS-CANNOT reason` and the round still measures; one without ffprobe reads
+the luma from AVFoundation (blank-frames.swift) instead. Every round first brings workspace-1 (a New Tab page, a
+browser pane) to the front and records it as `scene`. Each round also keeps
 the relaunched copy's launch marks (`debug.timings`), so a blank pane names what drew late.
 """
 import argparse, json, os, signal, statistics, subprocess, sys, time
@@ -46,13 +47,16 @@ def blank_pane(video):
     """Milliseconds of `video` whose page area is one even color (``PAGE_AREA``, ``BLANK_SPREAD``), and the spans; None
     without ffprobe or a readable video. The recording keeps a frame only when the screen changed, so each frame counts
     until the next one."""
-    if not FFPROBE or not os.path.exists(video):
+    if not os.path.exists(video):
         return None
     x, y, x2, y2 = PAGE_AREA
-    crop = f"crop=iw*{x2 - x}:ih*{y2 - y}:iw*{x}:ih*{y}"
-    out = subprocess.run([FFPROBE, "-v", "error", "-f", "lavfi", f"movie={video},{crop},signalstats", "-show_entries",
-                          "frame=pts_time:frame_tags=lavfi.signalstats.YMIN,lavfi.signalstats.YMAX", "-of", "csv=p=0"],
-                         capture_output=True, text=True)
+    if FFPROBE:
+        crop = f"crop=iw*{x2 - x}:ih*{y2 - y}:iw*{x}:ih*{y}"
+        out = subprocess.run([FFPROBE, "-v", "error", "-f", "lavfi", f"movie={video},{crop},signalstats", "-show_entries",
+                              "frame=pts_time:frame_tags=lavfi.signalstats.YMIN,lavfi.signalstats.YMAX", "-of", "csv=p=0"],
+                             capture_output=True, text=True)
+    else:  # a fleet Mac has no ffprobe: the same numbers from AVFoundation (blank-frames.swift)
+        out = subprocess.run([blank_frames(), video, *map(str, PAGE_AREA)], capture_output=True, text=True)
     frames = []
     for line in out.stdout.splitlines():
         parts = line.split(",")
@@ -70,6 +74,36 @@ def blank_pane(video):
     if start is not None:
         spans.append((start, frames[-1][0]))
     return {"ms": round(sum(b - a for a, b in spans) * 1000), "spans_s": [[round(a, 3), round(b, 3)] for a, b in spans]}
+
+
+def blank_frames():
+    """blank-frames.swift built once next to this script's run (its luma per frame, for blank_pane)."""
+    binary = os.path.join(os.environ.get("TMPDIR", "/tmp"), "update-handoff-blank-frames")
+    if not os.path.exists(binary):
+        subprocess.run(["swiftc", "-O", "-o", binary, os.path.join(HERE, "blank-frames.swift")], check=True)
+    return binary
+
+
+def show_browser_scene(bench):
+    """A fresh profile opens on Home or on workspace-1 (its New Tab, a Chromium page) by chance: every round relaunches
+    with workspace-1 in front, so each round pictures a browser pane. The scene the round had, from `debug.focus`."""
+    listed = bench.rpc("workspace.list", timeout=10)
+    rows = (listed.get("workspaces") if isinstance(listed, dict) else listed) or []
+    target = next((w for w in rows if isinstance(w, dict) and w.get("kind") != "home"
+                   and not str(w.get("title") or w.get("name") or "").lower().startswith("chief")), None)
+    if target and target.get("id"):
+        bench.rpc("action.run", {"action": "workspace.select", "origin": "script", "focus": True,
+                                 "target": f"workspace:{target['id']}", "args": {}}, timeout=30)
+    deadline = time.time() + 10
+    while True:
+        windows = (bench.rpc("debug.focus", timeout=10) or {}).get("windows") or []
+        front = next((w.get("workspace") for w in windows if w.get("is_key")), None) or (windows[0].get("workspace") if windows else None)
+        if not target or front == target.get("id") or time.time() > deadline:
+            break
+        time.sleep(0.2)
+    time.sleep(1.5)  # the New Tab page paints and its picture saver has a frame
+    return {"workspace": front, "browser": bool(target) and front == target.get("id"),
+            "title": (target or {}).get("title") or (target or {}).get("name")}
 
 
 def build_sampler(out):
@@ -166,6 +200,8 @@ def one_round(app, arm, n, out, sampler, shots, seconds):
     bench = BenchApp(app, out=os.path.join(out, f"{arm}-{n}"), env=env, launch="launchservices", teardown=False)
     bench.launch()
     time.sleep(3)  # the launch settles: restore, pages
+    scene = show_browser_scene(bench)
+    print(f"SCENE {arm} {n} {json.dumps(scene)}", flush=True)
     identity = bench.rpc("system.identify", timeout=10)
     old_pid = int(identity["pid"]) if isinstance(identity, dict) and identity.get("pid") else bench.process.pid
     proc = subprocess.Popen([sampler, executable, str(seconds)], stdout=subprocess.PIPE, text=True)
@@ -195,7 +231,7 @@ def one_round(app, arm, n, out, sampler, shots, seconds):
     if isinstance(timings, dict) and isinstance(timings.get("launch_ms_since_process_start"), dict):
         zero = (timings.get("process_start_epoch_ms") or 0) / 1000 - t0
         result["new_copy_marks_ms"] = {k: round(v + zero * 1000) for k, v in timings["launch_ms_since_process_start"].items()}
-    result.update({"round": n, "arm": arm, "answer": answer, "samples": samples, "t0": t0, "old_pid": old_pid, "blank": blank})
+    result.update({"scene": scene, "round": n, "arm": arm, "answer": answer, "samples": samples, "t0": t0, "old_pid": old_pid, "blank": blank})
     print(f"round {n} {arm}: " + " ".join(f"{k}={result[k]}" for k in KEYS), flush=True)
     end_all(executable)
     return result
@@ -233,7 +269,12 @@ def main():
         medians[arm] = {k: (statistics.median(v) if (v := [r[k] for r in mine if r[k] is not None]) else None) for k in KEYS}
         medians[arm]["rounds"] = len(mine)
         medians[arm]["rounds_with_gap"] = sum(1 for r in mine if (r["no_window_ms"] or 0) > 0)
-        medians[arm]["rounds_with_blank_pane"] = sum(1 for r in mine if (r["blank_pane_ms"] or 0) > 0)
+        # A round with no reading is unmeasured, never "not blank": null unless every round was read.
+        read = [r["blank_pane_ms"] for r in mine if r["blank_pane_ms"] is not None]
+        medians[arm]["rounds_blank_measured"] = len(read)
+        medians[arm]["rounds_with_blank_pane"] = sum(1 for v in read if v > 0) if len(read) == len(mine) else None
+        medians[arm]["blank_pane_ms_median_when_blank"] = statistics.median([v for v in read if v > 0]) if any(v > 0 for v in read) else 0
+        medians[arm]["rounds_browser_in_front"] = sum(1 for r in mine if (r.get("scene") or {}).get("browser"))
     with open(os.path.join(args.out, "report.json"), "w") as f:
         json.dump({"medians": medians, "rounds": rounds}, f, indent=1)
     print("UPDATE-HANDOFF " + json.dumps(medians), flush=True)
