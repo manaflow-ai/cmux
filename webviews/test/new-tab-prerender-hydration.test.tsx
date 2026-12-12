@@ -562,9 +562,9 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
       bridge: "cmuxPage",
       context: {
         template: "minimal",
-        home: "/Users/leo",
-        host: "cosmic-gray",
-        start: { cwd: "/Users/leo/Projects/cmux" },
+        home: "/Users/dev",
+        host: "dev-mac",
+        start: { cwd: "/Users/dev/Projects/cmux" },
         lastAgent: "claude",
         lastPicks: {
           global: { harness: "claude", model: "claude-opus-4-6" },
@@ -595,7 +595,7 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
 
     const strip = doc.querySelector("#nt-boot .nt-above .acpmux-composer-strip");
     expect(strip?.textContent).toContain("cmux");
-    expect(strip?.textContent).toContain("cosmic-gray");
+    expect(strip?.textContent).toContain("dev-mac");
 
     const foot = doc.querySelector("#nt-boot .nt-foot");
     expect(foot?.textContent).toContain("Opus 4.6");

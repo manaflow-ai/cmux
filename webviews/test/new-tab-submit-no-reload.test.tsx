@@ -19,8 +19,8 @@ describe("New Tab prompt submit transitions directly to chat without unloading/r
         }
         return undefined;
       },
-      cwd: "/Users/leo/Projects/cmux",
-      chatCwd: "/Users/leo/Projects/cmux",
+      cwd: "/Users/dev/Projects/cmux",
+      chatCwd: "/Users/dev/Projects/cmux",
       leave: (sent) => {
         leftPayloads.push(sent);
       },
@@ -29,7 +29,7 @@ describe("New Tab prompt submit transitions directly to chat without unloading/r
       runShell: () => {},
     });
 
-    await actions.onAsk("claude", "fix the bug", "/Users/leo/Projects/cmux", "claude-opus-4-6");
+    await actions.onAsk("claude", "fix the bug", "/Users/dev/Projects/cmux", "claude-opus-4-6");
     expect(leftPayloads).toEqual([{ text: "fix the bug", attachments: [] }]);
 
     leftPayloads.length = 0;
