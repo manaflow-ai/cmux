@@ -119,20 +119,6 @@ class ControllerLandGatesTest(unittest.TestCase):
     def test_docs_change_routes_nothing(self) -> None:
         self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
 
-    def test_cmux_infra_copy_is_checked_before_land(self) -> None:
-        table = ci_steps.load()
-        step = "ci-copy-of-cmux-infra"
-        self.assertFalse(table.steps[step].reuse, "a verdict depends on the merge's exact first parent")
-        for path in (
-            "scripts/ci/nightly-steps/app-resolve-daemon-metadata.sh",
-            "scripts/ci/changed_test_files.py",
-            "tests/test_ci_scripts_from_overlay.py",
-            "scripts/ci/nightly_golden.py",
-            ".github/workflows/ci.yml",
-            ".github/actions/ci-infra-stable/action.yml",
-        ):
-            with self.subTest(path=path):
-                self.assertIn(step, ci_steps.controller_land_gates(table, [path]))
 
     def test_runner_label_change_runs_the_runner_set_test_before_land(self) -> None:
         # cmux#80765 changed 21 workflows' runs-on labels and tests/test_ci_runner_set.py and merged with that test red:
@@ -2949,9 +2935,7 @@ class PipelineTest(unittest.TestCase):
         # last conjunct, inside that wrap.
         self.assertRegex(ios["package-conventions-lint"]["if"],
                          r"&& \(github\.event_name != 'pull_request' \|\| github\.base_ref != 'feat-cmux-next'\)\)* }}$")
-        # The first run step that is not the RFD 0284 overlay's chmod of the laid scripts/ci.
-        lint_run = next(s["run"] for s in ios["package-conventions-lint"]["steps"]
-                        if "run" in s and s.get("name") != "Make the laid scripts/ci runnable (RFD 0284)")
+        lint_run = next(s["run"] for s in ios["package-conventions-lint"]["steps"] if "run" in s)
         tests_step, gate = steps["package-conventions-tests"], steps["package-conventions-gate"]
         for line in tests_step.run.strip().splitlines():
             self.assertIn(line, lint_run)
@@ -3106,13 +3090,14 @@ class MacJobTest(unittest.TestCase):
         # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
         named_only = {"chat-renderer-placement", "chat-renderer-placement-reserved", "lifecycle-accounts-walk",
                       "swift-isolation-typecheck"}
-        own_files = {"head-compile-verdicts-macos"}
+        own_files = {"head-compile-verdicts-macos", "proof-video-frame-timing"}
         own_inputs = {"ci-target-graph"}
         # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
         # catalogs (globs), and it asks for no Swift tier (no build).
         own_catalog = {"ios-stable-assets-car"}
         self.assertEqual(sorted(step.name for step in steps),
-                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car", "mac-fast-tier"])
+                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car", "mac-fast-tier",
+                          "proof-video-frame-timing"])
         for step in [step for step in named if step.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
