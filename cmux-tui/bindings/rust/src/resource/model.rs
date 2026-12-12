@@ -62,6 +62,14 @@ pub struct WorkspaceSnapshot {
     pub name: String,
     pub index: u32,
     pub focused: bool,
+    #[serde(default, deserialize_with = "deserialize_optional_non_null")]
+    pub pinned: Option<bool>,
+    #[serde(default)]
+    pub group_id: Option<String>,
+    #[serde(default)]
+    pub group_name: Option<String>,
+    #[serde(default)]
+    pub sidebar_position: Option<u32>,
     #[serde(default)]
     pub extra: BTreeMap<String, Value>,
 }
