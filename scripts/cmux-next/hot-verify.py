@@ -870,6 +870,9 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     changed = changed_paths(repo, fork, head)
     # The change's own paths, for the look's flow (look_flow.select): what the PR touches picks what the look drives.
     out["changed"] = list(changed)
+    # The flow the look will run (None: the generic walk): the hot-verify client refuses a recorded flow look
+    # without --video before it queues one (video_refusal).
+    out["flow"] = planned_flow(changed)
     web += [path for path in webview_routed(rules, changed) if path not in web]
     helpers = left.pop(LEFT_HELPERS, [])
     for kind, paths in left.items():
@@ -2158,8 +2161,10 @@ def seed_github_refs_wasm(tree: Path, run=subprocess.run) -> None:
         env = {**os.environ, **GITHUB_REFS_PROFILE, "CARGO_TARGET_DIR": str(target)}
         triple = "wasm32-unknown-unknown"
         if shutil.which("rustup"):
-            run(["rustup", "target", "add", triple], cwd=scratch, env=env, capture_output=True, text=True,
-                timeout=APPLY_SECONDS)
+            # The helper reads the installed list first: a target already there reaches no network.
+            helper = Path(__file__).resolve().parents[2] / "scripts/lib/rust-targets.sh"
+            run(["bash", "-c", 'source "$1" && ensure_rust_targets "$2"', "_", str(helper), triple],
+                cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
         done = run(["cargo", "build", "--manifest-path", str(scratch / "Cargo.toml"), "--release", "--target", triple],
                    cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
         if done.returncode != 0:
@@ -3034,6 +3039,26 @@ def make_flow_gif(mp4: Path, gif: Path) -> str | None:
     return why
 
 
+def planned_flow(changed) -> str | None:
+    """The name of the flow CHANGED's paths pick (look_flow.select), None for the generic walk or a broken flow file
+    (choose_flow says that one in the receipt)."""
+    try:
+        flow, _ = look_flow.select(look_flow.load_flows(), list(changed or []))
+    except look_flow.FlowError:
+        return None
+    return flow["name"] if flow else None
+
+
+def video_refusal(flow: dict | None, no_video: bool) -> str | None:
+    """Why a look must not start: a FLOW (its proof is the before and after video and GIF) with --no-video. Said
+    before the copy launches, not as flow_pass's error after every step ran (cmux#77990, 2026-12-11: "flow before:
+    no video and no GIF (--no-video)" at the end of a whole look)."""
+    if flow is None or not no_video:
+        return None
+    return (f"flow {flow['name']}: a flow's proof is its before and after video and GIF, and --no-video records "
+            "neither: look again with the video (`cmux-ci hot-verify PR --look --record --video`)")
+
+
 def choose_flow(args, planned: dict, kit, scratch: Path):
     """The look's flow and steps: (flow or None, steps, info), info being the receipt's `flow` record
     {name, matched_paths, steps_source, gif, errors}. --state's steps win; else the flow whose paths match what the
@@ -3206,6 +3231,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     kit = load_kit(args.kit)
     scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
+    refused = video_refusal(flow, getattr(args, "no_video", False))
+    if refused:
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise Usage(refused)
     receipt["flow"] = flow_info
     route_steps, receipt["route"] = route_plan(planned, flow_info)
     engine = steps_engine(args.state)

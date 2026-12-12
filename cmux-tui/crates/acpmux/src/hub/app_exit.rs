@@ -10,8 +10,12 @@
 //! hears the kernel's exit event, with no polling and no thread of its own. Once none of them runs,
 //! the chat's row reads `disconnected` until a live process for its conversation is listed again
 //! (the bridge's scan of a new entry, or `register --renew`). Only an exit does it: a stopped or
-//! starved app has not exited and stays as it was. The state is the daemon's memory of the kernel's
-//! word, never written to the store: a restarted daemon reads it again from the registry.
+//! starved app has not exited and stays as it was. The state is the daemon's memory of the
+//! kernel's word, never written to the store: a restarted daemon reads it again from the registry.
+//!
+//! The other way round, a chat that reads closed while a live process runs its conversation
+//! (closed in an earlier run, or by nobody on record) reopens once that process is followed, and
+//! its watch goes on ([`Hub::reopen_live_app_chat`]).
 //!
 //! A chat is followed only when the registry names its process: the bridge's listing and
 //! `register` pass the pid, and a chat restored from the store has the `origin.pid` tag they set.
@@ -80,15 +84,67 @@ impl Hub {
                 .filter(|p| p.session_id == conversation)
                 .and_then(|p| Some((p.pid, Some(crate::owner_exit::process_start(p.pid)?))));
             tracing::debug!(chat, pid, live = ?live, "following the watched app");
-            seen(&hub, &chat, live, &runtime);
+            // When the registry dates the process (`startedAt`, ms): a close before it was the
+            // last run's, and this run reopens the chat (`reopen_for_live_app`).
+            let started = live.and_then(|_| crate::claude_peers::started_at(&config, pid));
+            if seen(&hub, &chat, live, &runtime) {
+                reopen_for_live_app(&hub, &chat, started, &runtime);
+            }
         }));
     }
+
+    /// A closed watched chat whose conversation a live Claude Code process runs again reads open:
+    /// a session is working, waiting, done or errored, never closed while it runs (Leo,
+    /// 2026-12-04: "im not sure why you keep showing as unreachable", of a coordinator that ran
+    /// in a cmux terminal for a day while its registered chat read closed, so `acpmux ls`,
+    /// `register --list`, the sidebar and every agent that asked read it as gone). Only a close
+    /// from before the process started (`started`, the registry's `startedAt`), or one nobody
+    /// recorded, is undone: a person's stop during this run stands. The watch starts again from
+    /// where it stopped, so the turns the process ran while the chat read closed show.
+    fn reopen_live_app_chat(self: &Arc<Self>, session: &Arc<Session>, started: Option<u64>) {
+        if session.status() != SessionStatus::Closed {
+            return;
+        }
+        // A chat that moved to another machine runs there, not here.
+        let (moved, close_at) =
+            session.read_meta(|m| (m.moved_to.is_some(), m.close.as_ref().map(|c| c.closed_at)));
+        if moved {
+            return;
+        }
+        if let Some(closed_at) = close_at
+            && started.is_none_or(|started| closed_at >= started)
+        {
+            return;
+        }
+        let stops = session.stops.load(std::sync::atomic::Ordering::SeqCst);
+        if self.reopen(session, stops) {
+            tracing::info!(chat = %session.id, "a live app runs the closed chat again: reopened");
+            self.start_watch(session);
+            self.events.row_changed(session);
+        }
+    }
+}
+
+/// Reopens `chat` on the runtime when a live process for its conversation was just armed
+/// ([`Hub::reopen_live_app_chat`]).
+fn reopen_for_live_app(
+    hub: &Weak<Hub>,
+    chat: &str,
+    started: Option<u64>,
+    runtime: &tokio::runtime::Handle,
+) {
+    let (hub, chat) = (hub.clone(), chat.to_owned());
+    drop(runtime.spawn(async move {
+        let Some(hub) = hub.upgrade() else { return };
+        let Some(session) = hub.session_by_id(&chat) else { return };
+        hub.reopen_live_app_chat(&session, started);
+    }));
 }
 
 /// Records what the registry said of `chat`'s process: `live` is armed when new; with none live
 /// and none followed, the chat's app is gone (a restored chat whose app exited while the daemon
-/// was down).
-fn seen(hub: &Weak<Hub>, chat: &str, live: Option<Proc>, runtime: &tokio::runtime::Handle) {
+/// was down). True when `live` names a running process: the chat's conversation runs now.
+fn seen(hub: &Weak<Hub>, chat: &str, live: Option<Proc>, runtime: &tokio::runtime::Handle) -> bool {
     let (arm, changed) = {
         let mut map = followed();
         let f = map.entry(chat.to_owned()).or_default();
@@ -101,7 +157,7 @@ fn seen(hub: &Weak<Hub>, chat: &str, live: Option<Proc>, runtime: &tokio::runtim
     if changed {
         tell(hub, chat, runtime);
     }
-    let Some((pid, start)) = arm else { return };
+    let Some((pid, start)) = arm else { return live.is_some() };
     let on_exit = {
         let (hub, chat, runtime) = (hub.clone(), chat.to_owned(), runtime.clone());
         move || exited(&hub, &chat, (pid, start), &runtime)
@@ -113,6 +169,7 @@ fn seen(hub: &Weak<Hub>, chat: &str, live: Option<Proc>, runtime: &tokio::runtim
             f.procs.remove(&(pid, start));
         }
     }
+    true
 }
 
 /// The exit watcher heard `proc` exit (on its thread: nothing here blocks).
