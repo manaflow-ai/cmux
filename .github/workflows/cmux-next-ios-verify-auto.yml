@@ -641,6 +641,7 @@ jobs:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
     permissions:
       actions: write
+      pull-requests: read
     concurrency:
       group: cmux-ios-verify-auto-catch-up
       cancel-in-progress: ${{ github.event_name != 'push' }}
@@ -657,6 +658,7 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-actions: write
+          permission-pull-requests: read
 
       - name: Rerun the requests a spent rate limit refused
         env:
@@ -702,11 +704,12 @@ jobs:
           # 46272706316 on #54206 at 514f6cb4, 11-29 14:25Z, cmux18-glaeda-15 short of disk) was rerun by nothing, so
           # cmux/ios-fast sat pending with both simulator steps passed. The verify ends green on every PR outcome
           # (a posted record, a park, a detach, a base-merge-first), so a red one is infrastructure: rerun the newest
-          # red verify of each pull request head, three attempts at most. A rerun at a moved head skips itself.
+          # red verify of each current pull request head, three attempts at most.
           vruns="$(gh api -X GET "repos/$REPO/actions/workflows/cmux-next-ios-verify-auto.yml/runs" \
             -f event=workflow_dispatch -f created=">=$since" -f per_page=100 \
             --jq '.workflow_runs[] | [.id, .display_title, (.conclusion // "-"), .run_attempt] | @tsv')" || vruns=""
           declare -A vseen=()
+          verify_title='^cmux ios verify #([0-9]+) at ([0-9a-f]{40})$'
           v=0
           while IFS=$'\t' read -r id title conclusion attempt; do
             [[ -n "$id" && "$title" == "cmux ios verify #"* && -z "${vseen[$title]:-}" ]] || continue
@@ -738,6 +741,20 @@ jobs:
                 echo "- verify job $job of $id ($title, attempt $attempt) waits ${wait_s}s more before its rerun" >> "$GITHUB_STEP_SUMMARY"
                 continue
               fi
+            fi
+            # The rerun takes the PR's verify concurrency group before its own head check can run.
+            # A stale rerun can cancel the current verify even when the stale job would skip.
+            [[ "$title" =~ $verify_title ]] || continue
+            pr="${BASH_REMATCH[1]}"
+            sha="${BASH_REMATCH[2]}"
+            if ! live="$(gh api "repos/$REPO/pulls/$pr" \
+                 --jq '[.state, .head.sha, .base.ref, .head.repo.full_name] | @tsv' 2>/dev/null)"; then
+              echo "::warning title=cmux ios verify (auto)::could not read pull request #$pr; deferred rerun of $id"
+              continue
+            fi
+            if [[ "$live" != $'open\t'"$sha"$'\tfeat-cmux-next\t'"$REPO" ]]; then
+              echo "- skipped verify job $job of $id ($title): no longer the current open head" >> "$GITHUB_STEP_SUMMARY"
+              continue
             fi
             if gh run rerun "$id" --job "$job" --repo "$REPO"; then
               v=$((v + 1))
