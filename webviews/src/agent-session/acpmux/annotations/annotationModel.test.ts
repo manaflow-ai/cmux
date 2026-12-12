@@ -143,6 +143,25 @@ test("pending annotations keep one running number across sends and reset when ci
   resetAnnotationStore();
 });
 
+test("sent rows keep their original numbers while the next pending sequence resets", () => {
+  resetAnnotationStore();
+  const first: ResponseAnnotation = { id: "sent-1", text: "first", source };
+  const second: ResponseAnnotation = { id: "sent-2", text: "second", source };
+  const third: ResponseAnnotation = { id: "sent-3", text: "third", source };
+  const next: ResponseAnnotation = { id: "sent-next", text: "next", source };
+  trackSentAnnotations("sent-chat", [first]);
+  trackSentAnnotations("sent-chat", [second]);
+  trackSentAnnotations("sent-chat", [third]);
+  expect(numberedAnnotations([first, second, third], "sent-chat", false).map((item) => item.number)).toEqual([1, 2, 3]);
+  markAnnotationAnswered(1, first.id);
+  markAnnotationAnswered(2, second.id);
+  markAnnotationAnswered(3, third.id);
+  trackSentAnnotations("sent-chat", [next]);
+  expect(numberedAnnotations([first, second, third], "sent-chat", false).map((item) => item.number)).toEqual([1, 2, 3]);
+  expect(numberedAnnotations([next], "sent-chat", false).map((item) => item.number)).toEqual([1]);
+  resetAnnotationStore();
+});
+
 test("the prompt carries its running index for the agent", () => {
   resetAnnotationStore();
   const first: ResponseAnnotation = { id: "prompt-1", text: "first", source };
