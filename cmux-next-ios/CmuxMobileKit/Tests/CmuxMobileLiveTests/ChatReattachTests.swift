@@ -224,6 +224,8 @@ import Testing
         #expect(attaches.count == 1)
         #expect(Self.number(try #require(attaches.first).params, "afterSeq") == 5)
         #expect(attaches.first?.params["maxBytes"] != nil)
+        // Read as an open's page: a streamed reply's chunks joined.
+        #expect(attaches.first?.params["joinChunks"] as? Bool == true)
         #expect(requests.count("_acpmux/events") == 0)
         #expect(source.lastReattach == ChatReattach(state: .reread, trigger: .kept, reread: .keptTooOld, requests: 1, records: 400, behind: 4995))
     }

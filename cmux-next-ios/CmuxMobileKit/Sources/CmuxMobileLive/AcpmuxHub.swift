@@ -2281,7 +2281,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let generation = generation
         // A chat with nothing yet opens; one that holds records catches up, and says how.
         reattach = lastSeq > 0
-            ? (said: ChatReattach(state: .resumed, trigger: keptRestored ? .kept : trigger), began: ContinuousClock.now)
+            ? (said: ChatReattach(state: .resumed, trigger: keptRestored && trigger == .link ? .kept : trigger), began: ContinuousClock.now)
             : nil
         // The task holds the source only between its requests, never across one: a chat
         // nobody keeps goes away while a page is read, and its deinit cancels the read.
@@ -2431,6 +2431,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     params["beforeSeq"] = .number(tailBeforeSeq)
                     params["maxBytes"] = .number(Double(openBytes))
                     params["toolOutputMaxBytes"] = .number(Double(toolOutputMaxBytes))
+                    // The page a kept copy may open on is read as an open's: a streamed reply's
+                    // chunks joined, so they take no slot of `limit` each and the page starts at a
+                    // prompt as often as an open's does. Each joined record holds only chunks after
+                    // `afterSeq` (the scan ends there), so it goes on from where the kept copy ends.
+                    if read.fromKept { params["joinChunks"] = .bool(true) }
                 }
             }
             out.result = try await request("_acpmux/attach", params)
@@ -2548,13 +2553,19 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             reattach?.said.reread = .keptTooOld
             // The kept turns stay until the newest page is read (`staleKept`).
             staleKept = "too old"
-            guard pages.opensOnPage, pages.failure == nil else { return true }
-            // It is here already: applied below as an open's, in this turn.
+            guard pages.opensOnPage else { return true }
+            // It is here already: applied below as an open's, in this turn. A read that failed
+            // after it (its turn's prompt) applies nothing and is tried again as any failed attach.
             read = CatchUpRead(sessionID: read.sessionID, after: 0)
         }
         // The newest page that replaces what the chat shows is here: the old turns go and it is
         // applied in this turn. A failed read keeps them, and the retry reads the page again.
-        if let why = staleKept, read.firstAttach, pages.failure == nil { dropKept(because: why) }
+        if let why = staleKept, read.firstAttach, pages.failure == nil {
+            // Said of this catch-up too when an earlier one found it (a link drop or a failed
+            // read between them).
+            if reattach?.said.reread == nil { reattach?.said.reread = why == "rewound" ? .rewound : .keptTooOld }
+            dropKept(because: why)
+        }
         // The Mac's log now ends before records this chat applied: its machine came back from a
         // hard stop on what it had synced (a Cloud machine's power loss, a disk restored on
         // resume), and its new records reuse the seqs of the lost ones. Every record up to
