@@ -37,6 +37,15 @@ extension AppServices {
         return showRevealed(tab.id, in: pane, workspace: workspace, intent: intent)
     }
 
+    /// Shows workspace `id` with its selected tab, as ``revealTab(_:intent:)`` shows a tab; false when the active window shows it.
+    func revealWorkspace(_ id: String, intent: WindowActivation.Intent = .raise) -> Bool {
+        if let shown = windows.active?.state, shown.workspaceID == id, shown.page == nil { return false }
+        guard let workspace = machines.workspace(id: id)?.0, let window = windows.reveal(workspaceID: id) else { return false }
+        show(in: window, workspace: workspace, pane: nil, tab: nil)
+        if let nsWindow = window.window { showJumpWindow(nsWindow, intent) }
+        return true
+    }
+
     /// Shows `tabID` in `pane`; a changed tab is timed (`debug.tab_switch`) in ``show(in:workspace:pane:tab:)``.
     private func showRevealed(_ tabID: String, in pane: PaneModel, workspace: WorkspaceModel, intent: WindowActivation.Intent) -> Bool {
         guard let window = windows.reveal(workspaceID: workspace.id) else { return false }

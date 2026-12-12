@@ -65,11 +65,17 @@ extension LocationTrailService {
         return title(of: tab, in: services.daemon(for: pane).store.workspace(containing: pane.handle))
     }
 
-    /// Whether the location's tab exists on a connected machine now.
-    func isAvailable(_ location: HistoryLocation) -> Bool {
+    /// Whether the location is a place now: its top page, its tab, or its open workspace (``HistoryLocation/isOpenWorkspaceStep(scope:openOn:shown:)``).
+    func isAvailable(_ location: HistoryLocation) -> Bool { isAvailable(location, shown: trail.current?.location) }
+
+    /// ``isAvailable(_:)`` as seen from `shown`, read before a Back or Forward moves the trail.
+    func isAvailable(_ location: HistoryLocation, shown: HistoryLocation?) -> Bool {
         if let page = location.page { return TopPageRoute(rawValue: page).map(hasPage) ?? false }
-        return services.locateTab(location.key.tab, onMachine: location.key.machine) != nil
+        return services.locateTab(location.key.tab, onMachine: location.key.machine) != nil || isOpenWorkspaceStep(location, shown: shown)
     }
+
+    func isOpenWorkspaceStep(_ step: HistoryLocation, shown: HistoryLocation?) -> Bool {
+        step.isOpenWorkspaceStep(scope: stepScope, openOn: services.machines.workspace(id: step.workspace)?.1.machineID, shown: shown) }
 
     /// Whether the location's tab is an agent chat now (Go Back One Session's steps).
     func isAgentSession(_ location: HistoryLocation) -> Bool {
