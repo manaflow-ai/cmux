@@ -1295,6 +1295,8 @@ function TranscriptView({
   // `scroll` events also fire for layout-driven scrollTop writes. Keep the user's intent in a ref so
   // they cannot turn a pinned transcript into a one-frame jump when the composer height changes.
   const followingRef = useRef(true);
+  /// Blank room held under the rows as of the last pass (roomUnder.ts `heldBlank`, plus a held end): read by `riseFirst`.
+  const blankUnderRef = useRef(0);
   /// The current gesture's upward wheel travel (`nudgeAtEnd`), when it last moved, and the followed
   /// scroll offset it started from (so slow upward scrolling past the deadband always releases follow).
   const endNudge = useRef<{ up: number; at: number; base: number | undefined }>({
@@ -2137,6 +2139,10 @@ function TranscriptView({
     const riseFirst = (rise: number) => {
       const view = ref.current;
       if (!view || !followingRef.current || jumpTarget.current !== undefined || Math.abs(rise) < 0.5) return false;
+      // Blank room held under the rows (a tail's give-back, a held end) eats the change first: riding the
+      // whole rise would move the rows up, then back down as the room lands (Leo, 2026-12-12: "the layout
+      // moves as one, not multiple motions"; detector: layout/oneMotion.ts `judgeOneMotion`).
+      if (blankUnderRef.current > 0.5) return false;
       if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
       if (view.scrollHeight - view.clientHeight < Math.abs(rise) + 1) return false;
       const stack = dock.getBoundingClientRect();
@@ -4482,6 +4488,9 @@ function TranscriptView({
   const lift = unheldLift - sendHeldPx;
   rowsEndRef.current = rowsEnd;
   const totalHeight = under.total;
+  useLayoutEffect(() => {
+    blankUnderRef.current = heldBlank(under) + Math.max(0, under.total - under.rowsEnd);
+  });
   const layout = useMemo(() => ({ ...measured.layout, totalHeight }), [measured, totalHeight]);
   // Each commit records what this pass kept for the reader (`readerKept`) and whether it followed.
   useLayoutEffect(() => {

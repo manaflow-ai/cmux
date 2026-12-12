@@ -166,6 +166,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
   // The reader's wheel over a rise of the rows with the prompt field (listDockMotion.ts).
   const [riseView] = useState(() => ({
     follows: () => engine.following,
+    slack: () => engine.blankUnder,
     moveBy: (delta: number) => engine.moveBy(delta),
   }));
   const stack = useListDock(dock, scroller, sessionId, queueIds, riseView);

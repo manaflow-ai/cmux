@@ -297,7 +297,7 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         // fixed-wait: the send's motion and the turn's end come to rest.
         await page.waitForTimeout(1500);
         await field.click();
-        const results = [];
+        const results: Awaited<ReturnType<typeof judge>>[] = [];
         // Lines typed, then taken back, at a person's pace: each line its own change.
         await probe(page);
         for (const line of ["One", "Two", "Three"]) {
