@@ -153,7 +153,7 @@ const { JUMP_LATEST } = await import("../transcriptSelectors");
 const { releaseReaderScroll } = await import("../summary/heldWhileScrolling");
 const { FIELD_GROWTH_EVENT, markGrowthPending } = await import("../composer/fieldGrowthEvent");
 const { foldMotion, foldMs } = await import("../conversation/fold");
-const { HELD_RISE_QUIET_MS } = await import("./listDockMotion");
+const { HELD_RISE_QUIET_MS, watchDockMotion } = await import("./listDockMotion");
 
 afterAll(async () => {
   dom.window.location.hash = "";
@@ -366,6 +366,101 @@ function fieldGrows(field: HTMLElement, to: number) {
 /// The field's motion ended.
 const fieldRests = (field: HTMLElement) =>
   void ((field as unknown as { getAnimations: () => Animation[] }).getAnimations = () => []);
+
+describe("growth that needs the room rendered", () => {
+  function watch(follows = true) {
+    const stack = makeStack({ card: 88 });
+    const view = doc.createElement("div");
+    view.className = "acpmux-scroll";
+    const spacer = doc.createElement("div");
+    spacer.className = "acpmux-spacer";
+    spacer.style.height = follows ? "600px" : "2000px";
+    const thread = doc.createElement("div");
+    thread.className = "acpmux-thread";
+    spacer.append(thread);
+    view.append(spacer);
+    doc.body.append(view);
+    if (!follows) offsets.set(view, 400);
+    const measured: number[] = [];
+    const motion = watchDockMotion(stack.dock, view, (left) => measured.push(left), {
+      follows: () => follows,
+      moveBy: () => 0,
+    });
+    return {
+      stack,
+      motion,
+      measured,
+      stop() {
+        motion.stop();
+        view.remove();
+        stack.dock.remove();
+      },
+    };
+  }
+  // Cross the task boundary the observer yields to, without waiting for an arbitrary duration.
+  const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  for (const follows of [true, false]) {
+    test(`${follows ? "a short followed chat" : "a scrolled-up chat"} renders after the growth observer yields`, async () => {
+      const chat = watch(follows);
+      try {
+        fieldGrows(chat.stack.field, 62);
+        await Promise.resolve();
+        chat.motion.resized();
+        expect(chat.measured).toEqual([]);
+        await nextTask();
+        expect(chat.measured).toEqual([22]);
+      } finally {
+        chat.stop();
+      }
+    });
+  }
+
+  test("retargets in the observer and before the task take only the latest height", async () => {
+    const chat = watch();
+    try {
+      fieldGrows(chat.stack.field, 62);
+      fieldGrows(chat.stack.field, 84);
+      await Promise.resolve();
+      fieldGrows(chat.stack.field, 106);
+      expect(chat.measured).toEqual([]);
+      await Promise.resolve();
+      await nextTask();
+      expect(chat.measured).toEqual([66]);
+    } finally {
+      chat.stop();
+    }
+  });
+
+  test("settling takes pending room once before another list measure", async () => {
+    const chat = watch();
+    try {
+      fieldGrows(chat.stack.field, 62);
+      await Promise.resolve();
+      chat.motion.settle();
+      expect(chat.measured).toEqual([22]);
+      await nextTask();
+      expect(chat.measured).toEqual([22]);
+    } finally {
+      chat.stop();
+    }
+  });
+
+  for (const beforeMicrotask of [true, false]) {
+    test(`leaving the chat cancels growth ${beforeMicrotask ? "before its microtask" : "before its task"}`, async () => {
+      const chat = watch();
+      try {
+        fieldGrows(chat.stack.field, 62);
+        if (!beforeMicrotask) await Promise.resolve();
+        chat.motion.stop();
+        await nextTask();
+        expect(chat.measured).toEqual([]);
+      } finally {
+        chat.stop();
+      }
+    });
+  }
+});
 
 for (const list of ["shipped", "anchored"] as const) {
   async function mount(name: string, parts: Parts, first: Props) {

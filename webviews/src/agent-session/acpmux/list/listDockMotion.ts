@@ -175,8 +175,17 @@ export function watchDockMotion(
     return moved;
   };
   const asksFolding = () => dock.querySelector(":scope > .acpmux-asks-stack [data-fold-clip]") !== null;
+  /// A growth whose geometry needs a render waits until after the observer's frame.
+  let taking: { timer: ReturnType<typeof setTimeout>; take: () => void } | undefined;
+  const takeNow = () => {
+    const pending = taking;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pending.take();
+  };
   let waited = 0;
   const resized = () => {
+    if (taking) return;
     // An edit's growth is still to start: its event takes this change, on the field's curve. One no
     // growth claims by the next frame is taken then.
     if (!growth && growthPendingIn(dock)) {
@@ -311,11 +320,14 @@ export function watchDockMotion(
     // A send cleared the prompt: nothing here claims its shrink, so the field lands at once, and the
     // lines it gives back stay under the rows for the prompt's row (listStackRoom.ts `cleared`).
     if (detail.outside) return;
-    growth = { field: target, to: detail.to };
+    if (taking) clearTimeout(taking.timer);
+    taking = undefined;
+    const current = { field: target, to: detail.to };
+    growth = current;
     // After the edit's own task (the editor's update, the composer's render), before the frame.
     queueMicrotask(() => {
       const rows = thread();
-      if (!rows || growth?.field !== target) return;
+      if (!rows || growth !== current) return;
       // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
       release(false);
       const top = drawnAt(rows);
@@ -336,23 +348,36 @@ export function watchDockMotion(
         playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
         return;
       }
-      // Else as it always played: the room takes the end height now and the rows go home from where
-      // they are drawn.
-      takeRoom();
-      const from = top();
-      rise?.cancel();
-      rise = undefined;
-      measure(toGrow());
-      const delta = from - top();
-      if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
-      playRise(rows, detail, growthTranslate(detail, delta), "none");
+      // Other geometry needs the render to learn the rows' move. Keep it out of the observer's
+      // microtask too: short and scrolled-up chats have the same key-frame budget as a long chat.
+      const fromHeight = target.getBoundingClientRect().height;
+      const take = () => {
+        taking = undefined;
+        if (!rows.isConnected) return measure(toGrow());
+        takeRoom();
+        const from = top();
+        const span = detail.to - fromHeight;
+        const now = target.getBoundingClientRect().height;
+        const done = Math.abs(span) < 0.5 ? 1 : Math.min(1, Math.max(0, (now - fromHeight) / span));
+        rise?.cancel();
+        rise = undefined;
+        measure(toGrow());
+        const delta = from - top();
+        if (Math.abs(delta) < 0.5 || done >= 1 || typeof rows.animate !== "function") return;
+        // Keep the field's clock even when part of its curve played before this task.
+        playRise(rows, detail, growthTranslate(detail, delta / (1 - done)), "none");
+      };
+      taking = { timer: setTimeout(take, 0), take };
     });
   };
   dock.addEventListener(FIELD_GROWTH_EVENT, grew);
   return {
     resized,
     toGrow,
-    settle: () => takeRoom(),
+    settle: () => {
+      takeNow();
+      takeRoom();
+    },
     stop: () => {
       deferred = undefined;
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
@@ -361,6 +386,8 @@ export function watchDockMotion(
       clearTimeout(held?.timer);
       held = undefined;
       if (waited) cancelAnimationFrame(waited);
+      if (taking) clearTimeout(taking.timer);
+      taking = undefined;
       rise?.cancel();
       growth = undefined;
     },
