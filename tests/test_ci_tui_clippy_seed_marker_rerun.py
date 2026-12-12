@@ -51,7 +51,7 @@ class SeedMarkerRerun(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         self.assertEqual(self.scope(None), ["-p", "acpmux"])
 
-    def test_the_step_keeps_the_marker_for_both_passes_and_drops_it_after(self):
+    def test_both_passes_keep_the_seed_and_use_the_same_base_verdict(self):
         # The -j1 pass is its own step (compile-serial) since 2026-11-30; both steps keep the marker, each drops it.
         text = WORKFLOW.read_text()
 
@@ -61,6 +61,9 @@ class SeedMarkerRerun(unittest.TestCase):
 
         first = step("Compile the changed cmux-tui crates and their dependents")
         serial = step("Finish the compile at -j1 after a memory kill")
+        verdict = "CMUX_CLIPPY_BASE_VERDICT: ${{ steps.base-verdict.outputs.file }}"
+        self.assertIn(verdict, first)
+        self.assertIn(verdict, serial)
         drop = f'rm -f -- "$CLIPPY_SEED_DIR/{self.mod.SEED_MARKER}"'
         self.assertLess(first.index("export CMUX_CLIPPY_SEED_MARKER_KEEP=1"),
                         first.index("python3 .github/scripts/cmux-tui-clippy-changed.py"))
