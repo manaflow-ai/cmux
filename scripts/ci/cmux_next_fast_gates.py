@@ -621,6 +621,8 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         # in daemon_capability_needs.py's RUNTIME_ONLY, or the bundle step refuses every nightly. cmux-next-guards
         # runs this test only after the merge, so #70486 stopped the NEXT nightly (run 46548440788).
         ("static capabilities", [py, "tests/test_cmux_next_static_capability_runtime_only.py"]),
+        # A new test file names its category (proof, guard, contract): cmuxterm-hq docs/design/test-lifecycle.md.
+        ("test categories", [py, "scripts/ci/test_lifecycle.py", "lint", "--base", base, "--head", merge]),
     ]
     if tier == "pr":
         if deferred is not None:
