@@ -10,14 +10,29 @@ fn wait(until: Option<&str>, matches: &[&str]) -> EventMatch {
 }
 
 #[test]
-fn a_name_matches_exactly_or_by_a_star_prefix() {
+fn a_class_matches_exactly_or_with_single_and_recursive_globs() {
     let event = json!({"name": "workspace.created"});
     assert!(wait(Some("workspace.created"), &[]).matches(Some("workspace.created"), &event));
     assert!(!wait(Some("workspace.create"), &[]).matches(Some("workspace.created"), &event));
     assert!(wait(Some("workspace.*"), &[]).matches(Some("workspace.created"), &event));
-    assert!(wait(Some("*"), &[]).matches(Some("anything"), &event));
+    assert!(wait(Some("workspace.**"), &[]).matches(Some("workspace.created.deep"), &event));
+    assert!(wait(Some("**"), &[]).matches(Some("anything"), &event));
     assert!(!wait(Some("tab.*"), &[]).matches(Some("workspace.created"), &event));
     assert!(!wait(Some("workspace.*"), &[]).matches(None, &event));
+}
+
+#[test]
+fn aliases_and_payload_classes_match_the_same_pattern() {
+    assert!(wait(Some("agent-idle"), &[]).matches(Some("agent-idle"), &json!({})));
+    assert!(
+        wait(Some("agent-needs-input"), &[])
+            .matches(Some("dialog.opened"), &json!({"kind": "dialog", "change": "opened"}))
+    );
+    assert!(
+        wait(Some("pr-opened"), &[])
+            .matches(Some("pr-opened"), &json!({"class": "pull_request.opened"}))
+    );
+    assert!(wait(Some("agent.idle"), &[]).matches(Some("agent.state"), &json!({"state": "idle"})));
 }
 
 #[test]
@@ -49,9 +64,13 @@ fn fields_match_by_dotted_path_and_every_one_must_hold() {
 #[test]
 fn bad_flags_name_the_form_they_take() {
     assert_eq!(EventMatch::new("events", None, &[]).ok(), Some(None));
-    for (until, matches) in
-        [(Some(""), vec![]), (Some("a*b"), vec![]), (None, vec!["noequals"]), (None, vec![".a=1"])]
-    {
+    for (until, matches) in [
+        (Some(""), vec![]),
+        (Some("a*b"), vec![]),
+        (Some("workspace..created"), vec![]),
+        (None, vec!["noequals"]),
+        (None, vec![".a=1"]),
+    ] {
         let error = EventMatch::new("events", until, &matches).err().map(|error| error.0);
         assert!(error.as_deref().is_some_and(|text| text.starts_with("events: --")), "{error:?}");
     }

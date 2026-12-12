@@ -18,6 +18,7 @@ fn a_pull_request_opened_after_the_start_is_an_event_once_in_any_state() {
     assert_eq!(numbers, [4, 5]);
     assert_eq!(fresh[0]["state"], "merged");
     assert_eq!(fresh[0]["event"], "pr-opened");
+    assert_eq!(fresh[0]["class"], "pull_request.opened");
     assert_eq!(fresh[0]["repo"], "o/r");
     assert_eq!(cursor.since, "2026-11-10T00:00:05Z", "the next read starts at the newest");
     assert!(cursor.advance(&[pr(5, "CLOSED")]).is_empty());
@@ -99,7 +100,17 @@ fn a_lookup_with_no_answer_is_asked_again() {
 fn an_event_line_names_its_event() {
     let kind = find("agent-idle").unwrap();
     let line = tagged(kind, &json!({"kind": "agent", "state": "idle"}));
-    assert_eq!(line, json!({"event": "agent-idle", "kind": "agent", "state": "idle"}));
+    assert_eq!(
+        line,
+        json!({"event": "agent-idle", "class": "agent.idle", "kind": "agent", "state": "idle"})
+    );
+}
+
+#[test]
+fn a_source_class_cannot_overwrite_the_canonical_class() {
+    let kind = find("agent-idle").unwrap();
+    let line = tagged(kind, &json!({"class": "legacy", "state": "idle"}));
+    assert_eq!(line["class"], "agent.idle");
 }
 
 #[test]
