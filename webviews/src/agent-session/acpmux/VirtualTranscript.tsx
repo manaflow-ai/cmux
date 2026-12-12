@@ -600,6 +600,9 @@ const SCROLL_TRAIL_VIEWPORTS = 1;
 /// Viewports of rows kept mounted either side of the reader, built between frames.
 const WARM_VIEWPORTS = 1;
 
+/// Rows past the view either side a chat's first followed frame mounts (`firstFollowedFrame`).
+const FIRST_FRAME_OVERSCAN = 1;
+
 /// Viewports of history mounted above the reader in the commit that draws the view, so a chat opens
 /// with rows to scroll up into, kept by the warm rows (Leo, 2026-11-12: "if you try to scroll up, you can't really scroll much of anything up at
 /// all. Like it doesn't load enough"). Held rows only; older pages still come by OLDER_AHEAD_VIEWPORTS.
@@ -4559,15 +4562,24 @@ function TranscriptView({
   });
   // Content in view starts at the offset less `lift`: rows drawn up by it show content that far down.
   const shownTop = renderScroll.top - lift - origin;
-  const ahead = scrollLeadRanges(
-    layout,
-    shownTop,
-    renderScroll.delta,
-    height,
-    SCROLL_LEAD_STEPS,
-    height * MAX_SCROLL_LEAD_VIEWPORTS,
-    height * SCROLL_TRAIL_VIEWPORTS,
-  );
+  // A chat's first followed frame (`deferHistory` below) or a released view shown again (`showingView`)
+  // mounts the rows it shows and one more each side, not the 4-row overscan: rows past those are not in
+  // view and mount with the history a frame later. The overscan rows were the switch commit's render
+  // and height reads for rows no one sees (settled-page bench PROFILE=1, chat_switch stream; Leo,
+  // 2026-11-21: "chat switch ... reach a settled page ... within 2x of a derived bound").
+  const firstFollowedFrame =
+    showingView || (renderFollowing && historySession !== sessionKey && rows.length > 0 && height > 0);
+  const ahead = firstFollowedFrame
+    ? [visibleLayoutRange(layout, shownTop, height, FIRST_FRAME_OVERSCAN)]
+    : scrollLeadRanges(
+        layout,
+        shownTop,
+        renderScroll.delta,
+        height,
+        SCROLL_LEAD_STEPS,
+        height * MAX_SCROLL_LEAD_VIEWPORTS,
+        height * SCROLL_TRAIL_VIEWPORTS,
+      );
   // The run of mounted rows the reader sees.
   const view = visibleLayoutRange(layout, shownTop, height);
   // Overscan rows are mounted for smooth scrolling but unseen by the reader.
