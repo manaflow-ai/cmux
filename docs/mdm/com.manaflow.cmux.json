@@ -379,7 +379,7 @@
       "type" : "string"
     },
     "agentPane.display.senderIcon.badge" : {
-      "default" : "diamond",
+      "default" : "none",
       "description" : "The small colored glyph on a sender's icon that tells sessions of one model family apart.",
       "enum" : [
         "diamond",

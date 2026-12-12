@@ -52,7 +52,7 @@ struct AgentPaneDisplaySettingTests {
         // A sender's icon: the family's mark big, a diamond badge at its bottom right, unless set.
         Row(key: "agentPane.display.senderIcon.lead", fallback: .string("family"), accepted: [.string("session")],
             refused: [.string("big"), .bool(true)]),
-        Row(key: "agentPane.display.senderIcon.badge", fallback: .string("diamond"),
+        Row(key: "agentPane.display.senderIcon.badge", fallback: .string("none"),
             accepted: [.string("robot"), .string("none")], refused: [.string("cloud"), .bool(true)]),
         Row(key: "agentPane.display.senderIcon.corner", fallback: .string("bottom-right"),
             accepted: [.string("bottom-left"), .string("top-right"), .string("top-left")],

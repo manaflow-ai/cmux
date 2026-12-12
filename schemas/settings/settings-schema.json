@@ -71737,7 +71737,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "diamond",
+      "default" : "none",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.agentChat",

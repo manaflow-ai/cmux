@@ -2968,7 +2968,7 @@
           "title": "Sender Badge",
           "help": "The small colored glyph on a sender's icon that tells sessions of one model family apart.",
           "kind": "choice",
-          "default": "diamond",
+          "default": "none",
           "group": "Agent Chat",
           "values": [
             "diamond",

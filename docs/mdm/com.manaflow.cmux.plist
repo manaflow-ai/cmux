@@ -6859,7 +6859,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>diamond</string>
+			<string>none</string>
 			<key>pfm_description</key>
 			<string>The small colored glyph on a sender's icon that tells sessions of one model family apart.</string>
 			<key>pfm_name</key>
