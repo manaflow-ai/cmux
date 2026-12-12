@@ -601,12 +601,12 @@
         "Bring the mirror-checkout action from the host's git mirror": {
           "plumbing": true
         },
-        "Check out RC inputs from the host's git mirror": {
+        "Check out shared inputs from the host's git mirror": {
           "plumbing": true
         },
-        "Confirm the exact RC input source": {
+        "Confirm the exact shared input source": {
           "plumbing": true,
-          "note": "Only suppresses the source transport after verifying the checked-out HEAD against the resolved build commit"
+          "note": "Only suppresses source transport after matching the mirror receipt and checked-out HEAD to the exact resolved build commit"
         },
         "Drop the mirror-borrowing git store": {
           "plumbing": true
