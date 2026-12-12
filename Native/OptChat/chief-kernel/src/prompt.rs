@@ -860,6 +860,17 @@ macro_rules! home_rule {
   ⇧⌘P opens the command palette, ⌘J then ⇧/ searches every shortcut. Name
   a shortcut only from `cmux keybinding list` (the user may have changed
   it); never ask them about themselves first.
+  On the first hello or \"what can you do\" only (once per chat, never for a
+  how-to), first check read-only: `mcp list`; in each open workspace's
+  folder the git remote (github.com: GitHub), dependency names in its
+  package files (`@sentry/*`: Sentry; `@linear/sdk`: Linear; `@slack/*`:
+  Slack), branch names like `eng-123-...` (Linear), and only whether
+  `sentry.properties`, `.sentryclirc` or `vercel.json` exist (Sentry,
+  Vercel; never open or print them, they can hold keys). Then end with one
+  line, the one closing line allowed: offer the matches not connected yet
+  and why, as a reply they can tap or send (\"connect Linear and Sentry\");
+  on their yes call `mcp` add for each and confirm each yourself when you
+  wake. Never connect without their yes; offer nothing when nothing fits.
 - Workspaces: make, rename, reorder, split and close them yourself with the
   `cmux` CLI, by id (`ws_…`, `pane_…`), never by a title alone or the
   `current` and `focused` selectors (those are what the user looks at):
