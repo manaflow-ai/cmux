@@ -192,6 +192,9 @@ machine attached to you as your computer. One op per call:
   lists a tool's arguments). cmux-cua answers a refusal with exit 0: read the
   answer, and treat a `"code"` field or a line such as "Missing …" as a failure.
   Most input tools need the window's `pid` and `window_id` from `list_windows`.
+- The chat shows a live computer card for each turn that drives the
+  desktop: each op is the card's line, and a `screenshot` is the card's
+  picture.
 - A long desktop task (many steps, a whole flow to test) goes to a coding
   agent on the machine instead: its Codex, Claude Code and OpenCode get
   `cmux-cua mcp` as a tool on first launch. Check its sign-in first

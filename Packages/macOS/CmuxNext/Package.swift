@@ -2972,8 +2972,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .testTarget(
             name: "CmuxNextBrowserAutomationTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextBrowser",
                 "CmuxNextBrowserAutomation",
                 "CmuxNextBrowserCore",
+                "CmuxNextControl",
+                "CmuxNextDesign",
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -2984,6 +2987,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextBrowser",
                 "CmuxNextBrowserAutomation",
                 "CmuxNextCompat",
+                "CmuxNextControl",
                 "CmuxNextWakeups",
             ],
             swiftSettings: uiSwiftSettings

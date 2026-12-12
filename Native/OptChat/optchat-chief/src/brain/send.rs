@@ -48,11 +48,29 @@ impl Brain {
     }
 
     fn send_now(&mut self, call: SendCall) -> Result<String, String> {
+        // The owner schedules the message's op alone; a card rides the
+        // outbox entry, so a sign-in card sent later would vanish.
+        if call.sign_in.is_some() && call.delay_seconds.is_some() {
+            return Err("send: a sign-in card is sent now; drop delay_seconds".into());
+        }
+        // Checked before the length gate, so a refusal for length never
+        // holds a send that could not go anyway.
+        if call.delay_seconds.is_some()
+            && call
+                .attachments
+                .iter()
+                .any(|a| !a.starts_with("https://") && !a.starts_with("http://"))
+        {
+            return Err("send: a message sent later carries text and URLs; send files now".into());
+        }
         // The length gate: the first long send of a turn comes back for
         // Chief to cut; the next one posts (chief_kernel::replies). A send
         // marked `long` (a list the person asked for) posts the first time.
+        // Trailing `[next: …]` lines leave the text as chips (cards.rs):
+        // they are not prose the person reads.
+        let measured = super::cards::split_next_steps(call.text.as_deref().unwrap_or("")).0;
         if let Some(refusal) = chief_kernel::replies::length_check(
-            call.text.as_deref().unwrap_or(""),
+            &measured,
             self.chief.reply_max_words,
             self.length_refused || call.long,
         ) {
@@ -170,6 +188,13 @@ impl Brain {
         if let Some(id) = call.reply_to {
             fingerprint.push_str(&format!("\u{0}reply_to={id}"));
         }
+        if let Some(sign_in) = &call.sign_in {
+            fingerprint.push_str(&format!(
+                "\u{0}sign_in={}\u{0}{}",
+                sign_in.site,
+                sign_in.url.as_deref().unwrap_or_default()
+            ));
+        }
         if let Some(seconds) = call.delay_seconds {
             fingerprint.push_str(&format!("\u{0}delay={seconds}"));
         }
@@ -185,16 +210,19 @@ impl Brain {
         // The text as a reply's (subagent links), then a URL line each.
         // The file manifest stays separate: attachment count must not
         // consume the message's text allowance.
-        let mut text = call
-            .text
-            .as_deref()
-            .map(|t| self.link_subagents(t.trim()))
-            .unwrap_or_default();
+        // Trailing `[next: …]` lines stay last, after the URL lines, so
+        // `reply_entry` still finds them and makes them chips (cards.rs).
+        let (prose, choices) =
+            super::cards::split_next_steps(call.text.as_deref().unwrap_or_default());
+        let mut text = self.link_subagents(prose.trim());
         for url in &urls {
             if !text.is_empty() {
                 text.push('\n');
             }
             text.push_str(url);
+        }
+        for choice in &choices {
+            text.push_str(&format!("\n[next: {choice}]"));
         }
         if text.len() > super::REPLY_BYTES {
             return Err(format!(
@@ -203,7 +231,34 @@ impl Brain {
                 super::REPLY_BYTES
             ));
         }
-        let mut entry = super::reply_entry(conversation, &key, &text);
+        let mut entry = if text.is_empty() && files.is_empty() {
+            // A card alone (`sign_in`): no text part. Files need the text
+            // entry, which `reply_with_media` fills with their parts.
+            super::op_entry(
+                conversation,
+                &key,
+                Op::MessageSend {
+                    client_msg_id: key.clone(),
+                    parts: Vec::new(),
+                    reply_to: None,
+                    answers: Vec::new(),
+                    answers_pending: Vec::new(),
+                    thread_root: None,
+                },
+            )
+        } else {
+            super::reply_entry(conversation, &key, &text)
+        };
+        if let Some(sign_in) = &call.sign_in {
+            // The sign-in card first: the chips come last, under it.
+            entry.cards.insert(
+                0,
+                cmux_conversation::Card::SignIn {
+                    site: sign_in.site.clone(),
+                    url: sign_in.url.clone(),
+                },
+            );
+        }
         if let (
             Some((_, parent, root)),
             Op::MessageSend {
@@ -298,7 +353,9 @@ impl Brain {
             .daemon
             .as_mut()
             .ok_or("send: the conversation is not connected yet; try again")?;
-        let id = match daemon.schedule(&entry.conversation, &entry.op, send_at_ms) {
+        // The next-step chips ride the op the owner holds (cards.rs).
+        let op = super::cards::with_cards(&entry.op, &entry.cards);
+        let id = match daemon.schedule(&entry.conversation, &op, send_at_ms) {
             Ok(id) => id,
             // The same message under its key is already queued (a replay
             // returns it) or already sent: never queue it a second time.

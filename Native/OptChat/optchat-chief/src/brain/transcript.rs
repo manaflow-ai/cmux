@@ -95,6 +95,7 @@ fn part_visible(part: &Part) -> bool {
         Part::Attachment { .. }
         | Part::LinkPreview { .. }
         | Part::Question(_)
+        | Part::Card(_)
         | Part::Widget(_)
         | Part::Unknown(_) => true,
     }
@@ -196,6 +197,11 @@ fn part_lines(part: &Part, out: &mut Vec<String>) {
         Part::Question(q) => {
             let asks: Vec<&str> = q.items.iter().map(|i| i.prompt.as_str()).collect();
             out.push(format!("  [question: {}]", asks.join(" / ")));
+        }
+        Part::Card(card) => {
+            for line in card.text().lines() {
+                out.push(format!("  [card {line}]"));
+            }
         }
         Part::Widget(w) => {
             out.push(format!("  [widget {} {}: {}]", w.app, w.props, w.fallback));

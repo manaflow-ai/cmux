@@ -1054,6 +1054,12 @@ final class ChatController: NSObject, NSTextViewDelegate {
             return "no bubble under the click"
         }
         do {
+            // cmux: a Chief card's button or chip (cmux issue 25830), found with the layout it was drawn with.
+            if case let .custom(c) = hit.row.part,
+               let action = HomeChiefCardRowProvider.action(c, at: CGPoint(x: p.x - hit.body.minX, y: p.y - hit.body.minY), width: hit.body.width) {
+                intents?.chiefCardAction(action, at: hit.row.ref)
+                return nil
+            }
             // cmux: a link (re-checked at click time, MarkdownLinkPolicy) opens in PaneLinks.
             if openLink(hit, at: p) { return nil }
             // cmux: a reply's quote shows its words in the original (ChatController+ReplyQuote.swift).

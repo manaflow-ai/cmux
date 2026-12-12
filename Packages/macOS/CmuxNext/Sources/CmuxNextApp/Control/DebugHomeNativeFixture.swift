@@ -25,16 +25,17 @@ final class DebugHomeNativeFixture: InternalPageProvider {
     init(openPanel: MadeAheadOpenPanel, homes: HomeChiefHomes?) { (self.openPanel, self.homes) = (openPanel, homes) }
     /// The open fixture whose transcript is `view`.
     func fixture(showing view: HomeNativeTranscriptView) -> HomeNativeFixture? { fixtures.values.first { $0.shows(view) } }
-    /// The next page shows the attachment fixture (`{"attachments": true}`), under the chat column's compose button (`{"compose": true}`).
-    var next = (attachments: false, compose: false)
+    /// The next page shows the attachment fixture (`{"attachments": true}`), the Chief's cards (`{"cards": true}`,
+    /// cmux issue 25830), under the chat column's compose button (`{"compose": true}`).
+    var next = (attachments: false, cards: false, compose: false)
 
     var page: InternalPageID { .homeNativeFixture }
     var title: String { HomeNativeFixture.title }
     var symbol: String { "bubble.left.and.bubble.right" }
 
     func makeView(for key: String, in window: WindowController?) -> NSView {
-        let fixture = HomeNativeFixture(attachments: next.attachments, openPanel: openPanel, compose: next.compose)
-        next = (false, false)
+        let fixture = HomeNativeFixture(attachments: next.attachments, cards: next.cards, openPanel: openPanel, compose: next.compose)
+        next = (false, false, false)
         fixture.onShow = { [weak homes = self.homes] in homes?.startsOwnAgents($0) }
         fixtures[key] = fixture
         return fixture.container
@@ -237,9 +238,9 @@ final class DebugHomeNativeFixture: InternalPageProvider {
         return .object(["ok": .bool(true)])
     }
 
-    static func open(services: AppServices, attachments: Bool = false, compose: Bool = false, fresh: Bool = false) -> JSONValue {
+    static func open(services: AppServices, attachments: Bool = false, cards: Bool = false, compose: Bool = false, fresh: Bool = false) -> JSONValue {
         if services.pages.provider(.homeNativeFixture) == nil { services.pages.register(DebugHomeNativeFixture(openPanel: services.openPanel, homes: services.home.chiefHomes)) }
-        (services.pages.provider(.homeNativeFixture) as? DebugHomeNativeFixture)?.next = (attachments, compose)
+        (services.pages.provider(.homeNativeFixture) as? DebugHomeNativeFixture)?.next = (attachments, cards, compose)
         let window = services.windows.active, view = fresh ? services.pages.openNew(.homeNativeFixture, in: window, focus: true) : services.pages.show(.homeNativeFixture, in: window, focus: true)
         return .object(["ok": .bool(view != nil), "page": .string(InternalPageID.homeNativeFixture.rawValue)])
     }

@@ -348,6 +348,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             return attachment
         }
 
+<<<<<<< ours
         /// One attachment read a message waits for: `key` is the hash its bytes are kept under (a
         /// video's poster hash), `seq` its message's.
         private struct WantedBytes {
@@ -428,6 +429,27 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 if whole { waitingForBytes[id] = nil }
                 if let message = wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies[id] ?? [:]) {
                     yieldMessage(message)
+=======
+        /// Reads the bytes of every attachment part (and browser card
+        /// screenshot) not seen yet, so the message renders from them (the
+        /// owner serves no URL). A live browser card's edits each name a new
+        /// screenshot; each is read once.
+        private func hydrate(_ object: [String: Any]) async {
+            guard let id = conversationID else { return }
+            for part in object["parts"] as? [[String: Any]] ?? [] {
+                guard let hash = ChiefWire.byteHash(part), attachmentBytes[hash] == nil else { continue }
+                var data = Data()
+                var complete = false
+                while true {
+                    guard let chunk = try? await call("conversation-attachment-read", [
+                        "conversation": id, "hash": hash, "offset": data.count, "length": Self.chunkBytes,
+                    ]), let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else { break }
+                    data.append(bytes)
+                    if chunk["eof"] as? Bool ?? true || bytes.isEmpty {
+                        complete = true
+                        break
+                    }
+>>>>>>> theirs
                 }
             }
         }
