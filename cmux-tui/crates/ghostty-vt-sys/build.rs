@@ -173,9 +173,36 @@ fn main() {
         &manifest_dir.join(build_support::ZIG_PACKAGE_LOCK),
         mirror_only,
     );
-    let status = command.arg("--prefix").arg(&prefix).status().unwrap_or_else(|e| {
-        panic!("failed to run `{zig} build` in {}: {e}", ghostty_dir.display())
-    });
+    command.arg("--prefix").arg(&prefix);
+    let run = |command: &mut Command| {
+        let out = command.output().unwrap_or_else(|e| {
+            panic!("failed to run `{zig} build` in {}: {e}", ghostty_dir.display())
+        });
+        eprint!("{}", String::from_utf8_lossy(&out.stderr));
+        out
+    };
+    let mut out = run(&mut command);
+    // `failed to spawn and capture stdio from ./.zig-cache/o/<hash>/translate-c: InvalidExe`
+    // (ENOEXEC) is a cache entry whose executable is not a whole binary (a concurrent build on
+    // the same pool checkout, or an entry restored half-written): it fails the same way on every
+    // rerun of that entry, and cost a PR a full land cycle (PR 81002, job 55a8367ab233f76235bf9ab9).
+    // Drop the named entry once and let zig rebuild it.
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let broken = build_support::invalid_exe_cache_entries(&stderr);
+        if !broken.is_empty() {
+            for rel in &broken {
+                let entry = ghostty_dir.join(rel);
+                println!(
+                    "cargo:warning=zig spawn of a cached tool failed with InvalidExe; dropping {} and retrying",
+                    entry.display()
+                );
+                let _ = std::fs::remove_dir_all(&entry);
+            }
+            out = run(&mut command);
+        }
+    }
+    let status = out.status;
     if !status.success() {
         if mirror_only {
             panic!(
