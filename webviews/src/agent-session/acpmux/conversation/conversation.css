@@ -7484,6 +7484,16 @@ a.cv-sha:focus-visible {
   }
 }
 
+/* A message whose entrance is over (data-message-entered, conversation/messageEntranceSettle.ts) draws
+ * at rest: no entrance stays declared on it, so an engine that starts one again, or never advances
+ * one (skipped content, a suspended page), cannot hold its text at opacity 0 in a row that keeps its
+ * height (Leo: "this chat your messages unloaded for some reason even though your tool calls were
+ * kept"). Outside any media query and heavier than every entrance above (SEND-POP's included). */
+.acpmux-row.acpmux-row--message-enter[data-message-entered]
+  :is(.acpmux-row__message-presentation, .cv-user__bubble, .cv-user__bubble > *, .cv-user .cv-enter) {
+  animation: none;
+}
+
 /* A row from older history fades on its first mounted copy (OlderRowFade in App.tsx), including
  * a warm copy outside the view. Its layout effect starts the fade before paint, so intersection
  * never defers opacity and a remount draws in full ink. Opacity only: no row moves or changes

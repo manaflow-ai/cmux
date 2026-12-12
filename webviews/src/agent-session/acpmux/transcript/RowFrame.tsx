@@ -24,6 +24,7 @@ import { type ReferenceScope, ReferenceScopeContext } from "../conversation/bare
 import { DisclosureRow } from "../conversation/transcriptDisclosureModel";
 import { rovingTabStopProps } from "../../../ui/listRowKeyboard";
 import { playSendMorph } from "../conversation/sendMorph";
+import { settleMessageEntrance } from "../conversation/messageEntranceSettle";
 import { type RowProps, type OpenDiff } from "../rows/rowProps";
 import { sameReferenceScope, sameRowFrame } from "../virtualTranscriptModel";
 import { isRunPart } from "../conversation/runPartId";
@@ -325,6 +326,13 @@ export const RowFrame = React.memo(function RowFrame({
     if (messageEntering && row.kind === "user" && ref.current) playSendMorph(ref.current);
   });
   useLayoutEffect(() => morphOnMount(), []);
+  // The message entrance is a one-time fade: once it has had its time the row is marked entered and
+  // its text rests at full ink, so a stalled or restarted fade never leaves it blank
+  // (conversation/messageEntranceSettle.ts). Its first mount only.
+  const settleOnMount = useEffectEvent(() =>
+    messageEntering && ref.current ? settleMessageEntrance(ref.current) : undefined,
+  );
+  useLayoutEffect(() => settleOnMount(), []);
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLElement>) => onRowKeyDown(index, event),
     [index, onRowKeyDown],
