@@ -9,7 +9,7 @@ import {
   type DictationUpdate,
 } from "./dictationText";
 import type { MarkdownFieldHandle } from "./MarkdownField";
-import { composerSettingsSnapshot } from "./composerSettings";
+import { composerSettingsSnapshot, type DictationSource } from "./composerSettings";
 import { handoffFailure } from "./dictationSources";
 import { useT } from "./i18n";
 import { NativeError } from "./nativeError";
@@ -84,6 +84,8 @@ export type Dictation = {
   /// The denied or failed state the composer shows until dismissed or the next start.
   notice: DictationUpdate | null;
   toggle(): void;
+  /// Starts dictation with `source` (defaults to the current `agentPane.dictationSource`).
+  start(source?: DictationSource): void;
   /// Ends the session and keeps its words; `then` runs once they have landed in the prompt (the
   /// composer's Send, which ends dictation and sends), never after Esc cancels it.
   finish(then?: () => void): void;
@@ -301,10 +303,10 @@ export function useDictation(
       notice,
       toggle() {
         if (!active) focusRoute(prompt.current, "system", "dictation ended");
-        // A dictation app the person picked gets the press (dictationSources.ts); a session of cmux's
+        // macOS Dictation gets the press when idle (dictationSources.ts); a session of cmux's
         // own that still runs is stopped by it as before.
         const source = composerSettingsSnapshot().dictationSource;
-        if (source !== "cmux" && !active) {
+        if (source === "macos" && !active) {
           setNotice(null);
           void call("dictation.handoff").catch((error: unknown) => {
             const code = error instanceof NativeError ? error.code : undefined;
@@ -323,6 +325,31 @@ export function useDictation(
           requested.current = false;
           // The host's refusal reads as "Dictation is not available." (its words go to the log);
           // a page with no host to ask says the same, never "Request failed".
+          if (!(error instanceof NativeError && error.code === "native.not_connected"))
+            console.warn("agent pane: dictation did not start", error);
+          setNotice({ state: "failed", text: "", level: 0, cancelled: false, message: t("dictation.unavailable") });
+        });
+      },
+      start(source = composerSettingsSnapshot().dictationSource) {
+        focusRoute(prompt.current, "system", "dictation");
+        if (source === "macos") {
+          setNotice(null);
+          void call("dictation.handoff").catch((error: unknown) => {
+            const code = error instanceof NativeError ? error.code : undefined;
+            setNotice({
+              state: "failed",
+              text: "",
+              level: 0,
+              cancelled: false,
+              message: handoffFailure(code, source, t),
+            });
+          });
+          return;
+        }
+        if (active) return;
+        requested.current = true;
+        void call("dictation.start").catch((error: unknown) => {
+          requested.current = false;
           if (!(error instanceof NativeError && error.code === "native.not_connected"))
             console.warn("agent pane: dictation did not start", error);
           setNotice({ state: "failed", text: "", level: 0, cancelled: false, message: t("dictation.unavailable") });

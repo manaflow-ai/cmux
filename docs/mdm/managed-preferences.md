@@ -932,8 +932,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agentPane.showContextUsage` | boolean | `true` |  | Show Context Usage. The ring beside the model that fills as the chat uses its context window. |
 | `agentPane.composerRing` | string | `"context"` | `context`, `planUsage` | Composer Ring. What the ring at the end of the composer shows. |
 | `agentPane.showDictation` | boolean | `true` |  | Show Dictation Button. The microphone beside Send in every composer, including the New Tab page. |
-| `agentPane.dictationSource` | string | `"cmux"` | `cmux`, `macos`, `chatgpt`, `claude`, `gemini`, `wisprFlow`, `superwhisper` | Dictate With |
-| `agentPane.dictationShortcut` | string | `""` |  | Dictation App Shortcut. The shortcut sent to your dictation app. Empty uses the app's default. |
+| `agentPane.dictationSource` | string | `"cmux"` | `cmux`, `macos` | Dictate With |
 | `agentPane.spellChecking` | boolean | `false` |  | Check Spelling While Typing. Underlines misspellings and offers system suggestions in the composer. |
 | `agentPane.composerVimKeys` | boolean | `false` |  | Vim Keys in the Composer. Esc for normal mode, i to type again; h j k l, w b e, 0 $, x, dd and u edit. Return still sends. |
 | `agentPane.attachmentView` | string | `"inline"` | `inline`, `strip`, `both` | Attachment View. How pictures and files show in the composer and in sent messages. |

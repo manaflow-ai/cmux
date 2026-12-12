@@ -386,7 +386,7 @@ public final class AgentPaneModel {
     @ObservationIgnored var chatUploadFolders = ChatUploadFolders.standard
     /// The icons of the apps this pane said attachments came from (`attachment.sourceIcon`).
     @ObservationIgnored let sourceIcons = AttachmentSourceIcons()
-    /// The mic's hand-off to the dictation app `agentPane.dictationSource` names.
+    /// The mic's hand-off to macOS Dictation when `agentPane.dictationSource` is `.macos`.
     @ObservationIgnored var dictationHandoff = AgentPaneDictationHandoff()
     @ObservationIgnored public internal(set) var composer = AgentPaneComposerSetting.fallback
     /// The native Debug Settings baseline for the sidebar's latest-reply preview. A user's
@@ -874,17 +874,13 @@ public final class AgentPaneModel {
             onDictation(command)
             return AgentPaneReply.success()
         case .dictationHandoff:
-            // It posts keys into whichever app is in front: only for the person's own click on the mic,
-            // just now (``AgentPaneUserGestures/answerWindow``), spent once. Not the page's
-            // `userGesture` (a page counts a click another process posted too) and not the generic
-            // credit, which any key press leaves for half a minute, so page script cannot wait for
-            // unrelated typing and spend it here. A key on the mic goes through Globe-D instead.
-            guard transport.gestures.consumeAnswerClick() else { return Self.transportFailure(.gestureRequired) }
+            // Starts macOS Dictation inside this composer via AppKit's startDictation: (never posts
+            // synthetic events to other apps). Allow both direct mic clicks and native context-menu
+            // picks (PageRouter passes `userGesture`; legacy WKWebView records a pane gesture).
+            guard userGesture || transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
             return dictationHandoff.reply(composer)
         case .dictationSources:
-            let sources = dictationHandoff.sources()
-            sourceIcons.noteDictationApps(sources.compactMap { $0["bundleId"] as? String })
-            return AgentPaneReply.success(["sources": sources])
+            return AgentPaneReply.success(["sources": dictationHandoff.sources()])
         case .dictationRecordingUpload(let path): return await AgentPaneDictationUpload.respond(path, in: self)
         case .dictationRecordingCancel(let path): return AgentPaneDictationUpload.cancel(path, in: self)
         case .openFile(let path, let target): return await openFile(path, target: target)

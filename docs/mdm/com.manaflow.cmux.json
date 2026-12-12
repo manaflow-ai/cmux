@@ -44,23 +44,12 @@
       "title" : "Vim Keys in the Composer",
       "type" : "boolean"
     },
-    "agentPane.dictationShortcut" : {
-      "default" : "",
-      "description" : "The shortcut sent to your dictation app. Empty uses the app's default.",
-      "title" : "Dictation App Shortcut",
-      "type" : "string"
-    },
     "agentPane.dictationSource" : {
       "default" : "cmux",
       "description" : "Dictate With",
       "enum" : [
         "cmux",
-        "macos",
-        "chatgpt",
-        "claude",
-        "gemini",
-        "wisprFlow",
-        "superwhisper"
+        "macos"
       ],
       "title" : "Dictate With",
       "type" : "string"

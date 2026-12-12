@@ -29,6 +29,7 @@ const idle: Dictation = {
   state: "idle",
   notice: null,
   toggle() {},
+  start() {},
   finish() {},
   cancel() {},
   openSettings() {},

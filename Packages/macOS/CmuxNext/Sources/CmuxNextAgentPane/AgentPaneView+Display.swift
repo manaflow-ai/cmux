@@ -23,10 +23,22 @@ extension AgentPaneModel {
     /// `agentPane.display.*` key through ``onDisplaySetting``; a null value removes it.
     func setDisplay(_ path: [String], _ value: JSONValue?) async -> [String: Any] {
         guard let onDisplaySetting else { return AgentPaneReply.failure(code: "unsupported", message: "Settings are unavailable") }
+        // Apply dictationSource immediately so picking "Dictate with macOS Dictation" from the mic
+        // menu can start macOS Dictation on the next call without racing the async config reload.
+        let previousDictationSource = composer.dictationSource
+        let updatedDictationSource: Bool
+        if path == AgentPaneComposerSetting.dictationSourcePath,
+           let source = value?.stringValue.flatMap(AgentPaneDictationSource.init(rawValue:)) {
+            composer.dictationSource = source
+            updatedDictationSource = true
+        } else {
+            updatedDictationSource = false
+        }
         do {
             try await onDisplaySetting(path, value)
             return AgentPaneReply.success()
         } catch {
+            if updatedDictationSource { composer.dictationSource = previousDictationSource }
             return AgentPaneReply.failure(code: "settings_write_failed", message: error.localizedDescription)
         }
     }
