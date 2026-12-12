@@ -15,11 +15,10 @@ import { useT } from "../../../agent-session/acpmux/i18n";
 import { useCardWindow, windowGap } from "../cardWindow";
 import type { AccountUsage, AccountUsageBar } from "../ops";
 import { locale, t } from "../strings";
+import { isModelBar, ownBars } from "./billingUsage";
 
 const whole = (value: number) => intl.NumberFormat(locale(), { maximumFractionDigits: 0 }).format(value);
 
-/** The model bars only: machine meters are the card's own rows. */
-const isModelBar = (bar: AccountUsageBar) => bar.kind === "inference_zdr" || bar.kind === "inference_retained";
 const share = (bar: AccountUsageBar) => (bar.limit > 0 ? Math.max(0, Math.min(1, bar.used / bar.limit)) : 1);
 
 function windowWords(bar: AccountUsageBar): string {
@@ -170,14 +169,6 @@ function creditBalance(usage: AccountUsage): { balance: number; canBuy: boolean;
   };
 }
 
-/** The reader's own model bars of the data tier their calls count against now. */
-function ownBars(usage: AccountUsage): AccountUsageBar[] {
-  const own = usage.bars.filter((bar) => isModelBar(bar) && !bar.member);
-  const kind = usage.retained.active ? "inference_retained" : "inference_zdr";
-  const mine = own.filter((bar) => bar.kind === kind);
-  return mine.length > 0 ? mine : own;
-}
-
 function useModelWords() {
   const p = useT();
   const percentOf = (bar: AccountUsageBar) =>
@@ -245,15 +236,6 @@ export function BillingExtraMinutes({ usage }: { usage: AccountUsage }) {
     <span className="row-help m-0 flex-none tabular-nums" data-machine-credits-balance="">
       {p("cloudIncluded.settings.billingExtraMinutes", { minutes: whole(minutes) })}
     </span>
-  );
-}
-
-/** Whether Details has anything of the account's usage to show. */
-export function hasUsageDetails(usage: AccountUsage): boolean {
-  return (
-    ownBars(usage).length > 1 ||
-    (usage.plan.per_seat && !!usage.seats) ||
-    usage.bars.some((bar) => isModelBar(bar) && bar.member)
   );
 }
 

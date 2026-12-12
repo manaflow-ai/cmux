@@ -1805,6 +1805,10 @@ def can_run_on_owned_runner(job: dict) -> bool:
     return False
 
 
+# A side checkout of the base's pool-token helper (tests/test_ci_infra_overlay_steps.py keeps the same set).
+AUXILIARY_CHECKOUTS = {".ci-pool-mint"}
+
+
 class ReusedWorkspaceSubmodules(unittest.TestCase):
     """A reused mini workspace keeps the previous job's submodule checkouts.
 
@@ -1840,6 +1844,11 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                 if not str(step.get("uses", "")).startswith("actions/checkout@"):
                     continue
                 if str(step.get("with", {}).get("submodules", False)).lower() in ("true", "recursive"):
+                    continue
+                # The CI pool token helper (cmux#81195) is a sparse checkout of three scripts into its own directory,
+                # not the workspace root: it holds no submodule, so no reset follows it
+                # (tests/test_ci_infra_overlay_steps.py AUXILIARY_CHECKOUTS).
+                if str((step.get("with") or {}).get("path", "")).rstrip("/") in AUXILIARY_CHECKOUTS:
                     continue
                 # A failed checkout's retry pair (tests/test_cmux_next_checkout_retry.py)
                 # sits between the checkout and the reset, which follows either way.
@@ -3173,7 +3182,9 @@ FAST_TIER_REPORT_CLAUSE = (
     "&& needs.fast-tier-mac-fleet.outputs.verdict != 'queued' || "
     "contains(fromJSON('[\"success\",\"failure\",\"cancelled\"]'), needs.fast-tier-fleet.result) "
     "&& needs.fast-tier-fleet.outputs.verdict != 'queued' && needs.fast-tier-fleet.outputs.verdict != 'unavailable') "
-    "&& 'cmux-linux' || "
+    # cmux#80765 rung this report-only Linux arm: attempt 1 stays on cmux-linux, a re-run spills to Namespace
+    # (cmux#80361). The fast tier holds no secret off main, so the spill is allowed (tests/test_ci_owned_linux_spill.py).
+    "&& (github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-4x16') || "
     "(needs.fast-tier-mac-fleet.outputs.verdict || needs.fast-tier-fleet.outputs.verdict) == 'queued' && vars.CI_PR_POOL_OWNED == '1' && format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) || "
     "(needs.fast-tier-mac-fleet.outputs.verdict || needs.fast-tier-fleet.outputs.verdict) == 'queued' && "
     "(vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || "

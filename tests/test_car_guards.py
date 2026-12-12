@@ -538,7 +538,7 @@ class CarGuardsWorkflow(unittest.TestCase):
                 self.assertIsNotNone(cells, f"{name}: runs-on has a matrix value nothing resolves")
                 self.assertTrue(cells, f"{name}: no runs-on")
                 for runs_on in cells:
-                    self.assertRegex(runs_on, r"blacksmith-|ubuntu-|macos-26")
+                    self.assertRegex(runs_on, r"blacksmith-|ubuntu-|macos-26|\bcmux-(?:linux|mac)\b")
                     self.assertNotRegex(runs_on.lower(), r"self-hosted|glaeda|cosmic|air-blue")
         mac_steps = self.workflow()["jobs"]["mac"]["steps"]
         restore = next(s for s in mac_steps if "cache-restore" in str(s.get("uses", "")))

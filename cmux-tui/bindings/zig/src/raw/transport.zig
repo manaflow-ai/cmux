@@ -668,13 +668,13 @@ test "long session socket path uses a bindable digest fallback" {
         &long_name,
         null,
         null,
-        "/run/user/501",
+        "/r",
         null,
     );
     defer std.testing.allocator.free(path);
     const expected = try std.fmt.allocPrint(
         std.testing.allocator,
-        "/run/user/501/cmux-tui-hashed-{d}/e538a84493067947f7376110a6f695dd3db062b67eee939c3660c07f3f47dce2.sock",
+        "/r/cmux-tui-hashed-{d}/e538a84493067947f7376110a6f695dd3db062b67eee939c3660c07f3f47dce2.sock",
         .{std.posix.getuid()},
     );
     defer std.testing.allocator.free(expected);
