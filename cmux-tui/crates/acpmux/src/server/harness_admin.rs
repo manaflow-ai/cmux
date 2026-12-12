@@ -429,7 +429,7 @@ pub(super) async fn handle(
         method::MUX_HARNESS_UPDATE => return hub.update_harnesses(params).await,
         method::MUX_SESSIONS_RESTART_HARNESS => {
             let harnesses = id_set(params, "harnesses", "harnesses must be harness ids")?;
-            let sessions = id_set(params, "sessions", "sessions must be session ids")?;
+            let sessions = restart_sessions(params)?;
             // `session restart --cwd`: one named chat moves to the folder first, through the same
             // remote-folder checks its spawn runs (`Hub::set_restart_cwd`).
             if let Some(cwd) = params.get("cwd").filter(|v| !v.is_null()) {
@@ -547,5 +547,37 @@ fn id_set(
             .map(Some)
             .ok_or_else(|| RpcError::invalid_params(error)),
         Some(_) => Err(RpcError::invalid_params(error)),
+    }
+}
+
+/// The sessions a `restart_harness` request names: `sessions`, or the one `sessionId` a request
+/// forwarded from another machine carries (`session restart HOST/NAME`; `sessionId` wins).
+fn restart_sessions(
+    params: &Value,
+) -> Result<Option<std::collections::BTreeSet<String>>, RpcError> {
+    if let Some(one) = params.get("sessionId").and_then(Value::as_str) {
+        return Ok(Some(std::iter::once(one.to_owned()).collect()));
+    }
+    id_set(params, "sessions", "sessions must be session ids")
+}
+
+#[cfg(all(test, acpmux_tests_server))]
+mod restart_sessions_tests {
+    use super::*;
+
+    #[test]
+    fn a_forwarded_restart_names_its_one_session() {
+        let p = json!({"sessions": [], "sessionId": "abc", "cwd": "/w"});
+        let got = restart_sessions(&p).unwrap().unwrap();
+        assert_eq!(got.into_iter().collect::<Vec<_>>(), vec!["abc".to_owned()]);
+    }
+
+    #[test]
+    fn sessions_alone_and_an_empty_list_keep_their_meaning() {
+        let some = restart_sessions(&json!({"sessions": ["a", "b"]})).unwrap().unwrap();
+        assert_eq!(some.len(), 2);
+        // An empty list names nobody: an older owner of a forwarded request restarts nothing.
+        assert!(restart_sessions(&json!({"sessions": []})).unwrap().unwrap().is_empty());
+        assert!(restart_sessions(&json!({})).unwrap().is_none());
     }
 }
