@@ -213,9 +213,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored public var pageSeeThrough = false {
         didSet { if pageSeeThrough != oldValue { applyPageBackground() } }
     }
-    /// The fork's see-through switch was last turned on for this tab (``CEFTab/showsPaneGround``), so leaving it turns
-    /// it off; a page never see-through never calls it.
-    @ObservationIgnored var seeThroughSent = false
+    /// Memoized fork background/see-through state for the attached browser so repeated theme syncs and tab switches skip identical shim calls.
+    @ObservationIgnored var seeThroughSent = false; @ObservationIgnored var sentBackgroundBrowser: Int32?; @ObservationIgnored var sentBackgroundARGB: UInt32?
     /// Answers the page's requests for its dynamic paths (a cmux page whose scheme entry has
     /// ``CEFPageSchemes/Entry/dynamicPrefixes``); nil answers every one with a 404.
     @ObservationIgnored public var pageResources: (@MainActor (URL, String?) async -> CEFPageResponse)?
@@ -596,7 +595,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The placeholder hands its browser to the page that takes it (`CEFPaneHost.adoptPlaceholder`): this tab
     /// forgets it, so its close never closes that browser.
     func handBrowserOver() {
-        browserID = nil
+        (browserID, sentBackgroundBrowser, sentBackgroundARGB, seeThroughSent) = (nil, nil, nil, false)
     }
 
     func creationFailed() {
@@ -613,7 +612,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// closed it (`CEFRuntime.shutdown`): the engine ends, the tab stays in
     /// the daemon and reopens at relaunch.
     func browserDidClose(closesTab: Bool = true) {
-        browserID = nil
+        (browserID, sentBackgroundBrowser, sentBackgroundARGB, seeThroughSent) = (nil, nil, nil, false)
         hideExtensionPopups() // its action popup went with the browser: the press monitor ends with it
         runtime.arriving.ended(id)
         paintAsk?.cancel()
@@ -672,7 +671,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // from the sad tab), the restarted renderer's
         // `.loadStart` sends the color scheme again rather than trusting a memo
         // no live page ever heard.
-        sentColorScheme = nil
+        (sentColorScheme, sentBackgroundBrowser, sentBackgroundARGB) = (nil, nil, nil)
         machine.apply(.processExited(exit))
         // After the sad tab, not before it: no first paint or load end is
         // coming for the document that was loading, so the page area stops

@@ -159,22 +159,21 @@ final class CEFHostView: NSView {
     /// position.
     @objc func cmuxOcclusionRects() -> NSArray {
         Self.trackerStats.occlusionReads += 1
-        // The fork reads these first on every update of a shown page.
-        let geometry = CEFHostGeometry(of: self)
-        readGeometry = geometry
-        readPlacement = PlacementKey(of: self)
+        // Reuse the geometry + placement just built in synchronous `pagesNeedUpdate -> sendGeometryPost`.
+        let (geometry, placement): (CEFHostGeometry, PlacementKey)
+        if let snapshot = inFlightPostSnapshot { inFlightPostSnapshot = nil; (geometry, placement) = snapshot }
+        else { (geometry, placement) = (CEFHostGeometry(of: self), PlacementKey(of: self)) }
+        (readGeometry, readPlacement) = (geometry, placement)
+        if isSendingGeometryPost { inFlightClipInputs = geometry.clip }
         return occlusionMemoValue(for: geometry).bridged
     }
 
-    /// Read by the fork (`-cmuxClipPath`) on every geometry update: the
-    /// pane's rounded clip and the window's rounded corners, so no square
-    /// page corner shows past either. Nil when the page is a plain rect.
-    /// The same path object comes back until the shape changes; the fork
-    /// only reads it (it maps a copy to screen coordinates).
+    /// Read by the fork (`-cmuxClipPath`) on every geometry update (rounded pane/window corners).
     @objc func cmuxClipPath() -> NSBezierPath? {
         Self.trackerStats.clipReads += 1
         layerHosting.trackerDidRead()
-        return clipShape().bezier
+        let inputs = inFlightClipInputs; inFlightClipInputs = nil
+        return clipShape(for: inputs).bezier
     }
 
     /// The pane's rounded clip, the column strip's clip and the window's corners, in this view.
@@ -223,12 +222,13 @@ final class CEFHostView: NSView {
         let bridged: NSArray
     }
 
-    private var occlusionMemo: OcclusionMemo?
+    private var occlusionMemo: OcclusionMemo?, inFlightPostSnapshot: (geometry: CEFHostGeometry, placement: PlacementKey)?
+    var inFlightClipInputs: CEFClipShape.Inputs?, isSendingGeometryPost = false
 
-    private func clipShape() -> ClipMemo {
+    private func clipShape(for precomputed: CEFClipShape.Inputs? = nil) -> ClipMemo {
         let started = CEFTrackerStats.now()
         defer { Self.trackerStats.clipSeconds += CEFTrackerStats.now() - started }
-        let inputs = CEFClipShape.Inputs(around: self)
+        let inputs = precomputed ?? CEFClipShape.Inputs(around: self)
         if let clipMemo, clipMemo.inputs == inputs {
             Self.trackerStats.clipHits += 1
             return clipMemo
@@ -256,16 +256,11 @@ final class CEFHostView: NSView {
         defer { Self.trackerStats.occlusionSeconds += CEFTrackerStats.now() - started }
         Self.trackerStats.occlusionBuilds += 1
         let rects: [CGRect]
-        if CEFClipShape.showsNothing(pageClip), !bounds.isEmpty {
+        if CEFClipShape.showsNothing(clipShape(for: geometry.clip).path), !bounds.isEmpty {
             rects = [bounds]
         } else {
-            var normalized = occlusionRects
-            if let provider = window as? any BrowserWindowOcclusionProviding {
-                for rect in provider.browserOcclusionRectsInWindow {
-                    let local = convert(rect, from: nil).intersection(bounds)
-                    if !local.isNull, !local.isEmpty { normalized.append(local) }
-                }
-            }
+            var normalized = geometry.occlusion
+            normalized.append(contentsOf: geometry.windowOcclusion)
             rects = Self.outermost(normalized)
         }
         let memo = OcclusionMemo(geometry: geometry, rects: rects, bridged: rects.map { NSValue(rect: $0) } as NSArray)
@@ -352,16 +347,15 @@ final class CEFHostView: NSView {
             Self.trackerStats.geometrySkips += 1
             return
         }
-        let now = CEFHostGeometry(of: self)
+        let now = CEFHostGeometry(of: self, placement: key)
         readPlacement = key
         guard force || readGeometry != now else {
             Self.trackerStats.geometrySkips += 1
             return
         }
+        inFlightPostSnapshot = (now, key)
+        defer { inFlightPostSnapshot = nil }
         postGeometryChange()
-        // The post hands the fork its update, which it applies in the turn's pass before the Core Animation commit
-        // (cef-157.0.0-cmux.59, CMUX.md G5); a hidden or not yet created page reads nothing then, so what it was
-        // told is recorded here (a still hidden page has nothing new).
         readGeometry = now
         readPlacement = key
     }
