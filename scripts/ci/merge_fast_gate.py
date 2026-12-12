@@ -214,7 +214,106 @@ ROUTE_FILES = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py
                "scripts/ci/fast_tier_cargo_route.py", "scripts/ci/tooling_only.py")
 
 
-def routed_skip(checks: dict[str, tuple[str, str]], files: list[str], next_cancelled: bool | None = None) -> bool:
+def top_conjuncts(expression: str) -> list[str]:
+    """The `&&` operands of EXPRESSION, a parenthesized operand that is itself only `&&` opened into its own."""
+    text = expression.strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    parts, depth, quote, start, i = [], 0, False, 0, 0
+    while i < len(text):
+        char = text[i]
+        if char == "'":
+            quote = not quote
+        elif not quote and char == "(":
+            depth += 1
+        elif not quote and char == ")":
+            depth -= 1
+        elif not quote and depth == 0 and text.startswith("&&", i):
+            parts.append(text[start:i].strip())
+            start = i + 2
+            i += 1
+        i += 1
+    parts.append(text[start:].strip())
+    if any(top_level_or(part) for part in parts):
+        return [text]  # `a && b || c` is (a && b) || c: none of its pieces must hold
+    opened = []
+    for part in parts:
+        # `(a && b)` opens into a and b; `(a) || (b)` is not one parenthesized operand, and an operand with a
+        # top-level `||` stays whole (top_conjuncts returns it as its only part).
+        opened += top_conjuncts(part[1:-1]) if wrapped(part) else [part]
+    return opened
+
+
+def top_level_or(text: str) -> bool:
+    """TEXT has a `||` outside parentheses and quotes."""
+    depth, quote = 0, False
+    for index, char in enumerate(text):
+        if char == "'":
+            quote = not quote
+        elif not quote and char == "(":
+            depth += 1
+        elif not quote and char == ")":
+            depth -= 1
+        elif not quote and depth == 0 and text.startswith("||", index):
+            return True
+    return False
+
+
+def wrapped(part: str) -> bool:
+    """PART is one parenthesized operand: its first `(` closes at its last character."""
+    if not (part.startswith("(") and part.endswith(")")):
+        return False
+    depth, quote = 0, False
+    for index, char in enumerate(part):
+        if char == "'":
+            quote = not quote
+        elif not quote and char == "(":
+            depth += 1
+        elif not quote and char == ")":
+            depth -= 1
+            if depth == 0:
+                return index == len(part) - 1
+    return False
+
+
+def job_if(text: str, name: str) -> str | None:
+    """The job-level `if:` of the job of WORKFLOW TEXT that reports as NAME (a `>-`/`|` block folded to one line)."""
+    ids = [job for job, names, _ in job_names(text) if name in names]
+    if len(ids) != 1:
+        return None
+    lines = (text or "").splitlines()
+    try:
+        start = lines.index(f"  {ids[0]}:")
+    except ValueError:
+        return None
+    for index in range(start + 1, len(lines)):
+        line = lines[index]
+        if line.strip() and not line.startswith("   ") and not line.lstrip().startswith("#"):
+            return None  # the next job: this one has no `if:`
+        field = re.match(r"^    if:\s*(.*?)\s*$", line)
+        if not field:
+            continue
+        value = field.group(1)
+        if value in (">-", ">", "|", "|-"):
+            block = []
+            for more in lines[index + 1:]:
+                if more.strip() and not more.startswith("      "):
+                    break
+                block.append(more.strip())
+            value = " ".join(part for part in block if part)
+        return value.strip('"') if value.startswith('"') else value
+    return None
+
+
+def push_only(text: str | None, name: str = FAST_TIER) -> bool:
+    """The job NAME of this cmux-next.yml runs only on a push: its `if:` requires `github.event_name == 'push'`
+    at the top level, so a pull request's run skips it by design, whatever the route says."""
+    condition = job_if(text or "", name)
+    return condition is not None and "github.event_name == 'push'" in top_conjuncts(condition)
+
+
+def routed_skip(checks: dict[str, tuple[str, str]], files: list[str], next_cancelled: bool | None = None,
+                fast_tier_push_only: bool = False) -> bool:
     """Whether a skipped Mac fast tier was path routing's choice. Path routing passed, no check of the
     cmux-next run was cancelled (a cancelled run skips the Mac tier too; next_cancelled, from the rollup's
     workflow names, else any cancelled check on the head counts), and either
@@ -222,8 +321,11 @@ def routed_skip(checks: dict[str, tuple[str, str]], files: list[str], next_cance
       only other reason the Mac tier skips; or
     - a pull request's run skipped the preflight and both halves (below).
     #39706 (2026-11-09): a cancelled "publish to R2" of cmux-tui artifacts refused a routed skip. Never for a
-    change to the route itself: the PR's own route would excuse its own skip."""
-    if any(path in ROUTE_FILES for path in files):
+    change to the route itself: the PR's own route would excuse its own skip, unless fast_tier_push_only: the
+    Mac tier's `if:` requires a push at the base and at the head, so no pull request's run, this one's included,
+    gives it a verdict, and the change did not make it so (cmux#81798, 2026-12-12: a step-level edit of
+    cmux-next.yml was refused with no lane that could run)."""
+    if any(path in ROUTE_FILES for path in files) and not fast_tier_push_only:
         return False
     if checks.get(ROUTING, ("", ""))[1] != "SUCCESS":
         return False
@@ -246,7 +348,7 @@ def routed_skip(checks: dict[str, tuple[str, str]], files: list[str], next_cance
 
 
 def evaluate(checks: dict[str, tuple[str, str]], files: list[str], touches_next: bool,
-             next_cancelled: bool | None = None) -> tuple[list[str], list[str], list[str]]:
+             next_cancelled: bool | None = None, fast_tier_push_only: bool = False) -> tuple[list[str], list[str], list[str]]:
     """(fast lanes to wait for, fast lanes seen, completed gating reds). touches_next: the
     change is inside cmux-next.yml's pull_request paths, so a cmux-next run is coming."""
     waiting, seen, reds = [], [], []
@@ -275,7 +377,7 @@ def evaluate(checks: dict[str, tuple[str, str]], files: list[str], touches_next:
                 # (path_route fast_tier=false, e.g. a cmux-tui Rust change, PR #38743). The
                 # cargo half has the same conditions minus the path ones, so a cargo half
                 # that was not skipped proves the preflight was current: the route skipped it.
-                if name == FAST_TIER and touches_next and not routed_skip(checks, files, next_cancelled):
+                if name == FAST_TIER and touches_next and not routed_skip(checks, files, next_cancelled, fast_tier_push_only):
                     raise Refused(f"'{name}' was skipped on the exact head: no verdict to waive, "
                                   "and --override cannot bypass that; rerun it")
                 continue
@@ -363,7 +465,7 @@ def state_of(name: str, checks: dict[str, tuple[str, str]]) -> str:
 def run(repo: str, number: str, sha: str, timeout: float, interval: float, touches_next: bool,
         read: Callable[..., dict] | None = None, clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep, base: str | None = None,
-        files: list[str] | None = None) -> tuple[float, list[str], list[str]]:
+        files: list[str] | None = None, fast_tier_push_only: bool = False) -> tuple[float, list[str], list[str]]:
     """files: the caller's full changed-file list; `gh pr view --json files` stops at 100."""
     read = read or gh_json
     start = clock()
@@ -389,7 +491,7 @@ def run(repo: str, number: str, sha: str, timeout: float, interval: float, touch
         changed = files if files is not None else [f.get("path", "") for f in pr.get("files") or []]
         rollup = pr.get("statusCheckRollup") or []
         checks = latest(rollup)
-        waiting, seen, reds = evaluate(checks, changed, touches_next, cmux_next_cancelled(rollup))
+        waiting, seen, reds = evaluate(checks, changed, touches_next, cmux_next_cancelled(rollup), fast_tier_push_only)
         if not waiting:
             return clock() - start, seen, reds
         if clock() - start >= timeout:
@@ -413,6 +515,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--next-workflow", help="cmux-next.yml of the exact head")
     parser.add_argument("--ci-workflow", help="ci.yml of the exact head")
     parser.add_argument("--web-workflow", help="ci-web.yml of the exact head")
+    parser.add_argument("--base-next-workflow", help="cmux-next.yml of the base branch: with --next-workflow, a "
+                        "Mac fast tier that runs only on a push at both is skipped on every pull request by design")
     parser.add_argument("--files-from", help="the full changed-file list, one path per line")
     args = parser.parse_args(argv)
     try:
@@ -423,11 +527,15 @@ def main(argv: list[str] | None = None) -> int:
             if missing:
                 raise Refused(f"the fast gate keys on {', '.join(missing)}, which no job in the head's "
                               "cmux-next.yml, ci.yml or ci-web.yml reports as; update merge_fast_gate.py or merge with --full")
+        fast_tier_push_only = False
+        if args.next_workflow and args.base_next_workflow:
+            fast_tier_push_only = (push_only(Path(args.next_workflow).read_text())
+                                   and push_only(Path(args.base_next_workflow).read_text()))
         files = None
         if args.files_from is not None:
             files = [line for line in Path(args.files_from).read_text().splitlines() if line]
         waited, seen, reds = run(args.repo, args.number, args.sha, args.timeout, args.interval, args.next_covered,
-                                 base=args.base, files=files)
+                                 base=args.base, files=files, fast_tier_push_only=fast_tier_push_only)
     except RateLimited as error:
         print(f"rate-limited: {error}", file=sys.stderr)
         return 3
