@@ -415,16 +415,22 @@ fn a_copy_read_again_hashes_only_the_lines_added_since() {
         return; // No birth time on this file system: no copies kept.
     };
     let lines = meta.len() - kind_index::HEADER_WIDTH as u64;
-    // The first read of the copy the scan wrote hashes it whole; read again, unchanged, none.
-    assert_eq!(hashed_by(&store), (expect(&log), lines));
+    // The copy this store wrote is checked as written: read again, unchanged, it hashes none.
     assert_eq!(hashed_by(&store), (expect(&log), 0));
-    // Added to: the next read hashes the added lines only.
+    assert_eq!(hashed_by(&store), (expect(&log), 0));
+    // A store of its own hashes it whole once, then none.
+    let other = LocalStore::new(root.clone(), 1 << 30).unwrap();
+    assert_eq!(hashed_by(&other), (expect(&log), lines));
+    assert_eq!(hashed_by(&other), (expect(&log), 0));
+    // Added to by this store: checked as added, none hashed; the other store hashes the added
+    // lines only.
     grow(&mut log);
     assert_eq!(scanned(&store, &kinds), expect(&log));
     let grown = std::fs::metadata(&copy).unwrap().len();
     assert!(grown > meta.len(), "the copy was added to");
-    assert_eq!(hashed_by(&store), (expect(&log), grown - meta.len()));
     assert_eq!(hashed_by(&store), (expect(&log), 0));
+    assert_eq!(hashed_by(&other), (expect(&log), grown - meta.len()));
+    assert_eq!(hashed_by(&other), (expect(&log), 0));
     // A line damaged in place, the file's length kept: hashed whole, read past, made again.
     let mut bytes = std::fs::read(&copy).unwrap();
     let at = bytes[kind_index::HEADER_WIDTH..].iter().position(|b| *b == b'x').unwrap();
@@ -439,11 +445,13 @@ fn a_copy_read_again_hashes_only_the_lines_added_since() {
     let (got, hashed) = hashed_by(&store);
     assert_eq!(got, expect(&log), "the damaged line is not read");
     assert!(hashed >= lines, "hashed whole: {hashed} of {lines}");
-    // The copy made again is another file: its first read hashes it whole, the next none.
-    let (got, hashed) = hashed_by(&store);
+    // The copy made again is another file, checked as this store wrote it: none hashed; the
+    // other store hashes it whole once.
+    assert_eq!(hashed_by(&store), (expect(&log), 0));
+    let (got, hashed) = hashed_by(&other);
     assert_eq!(got, expect(&log));
     assert!(hashed >= lines, "a new copy hashed whole: {hashed} of {lines}");
-    assert_eq!(hashed_by(&store), (expect(&log), 0));
+    assert_eq!(hashed_by(&other), (expect(&log), 0));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -1571,6 +1579,88 @@ fn a_second_prompt_page_reads_a_checked_copy_by_window() {
     assert_eq!(page(&fresh), first);
     assert!(kind_index::COPY_BYTES.with(std::cell::Cell::get) >= copy_len - 1024);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Detector for a scan that reads a copy's every line for the few it asked for (Leo's Mac,
+/// 2026-11-30: the daemon at 78-111% of a core and 1.5 GB resident on a very long chat, each
+/// `turn_result` lookup, withdrawn prompt check and inbox page reading every `user_message` and
+/// `process_update` line the chat ever wrote into one buffer). A scan of a copy this store has
+/// read before reads the lines of its kinds alone, and finds the same records as a store of its own.
+#[test]
+fn a_scan_of_a_placed_copy_reads_only_the_lines_of_its_kinds() {
+    let root = root();
+    let store = LocalStore::new(root.clone(), 1 << 30).unwrap();
+    let mut log = Vec::new();
+    let mut seq = 0;
+    let mut grow = |log: &mut Vec<EventRecord>, n: u64| {
+        for _ in 0..n {
+            seq += 1;
+            // Few turn results among many prompts: the lines a lookup wants are a small share.
+            let kind = if seq % 50 == 0 { "turn_result" } else { "user_message" };
+            let r = rec(seq, kind);
+            store.append("c", &r).unwrap();
+            log.push(r);
+        }
+        store.flush().unwrap();
+    };
+    let of = |log: &[EventRecord], kinds: &[&str]| -> Vec<EventRecord> {
+        log.iter().filter(|r| kinds.contains(&r.kind.as_str())).cloned().collect()
+    };
+    // Past COPY_AFTER: the first scan makes the copy and places its lines.
+    grow(&mut log, 1_000);
+    assert_eq!(scanned(&store, &["user_message", "turn_result"]), log);
+    let index = store.segments("c").unwrap()[0].0;
+    for round in 0..3 {
+        let copy_len = std::fs::metadata(store.kind_index_path("c", index)).unwrap().len();
+        kind_index::COPY_BYTES.with(|n| n.set(0));
+        assert_eq!(scanned(&store, &["turn_result"]), of(&log, &["turn_result"]), "round {round}");
+        let read = kind_index::COPY_BYTES.with(std::cell::Cell::get);
+        assert!(read * 10 < copy_len, "round {round}: read {read} bytes of a {copy_len}-byte copy");
+        // Grown past COPY_AFTER again: the scan adds to the copy and places the new lines too.
+        grow(&mut log, 1_000);
+        assert_eq!(scanned(&store, &["user_message", "turn_result"]), log, "round {round}");
+        assert_eq!(scanned(&store, &["user_message"]), of(&log, &["user_message"]));
+    }
+    // A store of its own reads the copies whole, to the same records.
+    let fresh = LocalStore::new(root.clone(), 1 << 30).unwrap();
+    assert_eq!(scanned(&fresh, &["turn_result"]), of(&log, &["turn_result"]));
+    assert!(store.kind_lines.held_bytes() > 0);
+    store.delete("c").unwrap();
+    assert_eq!(store.kind_lines.held_bytes(), 0, "a deleted chat's places are dropped");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A copy changed on disk since its lines were placed (replaced, or cut) is not read by its old
+/// places: the scan reads it whole, or past it, as a store of its own would.
+#[test]
+fn a_copy_changed_after_it_was_placed_is_read_whole() {
+    let root = root();
+    let (store, log) = store_with_log(&root, 40);
+    let kinds = ["user_message", "turn_result"];
+    let expected: Vec<EventRecord> =
+        log.iter().filter(|r| kinds.contains(&r.kind.as_str())).cloned().collect();
+    assert_eq!(scanned(&store, &kinds), expected);
+    assert_eq!(scanned(&store, &kinds), expected);
+    // Every copy replaced by one with its lines in another order and one dropped: same length.
+    for (index, _) in store.segments("c").unwrap() {
+        let path = store.kind_index_path("c", index);
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let mut lines: Vec<&[u8]> = bytes.split_inclusive(|b| *b == b'\n').collect();
+        if lines.len() < 3 {
+            continue;
+        }
+        lines.swap(1, 2);
+        let out: Vec<u8> = lines.concat();
+        replace_file(&path, &out);
+    }
+    assert_eq!(scanned(&store, &kinds), expected);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn replace_file(path: &Path, bytes: &[u8]) {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).unwrap();
+    std::fs::rename(&tmp, path).unwrap();
 }
 
 /// A raw read back of kinds the chat's segments do not hold, `seq`s past `after` newest first.
