@@ -3021,6 +3021,7 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         rest_merge_error=False,
         rest_quota=False,
         busy_once=False,
+        statuses_rest_error=False,
     ):
         helper = ROOT / "scripts" / "gh-merge-green"
         head_repo = "fork/repo" if fork else "example/repo"
@@ -3058,6 +3059,17 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                     if [ "$1" = pr ] && [ "$2" = comment ]; then
                       exit 0
                     fi
+                    if [ "$1" = api ] && [ "$2" = graphql ]; then
+                      # A commit with no legacy status contexts: GitHub answers status: null.
+                      jqexpr=""
+                      prev=""
+                      for arg in "$@"; do
+                        [ "$prev" = --jq ] && jqexpr="$arg"
+                        prev="$arg"
+                      done
+                      printf '%s' '{{"data":{{"repository":{{"object":{{"status":null}}}}}}}}' | jq -c "$jqexpr"
+                      exit 0
+                    fi
                     if [ "$1" = api ]; then
                       path=""
                       for arg in "$@"; do
@@ -3083,6 +3095,10 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                           printf '[{{"check_runs":[{{"id":1,"name":"ci-status","status":"completed","conclusion":"success","app":{{"slug":"github-actions"}}}}]}}]\\n'
                           ;;
                         repos/example/repo/commits/*/statuses*)
+                          if [ "{int(statuses_rest_error)}" = 1 ]; then
+                            echo 'gh: HTTP 502' >&2
+                            exit 1
+                          fi
                           printf '[]\\n'
                           ;;
                         repos/example/repo/pulls/123/files*)
@@ -3145,6 +3161,14 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         self.assertTrue(calls[0].startswith("pr view"))
         self.assertEqual(calls[0], calls[1])  # the refused read, then the same read again
         self.assertTrue(any(call.startswith("pr merge") for call in calls))
+
+    def test_a_commit_with_no_status_contexts_reads_as_zero_through_the_graphql_fallback(self):
+        # GitHub answers status: null for a commit that has check runs but no
+        # legacy status contexts. That is zero contexts, not an unreadable head.
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), statuses_rest_error=True)
+        self.assertNotIn("cannot read status contexts", result.stderr)
+        self.assertTrue(any(call.startswith("api graphql") for call in calls))
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_quota_error_with_unsupported_merge_flag_fails_closed(self):
         result, calls = self.run_rest_fixture(merge_args=("--squash", "--delete-branch"))
