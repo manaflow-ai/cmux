@@ -11,8 +11,10 @@ scripts/cmux-next/tests/pin-cmux-tui-resolve-newest.test.sh, which this guard
 also runs) and records the tree and commit it used.
 """
 
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved step scripts back inline)
@@ -360,11 +362,75 @@ for line in blocks.get("build-nightly-app", "").splitlines():
     if "key: xcode-compilation-release-" in line:
         check(line.rstrip().endswith(BUILD_SHA), f"build-nightly-app cache key must use build_sha: {line.strip()}")
 
+
+def check_tree_read_pool():
+    readers = {"Resolve cmux-tui client commit", "Prefetch the cmux-tui client while the tree publishes",
+               "Bundle the cmux-tui client"}
+    seen = set()
+    for name, job in workflow_jobs.items():
+        pool_at = -1
+        for i, step in enumerate(job.get("steps", [])):
+            step_name = step.get("name")
+            if step_name == "Select the GitHub App pool for cmux-tui tree reads":
+                pool_at = i
+                tokens = step.get("env", {}).get("CI_POOL_TOKENS", "")
+                for token in (*[f"CI_POOL_TOKEN_{n}" for n in range(1, 6)], "CI_READ_POOL_TOKEN_1"):
+                    check(f"secrets.{token} " in tokens, f"{name} tree pool must include {token}")
+                check(step.get("run") == "python3 scripts/ci/ci_pool_tokens.py", f"{name} must reuse the pool picker")
+            if step_name not in readers:
+                continue
+            seen.add(step_name)
+            env = step.get("env", {})
+            check(0 <= pool_at < i, f"{name}/{step_name} must select the read pool first")
+            check(env.get("CMUX_TUI_TREE_READ_TOKEN") == "${{ env.CI_POOL_GH_TOKEN }}"
+                  and env.get("CMUX_TUI_TREE_READ_SPARES") == "${{ env.CI_POOL_GH_TOKEN_SPARES }}",
+                  f"{name}/{step_name} must forward the ordered tree read pool")
+            if step_name == "Bundle the cmux-tui client":
+                check(env.get("GH_TOKEN") == "${{ github.token }}"
+                      and "steps.tree-dispatch-token.outputs.token" in env.get("GH_TOKEN_SPARES", ""),
+                      f"{name} must keep dispatch on its Actions-write credentials")
+    check(seen == readers, "the resolver, prefetch and bundle must all use the tree read pool")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp)
+        calls = path / "calls"
+        curl = path / "curl"
+        curl.write_text('''#!/usr/bin/env bash
+while (( $# )); do
+  case "$1" in
+    -D) headers="$2"; shift 2 ;;
+    -H) [[ "$2" != Authorization:* ]] || token="${2##* }"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+echo "$token" >> "$TREE_TEST_CALLS"
+case "$token" in
+  expired) printf 'HTTP/2 401\\r\\n' > "$headers" ;;
+  spent) printf 'HTTP/2 403\\r\\nX-RateLimit-Remaining: 0\\r\\n' > "$headers" ;;
+  live|workflow) printf 'HTTP/2 200\\r\\n' > "$headers"; echo '{"workflow_runs":[]}' ;;
+  *) exit 2 ;;
+esac
+''')
+        curl.chmod(0o700)
+        env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}", TREE_TEST_CALLS=str(calls),
+                   GH_TOKEN="workflow", GH_TOKEN_SPARES="dispatch", CMUX_TUI_TREE_READ_SPARES="spent")
+        pin = ROOT / "scripts/cmux-next/pin-cmux-tui.sh"
+        for primary, expected in (("live", ["live"]), ("expired", ["expired", "spent", "workflow"]),
+                                  ("", ["workflow"])):
+            calls.write_text("")
+            result = subprocess.run(["bash", str(pin), "runs-state", "1" * 40], cwd=ROOT,
+                                    env=dict(env, CMUX_TUI_TREE_READ_TOKEN=primary),
+                                    capture_output=True, text=True, timeout=15)
+            check(result.returncode == 0 and result.stdout.strip() == "none" and calls.read_text().splitlines() == expected,
+                  f"tree reads with primary {primary!r} must use {expected}: {result.stdout}{result.stderr}")
+
+
 test = ROOT / "scripts/cmux-next/tests/pin-cmux-tui-resolve-newest.test.sh"
 result = subprocess.run(["bash", str(test)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 check(result.returncode == 0, f"{test.name} failed:\n{result.stdout}{result.stderr}")
 
 if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    check_tree_read_pool()
     if failures:
         print("FAIL: nightly cmux-tui resolve\n  " + "\n  ".join(failures))
         sys.exit(1)

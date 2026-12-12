@@ -1876,12 +1876,22 @@ jobs:
         name: Stand in for the acpmux companion while the tree publishes
         if: (inputs.nightly_next_unsigned_run == '' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/inline-07-stand-in-for-the-acpmux-compan.sh
+      - &tree-read-pool
+        name: Select the GitHub App pool for cmux-tui tree reads
+        if: github.repository == 'manaflow-ai/cmux' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+        run: python3 scripts/ci/ci_pool_tokens.py
       - &x20
         name: Prefetch the cmux-tui client while the tree publishes
         if: (inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true' && !env.LEFT_SLOT
         continue-on-error: true
         env:
           PREFETCH_GH_TOKEN: ${{ github.token }}
+          CMUX_TUI_TREE_READ_TOKEN: &tree-read-token ${{ env.CI_POOL_GH_TOKEN }}
+          CMUX_TUI_TREE_READ_SPARES: &tree-read-spares ${{ env.CI_POOL_GH_TOKEN_SPARES }}
           CMUX_TUI_CLIENT_KEY: *same-cmux-tui-tree-key-8
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
@@ -2277,6 +2287,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: ${{ steps.tree-dispatch-token.outputs.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CMUX_TUI_TREE_READ_TOKEN: *tree-read-token
+          CMUX_TUI_TREE_READ_SPARES: *tree-read-spares
           CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-nightly-cmux-tui-client.outputs.commit }}
           CMUX_TUI_CLIENT_KEY: *same-cmux-tui-tree-key-8
           CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
@@ -2668,6 +2680,7 @@ jobs:
           CMUX_TUI_TREE_SAME_PATHS: &same-cmux-tui-tree-same-paths-66 .github/workflows/nightly.yml Native/OptChat/optchat-chief/Cargo.lock scripts/ci/nightly-steps
         run: bash scripts/ci/nightly-steps/resolve-tree-pending.sh
 
+      - *tree-read-pool
       - name: Resolve cmux-tui client commit
         id: resolve
         if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && steps.pending.outputs.tree_pending != 'true'
@@ -2678,22 +2691,14 @@ jobs:
           TRACK: *same-decide-track-4
           NIGHTLY_COMPILE_ARCHS: *same-nightly-compile-archs-14
           GH_TOKEN: ${{ github.token }}
+          CMUX_TUI_TREE_READ_TOKEN: *tree-read-token
+          CMUX_TUI_TREE_READ_SPARES: *tree-read-spares
         run: bash scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-12-resolve-nightly-cmux-tui-client.md
-      - name: Take a CI pool token over the routing App (choose-read-token)
-        id: choose-read-token-pool
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux'
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
-          POOL_TOKENS: *pool-tokens
-          POOL_FLOOR: "1000"
-        run: *run-pick-pool-token
       - name: Mint the glaeda read token for the build-commit choice
         id: choose-read-token-mint
-        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux') && steps.choose-read-token-pool.outputs.token == '' }}
+        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux') && env.CI_POOL_GH_TOKEN == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
@@ -2703,9 +2708,9 @@ jobs:
           permission-contents: read
       - name: Routing read token (choose-read-token)
         id: choose-read-token
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux'
+        if: env.CI_POOL_GH_TOKEN != '' || vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux'
         env:
-          POOL: ${{ steps.choose-read-token-pool.outputs.token }}
+          POOL: ${{ env.CI_POOL_GH_TOKEN }}
           MINT: ${{ steps.choose-read-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
@@ -7154,6 +7159,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
       - *x18
       - *x19
+      - *tree-read-pool
       - *x20
       - *x21
       - *x22
@@ -7780,6 +7786,7 @@ jobs:
       - *pb4
       - *x18
       - *x19
+      - *tree-read-pool
       - *x20
       - *x21
       - *x22
@@ -8024,6 +8031,7 @@ jobs:
       - *one-compile-deps
       - *x18
       - *x19
+      - *tree-read-pool
       - *x20
       - *x21
       - *x22
