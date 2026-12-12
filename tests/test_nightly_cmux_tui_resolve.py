@@ -72,10 +72,14 @@ def expand_key_aliases(source: str) -> str:
     anchors: dict[str, tuple["str | None", "str | list[str]"]] = {}
     open_blocks: list[tuple[str, str, int, int]] = []  # (name, header, key column, out index of its body)
     out: list[str] = []
+    # An alias inside a flow collection (`env: {KEY: *zig-key}`) stays an alias, so its anchor keeps its marker
+    # there; only block aliases (`key: *name`, a whole value) are written out.
+    flow_names = {name for line in source.split("\n") if not key_alias.match(line) and not re.match(r"^ *- \*", line)
+                  for name in re.findall(r"(?<![\w&*])\*([A-Za-z0-9_-]+)", line.split(" #")[0])}
 
     def close(upto_indent: int) -> None:
         # A block ends at the first non-blank line indented no deeper than its key.
-        while open_blocks and open_blocks[-1][1] >= upto_indent:
+        while open_blocks and open_blocks[-1][2] >= upto_indent:
             name, header, base, start = open_blocks.pop()
             end = len(out)
             while end > start and not out[end - 1].strip():
@@ -91,7 +95,7 @@ def expand_key_aliases(source: str) -> str:
             value = (value or "").rstrip()
             if value and not re.fullmatch(r"[|>][-+]?", value):
                 anchors[name] = (None, value)
-                out.append(f"{indent}{key}: {value}")
+                out.append(f"{indent}{key}: &{name} {value}" if name in flow_names else f"{indent}{key}: {value}")
             else:
                 # A mapping, or a `|`/`>` block scalar: its body is the deeper lines below.
                 out.append(f"{indent}{key}:" + (f" {value}" if value else ""))
@@ -106,7 +110,9 @@ def expand_key_aliases(source: str) -> str:
             else:
                 base = indent + ("  " if key.startswith("- ") else "")
                 out.append(f"{indent}{key}:" + (f" {header}" if header else ""))
-                out.extend(f"{base}{body}" if body else "" for body in value)
+                # A copy carries no anchors of its own (YAML anchors name one node; an alias copies its value).
+                out.extend(re.sub(r"^( *(?:- )?(?:[A-Za-z0-9_.-]+: )?)&[A-Za-z0-9_-]+(?: |$)", r"\1", f"{base}{body}").rstrip()
+                           if body else "" for body in value)
             continue
         out.append(line)
     close(-1)
@@ -114,13 +120,16 @@ def expand_key_aliases(source: str) -> str:
 
 
 text = expand_key_aliases(text)
+_raw = (ROOT / ".github/workflows/nightly.yml").read_text()
+check(yaml.safe_load(expand_key_aliases(_raw)) == yaml.safe_load(_raw),
+      "nightly.yml with its anchors written out must load as the same workflow")
 # Self-checks: the expansion reads aliases as YAML does.
 _sample = ("    steps:\n      - uses: actions/checkout@x\n        with: &pinned\n          ref: &build-ref ${{ b }}\n"
            "          submodules: false\n      - uses: actions/checkout@x\n        with: *pinned\n"
            "      - uses: actions/checkout@x\n        with:\n          ref: *build-ref\n"
            "      - run: &script |\n          echo one\n\n          echo two\n      - run: *script\n")
 _expanded = expand_key_aliases(_sample)
-check(yaml.safe_load(_expanded) == yaml.safe_load(_sample) and "*" not in _expanded and "&" not in _expanded,
+check(yaml.safe_load(_expanded) == yaml.safe_load(_sample) and not re.search(r"[&*][a-z]", _expanded),
       f"expand_key_aliases must write out scalar and mapping aliases as YAML reads them:\n{_expanded}")
 check(re.findall(r"^\s+ref: (.*)$", _expanded, re.MULTILINE) == ["${{ b }}"] * 3,
       "every aliased checkout ref must read as its anchored value")
