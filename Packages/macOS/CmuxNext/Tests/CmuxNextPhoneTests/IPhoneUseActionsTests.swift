@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextActions
 import CmuxNextDesign
 import Testing
@@ -70,6 +71,34 @@ import Testing
         #expect(IPhoneUseApprovalPrompt.answer(CmuxDialogAnswer(button: "once", role: .default)) == .once)
         #expect(IPhoneUseApprovalPrompt.answer(CmuxDialogAnswer(button: "always", role: .normal, isDismissal: true)) == .deny,
                 "a card that closed unanswered denies")
+    }
+
+    /// The approval card shows over cmux's window in front, never only app-wide: the app-wide panel hides while
+    /// another app is active, so the card sat in the accessibility tree undrawn (iphone-use-preview3, 2026-12-12)
+    /// unless cmux took the person's focus. A real question from the session reaches the dialog center.
+    @Test func approvalCardShowsOverTheWindowInFront() async throws {
+        let phone = PhoneDeviceID(mode: .device, raw: "DEV-1")
+        let agent = IPhoneUseAgent(session: "chat:a", name: "Claude Code")
+        let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        func ask(over front: NSWindow?) async throws -> CmuxDialogCenter.Record {
+            let center = CmuxDialogCenter(host: CmuxDialogHeadlessHost())
+            let use = IPhoneUseSession(file: nil)
+            use.mode = { .askEveryTime }
+            let prompt = IPhoneUseApprovalPrompt(window: { front }, center: center)
+            prompt.follow(use)
+            let asking = Task { try await use.authorize(phone, phoneName: "Foldable", agent: agent, access: .act) }
+            for _ in 0..<200 where center.records.isEmpty { await Task.yield() }
+            let record = try #require(center.records.first, "the question reached the dialog center")
+            #expect(center.press(record.id, button: "deny"))
+            await #expect(throws: PhoneError.self) { try await asking.value }
+            return record
+        }
+        let shown = try await ask(over: window)
+        #expect(shown.scope == "window", "over the window in front, drawn while another app is active")
+        #expect(shown.spec.identifier == "iphoneUse.approval")
+        #expect(try await ask(over: nil).scope == "app", "app-wide only with no window open")
+        if case .window(let over) = IPhoneUseApprovalPrompt.scope(over: window) { #expect(over === window) } else { Issue.record("not over the window") }
     }
 
     @Test func elementsResolveByIndexIdentifierOrLabel() {

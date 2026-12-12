@@ -14,6 +14,7 @@ enum PhoneHandlers {
         services.pages.register(page) // at launch, so a restored tab finds it
         services.phones.feedbackSink = services.phoneFeedback
         IPhoneUseActions.wire(services.phones, mode: { [weak services] in CmuxNextPhone.IPhoneUseMode(rawValue: services?.settings?.snapshot.iphoneUse.mode.rawValue ?? "") ?? .approvedPhones },
+                              window: { [weak services] in services?.windows.active?.window }, // the approval card shows over it, drawn while another app is in front
                               activityChanged: { [weak services] in services?.menuBarExtra.iPhoneUseChanged() })
         IPhoneDriverWiring.register(services.phones, bluetooth: { [remote = services.cmuxRemote] in try await remote.iphoneBluetooth($0) })
 
