@@ -27,6 +27,7 @@ import {
 } from "./queuedImagesModel";
 import { RemoveGlyph } from "./composer/RemoveGlyph";
 import { useVideoLengthFit } from "./composer/videoLengthFit";
+import { markCrop } from "./composer/thumbCrop";
 import { signed } from "../../ui/Typography";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { dataUrl } from "./conversation/imageViewerModel";
@@ -310,7 +311,10 @@ function QueuedImage({
             src={src}
             alt=""
             decoding="async"
-            onLoad={() => setDrawn({ src, ok: true })}
+            onLoad={(event) => {
+              markCrop(event.currentTarget);
+              setDrawn({ src, ok: true });
+            }}
             onError={() => setDrawn({ src, ok: false })}
           />
         ) : (
