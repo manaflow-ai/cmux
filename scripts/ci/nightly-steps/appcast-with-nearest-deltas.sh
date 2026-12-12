@@ -61,7 +61,18 @@ started=$SECONDS
 feed_name="$NIGHTLY_APPCAST"
 cache_dir="${NIGHTLY_NEXT_DMG_CACHE:-${HOME:-/nonexistent}/.cmux-nightly-next-dmg-cache}"
 dmg_cache_keep="${NIGHTLY_NEXT_DMG_CACHE_KEEP:-4}"
-this_build() { echo "$NIGHTLY_BUILD $(shasum -a 256 "$NIGHTLY_DMG_IMMUTABLE" | awk '{print $1}')"; }
+this_build() {
+  local digest
+  digest="$(shasum -a 256 "$NIGHTLY_DMG_IMMUTABLE" | awk '{print $1}')" || return 1
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s %s\n' "$NIGHTLY_BUILD" "$digest"
+}
+prebuild_matches() {
+  local actual
+  [ -f "$prebuilt/done" ] || return 1
+  actual="$(this_build)" || return 1
+  [ "$(cat "$prebuilt/done")" = "$actual" ]
+}
 
 # The earlier builds' DMGs do not depend on this build's notarization, so `bases` fetches them while the
 # notary works (nightly-next-one's "Start the nearest bases and the notes fetch"); `prebuild` then takes them
@@ -104,7 +115,8 @@ if [ "${1:-}" = prebuild ]; then
     SPARKLE_PREBUILD_ONLY_DIR="$prebuilt/deltas" SPARKLE_PREVIOUS_ARCHIVES_DIR="$prebuilt/bases" SPARKLE_MAXIMUM_DELTAS="$bases" \
       ./scripts/sparkle_generate_appcast.sh "$NIGHTLY_DMG_IMMUTABLE" "$CHANNEL_RELEASE_TAG" "$NIGHTLY_APPCAST"
   fi
-  this_build > "$prebuilt/done"
+  receipt="$(this_build)"
+  printf '%s\n' "$receipt" > "$prebuilt/done"
   echo "prebuild: done in $((SECONDS - started)) s"
   exit 0
 fi
@@ -122,17 +134,6 @@ full_only() {
     exit 1
   fi
 }
-
-# With a finished prebuild the item goes out with its deltas (only the signing is left, ~26 s): the release
-# push fires on the feed's first write, so a delta added after the feed never reaches a pushed Mac
-# (ask-1f1e9b8ec5). Without one, full-only, and the deltas follow the feed.
-if [ "$mode" = publication ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ] \
-    && ! { [ -f "$prebuilt/done" ] && [ "$(cat "$prebuilt/done")" = "$(this_build)" ]; }; then
-  echo "Publishing $NIGHTLY_BUILD full-only; its deltas follow the feed (after-feed mode)"
-  full_only
-  echo "nightly-next deltas: after the feed; item written full-only in ${SECONDS}s" >> "$summary"
-  exit 0
-fi
 
 # After the feed: nothing here may fail the build (the workflow steps are continue-on-error too).
 if [ "$mode" = after-feed ]; then
@@ -159,12 +160,23 @@ if [ "$mode" = after-feed ]; then
 fi
 
 deltas_ok=true
-if [ -f "$prebuilt/done" ] && [ "$(cat "$prebuilt/done")" = "$(this_build)" ]; then
+# A single digest check drives both the full-only decision and prebuild reuse.
+# The DMG is immutable here and the keyless producer has already been joined.
+if prebuild_matches; then
   rm -rf "$previous"
   previous="$prebuilt/bases"
   export SPARKLE_PREBUILT_DELTAS_DIR="$prebuilt/deltas"
   echo "Taking the bases and deltas the keyless prebuild made for $NIGHTLY_BUILD"
 else
+  # With a finished prebuild the item goes out with its deltas (only the signing is left, ~26 s): the release
+  # push fires on the feed's first write, so a delta added after the feed never reaches a pushed Mac
+  # (ask-1f1e9b8ec5). Without one, full-only, and the deltas follow the feed.
+  if [ "$mode" = publication ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ]; then
+    echo "Publishing $NIGHTLY_BUILD full-only; its deltas follow the feed (after-feed mode)"
+    full_only
+    echo "nightly-next deltas: after the feed; item written full-only in ${SECONDS}s" >> "$summary"
+    exit 0
+  fi
   python3 "$here/nightly_next_previous_dmgs.py" --feed-url "${NIGHTLY_NEXT_FEED_BASE%/}/${feed_name}" \
     --base "$NIGHTLY_NEXT_FEED_BASE" --prefix "$CHANNEL_DMG_PREFIX" --variant "$NIGHTLY_VARIANT" \
     --build "$NIGHTLY_BUILD" --count "$NEAREST_BASES" --cache-dir "$cache_dir" --out "$previous" || deltas_ok=false
