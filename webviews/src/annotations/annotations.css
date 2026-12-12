@@ -19,6 +19,9 @@
   --cv-annotation-marker: 25px;
   --cv-annotation-editor-radius: 22px;
   --cv-annotation-field-inset: 10px;
+  /* Attach sits 4 px left of Send (8 px in, 28 px wide); the field ends 8 px before Attach. */
+  --cv-annotation-attach-end: calc(8px + 28px + 4px);
+  --cv-annotation-field-end-attach: calc(8px + 28px + 4px + 28px + 8px);
   color: var(--agent-text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Segoe UI", sans-serif;
 }
@@ -308,11 +311,11 @@
 }
 .cv-annotation-editor__body > .cv-annotation-editor__attach {
   position: absolute;
-  right: calc(8px + 28px + 4px);
+  right: var(--cv-annotation-attach-end);
   bottom: 8px;
 }
 .cv-annotation-editor[data-attaches] .cv-annotation-editor__field:not([data-mode="edit"]) {
-  right: calc(8px + 28px + 4px + 28px + 8px);
+  right: var(--cv-annotation-field-end-attach);
 }
 .cv-annotation-editor__attach:hover {
   background: var(--acpmux-pill-hover, var(--cv-annotation-hover));
