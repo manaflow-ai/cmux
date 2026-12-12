@@ -14,8 +14,26 @@ extension UpdaterService {
         let found = InstalledBuildWatch.newerInstalledBuild(running: identity.build, installed: readInstalledBuild())
         guard found != installedNewerBuild else { return }
         installedNewerBuild = found
+        installedBuildNotesTask?.task.cancel()
+        installedBuildNotesTask = nil
+        installedBuildNotes = nil
+        if let found { loadInstalledBuildNotes(for: found) }
         log.append(found.map { "the installed build \($0.build) is newer than the running build \(identity.build)" }
             ?? "the installed build is the running build again")
+    }
+
+    /// Reads the installed build's verified notes once, so its ready card explains what is waiting
+    /// on disk before the person relaunches into it.
+    private func loadInstalledBuildNotes(for installed: InstalledBuild) {
+        let build = installed.build
+        let load = notesLoader ?? { [releaseNotes] build in await releaseNotes?.notes(for: build) }
+        let task = Task { [weak self] in
+            let notes = await load(build)
+            guard let self, !Task.isCancelled, self.installedNewerBuild?.build == build else { return }
+            self.installedBuildNotes = notes
+            self.log.append("installed build notes: \(build) \(notes == nil ? "none" : "\(notes?.changeItems.count ?? 0) changes")")
+        }
+        installedBuildNotesTask = (build, task)
     }
 
     /// Restart to Update with no staged update: the installed build is already on disk, so the app
