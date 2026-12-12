@@ -254,6 +254,8 @@ function freestyleDeploymentName(environment: FreestyleDeploymentEnvironment): s
 export function freestyleCloudMetadata(environment: FreestyleDeploymentEnvironment): Record<string, string> {
   return { cmux: "cloud", cmuxDeployment: freestyleDeploymentName(environment) };
 }
+/** Freestyle sentinel that removes a configured runtime limit (`maxRunSeconds`, `maxRunTotalSeconds`). */
+export const FREESTYLE_NO_LIMIT_SECONDS = -1;
 /** Metadata key tying a Freestyle VM to the one create call that asked for it. */
 export const FREESTYLE_CREATE_ATTEMPT_METADATA_KEY = "cmuxCreateAttempt";
 /** The exec API rejects timeoutMs above 300000 (5 minutes per exec). */
@@ -1299,9 +1301,16 @@ export class FreestyleProvider implements VMProvider {
             // account default with automatic restart disabled must not remain
             // unrecoverable after a provider/VMM failure.
             automaticRestart: options.runtimeBudgetSeconds === undefined,
+            // A runtime budget is Go's prepaid allowance, a billing limit:
+            // it wins over never-sleep, which only removes the default caps.
             ...(options.runtimeBudgetSeconds !== undefined
               ? { maxRunTotalSeconds: Math.max(0, Math.floor(options.runtimeBudgetSeconds)) }
-              : {}),
+              : options.neverSleep
+                ? {
+                  maxRunSeconds: FREESTYLE_NO_LIMIT_SECONDS,
+                  maxRunTotalSeconds: FREESTYLE_NO_LIMIT_SECONDS,
+                }
+                : {}),
             metadata: freestyleCloudMetadata(this.environment),
             ...freestyleCreateCustomer(options.customer),
             firewall: { rules: freestyleFirewallRules({ publicDaemonIngress: !networkId, memberIngressNetworkId: options.network?.memberIngress ? networkId : undefined, networkRules: options.networkRules }) },
@@ -1507,6 +1516,22 @@ export class FreestyleProvider implements VMProvider {
     }
   }
 
+  /**
+   * Keep a machine awake at the provider: no idle timeout in production, no
+   * per-run or lifetime runtime cap, automatic restart on. Idempotent; safe on a
+   * running or paused machine.
+   */
+  async applyNeverSleepPolicy(vmId: string): Promise<void> {
+    // Outside production the provider's finite idle timer stays the backstop
+    // (freestyleIdleTimeoutSeconds); the runtime caps are still removed.
+    await this.deps.client(CREATE_CLEANUP_TIMEOUT_MS).vms.ref(vmId).update({
+      idleTimeoutSeconds: freestyleIdleTimeoutSeconds(this.environment),
+      maxRunSeconds: FREESTYLE_NO_LIMIT_SECONDS,
+      maxRunTotalSeconds: FREESTYLE_NO_LIMIT_SECONDS,
+      automaticRestart: true,
+    });
+  }
+
   async resume(vmId: string, options?: ResumeOptions): Promise<VMHandle> {
     return withVmSpan(
       "cmux.vm.provider.resume",
@@ -1532,10 +1557,20 @@ export class FreestyleProvider implements VMProvider {
           // Older cmux machines were created while the provider's account
           // default supplied a finite idle timeout. Clear that legacy policy
           // the first time the user wakes one so the box stays available after
-          // this explicit wake. A provider rejection is non-fatal: the VM is
-          // still awake and the next attach can retry the policy update.
+          // this explicit wake. For never-sleep teams, also clear any runtime
+          // caps and enforce automaticRestart. A provider rejection is
+          // non-fatal: the VM is still awake and the idle cron retries.
           // Outside production the finite timeout is the backstop; keep it.
-          if (isProductionDeployment(this.environment) && typeof data.idleTimeoutSeconds === "number" && data.idleTimeoutSeconds >= 0) {
+          if (options?.neverSleep) {
+            try {
+              await this.applyNeverSleepPolicy(vmId);
+              span.setAttribute("cmux.vm.idle_timeout_seconds", freestyleIdleTimeoutSeconds(this.environment));
+              span.setAttribute("cmux.vm.never_sleep", true);
+            } catch (policyError) {
+              // Non-fatal: the idle cron reapplies it (idlePauseJob.ts).
+              recordSpanError(span, policyError);
+            }
+          } else if (isProductionDeployment(this.environment) && typeof data.idleTimeoutSeconds === "number" && data.idleTimeoutSeconds >= 0) {
             try {
               await vm.update({ idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS });
               span.setAttribute("cmux.vm.idle_timeout_seconds", FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS);

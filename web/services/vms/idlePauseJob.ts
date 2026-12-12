@@ -9,6 +9,7 @@ import {
   vmIdleEpochFromRow,
   vmIdleObservationFromRow,
   vmIdlePauseClaimFromRow,
+  vmIdlePauseDiagnosticsFromRow,
   vmIdlePauseMinutesFromRow,
   vmIdlePrivateAddressesFromRow,
   vmIdleProbeCommand,
@@ -21,6 +22,7 @@ import {
 } from "./idlePause";
 import { VmProviderGateway } from "./providerGateway";
 import { VmRepository, type CloudVmRow } from "./repository";
+import { isVmNeverSleep } from "./teamEntitlementOverride";
 import {
   isDeliberatePauseSince,
   pauseIdleVmRow,
@@ -54,7 +56,7 @@ export type VmIdlePauseSummary = {
 };
 
 type Outcome = VmIdleOutcome;
-type CheckDecision = Pick<VmIdleLastDecision, "outcome" | "reason">;
+type CheckDecision = Pick<VmIdleLastDecision, "outcome" | "reason" | "policyAppliedAt">;
 
 /**
  * The `vm-idle-pause` cron body (services/vms/idlePause.ts): probe each running
@@ -73,10 +75,18 @@ export function enforceVmIdlePause(input: { readonly now?: () => number; readonl
     const limit = input.limit ?? VM_IDLE_PAUSE_BATCH_LIMIT;
     const startedAt = Date.now();
     const rows = yield* candidates({ limit });
+    // Without the teams' never-sleep settings this run cannot tell which
+    // machines it may pause, so a failed read fails the run: nothing pauses
+    // until the next run reads them.
+    // Only this batch's owner and billing teams are read.
+    const teamIds = [...new Set(rows.flatMap((row) => [row.ownerTeamId, row.billingTeamId]).filter((id): id is string => typeof id === "string" && id.length > 0))];
+    const neverSleepOverrides: ReadonlyMap<string, boolean> = repo.teamNeverSleepOverrides
+      ? yield* repo.teamNeverSleepOverrides({ teamIds })
+      : new Map<string, boolean>();
     let checked = 0;
     const now = input.now ?? Date.now;
     const results = yield* Effect.forEach(rows, (vm) => Effect.gen(function* () {
-      const decision = yield* checkMachine(vm, now).pipe(
+      const decision = yield* checkMachine(vm, now, neverSleepOverrides).pipe(
         Effect.catchAll((error) => Effect.sync((): CheckDecision => {
           console.error("[VM] idle pause failed", { vmId: vm.id, error });
           return { outcome: "error", reason: "check_failed" };
@@ -131,7 +141,43 @@ function warnIfSaturated(checked: number, limit: number, elapsedMs: number) {
   console.warn("[VM] idle pause run saturated", JSON.stringify({ checked, limit, elapsedMs }));
 }
 
-function checkMachine(vm: CloudVmRow, now: () => number) {
+/** A team's explicit override wins; otherwise the built-in list (teamEntitlementOverride.ts) decides. */
+function isVmTeamNeverSleep(vm: CloudVmRow, overrides: ReadonlyMap<string, boolean>): boolean {
+  return isVmNeverSleep({ ownerTeamId: vm.ownerTeamId, billingTeamId: vm.billingTeamId, overrides });
+}
+
+/** How often a never-sleep machine's provider policy is reapplied (it is idempotent). */
+export const NEVER_SLEEP_POLICY_REAPPLY_MS = 60 * 60_000;
+
+/**
+ * A never-sleep machine is never probed or paused. Its provider policy (no
+ * idle timeout, no runtime caps) is reapplied when this cron first sees it, a
+ * run after a failed apply, and hourly, so a wake whose own apply failed or
+ * was skipped (a start answered with an error, then found running) is repaired.
+ * The hour counts from the last successful apply (`policyAppliedAt`), not from
+ * the last check: the cron checks every few minutes and moves `at` each time.
+ */
+function keepNeverSleepMachineAwake(vm: CloudVmRow, providerVmId: string, at: number) {
+  return Effect.gen(function* () {
+    const providers = yield* VmProviderGateway;
+    const appliedAt = vmIdlePauseDiagnosticsFromRow(vm).lastDecision?.policyAppliedAt;
+    const fresh = appliedAt !== undefined && at - appliedAt < NEVER_SLEEP_POLICY_REAPPLY_MS;
+    if (fresh) return { outcome: "off", reason: "team_never_sleep", policyAppliedAt: appliedAt } as const;
+    if (!providers.applyNeverSleepPolicy) return { outcome: "off", reason: "team_never_sleep" } as const;
+    const applied = yield* providers.applyNeverSleepPolicy(vm.provider, providerVmId).pipe(
+      Effect.as(true),
+      Effect.catchAll((error) => Effect.sync(() => {
+        console.error("[VM] never-sleep policy apply failed", { vmId: vm.id, error });
+        return false;
+      })),
+    );
+    return applied
+      ? { outcome: "off", reason: "team_never_sleep", policyAppliedAt: at } as const
+      : { outcome: "off", reason: "team_never_sleep_policy_pending" } as const;
+  });
+}
+
+function checkMachine(vm: CloudVmRow, now: () => number, neverSleepOverrides: ReadonlyMap<string, boolean>) {
   return Effect.gen(function* () {
     const providerVmId = vm.providerVmId;
     if (!providerVmId || vm.status === "destroyed") return { outcome: "off", reason: "machine_unavailable" } as const;
@@ -141,6 +187,7 @@ function checkMachine(vm: CloudVmRow, now: () => number) {
       return { outcome, reason: `recover_claim:${outcome}` };
     }
     if (vm.status !== "running") return { outcome: "off", reason: "not_running" } as const;
+    if (isVmTeamNeverSleep(vm, neverSleepOverrides)) return yield* keepNeverSleepMachineAwake(vm, providerVmId, now());
     const minutes = vmIdlePauseMinutesFromRow(vm);
     const addresses = vmIdlePrivateAddressesFromRow(vm);
     const decide = (probe: VmIdleProbe | null, at: number) => decideVmIdlePause({

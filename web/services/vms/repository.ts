@@ -24,6 +24,7 @@ import {
   cloudVmTunnelEnrollmentLocks,
   cloudVms,
   cloudVmUsageEvents,
+  hexclaveTeams,
   observedDestroyCleanupValidityPredicate,
   stackSessionRevocations,
 } from "../../db/schema";
@@ -476,6 +477,8 @@ export type VmRepositoryShape = Partial<VmHealthRepositoryMethods> & {
   readonly clearPauseIntent?: (input: { readonly id: string; readonly epoch: number }) => Effect.Effect<void, VmDatabaseError>;
   /** Running Freestyle machines for the idle cron, least recently checked (never checked first). */
   readonly idlePauseCandidates?: (input: { readonly limit: number }) => Effect.Effect<CloudVmRow[], VmDatabaseError>;
+  /** Teams whose entitlement override sets `neverSleep` explicitly (true or false); `teamIds` limits the read to those teams. */
+  readonly teamNeverSleepOverrides?: (input?: { readonly teamIds?: readonly string[] }) => Effect.Effect<ReadonlyMap<string, boolean>, VmDatabaseError>;
   /**
    * Note a person's exec, files or attach call (epoch ms) for the idle timer.
    * Not a lifecycle mutation: `updated_at` stays. Skipped (false) when the row
@@ -2261,6 +2264,20 @@ export const vmRepositoryLiveShape: VmRepositoryShape = {
         asc(cloudVms.id),
       )
       .limit(input.limit)),
+  teamNeverSleepOverrides: (input) =>
+    dbEffect("teamNeverSleepOverrides", async () => {
+      const neverSleep = sql<string>`(${hexclaveTeams.clientReadOnlyMetadata} -> 'cmuxEntitlementOverride' ->> 'neverSleep')`;
+      const teamIds = input?.teamIds;
+      if (teamIds && teamIds.length === 0) return new Map<string, boolean>();
+      const rows = await cloudDb()
+        .select({ id: hexclaveTeams.id, neverSleep })
+        .from(hexclaveTeams)
+        .where(and(
+          sql`${neverSleep} in ('true', 'false')`,
+          teamIds ? inArray(hexclaveTeams.id, [...teamIds]) : undefined,
+        ));
+      return new Map(rows.map((row) => [row.id, row.neverSleep === "true"]));
+    }),
   recordVmApiActivity: (input) =>
     dbEffect("recordVmApiActivity", async () => {
       const rows = await cloudDb()

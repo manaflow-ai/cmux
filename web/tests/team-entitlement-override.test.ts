@@ -268,6 +268,17 @@ describe("setTeamEntitlementOverride", () => {
     expect(view.effective.maxActiveVms).toBe(40);
   });
 
+  test("the returned view keeps an explicit neverSleep, true or false", async () => {
+    for (const neverSleep of [true, false]) {
+      const { team, app, withFreshTeam } = fakeTeam();
+      const view = await setTeamEntitlementOverride({ teamId: team.id, override: { ...deal, neverSleep }, admin, app, withFreshTeam });
+      expect(view.override?.neverSleep).toBe(neverSleep);
+    }
+    const { team, app, withFreshTeam } = fakeTeam();
+    const view = await setTeamEntitlementOverride({ teamId: team.id, override: deal, admin, app, withFreshTeam });
+    expect(view.override).toEqual(deal);
+  });
+
   test("clearing removes the limits and the terms", async () => {
     const { team, app, withFreshTeam } = fakeTeam();
     await setTeamEntitlementOverride({ teamId: team.id, override: deal, admin, app, withFreshTeam });

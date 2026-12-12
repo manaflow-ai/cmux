@@ -93,6 +93,7 @@ export async function setTeamEntitlementOverride(input: {
           poolVcpus: override.poolVcpus,
           poolMemoryMb: override.poolMemoryMb,
           maxMemoryMb: override.maxMemoryMb,
+          ...(typeof override.neverSleep === "boolean" ? { neverSleep: override.neverSleep } : {}),
         };
       } else {
         delete client[TEAM_ENTITLEMENT_OVERRIDE_METADATA_KEY];
@@ -173,6 +174,9 @@ function withDealTerms(
     maxMemoryMb: limits?.maxMemoryMb ?? null,
     planLabel: terms?.planLabel ?? null,
     monthlyPriceCents: terms?.monthlyPriceCents ?? null,
+    // Keep false too: for a built-in never-sleep team, dropping it on the next
+    // save would turn never-sleep back on.
+    ...(typeof limits?.neverSleep === "boolean" ? { neverSleep: limits.neverSleep } : {}),
   };
 }
 
