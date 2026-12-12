@@ -1471,7 +1471,8 @@ function openFolds(rows: readonly AcpmuxRow[], start: number, end: number, expan
 /// The person's own steers moved to the top of a turn's drawn rows, under the prompt, in order
 /// (turnFoldSteered.experiment.ts `stacked`). Other rows keep their order. Returns the same rows when there are none.
 function stackSteers(rows: AcpmuxRow[]): AcpmuxRow[] {
-  const steer = (row: AcpmuxRow) => row.kind === "user" && continuesTurn(row) && isOwnSteer(row) && !isUnsent(row);
+  const steer = (row: AcpmuxRow) =>
+    row.kind === "user" && row.inlineQueue === undefined && continuesTurn(row) && isOwnSteer(row) && !isUnsent(row);
   if (!rows.some(steer)) return rows;
   return [...rows.filter(steer), ...rows.filter((row) => !steer(row))];
 }
@@ -2005,7 +2006,8 @@ export function lateSteersLast(rows: AcpmuxRow[], live = false): AcpmuxRow[] {
   return [...rows.slice(0, from), ...reordered, ...rows.slice(end)];
 }
 
-const isLateSteer = (row: AcpmuxRow) => row.kind === "user" && continuesTurn(row) && sentByPerson(row);
+const isLateSteer = (row: AcpmuxRow) =>
+  row.kind === "user" && row.inlineQueue === undefined && continuesTurn(row) && sentByPerson(row);
 const isOwnText = (row: AcpmuxRow) => row.kind === "assistant" && row.inBackground === undefined;
 
 /// A reply with something to read: an empty text segment is never a takeaway.
@@ -2054,7 +2056,8 @@ const isOwnSteer = (row: AcpmuxRow) => !row.incoming && !row.received;
 /// Under `umbrella` the person's steer splits only after such a reply too (`umbrellaSteers`).
 const startsFold = (row: AcpmuxRow, replied: boolean) =>
   splitsFold(row) &&
-  (isOwnSteer(row) ? replied || !umbrellaSteers() : replied && experimentArm(turnFoldReplies) !== "answer");
+  (row.inlineQueue !== undefined ||
+    (isOwnSteer(row) ? replied || !umbrellaSteers() : replied && experimentArm(turnFoldReplies) !== "answer"));
 /// A reply that lets another agent's message start a fold (`startsFold`), read the same off the drawn
 /// body (foldSegments) and raw rows (`foldStarts`): one the turn draws (a bare "." only where it
 /// answers the person, `answeringPerson`), not a background turn's.
@@ -3640,7 +3643,12 @@ function settledWithoutSummary(turn: AcpmuxRow[]): AcpmuxRow[] {
 /// now): the stretch before it ends there on its own footer (``supersededFooters``). Another agent's
 /// message or a still-waiting steer ends nothing.
 const personCameIn = (row: AcpmuxRow) =>
-  row.kind === "user" && !row.incoming && !row.received && continuesTurn(row) && row.steer !== "waiting";
+  row.kind === "user" &&
+  row.inlineQueue === undefined &&
+  !row.incoming &&
+  !row.received &&
+  continuesTurn(row) &&
+  row.steer !== "waiting";
 
 /// `drawn` with an end-of-turn footer (copy, pin, read aloud, time) under each stretch the person came
 /// in on: replies and work before a landed steer, and the end of a no-summary turn a new prompt opened
@@ -5681,7 +5689,10 @@ function hidesContinuedSummary(rows: readonly AcpmuxRow[], at: number, last: boo
   const row = rows[at]!;
   if (row.kind !== "turnSummary" || !row.continued) return false;
   const tail = rows.slice(at + 1);
-  return tail.some(continuesTurn) || (last && !tail.some((later) => later.kind === "turnSummary"));
+  return (
+    tail.some((later) => later.inlineQueue === undefined && continuesTurn(later)) ||
+    (last && !tail.some((later) => later.kind === "turnSummary"))
+  );
 }
 
 /// A turn's fold that draws open until a click closes it: a stopped turn's, and one over an agent's

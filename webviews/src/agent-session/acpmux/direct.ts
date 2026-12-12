@@ -9718,7 +9718,12 @@ export class AcpmuxDirectClient {
       // A steer awaiting its turn stays put, then steers in (`steersOnStart`); so does the prompt
       // behind a running compaction (hub/queue.rs `afterCompaction`), never via the queue row (Leo,
       // 2026-11-29: "when you press enter, the stuff should just start playing").
-      if (id && (msg.steerOnStart === true || msg.afterCompaction === true) && this.optimisticPromptRows.has(id)) {
+      if (
+        id &&
+        msg.inlineQueued !== true &&
+        (msg.steerOnStart === true || msg.afterCompaction === true) &&
+        this.optimisticPromptRows.has(id)
+      ) {
         this.steersOnStart.set(id, event);
         this.queueAuthors.set(id, promptAuthor(msg) ?? null);
         this.promptAccepts.get(id)?.();
@@ -11010,14 +11015,16 @@ export class AcpmuxDirectClient {
         const continues = promptId !== undefined && this.continuations.has(promptId);
         if (continues) this.continueTurn(promptId!);
         else if (this.awaiting !== undefined && msg.steer !== true) this.dropContinuation(this.awaiting);
+        const keptQueue = promptId && msg.steer !== true ? this.rows.get(`inline-queued-${promptId}`) : undefined;
+        const keptPrompt = keptQueue?.id ?? keptSteer;
         const durableRowId =
-          keptSteer !== undefined
-            ? `carried-${keptSteer}`
+          keptPrompt !== undefined
+            ? `carried-${keptPrompt}${keptQueue ? `-${event.seq}` : ""}`
             : (optimisticRowId ??
               (fallbackPromptId ? this.promptRowKeys.get(fallbackPromptId) : undefined) ??
               `user-${event.seq}`);
-        // The person's message row: the kept steer's when this record opens its turn.
-        const personRowId = keptSteer ?? durableRowId;
+        // A steer or inline queue submission keeps its place while this record opens its turn.
+        const personRowId = keptPrompt ?? durableRowId;
         if (fallbackPromptId) this.promptRowKeys.set(fallbackPromptId, personRowId);
         if (incoming?.kind === "inbox")
           for (const thread of incoming.notice.threads)
@@ -11034,11 +11041,19 @@ export class AcpmuxDirectClient {
         )
           this.lateSteers = [...this.lateSteers, durableRowId];
         const optimisticRow = optimisticRowId ? this.rows.get(optimisticRowId) : undefined;
-        if (keptSteer !== undefined) {
-          this.openCarriedTurn(keptSteer, typeof msg.turnId === "string" ? msg.turnId : undefined, event.at);
-          if (fallbackPromptId) this.setDelivery(fallbackPromptId, { state: "read", readAt: event.at }, keptSteer);
+        if (keptPrompt !== undefined) {
+          if (keptQueue && keptQueue.inlineQueue === "queued")
+            this.rows.set(keptQueue.id, { ...keptQueue, version: keptQueue.version + 1, inlineQueue: "starting" });
+          this.openCarriedTurn(
+            keptPrompt,
+            typeof msg.turnId === "string" ? msg.turnId : undefined,
+            event.at,
+            durableRowId,
+          );
+          if (fallbackPromptId && !keptQueue)
+            this.setDelivery(fallbackPromptId, { state: "read", readAt: event.at }, keptPrompt);
         }
-        if (keptSteer === undefined) {
+        if (keptPrompt === undefined) {
           this.rows.set(durableRowId, {
             id: durableRowId,
             version: (optimisticRow?.version ?? 0) + 1,
@@ -11083,19 +11098,19 @@ export class AcpmuxDirectClient {
               : {}),
           });
         }
-        if (optimisticRowId && keptSteer === undefined) this.rows.adoptEventOrder(durableRowId);
+        if (optimisticRowId && keptPrompt === undefined) this.rows.adoptEventOrder(durableRowId);
         // A steer sits where the person sent it, not where acpmux heard it (`keepSentPlace`).
         if (steer === "waiting") this.rows.keepSentPlace(durableRowId);
         if (fallbackPromptId && keptSteer === undefined) {
           const attachments = this.optimisticPromptAttachments.get(fallbackPromptId);
-          if (attachments?.length) this.retryAttachments.set(durableRowId, attachments);
+          if (attachments?.length) this.retryAttachments.set(personRowId, attachments);
           const input = this.optimisticPromptInputs.get(fallbackPromptId);
-          if (input !== undefined) this.retryInputs.set(durableRowId, input);
+          if (input !== undefined) this.retryInputs.set(personRowId, input);
           this.optimisticPromptInputs.delete(fallbackPromptId);
           this.optimisticPromptParts.delete(fallbackPromptId);
           this.optimisticPromptAttachments.delete(fallbackPromptId);
           // This pane's prompt reached the agent: its row (now acpmux's) shows read.
-          this.setDelivery(fallbackPromptId, { state: "read", readAt: event.at }, durableRowId);
+          if (!keptQueue) this.setDelivery(fallbackPromptId, { state: "read", readAt: event.at }, personRowId);
         }
         this.stoppingOpens(event);
         // A prompt opens its turn; a steer joins the open one.
@@ -11135,6 +11150,8 @@ export class AcpmuxDirectClient {
       } else if (event.kind === "turn_started") {
         this.suggestionFenced(event.seq ?? 0);
         const startedTurnId = typeof msg.turnId === "string" && msg.turnId ? msg.turnId : undefined;
+        if (typeof msg.promptId === "string" && startedTurnId !== undefined && startedTurnId === this.runningTurnId)
+          this.reduceInlineQueue(event, msg.promptId);
         const bgDoneStarting = typeof msg.promptId === "string" ? this.bgDoneTurns.get(msg.promptId) : undefined;
         // A carried steer opens its turn with no prompt record.
         if (msg.carried) this.promptEndsBackground(event);
@@ -11213,6 +11230,8 @@ export class AcpmuxDirectClient {
         // turn_result follows with the summary; a Stop it answers settles now.
         this.stopAnswered(event);
       } else if (event.kind === "turn_end" || event.kind === "turn_result") {
+        if (resultTurnId !== undefined && resultTurnId === this.runningTurnId && typeof msg.promptId === "string")
+          this.reduceInlineQueue(event, msg.promptId);
         const turnStartedAtMs = this.turnStartedAtMs;
         // Only this turn's unfinished compaction needs a delayed-boundary fence; an unrelated historical
         // inferred row must not make an ordinary forced Stop a compaction Stop.
@@ -11364,7 +11383,11 @@ export class AcpmuxDirectClient {
         // The owner declined a guest's prompt: one quiet line where declined, never silent.
         this.declinedRow(event);
         this.reduceLiveState(event);
-      } else if (!reduceAgentPair(this.rows, event)) this.reduceLiveState(event);
+        if (typeof msg.promptId === "string") this.reduceInlineQueue(event, msg.promptId);
+      } else if (!reduceAgentPair(this.rows, event)) {
+        this.reduceLiveState(event);
+        if (typeof msg.promptId === "string") this.reduceInlineQueue(event, msg.promptId);
+      }
       return;
     }
     if (!update) return;
@@ -12012,9 +12035,9 @@ export class AcpmuxDirectClient {
     if (opener !== undefined) this.openCarriedTurn(opener, turnId, at);
   }
 
-  /// The hidden prompt row opening a turn that carries the person's steer `person`, which keeps its place in the earlier turn (`carryPrompts`): the carried turn draws as its own, under the ended one's footer, with no second copy of the message. Never a silent turn (silentTurns.ts): it answers the person.
-  private openCarriedTurn(person: string, turnId: string | undefined, at: number): void {
-    const id = `carried-${person}`;
+  /// The hidden prompt row opens the turn under the existing message, which keeps its earlier place.
+  /// Never a silent turn (silentTurns.ts): it answers the person.
+  private openCarriedTurn(person: string, turnId: string | undefined, at: number, id = `carried-${person}`): void {
     const prior = this.rows.get(id);
     this.rows.set(id, {
       id,
@@ -12027,6 +12050,55 @@ export class AcpmuxDirectClient {
       carries: person,
       ...(turnId !== undefined ? { turnId } : {}),
     });
+  }
+
+  /// The queue determines what runs next. Its inline bubble keeps the event order of submission.
+  private reduceInlineQueue(event: EventRecord, promptId: string): void {
+    const id = `inline-queued-${promptId}`;
+    const prior = this.rows.get(id);
+    if (
+      (event.kind === "queued" && (event.msg?.inlineQueued === true || prior)) ||
+      (event.kind === "queue_updated" && prior?.inlineQueue === "queued")
+    ) {
+      const entry = this.queue.find((item) => item.id === promptId);
+      if (!entry) return;
+      if (!prior) {
+        this.holdAssistantSegment();
+        this.streamingActivity = undefined;
+      }
+      const viaCli = cliHost(event.msg?.client) ?? prior?.viaCli;
+      const pasted = pasteRanges(event.msg?.pasted, entry.prompt);
+      this.rows.set(id, {
+        id,
+        version: (prior?.version ?? 0) + 1,
+        at: prior?.at ?? event.at,
+        kind: "user",
+        promptId,
+        text: entry.prompt,
+        inlineQueue: "queued",
+        ...(entry.images?.length ? { images: entry.images } : {}),
+        ...(entry.inlineParts?.length ? { inlineParts: entry.inlineParts } : {}),
+        ...(entry.author ? { author: entry.author } : {}),
+        ...(viaCli ? { viaCli } : {}),
+        ...(pasted.length > 0 ? { pasted } : {}),
+      });
+    } else if (event.kind === "dequeued" && typeof event.msg?.joinedPromptId === "string" && event.msg.joinedPromptId) {
+      // The lead's delivered message includes the other prompt when a person hold joins them.
+      this.rows.delete(id);
+      this.rows.delete(`inline-queued-${event.msg.joinedPromptId}`);
+    } else if (event.kind === "turn_started" || event.kind === "turn_result") {
+      // A failure can finish an admitted turn before the agent starts. Its footer gives the outcome.
+      if (prior?.inlineQueue === "starting")
+        this.rows.set(id, {
+          ...prior,
+          inlineQueue: event.kind === "turn_started" ? "started" : "failed",
+          version: prior.version + 1,
+        });
+    } else if (event.kind === "queue_removed" || event.kind === "prompt_refused" || event.kind === "queue_declined") {
+      if (prior?.inlineQueue === "queued") this.rows.delete(id);
+      else if (prior?.inlineQueue === "starting")
+        this.rows.set(id, { ...prior, inlineQueue: "failed", version: prior.version + 1 });
+    }
   }
 
   /// The waiting steers (or the one `promptId` names) were read: their rows say so.
@@ -14580,15 +14652,30 @@ export class AcpmuxDirectClient {
   }
   /// Composer queue with task results as received lines. Stable array per queue
   /// (conversation/queuedMessages.ts reads it).
-  private shownQueue(): { id: string; prompt: string }[] {
-    if (!offersShown()) return this.queue;
-    if (this.shownQueueOf?.queue === this.queue) return this.shownQueueOf.shown;
-    const shown = this.queue.filter((entry) => !entry.id.startsWith(OFFER_RESULT_PROMPT));
-    const kept = shown.length === this.queue.length ? this.queue : shown;
-    this.shownQueueOf = { queue: this.queue, shown: kept };
+  private shownQueue(): QueuedPrompt[] {
+    const offers = offersShown();
+    const cached = this.shownQueueOf;
+    if (
+      cached?.queue === this.queue &&
+      cached.offers === offers &&
+      cached.shown.every((entry) => (entry.inlineQueued === true) === this.rows.has(`inline-queued-${entry.id}`))
+    )
+      return cached.shown;
+    let changed = false;
+    const shown: QueuedPrompt[] = [];
+    for (const entry of this.queue) {
+      if (offers && entry.id.startsWith(OFFER_RESULT_PROMPT)) {
+        changed = true;
+      } else if (this.rows.has(`inline-queued-${entry.id}`)) {
+        shown.push({ ...entry, inlineQueued: true });
+        changed = true;
+      } else shown.push(entry);
+    }
+    const kept = changed ? shown : this.queue;
+    this.shownQueueOf = { queue: this.queue, offers, shown: kept };
     return kept;
   }
-  private shownQueueOf?: { queue: QueuedPrompt[]; shown: { id: string; prompt: string }[] };
+  private shownQueueOf?: { queue: QueuedPrompt[]; offers: boolean; shown: QueuedPrompt[] };
   /// `promptSuggestions` toggled: redraw offers.
   suggestedTasksChanged(): void {
     if (!this.selectedSessionId || this.events.length === 0) return;
@@ -18936,6 +19023,41 @@ export class AcpmuxDirectClient {
   /// Folds whole turns older than all held events above them without refolding held ones (cost
   /// per page, not history), keeping live state as the held events made it.
   private foldOlder(older: EventRecord[]): void {
+    // A queued bubble and its delivery can land on opposite sides of a page boundary.
+    // Replaying that boundary gives edits and withdrawals the earlier anchor as well.
+    const queued = new Set<string>();
+    for (const event of older) {
+      if (
+        event.dir === "mux" &&
+        event.kind === "queued" &&
+        event.msg?.inlineQueued === true &&
+        typeof event.msg.promptId === "string"
+      )
+        queued.add(event.msg.promptId);
+    }
+    const heldFrom = this.firstSeq ?? Infinity;
+    if (
+      queued.size > 0 &&
+      this.events.some(
+        (event) =>
+          event.seq >= heldFrom &&
+          event.dir === "mux" &&
+          typeof event.msg?.promptId === "string" &&
+          ((queued.has(event.msg.promptId) &&
+            (event.kind === "user_message" ||
+              event.kind === "queued" ||
+              event.kind === "queue_updated" ||
+              event.kind === "queue_removed" ||
+              event.kind === "prompt_refused" ||
+              event.kind === "queue_declined")) ||
+            (event.kind === "dequeued" &&
+              typeof event.msg.joinedPromptId === "string" &&
+              (queued.has(event.msg.promptId) || queued.has(event.msg.joinedPromptId)))),
+      )
+    ) {
+      this.rebuildKeepingLiveState();
+      return;
+    }
     const live = {
       turnOpen: this.turnOpen,
       turnEndSeen: this.turnEndSeen,

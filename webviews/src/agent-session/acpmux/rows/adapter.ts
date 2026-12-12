@@ -44,7 +44,7 @@ export function adaptChat(snapshot: ChatRowsSnapshot, context: ChatRowsContext):
 /// keeps its view rows' objects, so the view's turn shaping (`turnViewFrom`) keeps the turns before
 /// the first changed one. A new context is a new adapter.
 export class ChatAdapter {
-  #made = new WeakMap<ChatRow, { group: ChatRow | undefined; rows: AcpmuxRow[] }>();
+  #made = new WeakMap<ChatRow, { group?: ChatRow; anchor?: string; rows: AcpmuxRow[] }>();
   /// The harness the made rows were adapted under. The page's context reads it from the chat list
   /// as each row is adapted, so a chat chosen before its list row is known learns it later: then
   /// every made row goes, and a decided ask's mode is named by that harness.
@@ -59,8 +59,18 @@ export class ChatAdapter {
       this.#made = new WeakMap();
     }
     const held = new Map<number, ChatRow>();
-    for (const entry of snapshot.rows) if (entry.row) held.set(entry.id, entry.row);
-    for (const entry of snapshot.apart) if (entry.row) held.set(entry.id, entry.row);
+    const inlineAnchors = new Map<string, string>();
+    for (const entries of [snapshot.rows, snapshot.apart]) {
+      for (const entry of entries) {
+        const row = entry.row;
+        if (!row) continue;
+        held.set(entry.id, row);
+        const body = row.body as Record<string, unknown> | undefined;
+        if (row.kind === "user" && inlineQueueState(body?.inlineQueue) && typeof body?.promptId === "string") {
+          inlineAnchors.set(body.promptId, `row-${row.id}`);
+        }
+      }
+    }
     const rows: AcpmuxRow[] = [];
     for (const entries of [snapshot.rows, snapshot.apart])
       for (const entry of entries) {
@@ -68,9 +78,14 @@ export class ChatAdapter {
         if (!row) continue;
         // A turn's end and its replies read their group row (the turn header): its time, calls, start.
         const group = (row.kind === "notice" || row.kind === "text") && row.group ? held.get(row.group) : undefined;
+        const body = row.body as Record<string, unknown> | undefined;
+        const anchor =
+          row.kind === "user" && body?.inlineQueueDelivery === true && typeof body.promptId === "string"
+            ? inlineAnchors.get(body.promptId)
+            : undefined;
         let made = this.#made.get(row);
-        if (!made || made.group !== group) {
-          made = { group, rows: adaptRow(entry, held, this.context) };
+        if (!made || made.group !== group || made.anchor !== anchor) {
+          made = { group, anchor, rows: adaptRow(entry, held, this.context, anchor) };
           this.#made.set(row, made);
         }
         rows.push(...made.rows);
@@ -80,11 +95,20 @@ export class ChatAdapter {
       // A cut entry's whole text is a `prompt:<id>` blob once read.
       queue: snapshot.queue.entries.map((entry) => {
         const whole = snapshot.bodies.get(`prompt:${entry.id}`);
-        return { id: entry.id, prompt: typeof whole === "string" ? whole : entry.text };
+        return {
+          id: entry.id,
+          prompt: typeof whole === "string" ? whole : entry.text,
+          ...(inlineAnchors.has(entry.id) ? { inlineQueued: true as const } : {}),
+        };
       }),
       canLoadOlder: snapshot.hasBefore,
     };
   }
+}
+
+function inlineQueueState(value: unknown): AcpmuxRow["inlineQueue"] {
+  if (value === "queued" || value === "starting" || value === "started" || value === "failed") return value;
+  return undefined;
 }
 
 /// One held row as the view's rows: none for a group row (the turn's shape reads it) or a hole.
@@ -92,19 +116,25 @@ export function adaptRow(
   entry: ChatRowEntry,
   held: ReadonlyMap<number, ChatRow>,
   context: ChatRowsContext,
+  inlineQueueAnchor?: string,
 ): AcpmuxRow[] {
   const row = entry.row;
   if (!row) return [];
   const body = (row.body ?? {}) as Record<string, any>;
   const head = { id: `row-${row.id}`, version: row.rev, at: row.at * 1000 };
   switch (row.kind) {
-    case "user":
+    case "user": {
+      const inlineQueue = inlineQueueState(body.inlineQueue);
       return [
         {
           ...head,
           kind: "user",
           ...turnOf(row),
           ...userPrompt(body as UserBody, context.incoming),
+          ...(inlineQueueAnchor
+            ? { incoming: { kind: "hidden" as const }, carries: inlineQueueAnchor, untyped: true }
+            : {}),
+          ...(inlineQueue ? { inlineQueue } : {}),
           // A steer waits while its row is open (the translate contract keeps it open until read).
           ...(body.steer ? { steer: row.open ? ("waiting" as const) : ("landed" as const) } : {}),
           ...(body.continues ? { continues: true } : {}),
@@ -115,6 +145,7 @@ export function adaptRow(
           ...(body.from ? { from: body.from } : {}),
         },
       ];
+    }
     case "text":
       return [
         {

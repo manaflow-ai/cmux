@@ -646,3 +646,153 @@ fn the_turn_header_starts_at_the_turns_start_record_not_its_prompt() {
         !ops.iter().any(|op| matches!(&op.change, Change::Row(row) if row.kind == RowKind::Group))
     );
 }
+
+#[test]
+fn antigravity_queue_anchors_submission_and_keeps_execution_turn() {
+    let mut state = State::default();
+    run(&mut state, &[prompt(1, "old")]);
+    let old_turn = state.turn;
+    let queued = run(
+        &mut state,
+        &[mux(
+            2,
+            "queued",
+            r#"{"promptId":"next","turnId":"next","text":"draft","images":[{}],"inlineParts":[{}],"pasted":[{}],"inlineQueued":true}"#,
+        )],
+    );
+    let row = |ops: &[Op], status: &str| {
+        ops.iter().find_map(|op| match &op.change {
+            Change::Row(row) | Change::Patch(row)
+                if row.fields.get("inlineQueue") == Some(&json_string(status)) =>
+            {
+                Some((row.id, row.turn))
+            }
+            _ => None,
+        })
+    };
+    let anchor = row(&queued, "queued").unwrap();
+    assert_eq!(anchor.1, None);
+    assert_eq!(state.turn, old_turn);
+    assert_eq!(state.queue_len(), 1);
+    let edited =
+        run(&mut state, &[mux(3, "queue_updated", r#"{"promptId":"next","text":"edited"}"#)]);
+    assert_eq!(row(&edited, "queued"), Some(anchor));
+    let edited_fields = edited
+        .iter()
+        .find_map(|op| match &op.change {
+            Change::Row(row) if row.id == anchor.0 => Some(&row.fields),
+            _ => None,
+        })
+        .unwrap();
+    for field in ["images", "inlineParts", "pasted"] {
+        assert_eq!(edited_fields.get(field).map(String::as_str), Some("[]"));
+    }
+    state = state.checkpoint().unwrap().restore().unwrap();
+    assert!(state.open_rows().any(|row| row.id == anchor.0));
+    let reordered = run(&mut state, &[mux(4, "queue_order", r#"{"order":["next"]}"#)]);
+    assert_eq!(row(&reordered, "queued"), None);
+    let claimed = run(&mut state, &[mux(5, "dequeued", r#"{"promptId":"next"}"#)]);
+    assert_eq!(row(&claimed, "starting"), None);
+    assert_eq!(state.queue_len(), 0);
+    let starting = run(&mut state, &[prompt(6, "next")]);
+    let canonical = starting
+        .iter()
+        .find_map(|op| match &op.change {
+            Change::Row(row) if row.fields.contains_key("inlineQueueDelivery") => Some(row),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(row(&starting, "starting"), Some(anchor));
+    assert!(canonical.id > anchor.0);
+    assert_eq!(canonical.turn, Some(canonical.id));
+    assert_eq!(state.turn, canonical.turn);
+    // Recovery can put a claimed prompt back before its harness starts, without the original
+    // submission flag. Its position remains the first queue record.
+    let retried = run(
+        &mut state,
+        &[mux(
+            7,
+            "queued",
+            r#"{"promptId":"next","turnId":"next","text":"edited","restored":"unstarted"}"#,
+        )],
+    );
+    assert_eq!(row(&retried, "queued"), Some(anchor));
+    assert_eq!(state.queue_len(), 1);
+    let retry = run(&mut state, &[prompt(8, "next")]);
+    assert_eq!(row(&retry, "starting"), Some(anchor));
+    let started =
+        run(&mut state, &[mux(9, "turn_started", r#"{"promptId":"next","turnId":"next"}"#)]);
+    assert_eq!(row(&started, "started"), Some(anchor));
+}
+
+#[test]
+fn antigravity_queue_withdrawal_hides_the_unadmitted_anchor() {
+    let mut state = State::default();
+    run(
+        &mut state,
+        &[mux(1, "queued", r#"{"promptId":"next","text":"draft","inlineQueued":true}"#)],
+    );
+    let withdrawn = run(&mut state, &[mux(2, "queue_removed", r#"{"promptId":"next"}"#)]);
+    assert!(withdrawn.iter().any(|op| matches!(&op.change,
+        Change::Leave(row) if row.fields.contains_key("hidden") && !row.fields.contains_key("inlineQueue")
+    )));
+    let subsequent = run(&mut state, &[prompt(3, "next")]);
+    assert!(!subsequent.iter().any(|op| matches!(&op.change,
+        Change::Row(row) if row.fields.contains_key("inlineQueueDelivery")
+    )));
+}
+
+#[test]
+fn antigravity_queue_start_failure_settles_the_original_anchor() {
+    let mut state = State::default();
+    let queued = run(
+        &mut state,
+        &[mux(1, "queued", r#"{"promptId":"next","text":"draft","inlineQueued":true}"#)],
+    );
+    let anchor = queued
+        .iter()
+        .find_map(|op| match &op.change {
+            Change::Row(row) if row.fields.contains_key("inlineQueue") => Some(row.id),
+            _ => None,
+        })
+        .unwrap();
+    run(&mut state, &[prompt(2, "next")]);
+    let failed = run(
+        &mut state,
+        &[mux(
+            3,
+            "turn_result",
+            r#"{"promptId":"next","turnId":"next","status":"failed","agentStarted":false}"#,
+        )],
+    );
+    assert!(failed.iter().any(|op| matches!(&op.change,
+        Change::Row(row)
+            if row.id == anchor && !row.open
+                && row.fields.get("inlineQueue") == Some(&json_string("failed"))
+    )));
+}
+
+#[test]
+fn antigravity_joined_queue_keeps_the_combined_canonical_body() {
+    let mut state = State::default();
+    run(
+        &mut state,
+        &[
+            mux(1, "queued", r#"{"promptId":"lead","text":"first","inlineQueued":true}"#),
+            mux(2, "queued", r#"{"promptId":"joined","text":"second","inlineQueued":true}"#),
+        ],
+    );
+    let joined = run(
+        &mut state,
+        &[mux(
+            3,
+            "dequeued",
+            r#"{"promptId":"joined","joinedPromptId":"lead","joinedTurnId":"lead"}"#,
+        )],
+    );
+    assert_eq!(joined.iter().filter(|op| matches!(&op.change, Change::Leave(_))).count(), 2);
+    let canonical = run(&mut state, &[prompt(4, "lead")]);
+    assert!(!canonical.iter().any(|op| matches!(&op.change,
+        Change::Row(row) if row.fields.contains_key("inlineQueueDelivery")
+    )));
+}

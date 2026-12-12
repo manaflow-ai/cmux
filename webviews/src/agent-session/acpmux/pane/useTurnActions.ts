@@ -135,6 +135,7 @@ export interface TurnActionsDeps {
   /// Why the shown chat takes no answer when `restartChat` is undefined (subagents/restart.ts).
   answerBlock?: AnswerBlock;
   queuedMessageActionsRef: RefObject<QueuedMessageActionsValue | undefined>;
+  queueRunning: boolean;
   turnForkable: boolean;
   forkAny: boolean;
   stablePromptSeqs: Map<string, number>;
@@ -441,6 +442,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     restartChat,
     answerBlock,
     queuedMessageActionsRef,
+    queueRunning,
     turnForkable,
     forkAny,
     stablePromptSeqs,
@@ -481,6 +483,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     showCall,
     canSendPromptAgain: restartChat !== undefined,
     queuedMessages: () => queuedMessageActionsRef.current,
+    queueRunning,
     ...(turnForkable && {
       fork: (throughSeq: number) => void callNative("chat.fork", { throughSeq }).catch(() => undefined),
       forkAny,
