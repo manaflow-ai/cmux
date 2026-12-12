@@ -27,7 +27,9 @@ import yaml  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 LAY = "Lay ci-stable scripts/ci (RFD 0284)"
-SCRIPT_RE = re.compile(r"(?<![\w.$/])scripts/ci/([\w./-]+\.(?:sh|py|mjs|cjs|js))")
+# A path rooted in the checkout: at a word start, or after `$(git rev-parse --show-toplevel)/`, `${{ ... }}/` or
+# `$GITHUB_WORKSPACE/`; never a copy elsewhere such as `.build/node-pin/scripts/ci/`.
+SCRIPT_RE = re.compile(r"(?:(?<![^\s\"'=(])|(?<=\)/)|(?<=\}/)|(?<=WORKSPACE/))scripts/ci/([\w./-]+\.(?:sh|py|mjs|cjs|js))")
 EVENT_RE = re.compile(r"github\.event_name\s*[!=]=\s*'[a-z_]+'")
 
 
