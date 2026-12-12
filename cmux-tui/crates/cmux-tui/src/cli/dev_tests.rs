@@ -29,7 +29,7 @@ fn ios_verify_runs_off_macos_and_in_release_builds() {
     assert_eq!(launcher.script, "scripts/ci/ios-verify.sh");
     assert!(!launcher.dev_only);
     assert!(!launcher.macos_only);
-    assert!(launcher.fresh_fallback);
+    assert!(launcher.fallback_help.is_some());
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) -> String {
