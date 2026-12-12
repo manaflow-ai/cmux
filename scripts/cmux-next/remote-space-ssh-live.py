@@ -414,6 +414,8 @@ def capture_cli_env():
     """The environment a local terminal of this app gets (its daemon's socket and state): the bundled `cmux` CLI
     reaches the same daemon with it. One local workspace prints it to a file."""
     path = os.path.join(SCRATCH, "terminal-env.txt")
+    if os.path.exists(path):  # an earlier call's file (R16 takes a new credential): never read in place of the new one
+        os.remove(path)
     before = set(workspaces())
     # This Mac's own machine, named: the tag keeps windows of earlier runs, and the most recent one can be in a
     # Remote Space, where a plain new workspace would start on the host.
@@ -1704,8 +1706,9 @@ def shown_before_press(on_host, got):
     """Whether the window showed the Space's first workspace before the press reached the app: the list read at the
     switch can be older than the press (the CLI starts as a process; an action waits for the app's turn). The app's log
     orders the window's reveals: another new workspace revealed before the press's own workspace's claim was shown at
-    its press. The press's own workspace shows by its claim, or by the repair when its claim had ended before it was
-    listed (rs-int-15: `via reconcile-repair`); the first of those lines places it."""
+    its press. Only a `via claim` line places the press's own workspace: reveal lines are written on arrival, so a
+    `via reconcile-repair` line can follow a real double create held by the link drop (rs-int-15 had no claim line:
+    None, the strict count)."""
     made = press_made(got)
     keys = {wid: (w or {}).get("key") for wid, w in on_host.items()}
     own = next((keys[w] for w in made if keys.get(w)), None)
@@ -1714,7 +1717,7 @@ def shown_before_press(on_host, got):
         lines = open(os.path.join(opts.out, "app.log"), errors="replace").read().splitlines()
     except OSError:
         return None
-    claim = next((i for i, l in enumerate(lines) if own and (f"-> {own} via claim" in l or f"-> {own} via reconcile-repair" in l)), None)
+    claim = next((i for i, l in enumerate(lines) if own and f"-> {own} via claim" in l), None)
     return None if claim is None else any(f"-> {k} " in l for l in lines[:claim] for k in others)
 
 

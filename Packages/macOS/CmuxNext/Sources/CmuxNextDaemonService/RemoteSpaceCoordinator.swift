@@ -177,6 +177,19 @@ public final class RemoteSpaceCoordinator {
         return store.personal.session(sessionID) == nil && store.personal.session(sessionID.lowercased()) == nil // a hand-typed id's case
     }
 
+    /// The Space a window in `space` goes to when `space`'s host was forgotten (``hostForgotten(_:)``) and the window has
+    /// no workspace in another Space: the Default Space, or when that is `space` itself or not on This Mac, the first
+    /// Space on This Mac (never a host's, which can wait, nor a cmux Cloud Space, whose new workspace starts a machine).
+    /// Nil for any other Space, and when no Space on This Mac is left.
+    public func spaceAway(from space: ProfileID) -> ProfileID? {
+        guard hostForgotten(space) else { return nil }
+        let spaces = [ProfileID.defaultProfile] + host.localDaemon().store.profileIDs
+        return spaces.first { other in
+            guard other != space, case .local = resolution(for: other) else { return false }
+            return true
+        }
+    }
+
     /// The daemon `space` spawns on now; nil while its remote computer connects, after starting
     /// ``waitUntilReady(space:windowID:)`` so the space shows its workspaces once the host is up.
     public func daemonOrWait(for space: ProfileID, windowID: String?) -> DaemonService? {
