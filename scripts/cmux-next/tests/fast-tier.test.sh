@@ -31,11 +31,11 @@ EOF
 # output pipe open. cmux19, run 39360407187: three entries timed out twice
 # each (the run and the classify run) and left six xctest processes behind.
 cat > "$tmp/root/bin/hang-child.sh" <<'EOF'
-sleep 30 &
+sleep 300 &
 echo $! >> "$1"
 # SwiftPM starts xctest in a process group of its own: killing the entry's
 # group alone misses it.
-python3 -c 'import os, time; os.setpgid(0, 0); time.sleep(30)' &
+python3 -c 'import os, time; os.setpgid(0, 0); time.sleep(300)' &
 echo $! >> "$1"
 wait
 EOF
@@ -93,7 +93,9 @@ registry "{\"entries\": [$(entry hung hang-child.sh "[\"$tmp/hung.pids\"]")]}"
 started=$SECONDS
 run
 expect "an entry whose child hangs fails at its cap" 1 "^FAST-TIER FAIL hung .*timed out after 2s"
-if [ $((SECONDS - started)) -ge 15 ]; then
+# A runner that waited on the children's pipe would take their 300 s; 120 s leaves a loaded runner room
+# (41 s for the two runs on a checks job running 128 checks at once).
+if [ $((SECONDS - started)) -ge 120 ]; then
   echo "FAIL: a timed-out entry waited on its child's pipe ($((SECONDS - started)) s for two 2 s runs)" >&2
   exit 1
 fi
@@ -211,29 +213,38 @@ expect "a swift filter matching no test fails" 1 "^FAST-TIER FAIL swift miss .*m
 
 # The Swift package builds and the cargo test build share no outputs, so they
 # run side by side: the build phase takes the longer of the two, not the sum.
-# Each fake build sleeps 3 s; one after the other would take at least 6 s.
+# Each fake build marks its start, takes 3 s, and waits (up to 20 s more) to see the other's start: run one
+# after the other, the first never sees the second start. A rendezvous, not a stopwatch: an elapsed-time bound
+# failed on a loaded runner (8 s against 6 s) with the builds side by side.
 mkdir -p "$tmp/slowbin"
+rm -f "$tmp/build-cargo.started" "$tmp/build-swift.started" "$tmp/build-alone"
+cat > "$tmp/slowbin/meet" <<EOF2
+#!/usr/bin/env bash
+: > "$tmp/build-\$1.started"
+# Each build lasts at least 3 s (the receipt records its seconds) and waits for the other's start.
+/bin/sleep 3
+for _ in \$(seq 200); do [ -e "$tmp/build-\$2.started" ] && exit 0; /bin/sleep 0.1; done
+echo "\$1" >> "$tmp/build-alone"
+EOF2
 cat > "$tmp/slowbin/cargo" <<'EOF2'
 #!/usr/bin/env bash
-case " $* " in *" --no-run "*) echo "cargo build output"; sleep 3; [ -z "${FAKE_CARGO_BUILD_FAILS:-}" ]; exit ;; esac
+case " $* " in *" --no-run "*) echo "cargo build output"; meet cargo swift; [ -z "${FAKE_CARGO_BUILD_FAILS:-}" ]; exit ;; esac
 echo "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.01s"
 EOF2
 cat > "$tmp/slowbin/swift" <<'EOF2'
 #!/usr/bin/env bash
-if [ "$1" = build ]; then echo "swift build output"; sleep 3; exit 0; fi
+if [ "$1" = build ]; then echo "swift build output"; meet swift cargo; exit 0; fi
 echo "Test run with 3 tests in 1 suite passed after 0.010 seconds."
 EOF2
-chmod +x "$tmp/slowbin/cargo" "$tmp/slowbin/swift"
+chmod +x "$tmp/slowbin/cargo" "$tmp/slowbin/swift" "$tmp/slowbin/meet"
 registry '{"entries": [
   {"name": "core hit", "kind": "cargo", "path": "crate", "package": "core", "filter": "matches", "owner": "op-test"},
   {"name": "swift hit", "kind": "swift", "package": "Pkg", "filter": "Matches", "owner": "op-test"}]}'
-started=$(date +%s)
 PATH="$tmp/slowbin:$PATH" run --receipt "$tmp/receipt.json"
-elapsed=$(( $(date +%s) - started ))
 expect "concurrent builds still run every entry" 0 "^FAST-TIER PASS swift hit "
 expect "a build's output stays in the log, named by its build" 0 "^\[Pkg\] swift build output$"
-if [ "$elapsed" -ge 6 ]; then
-  echo "FAIL: the Swift and cargo builds ran one after the other (${elapsed}s, want under 6s)" >&2
+if [ -e "$tmp/build-alone" ] || [ ! -e "$tmp/build-cargo.started" ] || [ ! -e "$tmp/build-swift.started" ]; then
+  echo "FAIL: the Swift and cargo builds ran one after the other (alone: $(cat "$tmp/build-alone" 2>/dev/null))" >&2
   printf '%s\n' "$out" >&2
   exit 1
 fi
@@ -362,7 +373,7 @@ if grep -q "^FAST-TIER FAIL build:Pkg" < <(printf '%s\n' "$out"); then echo "FAI
 scoped() {
   printf '%s\n' "$@" > "$tmp/changed.txt"
   set +e
-  out="$(cd "$ROOT_DIR" && python3 -I "$RUNNER" --dry-run --kind cargo --kind script --changed-files "$tmp/changed.txt" 2>&1)"
+  out="$(cd "$ROOT_DIR" && env -u GITHUB_EVENT_PATH python3 -I "$RUNNER" --dry-run --kind cargo --kind script --changed-files "$tmp/changed.txt" 2>&1)"
   status=$?
   set -e
 }
