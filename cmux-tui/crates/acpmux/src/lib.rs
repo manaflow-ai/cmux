@@ -248,6 +248,7 @@ pub mod frame_compress;
 /// The always-on frame tally of the visible chat (`_acpmux/perf {op:"frames"}`).
 pub mod frame_tally;
 pub mod gauges;
+pub(crate) mod gemini_pty;
 pub mod generic_goal;
 pub mod git_state;
 pub mod github_app_token;
