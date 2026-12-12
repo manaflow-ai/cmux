@@ -895,7 +895,9 @@ fn cloud_ready_home(dir: &Path) -> PathBuf {
     conv.execute_batch(
         r#"CREATE TABLE conversation (id TEXT PRIMARY KEY, title TEXT, participants_json TEXT, last_seq INTEGER, rev INTEGER, created_at TEXT, updated_at TEXT);
            CREATE TABLE message (conversation TEXT, seq INTEGER, id TEXT, message_json TEXT, PRIMARY KEY(conversation, seq)) WITHOUT ROWID;
+           INSERT INTO conversation VALUES ('conv_Old','Older Chief','[{"id":"user_local"},{"id":"agent_mux"}]',1,1,'','');
            INSERT INTO conversation VALUES ('conv_L','Chief','[{"id":"user_local"},{"id":"agent_mux"}]',2,2,'','');
+           INSERT INTO conversation VALUES ('conv_Group','Group','[{"id":"user_local"},{"id":"agent_mux"},{"id":"user_other"}]',3,3,'','');
            INSERT INTO message VALUES ('conv_L',1,'msg_A','{"id":"msg_A","seq":1,"client_msg_id":"c1","author":"user_local","parts":[{"type":"text","text":"hi"}],"created_at":"2026-10-20T09:00:00.000Z"}');
            INSERT INTO message VALUES ('conv_L',2,'msg_B','{"id":"msg_B","seq":2,"client_msg_id":"t1","author":"agent_mux","parts":[{"type":"text","text":"hello"}],"created_at":"2026-10-20T09:00:01.000Z"}');"#,
     )

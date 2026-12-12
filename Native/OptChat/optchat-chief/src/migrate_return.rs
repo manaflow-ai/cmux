@@ -273,7 +273,7 @@ fn merge_conversation(
     imported: u64,
 ) -> Result<(u64, Option<u64>), String> {
     let conn = rusqlite::Connection::open(db).map_err(|e| format!("conversations: {e}"))?;
-    let Some((conversation, mut last_seq)) = local_conversation(&conn)? else {
+    let Some((conversation, mut last_seq)) = cloud::local_conversation(&conn)? else {
         return Ok((0, None));
     };
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -335,28 +335,6 @@ fn merge_conversation(
     }
     tx.commit().map_err(|e| e.to_string())?;
     Ok((added, Some(last_seq)))
-}
-
-/// The local Chief conversation (`user_local` and `agent_mux` only, the most
-/// messages) and its last seq.
-fn local_conversation(conn: &rusqlite::Connection) -> Result<Option<(String, u64)>, String> {
-    let mut stmt = conn
-        .prepare("SELECT id, participants_json, last_seq FROM conversation ORDER BY last_seq DESC")
-        .map_err(|e| e.to_string())?;
-    let rows: Vec<(String, String, i64)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .map_err(|e| e.to_string())?
-        .filter_map(Result::ok)
-        .collect();
-    Ok(rows.into_iter().find_map(|(id, participants, last)| {
-        let p: Value = serde_json::from_str(&participants).unwrap_or(Value::Null);
-        let ids: Vec<&str> = p
-            .as_array()
-            .map(|a| a.iter().filter_map(|x| x["id"].as_str()).collect())
-            .unwrap_or_default();
-        (ids.len() == 2 && ids.contains(&LOCAL_CHIEF) && ids.contains(&LOCAL_USER))
-            .then_some((id, last.max(0) as u64))
-    }))
 }
 
 /// Recomputes the hashes, sizes, row counts and totals of a changed checkpoint.

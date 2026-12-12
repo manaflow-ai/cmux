@@ -339,8 +339,31 @@ pub fn chief_main_conversation(chief: &str) -> String {
     format!("conv_{out}")
 }
 
-/// The local Chief conversation of a checkpoint's conversation store: the
-/// conversation of `user_local` and `agent_mux` with the most messages.
+/// The local Chief conversation (`user_local` and `agent_mux` only, the most
+/// messages) and its last seq.
+pub(crate) fn local_conversation(
+    conn: &rusqlite::Connection,
+) -> Result<Option<(String, u64)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, participants_json, last_seq FROM conversation ORDER BY last_seq DESC")
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<(String, String, i64)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(rows.into_iter().find_map(|(id, participants, last)| {
+        let p: Value = serde_json::from_str(&participants).unwrap_or(Value::Null);
+        let ids: Vec<&str> = p
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x["id"].as_str()).collect())
+            .unwrap_or_default();
+        (ids.len() == 2 && ids.contains(&LOCAL_CHIEF) && ids.contains(&LOCAL_USER))
+            .then_some((id, last.max(0) as u64))
+    }))
+}
+
+/// The local Chief's messages in a checkpoint's conversation store, in sequence order.
 pub fn local_history(conversations_db: &Path) -> Result<Vec<Value>, String> {
     if !conversations_db.exists() {
         return Ok(Vec::new());
@@ -350,23 +373,7 @@ pub fn local_history(conversations_db: &Path) -> Result<Vec<Value>, String> {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .map_err(|e| format!("{}: {e}", conversations_db.display()))?;
-    let mut stmt = conn
-        .prepare("SELECT id, participants_json, last_seq FROM conversation ORDER BY last_seq DESC")
-        .map_err(|e| e.to_string())?;
-    let rows: Vec<(String, String, i64)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .map_err(|e| e.to_string())?
-        .filter_map(Result::ok)
-        .collect();
-    let chief = rows.into_iter().find(|(_, participants, _)| {
-        let p: Value = serde_json::from_str(participants).unwrap_or(Value::Null);
-        let ids: Vec<&str> = p
-            .as_array()
-            .map(|a| a.iter().filter_map(|x| x["id"].as_str()).collect())
-            .unwrap_or_default();
-        ids.contains(&LOCAL_CHIEF) && ids.contains(&LOCAL_USER) && ids.len() == 2
-    });
-    let Some((id, _, _)) = chief else {
+    let Some((id, _)) = local_conversation(&conn)? else {
         return Ok(Vec::new());
     };
     let mut stmt = conn
