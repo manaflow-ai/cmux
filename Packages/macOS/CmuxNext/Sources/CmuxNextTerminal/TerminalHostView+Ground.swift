@@ -52,7 +52,10 @@ extension TerminalHostView {
         // One walk of the superviews for a paint: the owner is read here and told below.
         let owner = superview == nil ? nil : paneGroundOwner
         let owned = owner?.ownsContentGround ?? false
-        GhosttyRuntime.setSeeThrough(superview != nil && (owned || !backdrop.panesPaintBackground), host: self)
+        // A host can remain in its pane hierarchy while its window is being rebuilt or moved. The
+        // Ghostty surface policy follows visible windows, so a detached host must not keep the
+        // process-wide see-through policy enabled.
+        GhosttyRuntime.setSeeThrough(window != nil && superview != nil && (owned || !backdrop.panesPaintBackground), host: self)
         // Under an App Theme, a terminal on the terminal theme that shows the window through draws on the App Theme's
         // one veil (sidebar and panes alike), its colors raised to read on it; on an opaque window or with its own
         // theme it keeps its own background and colors.
