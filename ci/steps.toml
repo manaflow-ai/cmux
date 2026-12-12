@@ -3750,6 +3750,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/place_mode/*",
   "cmux-tui/crates/acpmux/src/placement/*",
   "cmux-tui/crates/acpmux/src/pricing/*",
+  "cmux-tui/crates/acpmux/src/pr_feedback/*",
   "cmux-tui/crates/acpmux/src/protocol/*",
   "cmux-tui/crates/acpmux/src/rows/*",
   "cmux-tui/crates/acpmux/src/server/*",
