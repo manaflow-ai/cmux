@@ -108,6 +108,23 @@
     });
   }
   const r1 = (v) => (v === undefined || v === null ? null : Math.round(v * 10) / 10);
+  // The long animation frames that overlap [from, to], each its timings off `from` and its slowest scripts.
+  const longFrames = (entries, from, to) =>
+    entries
+      .filter((e) => e.startTime <= to && e.startTime + e.duration >= from)
+      .map((e) => ({
+        at: r1(e.startTime - from),
+        ms: r1(e.duration),
+        renderAt: r1(e.renderStart ? e.renderStart - from : undefined),
+        layoutAt: r1(e.styleAndLayoutStart ? e.styleAndLayoutStart - from : undefined),
+        scripts: [...e.scripts]
+          .sort((x, y) => y.duration - x.duration)
+          .slice(0, 6)
+          .map(
+            (x) =>
+              `${x.invoker} ${x.sourceFunctionName || "?"} ${(x.sourceURL || "").replace(/^.*\//, "").replace(/\?.*$/, "")}:${x.sourceCharPosition} @${r1(x.startTime - from)} ${r1(x.duration)}ms forced ${r1(x.forcedStyleAndLayoutDuration)}ms`,
+          ),
+      }));
   window.__snappyProbe = {
     arm(marker) {
       if (run?.stop) run.stop();
@@ -180,7 +197,16 @@
       return endedNotes().some((id) => !watch?.endedBefore?.has(id));
     },
     switchArm() {
-      switching = { armed: true };
+      switching = { armed: true, loaf: [] };
+      // What held the first frame back: the long animation frames from the show to it, with their scripts
+      // (a rAF callback queued while hidden, a timer the hide throttled, a forced layout), so a frameWait row
+      // names its cause. Chromium only; elsewhere the list stays empty.
+      try {
+        const loaf = switching.loaf;
+        const watch = new PerformanceObserver((list) => loaf.push(...list.getEntries()));
+        watch.observe({ type: "long-animation-frame" });
+        switching.unwatch = () => watch.disconnect();
+      } catch {}
       // On window in the capture phase, so it runs before the page's own document listeners (the rows' flushSync
       // mount in VirtualTranscript), and from the event's own timeStamp: the clock started after those listeners
       // before, so the show's synchronous work was never counted.
@@ -219,6 +245,7 @@
     switchResult() {
       if (!switching) return { error: "not armed" };
       switching.off();
+      switching.unwatch?.();
       const s = switching;
       switching = null;
       if (s.visible === undefined) return { error: "the page did not turn visible" };
@@ -231,6 +258,7 @@
         frameWaitMs: r1(painted && s.shown !== undefined ? s.ran - s.shown : undefined),
         frames: s.frames,
         rowsAtShow: s.rowsAtShow,
+        loaf: painted ? longFrames(s.loaf, s.visible, s.ran) : undefined,
       };
     },
   };
