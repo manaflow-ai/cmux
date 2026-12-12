@@ -98,6 +98,53 @@ class FindSourceTests(unittest.TestCase):
         self.assertEqual(list(gbv.sources(REPO, BASE, "t", get=fake_get(runs, compares, {}))), [])
 
 
+
+class LocalCompareTests(unittest.TestCase):
+    def test_real_git_history_avoids_compare_api_and_includes_deleted_rename_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args],
+                                               stderr=subprocess.DEVNULL).decode().strip()
+
+            git("init", "-q")
+            git("config", "user.name", "fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            (root / "old.txt").write_text("original\n")
+            git("add", ".")
+            git("commit", "-qm", "old")
+            ancestor = git("rev-parse", "HEAD")
+            git("mv", "old.txt", "new.txt")
+            git("commit", "-qm", "rename")
+            base = git("rev-parse", "HEAD")
+            # No compare entry exists: an API comparison would fail the test.
+            run, changed = next(gbv.sources(REPO, base, "t", root=root,
+                                get=fake_get([{"id": 1, "head_sha": ancestor}], {}, {})))
+            self.assertEqual(run["id"], 1)
+            self.assertEqual(changed, ["new.txt", "old.txt"])
+            self.assertEqual(gbv.local_compare(root, base, ancestor), {"status": "diverged"})
+            self.assertIsNone(gbv.local_compare(root, "f" * 40, base))
+            self.assertIsNone(gbv.local_compare(root, "HEAD", base))
+            with tempfile.TemporaryDirectory() as other:
+                subprocess.run(["git", "clone", "-q", "--depth=1", root.as_uri(), other], check=True)
+                self.assertIsNone(gbv.local_compare(Path(other), ancestor, base))
+                remote = {ancestor: {"status": "ahead", "ahead_by": 1, "behind_by": 0,
+                                     "files": [{"filename": "new.txt", "previous_filename": "old.txt",
+                                                "status": "renamed"}]}}
+                _run, changed = next(gbv.sources(REPO, base, "t", root=Path(other),
+                                      get=fake_get([{"id": 1, "head_sha": ancestor}], remote, {})))
+                self.assertEqual(changed, ["new.txt", "old.txt"])
+
+    def test_remote_rename_paths_are_complete_or_force_rerun(self):
+        self.assertEqual(gbv.compared_paths({"files": [
+            {"filename": "b", "previous_filename": "a", "status": "renamed"}]}), ["a", "b"])
+        self.assertIsNone(gbv.compared_paths({"files": [{"filename": "b", "status": "renamed"}]}))
+        self.assertIsNone(gbv.compared_paths({"files": [{"filename": "f"}] * 300}))
+        self.assertIsNone(gbv.compared_paths({"files": [{"filename": ""}]}))
+        self.assertEqual(gbv.compared_paths({"files": []}), [])
+
+
 class DownloadTests(unittest.TestCase):
     def test_reads_results_and_failures(self) -> None:
         run = {"id": 7, "head_sha": BASE}
@@ -152,7 +199,7 @@ class MainTests(unittest.TestCase):
     def test_reused_results_are_incomplete(self) -> None:
         left, body = self.run_main(
             ["A", "C"],
-            sources=lambda *_: iter([({"id": 1, "head_sha": BASE}, None)]),
+            sources=lambda *_, **_kwargs: iter([({"id": 1, "head_sha": BASE}, None)]),
             download_results=lambda *_: ({"A": False, "_cmux_complete": True}, {}),
         )
         self.assertEqual(left, ["C"])
@@ -163,7 +210,7 @@ class MainTests(unittest.TestCase):
         older = {"id": 2, "head_sha": ANCESTOR}
         left, body = self.run_main(
             ["A"],
-            sources=lambda *_: iter([({"id": 3, "head_sha": OTHER}, ["docs/x.md"]), (older, None)]),
+            sources=lambda *_, **_kwargs: iter([({"id": 3, "head_sha": OTHER}, ["docs/x.md"]), (older, None)]),
             download_results=lambda _repo, run, _token: None if run["id"] == 3 else ({"A": False}, {}),
         )
         self.assertEqual(left, [])

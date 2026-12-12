@@ -341,7 +341,9 @@ def fetch_range(url: str, fd: int, lo: int, hi: int, size: int) -> None:
         raise
 
 
-def download(artifact: dict, token: str, dest: str, connections: int) -> None:
+def download(artifact: dict, token: str, dest: str, connections: int, *, range_attempts: int = 3) -> None:
+    if not 1 <= range_attempts <= 3:
+        raise ValueError("range_attempts must be between 1 and 3")
     _abort_if_orphaned("before download")
     size = int(artifact["size_in_bytes"])
     url = blob_url(artifact, token)
@@ -351,7 +353,7 @@ def download(artifact: dict, token: str, dest: str, connections: int) -> None:
     try:
         os.ftruncate(fd, size)
         pending = ranges
-        for attempt in range(1, 4):
+        for attempt in range(1, range_attempts + 1):
             _abort_if_orphaned(f"before attempt {attempt}")
             failed = []
             with concurrent.futures.ThreadPoolExecutor(len(pending)) as pool:
@@ -367,13 +369,13 @@ def download(artifact: dict, token: str, dest: str, connections: int) -> None:
             if not failed:
                 return
             pending = failed
-            if attempt < 3:
+            if attempt < range_attempts:
                 _abort_if_orphaned(f"before retry backoff after attempt {attempt}")
                 sleep(2 * attempt)
                 _abort_if_orphaned(f"before refreshing blob URL after attempt {attempt}")
                 # The signed blob URL is short-lived; resolve a fresh one for retries.
                 url = blob_url(artifact, token)
-        raise SystemExit(f"{len(pending)} range(s) failed after retries")
+        raise SystemExit(f"{len(pending)} range(s) still incomplete after {range_attempts} attempt(s)")
     finally:
         os.close(fd)
 
@@ -463,6 +465,8 @@ def main() -> None:
     parser.add_argument("--out", required=True)
     parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID"))
     parser.add_argument("--connections", type=int, default=16)
+    parser.add_argument("--range-attempts", type=int, choices=(1, 2, 3), default=3,
+                        help="Attempts per artifact (default: 3). Reduce only when the caller has a fallback.")
     args = parser.parse_args()
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     spares.extend(t for t in (os.environ.get("GH_TOKEN_SPARES") or "").split() if t != token)
@@ -491,7 +495,7 @@ def main() -> None:
                 archive = os.path.join(tmp, "artifact.zip")
                 staging = Path(tmp) / "extracted"
                 started = time.monotonic()
-                download(artifact, token, archive, max(1, args.connections))
+                download(artifact, token, archive, max(1, args.connections), range_attempts=args.range_attempts)
                 elapsed = time.monotonic() - started
                 print(f"downloaded {artifact['name']} ({artifact['size_in_bytes']} bytes) in {elapsed:.1f}s")
                 verify(archive, artifact)

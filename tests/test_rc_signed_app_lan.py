@@ -50,18 +50,35 @@ class RCSignedAppLan(unittest.TestCase):
         return lan.restore(self.receipt, self.dest, self.source, "arm64",
                            env=self.env | {"GITHUB_JOB": "verify-signed-nightly"} | kwargs)
 
-    def test_producer_seeds_original_archive_and_local_retry_uses_it_without_network(self):
+    def test_producer_seeds_original_archive_and_same_attempt_uses_it_without_network(self):
         self.assertTrue(self.seed())
         receipt = json.loads(self.receipt.read_text())
         self.assertEqual(receipt["sha256"], self.digest)
         self.assertEqual(receipt["bytes"], len(self.payload))
         with mock.patch.object(lan.peer, "lan_fetch_exact") as fetch:
-            self.assertTrue(self.restore(GITHUB_RUN_ATTEMPT="2"))
+            self.assertTrue(self.restore())
             fetch.assert_not_called()
         self.assertEqual((self.dest / lan.ARCHIVE).read_bytes(), self.payload)
         self.assertEqual((self.dest / lan.SIDECAR).read_text(), self.digest + "  " + lan.ARCHIVE + "\n")
         self.assertNotEqual((self.dest / lan.ARCHIVE).stat().st_ino,
                             (self.handoff / lan.ARCHIVE).stat().st_ino)
+
+    def test_previous_attempt_receipt_never_replaces_a_new_signed_artifact(self):
+        # Attempt 1 seeded a receipt. A full rerun can sign and upload a
+        # different archive for the same source while its optional LAN seed
+        # fails. The old receipt must fail before any local or peer read.
+        self.assertTrue(self.seed())
+        with mock.patch.object(lan.cache, "configured_existing_store") as local, \
+             mock.patch.object(lan.peer, "lan_fetch_exact") as fetch:
+            self.assertFalse(self.restore(GITHUB_RUN_ATTEMPT="2"))
+            local.assert_not_called()
+            fetch.assert_not_called()
+        self.assertFalse(self.dest.exists())
+
+    def test_fresh_second_attempt_receipt_can_use_the_cache(self):
+        self.assertTrue(self.seed(GITHUB_RUN_ATTEMPT="2"))
+        self.assertTrue(self.restore(GITHUB_RUN_ATTEMPT="2"))
+        self.assertEqual((self.dest / lan.ARCHIVE).read_bytes(), self.payload)
 
     def test_peer_hit_matches_exact_producer_identity_and_bytes(self):
         self.assertTrue(self.seed())

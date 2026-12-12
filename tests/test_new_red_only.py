@@ -296,10 +296,10 @@ class BaseRerunBoundTest(unittest.TestCase):
             git(d, "commit", "-q", "--allow-empty", "-m", "c")
         return d
 
-    def run_wrapper(self, d: Path, left_s: int):
+    def run_wrapper(self, d: Path, left_s: int, extra_env=None):
         import time
         # short knob: left_s is the seconds left the test hands the wrapper to test its own margin check; the wrapper bounds a stub (check.sh), no real call.
-        env = {**ENV, "CI_STEP_DEADLINE": str(int(time.time()) + left_s), "NEW_RED_ONLY_MARGIN_S": "0"}
+        env = {**ENV, "CI_STEP_DEADLINE": str(int(time.time()) + left_s), "NEW_RED_ONLY_MARGIN_S": "0", **(extra_env or {})}
         return subprocess.run(["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"], cwd=d, capture_output=True,
                               text=True, env=env, timeout=60)
 
@@ -324,9 +324,21 @@ class BaseRerunBoundTest(unittest.TestCase):
 
     def test_no_time_left_skips_the_base_rerun(self):
         d = self.repo("#!/usr/bin/env bash\necho ran > ran-on-base\nexit 1\n", self.HEAD)
-        p = self.run_wrapper(d, 0)
-        self.assertEqual(p.returncode, 75, p.stdout + p.stderr)
-        self.assertIn("had no time left", p.stdout)
+        with tempfile.TemporaryDirectory(prefix="nro-git-spy.") as temp:
+            tools = Path(temp)
+            log = tools / "worktree-add"
+            real_git = shutil.which("git")
+            self.assertIsNotNone(real_git)
+            spy = tools / "git"
+            spy.write_text('#!/usr/bin/env bash\n'
+                           'if [[ "$1" == worktree && "$2" == add ]]; then touch "$WORKTREE_LOG"; fi\n'
+                           'exec "$REAL_GIT" "$@"\n')
+            spy.chmod(0o755)
+            p = self.run_wrapper(d, 0, {"PATH": str(tools) + os.pathsep + ENV["PATH"],
+                                        "WORKTREE_LOG": str(log), "REAL_GIT": real_git})
+            self.assertEqual(p.returncode, 75, p.stdout + p.stderr)
+            self.assertIn("had no time left", p.stdout)
+            self.assertFalse(log.exists(), "an exhausted replay budget must avoid even creating the worktree")
 
     def test_a_base_rerun_inside_the_time_judges_as_before(self):
         d = self.repo(self.HEAD, self.HEAD)

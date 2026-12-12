@@ -946,6 +946,15 @@ def _verify_archive(archive: Path, identity: Identity) -> int:
 
 
 def _copy_verified(source: Path, target: Path, expected_digest: str) -> int:
+    # A private APFS clone avoids rewriting a large producer archive just to
+    # make it available to the node/LAN cache. Verify the actual staged bytes,
+    # never just the original pathname; the original may change concurrently.
+    if not source.is_symlink() and source.is_file() and _clonefile(source, target):
+        if (target.is_symlink() or not target.is_file() or target.stat().st_nlink != 1
+                or _sha256(target) != expected_digest):
+            raise ValueError("compiled product changed while publishing")
+        _fsync_file(target)
+        return target.stat().st_size
     digest = hashlib.sha256()
     size = 0
     with source.open("rb") as incoming, target.open("xb") as output:
@@ -977,9 +986,13 @@ def _publish_locked(
     if validate_receipts:
         verified_size = _verify_archive(archive, identity)
     else:
+        # Raw release handoffs have no compiled-product receipts to parse.
+        # _copy_verified hashes every byte while copying into private staging;
+        # require that digest and the original size before atomic publication.
+        # A separate source hash would read the whole archive twice.
         verified_size = archive.stat().st_size
-        if verified_size <= 0 or _sha256(archive) != identity.archive_digest:
-            raise ValueError("nightly archive digest mismatch")
+        if verified_size <= 0:
+            raise ValueError("empty nightly archive")
     parent = store.entry(key).parent
     _mkdir(parent)
     staging = Path(tempfile.mkdtemp(prefix=f"{key}.", dir=store.root / "staging"))

@@ -1118,6 +1118,27 @@ def ts_errors(output: str) -> set[str]:
             if re.search(r"\berror\b", line, re.IGNORECASE)}
 
 
+def run_ts_command(cwd: Path, script: str, bound: float) -> tuple[int, str]:
+    """Capture a typecheck's output and stop its entire process group on timeout."""
+    # A regular file avoids a pipe held open by a surviving grandchild.
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as output:
+        process = subprocess.Popen(["bash", "-o", "pipefail", "-c", script], cwd=cwd,
+                                   stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                                   start_new_session=True)
+        timed_out = False
+        try:
+            code = process.wait(timeout=bound)
+        except subprocess.TimeoutExpired:
+            stop_gate(process)
+            code, timed_out = 124, True
+        except BaseException:
+            stop_gate(process)
+            raise
+        output.seek(0)
+        text = output.read()
+    return code, text + (f"\nstopped after {bound} s\n" if timed_out else "")
+
+
 def ts_typecheck(root: Path, name: str, *, bindings_prepared: bool = False) -> tuple[int, str, float]:
     """(exit code, output, seconds) of NAME's setup and typecheck in ROOT; 127 when ROOT lacks the workspace."""
     directory, setup, command, _ = TS_WORKSPACES[name]
@@ -1133,13 +1154,8 @@ def ts_typecheck(root: Path, name: str, *, bindings_prepared: bool = False) -> t
     script = " && ".join([f"( {step} )" for step in setup] + [command])
     bound = TS_TIMEOUTS.get(name, TS_TIMEOUT_S)
     start = time.monotonic()
-    try:
-        done = subprocess.run(["bash", "-o", "pipefail", "-c", script], cwd=cwd, text=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, timeout=bound, check=False)
-        return done.returncode, done.stdout, time.monotonic() - start
-    except subprocess.TimeoutExpired as stopped:
-        out = stopped.stdout.decode(errors="replace") if isinstance(stopped.stdout, bytes) else (stopped.stdout or "")
-        return 124, out + f"\nstopped after {bound} s\n", time.monotonic() - start
+    code, out = run_ts_command(cwd, script, bound)
+    return code, out, time.monotonic() - start
 
 
 # Node's report of a child the host killed (oxlint-tsgolint's wrapper: `signal: 'SIGKILL'` in its execFileSync error):

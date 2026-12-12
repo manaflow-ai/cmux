@@ -260,6 +260,39 @@ def violations(paths: list[Path] | None = None, gated: dict[str, tuple[str, ...]
 
 
 class QuotaHoldGateTests(unittest.TestCase):
+    def test_shared_workflow_loader_reuses_exact_bytes_without_sharing_mutations(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+
+        import yaml
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            text = (f"name: quota-cache-{directory.name}\n"
+                    "on: pull_request\njobs:\n  a: &job\n"
+                    "    runs-on: ubuntu-24.04\n    steps: [{run: original}]\n  b: *job\n")
+            first = self.write(directory, "first.yml", text)
+            second = self.write(directory, "second.yml", text)
+            with patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+                document = load(first)
+                self.assertIs(document["jobs"]["a"], document["jobs"]["b"])
+                document["jobs"]["a"]["steps"][0]["run"] = "caller edit"
+                fresh = load(second)
+                self.assertIs(fresh["jobs"]["a"], fresh["jobs"]["b"])
+                self.assertEqual(fresh["jobs"]["b"]["steps"][0]["run"], "original")
+                self.assertEqual(parse.call_count, 1)
+                first.write_text(text.replace("run: original", "run: changed"), encoding="utf-8")
+                self.assertEqual(load(first)["jobs"]["a"]["steps"][0]["run"], "changed")
+                self.assertEqual(parse.call_count, 2)
+                first.write_text(text, encoding="utf-8")
+                self.assertEqual(load(first)["jobs"]["a"]["steps"][0]["run"], "original")
+                self.assertEqual(parse.call_count, 2)
+            first.write_text("[one, two]", encoding="utf-8")
+            self.assertEqual(load(first), {})
+            first.write_text("jobs: [broken", encoding="utf-8")
+            with self.assertRaises(yaml.YAMLError):
+                load(first)
+
     def test_current_tree_passes(self) -> None:
         self.assertEqual(violations(), [])
 

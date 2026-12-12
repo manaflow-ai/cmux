@@ -291,6 +291,17 @@ class Decide(unittest.TestCase):
         self.assertEqual(placement.healthy_role_label("", busy, incident, None), "")
         self.assertEqual(placement.healthy_role_label(GUI, None, incident, None), GUI)
 
+    def test_unified_gui_label_uses_the_same_saturated_queue_gate(self):
+        # mac-gui is the current workflow route. A queue janitor reading for
+        # that unified label must hold it while every carrier is busy.
+        busy = [runner(f"mini-{host}-glaeda-4", busy=True, labels=(GUI_ROUTE,)) for host in "abcdef"]
+        seen = placement.cascade.Seen(waits={}, owned_queued={GUI_ROUTE: 7},
+                                      unserved=frozenset({GUI_ROUTE}))
+        self.assertEqual(placement.healthy_role_label(GUI_ROUTE, busy, seen, {placement.cascade.SMALL: 0}), "")
+        idle = runner("mini-g-glaeda-4", labels=(GUI_ROUTE,))
+        self.assertEqual(placement.healthy_role_label(GUI_ROUTE, [*busy, idle], seen,
+                                                      {placement.cascade.SMALL: 0}), GUI_ROUTE)
+
     def test_a_full_gui_label_stays_while_the_blacksmith_overflow_is_stalled_or_dead(self):
         """Run 41163886431 (#28823, 2026-10-31): the gui label read full (37 queued on 10 busy runners), so
         swift-test took `blacksmith-6vcpu-macos-26`, 91 queued on 10 slots with its oldest waiting 102 min,

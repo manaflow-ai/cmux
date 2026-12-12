@@ -140,6 +140,29 @@ if [[ -z "$base" ]]; then
   echo "::error title=$name::red (exit $rc), and no base commit (HEAD^1) to tell whether the base is red too"
   exit "$rc"
 fi
+base_out=
+NO_VERDICT_EXIT=75
+# base_unknown WHY: the base could not be judged in time. A file the head fails ("==> PATH FAILED") that the partial
+# base output passed ("==> PATH ok") is the change's red all the same; otherwise no verdict, not blocking.
+base_unknown() {
+  local own
+  own="$(comm -12 <(sed -n -E 's/^==> ([^ ]+) FAILED .*/\1/p' "$out" | sort -u) \
+                  <(sed -n -E 's/^==> ([^ ]+) ok in .*/\1/p' "${base_out:-/dev/null}" | sort -u))"
+  if [[ -n "$own" ]]; then
+    echo "::error title=$name::this change turns these red: the base ${base:0:12} passed them before its re-run was cut ($1):"
+    printf '  %s\n' $own
+    exit "$rc"
+  fi
+  echo "::warning title=$name: base unknown (not blocking)::red here (exit $rc), and the base ${base:0:12} re-run $1, so whether the base shares the red is unknown. Not blocking: the post-merge batch judges the merged tip."
+  echo "ci-step: no verdict: $name: base unknown ($1)"
+  exit "$NO_VERDICT_EXIT"
+}
+# An already exhausted replay cannot produce a verdict. Check before the full
+# worktree materialization, then recompute the budget after checkout below.
+if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
+  left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
+  (( left >= 10 )) || base_unknown "had no time left in the step (${left} s)"
+fi
 tree="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only.XXXXXX")"
 cleanup() { git worktree remove --force "$tree" >/dev/null 2>&1 || true; clean_output; }
 trap cleanup EXIT
@@ -160,22 +183,6 @@ if "$save_head"; then
   { printf '%s\n' "$receipt_key" && cat "$out"; } > "$checkpoint.part" &&
     mv -f "$checkpoint.part" "$checkpoint" || true
 fi
-NO_VERDICT_EXIT=75
-# base_unknown WHY: the base could not be judged in time. A file the head fails ("==> PATH FAILED") that the partial
-# base output passed ("==> PATH ok") is the change's red all the same; otherwise no verdict, not blocking.
-base_unknown() {
-  local own
-  own="$(comm -12 <(sed -n -E 's/^==> ([^ ]+) FAILED .*/\1/p' "$out" | sort -u) \
-                  <(sed -n -E 's/^==> ([^ ]+) ok in .*/\1/p' "${base_out:-/dev/null}" | sort -u))"
-  if [[ -n "$own" ]]; then
-    echo "::error title=$name::this change turns these red: the base ${base:0:12} passed them before its re-run was cut ($1):"
-    printf '  %s\n' $own
-    exit "$rc"
-  fi
-  echo "::warning title=$name: base unknown (not blocking)::red here (exit $rc), and the base ${base:0:12} re-run $1, so whether the base shares the red is unknown. Not blocking: the post-merge batch judges the merged tip."
-  echo "ci-step: no verdict: $name: base unknown ($1)"
-  exit "$NO_VERDICT_EXIT"
-}
 bound=()
 if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
   left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))

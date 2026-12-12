@@ -197,11 +197,34 @@ class NodeProductCacheTests(unittest.TestCase):
             source_revision="f" * 40,
             producer_run_id=789,
         )
-        result = cache.seed_nightly(self.store, identity, archive)
+        with mock.patch.object(cache, "_sha256", wraps=cache._sha256) as scan, \
+             mock.patch.object(cache, "_copy_verified", wraps=cache._copy_verified) as copy:
+            result = cache.seed_nightly(self.store, identity, archive)
         self.assertEqual(result["status"], "seeded", result)
+        self.assertFalse(any(call.args[0] == archive for call in scan.call_args_list),
+                         "raw seed must hash the source only as it copies")
+        copy.assert_called_once()
         metadata = json.loads((self.store.entry(identity.key()) / cache.METADATA_NAME).read_text())
         self.assertEqual(metadata["source_class"], "producer-local")
         self.assertEqual((self.store.entry(identity.key()) / cache.OBJECT_NAME).read_bytes(), archive.read_bytes())
+
+    def test_nightly_seed_rejects_bad_digest_or_empty_archive_without_publishing(self):
+        archive = Path(self.temp.name) / "bad-nightly-prebuilt.tar.gz"
+        expected = b"expected nightly archive"
+        for payload, digest in ((b"x" * len(expected), hashlib.sha256(expected).hexdigest()),
+                                (b"", hashlib.sha256(b"").hexdigest())):
+            with self.subTest(payload=payload):
+                archive.write_bytes(payload)
+                identity = cache.Identity(
+                    repository="manaflow-ai/cmux", artifact_id=456,
+                    provider_digest="d" * 64, archive_digest=digest,
+                    product_contract="e" * 64, source_revision="f" * 40,
+                    producer_run_id=789,
+                )
+                result = cache.seed_nightly(self.store, identity, archive)
+                self.assertEqual(result["status"], "cache-error", result)
+                self.assertFalse(self.store.entry(identity.key()).exists())
+                self.assertEqual(list((self.store.root / "staging").iterdir()), [])
 
     def test_corrupt_local_object_is_removed_and_becomes_a_fill(self):
         self.publish()
@@ -434,6 +457,55 @@ class NodeProductCacheTests(unittest.TestCase):
         materialized = destination / cache.ARCHIVE_NAME
         self.assertTrue(materialized.exists())
         self.assertEqual(hashlib.sha256(materialized.read_bytes()).hexdigest(), self.identity.archive_digest)
+
+    def test_verified_cache_seed_clones_and_hashes_the_independent_staged_bytes(self):
+        source = Path(self.temp.name) / "seed-source"
+        target = Path(self.temp.name) / "seed-target"
+        source.write_bytes(b"exact bytes")
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+
+        def clone(src, dst):
+            dst.write_bytes(src.read_bytes())
+            src.write_bytes(b"later producer mutation")
+            return True
+
+        with mock.patch.object(cache, "_clonefile", side_effect=clone) as clonefile:
+            self.assertEqual(cache._copy_verified(source, target, digest), len(b"exact bytes"))
+        clonefile.assert_called_once_with(source, target)
+        self.assertEqual(target.read_bytes(), b"exact bytes")
+        self.assertNotEqual(source.stat().st_ino, target.stat().st_ino)
+        self.assertEqual(target.stat().st_nlink, 1)
+
+    def test_verified_seed_rejects_bad_clone_instead_of_publishing_it(self):
+        source = Path(self.temp.name) / "seed-source"
+        target = Path(self.temp.name) / "seed-target"
+        source.write_bytes(b"exact bytes")
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+
+        def corrupt(_src, dst):
+            dst.write_bytes(b"corrupt")
+            return True
+
+        with mock.patch.object(cache, "_clonefile", side_effect=corrupt):
+            with self.assertRaisesRegex(ValueError, "changed while publishing"):
+                cache._copy_verified(source, target, digest)
+
+    def test_verified_seed_preserves_streamed_fallback_and_refuses_symlink_clone(self):
+        source = Path(self.temp.name) / "seed-source"
+        target = Path(self.temp.name) / "seed-target"
+        link = Path(self.temp.name) / "seed-link"
+        source.write_bytes(b"exact bytes")
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        with mock.patch.object(cache, "_clonefile", return_value=False) as clone:
+            self.assertEqual(cache._copy_verified(source, target, digest), len(b"exact bytes"))
+            clone.assert_called_once_with(source, target)
+        target.unlink()
+        link.symlink_to(source)
+        with mock.patch.object(cache, "_clonefile") as clone:
+            self.assertEqual(cache._copy_verified(link, target, digest), len(b"exact bytes"))
+            clone.assert_not_called()
+        self.assertFalse(target.is_symlink())
+        self.assertEqual(target.read_bytes(), b"exact bytes")
 
     def test_materialized_archive_leaves_the_cached_object_single_linked(self):
         self.publish()

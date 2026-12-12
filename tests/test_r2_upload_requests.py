@@ -187,6 +187,46 @@ class R2UploadRequestsTests(unittest.TestCase):
         self.addCleanup(stop)
         return f"https://127.0.0.1:{server.server_port}", requests, stored
 
+    def test_remote_preflight_needs_no_local_file_or_upload_metadata(self):
+        endpoint, requests = self.start_endpoint(existing=True)
+        expected = hashlib.sha256(BODY).hexdigest()
+        base = [sys.executable, str(UPLOADER), "--endpoint-url", endpoint,
+                "--bucket", "cmux-binaries", "--key", "nightly/appcast.xml",
+                "--preflight-only", "--expected-sha256", expected]
+        for extra in ([], ["--file", str(self.root / "missing-local.dmg")]):
+            with self.subTest(extra=extra):
+                requests.clear()
+                result = subprocess.run(base + extra, env=self.env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["present"], True)
+                self.assertEqual([r[0] for r in requests], ["HEAD", "GET"])
+
+    def test_readback_hashes_in_bounded_chunks_and_rejects_truncation(self):
+        import importlib.util
+        import io
+        spec = importlib.util.spec_from_file_location("upload_r2_object", UPLOADER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        class Response(io.BytesIO):
+            def __init__(self, body, length):
+                super().__init__(body)
+                self.headers = {"Content-Length": str(length)}
+                self.read_sizes = []
+
+            def read(self, size=-1):
+                self.read_sizes.append(size)
+                if not 0 < size <= 1 << 20:
+                    raise AssertionError("unbounded response read")
+                return super().read(size)
+
+        body = b"abcd" * ((3 << 20) // 4 + 1)
+        response = Response(body, len(body))
+        self.assertEqual(module._response_digest(response), hashlib.sha256(body).hexdigest())
+        self.assertGreater(len(response.read_sizes), 3)
+        with self.assertRaises(ConnectionError):
+            module._response_digest(Response(body[:-1], len(body)))
+
     def test_transient_failures_are_retried(self):
         # Run 40629788539: one PUT's "write operation timed out" failed the
         # whole cmux-tui tree publication.

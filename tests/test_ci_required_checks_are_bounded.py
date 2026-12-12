@@ -21,6 +21,8 @@ stops matching any job fails this test rather than quietly guarding nothing.
 
 from __future__ import annotations
 
+import copy
+import functools
 import importlib.util
 import re
 import sys
@@ -82,9 +84,16 @@ def _top_level(cond: str) -> str:
     return "".join(out)
 
 
-def load(path: Path) -> dict:
-    parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+@functools.lru_cache(maxsize=512)
+def _parse_workflow(text: str) -> dict:
+    parsed = yaml.safe_load(text)
     return parsed if isinstance(parsed, dict) else {}
+
+
+def load(path: Path) -> dict:
+    # Every read observes the current bytes (including mutation fixtures). Cache
+    # the parse, never the path or the verdict; preserve each caller's own tree.
+    return copy.deepcopy(_parse_workflow(path.read_text(encoding="utf-8")))
 
 
 def triggers(workflow: dict) -> set[str]:

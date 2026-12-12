@@ -46,7 +46,12 @@ class Workflow(unittest.TestCase):
     def test_the_fleet_job_holds_no_mac(self):
         # A Linux build-fleet label, or the same label behind the Linux overflow switch (cmux#77009 shape):
         # either way the job never takes a Mac.
-        self.assertIn(self.fleet["runs-on"], ("cmux-linux", "${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"))
+        # cmux#79936 put the job's own CI_LINUX_SPLIT label first and forks on a hosted Ubuntu runner: still Linux only.
+        self.assertIn(self.fleet["runs-on"], (
+            "cmux-linux", "${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+            "fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/cmux-scheme-compile-fleet'] || "
+            "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"))
         self.assertEqual(self.fleet["name"], "cmux app scheme compile (build fleet)")
         checkout = next(s for s in self.fleet["steps"] if s.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["sparse-checkout"].split(), ["scripts/ci", "scripts/cmux-next"])

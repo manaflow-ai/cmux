@@ -92,7 +92,11 @@ def validate_receipt(path, source, variant, env):
         raise ValueError("receipt belongs to another build")
     attempt = positive(receipt["producer_attempt"], 2**31 - 1)
     current = positive(env.get("GITHUB_RUN_ATTEMPT", "1"), 2**31 - 1)
-    if type(receipt["producer_attempt"]) is not int or attempt > current:
+    # Receipt and bulk artifact names persist across attempts. If a signer
+    # reruns and replaces its bulk artifact but cannot seed the optional LAN
+    # cache, an older receipt may still exist. A verifier-only retry likewise
+    # uses the canonical artifact until its producer attempt is provable.
+    if type(receipt["producer_attempt"]) is not int or attempt != current:
         raise ValueError("receipt attempt mismatch")
     if type(receipt["bytes"]) is not int:
         raise ValueError("invalid receipt size")

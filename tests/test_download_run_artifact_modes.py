@@ -103,7 +103,8 @@ class ModeTests(unittest.TestCase):
             return {"artifacts": [artifact(1, "cmux-nightly-variant-arm64", "1"),
                                   artifact(2, "cmux-nightly-variant-universal", "1")]}
 
-        def fake_download(found: dict, token: str, dest: str, connections: int) -> None:
+        def fake_download(found: dict, token: str, dest: str, connections: int, *, range_attempts: int = 3) -> None:
+            self.assertEqual(range_attempts, 1)
             Path(dest).write_bytes(archives[found["name"]])
 
         with tempfile.TemporaryDirectory() as out, \
@@ -112,7 +113,7 @@ class ModeTests(unittest.TestCase):
                 mock.patch.object(download, "download", fake_download), \
                 mock.patch.object(download, "verify", lambda path, found: None), \
                 mock.patch.object(sys, "argv", ["x", "--pattern", "cmux-nightly-variant-*", "--out", out,
-                                                "--run-id", "43300596948"]):
+                                                "--run-id", "43300596948", "--range-attempts", "1"]):
             download.main()
             self.assertEqual(sorted(p.name for p in Path(out).iterdir()), ["a.dmg", "u.dmg"])
         self.assertTrue(all("/runs/43300596948/" in path for path in listings), listings)
@@ -125,7 +126,7 @@ class ModeTests(unittest.TestCase):
                 mock.patch.dict(os.environ, {"GH_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1"}), \
                 mock.patch.object(download, "api_json", lambda path, token: artifact(5, "nightly-next-dsyms-abc", "1")), \
                 mock.patch.object(download, "download",
-                                  lambda found, token, dest, connections: Path(dest).write_bytes(buffer.getvalue())), \
+                                  lambda found, token, dest, connections, **kw: Path(dest).write_bytes(buffer.getvalue())), \
                 mock.patch.object(download, "verify", lambda path, found: None), \
                 mock.patch.object(sys, "argv", ["x", "--artifact-id", "5", "--run-id", "77", "--out", out]):
             download.main()
@@ -147,8 +148,9 @@ class OrphanSafetyTests(unittest.TestCase):
         ppid = [4242]
         downloaded: list[str] = []
 
-        def fake_download(found: dict, token: str, dest: str, connections: int) -> None:
+        def fake_download(found: dict, token: str, dest: str, connections: int, *, range_attempts: int = 3) -> None:
             downloaded.append(found["name"])
+            self.assertEqual(range_attempts, 3)
             Path(dest).write_bytes(archives[found["name"]])
             # Simulate parent step timing out right after the first artifact finishes.
             ppid[0] = 1
@@ -199,7 +201,7 @@ class OrphanSafetyTests(unittest.TestCase):
                     mock.patch.object(download, "api_json",
                                       lambda path, token: {"artifacts": [artifact(2, "cmux-nightly-variant-x86_64", "1")]}), \
                     mock.patch.object(download, "download",
-                                      lambda found, token, dest, connections: Path(dest).write_bytes(buffer.getvalue())), \
+                                      lambda found, token, dest, connections, **kw: Path(dest).write_bytes(buffer.getvalue())), \
                     mock.patch.object(download, "verify", lambda path, found: None), \
                     mock.patch.object(sys, "argv", ["x", "--name", "cmux-nightly-variant-x86_64", "--out", out]):
                 with self.assertRaisesRegex(SystemExit, "already exists"):

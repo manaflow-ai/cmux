@@ -27,6 +27,7 @@ skips that build with a warning; the publish ships without that delta.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 from contextlib import contextmanager
 import fcntl
 from datetime import datetime, timedelta, timezone
@@ -54,6 +55,8 @@ def main() -> int:
     )
     parser.add_argument("--exclude-build", type=int, default=0)
     parser.add_argument("--count", type=int, default=2)
+    parser.add_argument("--download-workers", type=int, choices=range(1, 5), default=2,
+                        help="Maximum concurrent missing DMG downloads (default: 2)")
     parser.add_argument("--older-than-hours", type=float, action="append", default=[])
     parser.add_argument("--out", required=True)
     parser.add_argument("--dates-out", help="JSON file mapping each fetched build to its upload time")
@@ -80,6 +83,7 @@ def main() -> int:
         if args.exclude_build and build >= args.exclude_build:
             continue
         candidates.append((build, asset))
+    candidates, ambiguous = unique_candidates(candidates)
     candidates.sort(key=lambda item: item[0], reverse=True)
     chosen = candidates[: args.count]
     now = datetime.now(timezone.utc)
@@ -90,9 +94,16 @@ def main() -> int:
             chosen.append(older)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    for name in sorted(ambiguous):
+        # The listing no longer proves which bytes belong to this name.
+        (out / name).unlink(missing_ok=True)
+        print(f"warning: skipping {name}: conflicting release asset identities", file=sys.stderr)
     cache = default_local_cache(args.repo) if args.reuse_dir is None else None
     fetched = 0
     dates: dict[str, str] = {}
+    # Probe local sources serially: the cache uses a nonblocking lock, so
+    # parallel cache reads would turn valid hits into avoidable downloads.
+    work = []
     for build, asset in chosen:
         name = asset["name"]
         destination = out / name
@@ -107,18 +118,42 @@ def main() -> int:
             # A failed fallback must not leave an old unverified archive in the output.
             destination.unlink(missing_ok=True)
             print(f"downloading previous {args.variant} build {build}: {name}")
-        if local or download_asset(asset, destination):
+        work.append((build, asset, destination, local, cache_hit))
+
+    # Only actual network misses run in parallel. Publish cache entries and
+    # dates on the caller thread, in the original newest-first order.
+    missing = [(asset, dest) for _, asset, dest, local, _ in work if not local]
+    downloaded = fetch_missing(missing, args.download_workers)
+    for build, asset, destination, local, cache_hit in work:
+        if local or downloaded.get(destination, False):
             fetched += 1
             if cache is not None and not cache_hit:
                 remember_local_asset(cache, asset, destination)
             uploaded = uploaded_at(asset)
             if uploaded:
-                os.utime(out / name, (uploaded.timestamp(), uploaded.timestamp()))
+                os.utime(destination, (uploaded.timestamp(), uploaded.timestamp()))
                 dates[str(build)] = uploaded.isoformat()
     if args.dates_out:
         Path(args.dates_out).write_text(json.dumps(dates, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"fetched {fetched} of {len(chosen)} previous {args.variant} build(s) into {out}")
     return 0
+
+
+def unique_candidates(candidates: list[tuple[int, dict]]) -> tuple[list[tuple[int, dict]], set[str]]:
+    """Coalesce identical listings; exclude a name with conflicting identities."""
+    by_name = {}
+    ambiguous = set()
+    for build, asset in candidates:
+        name = asset["name"]
+        if name in ambiguous:
+            continue
+        prior = by_name.get(name)
+        if prior is None:
+            by_name[name] = (build, asset)
+        elif prior != (build, asset):
+            ambiguous.add(name)
+            del by_name[name]
+    return list(by_name.values()), ambiguous
 
 
 def uploaded_at(asset: dict) -> datetime | None:
@@ -323,6 +358,32 @@ def remember_local_asset(root: Path, asset: dict, destination: Path) -> None:
         cache_warning(f"write unavailable: {error}")
 
 
+def fetch_missing(missing: list[tuple[dict, Path]], workers: int) -> dict[Path, bool]:
+    """Download distinct missing assets with bounded parallelism.
+
+    A duplicate listing must never send two workers to the same staging path.
+    As with the original serial path, a failed asset leaves no usable output.
+    """
+    unique = {}
+    for asset, destination in missing:
+        unique.setdefault(destination, asset)
+    if not unique:
+        return {}
+
+    def get(item: tuple[Path, dict]) -> tuple[Path, bool]:
+        destination, asset = item
+        try:
+            return destination, download_asset(asset, destination)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"warning: skipping {asset['name']}: download failed: {error}", file=sys.stderr)
+            return destination, False
+
+    if workers == 1 or len(unique) == 1:
+        return dict(map(get, unique.items()))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(unique))) as pool:
+        return dict(pool.map(get, unique.items()))
+
+
 def download_asset(asset: dict, destination: Path) -> bool:
     """Download one listed asset by its API URL; keep it only if the digest matches."""
     name = asset["name"]
@@ -338,6 +399,7 @@ def download_asset(asset: dict, destination: Path) -> bool:
                 stdout=stream,
                 stderr=subprocess.PIPE,
                 text=False,
+                timeout=900,
             )
         if proc.returncode != 0:
             detail = proc.stderr.decode("utf-8", errors="replace").strip()

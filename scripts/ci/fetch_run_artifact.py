@@ -19,7 +19,11 @@ that token: the workflow starts this from a pinned actions/github-script step, w
 own environment to this process only (never $GITHUB_ENV). The token goes to the artifact service
 only, never to the blob host.
 
-Usage: fetch_run_artifact.py --name NAME --dest DIR
+An opt-in --prepared-dir reads only the exact repository-scoped ZIP matching the
+size and SHA-256 returned by the authorized runtime-token lookup. A cache miss
+or invalid chunk uses the normal ranged transfer. No store is enabled by default.
+
+Usage: fetch_run_artifact.py --name NAME --dest DIR [--prepared-dir PRIVATE_ROOT]
 Env: ACTIONS_RUNTIME_TOKEN, ACTIONS_RESULTS_URL.
 """
 from __future__ import annotations
@@ -44,6 +48,7 @@ from pathlib import Path
 # The workflow runs this as `python3 -I` from a copy of scripts/, so its own folder is not on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+from prepared_artifact import prepared_archive  # noqa: E402
 
 CHUNK = 1 << 20
 MIN_PART = 16 << 20
@@ -131,7 +136,8 @@ class Api:
         return {"id": database_id(newest), "name": name,
                 "run": newest.get("workflow_run_backend_id") or newest.get("workflowRunBackendId") or self.run_id,
                 "job": newest.get("workflow_job_run_backend_id") or newest.get("workflowJobRunBackendId") or self.job_id,
-                "digest": str(unwrap(newest.get("digest")) or "")}
+                "digest": str(unwrap(newest.get("digest")) or ""),
+                "size_in_bytes": unwrap(newest.get("size"))}
 
     def blob_url(self, artifact: dict, *, timeout: float = 30.0) -> str:
         answer = self._call("GetSignedArtifactURL", {"workflow_run_backend_id": artifact["run"],
@@ -308,7 +314,8 @@ def setup_timeout(deadline: float, phase: str) -> float:
 
 
 def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts: int,
-          budget: float | None = None, parent_pid: int | None = None) -> None:
+          budget: float | None = None, parent_pid: int | None = None,
+          prepared_dir: Path | None = None, repo: str = "") -> None:
     started = setup_clock()
     probe_budget = DEFAULT_BUDGET if budget is None else budget
     if not math.isfinite(probe_budget) or probe_budget <= 0:
@@ -329,21 +336,30 @@ def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts
         staging = Path(work) / "payload"
         if _parent_gone(parent_pid):
             raise Failed("parent process exited before signed URL request")
-        url = api.blob_url(artifact, timeout=setup_timeout(probe_deadline, "signed URL request"))
-        setup_timeout(probe_deadline, "blob size probe")
-        total = blob_size(url, stall, probe_deadline)
-        effective_budget = budget_for_size(total, budget)
-        ranged = Ranged(api, artifact, url, archive, total, parts=parts,
-                        stall=stall, attempts=attempts, deadline=started + effective_budget, parent_pid=parent_pid)
-        ranged.run()
-        sha = hashlib.sha256()
-        with open(archive, "rb") as handle:
-            for block in iter(lambda: handle.read(CHUNK), b""):
-                if _parent_gone(parent_pid):
-                    raise Failed("parent process exited while checking artifact")
-                sha.update(block)
-        if digest.startswith("sha256:") and sha.hexdigest() != digest.split(":", 1)[1]:
-            raise Failed(f"zip digest sha256:{sha.hexdigest()} is not the uploaded {digest}")
+        # The runtime token must authorize this run's exact artifact first.
+        # On a verified hit the cache never needs a signed payload URL.
+        used_prepared = prepared_dir is not None and prepared_archive(
+            prepared_dir, repo, artifact, archive, cancelled=lambda: _parent_gone(parent_pid))
+        if used_prepared:
+            total = archive.stat().st_size
+        else:
+            if _parent_gone(parent_pid):
+                raise Failed("parent process exited before signed URL request")
+            url = api.blob_url(artifact, timeout=setup_timeout(probe_deadline, "signed URL request"))
+            setup_timeout(probe_deadline, "blob size probe")
+            total = blob_size(url, stall, probe_deadline)
+            effective_budget = budget_for_size(total, budget)
+            ranged = Ranged(api, artifact, url, archive, total, parts=parts,
+                            stall=stall, attempts=attempts, deadline=started + effective_budget, parent_pid=parent_pid)
+            ranged.run()
+            sha = hashlib.sha256()
+            with open(archive, "rb") as handle:
+                for block in iter(lambda: handle.read(CHUNK), b""):
+                    if _parent_gone(parent_pid):
+                        raise Failed("parent process exited while checking artifact")
+                    sha.update(block)
+            if digest.startswith("sha256:") and sha.hexdigest() != digest.split(":", 1)[1]:
+                raise Failed(f"zip digest sha256:{sha.hexdigest()} is not the uploaded {digest}")
         staging.mkdir()
         names = extract(archive, staging)
         if _parent_gone(parent_pid):
@@ -352,9 +368,12 @@ def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts
         # In that case rename fails if its directory is nonempty. No rmtree(dest).
         staging.rename(dest)
     seconds = time.monotonic() - started
-    mb = ranged.total / 1e6
-    print(f"{name}: {mb:.0f} MB in {seconds:.1f} s ({mb / max(seconds, 0.001):.1f} MB/s) over "
-          f"{len(ranged.ranges)} ranges, {ranged.retries} range retries, digest "
+    mb = total / 1e6
+    if used_prepared:
+        transport = "from prepared cache, zero blob requests"
+    else:
+        transport = f"over {len(ranged.ranges)} ranges, {ranged.retries} range retries"
+    print(f"{name}: {mb:.0f} MB in {seconds:.1f} s ({mb / max(seconds, 0.001):.1f} MB/s) {transport}, digest "
           f"{'checked' if digest.startswith('sha256:') else 'not recorded'}; unpacked {', '.join(names)}")
 
 
@@ -362,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--name", required=True)
     parser.add_argument("--dest", required=True, type=Path)
+    parser.add_argument("--prepared-dir", type=Path, help="trusted private cache root; opt-in only")
     parser.add_argument("--parts", type=int, default=16)
     parser.add_argument("--stall", type=float, default=20.0, help="seconds a range may send nothing")
     parser.add_argument("--attempts", type=int, default=5, help="tries per range")
@@ -381,7 +401,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         api = Api(results_url, token)
         fetch(api, args.name, args.dest, parts=args.parts, stall=args.stall,
-              attempts=args.attempts, budget=args.budget, parent_pid=start_ppid)
+              attempts=args.attempts, budget=args.budget, parent_pid=start_ppid,
+              prepared_dir=args.prepared_dir, repo=os.environ.get("GITHUB_REPOSITORY", ""))
     except (Failed, OSError, ValueError, zipfile.BadZipFile, urllib.error.URLError) as error:
         print(f"::warning title=Ranged artifact download::{args.name}: {error}; download-artifact takes over",
               file=sys.stderr)

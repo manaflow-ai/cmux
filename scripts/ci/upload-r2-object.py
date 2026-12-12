@@ -75,6 +75,7 @@ def _build_signed_request(
     *,
     method: str = "PUT",
     extra_headers: dict[str, str] | None = None,
+    body_digest: str | None = None,
 ) -> urllib.request.Request:
     access_key = os.environ.get("AWS_ACCESS_KEY_ID", "")
     secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
@@ -89,7 +90,9 @@ def _build_signed_request(
     date_stamp = amz_date[:8]
     canonical_uri = _canonical_path(args.bucket, args.key)
     url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, canonical_uri, "", ""))
-    payload_hash = hashlib.sha256(body).hexdigest()
+    # The CLI holds one immutable bytes object throughout its retries.
+    # Reuse its digest instead of rehashing the same large DMG for every PUT.
+    payload_hash = body_digest if body_digest is not None else hashlib.sha256(body).hexdigest()
 
     headers = {
         "host": parsed.netloc,
@@ -153,6 +156,19 @@ class ReplaceConflict(RuntimeError):
     """--replace-sha256: the object no longer has the bytes the caller planned from."""
 
 
+def _response_digest(response) -> str:
+    """Hash the response in bounded chunks and reject a truncated read."""
+    digest = hashlib.sha256()
+    size = 0
+    while chunk := response.read(_UPLOAD_CHUNK):
+        digest.update(chunk)
+        size += len(chunk)
+    expected = response.headers.get("Content-Length")
+    if expected is not None and (not expected.isdigit() or size != int(expected)):
+        raise ConnectionError(f"read {size} of {expected} bytes")
+    return digest.hexdigest()
+
+
 def _etag_of_planned_object(
     args: argparse.Namespace,
     *,
@@ -163,9 +179,8 @@ def _etag_of_planned_object(
 
     get = _build_signed_request(args, b"", amz_date, method="GET")
     with _read_back_deadline(), _open_signed_request(get, timeout=120) as response:
-        existing = response.read()
+        actual_digest = _response_digest(response)
         etag = response.headers.get("ETag")
-    actual_digest = hashlib.sha256(existing).hexdigest()
     if actual_digest != args.replace_sha256.lower():
         raise ReplaceConflict(
             f"{args.key} changed since it was read: expected SHA-256 {args.replace_sha256.lower()}, "
@@ -204,8 +219,7 @@ def _read_existing_object(
 
         get = _build_signed_request(args, b"", amz_date, method="GET")
         with _open_signed_request(get, timeout=120) as response:
-            existing = response.read()
-    actual_digest = hashlib.sha256(existing).hexdigest()
+            actual_digest = _response_digest(response)
     if actual_digest != expected_digest:
         raise ImmutableConflict(
             f"immutable R2 object already exists with a different SHA-256: "
@@ -265,32 +279,19 @@ def main() -> int:
     args = parser.parse_args()
     if args.download_to:
         return _download(args)
-    if not args.file or not args.cache_control:
-        parser.error("--file and --cache-control are required for an upload")
     if args.replace_sha256 and args.write_once:
         parser.error("--replace-sha256 and --write-once are exclusive")
     if args.preflight_only and (not args.expected_sha256 or not re.fullmatch(r"[0-9a-f]{64}", args.expected_sha256)):
         parser.error("--preflight-only requires a 64-character lowercase --expected-sha256")
     if args.preflight_only and args.replace_sha256:
         parser.error("--preflight-only and --replace-sha256 are exclusive")
-    if not args.content_type:
-        content_type, encoding = mimetypes.guess_type(args.file)
-        # A compressed file is not the unencoded type returned by guess_type.
-        # Keep its bytes opaque unless the caller supplies the archive type.
-        args.content_type = content_type if content_type and not encoding else "application/octet-stream"
-
-    with open(args.file, "rb") as file:
-        body = file.read()
-
     amz_date = os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE")
     if not amz_date:
         amz_date = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
-    body_digest = hashlib.sha256(body).hexdigest()
+    # Read-only verification needs only the independently supplied digest.
+    # It can run on a separate machine without the original artifact.
     if args.preflight_only:
-        amz_date = os.environ.get("CMUX_R2_UPLOAD_AMZ_DATE")
-        if not amz_date:
-            amz_date = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         try:
             present = _read_existing_object(args, amz_date=amz_date, expected_digest=args.expected_sha256)
         except ImmutableConflict as error:
@@ -299,12 +300,23 @@ def main() -> int:
         print(json.dumps({"key": args.key, "expected_sha256": args.expected_sha256,
                           "present": present, "preflight_only": True}, sort_keys=True))
         return 0
+    if not args.file or not args.cache_control:
+        parser.error("--file and --cache-control are required for an upload")
+    if not args.content_type:
+        content_type, encoding = mimetypes.guess_type(args.file)
+        # Keep compressed bytes opaque unless the caller supplies the archive type.
+        args.content_type = content_type if content_type and not encoding else "application/octet-stream"
+    with open(args.file, "rb") as file:
+        body = file.read()
+    body_digest = hashlib.sha256(body).hexdigest()
+
     if args.dry_run_json:
         request = _build_signed_request(
             args,
             body,
             amz_date,
             extra_headers={"if-none-match": "*"} if args.write_once else None,
+            body_digest=body_digest,
         )
         print(
             json.dumps(
@@ -325,7 +337,8 @@ def main() -> int:
         try:
             etag = _etag_of_planned_object(args, amz_date=amz_date)
             request = _stream_body(
-                _build_signed_request(args, body, amz_date, extra_headers={"if-match": etag}), body
+                _build_signed_request(args, body, amz_date, extra_headers={"if-match": etag},
+                                      body_digest=body_digest), body
             )
             with _open_signed_request(request, timeout=_upload_idle_seconds()) as response:
                 response.read()
@@ -514,6 +527,7 @@ def _upload_once(args: argparse.Namespace, body: bytes, amz_date: str, body_dige
             body,
             amz_date,
             extra_headers={"if-none-match": "*"} if args.write_once else None,
+            body_digest=body_digest,
         ),
         body,
     )

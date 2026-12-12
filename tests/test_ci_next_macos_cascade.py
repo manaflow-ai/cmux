@@ -2299,6 +2299,18 @@ class DeadEndRoute(unittest.TestCase):
         self.assertEqual(seen.owned_queued, {"glaeda-side-std-xcode-26.6": 96})
         self.assertEqual(seen.unserved, frozenset())
 
+    def test_seen_reads_unified_owned_role_labels(self):
+        # RFD 0185 routes current GUI/session jobs through mac-* labels. Their
+        # queue and starved readings must reach side_lane_placement as they do
+        # for the legacy glaeda-* names.
+        snap = snapshot(minutes_old=5)
+        snap["pools"]["mac-gui"] = {"queued": 7, "running": 9, "oldest_queued_minutes": 4}
+        snap["unserved"] = ["mac-gui"]
+        seen = cascade.seen(snap, NOW)
+        self.assertEqual(seen.owned["mac-gui"], 9.0)
+        self.assertEqual(seen.owned_queued["mac-gui"], 7)
+        self.assertEqual(seen.unserved, frozenset({"mac-gui"}))
+
     def test_seen_reads_the_janitors_unserved_owned_labels(self):
         # queue_janitor.py writes starved_labels.unserved(): fleet label keys, joined with "+" for a job asking
         # for several. Only a single owned label says that label starts nothing.

@@ -127,6 +127,28 @@ run_tool --release-tag rc --name-prefix cmux-rc-macos- --variant arm64 --exclude
 [ ! -f "$TMP_DIR/rc/cmux-rc-macos-arm64-410.dmg" ] || fail "the current rc build was downloaded as a previous build"
 [ -z "$(ls "$TMP_DIR/rc" | grep nightly || true)" ] || fail "nightly assets leaked into the rc track"
 [ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 1 ] || fail "expected exactly one rc download"
+# A duplicated listing may be a repeated page or an inconsistent snapshot.
+# Exact repeats must not consume a second slot; a conflicting name must not
+# reuse a stale destination or share another asset's verification verdict.
+{
+  printf '{"assets":[\n'
+  asset 14 cmux-nightly-macos-arm64-290.dmg; printf ',\n'
+  asset 15 cmux-nightly-macos-arm64-290.dmg; printf ',\n'
+  asset 4 cmux-nightly-macos-arm64-200.dmg; printf ',\n'
+  asset 4 cmux-nightly-macos-arm64-200.dmg; printf ',\n'
+  asset 2 cmux-nightly-macos-arm64-100.dmg; printf '\n]}\n'
+} > "$TMP_DIR/duplicate.json"
+mkdir -p "$TMP_DIR/duplicate"
+printf 'fixture-14' > "$TMP_DIR/duplicate/cmux-nightly-macos-arm64-290.dmg"
+: > "$CMUX_TEST_CALL_LOG"
+CMUX_TEST_RELEASE_JSON="$TMP_DIR/duplicate.json" run_tool --release-tag nightly --variant arm64 \
+  --exclude-build 300 --count 2 --out "$TMP_DIR/duplicate" >/dev/null 2>"$TMP_DIR/duplicate.err"
+[ ! -e "$TMP_DIR/duplicate/cmux-nightly-macos-arm64-290.dmg" ] || fail "ambiguous listed name left a stale DMG"
+[ "$(cat "$TMP_DIR/duplicate/cmux-nightly-macos-arm64-200.dmg")" = fixture-4 ] || fail "identical repeat lost the asset"
+[ "$(cat "$TMP_DIR/duplicate/cmux-nightly-macos-arm64-100.dmg")" = fixture-2 ] || fail "duplicate listing consumed a slot"
+[ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 2 ] || fail "expected exactly two distinct valid assets"
+grep -q 'conflicting release asset identities' "$TMP_DIR/duplicate.err" || fail "ambiguous listing was not reported"
+
 # A normal trusted self-hosted release job retains verified assets by default,
 # even when the next invocation's output directory has no previous files.
 mkdir -p "$TMP_DIR/home"
@@ -217,5 +239,50 @@ with tempfile.TemporaryDirectory() as folder:
     assert not (root / mod.cache_key(a)).exists()
     assert unrelated.read_text() == "keep"
 print("PASS: cache contention, cap, disk reserve and eviction scope")
+
+# A barrier proves simultaneous starts without a wall-clock performance test.
+# The third object starts only after one of the two slots is available.
+import threading
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    pair = threading.Barrier(2, timeout=5)
+    guard = threading.Lock()
+    active = 0
+    peak = 0
+    seen = []
+
+    def fake_download(asset, destination):
+        global active, peak
+        with guard:
+            active += 1
+            peak = max(peak, active)
+            seen.append(asset["name"])
+        try:
+            if asset["name"] in ("a", "b"):
+                pair.wait()
+            if asset["name"] == "c":
+                raise OSError("fixture transfer failure")
+            destination.write_bytes(asset["name"].encode())
+            return True
+        finally:
+            with guard:
+                active -= 1
+
+    missing = [({"name": name}, root / name) for name in ("a", "b", "c", "a")]
+    with patch.object(mod, "download_asset", side_effect=fake_download):
+        result = mod.fetch_missing(missing, 2)
+    assert result == {root / "a": True, root / "b": True, root / "c": False}, result
+    assert peak == 2, peak
+    assert sorted(seen) == ["a", "b", "c"], seen
+    assert not (root / "c").exists()
+    assert (root / "a").read_bytes() == b"a"
+    assert (root / "b").read_bytes() == b"b"
+
+    with patch.object(mod, "download_asset", return_value=True) as fetch:
+        assert mod.fetch_missing([], 2) == {}
+        fetch.assert_not_called()
+        assert mod.fetch_missing(missing[:1], 1) == {root / "a": True}
+        fetch.assert_called_once()
+print("PASS: bounded parallel misses, duplicate path coalescing, and isolated failure")
 PY
 echo "PASS: previous nightly builds are fetched per track by asset id, verified, newest first, and optional"

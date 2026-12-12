@@ -163,6 +163,65 @@ class FetchRunArtifact(unittest.TestCase):
         self.assertEqual([call[0] for call in fake.service_calls], ["ListArtifacts", "GetSignedArtifactURL"])
         self.assertEqual({call[2] for call in fake.service_calls}, {f"Bearer {TOKEN}"})
 
+    def prepared_store(self, repo="manaflow-ai/cmux-infra"):
+        root = self.tmp / "prepared"
+        scoped = root.joinpath(*repo.split("/"))
+        chunks = scoped / "chunks"
+        manifests = scoped / "archives"
+        chunks.mkdir(parents=True)
+        manifests.mkdir()
+        entries = []
+        for offset in range(0, len(self.blob), 4 << 20):
+            payload = self.blob[offset:offset + (4 << 20)]
+            digest = hashlib.sha256(payload).hexdigest()
+            (chunks / digest).write_bytes(payload)
+            entries.append({"sha256": digest, "size": len(payload)})
+        manifest = manifests / (hashlib.sha256(self.blob).hexdigest() + ".json")
+        manifest.write_text(json.dumps({"schema": 1, "chunks": entries}))
+        return root, chunks / entries[0]["sha256"]
+
+    def test_prepared_hit_still_authorizes_and_skips_blob_entirely(self):
+        root, _ = self.prepared_store()
+        fake = self.fake()
+        dest = self.run_fetch(fake, prepared_dir=root, repo="manaflow-ai/cmux-infra")
+        self.assertEqual((dest / "signed-app.tar").read_bytes(), self.payload)
+        self.assertEqual(fake.blob_requests, [])
+        self.assertEqual(fake.url_mints, 0)
+        self.assertEqual([call[0] for call in fake.service_calls], ["ListArtifacts"])
+
+    def test_corrupt_prepared_chunk_keeps_ranged_fallback(self):
+        root, chunk = self.prepared_store()
+        chunk.write_bytes(b"corrupted")
+        fake = self.fake()
+        dest = self.run_fetch(fake, prepared_dir=root, repo="manaflow-ai/cmux-infra")
+        self.assertEqual((dest / "signed-app.tar").read_bytes(), self.payload)
+        self.assertGreater(len(fake.blob_requests), 1)
+        self.assertGreaterEqual(fake.url_mints, 1)
+
+    def test_prepared_cache_cannot_supply_other_repository_or_missing_digest(self):
+        root, _ = self.prepared_store()
+        for index, (repo, digest) in enumerate((
+            ("manaflow-ai/other", None), ("manaflow-ai/cmux-infra", "")
+        )):
+            with self.subTest(repo=repo, digest=digest):
+                fake = self.fake(digest=digest)
+                dest = self.tmp / f"fallback-{index}"
+                fra.fetch(fra.Api(fake.base + "/", TOKEN, https_only=False), "art", dest,
+                          parts=8, stall=1, attempts=3, budget=30,
+                          prepared_dir=root, repo=repo)
+                self.assertGreater(len(fake.blob_requests), 1)
+                self.assertEqual((dest / "signed-app.tar").read_bytes(), self.payload)
+
+    def test_denied_artifact_lookup_does_not_consult_prepared_store(self):
+        api = mock.Mock()
+        api.artifact.side_effect = fra.Failed("denied")
+        with mock.patch.object(fra, "prepared_archive") as prepared:
+            with self.assertRaisesRegex(fra.Failed, "denied"):
+                fra.fetch(api, "art", self.tmp / "denied", parts=1, stall=1,
+                          attempts=1, prepared_dir=self.tmp, repo="manaflow-ai/cmux-infra")
+            prepared.assert_not_called()
+            api.blob_url.assert_not_called()
+
     def test_a_stalled_range_resumes_where_it_stopped_with_a_fresh_url(self):
         fake = self.fake()
         size = -(-len(self.blob) // 4)
@@ -264,6 +323,61 @@ class FetchRunArtifact(unittest.TestCase):
             self.assertEqual(fra.main(["--name", "art", "--dest", str(self.tmp / "cli-auto")]), 0)
             self.assertEqual(fra.main(["--name", "art", "--dest", str(self.tmp / "cli-exp"), "--budget", "45"]), 0)
         self.assertEqual(seen_budgets, [None, 45.0])
+
+
+class PreparedIntegrity(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.repo = "manaflow-ai/cmux-infra"
+        self.store = self.root / self.repo
+        chunks = self.store / "chunks"
+        manifests = self.store / "archives"
+        chunks.mkdir(parents=True)
+        manifests.mkdir()
+        payloads = [b"first chunk", b"second chunk", b"third chunk"]
+        self.payload = b"".join(payloads)
+        digest = hashlib.sha256(self.payload).hexdigest()
+        self.artifact = {"size_in_bytes": str(len(self.payload)), "digest": "sha256:" + digest}
+        self.entries = []
+        for payload in payloads:
+            key = hashlib.sha256(payload).hexdigest()
+            (chunks / key).write_bytes(payload)
+            self.entries.append({"sha256": key, "size": len(payload)})
+        self.manifest = manifests / (digest + ".json")
+        self.manifest.write_text(json.dumps({"schema": 1, "chunks": self.entries}))
+        self.dest = self.root / "out.zip"
+
+    def assert_miss(self, artifact=None, repo=None, **kwargs):
+        self.assertFalse(fra.prepared_archive(
+            self.root, self.repo if repo is None else repo,
+            self.artifact if artifact is None else artifact, self.dest, **kwargs))
+        self.assertFalse(self.dest.exists())
+        self.assertFalse(self.dest.with_suffix(".prepared").exists())
+
+    def test_invalid_metadata_and_scope_are_misses(self):
+        for size in (None, True, -1, "9" * 5000, len(self.payload) + 1):
+            with self.subTest(size=repr(size)[:20]):
+                self.assert_miss(artifact={**self.artifact, "size_in_bytes": size})
+        self.assert_miss(artifact={**self.artifact, "digest": "wrong"})
+        self.assert_miss(repo="../cmux-infra")
+
+    def test_reordered_chunks_cannot_pass_whole_archive_verification(self):
+        self.manifest.write_text(json.dumps({"schema": 1, "chunks": self.entries[::-1]}))
+        self.assert_miss()
+
+    def test_symlink_chunk_is_a_cache_miss(self):
+        path = self.store / "chunks" / self.entries[0]["sha256"]
+        target = self.root / "same-bytes"
+        target.write_bytes(path.read_bytes())
+        path.unlink()
+        path.symlink_to(target)
+        self.assert_miss()
+
+    def test_cancellation_during_reconstruction_cleans_private_partial(self):
+        checks = iter((False, False, True))
+        self.assert_miss(cancelled=lambda: next(checks))
 
 
 class SetupDeadline(unittest.TestCase):

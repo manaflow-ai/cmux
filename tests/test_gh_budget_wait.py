@@ -77,7 +77,7 @@ if [ -n "${READS_STDIN:-}" ]; then cat; fi
 
 
 class Harness:
-    def __init__(self, refusals: int = 0, **env: str) -> None:
+    def __init__(self, refusals: int = 0, *, real_sleep: bool = False, **env: str) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
         self.state = base / "state"
@@ -88,6 +88,12 @@ class Harness:
         fake = real / "gh"
         fake.write_text(FAKE_GH)
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        if not real_sleep:
+            # Keep the actual wrapper and its budget ledger, but record requested delays
+            # instead of waiting out the fake GitHub reset.
+            sleep = real / "sleep"
+            sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+            sleep.chmod(0o755)
         self.runner_temp = base / "runner-temp"
         self.runner_temp.mkdir()
         self.github_path = base / "github_path"
@@ -118,8 +124,8 @@ class Harness:
 
 
 class WrapperTests(unittest.TestCase):
-    def harness(self, refusals: int = 0, **env: str) -> Harness:
-        h = Harness(refusals, **env)
+    def harness(self, refusals: int = 0, *, real_sleep: bool = False, **env: str) -> Harness:
+        h = Harness(refusals, real_sleep=real_sleep, **env)
         self.addCleanup(h.tmp.cleanup)
         return h
 
@@ -131,7 +137,8 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(h.calls(), ["call api repos/o/r"])
 
     def test_a_rate_limited_call_waits_and_succeeds(self) -> None:
-        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1")
+        # Retain one real successful sleep/retry path alongside the logical schedule tests.
+        h = self.harness(refusals=1, real_sleep=True, GH_BUDGET_WAIT_MAX_SECONDS="1")
         result = h.gh("release", "upload", "v1", "a.dmg")
         self.assertEqual(result.returncode, 0, result)
         self.assertEqual(result.stdout, "ok release upload v1 a.dmg\n")
@@ -225,6 +232,8 @@ class WrapperTests(unittest.TestCase):
         markers = [json.loads(m.group(1)) for m in re.finditer(r"CMUX-WAIT (\{.*\})", result.stderr)]
         self.assertEqual(markers, [{"on": "github-api-budget", "class": "quota", "bound_s": 1, "waited_s": 1}])
         self.assertNotIn("CMUX-WAIT", result.stdout)
+        self.assertEqual(self.slept(h), ["1"], "the actual wait request must reach the fixture recorder")
+        self.assertEqual(h.waited(), 1)
         # A caller merging stderr into stdout compares it exactly, so it gets no marker.
         out = subprocess.run(["bash", "-c", f'"{h.shim}" api x 2>&1'], env=h.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.stdout, "ok api x\n")
@@ -446,7 +455,7 @@ class WrapperTests(unittest.TestCase):
 
     def test_a_wait_is_counted_before_it_sleeps(self) -> None:
         # A caller's timeout can kill the wrapper mid-wait; the wait must already be in the ledger.
-        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="30")
+        h = self.harness(refusals=1, real_sleep=True, GH_BUDGET_WAIT_MAX_SECONDS="30")
         with self.assertRaises(subprocess.TimeoutExpired):
             subprocess.run([str(h.shim), "api", "repos/o/r"], env=h.env, capture_output=True,
                            text=True, timeout=3)

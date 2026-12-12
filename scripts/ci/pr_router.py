@@ -620,6 +620,30 @@ def preflight_same_head(event: dict, decided: tuple[str, str], callees: dict, sa
     return (False, why) if PREFLIGHT_CALLEE in kept else web
 
 
+def same_head_routes(event: dict, decided: tuple[str, str], callees: dict,
+                     candidates: set[str], web: tuple[bool, str], carry=None
+                     ) -> tuple[set[str], tuple[bool, str]]:
+    """Share the receipt search with the independently routed web preflight."""
+    carry = carry or same_head_carry
+    ordinary = candidates if decided[0] != "none" else set()
+    asked = ordinary | ({PREFLIGHT_CALLEE} if web[0] and PREFLIGHT_CALLEE in callees else set())
+    if not asked:
+        return set(), web
+    tier = decided if decided[0] != "none" else ("pr", "the compile preflight runs at every tier")
+    try:
+        kept = carry(event, tier, callees, candidates=asked)
+    except Exception:
+        # A failed optional preflight lookup must not fail ordinary routing. Preserve
+        # the original ordinary search and leave the preflight on if no proof exists.
+        if asked == ordinary:
+            raise
+        asked = ordinary
+        kept = carry(event, decided, callees, candidates=ordinary) if ordinary else set()
+        if PREFLIGHT_CALLEE not in asked:
+            return kept & ordinary, web
+    return kept & ordinary, preflight_same_head(event, decided, callees, kept, asked, web)
+
+
 # The callee whose ios fast verdict (pr-pipeline.yml ios-fast-runner, ios-fast) a landing head on the affected tier
 # (head_tier.land_affected) still starts when it touches iOS: its table jobs are full-tier-only, so the hourly full
 # tier rule started nothing there and `cmux/ios-fast` posted a carried success with no iOS build behind it. 11-23 to
@@ -1389,7 +1413,8 @@ def main(argv: list[str]) -> int:
         areas = RoutingAreas()
         start, why, candidates = route_candidates(event, callees, files, decided=decided,
                                                    land_update=land_update, carried=carried, snapshot=snapshot, areas=areas)
-        same_head = same_head_carry(event, decided, callees, candidates=candidates)
+        same_head, web = same_head_routes(event, decided, callees, candidates,
+                                          preflight_web(event, callees, files, start))
         start = apply_same_head(start, why, same_head)
         labels = head_tier.labels_of(event)
         full = decided[0] == "full" or FULL_CI in labels
@@ -1407,9 +1432,7 @@ def main(argv: list[str]) -> int:
         status = "pending" if status and held and pr_author.agent_pr(event) else status
         status, land_desc = land_status_compile_free(event, files, status)
         write_outputs(start, why, files, table, status, ios_status(event, files, start, status, decided),
-                      ui_status(event, files), only,
-                      preflight_same_head(event, decided, callees, same_head, candidates,
-                                          preflight_web(event, callees, files, start)),
+                      ui_status(event, files), only, web,
                       ios_fast_skip(files, event), land_desc, areas)
         return 0
     if mode == "check":

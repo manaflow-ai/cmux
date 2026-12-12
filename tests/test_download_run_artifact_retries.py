@@ -254,6 +254,21 @@ class RangeStallTests(unittest.TestCase):
 
 
 class RangeResumeTests(unittest.TestCase):
+    def test_range_attempt_budget_avoids_the_next_url_lookup_and_backoff(self) -> None:
+        artifact = {"size_in_bytes": 100}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "archive.zip")
+            for budget in (1, 2, 3):
+                slept: list[float] = []
+                with self.subTest(budget=budget), mock.patch.object(download, 'sleep', slept.append), mock.patch.object(
+                    download, "blob_url", return_value="https://example.invalid/archive",
+                ) as url, mock.patch.object(download, "fetch_range", side_effect=OSError("stalled")) as fetch:
+                    with self.assertRaisesRegex(SystemExit, f"{budget} attempt"):
+                        download.download(artifact, "token", path, 2, range_attempts=budget)
+                    self.assertEqual(url.call_count, budget)
+                    self.assertEqual(fetch.call_count, 2 * budget)
+                    self.assertEqual(slept, [2 * i for i in range(1, budget)])
+
     def test_partial_ranges_resume_and_keep_completed_ranges(self) -> None:
         payload = b"abcdefghijklmnop"
         calls = []
