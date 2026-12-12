@@ -27,7 +27,7 @@ public func bridgeCall<Result, Failure: Error>(
     _ op: @autoclosure () -> String, _ body: () throws(Failure) -> Result
 ) throws(Failure) -> Result {
     #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
-    guard pthread_main_np() != 0 else { return try body() }
+    guard BlockingViolationTable.isEnabledForProcess && pthread_main_np() != 0 else { return try body() }
     let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
     defer {
         let elapsed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) &- start
