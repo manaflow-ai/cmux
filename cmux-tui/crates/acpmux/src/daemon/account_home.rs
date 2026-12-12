@@ -30,6 +30,52 @@ fn same_home(env: Option<&std::path::Path>, account: Option<&std::path::Path>) -
     env == account || canon(env) == canon(account)
 }
 
+/// The home a non-root process should run with when it was handed root's: its account's home folder.
+/// A root launcher that starts the app or daemon as the user with `sudo -u USER` (no `-H`) keeps
+/// `HOME=/var/root`, since macOS sudoers keeps HOME; the app's self-update restart and every daemon
+/// it starts inherit it. cmux21, 2026-12-11 05:17Z to 12-12: the NIGHTLY and its `acpmux daemon run`
+/// ran with `HOME=/var/root`, so settings, Codex homes and watches read a folder the account cannot
+/// (6293 "Permission denied" lines in ~/.acpmux/daemon.log). Only root's own homes are replaced: a
+/// scratch `$HOME` a test or script chose is kept. None when nothing needs changing.
+pub(crate) fn home_to_pin(
+    uid: u32,
+    env_home: Option<&std::path::Path>,
+    account: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    if uid == 0 {
+        return None;
+    }
+    let env_home = env_home?;
+    let rootish = [std::path::Path::new("/var/root"), std::path::Path::new("/root")];
+    if !rootish.contains(&env_home) {
+        return None;
+    }
+    let account = account.filter(|a| !rootish.contains(a))?;
+    Some(account.to_path_buf())
+}
+
+/// [`home_to_pin`] for this process, applied: sets `HOME` to the account's home folder.
+///
+/// # Safety
+/// Mutates the environment: call it before any other thread exists.
+#[cfg(unix)]
+pub(crate) unsafe fn pin_account_home() {
+    let env = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(std::path::PathBuf::from);
+    // SAFETY: getuid has no preconditions and never fails.
+    let uid = unsafe { libc::getuid() };
+    if let Some(home) = home_to_pin(uid, env.as_deref(), account_home().as_deref()) {
+        // SAFETY: the caller's contract: no other thread runs yet.
+        unsafe { std::env::set_var("HOME", &home) };
+    }
+}
+
+/// No account database to read here: `HOME` is kept.
+///
+/// # Safety
+/// None; unsafe only to match the unix signature.
+#[cfg(not(unix))]
+pub(crate) unsafe fn pin_account_home() {}
+
 /// This account's home folder from the account database (`getpwuid_r`), not from `$HOME`.
 #[cfg(unix)]
 pub(crate) fn account_home() -> Option<std::path::PathBuf> {
@@ -87,5 +133,34 @@ mod home_is_accounts_tests {
         let real = std::fs::canonicalize(std::env::temp_dir()).unwrap();
         assert!(same_home(Some(&std::env::temp_dir()), Some(&real)));
         assert!(same_home(Some(Path::new("/nonexistent-a")), Some(Path::new("/nonexistent-a"))));
+    }
+}
+
+#[cfg(test)]
+mod home_to_pin_tests {
+    use super::home_to_pin;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn roots_home_handed_to_a_user_becomes_the_accounts() {
+        let account = Some(Path::new("/Users/cmux"));
+        assert_eq!(
+            home_to_pin(501, Some(Path::new("/var/root")), account),
+            Some(PathBuf::from("/Users/cmux"))
+        );
+        assert_eq!(
+            home_to_pin(1000, Some(Path::new("/root")), Some(Path::new("/home/cmux"))),
+            Some(PathBuf::from("/home/cmux"))
+        );
+    }
+
+    #[test]
+    fn root_itself_a_scratch_home_and_an_unknown_account_are_kept() {
+        let account = Some(Path::new("/Users/cmux"));
+        assert_eq!(home_to_pin(0, Some(Path::new("/var/root")), account), None);
+        assert_eq!(home_to_pin(501, Some(Path::new("/tmp/scratch-home")), account), None);
+        assert_eq!(home_to_pin(501, Some(Path::new("/Users/cmux")), account), None);
+        assert_eq!(home_to_pin(501, Some(Path::new("/var/root")), None), None);
+        assert_eq!(home_to_pin(501, None, account), None);
     }
 }

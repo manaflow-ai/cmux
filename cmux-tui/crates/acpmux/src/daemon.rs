@@ -1858,7 +1858,7 @@ mod account_home;
 #[cfg(debug_assertions)]
 #[allow(unused_imports)]
 pub(crate) use account_home::TEST_ACCOUNT_HOME_ENV;
-pub(crate) use account_home::{account_home, home_is_accounts};
+pub(crate) use account_home::{account_home, home_is_accounts, pin_account_home};
 
 #[path = "daemon/v2_handle.rs"]
 mod v2_handle;
