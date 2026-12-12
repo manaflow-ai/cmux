@@ -17,6 +17,16 @@ edits = [
      '    if not _registry_lane_is_inert(root, test, no_entry=True):\n        return False\n    stem = Path(test).stem'),
     ('        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:\n            continue\n        return False',
      '        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:\n            continue\n        elif namer.startswith("scripts/") and namer.endswith((".sh", ".bash", ".zsh")):\n            hand = _files_naming(root, Path(namer).stem)\n            if hand is not None and not [n for n in hand if n != namer]:\n                continue\n        return False'),
+    ('def _nothing_imports_test(root: Path, test: str) -> bool:',
+     'def _nothing_imports_test(root: Path, test: str, references=None) -> bool:'),
+    ('        if namer.endswith(".py"):\n            try:\n                text = (root / namer).read_text(encoding="utf-8", errors="replace")\n            except OSError:\n                return False\n            if _python_names(text, stem, imports_only=True) is False:',
+     '        if namer.startswith("tests/") and is_guard_only_test(namer, references):\n            continue\n        if namer.endswith(".py"):\n            try:\n                text = (root / namer).read_text(encoding="utf-8", errors="replace")\n            except OSError:\n                return False\n            if _python_names(text, stem, imports_only=True) is False:'),
+    ('        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:\n            continue\n        elif',
+     '        elif namer.endswith(_HASH_COMMENT_SUFFIXES) and _shell_runner_names(root, namer, test) is False:\n            continue\n        elif'),
+    ('                        and not (runner.startswith(("tests/", "scripts/"))\n                                 and runner.endswith((".sh", ".bash", ".zsh"))\n                                 and _shell_runner_names(root, runner, referrer) is False)',
+     '                        and not (runner.endswith(_HASH_COMMENT_SUFFIXES)\n                                 and _shell_runner_names(root, runner, referrer) is False)'),
+    ('and _nothing_imports_test(root, runner))))', 'and _nothing_imports_test(root, runner, test_references))))'),
+    ('if not runners and _nothing_imports_test(root, referrer):', 'if not runners and _nothing_imports_test(root, referrer, test_references):'),
 ]
 for old, new in edits:
     assert s.count(old) == 1, old
