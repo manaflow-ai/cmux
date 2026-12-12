@@ -100,7 +100,7 @@ extension WindowManager {
                 let since = pending.anchorWaitSince ?? .now
                 if services.machines.workspace(id: current) != nil,
                    !NewWorkspacePlacements.shownInBand(current, layout: bridge.model.layout, room: bridge.model.activeProfileID?.rawValue,
-                                                       legacy: services.sidebarLayout.unavailableReason != nil, machines: services.machines),
+                                                       legacy: services.sidebarLayout.showsLegacyPins, machines: services.machines),
                    NewWorkspacePlacements.lists(current, in: window, windows: self),
                    ContinuousClock.now < since + NewWorkspacePlacements.anchorWaitLimit {
                     pendingPlacements[id]?.anchorWaitSince = since

@@ -19,7 +19,7 @@ enum NewWorkspacePlacements {
         let model = window.flatMap { windows.controller(for: $0)?.sidebar.model }
         let currentMachine = current.flatMap { id in
             model.map { shownInBand(id, layout: $0.layout, room: $0.activeProfileID?.rawValue,
-                                   legacy: windows.services.sidebarLayout.unavailableReason != nil, machines: windows.services.machines) } == true
+                                   legacy: windows.services.sidebarLayout.showsLegacyPins, machines: windows.services.machines) } == true
                 ? nil : windows.services.machines.daemon(forWorkspace: id)?.machineID
         }
         return NewWorkspaceDefaultSlot(placement: placement, current: current, currentMachine: currentMachine, currentGaps: NewWorkspaceDefaultSlot.gaps(around: current, in: model?.sections))
@@ -27,7 +27,7 @@ enum NewWorkspacePlacements {
 
     /// Whether workspace `id` shows outside the window's workspace list: an item of a section of
     /// `layout` that shows in the window's space `room` (pinned, the top region, a custom section), or, while
-    /// the sidebar layout is unavailable (`legacy`), a pin (`workspace-pin-v1`, the Pinned list section).
+    /// no owner serves the sidebar layout (`legacy`), a pin (`workspace-pin-v1`, the Pinned list section).
     static func shownInBand(_ id: String, layout: SidebarLayoutDocument, room: String?, legacy: Bool, machines: MachineRegistry) -> Bool {
         // The list's own projection (`SidebarTopProjection`): the pin flag only while pins are not layout tiles.
         if legacy { return machines.workspace(id: id)?.0.pinned == true }
