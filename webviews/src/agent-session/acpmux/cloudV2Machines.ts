@@ -53,6 +53,17 @@ export const CLOUD_V2_MACHINES_RETRY_MS = 60_000;
 /// never holds the next reads back for CLOUD_V2_MACHINES_RETRY_MS (a fresh New Tab then showed the current
 /// Cloud's list and plan for a minute: every size pickable, "None yet" under Folder on a Cloud machine).
 export const CLOUD_V2_MACHINES_UNASKED_MS = [300, 600, 1200, 2400];
+/// Refusals of the hidden chat's start by this Mac's path policy (AcpmuxPathPolicy): the pane has no folder a chat
+/// may start in (`path.no_start_folder`: no workspace holds it), which asking again never changes. Final for the
+/// page: 2026-12-07, one such pane asked on every list read, five starts each, about 10 refusals a minute for two
+/// days, and the nightly health gate read them as a broken build.
+const FINAL_REFUSALS: ReadonlySet<string> = new Set(["transport.path_invalid", "transport.path_outside_roots"]);
+
+/// Whether a failed ask was the host refusing the start for good (FINAL_REFUSALS), not a connection not up yet.
+function finalRefusal(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return typeof code === "string" && FINAL_REFUSALS.has(code);
+}
 
 /// The rows of a bridge answer or update (`_meta`), undefined when it carries no list.
 export function cloudV2MachineRows(meta: unknown): CloudV2MachineRow[] | undefined {
@@ -211,6 +222,8 @@ export function cloudV2MachinesCall(
   let last: { at: number; rows: CloudV2MachineRow[] } | undefined;
   let running: Promise<CloudV2MachineRow[] | undefined> | undefined;
   let failed: number | undefined;
+  /// The host refused the hidden chat's start for its folder (FINAL_REFUSALS): no read asks the bridge again.
+  let refused = false;
   /// The bridge's reason its last list could not be read; a signed-out account must not read as signed in.
   let listError: string | undefined;
   /// The sizes Cloud v2 offers, as a plan (`cloudV2Plan`), from the newest list that said them.
@@ -224,6 +237,7 @@ export function cloudV2MachinesCall(
   const read = (fresh: boolean): Promise<CloudV2MachineRow[] | undefined> => {
     if (!fresh && last && now() - last.at < CLOUD_V2_MACHINES_FRESH_MS) return Promise.resolve(last.rows);
     if (running) return running;
+    if (refused) return Promise.resolve(last?.rows);
     if (failed !== undefined && now() - failed < CLOUD_V2_MACHINES_RETRY_MS) return Promise.resolve(last?.rows);
     let heardRows: CloudV2MachineRow[] | undefined;
     const heard = (meta: unknown) => {
@@ -238,12 +252,15 @@ export function cloudV2MachinesCall(
     const asked = (): Promise<boolean> =>
       port.told(heard).then(
         () => true,
-        () => false,
+        (error: unknown) => {
+          if (finalRefusal(error)) refused = true;
+          return false;
+        },
       );
     const reading = (async () => {
       let reached = await asked();
       for (const ms of CLOUD_V2_MACHINES_UNASKED_MS) {
-        if (reached || heardRows) break;
+        if (reached || heardRows || refused) break;
         await wait(ms);
         reached = await asked();
       }
