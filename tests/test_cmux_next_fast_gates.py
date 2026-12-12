@@ -775,8 +775,9 @@ class WorkflowShape(unittest.TestCase):
         checkout = step_named(steps, "Checkout the base for the router and the receipt verifier (dispatch)")
         self.assertIs(checkout["with"]["persist-credentials"], False)
         self.assertEqual(checkout["with"]["ref"], "${{ steps.resolve.outputs.base }}")
-        for file in ("/scripts/ci/ci_receipt.py", "/scripts/ci/fast_check_route.py", "/scripts/ci/fast-check-inputs.json"):
-            self.assertIn(file, checkout["with"]["sparse-checkout"])
+        # All of scripts/ci, not a hand list: a list missed pr_head_ref.py and fleet_config.py, and from 12-10 every
+        # dispatch's compile route died with ModuleNotFoundError and skipped all of its compiles.
+        self.assertIn("/scripts/ci/", checkout["with"]["sparse-checkout"].split("\n"))
 
     def test_a_dispatch_routes_the_pull_requests_files_on_the_base_router(self):
         """2026-11-28 15:00-16:15Z: 35 dispatches ran the whole gates job (237 runner-minutes); 6 of the 29 pull requests
@@ -923,8 +924,10 @@ class WorkflowShape(unittest.TestCase):
         body = verify["run"]
         # The verifier is the base commit's, copied out of git, never a file of the pull request's work tree.
         self.assertEqual(verify["env"]["BASE"], "${{ steps.resolve.outputs.base }}")
-        self.assertIn('git show "$BASE:scripts/ci/$file" > "$verifier/$file"', body)
-        self.assertIn("for file in ci_receipt.py deadline_http.py cmux_next_fast_gates.py; do", body)
+        # Its import closure at the base, followed from its imports (a hand list missed fleet_config.py).
+        self.assertIn('blob = subprocess.run(["git", "show", f"{base}:scripts/ci/{name}"], capture_output=True)', body)
+        self.assertIn('python3 -I - "$BASE" "$verifier" <<\'PY\'', body)
+        self.assertIn('todo, seen = ["ci_receipt.py", "cmux_next_fast_gates.py"], set()', body)
         self.assertIn('verifier="$RUNNER_TEMP/', body)
         self.assertIn('python3 -I "$verifier/ci_receipt.py" verify fast-gates', body)
         self.assertNotRegex(body, r"python3 (-I )?scripts/")
