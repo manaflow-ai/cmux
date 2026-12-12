@@ -11,24 +11,12 @@ struct AgentPaneCloudMachineRequestTests {
         AgentPaneRequest(body: params.map { ["method": method, "params": $0] } ?? ["method": method])
     }
 
-    @Test func decodesTheThreeMethods() {
+    @Test func decodesTheMachineMethods() {
         #expect(Self.request("cloudMachine.list", [:]) == .cloudMachine(.list))
         #expect(Self.request("cloudMachine.list") == .cloudMachine(.list))
-        #expect(Self.request("cloudMachine.open", ["id": "vm-abc123"]) == .cloudMachine(.open(id: "vm-abc123")))
-        #expect(Self.request("cloudMachine.resume", ["id": "machine_0123"]) == .cloudMachine(.resume(id: "machine_0123")))
+        #expect(Self.request("cloudMachine.list", ["fresh": true]) == .cloudMachine(.freshList))
         for method in AgentPaneCloudMachineRequest.methods { #expect(AgentPageOps.methods[method] == method) }
-        #expect(String(describing: Self.request("cloudMachine.open", ["id": "vm-1"])) == "cloudMachine")
-    }
-
-    @Test func refusesAnIDOutsideTheContract() {
-        let refused: [[String: Any]] = [
-            ["id": ""], ["id": "vm 1"], ["id": "vm-1\n"], ["id": "vm/1"], ["id": "vm-é"], ["id": 7],
-            ["id": String(repeating: "a", count: 129)], ["id": "vm-1", "extra": true], [:],
-        ]
-        for params in refused {
-            #expect(Self.request("cloudMachine.open", params) == .unsupported("cloudMachine.open"))
-            #expect(Self.request("cloudMachine.resume", params) == .unsupported("cloudMachine.resume"))
-        }
+        #expect(String(describing: Self.request("cloudMachine.list")) == "cloudMachine")
     }
 
     @Test func aListWithParamsIsRefused() {
@@ -43,14 +31,15 @@ struct AgentPaneCloudMachineRequestTests {
         machines.list = {
             .init(signedIn: true, loaded: true, machines: [
                 .init(id: "vm-1", name: "build box", stage: "paused"),
-                .init(id: "vm-2", name: "gpu", stage: "ready"),
+                .init(id: "vm-2", name: "gpu", stage: "ready", cloudRegistryID: "registry-gpu"),
             ])
         }
         let reply = await AgentPaneCloudMachineRequest.list.reply(machines, gestures: gestures)
         let value = try #require(reply["value"] as? [String: Any])
         #expect(value["signedIn"] as? Bool == true && value["loaded"] as? Bool == true)
         let rows = try #require(value["machines"] as? [[String: String]])
-        #expect(rows == [["id": "vm-1", "name": "build box", "stage": "paused"], ["id": "vm-2", "name": "gpu", "stage": "ready"]])
+        #expect(rows == [["id": "vm-1", "name": "build box", "stage": "paused"],
+                         ["id": "vm-2", "name": "gpu", "stage": "ready", "cloudRegistryId": "registry-gpu"]])
         #expect(JSONSerialization.isValidJSONObject(reply))
         // Reading the list is not the person touching the page.
         let model = AgentPaneModel(host: NoHost())
@@ -66,39 +55,82 @@ struct AgentPaneCloudMachineRequestTests {
         #expect((value["machines"] as? [Any])?.isEmpty == true)
     }
 
-    @Test func openAndResumeTakeOneGestureEach() async {
+    @Test func theListCarriesTheDeleteDateWhenKnown() async throws {
         let machines = AgentPaneCloudMachines()
-        let gestures = AgentPaneUserGestures()
-        var ran: [String] = []
-        machines.open = { ran.append("open " + $0); return true }
-        machines.resume = { ran.append("resume " + $0); return true }
-        // No click: nothing runs.
-        #expect(await AgentPaneCloudMachineRequest.resume(id: "vm-1").reply(machines, gestures: gestures)["ok"] as? Bool != true)
-        #expect(ran.isEmpty)
-        gestures.record(click: true)
-        #expect(await AgentPaneCloudMachineRequest.resume(id: "vm-1").reply(machines, gestures: gestures)["ok"] as? Bool == true)
-        // The click is spent.
-        #expect(await AgentPaneCloudMachineRequest.open(id: "vm-2").reply(machines, gestures: gestures)["ok"] as? Bool != true)
-        gestures.record(click: true)
-        #expect(await AgentPaneCloudMachineRequest.open(id: "vm-2").reply(machines, gestures: gestures)["ok"] as? Bool == true)
-        #expect(ran == ["resume vm-1", "open vm-2"])
+        machines.list = {
+            .init(signedIn: true, loaded: true, machines: [
+                .init(id: "vm-1", name: "box", stage: "paused", evictAt: Date(timeIntervalSince1970: 1_800_000_000)),
+                .init(id: "vm-2", name: "gpu", stage: "ready"),
+            ])
+        }
+        let value = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        let rows = try #require(value["machines"] as? [[String: Any]])
+        #expect(rows[0]["evictAt"] as? Double == 1_800_000_000_000)
+        #expect(rows[1]["evictAt"] == nil)
     }
 
-    @Test func aMachineTheAppRefusesIsAVisibleFailure() async {
+    @Test func theListCarriesTheMachineSizeWhenKnown() async throws {
         let machines = AgentPaneCloudMachines()
-        let gestures = AgentPaneUserGestures()
-        machines.resume = { _ in false }
-        gestures.record(click: true)
-        let reply = await AgentPaneCloudMachineRequest.resume(id: "vm-running").reply(machines, gestures: gestures)
-        #expect(reply["ok"] as? Bool != true)
-        #expect((reply["error"] as? [String: Any])?["code"] as? String == "unavailable")
+        machines.list = {
+            .init(signedIn: true, loaded: true, machines: [
+                .init(id: "vm-1", name: "box", stage: "ready", size: .init(cpu: 4, memoryMb: 16384, diskMb: 65536)),
+                .init(id: "vm-2", name: "gpu", stage: "ready", size: .init(cpu: 2, memoryMb: 0)),
+                .init(id: "vm-3", name: "old", stage: "paused"),
+            ])
+        }
+        let value = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        let rows = try #require(value["machines"] as? [[String: Any]])
+        let size = try #require(rows[0]["size"] as? [String: Any])
+        #expect(size["cpu"] as? Int == 4 && size["memoryMb"] as? Int == 16384 && size["diskMb"] as? Int == 65536)
+        // Only the positive numbers the record gave; a machine with no size has no `size`.
+        #expect((rows[1]["size"] as? [String: Any])?.keys.sorted() == ["cpu"])
+        #expect(rows[2]["size"] == nil)
     }
 
-    @Test func withoutTheAppTheGestureIsKept() async {
-        let gestures = AgentPaneUserGestures()
-        gestures.record(click: true)
-        #expect(await AgentPaneCloudMachineRequest.open(id: "vm-1").reply(AgentPaneCloudMachines(), gestures: gestures)["ok"] as? Bool != true)
-        #expect(gestures.isAvailable)
+    /// The size menu tags Settings > Cloud > Default Machine Size's row Default (https://github.com/manaflow-ai/cmux/issues/76080):
+    /// the list says it as `defaultSize`, and an App that does not wire it says none.
+    @Test func theListCarriesTheDefaultMachineSize() async throws {
+        let machines = AgentPaneCloudMachines()
+        machines.list = { .init(signedIn: true, loaded: true, machines: []) }
+        let unwired = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        #expect(unwired["defaultSize"] == nil)
+        machines.defaultMachineSize = { "lg" }
+        let value = try #require(await AgentPaneCloudMachineRequest.freshList.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        #expect(value["defaultSize"] as? String == "lg")
+    }
+
+    @Test func inventoryKeepsPersonalAccountScopeAsJSONNull() async throws {
+        let machines = AgentPaneCloudMachines()
+        machines.list = { .init(signedIn: true, loaded: true, machines: [], account: ["user", nil]) }
+        let reply = await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())
+        #expect(JSONSerialization.isValidJSONObject(reply))
+        let value = try #require(reply["value"] as? [String: Any])
+        let account = try #require(value["account"] as? [Any])
+        #expect(account[0] as? String == "user")
+        #expect(account[1] is NSNull)
+    }
+
+    /// The reply names the active team with its id and lists the account's teams, so the page never
+    /// names a team the account is no longer in (webviews TeamTag.tsx `activeTeamFromReply`).
+    @Test func theListNamesTheActiveTeamAndTheAccountsTeams() async throws {
+        let machines = AgentPaneCloudMachines()
+        machines.list = {
+            .init(signedIn: true, loaded: true, machines: [],
+                  team: .init(id: "t1", name: "cmux", personal: false),
+                  teams: [.init(id: "t0", name: "Personal", personal: true), .init(id: "t1", name: "cmux", personal: false)])
+        }
+        let reply = await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())
+        #expect(JSONSerialization.isValidJSONObject(reply))
+        let value = try #require(reply["value"] as? [String: Any])
+        let team = try #require(value["team"] as? [String: Any])
+        #expect(team["id"] as? String == "t1" && team["name"] as? String == "cmux" && team["personal"] as? Bool == false)
+        let teams = try #require(value["teams"] as? [[String: Any]])
+        #expect(teams.compactMap { $0["id"] as? String } == ["t0", "t1"])
+        #expect(teams.first?["personal"] as? Bool == true)
+        // Signed out: neither.
+        machines.list = { .init(signedIn: false, loaded: false, machines: [], teams: [.init(id: "t0", name: "Personal", personal: true)]) }
+        let out = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        #expect(out["team"] == nil && out["teams"] == nil)
     }
 
     private actor NoHost: AgentPaneHostProviding {

@@ -3,7 +3,9 @@ public import Foundation
 
 /// The Settings > Updates Channels card (`cmux.settings.channels.state`): every
 /// ring's track as JSON for the page, each text localized here so the page draws no strings of
-/// its own. Each build's PR numbers come from its signed notes (cached once verified). `ring` is
+/// its own. Each build's PRs (every one, with its title) come from its signed notes (cached once
+/// verified), so the card answers which PRs went into which build (Leo: "hm do we display which prs
+/// go into which nightly maybe that'd be useful per thing?"). `ring` is
 /// the Channel row's value, which can move before the setting reaches the updater; its way back
 /// (``ringReturn(to:)``) is the card's `switch`.
 extension UpdaterService {
@@ -13,24 +15,28 @@ extension UpdaterService {
         let tracks = await channelTracks(limit: limit)
         let installed = tracks.lazy.compactMap(\.installed).first
         let builds = tracks.flatMap(\.builds).map(\.build)
-        var prs: [String: [Int]] = [:]
+        var prs: [String: [ChannelPR]] = [:]
         if let store = changelogNotes {
-            prs = await withTaskGroup(of: (String, [Int]).self) { group in
+            // A build whose notes are not loaded stays out of the map, so it shows no count
+            // rather than "PRs (0)".
+            prs = await withTaskGroup(of: (String, [ChannelPR]?).self) { group in
                 for build in builds {
-                    group.addTask { (build, Array((await store.notes(for: build)?.items ?? []).compactMap(\.pr).prefix(8))) }
+                    group.addTask { (build, (await store.notes(for: build)?.items).map(ChannelPR.list)) }
                 }
-                var result: [String: [Int]] = [:]
-                for await (build, numbers) in group { result[build] = numbers }
+                var result: [String: [ChannelPR]] = [:]
+                for await (build, numbers) in group { if let numbers { result[build] = numbers } }
                 return result
             }
         }
         return Self.channelsPage(tracks: tracks, installed: installed, prs: prs, installedVersion: identity.shortVersion,
-                                 ring: shown, way: await way)
+                                 ring: shown, way: await way, switches: switchesBuilds)
     }
 
-    nonisolated static func channelsPage(tracks: [ChannelTrack], installed: ChannelBuild?, prs: [String: [Int]],
+    /// - Parameter switches: this app can switch builds (``switchesBuilds``): every build but the
+    ///   installed and pulled ones gets the Switch button.
+    nonisolated static func channelsPage(tracks: [ChannelTrack], installed: ChannelBuild?, prs: [String: [ChannelPR]],
                                          installedVersion: String, ring: UpdateRing = .nightly,
-                                         way: RingReturn = .none) -> [String: Any] {
+                                         way: RingReturn = .none, switches: Bool = false) -> [String: Any] {
         [
             "title": UpdaterStrings.channelsTitle,
             "installed": UpdaterStrings.channelsInstalled(installedVersion),
@@ -39,6 +45,7 @@ extension UpdaterService {
                 "you_are_here": UpdaterStrings.channelsYouAreHere, "following": UpdaterStrings.channelsFollowing,
                 "kept": UpdaterStrings.channelsKept, "compare": UpdaterStrings.channelsCompare,
                 "commit": UpdaterStrings.channelsCommit, "release": UpdaterStrings.channelsRelease,
+                "switch": UpdaterStrings.channelsSwitch,
             ],
             "tracks": tracks.map { track -> [String: Any] in
                 [
@@ -51,10 +58,14 @@ extension UpdaterService {
                             "commit": build.commit.map { String($0.prefix(8)) } ?? NSNull(),
                             "commit_url": build.commitURL?.absoluteString ?? NSNull(),
                             "compare_url": build.compareURL(from: installed)?.absoluteString ?? NSNull(),
-                            "health": build.health.rawValue, "health_title": healthTitle(build.health),
+                            "health": build.health.rawValue, "health_title": healthTitle(build.health) ?? NSNull(),
                             "pulled_reason": build.pulledReason ?? NSNull(),
                             "installed": build.isInstalled, "kept": build.isKept,
-                            "prs": (prs[build.build] ?? []).map { ["number": $0, "url": "\(ChannelBuild.repository)/pull/\($0)"] as [String: Any] },
+                            "switch": switches && !build.isInstalled && build.health != .pulled,
+                            "prs": (prs[build.build] ?? []).map {
+                                ["number": $0.number, "title": $0.title, "url": "\(ChannelBuild.repository)/pull/\($0.number)"] as [String: Any]
+                            },
+                            "prs_label": prs[build.build].map { UpdaterStrings.channelsPRs($0.count) } ?? NSNull(),
                         ]
                     },
                 ]
@@ -88,17 +99,36 @@ extension UpdaterService {
         }
     }
 
-    nonisolated static func healthTitle(_ health: ChannelBuild.Health) -> String {
+    /// The build's badge; nil for a build with no canary verdict, which shows none. The canary
+    /// rates few builds, so "Awaiting Verdict" sat on nearly every build, also ones days old
+    /// (Leo: "what is #2 going on there awaiting verdict? i fele like ui could be improvedthere").
+    nonisolated static func healthTitle(_ health: ChannelBuild.Health) -> String? {
         switch health {
         case .promoted: UpdaterStrings.channelsPromoted
         case .held: UpdaterStrings.channelsHeld
         case .pulled: UpdaterStrings.channelsPulled
-        case .pending: UpdaterStrings.channelsPending
+        case .pending: nil
+        }
+    }
+}
+
+/// One PR of a build on the Channels card: its number and title from the build's signed notes.
+struct ChannelPR: Equatable, Sendable {
+    let number: Int
+    let title: String
+
+    /// Every PR of the notes once, in their order; items with no PR (direct commits) are left out.
+    nonisolated static func list(_ items: [ReleaseNotes.ChangeItem]) -> [ChannelPR] {
+        var seen = Set<Int>()
+        return items.compactMap { item in
+            guard let number = item.pr, seen.insert(number).inserted else { return nil }
+            return ChannelPR(number: number, title: item.title)
         }
     }
 }
 
 nonisolated extension UpdaterStrings {
+    static func channelsPRs(_ count: Int) -> String { format("updater.channels.prs", "PRs (%lld)", count) }
     static var channelsTitle: String { text("updater.channels.title", "Channels") }
     static func channelsInstalled(_ version: String) -> String { format("updater.channels.installed", "This Mac runs %@.", version) }
     static var channelsYouAreHere: String { text("updater.channels.youAreHere", "You Are Here") }
@@ -111,7 +141,6 @@ nonisolated extension UpdaterStrings {
     static var channelsPromoted: String { text("updater.channels.promoted", "Promoted") }
     static var channelsHeld: String { text("updater.channels.held", "Held") }
     static var channelsPulled: String { text("updater.channels.pulled", "Pulled") }
-    static var channelsPending: String { text("updater.channels.pending", "Awaiting Verdict") }
     static func channelsGoBack(_ channel: String) -> String { format("updater.channels.goBack", "Go Back to %@", channel) }
     static func channelsGoBackDetail(_ version: String) -> String {
         format("updater.channels.goBackDetail", "Restarts once into %@, kept on this Mac. Settings and sessions stay.", version)

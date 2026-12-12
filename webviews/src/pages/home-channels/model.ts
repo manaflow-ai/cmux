@@ -8,23 +8,18 @@ import type { HomeDraft } from "./drafts";
 import type {
   HomeAttachment,
   HomeConversation,
+  HomeLocation,
   HomeMessage,
   HomePart,
+  HomeQuestion,
   HomeThreadObject,
   HomeThreadStats,
   HomeThreadStatus,
 } from "./types";
+import { sliceWhole } from "../../ui/wholeChars";
 
 /** Messages closer than this from the same author share one head. */
 const GROUP_GAP_MS = 5 * 60 * 1000;
-
-export interface RailSections {
-  channels: HomeConversation[];
-  direct: HomeConversation[];
-}
-
-const byPinThenTime = (a: HomeConversation, b: HomeConversation) =>
-  Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt;
 
 /** The channels: every group, and every titled room that repeats a member's direct message. With
  * one other member, the oldest conversation (created, then id; the rule HomeChiefName.select uses
@@ -55,33 +50,81 @@ export function withChiefNames(
   channels: ReadonlySet<string>,
   me: string | undefined,
   chiefs: ReadonlyMap<string, { name: string }>,
+  cache?: RenamedCache,
 ): ReadonlyMap<string, HomeConversation> {
-  if (chiefs.size === 0) return conversations;
+  if (chiefs.size === 0) {
+    cache?.clear();
+    return conversations;
+  }
   let changed: Map<string, HomeConversation> | undefined;
+  const seen = new Set<string>();
   for (const c of conversations.values()) {
     if (channels.has(c.id)) continue;
     const others = c.participants.filter((p) => p.id !== me);
     const record = others.length === 1 && others[0]!.chief ? chiefs.get(others[0]!.id) : undefined;
     if (!record || (c.title === record.name && others[0]!.name === record.name)) continue;
     changed ??= new Map(conversations);
-    changed.set(c.id, {
+    seen.add(c.id);
+    // The same conversation under the same name is the object the list already holds: its memo row
+    // draws again only when the conversation or the Chief's name changed.
+    const held = cache?.get(c.id);
+    if (held && held.input === c && held.name === record.name) {
+      changed.set(c.id, held.output);
+      continue;
+    }
+    const output = {
       ...c,
       title: record.name,
       participants: c.participants.map((p) => (p.id === others[0]!.id ? { ...p, name: record.name } : p)),
-    });
+    };
+    cache?.set(c.id, { input: c, name: record.name, output });
+    changed.set(c.id, output);
   }
+  if (cache) for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id);
   return changed ?? conversations;
 }
 
-export function railSections(conversations: Iterable<HomeConversation>, me?: string): RailSections {
-  const list = [...conversations];
-  const ids = channelIds(list, me);
-  const channels: HomeConversation[] = [];
-  const direct: HomeConversation[] = [];
-  for (const conversation of list) (ids.has(conversation.id) ? channels : direct).push(conversation);
-  channels.sort(byPinThenTime);
-  direct.sort((a, b) => Number(b.kind === "chief") - Number(a.kind === "chief") || byPinThenTime(a, b));
-  return { channels, direct };
+/** withChiefNames' renamed conversations by id: the input it renamed, the name, and the result. */
+export type RenamedCache = Map<string, { input: HomeConversation; name: string; output: HomeConversation }>;
+
+/** withChiefNames over its own RenamedCache: each call keeps the renamed conversations of the last
+ * one while their input and name hold. One per page, so the cache lives with it and not in a ref. */
+export function chiefNamer(): (
+  conversations: ReadonlyMap<string, HomeConversation>,
+  channels: ReadonlySet<string>,
+  me: string | undefined,
+  chiefs: ReadonlyMap<string, { name: string }>,
+) => ReadonlyMap<string, HomeConversation> {
+  const cache: RenamedCache = new Map();
+  return (conversations, channels, me, chiefs) => withChiefNames(conversations, channels, me, chiefs, cache);
+}
+
+/**
+ * A reply's conversations, each one that did not change kept as the object the page already holds:
+ * the inbox re-sends the whole list, and a memoized row draws again only for the one that changed.
+ */
+export function keepUnchanged(
+  previous: ReadonlyMap<string, HomeConversation>,
+  next: readonly HomeConversation[],
+): HomeConversation[] {
+  return next.map((conversation) => {
+    const old = previous.get(conversation.id);
+    return old && sameValue(old, conversation) ? old : conversation;
+  });
+}
+
+/** Equal as data: the same primitives, arrays and plain objects (a conversation's participants). */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(b, key) &&
+      sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+  );
 }
 
 /** The rail and header name: the title, else the other participants' names. */
@@ -118,24 +161,64 @@ export function threadTitle(root: HomeMessage): string {
     // Paired emphasis and code marks only: `fix_sidebar_bug` and `~/path` keep their characters.
     .replace(/(\*\*|__|~~|\*|_|`)(\S(?:.*?\S)?)\1/g, "$2")
     .replace(/[:;,]\s*$/, "");
-  return plain.length > TITLE_MAX ? `${plain.slice(0, TITLE_MAX - 1)}…` : plain;
+  return plain.length > TITLE_MAX ? `${sliceWhole(plain, TITLE_MAX - 1)}…` : plain;
 }
 
-/** The thread a message belongs to (its root's id), or undefined for a top-level message. */
+/** The thread a message belongs to (its root's id), or undefined for a top-level message. A reply
+ * without the owner's root (from before threads, or an inline reply) is in the thread of the message it
+ * answers; `withThreadRoots` gives it that message's root when the answered message is a thread reply. */
 export function threadOf(message: HomeMessage): string | undefined {
   const root = message.threadRoot ?? message.replyTo?.message;
   return root && root !== message.id ? root : undefined;
 }
 
+/** What a person reads for a work part (Swift `WorkRef.shownText`): its preview, else its title when
+ * that is a name of its own. Undefined when it has neither: the session id is a machine name, never
+ * shown (a Chief turn that ends without a reply posts such a part as its done marker). */
+export function workShownText(part: Extract<HomePart, { type: "work" }>): string | undefined {
+  const preview = part.preview?.trim();
+  if (preview) return preview;
+  const title = part.title.trim();
+  return !title || title === (part.session ?? part.title) ? undefined : title;
+}
+
+/** A question as plain text (Swift `AgentQuestion.transcriptText`): each prompt with its numbered
+ * options, or with the chosen answers once answered. */
+export function questionText(question: HomeQuestion): string {
+  return question.items
+    .map((item) => {
+      if (question.state.kind === "answered") {
+        const chosen = question.state.selections[item.id];
+        const labels = (chosen?.optionIds ?? []).map((id) => item.options.find((o) => o.id === id)?.label ?? id);
+        if (chosen?.other) labels.push(chosen.other);
+        return `${item.prompt}\n✓ ${labels.join(", ")}`;
+      }
+      return [item.prompt, ...item.options.map((option, index) => `${index + 1}. ${option.label}`)].join("\n");
+    })
+    .join("\n\n");
+}
+
+/** A place's coordinates as the native copy writes them (`lat, lon`). */
+export const coordinates = (place: HomeLocation): string => `${place.latitude}, ${place.longitude}`;
+
+/** A part's plain text (Swift `MessagePart.plainText`): list previews, search, copy. */
 export function partText(part: HomePart): string {
   switch (part.type) {
     case "text":
     case "other":
       return part.text;
     case "work":
-      return part.preview ?? part.title;
+      return workShownText(part) ?? "";
     case "attachment":
       return part.name;
+    case "question":
+      return questionText(part);
+    case "link_preview":
+      return part.title ?? part.url;
+    case "location":
+      return part.label ?? coordinates(part);
+    case "widget":
+      return part.fallback;
   }
 }
 
@@ -339,7 +422,8 @@ export function hashLink(hash: string): string | undefined {
   return match ? `cmux://${match[1]}` : undefined;
 }
 
-/** Merges a page or event messages into an ascending window by seq; a newer copy replaces the old one. */
+/** Merges a page or event messages into an ascending window by seq; a newer copy replaces the old one.
+ * Replies without a root get their thread's root (`withThreadRoots`). */
 export function mergeMessages(
   window: readonly HomeMessage[],
   incoming: readonly HomeMessage[],
@@ -349,8 +433,44 @@ export function mergeMessages(
   const bySeq = new Map<number, HomeMessage>();
   for (const message of window) bySeq.set(message.seq, message);
   for (const message of incoming) bySeq.set(message.seq, message);
-  const merged = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+  const merged = withThreadRoots([...bySeq.values()].sort((a, b) => a.seq - b.seq));
   return merged.length > limit ? merged.slice(merged.length - limit) : merged;
+}
+
+/** The messages with each reply that has no root of its own (`replyTo` only) given the root of the
+ * loaded thread reply it answers, through any chain of such replies. A reply to a thread reply then
+ * shows in that thread, not under the reply as a thread of its own (a top-level row with the reply
+ * drawn again above it); one that answers a top-level message keeps `threadOf`'s rule. */
+export function withThreadRoots(messages: HomeMessage[]): HomeMessage[] {
+  const byId = new Map(messages.map((message) => [message.id, message]));
+  // Each message's resolved thread, once per call (a long chain of replies is walked once).
+  const known = new Map<string, string | undefined>();
+  // The thread `message` is in: its root, else the thread of the message it answers, else that
+  // message (top level); undefined at the top level, in a reply loop, or when the chain leaves the
+  // loaded messages.
+  const rootOf = (message: HomeMessage, seen: Set<string>): string | undefined => {
+    if (message.threadRoot) return message.threadRoot;
+    if (known.has(message.id)) return known.get(message.id);
+    const target = message.replyTo?.message;
+    if (!target || target === message.id || seen.has(target)) return undefined;
+    seen.add(message.id);
+    // A chain that leaves the loaded messages is unknown: nothing is saved until the older page
+    // brings it in, so a derived root never sticks to a reply (it would read as the owner's later).
+    const answered = byId.get(target);
+    const root = answered ? (rootOf(answered, seen) ?? (answered.replyTo ? undefined : target)) : undefined;
+    known.set(message.id, root);
+    return root;
+  };
+  let resolved: HomeMessage[] | undefined;
+  messages.forEach((message, index) => {
+    if (message.threadRoot || !message.replyTo) return;
+    const root = rootOf(message, new Set());
+    // The answered message itself is what `threadOf` reads already: the message stays as it is.
+    if (!root || root === message.id || root === message.replyTo.message) return;
+    resolved ??= [...messages];
+    resolved[index] = { ...message, threadRoot: root };
+  });
+  return resolved ?? messages;
 }
 
 /** The timeline with the running reply as its last row (grouped under the author's own last
@@ -380,43 +500,6 @@ export function lastEditable(
 /** The other participants (an @ mention's choices). */
 export function others(conversation: HomeConversation | undefined, me: string | undefined) {
   return conversation ? conversation.participants.filter((p) => p.id !== me) : [];
-}
-
-/** What the other member of a direct message is (Chief, Agent); nothing for a person or a channel.
- * The rail shows it only when the name does not already say it. */
-export function memberTag(
-  conversation: HomeConversation,
-  me: string | undefined,
-  channel: boolean,
-): "chief" | "agent" | undefined {
-  if (channel) return undefined;
-  const other = conversation.participants.find((p) => p.id !== me);
-  if (!other || other.kind !== "agent") return undefined;
-  return other.chief ? "chief" : "agent";
-}
-
-/** A muted disambiguator for conversations that share a name: the last activity, and the id's
- * end when even that is the same. Conversations with a unique name get none. */
-export function disambiguators(
-  conversations: Iterable<HomeConversation>,
-  me: string | undefined,
-  stamp: (at: number) => string,
-): Map<string, string> {
-  const byName = new Map<string, HomeConversation[]>();
-  for (const c of conversations) {
-    const key = conversationName(c, me).trim().toLowerCase();
-    byName.set(key, [...(byName.get(key) ?? []), c]);
-  }
-  const out = new Map<string, string>();
-  for (const group of byName.values()) {
-    if (group.length < 2) continue;
-    const stamps = group.map((c) => stamp(c.updatedAt));
-    group.forEach((c, index) => {
-      const same = stamps.filter((s) => s === stamps[index]).length > 1;
-      out.set(c.id, same ? `${stamps[index]} · ${c.id.slice(-4)}` : stamps[index]!);
-    });
-  }
-  return out;
 }
 
 /** The id prefix of a message I sent that the owner has not shown yet. */

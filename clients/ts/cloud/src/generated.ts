@@ -13,6 +13,18 @@ export type AddressId = string
 
 export type AgentId = string
 
+export type AppKvApp = string
+
+export type AppKvKey = string
+
+export type AppKvRow = {
+  readonly app: string
+  readonly key: string
+  readonly value: unknown
+  readonly revision: number | "Infinity" | "-Infinity" | "NaN"
+  readonly updated_ms: number | "Infinity" | "-Infinity" | "NaN"
+}
+
 export type Automation = {
   readonly id: AutomationId
   readonly owner: TeamId
@@ -29,13 +41,51 @@ export type Automation = {
   readonly created_at: number
   readonly updated_at: number
   readonly next_run_at: number | null
+  readonly sharing?: Sharing
+  readonly editors?: ReadonlyArray<UserId>
+  readonly catch_up?: CatchUp
+  readonly home?: "cloud"
+  readonly epoch?: number
+  readonly last_slot?: number | null
+  readonly handoff?: Handoff
+  readonly origin?: {
+    readonly handoff: string
+    readonly from: string
+    readonly source_id: string
+  }
+}
+
+export type AutomationAuditEntry = {
+  readonly n: number
+  readonly at: number
+  readonly actor: string
+  readonly op: string
+  readonly automation: AutomationId
+  readonly summary: string
 }
 
 /** An automation definition, owned by its team's SchedulerDO. */
 export type AutomationId = string
 
+/** An environment variable name: capital letters, digits and _, starting with a letter (at most 64). */
+export type AutomationSecretName = string
+
+export type AutomationSecretState = {
+  readonly name: AutomationSecretName
+  readonly hint: string | null
+  readonly generation: number
+  readonly updated_at: number
+  readonly updated_by: UserId
+}
+
 export type AutomationSettings = {
   readonly agent_run_default_seconds: number | null
+}
+
+export type AutomationTeleportBegun = {
+  readonly automation: Automation
+  readonly epoch: number
+  readonly last_slot: number | null
 }
 
 /** A stored avatar: its SHA-256, its media type (from the bytes) and its size. */
@@ -43,6 +93,11 @@ export type AvatarRef = {
   readonly sha256: string
   readonly media_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp"
   readonly bytes: number
+}
+
+export type BoardMember = {
+  readonly user: UserId
+  readonly name?: string
 }
 
 export type Body = {
@@ -64,6 +119,11 @@ export type Body = {
   readonly chief: string
   readonly conversation: ConversationId
   readonly prompt: string
+  readonly destination?: {
+    readonly type: "slack"
+    readonly slackTeamId: string
+    readonly channelId: string
+  }
 } | {
   readonly type: "code"
   readonly ref: CodeRef
@@ -77,6 +137,8 @@ export type Budget = {
   readonly tool_calls?: number
 }
 
+export type CatchUp = "latest" | "all" | "none"
+
 export type ChiefBrainPlace = {
   readonly host: HostId
   readonly install: InstallId
@@ -87,11 +149,110 @@ export type ChiefId = string
 /** 1 to 128 printable ASCII characters (idempotency key, client_msg_id). */
 export type ClientToken = string
 
+export type CloudAllotmentAdvice = {
+  readonly position: "down" | "hold" | "up"
+  readonly seats: number
+  readonly to_seats: number
+  readonly window_hours: number
+  readonly floor: number
+  readonly burst: number
+  readonly peak: number
+  readonly lendable: number
+  readonly ceiling_hours7: number
+  readonly used_minutes: number
+  readonly seat_minutes: number
+  readonly reason: {
+    readonly kind: "ceiling"
+    readonly hours: number
+    readonly hours7: number
+    readonly peak: number
+    readonly add: number
+  } | {
+    readonly kind: "spare"
+    readonly release: number
+    readonly members: ReadonlyArray<CloudAllotmentAdviceMember>
+  } | {
+    readonly kind: "fits"
+  }
+  readonly summary: string
+  readonly members: ReadonlyArray<CloudAllotmentAdviceMember>
+}
+
+export type CloudAllotmentAdviceMember = {
+  readonly member: string
+  readonly minutes: number
+  readonly seat_percent: number
+  readonly active_hours: number
+  readonly floor: number
+  readonly burst: number
+}
+
+export type CloudAllotmentMember = {
+  readonly member: string
+  readonly tier: "standard" | "plus" | "max"
+  readonly month_micros: number
+  readonly usd14_micros: number
+  readonly active_days14: number
+  readonly share_micros: number
+  readonly rank: number
+  readonly over_share14: number
+  readonly plan_limit_ms14: number
+  readonly spare_micros: number
+}
+
+export type CloudAllotmentReason = {
+  readonly kind: "unused"
+  readonly members: ReadonlyArray<string>
+} | {
+  readonly kind: "over"
+  readonly member: string
+  readonly count: number
+} | {
+  readonly kind: "runaway"
+  readonly member: string
+  readonly rate_micros_h: number
+} | {
+  readonly kind: "tier"
+  readonly member: string
+  readonly to: "standard" | "plus" | "max"
+  readonly costs_micros: number
+}
+
+export type CloudAllotmentSetting = {
+  readonly commit_micros: number
+  readonly mode: "ask" | "auto"
+  readonly auto_max_micros: number | null
+  readonly tiers: Readonly<Record<string, "standard" | "plus" | "max">>
+  readonly snoozed_until: number | null
+  readonly person_hold_seconds?: number
+  readonly changed_at: number
+  readonly changed_by: string
+}
+
+export type CloudAllotmentView = {
+  readonly allotment: CloudAllotmentSetting | null
+  readonly decision: {
+    readonly allot_micros: number
+    readonly forecast_micros: number
+    readonly position: "down" | "hold" | "up"
+    readonly to_commit_micros: number
+    readonly reasons: ReadonlyArray<CloudAllotmentReason>
+    readonly members: ReadonlyArray<CloudAllotmentMember>
+    readonly order: ReadonlyArray<string>
+    readonly apply: boolean
+  }
+  readonly advice: CloudAllotmentAdvice
+  readonly hard_cap_micros: number | null
+  readonly as_of: number
+  readonly names: Readonly<Record<string, string>>
+}
+
 export type CloudConnectInfo = {
   readonly machine: MachineId
   readonly host: HostId
   readonly epoch: number
   readonly state: CloudMachineStatus
+  readonly network?: CloudVmNetwork
   readonly peer: {
     readonly wg_public_key: string
     readonly overlay_address: string
@@ -110,10 +271,13 @@ export type CloudConnectInfo = {
     readonly version: string | null
     readonly capabilities: ReadonlyArray<string>
   }
+  readonly vm_kind: "owner" | "team"
   readonly revision: Revision
 }
 
 export type CloudConnectServices = ReadonlyArray<"daemon" | "ssh">
+
+export type CloudDeleteReason = "failed_create" | "never_used" | "unused" | "requested"
 
 export type CloudEnvironment = {
   readonly id: EnvironmentId
@@ -177,6 +341,13 @@ export type CloudGroupItem = {
   readonly added_at: number
 }
 
+export type CloudGroupMember = {
+  readonly user: UserId
+  readonly role: "owner" | "edit" | "view"
+  readonly display_name: string | null
+  readonly active: boolean
+}
+
 export type CloudMachine = {
   readonly id: MachineId
   readonly team: TeamId
@@ -201,7 +372,30 @@ export type CloudMachine = {
     readonly at: number
   } | null
   readonly pause_reason?: "idle" | "no_report" | "provider_stopped" | "provider_paused" | null
+  readonly hourly_rate_usd?: number | "Infinity" | "-Infinity" | "NaN" | null
+  readonly paused_hourly_rate_usd?: number | "Infinity" | "-Infinity" | "NaN" | null
+  readonly running_since?: number | null
+  readonly provider?: string | null
+  readonly running_seconds_period?: number | null
+  readonly desktop?: boolean
+  readonly evict_at?: number | null
+  readonly delete_reason?: CloudDeleteReason | null
+  readonly keep?: boolean
+  readonly notice?: CloudRetentionNotice | null
+  readonly paused_by?: "spend_cap"
+  readonly spend_cap_pause_at?: number
+  readonly origin?: CloudMachineOrigin
+  readonly expires_at?: number
   readonly revision: Revision
+}
+
+export type CloudMachineOrigin = {
+  readonly kind?: "workflow" | "lane" | "agent" | "person"
+  readonly label: string
+  readonly url?: string
+  readonly run?: string
+  readonly workflow?: string
+  readonly lane?: string
 }
 
 /** A machine size. The plan decides which sizes are allowed (cloud.size.locked). */
@@ -226,9 +420,56 @@ export type CloudPlan = {
   readonly usage: {
     readonly active: number
     readonly saved: number
-    readonly vm_hours_used: number | "Infinity" | "-Infinity" | "NaN"
+    readonly vm_hours_used: number | "Infinity" | "-Infinity" | "NaN" | null
+    readonly vm_hours_used_by_you?: number | "Infinity" | "-Infinity" | "NaN" | null
     readonly period_end: number
   }
+  readonly retention?: CloudRetention | null
+  readonly spend_cap?: {
+    readonly state: "under" | "near" | "at_cap" | null
+    readonly spent_usd: number | "Infinity" | "-Infinity" | "NaN" | null
+    readonly cap_usd: number | "Infinity" | "-Infinity" | "NaN" | null
+    readonly period_end: number | null
+    readonly checked_at: number | null
+    readonly pause_at: number | null
+    readonly paused_at: number | null
+    readonly included_usd?: number | "Infinity" | "-Infinity" | "NaN"
+    readonly overage_usd?: number | "Infinity" | "-Infinity" | "NaN" | null
+  }
+}
+
+export type CloudRetention = {
+  readonly mode: "off" | "warn" | "on"
+  readonly settings: CloudRetentionSettings | null
+  readonly team: CloudRetentionOverrides
+  readonly email_heads_up: boolean
+}
+
+export type CloudRetentionNotice = {
+  readonly kind: "heads_up" | "last_note"
+  readonly at: number
+  readonly delete_at: number
+}
+
+export type CloudRetentionOverrides = {
+  readonly failed_create_hours?: number
+  readonly never_used_hours?: number
+  readonly idle_pause_minutes?: number
+  readonly worked_in_days?: number
+  readonly heads_up_days?: number
+  readonly last_note_days?: number
+  readonly archive_days?: number
+}
+
+export type CloudRetentionSettings = {
+  readonly tier: string
+  readonly failed_create_hours: number
+  readonly never_used_hours: number
+  readonly idle_pause_minutes: number
+  readonly worked_in_days: number | null
+  readonly heads_up_days: number
+  readonly last_note_days: number
+  readonly archive_days: number
 }
 
 export type CloudSnapshot = {
@@ -238,7 +479,122 @@ export type CloudSnapshot = {
   readonly size_mb: number
   readonly status: "creating" | "ready" | "deleting" | "failed"
   readonly created_at: number
+  readonly archive_of?: {
+    readonly machine: MachineId
+    readonly name: string | null
+    readonly until: number
+  } | null
   readonly revision: Revision
+}
+
+export type CloudSurgePreview = {
+  readonly count: number
+  readonly ttl_seconds: number
+  readonly provider: string | null
+  readonly available: boolean
+  readonly reason: string
+  readonly estimated_cost_usd: number | "Infinity" | "-Infinity" | "NaN" | null
+}
+
+export type CloudSurgeReceipt = {
+  readonly count: number
+  readonly ttl_seconds: number
+  readonly slots: ReadonlyArray<CloudSurgeSlot>
+}
+
+export type CloudSurgeSlot = {
+  readonly index: number
+  readonly status: "created" | "queued" | "refused"
+  readonly machine_id: MachineId | null
+  readonly provider: string | null
+  readonly reason: string
+  readonly retryable: boolean
+}
+
+export type CloudUsageCurrent = {
+  readonly period: string
+  readonly as_of: number
+  readonly metered_since: number | null
+  readonly vcpu_seconds: number | "Infinity" | "-Infinity" | "NaN"
+  readonly memory_gib_seconds: number | "Infinity" | "-Infinity" | "NaN"
+  readonly stored_gib_seconds: number | "Infinity" | "-Infinity" | "NaN"
+  readonly usd: {
+    readonly vcpu: number | "Infinity" | "-Infinity" | "NaN"
+    readonly memory: number | "Infinity" | "-Infinity" | "NaN"
+    readonly stored: number | "Infinity" | "-Infinity" | "NaN"
+    readonly total: number | "Infinity" | "-Infinity" | "NaN"
+  }
+  readonly rates?: {
+    readonly vcpu_hour_usd: number | "Infinity" | "-Infinity" | "NaN"
+    readonly memory_gib_hour_usd: number | "Infinity" | "-Infinity" | "NaN"
+    readonly stored_gib_month_usd: number | "Infinity" | "-Infinity" | "NaN"
+  }
+  readonly gaps: ReadonlyArray<string>
+  readonly payment_method: {
+    readonly attached: boolean
+    readonly brand?: string | null
+    readonly last4?: string | null
+  }
+  readonly stripe_mode: "test" | "live"
+  readonly plan?: CloudUsagePlan | null
+}
+
+export type CloudUsagePlan = {
+  readonly plan_id: string
+  readonly kind: "monthly" | "pass"
+  readonly included_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly released_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly next_release_at: number | null
+  readonly used_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly remaining_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly percent: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_usd: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_vcpu_hour_usd: number | "Infinity" | "-Infinity" | "NaN"
+  readonly ends_at: number | null
+}
+
+export type CloudVmNetwork = {
+  readonly tenant: NativeTenantId
+  readonly mesh: NativeMeshId
+  readonly ipv4_cidr: string
+  readonly ipv4: string | null
+}
+
+export type CloudVmNetworkPolicyView = {
+  readonly schema_version: 2
+  readonly machine: MachineId
+  readonly host: HostId
+  readonly epoch: number
+  readonly receiver_generation: string | null
+  readonly user: UserId
+  readonly install: InstallId
+  readonly team: TeamId
+  readonly origin: string
+  readonly tenant: NativeTenantId
+  readonly mesh: NativeMeshId
+  readonly vm: string
+  readonly ipv4: string | null
+  readonly wg_public_key: WgPublicKey
+  readonly install_public_key: string
+  readonly authority_version: string
+  readonly checked_at: number
+  readonly expires_at: number
+  readonly admit_until?: number
+  readonly acl_version: number
+  readonly policy_digest: string
+  readonly peers: ReadonlyArray<CloudVmReceiverPeer>
+}
+
+export type CloudVmReceiverPeer = {
+  readonly host: HostId
+  readonly user: UserId
+  readonly install: InstallId
+  readonly device: NativeDeviceId
+  readonly wg_public_key: WgPublicKey
+  readonly install_public_key: string
+  readonly authority_version: string
+  readonly services: ReadonlyArray<"daemon" | "ssh" | "desktop">
 }
 
 export type CodeRef = {
@@ -273,6 +629,7 @@ export type Connection = {
   readonly sharing: "private" | "team"
   readonly resources?: {
     readonly repos: ReadonlyArray<string> | null
+    readonly linked_by_github_id?: number
   }
   readonly created_at: number
   readonly updated_at: number
@@ -479,6 +836,13 @@ export type GroupPlacement = {
 
 export type GroupWorkspaceId = string
 
+export type Handoff = {
+  readonly id: string
+  readonly to: string
+  readonly epoch: number
+  readonly at: number
+}
+
 /** Video only: the poster image uploaded with the video's slot (intent `poster`, then PUT to `poster_upload`); it must equal the one the video's record holds. Fetch it with POST /v1/home/attachments/url {variant: "poster"}. */
 export type HomeAttachmentPoster = {
   readonly hash: HomeSha256
@@ -506,6 +870,10 @@ export type HomeChief = {
   readonly created_at: Timestamp
   readonly updated_at: Timestamp
   readonly archived_at: Timestamp | null
+  readonly channel?: {
+    readonly conversation: ConversationId
+    readonly title: string
+  }
 }
 
 /** rev after the op; seq and message_id for a new message; change is the committed Change. */
@@ -537,6 +905,8 @@ export type HomeConversationSummary = {
   readonly last_message?: HomeMessage
   readonly read_cursors: Readonly<Record<string, number>>
   readonly kind?: ConversationKind
+  /** A channel's own Chief (channel.create): it is woken only by this conversation. */
+  readonly channel_chief?: string
   readonly team?: string
   readonly created_by?: string
   readonly state?: "active" | "archived"
@@ -757,6 +1127,48 @@ export type HostId = string
 
 export type HostKind = "device" | "server"
 
+export type HostNetworkPeer = {
+  readonly host: HostId
+  readonly user: UserId
+  readonly install: InstallId
+  readonly device: NativeDeviceId
+  readonly wg_public_key: WgPublicKey
+  readonly install_public_key: string
+  readonly authority_version: string
+  readonly inbound: ReadonlyArray<{
+    readonly protocol: "tcp" | "udp"
+    readonly port?: number
+  } | {
+    readonly protocol: "any" | "icmp"
+  }>
+  readonly outbound: ReadonlyArray<{
+    readonly protocol: "tcp" | "udp"
+    readonly port?: number
+  } | {
+    readonly protocol: "any" | "icmp"
+  }>
+}
+
+export type HostNetworkPolicyView = {
+  readonly schema_version: 1
+  readonly host: HostId
+  readonly user: UserId
+  readonly install: InstallId
+  readonly team: TeamId
+  readonly origin: string
+  readonly tenant: NativeTenantId
+  readonly mesh: NativeMeshId
+  readonly device: NativeDeviceId
+  readonly wg_public_key: WgPublicKey
+  readonly install_public_key: string
+  readonly authority_version: string
+  readonly checked_at: number
+  readonly expires_at: number
+  readonly acl_version: number
+  readonly policy_digest: string
+  readonly peers: ReadonlyArray<HostNetworkPeer>
+}
+
 export type Install = {
   readonly id: InstallId
   readonly device: DeviceId
@@ -797,7 +1209,16 @@ export type ManagedDevice = {
 
 export type MessageId = string
 
-export type Meter = "automation.steps" | "automation.cpu_ms" | "automation.invocations" | "automation.dynamic_workers" | "egress.requests" | "model.spend_usd"
+export type Meter = "automation.steps" | "automation.cpu_ms" | "automation.invocations" | "automation.dynamic_workers" | "egress.requests" | "model.spend_usd" | "cloud.machine_usd"
+
+export type MovedAutomation = {
+  readonly id: AutomationId
+  readonly name: string
+  readonly moved_to: string
+  readonly moved_id: string
+  readonly epoch: number
+  readonly moved_at: number
+}
 
 export type NativeDeviceId = string
 
@@ -819,6 +1240,16 @@ export type PairingInfo = {
   readonly capabilities?: ReadonlyArray<ServerCapability>
 }
 
+export type PairingInvite = {
+  readonly invite: PairingInviteCode
+  readonly display: string
+  readonly expires_at: number
+  readonly watch_secret: string
+}
+
+/** A normalized invite code: 10 Crockford base32 symbols, no hyphen. */
+export type PairingInviteCode = string
+
 export type PairingPreview = {
   readonly code: PairingCode
   readonly info: PairingInfo
@@ -831,6 +1262,9 @@ export type PairingPreview = {
 /** user_<id>, agent_<name> or addr_<26> (an invited address). */
 export type ParticipantId = string
 
+/** An X.509 signing certificate of the IdP, PEM or base64 DER. */
+export type PemCertificate = string
+
 export type Platform = "macos" | "ios" | "linux" | "windows" | "web"
 
 export type PolicyChange = {
@@ -842,7 +1276,7 @@ export type PolicyChange = {
 }
 
 /** A team policy key (spec/enterprise.md 4.2). */
-export type PolicyKey = "github.repoScope" | "github.requireOrgAdmin" | "github.repoAllowList" | "github.allowWorkflows" | "integrations.allowedProviders" | "mcp.server" | "mcp.remoteTransport" | "apps.install" | "apps.allowedTiers" | "apps.allowList" | "apps.forcedInstalls" | "computerUse.allowed" | "browserAutomation.rawCdp" | "cloud.sandboxes" | "cloud.connectServices" | "cloud.idlePause" | "telemetry.level" | "updates.channel" | "updates.minimumVersion" | "retention.cuaEventsDays" | "retention.cuaFramesDays" | "retention.transcriptDays" | "retention.auditDays" | "sso.enforce" | "sso.enforceForOwners" | "sso.allowGuests" | "sso.sessionMaxAgeHours" | "sso.idleTimeoutHours" | "agents.allowedClasses" | "device.settings"
+export type PolicyKey = "github.repoScope" | "github.requireOrgAdmin" | "github.repoAllowList" | "github.allowWorkflows" | "github.allowPersonalLoginProxy" | "integrations.allowedProviders" | "mcp.server" | "mcp.remoteTransport" | "apps.install" | "apps.allowedTiers" | "apps.allowList" | "apps.forcedInstalls" | "computerUse.allowed" | "browserAutomation.rawCdp" | "cloud.sandboxes" | "cloud.connectServices" | "cloud.idlePause" | "cloud.providers" | "cloud.regions" | "cloud.egress" | "agents.harnesses" | "agents.models" | "projection.folders" | "projection.readOnly" | "projection.syncBack" | "sandbox.local" | "telemetry.level" | "updates.channel" | "updates.minimumVersion" | "retention.cuaEventsDays" | "retention.cuaFramesDays" | "retention.transcriptDays" | "retention.auditDays" | "sso.enforce" | "sso.enforceForOwners" | "sso.allowGuests" | "sso.sessionMaxAgeHours" | "sso.idleTimeoutHours" | "agents.allowedClasses" | "device.settings"
 
 export type PolicyMode = "enforced" | "default"
 
@@ -935,6 +1369,12 @@ export type RunWithBody = {
   readonly body: Body
 }
 
+export type SamlSettings = {
+  readonly idp_entity_id: string
+  readonly sso_url: string
+  readonly certificates: ReadonlyArray<PemCertificate>
+}
+
 export type ServerCapability = string
 
 export type ServerNetworkBinding = {
@@ -943,6 +1383,7 @@ export type ServerNetworkBinding = {
   readonly mesh: NativeMeshId
   readonly device: NativeDeviceId
   readonly confirmed_at: number
+  readonly install_grant?: GrantId
 }
 
 export type ServerNetworkProof = {
@@ -960,6 +1401,8 @@ export type ServerNetworkReservation = {
 
 export type ServerNetworkState = ServerNetworkReservation | ServerNetworkBinding
 
+export type Sharing = "team" | "private"
+
 /** A Cloud machine snapshot. */
 export type SnapshotId = string
 
@@ -975,10 +1418,10 @@ export type SshPresenceProof = {
 
 export type SsoConnection = {
   readonly id: SsoConnectionId
-  readonly kind: "oidc"
+  readonly kind: "oidc" | "saml"
   readonly state: "draft" | "active" | "disabled"
   readonly domains: ReadonlyArray<EmailDomain>
-  readonly oidc: {
+  readonly oidc?: {
     readonly issuer: string
     readonly client_id: string
     readonly scopes: ReadonlyArray<string>
@@ -986,6 +1429,7 @@ export type SsoConnection = {
     readonly token_endpoint: string | null
     readonly jwks_uri: string | null
   }
+  readonly saml?: SamlSettings
   readonly secret_set: boolean
   readonly secret_generation?: number
   readonly jit: {
@@ -1029,6 +1473,20 @@ export type TargetPolicy = {
   readonly kind: "host"
   readonly host: HostId
   readonly fallback: "cloud_vm" | "wait" | "fail"
+}
+
+export type TeamAgentKeyAgent = "claude" | "codex"
+
+export type TeamAgentKeyKind = "api_key" | "oauth"
+
+export type TeamAgentKeyState = {
+  readonly agent: TeamAgentKeyAgent
+  readonly set: boolean
+  readonly kind: TeamAgentKeyKind | null
+  readonly generation: number
+  readonly updated_at: number | null
+  readonly updated_by: UserId | null
+  readonly hint: string | null
 }
 
 export type TeamAiLimitMember = {
@@ -1075,6 +1533,12 @@ export type TeamDomain = {
   readonly check_failures?: number
 }
 
+export type TeamEgress = {
+  readonly mode: "full" | "allowlist" | "none"
+  readonly presets?: ReadonlyArray<"anthropic" | "openai" | "openrouter" | "opencode" | "github" | "npm" | "pypi" | "rust">
+  readonly domains?: ReadonlyArray<string>
+}
+
 /** A team; a personal account is a team of one. */
 export type TeamId = string
 
@@ -1085,6 +1549,7 @@ export type TeamIntegrationPolicy = {
     readonly require_org_admin: boolean
     readonly repo_allowlist: ReadonlyArray<RepoPattern> | null
     readonly allow_workflows?: boolean
+    readonly allow_personal_login_proxy?: boolean
   }
   readonly source: "default" | "admin" | "sso" | "mdm" | "team_policy"
   readonly locked: boolean
@@ -1098,6 +1563,16 @@ export type TeamMember = {
   readonly user: UserId
   readonly role: TeamRole
   readonly display_name: string
+}
+
+export type TeamModelsPolicyState = {
+  readonly team: TeamId
+  readonly can_edit: boolean
+  readonly own_connections: boolean
+  readonly choose_runout: boolean
+  readonly revision: number
+  readonly updated_at: number | null
+  readonly updated_by: UserId | null
 }
 
 export type TeamPolicy = {
@@ -1122,6 +1597,10 @@ export type TeamPolicyValues = {
     readonly mode: PolicyMode
   }
   readonly "github.allowWorkflows"?: {
+    readonly value: boolean
+    readonly mode: PolicyMode
+  }
+  readonly "github.allowPersonalLoginProxy"?: {
     readonly value: boolean
     readonly mode: PolicyMode
   }
@@ -1171,6 +1650,42 @@ export type TeamPolicyValues = {
   }
   readonly "cloud.idlePause"?: {
     readonly value: boolean
+    readonly mode: PolicyMode
+  }
+  readonly "cloud.providers"?: {
+    readonly value: ReadonlyArray<string>
+    readonly mode: PolicyMode
+  }
+  readonly "cloud.regions"?: {
+    readonly value: ReadonlyArray<string>
+    readonly mode: PolicyMode
+  }
+  readonly "cloud.egress"?: {
+    readonly value: TeamEgress
+    readonly mode: PolicyMode
+  }
+  readonly "agents.harnesses"?: {
+    readonly value: ReadonlyArray<string>
+    readonly mode: PolicyMode
+  }
+  readonly "agents.models"?: {
+    readonly value: ReadonlyArray<string>
+    readonly mode: PolicyMode
+  }
+  readonly "projection.folders"?: {
+    readonly value: ReadonlyArray<string>
+    readonly mode: PolicyMode
+  }
+  readonly "projection.readOnly"?: {
+    readonly value: boolean
+    readonly mode: PolicyMode
+  }
+  readonly "projection.syncBack"?: {
+    readonly value: boolean
+    readonly mode: PolicyMode
+  }
+  readonly "sandbox.local"?: {
+    readonly value: "on" | "required"
     readonly mode: PolicyMode
   }
   readonly "telemetry.level"?: {
@@ -1239,6 +1754,17 @@ export type TeamPolicyVersion = {
   readonly at: number
   readonly reason: string | null
   readonly rollback_of: number | null
+}
+
+export type TeamProviderKeyProvider = "e2b" | "daytona" | "freestyle"
+
+export type TeamProviderKeyState = {
+  readonly provider: TeamProviderKeyProvider
+  readonly set: boolean
+  readonly generation: number
+  readonly updated_at: number | null
+  readonly updated_by: UserId | null
+  readonly hint: string | null
 }
 
 export type TeamRole = "owner" | "admin" | "member" | "billing" | "guest"
@@ -1384,6 +1910,50 @@ export type WgPublicKey = string
 
 /** Params and result of every cloud op, keyed by op name. */
 export interface CloudOps {
+  /** Delete one key of an app's synced storage (storage:synced). Deleting a missing key succeeds. */
+  readonly "appkv.delete": {
+    readonly params: {
+      readonly app: AppKvApp
+      readonly key: AppKvKey
+    }
+    readonly result: {
+      readonly app: string
+      readonly key: string
+      readonly existed: boolean
+    }
+  }
+  /** Page every row of your synced app storage in revision order (a stream snapshot carries only the newest 1000). */
+  readonly "appkv.list": {
+    readonly params: {
+      readonly after_revision?: number
+      readonly limit?: number
+    }
+    readonly result: {
+      readonly rows: ReadonlyArray<AppKvRow>
+      readonly next_after_revision: number | "Infinity" | "-Infinity" | "NaN" | null
+      readonly revision: string
+    }
+  }
+  /** Set one key of an app's synced storage (storage:synced) to a JSON value (at most 64 KiB; 4 MiB per app). The last write wins. */
+  readonly "appkv.set": {
+    readonly params: {
+      readonly app: AppKvApp
+      readonly key: AppKvKey
+      readonly value: unknown
+    }
+    readonly result: AppKvRow
+  }
+  /** The team's automation audit log, oldest first: who created, changed, ran, paused, deleted or moved which automation. Admins and owners read every entry; other members the entries of automations they may view. Never a body or a secret. */
+  readonly "automation.audit.list": {
+    readonly params: {
+      readonly automation?: AutomationId
+      readonly limit?: number
+    }
+    readonly result: {
+      readonly entries: ReadonlyArray<AutomationAuditEntry>
+      readonly revision: string
+    }
+  }
   /** Create an automation (triggers, body, target policy) in the caller's team. */
   readonly "automation.create": {
     readonly params: {
@@ -1395,6 +1965,9 @@ export interface CloudOps {
       readonly target?: TargetPolicy
       readonly concurrency?: Concurrency
       readonly budget?: Budget
+      readonly sharing?: Sharing
+      readonly editors?: ReadonlyArray<UserId>
+      readonly catch_up?: CatchUp
     }
     readonly result: Automation
   }
@@ -1423,6 +1996,30 @@ export interface CloudOps {
     }
     readonly result: Automation
   }
+  /** Accept step of a teleport (docs/automations-teleport-teams.md): make the Cloud copy of an automation another store fenced. Use the idempotency key teleport:<handoff id>; one copy per handoff id. Its next fire follows last_slot and the catch_up policy, so no slot runs twice. */
+  readonly "automation.import": {
+    readonly params: {
+      readonly name: string
+      readonly description?: string
+      readonly enabled?: boolean
+      readonly triggers: ReadonlyArray<TriggerInput>
+      readonly body: Body
+      readonly target?: TargetPolicy
+      readonly concurrency?: Concurrency
+      readonly budget?: Budget
+      readonly sharing?: Sharing
+      readonly editors?: ReadonlyArray<UserId>
+      readonly catch_up?: CatchUp
+      readonly handoff: {
+        readonly id: string
+        readonly from: string
+        readonly source_id: string
+        readonly epoch: number
+        readonly last_slot: number | null
+      }
+    }
+    readonly result: Automation
+  }
   /** List the automations of the caller's team, oldest first, with their bodies. Without params the first page holds every automation (at most 100); page with limit and cursor (keyset: pass next_cursor). */
   readonly "automation.list": {
     readonly params: {
@@ -1434,6 +2031,7 @@ export interface CloudOps {
       readonly automations: ReadonlyArray<Automation>
       readonly automation_count?: number | "Infinity" | "-Infinity" | "NaN"
       readonly next_cursor?: string | null
+      readonly moved?: ReadonlyArray<MovedAutomation>
       readonly revision: string
     }
   }
@@ -1455,6 +2053,37 @@ export interface CloudOps {
       readonly revision: string
     }
   }
+  /** The names of an automation's secrets (who may edit it). Never returns a value. */
+  readonly "automation.secret.list": {
+    readonly params: {
+      readonly automation: AutomationId
+    }
+    readonly result: {
+      readonly automation: AutomationId
+      readonly secrets: ReadonlyArray<AutomationSecretState>
+    }
+  }
+  /** Remove one secret of an automation (its creator, editors and team admins). */
+  readonly "automation.secret.remove": {
+    readonly params: {
+      readonly automation: AutomationId
+      readonly name: AutomationSecretName
+    }
+    readonly result: {
+      readonly automation: AutomationId
+      readonly name: AutomationSecretName
+      readonly removed: boolean
+    }
+  }
+  /** Add or replace one secret of an automation (its creator, editors and team admins, in a person's session). Its machine steps get it as the environment variable NAME. The value is never returned. */
+  readonly "automation.secret.set": {
+    readonly params: {
+      readonly automation: AutomationId
+      readonly name: AutomationSecretName
+      readonly value: string
+    }
+    readonly result: AutomationSecretState
+  }
   /** Read the team's automation settings (default limit of agent runs). */
   readonly "automation.settings.get": {
     readonly params: Readonly<Record<string, never>>
@@ -1464,6 +2093,34 @@ export interface CloudOps {
   readonly "automation.settings.set": {
     readonly params: Readonly<Record<string, never>>
     readonly result: AutomationSettings
+  }
+  /** Abort a teleport the destination refused: lift the fence; the automation fires here again. */
+  readonly "automation.teleport.abort": {
+    readonly params: {
+      readonly automation: AutomationId
+      readonly handoff: string
+    }
+    readonly result: Automation
+  }
+  /** Fence step of a teleport away from Cloud: from now on the automation neither fires nor runs here, and the answer carries its full spec, epoch and last fired slot. to is home, ssh:<host>[:<dir>] or cloud. Then automation.teleport.complete or automation.teleport.abort with the same handoff id. */
+  readonly "automation.teleport.begin": {
+    readonly params: {
+      readonly automation: AutomationId
+      readonly handoff: {
+        readonly id: string
+        readonly to: string
+      }
+    }
+    readonly result: AutomationTeleportBegun
+  }
+  /** Release step of a teleport: the fenced Cloud automation becomes a tombstone naming its new home and id (automation.list moved). */
+  readonly "automation.teleport.complete": {
+    readonly params: {
+      readonly automation: AutomationId
+      readonly handoff: string
+      readonly moved_id: string
+    }
+    readonly result: MovedAutomation
   }
   /** Change an automation; the version increments and later runs use the new version. */
   readonly "automation.update": {
@@ -1478,6 +2135,9 @@ export interface CloudOps {
       readonly target?: TargetPolicy
       readonly concurrency?: Concurrency
       readonly budget?: Budget
+      readonly sharing?: Sharing
+      readonly editors?: ReadonlyArray<UserId>
+      readonly catch_up?: CatchUp
     }
     readonly result: Automation
   }
@@ -1547,6 +2207,14 @@ export interface CloudOps {
     }
     readonly result: unknown
   }
+  /** Create a channel: a group conversation you own with its own Chief, scoped to it (it is woken only by that conversation and keeps its own memory, instructions, personality and avatar). Answers the channel Chief; its channel.conversation is the channel. display_name defaults to "<title> Chief". Invite people with participants.add or invite.create on the channel. */
+  readonly "channel.create": {
+    readonly params: {
+      readonly title: string
+      readonly display_name?: string
+    }
+    readonly result: HomeChief
+  }
   /** Archive a chief (not the default): it stops waking; restorable for 30 days, then a tombstone keeps its id forever. */
   readonly "chief.archive": {
     readonly params: {
@@ -1599,10 +2267,27 @@ export interface CloudOps {
     }
     readonly result: HomeChief
   }
-  /** Start a plan checkout: an https URL the client opens in the browser. No card data enters cmux. Agent principals are refused; the client asks a person first. */
+  /** This team's Cloud allotment and the scheduler's proposal from metered use: scale the pooled monthly commit down, hold it or scale it up, with each member's use this month and over 14 days, and the reasons (unused seats, starts past the allotment, a runaway). A read. */
+  readonly "cloud.allotment.get": {
+    readonly params: Readonly<Record<string, never>>
+    readonly result: CloudAllotmentView
+  }
+  /** Answer this team's Cloud allotment proposal (a team admin): down or up moves the pooled monthly commit (to the proposal's figure when it is the proposal, one step otherwise), hold keeps it and snoozes proposals. Without action only auto and auto_max_micros change (the commit and any snooze stay). auto: true applies later proposals without asking, up to auto_max_micros of commit (null: up to the spending cap). person_hold_seconds (300, 900 or 1800; null clears it) keeps a person's machine running that long after their chat, so their next message does not wait on a resume; the held time is metered as running time, and an agent's machine pauses as before. Agent principals are refused; the client asks a person first. */
+  readonly "cloud.allotment.set": {
+    readonly params: {
+      readonly action?: "down" | "hold" | "up"
+      readonly auto?: boolean
+      readonly auto_max_micros?: number | null
+      readonly person_hold_seconds?: 300 | 900 | 1800 | null
+    }
+    readonly result: {
+      readonly allotment: CloudAllotmentSetting
+    }
+  }
+  /** Start a checkout: an https URL the client opens in the browser. With a plan it changes the plan; without one it attaches a payment method. No card data enters cmux. cloud.billing.off: payments are not open for this deployment. Agent principals are refused; the client asks a person first. */
   readonly "cloud.billing.checkout": {
     readonly params: {
-      readonly plan: string
+      readonly plan?: string
     }
     readonly result: {
       readonly url: string
@@ -1659,7 +2344,27 @@ export interface CloudOps {
       readonly environment: CloudEnvironment
     }
   }
-  /** How `cmux link` reaches a machine (contract 1.7). Give exactly one of machine and host. Peer data comes in every bound state; a paused machine is state paused, not an error. cloud.machine.not_bound while it provisions. A read never mints a credential: the dial token comes from cloud.machine.link_token. */
+  /** Archive a paused machine's disk, then delete the machine. The archive is a snapshot (archive_of names the machine) kept for the plan's archive days; cloud.snapshot.restore makes a new machine from it. The machine's creator or a team admin only. Agent principals are refused; the client asks a person first. */
+  readonly "cloud.machine.archive_delete": {
+    readonly params: {
+      readonly machine: MachineId
+    }
+    readonly result: {
+      readonly machine: CloudMachine
+    }
+  }
+  /** The team board in one read: `machines`, `usage` and `audit` are exactly what GET /v1/machines, GET /v1/machines/usage (the last 30 days) and GET /v1/machines/audit (the newest 50 rows) answer the caller (TeamMachine[], MachineUsage, MachineAuditRow[]); `members` is the first 200 of the team's members by user id with their display names (team.members.list), or null when the caller may not read them; `self` is the caller's user id. The same access as those reads: a member of the team, or its billing role. */
+  readonly "cloud.machine.board": {
+    readonly params: Readonly<Record<string, never>>
+    readonly result: {
+      readonly machines: ReadonlyArray<unknown>
+      readonly usage: unknown
+      readonly audit: ReadonlyArray<unknown>
+      readonly members: ReadonlyArray<BoardMember> | null
+      readonly self: UserId
+    }
+  }
+  /** How `cmux link` reaches a machine (contract 1.7). Give exactly one of machine and host. Peer data comes in every bound state; a paused machine is state paused, not an error. cloud.machine.not_bound while it provisions. A read never mints a credential: the dial token comes from cloud.machine.link_token. vm_kind is the caller's kind on this machine (owner for its creator on any team, never an agent token; every other member is team). */
   readonly "cloud.machine.connect_info": {
     readonly params: {
       readonly machine?: MachineId
@@ -1667,13 +2372,15 @@ export interface CloudOps {
     }
     readonly result: CloudConnectInfo
   }
-  /** Create a machine (status provisioning; a cloud.machine.upsert follows when it is bound). The plan is checked before any provider call: cloud.plan.required, cloud.quota.exceeded {limit, used}, cloud.size.locked. A same-key retry never makes a second machine. After mutation.indeterminate, retry with the same idempotency key. From an install: approval.pending {request, expires_at} (retryable) until the person answers the feed request with their own session; then the same key answers the op's result (replayed: true), approval.denied or approval.expired (ask again with a new key); approval.too_many_pending (retryable) past 5 pending requests per install or 20 per team. Agent principals are refused; the client asks a person first. */
+  /** Create a machine (status provisioning; a cloud.machine.upsert follows when it is bound). The plan is checked before any provider call: cloud.plan.required, cloud.quota.exceeded {limit, used, resource, free_up} (at the machines cap, free_up names the oldest machine a person can delete to make room: {machine, name, reason: test|failed_create|never_used|requested}, or null), cloud.size.locked. A same-key retry never makes a second machine; cloud.machine.not_found {machine} when the machine it made or claimed is gone before it answers (deleted in between): retry with a new key. origin {kind?, label, url?, run?, workflow?, lane?} says who started it and ttl_seconds (300 to 604800) when the platform deletes it (expires_at on the machine). After mutation.indeterminate, retry with the same idempotency key. From an install: approval.pending {request, expires_at} (retryable) until the person answers the feed request with their own session; then the same key answers the op's result (replayed: true), approval.denied or approval.expired (ask again with a new key); approval.too_many_pending (retryable) past 5 pending requests per install or 20 per team. Agent principals are refused; the client asks a person first. */
   readonly "cloud.machine.create": {
     readonly params: {
       readonly name?: string
       readonly size: CloudMachineSize
       readonly image?: string
       readonly from_snapshot?: SnapshotId
+      readonly origin?: CloudMachineOrigin
+      readonly ttl_seconds?: number
     }
     readonly result: {
       readonly machine: CloudMachine
@@ -1705,18 +2412,30 @@ export interface CloudOps {
       readonly machine: CloudMachine
     }
   }
-  /** Mint the dial token `cmux link` sends on `hello` to one host: single host, single install, the asked services (unique, a subset of what connect_info lists) and the current epoch, valid at most 5 minutes. No idempotency key: each call mints a fresh token and nothing replays, so a stored answer can never hand a credential out twice; a retry mints another. Every mint is audited by CloudDO and commits no stream event; the token is never cached, logged or kept in the ledger. Install principals only (agent tokens refused), and only cli, mac and ios installs (others: cloud.link.install_refused with details {install_kind, allowed}; the kind is what the install registered, so this keeps well-behaved vm, daemon and web installs out and is not a boundary against the user); limited per install (cloud.rate_limited); a deleting or failed machine answers cloud.machine.not_bound; a paused, pausing or starting machine answers cloud.machine.paused {machine, state} (no automatic start: the client asks the person and calls cloud.machine.start); only `cmux link` calls it: off MCP, hidden on the CLI, never consumed by an app. */
+  /** Keep a machine: it is never deleted automatically, whatever the plan's retention. keep: false lets the plan's retention apply again. The machine's creator or a team admin only. */
+  readonly "cloud.machine.keep": {
+    readonly params: {
+      readonly machine: MachineId
+      readonly keep: boolean
+    }
+    readonly result: {
+      readonly machine: CloudMachine
+    }
+  }
+  /** Mint the dial token `cmux link` sends on `hello` to one host: single host, single install, the asked services (unique, a subset of what connect_info lists, or `desktop`, which connect_info never lists: the machine's creator only, on a machine whose daemon advertises link-desktop-v1) and the current epoch, valid at most 5 minutes. The token carries the caller's vm_kind (claim vmk, the same value as the result's vm_kind), so the owner answer is bound to this dial and ends with the token. No idempotency key: each call mints a fresh token and nothing replays, so a stored answer can never hand a credential out twice; a retry mints another. Every mint is audited by CloudDO and commits no stream event; the token is never cached, logged or kept in the ledger. Install principals only (agent tokens refused), and only cli, mac and ios installs (others: cloud.link.install_refused with details {install_kind, allowed}; the kind is what the install registered, so this keeps well-behaved vm, daemon and web installs out and is not a boundary against the user); limited per install (cloud.rate_limited); a deleting or failed machine answers cloud.machine.not_bound; a paused, pausing or starting machine answers cloud.machine.paused {machine, state} (no automatic start: the client asks the person and calls cloud.machine.start); only `cmux link` calls it: off MCP, hidden on the CLI, never consumed by an app. */
   readonly "cloud.machine.link_token": {
     readonly params: {
       readonly host: HostId
-      readonly services: ReadonlyArray<"daemon" | "ssh">
+      readonly services: ReadonlyArray<"daemon" | "ssh" | "desktop">
+      readonly native_proof?: ServerNetworkProof
     }
     readonly result: {
       readonly token: string
       readonly expires_at: number
       readonly host: HostId
       readonly epoch: number
-      readonly services: ReadonlyArray<"daemon" | "ssh">
+      readonly services: ReadonlyArray<"daemon" | "ssh" | "desktop">
+      readonly vm_kind: "owner" | "team"
     }
   }
   /** List the team's Cloud machines one page at a time; no cursor = the first page. `revision` is the team's registry revision when the page was read. */
@@ -1799,6 +2518,16 @@ export interface CloudOps {
     readonly params: Readonly<Record<string, never>>
     readonly result: CloudPlan
   }
+  /** Set this team's cleanup numbers (a team admin; each within the plan's limit, a worked-in window never past the plan's) and whether you get the email heads-up before one of your machines is deleted. cloud.plan.get answers the settings in force as `retention`. */
+  readonly "cloud.retention.set": {
+    readonly params: {
+      readonly settings?: CloudRetentionOverrides | null
+      readonly email_heads_up?: boolean
+    }
+    readonly result: {
+      readonly changed: boolean
+    }
+  }
   /** Open the rescue shell: a wire stream id the client opens as a WebSocket (contract 2.6). Works when the VM daemon is down and for classic machines. */
   readonly "cloud.shell.open": {
     readonly params: {
@@ -1848,6 +2577,44 @@ export interface CloudOps {
       readonly machine: CloudMachine
     }
   }
+  /** Request an expiring burst through the team's Cloud provider. Each slot reports whether its create was accepted. Agent principals are refused; the client asks a person first. */
+  readonly "cloud.surge.create": {
+    readonly params: {
+      readonly count: number
+      readonly ttl_seconds: number
+    }
+    readonly result: CloudSurgeReceipt
+  }
+  /** Estimate a bounded Cloud capacity burst at the current running list rate and report whether the team can request it. */
+  readonly "cloud.surge.preview": {
+    readonly params: {
+      readonly count: number
+      readonly ttl_seconds: number
+    }
+    readonly result: CloudSurgePreview
+  }
+  /** The team's Cloud usage so far this month (awake vCPU and memory, disk held while paused), its price from the billing owner, and whether a payment method is on file. */
+  readonly "cloud.usage.current": {
+    readonly params: Readonly<Record<string, never>>
+    readonly result: CloudUsageCurrent
+  }
+  /** Send a durable APNs attention notification for a Cloud chat question, permission request, or completed turn. The HTTP request has no idempotency key; event_id is the stable replay key: a duplicate event_id and payload replays the original result, while reusing event_id with a different payload is an idempotency conflict. VM installs only (kind vm, grant vm-self, its own bound machine). */
+  readonly "cloud.vm.attention.emit": {
+    readonly params: {
+      readonly machine: MachineId
+      readonly event_id: string
+      readonly kind: "question" | "permission" | "done"
+      readonly session: string
+      readonly title: string
+      readonly body?: string
+      readonly occurred_at: number
+    }
+    readonly result: {
+      readonly delivered: boolean
+      readonly replayed: boolean
+      readonly correlation_id?: string
+    }
+  }
   /** Send one event to the team's subscribers as the ephemeral team event cloud.machine.event (never stored). v1 kinds only; data per kind, at most 4 KB, URL query strings and fragments removed; 10/s, burst 50 per install. No idempotency key: a report or event is a fresh fact and nothing replays. VM installs only (kind vm, grant vm-self, its own bound machine). */
   readonly "cloud.vm.event.emit": {
     readonly params: {
@@ -1858,6 +2625,83 @@ export interface CloudOps {
     }
     readonly result: {
       readonly delivered: boolean
+    }
+  }
+  /** Keep this machine awake for N hours (at most 24): no idle or backstop pause until then, billed at its size while it runs; 0 hours ends it. A person's pause still pauses it. No idempotency key: a report or event is a fresh fact and nothing replays. VM installs only (kind vm, grant vm-self, its own bound machine). */
+  readonly "cloud.vm.machine.keep_warm": {
+    readonly params: {
+      readonly machine: MachineId
+      readonly hours: number | "Infinity" | "-Infinity" | "NaN"
+      readonly for: string
+    }
+    readonly result: {
+      readonly outcome: "kept" | "ended" | "refused"
+      readonly message: string
+      readonly machine: string
+      readonly until?: number
+      readonly usd_per_hour?: number | "Infinity" | "-Infinity" | "NaN"
+      readonly code?: string
+    }
+  }
+  /** Ask for more capacity for the work this machine runs: grows it live within the creator's plan, or says what it takes (over the plan, a kind not offered); past one machine, makes a fan-out of K machines and answers its handle (each machine's id). Never waits for a machine to be ready. No idempotency key: a report or event is a fresh fact and nothing replays. VM installs only (kind vm, grant vm-self, its own bound machine). */
+  readonly "cloud.vm.machine.request": {
+    readonly params: {
+      readonly machine: MachineId
+      readonly vcpu: number
+      readonly mem_gib?: number
+      readonly fanout?: number
+      readonly kind?: "linux" | "mac" | "gpu"
+      readonly for: string
+      readonly until?: string
+    }
+    readonly result: {
+      readonly outcome: "fits" | "grow" | "over_plan" | "fanout" | "unavailable" | "refused"
+      readonly message: string
+      readonly machine: string
+      readonly size?: {
+        readonly name?: string
+        readonly vcpu: number | "Infinity" | "-Infinity" | "NaN"
+        readonly mem_gib: number | "Infinity" | "-Infinity" | "NaN"
+      }
+      readonly code?: string
+      readonly fanout?: {
+        readonly handle: string
+        readonly width: number | "Infinity" | "-Infinity" | "NaN"
+        readonly each: {
+          readonly name?: string
+          readonly vcpu: number | "Infinity" | "-Infinity" | "NaN"
+          readonly mem_gib: number | "Infinity" | "-Infinity" | "NaN"
+        }
+        readonly slots: ReadonlyArray<{
+          readonly index: number | "Infinity" | "-Infinity" | "NaN"
+          readonly status: "created" | "refused" | "unconfirmed"
+          readonly machine?: string
+          readonly code?: string
+          readonly message?: string
+        }>
+      }
+      readonly upgrade_plan?: string
+    }
+  }
+  /** Read the bound VM's current receiving identities and daemon/SSH permissions, joined to original live install grants, team policy and Native service rules. The lease is at most 120 seconds and never outlives an included grant; admit_until, when present, lets the receiver keep this policy through a failed renewal for at most one hour after checked_at. This hidden VM-only read does not activate a listener or mint a dial credential. VM installs only (kind vm, grant vm-self, its own bound machine). */
+  readonly "cloud.vm.network_policy": {
+    readonly params: {
+      readonly machine: MachineId
+    }
+    readonly result: CloudVmNetworkPolicyView
+  }
+  /** Record the bound VM's receiver incarnation. read takes only machine and phase; begin needs expected generation and a 32-hex attempt ID; ready/end need expected generation. Begin/ready require running; retirement remains available through park. Retries preserve terminal state. No idempotency key: every call rechecks current VM authority instead of replaying a response. VM installs only (kind vm, grant vm-self, own bound machine). Listener and token consumers require separate wiring. */
+  readonly "cloud.vm.receiver.lifecycle": {
+    readonly params: {
+      readonly machine: MachineId
+      readonly phase: "read" | "begin" | "ready" | "end"
+      readonly expected?: string
+      readonly attempt?: string
+    }
+    readonly result: {
+      readonly machine: MachineId
+      readonly generation: string
+      readonly phase: "idle" | "starting" | "ready" | "stopped"
     }
   }
   /** The VM's own machine record (the public machine view). VM installs only (kind vm, grant vm-self, its own bound machine). */
@@ -2460,6 +3304,39 @@ export interface CloudOps {
       readonly next_cursor: string | null
     }
   }
+  /** A cloud group's members and their roles (any member of the group reads it). */
+  readonly "group.members.list": {
+    readonly params: {
+      readonly group: GroupId
+    }
+    readonly result: {
+      readonly group: GroupId
+      readonly members: ReadonlyArray<CloudGroupMember>
+    }
+  }
+  /** Remove someone from a cloud group (its owners; any member may remove themselves). The last owner cannot leave. Their access ends with this op. */
+  readonly "group.members.remove": {
+    readonly params: {
+      readonly group: GroupId
+      readonly user: UserId
+    }
+    readonly result: {
+      readonly group: GroupId
+      readonly members: ReadonlyArray<CloudGroupMember>
+    }
+  }
+  /** Add a team member to a cloud group, or change their role (owner, edit or view). The group's owners only; only members of the team who can use its resources (not guests) can be added. The last owner cannot be demoted. */
+  readonly "group.members.set": {
+    readonly params: {
+      readonly group: GroupId
+      readonly user: UserId
+      readonly role: "owner" | "edit" | "view"
+    }
+    readonly result: {
+      readonly group: GroupId
+      readonly members: ReadonlyArray<CloudGroupMember>
+    }
+  }
   /** Rename a cloud group (its owner only). */
   readonly "group.rename": {
     readonly params: {
@@ -2549,6 +3426,28 @@ export interface CloudOps {
     readonly result: {
       readonly host: HostId
       readonly network: ServerNetworkBinding
+    }
+  }
+  /** Read the calling host's current directed Native peer policy with a fresh install-key proof. Peers are joined to live backend hosts, owners, installs and original grants; unmatched peers grant no access. This bounded identity snapshot is not a dial credential or a serving-role activation. Receivers still need current authority and service authentication. */
+  readonly "host.network.policy": {
+    readonly params: {
+      readonly host: HostId
+      readonly proof: ServerNetworkProof
+    }
+    readonly result: HostNetworkPolicyView
+  }
+  /** Discover the configured Native origin and canonical team tenant for an active client install with read and mutate-own grants. Verify the requested mesh or select the tenant's sole mesh. This read creates no tenant, mesh, device or serving grant and returns no service credential. */
+  readonly "host.network.target": {
+    readonly params: {
+      readonly mesh?: NativeMeshId
+    }
+    readonly result: {
+      readonly team: TeamId
+      readonly tenant: NativeTenantId
+      readonly project: string
+      readonly origin: string
+      readonly mesh: NativeMeshId
+      readonly ipv4_cidr: string
     }
   }
   /** Remove a host from the team directory (its owner or a team admin). */
@@ -2669,6 +3568,21 @@ export interface CloudOps {
     readonly params: Readonly<Record<string, never>>
     readonly result: Install
   }
+  /** Approve, allow once, a Cloud request your own session confirmed, by its request id: refused unless it holds exactly that op and params, pending, posted by that team's Cloud. Answers the approved run's reply when it ends within the wait. */
+  readonly "integration.approval.approve": {
+    readonly params: {
+      readonly request: string
+      readonly op: string
+      readonly params: unknown
+      readonly team: TeamId
+    }
+    readonly result: {
+      readonly request: string
+      readonly answered: "here" | "elsewhere"
+      readonly state?: string
+      readonly reply?: unknown
+    }
+  }
   /** Read a provider op that waits for your approval (G8): the op, target, summary, full parameters and the digest the feed request shows. Parameters are deleted when the request ends. Only your own session reads it. */
   readonly "integration.approval.get": {
     readonly params: {
@@ -2694,19 +3608,46 @@ export interface CloudOps {
       readonly code?: string
       readonly installation_id?: string
       readonly setup_action?: string
+      readonly actions_oidc?: string
     }
-    readonly result: Connection
+    readonly result: {
+      readonly id: ConnectionId
+      readonly owner: TeamId
+      readonly created_by: UserId
+      readonly provider: IntegrationProvider
+      readonly account: {
+        readonly key: string
+        readonly name: string
+        readonly url?: string
+      } | null
+      readonly scopes_requested: ReadonlyArray<string>
+      readonly scopes_granted: ReadonlyArray<string>
+      readonly status: ConnectionStatus
+      readonly status_detail?: string
+      readonly sharing: "private" | "team"
+      readonly resources?: {
+        readonly repos: ReadonlyArray<string> | null
+        readonly linked_by_github_id?: number
+      }
+      readonly created_at: number
+      readonly updated_at: number
+      readonly return_to?: string
+      readonly configure_url?: string
+    }
   }
-  /** Start connecting a provider account: returns a pending connection and the provider URL a human opens to approve it. */
+  /** Start connecting a provider account: returns a pending connection and the provider URL a human opens to approve it, or connected when a connection already covers the GitHub repository asked for. */
   readonly "integration.connect": {
     readonly params: {
       readonly provider: IntegrationProvider
       readonly scopes?: ReadonlyArray<string>
       readonly sharing?: "private" | "team"
+      readonly repo?: string
+      readonly return_to?: string
     }
     readonly result: {
       readonly connection: Connection
-      readonly authorize_url: string
+      readonly authorize_url?: string
+      readonly connected?: true
     }
   }
   /** List the team's connections the caller may use (no secrets) and which providers this deployment can connect. */
@@ -2735,6 +3676,7 @@ export interface CloudOps {
         readonly require_org_admin?: boolean
         readonly repo_allowlist?: ReadonlyArray<RepoPattern> | null
         readonly allow_workflows?: boolean
+        readonly allow_personal_login_proxy?: boolean
       }
     }
     readonly result: TeamIntegrationPolicy
@@ -3120,6 +4062,13 @@ export interface CloudOps {
       readonly network?: ServerNetworkReservation
     }
   }
+  /** Make a 10-minute, single-use invite code that a new machine types (`cmux pair CODE`) to ask to join the team. Only the person who made it can approve that machine, after comparing its four words; making another invite voids this one. Origin user only. */
+  readonly "server.pair.invite": {
+    readonly params: {
+      readonly team: TeamId
+    }
+    readonly result: PairingInvite
+  }
   /** Show what a pending pairing code would add: the server's name, platform, key thumbprint and location. */
   readonly "server.pair.preview": {
     readonly params: {
@@ -3146,7 +4095,7 @@ export interface CloudOps {
     }
     readonly result: unknown
   }
-  /** Fetch the issuer's OpenID discovery document and activate the connection (owners and admins). Needs the secret and every domain verified by this team. */
+  /** Activate the connection (owners and admins). OIDC: fetches the issuer's discovery document and needs the secret. SAML: needs a valid IdP certificate. Both need every domain verified by this team. */
   readonly "sso.connection.activate": {
     readonly params: {
       readonly connection: SsoConnectionId
@@ -3160,6 +4109,20 @@ export interface CloudOps {
       readonly client_id: string
       readonly domains: ReadonlyArray<EmailDomain>
       readonly scopes?: ReadonlyArray<string>
+      readonly jit?: {
+        readonly enabled: boolean
+        readonly default_role: "member" | "admin"
+      }
+    }
+    readonly result: SsoConnection
+  }
+  /** Create a SAML 2.0 connection in draft (owners and admins) from the IdP's entity id, sign-on URL and signing certificate. Give the IdP the SP metadata at /v1/sso/saml/metadata/{team}/{connection}, then activate it. */
+  readonly "sso.connection.create_saml": {
+    readonly params: {
+      readonly idp_entity_id: string
+      readonly sso_url: string
+      readonly certificates: ReadonlyArray<PemCertificate>
+      readonly domains: ReadonlyArray<EmailDomain>
       readonly jit?: {
         readonly enabled: boolean
         readonly default_role: "member" | "admin"
@@ -3394,6 +4357,36 @@ export interface CloudOps {
       readonly accepted_at: number
     }
   }
+  /** Remove the team's shared key for an agent (owners and admins). Members' Cloud machines go back to their own keys. */
+  readonly "team.agent_key.remove": {
+    readonly params: {
+      readonly agent: TeamAgentKeyAgent
+    }
+    readonly result: {
+      readonly agent: TeamAgentKeyAgent
+      readonly removed: boolean
+    }
+  }
+  /** Add or replace the team's shared key for an agent (owners and admins, in a person's session). Cloud machines of the team use it instead of members' own keys. The key is never returned. */
+  readonly "team.agent_key.set": {
+    readonly params: {
+      readonly agent: TeamAgentKeyAgent
+      readonly kind: TeamAgentKeyKind
+      readonly secret: string
+    }
+    readonly result: TeamAgentKeyState
+  }
+  /** Whether the team has a shared key for each agent (members). Never returns a key. */
+  readonly "team.agent_key.status": {
+    readonly params: {
+      readonly team?: TeamId
+    }
+    readonly result: {
+      readonly team: TeamId
+      readonly can_manage: boolean
+      readonly agents: ReadonlyArray<TeamAgentKeyState>
+    }
+  }
   /** Monthly AI spending limits: the team default, your own limit and spend this month, and when they reset. Team admins and billing members also get every member's limit and spend, and the team's usage this period against its included amount. */
   readonly "team.ai_limit.get": {
     readonly params: {
@@ -3590,6 +4583,21 @@ export interface CloudOps {
       readonly removed: boolean
     }
   }
+  /** The team's members policy for model connections (members): whether members' own connections serve their Cloud threads, and whether they choose what happens when one runs out. */
+  readonly "team.models_policy.get": {
+    readonly params: {
+      readonly team?: TeamId
+    }
+    readonly result: TeamModelsPolicyState
+  }
+  /** Change the team's members policy for model connections (owners and admins, in a person's session). A field left out keeps its value. */
+  readonly "team.models_policy.set": {
+    readonly params: {
+      readonly own_connections?: boolean
+      readonly choose_runout?: boolean
+    }
+    readonly result: TeamModelsPolicyState
+  }
   /** Read the team policy (current or a retained past version). Every member may read it; clients apply its device-scoped keys. */
   readonly "team.policy.get": {
     readonly params: {
@@ -3630,6 +4638,47 @@ export interface CloudOps {
       readonly reason?: string
     }
     readonly result: TeamPolicy
+  }
+  /** Remove the team's own sandbox provider key (owners and admins). New sandboxes go back to the deployment's key. */
+  readonly "team.provider_key.remove": {
+    readonly params: {
+      readonly provider: TeamProviderKeyProvider
+    }
+    readonly result: {
+      readonly provider: TeamProviderKeyProvider
+      readonly removed: boolean
+    }
+  }
+  /** Add or replace the team's own sandbox provider key (owners and admins, in a person's session). The team's sandboxes on that provider run on this key instead of the deployment's. The key is never returned. */
+  readonly "team.provider_key.set": {
+    readonly params: {
+      readonly provider: TeamProviderKeyProvider
+      readonly secret: string
+    }
+    readonly result: TeamProviderKeyState
+  }
+  /** Whether the team has its own key for each sandbox provider (members). Never returns a key. */
+  readonly "team.provider_key.status": {
+    readonly params: {
+      readonly team?: TeamId
+    }
+    readonly result: {
+      readonly team: TeamId
+      readonly can_manage: boolean
+      readonly providers: ReadonlyArray<TeamProviderKeyState>
+    }
+  }
+  /** Check the team's stored key with one read-only call to the provider (owners and admins). Says whether the provider accepted it, never the key. */
+  readonly "team.provider_key.test": {
+    readonly params: {
+      readonly provider: TeamProviderKeyProvider
+    }
+    readonly result: {
+      readonly provider: TeamProviderKeyProvider
+      readonly ok: boolean
+      readonly status: number | null
+      readonly message: string
+    }
   }
   /** Set the title, status (open or resolved) or owner of the thread of a top-level message; any participant, a chief too. An empty title or owner clears it; the owner is a current participant. A new reply reopens a resolved thread. */
   readonly "thread.update": {
@@ -3683,14 +4732,16 @@ export interface CloudOps {
       readonly client_public_key: string
     }
   }
-  /** Set the team's own monthly hard cap for automations (team admins). The cap in force is the lower of it and the deployment ceiling. */
+  /** Set the team's own monthly hard cap (team admins): `cap_usd` as a total (for automations, the lower of it and the deployment ceiling), or `overage_usd` past the plan's pool (null = overage off). */
   readonly "usage.cap.set": {
     readonly params: {
-      readonly cap_usd: number | "Infinity" | "-Infinity" | "NaN" | null
+      readonly cap_usd?: number | "Infinity" | "-Infinity" | "NaN" | null
+      readonly overage_usd?: number | "Infinity" | "-Infinity" | "NaN" | null
     }
     readonly result: {
       readonly owner: TeamId | null
       readonly team_cap_usd: number | "Infinity" | "-Infinity" | "NaN" | null
+      readonly overage_usd?: number | "Infinity" | "-Infinity" | "NaN" | null
     }
   }
   /** This month's automation usage of the caller's team, its cost estimate and the hard cap that stops runs. */
@@ -3759,220 +4810,263 @@ export interface CloudOps {
 
 export type CloudOpName = keyof CloudOps
 
-/** Routing metadata: mutations go to /v1/ops with an idempotency key, reads to /v1/read. */
+/** Routing metadata: mutations go to /v1/ops (keyed unless idempotency is none), reads to /v1/read. */
 export const cloudOpMeta = {
-  "automation.create": { class: "mutation", owner: "cloud:SchedulerDO", risk: "mutate-shared" },
-  "automation.delete": { class: "mutation", owner: "cloud:SchedulerDO", risk: "destructive" },
-  "automation.deploy": { class: "mutation", owner: "cloud:SchedulerDO", risk: "execute" },
-  "automation.get": { class: "read", owner: "cloud:SchedulerDO", risk: "read" },
-  "automation.list": { class: "read", owner: "cloud:SchedulerDO", risk: "read" },
-  "automation.run": { class: "mutation", owner: "cloud:SchedulerDO", risk: "execute" },
-  "automation.runs.list": { class: "read", owner: "cloud:SchedulerDO", risk: "read" },
-  "automation.settings.get": { class: "read", owner: "cloud:SchedulerDO", risk: "read" },
-  "automation.settings.set": { class: "mutation", owner: "cloud:SchedulerDO", risk: "mutate-shared" },
-  "automation.update": { class: "mutation", owner: "cloud:SchedulerDO", risk: "mutate-shared" },
-  "automation.webhook.get": { class: "read", owner: "cloud:SchedulerDO", risk: "read" },
-  "calendar.calendars.list": { class: "read", owner: "cloud:ConnectionDO", risk: "read" },
-  "calendar.event.create": { class: "mutation", owner: "cloud:ConnectionDO", risk: "send-external" },
-  "calendar.event.respond": { class: "mutation", owner: "cloud:ConnectionDO", risk: "send-external" },
-  "calendar.events.list": { class: "read", owner: "cloud:ConnectionDO", risk: "read" },
-  "chief.archive": { class: "mutation", owner: "cloud:UserDO", risk: "destructive" },
-  "chief.create": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "chief.delete": { class: "mutation", owner: "cloud:UserDO", risk: "destructive" },
-  "chief.list": { class: "read", owner: "cloud:UserDO", risk: "read" },
-  "chief.update": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "cloud.billing.checkout": { class: "mutation", owner: "cloud:CloudDO", risk: "money" },
-  "cloud.environment.boot": { class: "mutation", owner: "cloud:CloudDO", risk: "money" },
-  "cloud.environment.build": { class: "mutation", owner: "cloud:CloudDO", risk: "money" },
-  "cloud.environment.delete": { class: "mutation", owner: "cloud:CloudDO", risk: "destructive" },
-  "cloud.environment.list": { class: "read", owner: "cloud:CloudDO", risk: "read" },
-  "cloud.environment.set": { class: "mutation", owner: "cloud:CloudDO", risk: "mutate-shared" },
-  "cloud.machine.connect_info": { class: "read", owner: "cloud:CloudDO", risk: "read" },
-  "cloud.machine.create": { class: "mutation", owner: "cloud:CloudDO", risk: "money" },
-  "cloud.machine.delete": { class: "mutation", owner: "cloud:CloudDO", risk: "destructive" },
-  "cloud.machine.get": { class: "read", owner: "cloud:CloudDO", risk: "read" },
-  "cloud.machine.idle_policy.set": { class: "mutation", owner: "cloud:CloudDO", risk: "mutate-shared" },
-  "cloud.machine.link_token": { class: "mutation", owner: "cloud:CloudDO", risk: "execute" },
-  "cloud.machine.list": { class: "read", owner: "cloud:CloudDO", risk: "read" },
-  "cloud.machine.pause": { class: "mutation", owner: "cloud:CloudDO", risk: "mutate-shared" },
-  "cloud.machine.rename": { class: "mutation", owner: "cloud:CloudDO", risk: "mutate-shared" },
-  "cloud.machine.resize": { class: "mutation", owner: "cloud:CloudDO", risk: "money" },
-  "cloud.machine.start": { class: "mutation", owner: "cloud:CloudDO", risk: "mutate-shared" },
-  "cloud.machine.upgrade": { class: "mutation", owner: "cloud:CloudDO", risk: "execute" },
-  "cloud.migration.start": { class: "mutation", owner: "cloud:CloudDO", risk: "mutate-own" },
-  "cloud.migration.status": { class: "read", owner: "cloud:CloudDO", risk: "read" },
-  "cloud.plan.get": { class: "read", owner: "cloud:CloudDO", risk: "read" },
-  "cloud.shell.open": { class: "mutation", owner: "cloud:CloudDO", risk: "execute" },
-  "cloud.snapshot.create": { class: "mutation", owner: "cloud:CloudDO", risk: "money" },
-  "cloud.snapshot.delete": { class: "mutation", owner: "cloud:CloudDO", risk: "destructive" },
-  "cloud.snapshot.list": { class: "read", owner: "cloud:CloudDO", risk: "read" },
-  "cloud.snapshot.restore": { class: "mutation", owner: "cloud:CloudDO", risk: "money" },
-  "cloud.vm.event.emit": { class: "mutation", owner: "cloud:CloudDO", risk: "execute" },
-  "cloud.vm.self.get": { class: "read", owner: "cloud:CloudDO", risk: "read" },
-  "cloud.vm.status.report": { class: "mutation", owner: "cloud:CloudDO", risk: "execute" },
-  "conversation.create": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "conversation.history": { class: "read", owner: "cloud:ConversationDO", risk: "read" },
-  "conversation.import": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "conversation.import.commit": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "conversation.members": { class: "read", owner: "cloud:ConversationDO", risk: "read" },
-  "conversation.settings.set": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "conversation.snapshot": { class: "read", owner: "cloud:ConversationDO", risk: "read" },
-  "conversation.thread": { class: "read", owner: "cloud:ConversationDO", risk: "read" },
-  "dm.open": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "domain.claim": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "domain.list": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "domain.release": { class: "mutation", owner: "cloud:TeamDO", risk: "destructive" },
-  "domain.verify": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "feed.adopt": { class: "mutation", owner: "cloud:FeedDO", risk: "mutate-own" },
-  "feed.adopt.cancel": { class: "mutation", owner: "cloud:FeedDO", risk: "mutate-own" },
-  "feed.answer": { class: "mutation", owner: "cloud:FeedDO", risk: "mutate-own" },
-  "feed.archive": { class: "mutation", owner: "cloud:FeedDO", risk: "mutate-own" },
-  "feed.cancel": { class: "mutation", owner: "cloud:FeedDO", risk: "mutate-own" },
-  "feed.counts": { class: "read", owner: "cloud:FeedDO", risk: "read" },
-  "feed.get": { class: "read", owner: "cloud:FeedDO", risk: "read" },
-  "feed.kinds": { class: "read", owner: "cloud:FeedDO", risk: "read" },
-  "feed.list": { class: "read", owner: "cloud:FeedDO", risk: "read" },
-  "feed.post": { class: "mutation", owner: "cloud:FeedDO", risk: "mutate-own" },
-  "feed.prefs.set": { class: "mutation", owner: "cloud:FeedDO", risk: "mutate-own" },
-  "feed.read": { class: "mutation", owner: "cloud:FeedDO", risk: "mutate-own" },
-  "feed.seen": { class: "mutation", owner: "cloud:FeedDO", risk: "mutate-own" },
-  "feed.snooze": { class: "mutation", owner: "cloud:FeedDO", risk: "mutate-own" },
-  "feed.unarchive": { class: "mutation", owner: "cloud:FeedDO", risk: "mutate-own" },
-  "firewall.create": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "firewall.delete": { class: "mutation", owner: "cloud:UserDO", risk: "destructive" },
-  "firewall.get": { class: "read", owner: "cloud:UserDO", risk: "read" },
-  "firewall.list": { class: "read", owner: "cloud:UserDO", risk: "read" },
-  "github.issue.comment": { class: "mutation", owner: "cloud:ConnectionDO", risk: "send-external" },
-  "grant.create": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "grant.revoke": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "group.add_workspace": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-own" },
-  "group.archive": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-own" },
-  "group.create": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-own" },
-  "group.get": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "group.list": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "group.rename": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-own" },
-  "home.requests.list": { class: "read", owner: "cloud:ConversationDO", risk: "read" },
-  "home.search": { class: "read", owner: "cloud:planetscale", risk: "read" },
-  "home.settings.set": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "host.enroll": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "host.network.bind": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-own" },
-  "host.remove": { class: "mutation", owner: "cloud:TeamDO", risk: "destructive" },
-  "host.replica.purge": { class: "mutation", owner: "cloud:TeamDO", risk: "destructive" },
-  "inbox.archive": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "inbox.dm_peer": { class: "read", owner: "cloud:UserDO", risk: "read" },
-  "inbox.list": { class: "read", owner: "cloud:UserDO", risk: "read" },
-  "inbox.mark_unread": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "inbox.mute": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "inbox.pin": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "install.list": { class: "read", owner: "cloud:UserDO", risk: "read" },
-  "install.register": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "install.rename": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "install.revoke": { class: "mutation", owner: "cloud:UserDO", risk: "destructive" },
-  "install.sign_out": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "integration.approval.get": { class: "read", owner: "cloud:ConnectionDO", risk: "read" },
-  "integration.complete": { class: "mutation", owner: "cloud:ConnectionDO", risk: "mutate-shared" },
-  "integration.connect": { class: "mutation", owner: "cloud:ConnectionDO", risk: "mutate-shared" },
-  "integration.list": { class: "read", owner: "cloud:ConnectionDO", risk: "read" },
-  "integration.policy.get": { class: "read", owner: "cloud:ConnectionDO", risk: "read" },
-  "integration.policy.set": { class: "mutation", owner: "cloud:ConnectionDO", risk: "mutate-shared" },
-  "integration.revoke": { class: "mutation", owner: "cloud:ConnectionDO", risk: "destructive" },
-  "invite.accept": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-own" },
-  "invite.accept_verified": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-own" },
-  "invite.approve_join": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "invite.create": { class: "mutation", owner: "cloud:ConversationDO", risk: "send-external" },
-  "invite.revoke": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "linear.issue.create": { class: "mutation", owner: "cloud:ConnectionDO", risk: "mutate-shared" },
-  "linear.teams.list": { class: "read", owner: "cloud:ConnectionDO", risk: "read" },
-  "mail.get": { class: "read", owner: "cloud:ConnectionDO", risk: "read" },
-  "mail.modify": { class: "mutation", owner: "cloud:ConnectionDO", risk: "mutate-own" },
-  "mail.search": { class: "read", owner: "cloud:ConnectionDO", risk: "read" },
-  "mail.send": { class: "mutation", owner: "cloud:ConnectionDO", risk: "send-external" },
-  "mail.thread.get": { class: "read", owner: "cloud:ConnectionDO", risk: "read" },
-  "mail.threads.peek": { class: "read", owner: "cloud:ConnectionDO", risk: "read" },
-  "message.edit": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-own" },
-  "message.retract": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-own" },
-  "message.send": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "mux.ack": { class: "mutation", owner: "cloud:MuxDO", risk: "mutate-own" },
-  "mux.configure": { class: "mutation", owner: "cloud:MuxDO", risk: "mutate-own" },
-  "network.list": { class: "read", owner: "cloud:UserDO", risk: "read" },
-  "ownership.transfer": { class: "mutation", owner: "cloud:ConversationDO", risk: "destructive" },
-  "participant.avatar.get": { class: "read", owner: "cloud:UserDO", risk: "read" },
-  "participant.avatar.set": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "participants.add": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "participants.remove": { class: "mutation", owner: "cloud:ConversationDO", risk: "destructive" },
-  "participants.set_role": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "participants.unban": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "push.target.register": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "push.target.remove": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "reaction.add": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "reaction.remove": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-own" },
-  "read_cursor.set": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-own" },
-  "request.dismiss": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-own" },
-  "run.get": { class: "read", owner: "cloud:SchedulerDO", risk: "read" },
-  "run.list": { class: "read", owner: "cloud:SchedulerDO", risk: "read" },
-  "server.network.confirm": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-own" },
-  "server.pair.approve": { class: "mutation", owner: "cloud:PairingDO", risk: "mutate-shared" },
-  "server.pair.preview": { class: "read", owner: "cloud:PairingDO", risk: "read" },
-  "server.revoke": { class: "mutation", owner: "cloud:TeamDO", risk: "destructive" },
-  "slack.post_as_bot": { class: "mutation", owner: "cloud:ConnectionDO", risk: "send-external" },
-  "sso.connection.activate": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "sso.connection.create": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "sso.connection.disable": { class: "mutation", owner: "cloud:TeamDO", risk: "destructive" },
-  "sso.connection.list": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "sso.connection.set_secret": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "team_vm.accounts": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "team_vm.ensure_awake": { class: "mutation", owner: "cloud:TeamVmDO", risk: "mutate-shared" },
-  "team_vm.journal.append": { class: "mutation", owner: "cloud:TeamVmDO", risk: "mutate-own" },
-  "team_vm.journal.high_water": { class: "read", owner: "cloud:TeamVmDO", risk: "read" },
-  "team_vm.journal.read": { class: "read", owner: "cloud:TeamVmDO", risk: "read" },
-  "team_vm.lease.release": { class: "mutation", owner: "cloud:TeamVmDO", risk: "mutate-own" },
-  "team_vm.rebuild": { class: "mutation", owner: "cloud:TeamDO", risk: "destructive" },
-  "team_vm.retired.delete": { class: "mutation", owner: "cloud:TeamDO", risk: "destructive" },
-  "team_vm.retired.export": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "team_vm.ssh_ca": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "team_vm.ssh_ca.rotate": { class: "mutation", owner: "cloud:TeamDO", risk: "destructive" },
-  "team_vm.ssh_cert": { class: "mutation", owner: "cloud:TeamDO", risk: "execute" },
-  "team_vm.ssh_cert.challenge": { class: "mutation", owner: "cloud:TeamDO", risk: "execute" },
-  "team_vm.ssh_cert.revoke": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "team_vm.status": { class: "read", owner: "cloud:TeamVmDO", risk: "read" },
-  "team_vm.taint.accept": { class: "mutation", owner: "cloud:TeamDO", risk: "destructive" },
-  "team.ai_limit.get": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "team.ai_limit.member.set": { class: "mutation", owner: "cloud:TeamDO", risk: "money" },
-  "team.ai_limit.set": { class: "mutation", owner: "cloud:TeamDO", risk: "money" },
-  "team.audit.list": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "team.device.compliance": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "team.device.enroll": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-own" },
-  "team.device.policy": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "team.device.release": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-own" },
-  "team.device.report_status": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-own" },
-  "team.directory": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "team.enrollment_token.create": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "team.enrollment_token.list": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "team.enrollment_token.revoke": { class: "mutation", owner: "cloud:TeamDO", risk: "destructive" },
-  "team.hosts.list": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "team.integration.release_lock": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "team.members.list": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "team.members.remove": { class: "mutation", owner: "cloud:TeamDO", risk: "destructive" },
-  "team.policy.get": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "team.policy.history": { class: "read", owner: "cloud:TeamDO", risk: "read" },
-  "team.policy.rollback": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "team.policy.update": { class: "mutation", owner: "cloud:TeamDO", risk: "mutate-shared" },
-  "thread.update": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "title.set": { class: "mutation", owner: "cloud:ConversationDO", risk: "mutate-shared" },
-  "tunnel.attach": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "tunnel.detach": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "tunnel.rotate-key": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "usage.cap.set": { class: "mutation", owner: "cloud:UsageMeterDO", risk: "money" },
-  "usage.summary": { class: "read", owner: "cloud:UsageMeterDO", risk: "read" },
-  "user.ensure": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "user.presence_key.list": { class: "read", owner: "cloud:UserDO", risk: "read" },
-  "user.presence_key.revoke": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "user.teams.list": { class: "read", owner: "cloud:UserDO", risk: "read" },
-  "user.text_confirm.get": { class: "read", owner: "cloud:UserDO", risk: "read" },
-  "user.text_confirm.level.set": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "user.text_confirm.lower": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-  "user.text_confirm.lower.challenge": { class: "mutation", owner: "cloud:UserDO", risk: "mutate-own" },
-} as const satisfies Record<CloudOpName, { class: "read" | "mutation"; owner: string; risk: string }>
+  "appkv.delete": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "appkv.list": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
+  "appkv.set": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "automation.audit.list": { class: "read", idempotency: "forbidden", owner: "cloud:SchedulerDO", risk: "read" },
+  "automation.create": { class: "mutation", idempotency: "required", owner: "cloud:SchedulerDO", risk: "mutate-shared" },
+  "automation.delete": { class: "mutation", idempotency: "required", owner: "cloud:SchedulerDO", risk: "destructive" },
+  "automation.deploy": { class: "mutation", idempotency: "required", owner: "cloud:SchedulerDO", risk: "execute" },
+  "automation.get": { class: "read", idempotency: "forbidden", owner: "cloud:SchedulerDO", risk: "read" },
+  "automation.import": { class: "mutation", idempotency: "required", owner: "cloud:SchedulerDO", risk: "mutate-shared" },
+  "automation.list": { class: "read", idempotency: "forbidden", owner: "cloud:SchedulerDO", risk: "read" },
+  "automation.run": { class: "mutation", idempotency: "required", owner: "cloud:SchedulerDO", risk: "execute" },
+  "automation.runs.list": { class: "read", idempotency: "forbidden", owner: "cloud:SchedulerDO", risk: "read" },
+  "automation.secret.list": { class: "read", idempotency: "forbidden", owner: "cloud:SchedulerDO", risk: "read" },
+  "automation.secret.remove": { class: "mutation", idempotency: "required", owner: "cloud:SchedulerDO", risk: "destructive" },
+  "automation.secret.set": { class: "mutation", idempotency: "required", owner: "cloud:SchedulerDO", risk: "mutate-shared" },
+  "automation.settings.get": { class: "read", idempotency: "forbidden", owner: "cloud:SchedulerDO", risk: "read" },
+  "automation.settings.set": { class: "mutation", idempotency: "required", owner: "cloud:SchedulerDO", risk: "mutate-shared" },
+  "automation.teleport.abort": { class: "mutation", idempotency: "required", owner: "cloud:SchedulerDO", risk: "mutate-shared" },
+  "automation.teleport.begin": { class: "mutation", idempotency: "required", owner: "cloud:SchedulerDO", risk: "mutate-shared" },
+  "automation.teleport.complete": { class: "mutation", idempotency: "required", owner: "cloud:SchedulerDO", risk: "mutate-shared" },
+  "automation.update": { class: "mutation", idempotency: "required", owner: "cloud:SchedulerDO", risk: "mutate-shared" },
+  "automation.webhook.get": { class: "read", idempotency: "forbidden", owner: "cloud:SchedulerDO", risk: "read" },
+  "calendar.calendars.list": { class: "read", idempotency: "forbidden", owner: "cloud:ConnectionDO", risk: "read" },
+  "calendar.event.create": { class: "mutation", idempotency: "required", owner: "cloud:ConnectionDO", risk: "send-external" },
+  "calendar.event.respond": { class: "mutation", idempotency: "required", owner: "cloud:ConnectionDO", risk: "send-external" },
+  "calendar.events.list": { class: "read", idempotency: "forbidden", owner: "cloud:ConnectionDO", risk: "read" },
+  "channel.create": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "chief.archive": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "destructive" },
+  "chief.create": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "chief.delete": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "destructive" },
+  "chief.list": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
+  "chief.update": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "cloud.allotment.get": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.allotment.set": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
+  "cloud.billing.checkout": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
+  "cloud.environment.boot": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
+  "cloud.environment.build": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
+  "cloud.environment.delete": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "destructive" },
+  "cloud.environment.list": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.environment.set": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
+  "cloud.machine.archive_delete": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "destructive" },
+  "cloud.machine.board": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.machine.connect_info": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.machine.create": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
+  "cloud.machine.delete": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "destructive" },
+  "cloud.machine.get": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.machine.idle_policy.set": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
+  "cloud.machine.keep": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
+  "cloud.machine.link_token": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
+  "cloud.machine.list": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.machine.pause": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
+  "cloud.machine.rename": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
+  "cloud.machine.resize": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
+  "cloud.machine.start": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
+  "cloud.machine.upgrade": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "execute" },
+  "cloud.migration.start": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-own" },
+  "cloud.migration.status": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.plan.get": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.retention.set": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "mutate-shared" },
+  "cloud.shell.open": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "execute" },
+  "cloud.snapshot.create": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
+  "cloud.snapshot.delete": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "destructive" },
+  "cloud.snapshot.list": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.snapshot.restore": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
+  "cloud.surge.create": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
+  "cloud.surge.preview": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.usage.current": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.vm.attention.emit": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
+  "cloud.vm.event.emit": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
+  "cloud.vm.machine.keep_warm": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
+  "cloud.vm.machine.request": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
+  "cloud.vm.network_policy": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.vm.receiver.lifecycle": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
+  "cloud.vm.self.get": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.vm.status.report": { class: "mutation", idempotency: "none", owner: "cloud:CloudDO", risk: "execute" },
+  "conversation.create": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "conversation.history": { class: "read", idempotency: "forbidden", owner: "cloud:ConversationDO", risk: "read" },
+  "conversation.import": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "conversation.import.commit": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "conversation.members": { class: "read", idempotency: "forbidden", owner: "cloud:ConversationDO", risk: "read" },
+  "conversation.settings.set": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "conversation.snapshot": { class: "read", idempotency: "forbidden", owner: "cloud:ConversationDO", risk: "read" },
+  "conversation.thread": { class: "read", idempotency: "forbidden", owner: "cloud:ConversationDO", risk: "read" },
+  "dm.open": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "domain.claim": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "domain.list": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "domain.release": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "domain.verify": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "feed.adopt": { class: "mutation", idempotency: "required", owner: "cloud:FeedDO", risk: "mutate-own" },
+  "feed.adopt.cancel": { class: "mutation", idempotency: "required", owner: "cloud:FeedDO", risk: "mutate-own" },
+  "feed.answer": { class: "mutation", idempotency: "required", owner: "cloud:FeedDO", risk: "mutate-own" },
+  "feed.archive": { class: "mutation", idempotency: "required", owner: "cloud:FeedDO", risk: "mutate-own" },
+  "feed.cancel": { class: "mutation", idempotency: "required", owner: "cloud:FeedDO", risk: "mutate-own" },
+  "feed.counts": { class: "read", idempotency: "forbidden", owner: "cloud:FeedDO", risk: "read" },
+  "feed.get": { class: "read", idempotency: "forbidden", owner: "cloud:FeedDO", risk: "read" },
+  "feed.kinds": { class: "read", idempotency: "forbidden", owner: "cloud:FeedDO", risk: "read" },
+  "feed.list": { class: "read", idempotency: "forbidden", owner: "cloud:FeedDO", risk: "read" },
+  "feed.post": { class: "mutation", idempotency: "required", owner: "cloud:FeedDO", risk: "mutate-own" },
+  "feed.prefs.set": { class: "mutation", idempotency: "required", owner: "cloud:FeedDO", risk: "mutate-own" },
+  "feed.read": { class: "mutation", idempotency: "required", owner: "cloud:FeedDO", risk: "mutate-own" },
+  "feed.seen": { class: "mutation", idempotency: "required", owner: "cloud:FeedDO", risk: "mutate-own" },
+  "feed.snooze": { class: "mutation", idempotency: "required", owner: "cloud:FeedDO", risk: "mutate-own" },
+  "feed.unarchive": { class: "mutation", idempotency: "required", owner: "cloud:FeedDO", risk: "mutate-own" },
+  "firewall.create": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "firewall.delete": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "destructive" },
+  "firewall.get": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
+  "firewall.list": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
+  "github.issue.comment": { class: "mutation", idempotency: "required", owner: "cloud:ConnectionDO", risk: "send-external" },
+  "grant.create": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "grant.revoke": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "group.add_workspace": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
+  "group.archive": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
+  "group.create": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
+  "group.get": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "group.list": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "group.members.list": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "group.members.remove": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "group.members.set": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "group.rename": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
+  "home.requests.list": { class: "read", idempotency: "forbidden", owner: "cloud:ConversationDO", risk: "read" },
+  "home.search": { class: "read", idempotency: "forbidden", owner: "cloud:planetscale", risk: "read" },
+  "home.settings.set": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "host.enroll": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "host.network.bind": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
+  "host.network.policy": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "host.network.target": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "host.remove": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "host.replica.purge": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "inbox.archive": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "inbox.dm_peer": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
+  "inbox.list": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
+  "inbox.mark_unread": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "inbox.mute": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "inbox.pin": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "install.list": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
+  "install.register": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "install.rename": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "install.revoke": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "destructive" },
+  "install.sign_out": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "integration.approval.approve": { class: "mutation", idempotency: "required", owner: "cloud:FeedDO", risk: "mutate-own" },
+  "integration.approval.get": { class: "read", idempotency: "forbidden", owner: "cloud:ConnectionDO", risk: "read" },
+  "integration.complete": { class: "mutation", idempotency: "required", owner: "cloud:ConnectionDO", risk: "mutate-shared" },
+  "integration.connect": { class: "mutation", idempotency: "required", owner: "cloud:ConnectionDO", risk: "mutate-shared" },
+  "integration.list": { class: "read", idempotency: "forbidden", owner: "cloud:ConnectionDO", risk: "read" },
+  "integration.policy.get": { class: "read", idempotency: "forbidden", owner: "cloud:ConnectionDO", risk: "read" },
+  "integration.policy.set": { class: "mutation", idempotency: "required", owner: "cloud:ConnectionDO", risk: "mutate-shared" },
+  "integration.revoke": { class: "mutation", idempotency: "required", owner: "cloud:ConnectionDO", risk: "destructive" },
+  "invite.accept": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-own" },
+  "invite.accept_verified": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-own" },
+  "invite.approve_join": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "invite.create": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "send-external" },
+  "invite.revoke": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "linear.issue.create": { class: "mutation", idempotency: "required", owner: "cloud:ConnectionDO", risk: "mutate-shared" },
+  "linear.teams.list": { class: "read", idempotency: "forbidden", owner: "cloud:ConnectionDO", risk: "read" },
+  "mail.get": { class: "read", idempotency: "forbidden", owner: "cloud:ConnectionDO", risk: "read" },
+  "mail.modify": { class: "mutation", idempotency: "required", owner: "cloud:ConnectionDO", risk: "mutate-own" },
+  "mail.search": { class: "read", idempotency: "forbidden", owner: "cloud:ConnectionDO", risk: "read" },
+  "mail.send": { class: "mutation", idempotency: "required", owner: "cloud:ConnectionDO", risk: "send-external" },
+  "mail.thread.get": { class: "read", idempotency: "forbidden", owner: "cloud:ConnectionDO", risk: "read" },
+  "mail.threads.peek": { class: "read", idempotency: "forbidden", owner: "cloud:ConnectionDO", risk: "read" },
+  "message.edit": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-own" },
+  "message.retract": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-own" },
+  "message.send": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "mux.ack": { class: "mutation", idempotency: "required", owner: "cloud:MuxDO", risk: "mutate-own" },
+  "mux.configure": { class: "mutation", idempotency: "required", owner: "cloud:MuxDO", risk: "mutate-own" },
+  "network.list": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
+  "ownership.transfer": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "destructive" },
+  "participant.avatar.get": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
+  "participant.avatar.set": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "participants.add": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "participants.remove": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "destructive" },
+  "participants.set_role": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "participants.unban": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "push.target.register": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "push.target.remove": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "reaction.add": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "reaction.remove": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-own" },
+  "read_cursor.set": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-own" },
+  "request.dismiss": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-own" },
+  "run.get": { class: "read", idempotency: "forbidden", owner: "cloud:SchedulerDO", risk: "read" },
+  "run.list": { class: "read", idempotency: "forbidden", owner: "cloud:SchedulerDO", risk: "read" },
+  "server.network.confirm": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
+  "server.pair.approve": { class: "mutation", idempotency: "required", owner: "cloud:PairingDO", risk: "mutate-shared" },
+  "server.pair.invite": { class: "mutation", idempotency: "required", owner: "cloud:PairingDO", risk: "mutate-shared" },
+  "server.pair.preview": { class: "read", idempotency: "forbidden", owner: "cloud:PairingDO", risk: "read" },
+  "server.revoke": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "slack.post_as_bot": { class: "mutation", idempotency: "required", owner: "cloud:ConnectionDO", risk: "send-external" },
+  "sso.connection.activate": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "sso.connection.create": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "sso.connection.create_saml": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "sso.connection.disable": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "sso.connection.list": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "sso.connection.set_secret": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team_vm.accounts": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team_vm.ensure_awake": { class: "mutation", idempotency: "required", owner: "cloud:TeamVmDO", risk: "mutate-shared" },
+  "team_vm.journal.append": { class: "mutation", idempotency: "required", owner: "cloud:TeamVmDO", risk: "mutate-own" },
+  "team_vm.journal.high_water": { class: "read", idempotency: "forbidden", owner: "cloud:TeamVmDO", risk: "read" },
+  "team_vm.journal.read": { class: "read", idempotency: "forbidden", owner: "cloud:TeamVmDO", risk: "read" },
+  "team_vm.lease.release": { class: "mutation", idempotency: "required", owner: "cloud:TeamVmDO", risk: "mutate-own" },
+  "team_vm.rebuild": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "team_vm.retired.delete": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "team_vm.retired.export": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team_vm.ssh_ca": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team_vm.ssh_ca.rotate": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "team_vm.ssh_cert": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "execute" },
+  "team_vm.ssh_cert.challenge": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "execute" },
+  "team_vm.ssh_cert.revoke": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team_vm.status": { class: "read", idempotency: "forbidden", owner: "cloud:TeamVmDO", risk: "read" },
+  "team_vm.taint.accept": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "team.agent_key.remove": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "team.agent_key.set": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.agent_key.status": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.ai_limit.get": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.ai_limit.member.set": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "money" },
+  "team.ai_limit.set": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "money" },
+  "team.audit.list": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.device.compliance": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.device.enroll": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
+  "team.device.policy": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.device.release": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
+  "team.device.report_status": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-own" },
+  "team.directory": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.enrollment_token.create": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.enrollment_token.list": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.enrollment_token.revoke": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "team.hosts.list": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.integration.release_lock": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.members.list": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.members.remove": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "team.models_policy.get": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.models_policy.set": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.policy.get": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.policy.history": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.policy.rollback": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.policy.update": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.provider_key.remove": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "team.provider_key.set": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.provider_key.status": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.provider_key.test": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "send-external" },
+  "thread.update": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "title.set": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
+  "tunnel.attach": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "tunnel.detach": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "tunnel.rotate-key": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "usage.cap.set": { class: "mutation", idempotency: "required", owner: "cloud:UsageMeterDO", risk: "money" },
+  "usage.summary": { class: "read", idempotency: "forbidden", owner: "cloud:UsageMeterDO", risk: "read" },
+  "user.ensure": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "user.presence_key.list": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
+  "user.presence_key.revoke": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "user.teams.list": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
+  "user.text_confirm.get": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
+  "user.text_confirm.level.set": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "user.text_confirm.lower": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+  "user.text_confirm.lower.challenge": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
+} as const satisfies Record<CloudOpName, { class: "read" | "mutation"; idempotency: "required" | "none" | "forbidden"; owner: string; risk: string }>
 
 export type CloudMutationName = { [K in CloudOpName]: (typeof cloudOpMeta)[K]["class"] extends "mutation" ? K : never }[CloudOpName]
 export type CloudReadName = Exclude<CloudOpName, CloudMutationName>

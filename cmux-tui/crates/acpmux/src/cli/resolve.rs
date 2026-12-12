@@ -2,11 +2,130 @@
 //! `cmux.com/deeplink/agent?...` of a PR footer), a session id or a name names, on this daemon
 //! or a peer, with its host, ids, harness, model, folder, lane, pull requests and last turn.
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
-use crate::cli::output::{age, print_json, short};
+use crate::errors::{AppError, Code};
+use crate::output::{age, print_json, short};
 use crate::rpc::method;
+
+/// Resolve a lifecycle operation once, before sending it to the owning daemon. A name is
+/// only a lookup key; every subsequent request carries the stable id and its peer route.
+pub(crate) async fn control_id(client: &crate::client::Client, key: &str) -> Result<String> {
+    let (id, _) = control_route(client, key).await?;
+    Ok(id)
+}
+
+/// The stable id from this daemon’s own or mirrored list, and whether its row is current.
+pub(crate) async fn control_route(
+    client: &crate::client::Client,
+    key: &str,
+) -> Result<(String, bool)> {
+    let query = crate::cli::orchestrate::expand_session_key(key)?;
+    let reply =
+        client.request(method::MUX_RESOLVE, json!({"query": query})).await.map_err(|e| {
+            if e.downcast_ref::<crate::client::DaemonError>().is_some_and(|e| e.0.code == -32002) {
+                let mut app = AppError::new(Code::NoSession, "no_session", e.to_string());
+                app.data = AppError::no_session_from(&query, &e).data;
+                app.into()
+            } else {
+                e
+            }
+        })?;
+    let matches = reply["matches"]
+        .as_array()
+        .ok_or_else(|| anyhow!("resolve returned no session matches for {query:?}"))?;
+    let card = one_match(&query, matches)?;
+    Ok((routed_id(card)?, card["stale"] != true))
+}
+
+/// The one session of `resolve`'s cards a control command acts on: the one live card, else (none
+/// live) the one closed card; several are refused (`hub/key_route.rs`).
+fn one_match<'a>(query: &str, matches: &'a [Value]) -> Result<&'a Value, AppError> {
+    let live: Vec<&Value> = matches.iter().filter(|s| s["status"] != "closed").collect();
+    let choices: Vec<&Value> = if live.is_empty() { matches.iter().collect() } else { live };
+    match choices.as_slice() {
+        [] => Err(AppError::no_session(query)),
+        [session] => Ok(session),
+        many => Err(ambiguous(query, many)),
+    }
+}
+
+/// The refusal for `query` naming several sessions (resolve cards): each as `HOST/NAME`, or its
+/// qualified id when two share that, the same `session_ambiguous` refusal the daemon gives.
+fn ambiguous(query: &str, many: &[&Value]) -> AppError {
+    let text = |s: &Value, k: &str| s[k].as_str().unwrap_or_default().to_owned();
+    let host_name = |s: &Value| {
+        let name = text(s, "name");
+        let host = text(s, "host");
+        let bare = name.strip_prefix(&format!("{host}/")).unwrap_or(&name).to_owned();
+        if host.is_empty() { bare } else { format!("{host}/{bare}") }
+    };
+    let choices: Vec<Value> = many
+        .iter()
+        .map(|s| {
+            let unique = many.iter().filter(|o| host_name(o) == host_name(s)).count() == 1;
+            json!({
+                "host": s["host"],
+                "name": s["name"],
+                "route": s["qualifiedSessionId"],
+                "status": s["status"],
+                "use": if unique { host_name(s) } else { text(s, "qualifiedSessionId") },
+            })
+        })
+        .collect();
+    let list: Vec<&str> = choices.iter().filter_map(|c| c["use"].as_str()).collect();
+    AppError::new(
+        Code::Usage,
+        crate::hub::key_route::AMBIGUOUS,
+        format!("{query:?} names {} sessions: {}; name one of them", many.len(), list.join(", ")),
+    )
+    .with_data(
+        json!({"reason": crate::hub::key_route::AMBIGUOUS, "session": query, "choices": choices}),
+    )
+}
+
+/// The command line to run for each choice of a `session_ambiguous` refusal: this one, with
+/// the ambiguous key swapped for the choice.
+pub(crate) fn choice_commands(args: &[String], data: &Value) -> Vec<String> {
+    let Some(key) = data["session"].as_str() else { return Vec::new() };
+    // The session argument: the one argument that is the key, or, when an option's value is the
+    // key too (`--from review review`), the one no option precedes.
+    let at: Vec<usize> = args
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, a)| a.as_str() == key)
+        .map(|(i, _)| i)
+        .collect();
+    let at = match at.as_slice() {
+        [one] => *one,
+        many => match many.iter().find(|&&i| {
+            i.checked_sub(1)
+                .and_then(|before| args.get(before))
+                .is_some_and(|a| !a.starts_with('-'))
+        }) {
+            Some(&i) => i,
+            None => return Vec::new(),
+        },
+    };
+    let program = args.first().map_or("acpmux", |p| p.rsplit('/').next().unwrap_or(p));
+    data["choices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["use"].as_str())
+        .map(|choice| {
+            let mut line = vec![program.to_owned()];
+            line.extend(args.iter().enumerate().skip(1).map(|(i, a)| {
+                crate::harness_health::channel::quote(if i == at { choice } else { a })
+            }));
+            line.join(" ")
+        })
+        .collect()
+}
+
+pub(crate) use crate::session_identity::routed_id;
 
 pub async fn run(query: String, json_out: bool) -> Result<()> {
     let query = crate::cli::orchestrate::expand_session_key(&query)?;
@@ -32,7 +151,9 @@ pub async fn run(query: String, json_out: bool) -> Result<()> {
 /// One session as `resolve` prints it.
 fn card(s: &Value) -> String {
     let text = |k: &str| s[k].as_str().unwrap_or_default().to_owned();
-    let mut out = format!("{}  ({}, {})\n", text("name"), text("host"), text("status"));
+    let name = text("name");
+    let name = s["handle"].as_str().map_or_else(|| name.clone(), |h| format!("{h} · {name}"));
+    let mut out = format!("{name}  ({}, {})\n", text("host"), text("status"));
     let mut row = |label: &str, value: String| {
         if !value.is_empty() {
             out.push_str(&format!("  {label:<9} {value}\n"));
@@ -43,6 +164,9 @@ fn card(s: &Value) -> String {
     row("model", model(&s["model"]));
     let branch = s["gitBranch"].as_str().map(|b| format!("  [{b}]")).unwrap_or_default();
     row("cwd", format!("{}{branch}", text("cwd")));
+    if s["movedTo"].is_object() {
+        row("moved", crate::session_move_plan::moved_to_text(&s["movedTo"]));
+    }
     let lane = &s["lane"];
     if let Some(state) = lane["state"].as_str() {
         let title = lane["title"].as_str().or(s["title"].as_str()).unwrap_or_default();
@@ -76,31 +200,6 @@ fn model(v: &Value) -> String {
         .to_owned()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_card_prints_the_latest_reply_not_the_prompt() {
-        let s = json!({
-            "name": "b/review", "host": "b", "status": "idle",
-            "qualifiedSessionId": "b/m1", "sessionId": "m1",
-            "harness": "claude", "agentSessionId": "a1", "model": {"modelId": "opus"},
-            "cwd": "/w", "gitBranch": "main",
-            "lane": {"state": "idle", "title": "fix it"},
-            "pullRequests": ["https://github.com/o/r/pull/1"],
-            "lastTurn": {"status": "completed", "stopReason": "end_turn"},
-            "lastPrompt": "do the thing",
-            "lastMessage": {"role": "agent", "text": "done: #1"},
-            "link": "https://cmux.com/deeplink/agent?harness=claude&session=a1&host=b",
-        });
-        let text = card(&s);
-        assert!(text.starts_with("b/review  (b, idle)\n"), "{text}");
-        assert!(text.contains("  last      done: #1\n"), "{text}");
-        assert!(!text.contains("do the thing"), "{text}");
-        assert!(text.contains("  model     opus\n"), "{text}");
-        assert!(text.contains("  cwd       /w  [main]\n"), "{text}");
-        assert!(text.contains("  PRs       https://github.com/o/r/pull/1\n"), "{text}");
-        assert!(text.contains("  last turn end_turn\n"), "{text}");
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "resolve_tests.rs"]
+mod tests;

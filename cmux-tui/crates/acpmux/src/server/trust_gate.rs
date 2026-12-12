@@ -10,10 +10,15 @@
 //! that folder is refused with `data.reason`:
 //! - `trust.pending`: no answer yet (the question is open), except for a chat whose agent
 //!   already runs (`pending_passes`): its prompts, mode and tools go through;
-//! - `trust.untrusted`: the user answered Don't trust.
+//! - `trust.untrusted`: the user answered Don't trust, except for a restricted chat
+//!   (`hub/restricted.rs`, `restricted_passes`): read-only work there, made and prompted from
+//!   the app's pane, goes through. Its fork, side session, handoff, mode, tools, folders and
+//!   MCP reconnect still refuse.
 //!
 //! The level is `trust::session_level`: acpmux's decision, else the session's
-//! own agent's level. A record that cannot be read is no answer. The check is
+//! own agent's level. A record that cannot be read is no answer. A queued or started
+//! prompt's check with no answer once the daemon's shutdown began answers that the daemon
+//! restarts instead (`Hub::check_dispatch`): the next daemon checks it again. The check is
 //! here, in the daemon, so a page cannot get around it.
 //!
 //! A Web client cannot answer the question (`acp.trust.set` is refused for it
@@ -52,11 +57,7 @@ pub(super) async fn check(
     let Some(paths) = hub.trust_gate() else { return Ok(()) };
     let web = for_web(origin, params);
     if m == method::SESSION_NEW {
-        if params
-            .pointer("/_meta/acpmux/peer")
-            .and_then(Value::as_str)
-            .is_some_and(|peer| !peer.is_empty())
-        {
+        if super::remote_guard::session_new_peer(params).is_some() {
             return Ok(());
         }
         return check_new(hub, &paths, params, origin.web_class(), web).await;
@@ -75,7 +76,7 @@ pub(super) async fn check(
         let family = resolve_family(hub, harness).await;
         return folder_answered(
             paths.clone(),
-            source.meta().cwd.to_string_lossy().into_owned(),
+            source.read_meta(|m| m.cwd.clone()).to_string_lossy().into_owned(),
             family,
             web,
         )
@@ -89,6 +90,7 @@ pub(super) async fn check(
         | method::SESSION_SET_MODE
         | method::SESSION_SET_CONFIG_OPTION
         | method::MUX_SET_TOOLS
+        | method::MUX_SET_DIRECTORIES
         // A reconnect starts the server's configured command again, in the chat's folder.
         | method::MUX_MCP_RECONNECT => session_key(params).ok().map(str::to_owned),
         method::MUX_HANDOFF_START => params
@@ -107,7 +109,22 @@ pub(super) async fn check(
     // folder, which the remote guard made canonical: that folder answers.
     let fork_cwd = params.get("cwd").and_then(Value::as_str).filter(|_| m == method::SESSION_FORK);
     let cwd = fork_cwd.map_or_else(|| meta.cwd.to_string_lossy().into_owned(), str::to_owned);
-    let family = meta.family.clone().unwrap_or_else(|| meta.harness.clone());
+    // A guest from another harness (`_acpmux/btw` with `targetHarness`, hub/btw.rs) starts that
+    // harness's agent in the folder: its family's answer counts, before anything starts.
+    // A switch (`session/fork` with `_meta.acpmux.harness`, `hub/fork.rs` `Retarget`) starts the
+    // picked harness's agent in the folder too: its family answers, so a switch the folder's
+    // answer does not cover is refused before a fork exists, as `session/new` is (review of
+    // cmux#41030).
+    let target = match m {
+        method::MUX_BTW => params.get("targetHarness").and_then(Value::as_str),
+        method::SESSION_FORK => params.pointer("/_meta/acpmux/harness").and_then(Value::as_str),
+        _ => None,
+    }
+    .map(str::trim);
+    let family = match target.filter(|h| !h.is_empty()) {
+        Some(target) => resolve_family(hub, target).await,
+        None => hub.session_trust_family(&meta).await,
+    };
     let answered = folder_answered(paths, cwd, family, web).await;
     // A fork, a side session and a handoff start an agent of their own: not a running chat's.
     let same_agent = matches!(
@@ -116,9 +133,28 @@ pub(super) async fn check(
             | method::SESSION_SET_MODE
             | method::SESSION_SET_CONFIG_OPTION
             | method::MUX_SET_TOOLS
+            | method::MUX_SET_DIRECTORIES
             | method::MUX_MCP_RECONNECT
     );
+    if m == method::SESSION_PROMPT && !web && meta.restricted {
+        return restricted_passes(answered);
+    }
     if same_agent && !web && running(&session) { pending_passes(answered) } else { answered }
+}
+
+/// A restricted chat (`hub/restricted.rs`) works read-only in a folder the person chose not to
+/// trust: Don't trust is what it was made for, so `trust.untrusted` passes. An open question
+/// (`trust.pending`) still waits for its answer.
+fn restricted_passes(answered: Result<(), RpcError>) -> Result<(), RpcError> {
+    match answered {
+        Err(e) if is_untrusted(&e) => Ok(()),
+        answered => answered,
+    }
+}
+
+/// The gate's refusal for a folder the person answered Don't trust (`trust.untrusted`).
+fn is_untrusted(e: &RpcError) -> bool {
+    e.data.as_ref().and_then(|d| d.get("reason")) == Some(&json!("trust.untrusted"))
 }
 
 /// Whether the chat already works in its folder: a turn of it ran or runs (`last_turn`, which a
@@ -126,7 +162,7 @@ pub(super) async fn check(
 /// prompt yet) is not one, nor are the turns of a conversation it adopted (replayed, not run, so
 /// no `last_turn`) or a fork's copy of its parent's: the pane's first prompt still waits.
 fn running(session: &crate::hub::Session) -> bool {
-    session.meta().last_turn.is_some() || session.turn().is_some()
+    session.read_meta(|m| m.last_turn.clone()).is_some() || session.turn().is_some()
 }
 
 /// A chat whose agent already runs is never held up by an open trust question (a lane a
@@ -135,13 +171,16 @@ fn running(session: &crate::hub::Session) -> bool {
 /// Web client still waits: its folder needs a person's decision.
 fn pending_passes(answered: Result<(), RpcError>) -> Result<(), RpcError> {
     match answered {
-        Err(e)
-            if e.data.as_ref().and_then(|d| d.get("reason")) == Some(&json!("trust.pending")) =>
-        {
-            Ok(())
-        }
+        Err(e) if is_pending(&e) => Ok(()),
         answered => answered,
     }
+}
+
+/// The gate's refusal for a folder with no answer (`trust.pending`): no answer was read, which
+/// is also what a record that cannot be read gives (`folder_answered`). Not `trust.untrusted`,
+/// the person's own No.
+pub(crate) fn is_pending(e: &RpcError) -> bool {
+    e.data.as_ref().and_then(|d| d.get("reason")) == Some(&json!("trust.pending"))
 }
 
 /// `web`: the prompt came from a Web client or a peer forwarding for one.
@@ -156,13 +195,12 @@ pub(crate) async fn check_dispatch(
     }
     let Some(paths) = hub.trust_gate() else { return Ok(()) };
     let meta = session.meta();
-    let answered = folder_answered(
-        paths,
-        meta.cwd.to_string_lossy().into_owned(),
-        meta.family.clone().unwrap_or(meta.harness.clone()),
-        web,
-    )
-    .await;
+    let family = hub.session_trust_family(&meta).await;
+    let answered =
+        folder_answered(paths, meta.cwd.to_string_lossy().into_owned(), family, web).await;
+    if !web && meta.restricted {
+        return restricted_passes(answered);
+    }
     if !web && running(session) { pending_passes(answered) } else { answered }
 }
 
@@ -180,6 +218,7 @@ async fn check_new(
         .and_then(Value::as_str)
         .map(str::to_owned)
         .unwrap_or_default();
+    let restricted = crate::hub::restricted::requested(meta)?;
     let cwd = match cwd {
         Some(cwd) => cwd,
         None => {
@@ -199,8 +238,40 @@ async fn check_new(
     if cwd.is_empty() {
         return Ok(());
     }
-    let family = resolve_family(hub, &family).await;
-    folder_answered(paths.clone(), cwd, family, web).await
+    let (profile, family) = if family.is_empty() {
+        (String::new(), String::new())
+    } else {
+        let (profile, family) = resolve_harness(hub, &family).await;
+        let family = hub.trust_family_of(&profile, family).await;
+        (profile, family)
+    };
+    let answered = folder_answered(paths.clone(), cwd, family, web).await;
+    if restricted && !web {
+        // A harness that cannot keep a folder's config off is told so here, before the folder's
+        // refusal, so the pane can offer the folder-free chat (`hub/restricted.rs`).
+        let kind = hub.config.read().await.harnesses.get(&profile).map(|p| p.kind);
+        let keeps = kind == Some(crate::config::HarnessKind::ClaudeStdio)
+            || (profile.is_empty() && default_keeps_restricted(hub).await);
+        if answered.as_ref().is_err_and(is_untrusted) && !keeps {
+            return Err(crate::hub::restricted::unsupported(if profile.is_empty() {
+                "this agent"
+            } else {
+                &profile
+            }));
+        }
+        return restricted_passes(answered);
+    }
+    answered
+}
+
+/// Whether the harness a `session/new` naming none starts on is acpmux's Claude Code backend.
+async fn default_keeps_restricted(hub: &Arc<Hub>) -> bool {
+    let cfg = hub.config.read().await;
+    cfg.default_harness
+        .as_deref()
+        .and_then(|head| cfg.resolve_harness(head).ok())
+        .and_then(|name| cfg.harnesses.get(&name).map(|p| p.kind))
+        == Some(crate::config::HarnessKind::ClaudeStdio)
 }
 
 async fn check_prewarm(
@@ -223,13 +294,21 @@ async fn resolve_family(hub: &Arc<Hub>, name: &str) -> String {
     if name.is_empty() {
         return String::new();
     }
+    hub.trust_family(name).await
+}
+
+/// The profile a harness name (a family or profile name, as `session/new` takes it) resolves to,
+/// and its family; the name for both when it resolves to none.
+pub(super) async fn resolve_harness(hub: &Arc<Hub>, name: &str) -> (String, String) {
     let cfg = hub.config.read().await;
     cfg.resolve_harness(name)
         .ok()
         .and_then(|resolved| {
-            cfg.harnesses.get(&resolved).map(|p| crate::config::derive_family(&resolved, p))
+            let family =
+                cfg.harnesses.get(&resolved).map(|p| crate::config::derive_family(&resolved, p))?;
+            Some((resolved, family))
         })
-        .unwrap_or_else(|| name.to_owned())
+        .unwrap_or_else(|| (name.to_owned(), name.to_owned()))
 }
 
 /// A Web client, or a peer that forwards for one: an auto-trust rule is no answer for it
@@ -238,6 +317,8 @@ pub(super) fn for_web(origin: Origin, params: &Value) -> bool {
     match origin {
         Origin::Web => true,
         Origin::Peer => params.pointer("/_meta/acpmux/via").and_then(Value::as_str) == Some("web"),
+        // The app's pane, a paired phone, and the phone's prompt through the local relay: the
+        // Mac's own trust decisions (pairing is the phone's only gate).
         Origin::LocalApp | Origin::Local => false,
     }
 }
@@ -248,7 +329,10 @@ pub(super) fn gated(origin: Origin, params: &Value) -> bool {
     match origin {
         Origin::LocalApp | Origin::Web => true,
         Origin::Peer => matches!(via, Some("web" | "app")),
-        Origin::Local => false,
+        // Native inline /btw uses the app marker on the local status socket so the
+        // daemon applies the same folder-trust gate as a LocalApp WebSocket.
+        // The cmux-tui mobile relay's phone prompts (`via: cloud-mobile`) are gated too.
+        Origin::Local => matches!(via, Some("app" | "cloud-mobile")),
     }
 }
 
@@ -312,8 +396,26 @@ pub(super) async fn answer(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
         // A sub-session start waiting on this folder's card goes on (`hub/trust_wait.rs`).
         hub.trust_changed();
     }
+    // A read for a chat (`sessionId`) names the agent whose level the gate takes for it
+    // (`Hub::session_trust_family`), so the pane asks what the gate asks: a launcher such as
+    // `claude-sr2` is Claude here, never the stricter of Claude's and Codex's (cmux#66062).
+    let reply = match reply {
+        Ok(mut value) if !setting => {
+            let session = super::session_key(params).ok().and_then(|key| hub.resolve(key).ok());
+            if let (Some(session), Some(fields)) = (session, value.as_object_mut()) {
+                let family = hub.session_trust_family(&session.meta()).await;
+                fields.insert("family".into(), json!(family));
+            }
+            Ok(value)
+        }
+        reply => reply,
+    };
     reply.map_err(|failure| match failure {
         crate::trust::Failure::Invalid(message) => RpcError::invalid_params(message),
         crate::trust::Failure::Record(message) => RpcError::internal(message),
     })
 }
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "trust_gate_tests.rs"]
+mod tests;

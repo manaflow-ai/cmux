@@ -19,8 +19,28 @@ public final class WebKitPageHostBridge: PageHostBridge {
             WebKitPageHostReceiver(webView: webView, handler: handler), contentWorld: .page, name: PageHostTrust.handlerName)
     }
 
+    /// Runs `script` in the loaded document. Nothing runs before the first load: WebKit launches a
+    /// web content process to run script in a view that never loaded (an about:blank the load
+    /// replaces anyway), so every Chromium page's hidden WebKit view held an idle process (WebKit
+    /// logs about 32 MB for an idle one) that WebKit's GPU process served and that
+    /// WebKit ended, in all of them at once, when that GPU process stopped answering (Leo's Mac,
+    /// 2026-11-01: 19 chats).
     public func evaluate(_ script: String) {
-        webView?.evaluateJavaScript(script, completionHandler: nil)
+        guard let webView, webView.url != nil else { return }
+        webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    /// Runs the one fixed ``PageRouter/receiveBody`` with the envelope's text as its argument, never
+    /// a new script text per push (RFD 0062). It goes to the web process on the same queue as
+    /// ``evaluate(_:)``, so pushes and scripts keep their order. Nothing runs before the first load.
+    public func receive(_ envelopeText: String) {
+        evaluate(PageRouter.receiveBody, argument: "envelope", text: envelopeText)
+    }
+
+    /// `callAsyncJavaScript` of the fixed `body` with `text` as its argument (RFD 0062).
+    public func evaluate(_ body: String, argument name: String, text: String) {
+        guard let webView, webView.url != nil else { return }
+        webView.callAsyncJavaScript(body, arguments: [name: text], in: nil, in: .page, completionHandler: nil)
     }
 
     public func uninstall() {

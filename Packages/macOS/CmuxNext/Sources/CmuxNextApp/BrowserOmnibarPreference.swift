@@ -18,8 +18,8 @@ extension OmniboxConfiguration {
             engine = invalid ? .google : custom
         }
         let configuration = OmniboxConfiguration(searchEngine: engine, remoteSuggestions: setting.remoteSuggestions,
-                                                 inlineAutocomplete: setting.inlineAutocomplete, maxRows: setting.maxRows,
-                                                 calculator: setting.calculator, showFullURLs: setting.showFullURLs)
+                                                 inlineAutocomplete: setting.inlineAutocomplete, maxRows: setting.maxRows, calculator: setting.calculator,
+                                                 showFullURLs: setting.showFullURLs, quietIcons: setting.quietIcons)
         return (configuration, invalid)
     }
 }
@@ -48,6 +48,7 @@ enum BrowserOmnibarPreference {
                 reported = resolved.invalidCustomEngine ? setting : nil
                 OmnibarGlassAppearance.shared.apply(glass: setting.glass, tint: setting.glassTint, tintStrength: setting.glassTintStrength,
                                                     cornerRadius: setting.cornerRadius, shadow: setting.shadow, backgroundOpacity: setting.backgroundOpacity)
+                OmnibarGlassAppearance.shared.applySize(height: setting.height, fontSize: setting.fontSize)
                 cache.omniboxConfiguration = resolved.configuration
                 for engine in cache.suggestionEngines { engine.apply(cache.omniboxConfiguration) }
                 // Chromium's own search (chrome://settings/search, its menu rows) uses the same engine.

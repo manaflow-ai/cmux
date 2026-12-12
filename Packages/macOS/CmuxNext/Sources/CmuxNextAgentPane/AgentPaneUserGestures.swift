@@ -2,16 +2,22 @@ public import Foundation
 import CmuxNextCompat
 
 /// The host's record of the user's last real gesture in a pane (a key or mouse event in its web
-/// view, or a native action such as a permission shortcut). Each gesture gives two single-use
+/// view, or a native action such as a permission shortcut). Each gesture gives three single-use
 /// credits: one GRANT (a frame that grants something, ``AcpmuxPaneMethods/needsGesture(_:options:)``,
-/// ``consume()``) and one SCOPE-ADD (one attach of a session that is not yet the pane's,
-/// ``consumeScope()``). Using one leaves the other. A gesture older than ``lifetime`` is gone (it
+/// ``consume()``), one SCOPE-ADD (one attach of a session that is not yet the pane's,
+/// ``consumeScope()``) and one UPLOAD (one batch of files the person pasted, dropped or chose,
+/// ``consumeUpload()``). Using one leaves the others. A gesture older than ``lifetime`` is gone (it
 /// covers a prompt held while a harness starts). Page script cannot set it.
 @MainActor public final class AgentPaneUserGestures {
     public static let lifetime: TimeInterval = 30
     private var last: TimeInterval?
     /// The same gesture's scope-add credit.
     private var lastScope: TimeInterval?
+    /// The same gesture's upload credit: one Enter pays for its send and for the upload of a file
+    /// pasted just before, which begins only once the host answered where the paste's files are
+    /// (Leo, 2026-11-06: the send held for that file came back "Not sent: it needs your own key
+    /// press or click."). Only the person's own gesture gives it; posted input never does.
+    private var lastUpload: TimeInterval?
     private let now: @MainActor () -> TimeInterval
 
     public init(now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
@@ -20,15 +26,66 @@ import CmuxNextCompat
 
     /// A real user event reached the pane. `click`: a click on the page or the native permission
     /// shortcut, the only gestures that may answer a permission prompt (``hasFreshAnswerGesture``).
-    public func record(click: Bool = false) {
+    /// `press`: a Return, keypad Enter or Space press (Space activates the focused Send button), or a mouse click, on the
+    /// page itself (``AgentPaneView/judge(_:eventWindow:)``): the only gestures Set Up takes (``consumeFreshGesture()``).
+    /// Any other gesture (another key, a native menu choice or shortcut) ends the last one.
+    public func record(click: Bool = false, press: Bool = false) {
+        questionReturn = nil
+        startPicks = nil
         last = now()
         lastScope = last
+        lastUpload = last
+        lastPress = press ? last : nil
         if click { lastClick = last }
+    }
+
+    /// Input reached the page, the person's or another process's (``AgentPaneView/judge(_:eventWindow:)``): it ends the
+    /// Return witness and the Set Up press, which only the person's own next Return or click renews (``record(click:press:)``).
+    func pageInput() {
+        questionReturn = nil
+        lastPress = nil
+    }
+
+    /// A key repeat reached the page (the person's held key, or another process's posted repeat): it is
+    /// no press of its own, so it ends the Set Up press, and only that (``consumeFreshGesture()``).
+    func repeatedKey() { lastPress = nil }
+
+    /// The person's last Return or Space press or click in the pane, when no other key, click or posted input came after it, for
+    /// an action that needs one from just now (``consumeFreshGesture()``).
+    private var lastPress: TimeInterval?
+
+    /// Spends the person's Return or Space press or click from just now (within ``answerWindow``) for one action that opens app
+    /// UI by itself (Set Up Computer Use from a held `@computer-use` send): true once per gesture, only while the
+    /// gesture's grant credit is unspent, and only when it is the pane's last input (review round 3 of #48024: bound to
+    /// the physical event that sent or clicked). Not the generic credit, which any key press leaves for half a minute, so
+    /// a deferred page request cannot wait for unrelated typing and spend it; not another key, so typing cannot either.
+    func consumeFreshGesture() -> Bool {
+        guard let lastPress, now() - lastPress <= Self.answerWindow else { return false }
+        self.lastPress = nil
+        return consume()
     }
 
     /// How old the person's click may be when a permission answer uses it (cx-ocdz).
     public static let answerWindow: TimeInterval = 1.5
     private var lastClick: TimeInterval?
+    /// A distinct native witness for one nonrepeating Chromium Return. New page input revokes
+    /// it, including posted input; repeats of a held key do not create or revoke a witness.
+    /// No generic gesture uptime can manufacture this.
+    private var questionReturn: UUID?
+
+    func recordQuestionReturn(_ isPersonReturn: Bool) {
+        questionReturn = isPersonReturn ? UUID() : nil
+    }
+
+    var questionReturnWitness: UUID? { questionReturn }
+
+    func consumeQuestionReturn(_ witness: UUID) -> Bool {
+        guard questionReturn == witness else { return false }
+        questionReturn = nil
+        // The key cannot also send a prompt or another granting frame.
+        last = nil
+        return true
+    }
 
     /// Whether the person clicked in the pane (or pressed the permission shortcut) just now: an
     /// Allow needs that, not a gesture left by typing, so a click another process posts on Allow
@@ -48,7 +105,30 @@ import CmuxNextCompat
     public func consume() -> Bool {
         guard let last else { return false }
         self.last = nil
+        // A normal granting frame (including a reserved ticket) wins the
+        // person's one grant credit. It must also revoke a Return witness
+        // captured by Chromium, so the same physical key cannot authorize a
+        // second granting request when the two paths race.
+        questionReturn = nil
         return now() - last <= Self.lifetime
+    }
+
+    /// A focus-changing presentation uses a recent event, like the shared page host.
+    func consume(within seconds: TimeInterval) -> Bool {
+        guard let last, now() - last <= seconds else { return false }
+        return consume()
+    }
+
+    /// Uses the gesture for a prompt the person sent: true once per recorded gesture, however old.
+    /// Only a send with no key press or click of the person's left is refused, never one for its
+    /// age: on a loaded Mac the page's prompt reaches the host well past ``lifetime`` after the
+    /// person's Enter (Leo's own typed messages came back "Not sent" at load ~200, 2026-10-29).
+    public func consumeForSend() -> Bool {
+        guard last != nil else { return false }
+        last = nil
+        // Sending a queued prompt is another granting use of the gesture.
+        questionReturn = nil
+        return true
     }
 
     public var isAvailable: Bool { last.map { now() - $0 <= Self.lifetime } ?? false }
@@ -65,6 +145,21 @@ import CmuxNextCompat
         return now() - lastScope <= Self.lifetime
     }
 
+    /// An upload credit alone, for files another app sent to the chat (``AgentPaneDroppedPaths/Kind/external``):
+    /// the person's act there (the service, Open With, a Dock drop) is the gesture, and it grants
+    /// nothing else.
+    public func recordUpload() {
+        lastUpload = now()
+    }
+
+    /// Uses the gesture's upload credit (one batch of the person's files, ``AgentPaneUpload``): true
+    /// once per recorded gesture within ``lifetime``; the grant and scope-add credits stay.
+    public func consumeUpload() -> Bool {
+        guard let lastUpload else { return false }
+        self.lastUpload = nil
+        return now() - lastUpload <= Self.lifetime
+    }
+
     /// The record for logs and the DEBUG `debug.agent_pane gesture_state` verb: whether a gesture
     /// is available, its age in seconds, and the outstanding tickets. Never a ticket value.
     public var debugState: (available: Bool, scopeAvailable: Bool, ageSeconds: Double?, tickets: Int) {
@@ -77,10 +172,64 @@ import CmuxNextCompat
         return "gestureAvailable=\(isAvailable) scopeAvailable=\(debugState.scopeAvailable) gestureAge=\(age) tickets=\(tickets.count)"
     }
 
+    // MARK: Computer use acting as the person (``AgentPaneActAsMe``)
+
+    /// The grant posted gestures are judged by: the app's one (``AgentPaneShared/actAsMe``); nil grants nothing.
+    public var actAsMe: AgentPaneActAsMe?
+    /// The last key press or click another process posted in the pane, who posted it, and whether the
+    /// grant was on then. A credit of its own: only ``consumePosted(for:)`` spends it, and only for a frame
+    /// the grant covers (Send, Retry, Approve), so it never stands in for the person's ``consume()``.
+    private var lastPosted: (at: TimeInterval, driver: AgentPaneActAsMe.Driver, granted: Bool, revocations: Int)?
+
+    /// Another process posted a key press or click in the pane (``AgentPaneView/judge(_:eventWindow:)``).
+    func recordPosted(driver: AgentPaneActAsMe.Driver) {
+        guard let actAsMe else { return }
+        lastPosted = (now(), driver, actAsMe.isOn, actAsMe.revocations)
+    }
+
+    /// Spends the posted gesture for a frame of `method`: true once per posted gesture made while the grant
+    /// was on and is still on, not turned off in between, within ``lifetime``, and only for a method it
+    /// covers. Each one is logged with its driver.
+    func consumePosted(for method: String?) -> Bool {
+        guard let method, let (holder, driver) = takePosted(for: method) else { return false }
+        actAsMe?.recordLetThrough(method: method, holder: holder, driver: driver)
+        return true
+    }
+
+    /// ``consumePosted(for:)`` without the log: the posted gesture's holder and driver, nil when it grants
+    /// nothing. A reserved ticket logs only when its frame redeems it (``redeem(_:connection:pick:sessionId:)``).
+    private func takePosted(for method: String?) -> (AgentPaneActAsMe.Holder, AgentPaneActAsMe.Driver)? {
+        guard let posted = lastPosted, posted.granted, posted.revocations == actAsMe?.revocations,
+              let method, let holder = actAsMe?.lets(method) else { return nil }
+        lastPosted = nil
+        guard now() - posted.at <= Self.lifetime else { return nil }
+        return (holder, posted.driver)
+    }
+
+    /// A frame of `method` was refused for want of a gesture: when another process's posted input was
+    /// behind a Send, Retry or Approve while the grant is off, the app's consent card asks the person
+    /// (``AgentPaneActAsMe/askOnce()``). The card only asks; nothing is granted here.
+    func noteRefused(_ method: String?) {
+        guard lastPosted != nil, let method, AgentPaneActAsMe.covers.contains(method), let actAsMe, !actAsMe.isOn else { return }
+        lastPosted = nil
+        actAsMe.askOnce()
+    }
+
     /// How long a reserved gesture waits for its frame (a pick held while a harness starts).
     public nonisolated static let ticketLifetime: TimeInterval = 60
+    /// Cloud's platform reservation may take up to its 120-second lease window. The Send ticket
+    /// spans that same window while the speculative machine allocation settles.
+    public nonisolated static let cloudStartTicketLifetime: TimeInterval = 120
     /// How long a prompt held for the folder trust answer keeps its send's gesture.
     public nonisolated static let heldPromptLifetime: TimeInterval = 600
+    /// The most prompt tickets older than the live gesture that one connection keeps. Fresh
+    /// tickets are retained so a burst of real sends cannot lose its proof before the relay sees it.
+    nonisolated static let promptTicketsKept = 8
+    /// Bound tickets even when a page reserves and never sends them.
+    nonisolated static let promptTicketsMax = 64
+    /// The most permission answer tickets one connection keeps (one per ask,
+    /// ``AgentPaneGestureIntent/slot``): a newer answer drops the oldest beyond this.
+    nonisolated static let permissionTicketsKept = 8
 
     /// How long an upload that holds a send ticket may go without progress
     /// (``uploadProgressed(_:)``) before its hold ends and the ticket with it.
@@ -90,21 +239,72 @@ import CmuxNextCompat
         var connection: Int
         var intent: AgentPaneGestureIntent
         var at: TimeInterval
+        /// Issue order (two rapid reservations can share a clock reading).
+        var order = 0
         /// The uploads of this send in progress (``holdForUpload(_:upload:connection:sessionId:promptId:)``),
         /// each with its own last progress.
         var uploads: [String: TimeInterval] = [:]
+        /// Uploads whose finish is in flight (``uploadFinishing(_:)``): the host awaits their Cloud or
+        /// peer transfer, so no chunk reports progress and they do not stall out.
+        var finishing: Set<String> = []
         /// While `uploads` is not empty: when the ticket's clock stopped.
         var stoppedAt: TimeInterval?
+        /// A ticket another process's posted gesture paid for (``consumePosted(for:)``): the grant's
+        /// ``AgentPaneActAsMe/revocations`` then. Turning the grant off voids it; nil for the person's own.
+        var postedUnder: Int?
+        /// Who posted that gesture, under which holder: logged as a let-through when the ticket is redeemed.
+        var postedBy: (holder: AgentPaneActAsMe.Holder, driver: AgentPaneActAsMe.Driver)?
 
         /// Within its lifetime, not counting the time its uploads held it, and not one of them stalled.
         func isFresh(_ now: TimeInterval) -> Bool {
             guard let stoppedAt else { return now - at <= intent.lifetime }
             return stoppedAt - at <= intent.lifetime
-                && uploads.values.allSatisfy { now - $0 <= AgentPaneUserGestures.uploadStallLimit }
+                && uploads.allSatisfy { finishing.contains($0.key) || now - $0.value <= AgentPaneUserGestures.uploadStallLimit }
         }
     }
 
     private var tickets: [String: Ticket] = [:]
+    private var issued = 0
+
+    /// The picks one Send reserves together: a new chat's mode and each of its options (a Cloud chat's
+    /// machine size beside its mode). Each is still one ticket for its exact pick.
+    nonisolated static let startPickMethods: Set<String> = ["session/set_mode", "session/set_config_option"]
+    /// What one Send of a new chat reserves together: its prompt's ticket beside its picks.
+    nonisolated static let startMethods: Set<String> = startPickMethods.union(["session/prompt"])
+    /// How long the gesture that paid for one part of a start (a pick's ticket, the prompt's ticket, the
+    /// start's folder) pays for the same Send's other parts: as long as the gesture itself lasts
+    /// (``lifetime``). The page asks for them in the one handler, but each is its own call to the app,
+    /// and the start's `session/new` follows them: on a loaded Mac they arrived seconds apart, past the
+    /// one second this was, and the chat came up with "Click the choice again to apply it." or its start
+    /// was refused with "This folder is outside the folders this pane may use." It ends sooner with the
+    /// person's next key press or click (``record(click:press:)``), with the start's prompt going out
+    /// (``clearTicketsKeepingPrompts()``) and with its connection.
+    nonisolated static let startPicksWindow: TimeInterval = 30
+    /// The most pick tickets one gesture pays for.
+    nonisolated static let startPicksMax = 8
+    /// The gesture that last paid for a part of a start: its connection, when, and how many parts it paid for.
+    private var startPicks: (connection: Int, at: TimeInterval, count: Int)?
+
+    /// Whether the gesture that just paid for a part of a start on `connection` pays for one more.
+    private func takeStartPick(connection: Int) -> Bool {
+        guard let held = startPicks, held.connection == connection, now() - held.at <= Self.startPicksWindow,
+              held.count < Self.startPicksMax else { return false }
+        startPicks = (held.connection, held.at, held.count + 1)
+        return true
+    }
+
+    /// The gesture a new chat's start needs for a folder outside the pane's roots (`session/new`): the person's
+    /// own, or the one that just paid for the same Send's pick ticket on `connection` (``startPicksWindow``). A
+    /// start that carries a mode reserves that ticket before the start goes out, which spent the one gesture
+    /// and left the folder refused ("This folder is outside the folders this pane may use").
+    /// In either order: the folder first leaves the same Send's picks paid for (``startPicksWindow``).
+    func consumeForStart(connection: Int) -> Bool {
+        if consume() {
+            startPicks = (connection, now(), 1)
+            return true
+        }
+        return takeStartPick(connection: connection)
+    }
 
     /// The uploads whose send ticket ended while they held it (a newer send's ticket, a prompt that
     /// went out, the connection's end, a stall): the uploader cancels them. Finish and cancel
@@ -131,13 +331,49 @@ import CmuxNextCompat
     }
 
     /// ``reserve(connection:intent:)``; `paid`: the person's gesture was already taken for this
-    /// pick (a new chat's start credit, ``AgentPaneTransport/startCredit``). Module-only.
-    func reserve(connection: Int, intent: AgentPaneGestureIntent, paid: Bool) -> String? {
-        guard paid || consume() else { return nil }
+    /// pick (a new chat's start credit, ``AgentPaneTransport/startCredit``). `personOnly`: a posted
+    /// gesture never pays for it, whatever the grant. Module-only.
+    func reserve(connection: Int, intent: AgentPaneGestureIntent, paid: Bool, personOnly: Bool = false) -> String? {
+        var postedUnder: Int?
+        var postedBy: (holder: AgentPaneActAsMe.Holder, driver: AgentPaneActAsMe.Driver)?
+        // A part of a start (a pick, or the Send's prompt): one gesture pays for all of one Send's, in any order.
+        let start = Self.startMethods.contains(intent.method)
+        // A prompt's ticket takes a gesture however old (``consumeForSend()``): only a live one pays for more.
+        let live = isAvailable
+        if !paid, !(intent.method == "session/prompt" ? consumeForSend() : consume()) {
+            if Self.startPickMethods.contains(intent.method), !personOnly, takeStartPick(connection: connection) {
+                // One Send's other pick (``startPicksWindow``): the person's gesture paid for the first part.
+            } else {
+                guard !personOnly, let posted = takePosted(for: intent.method), let actAsMe else { return nil }
+                postedUnder = actAsMe.revocations
+                postedBy = posted
+            }
+        } else if !paid, start, live {
+            startPicks = (connection, now(), 1)
+        }
         let at = now()
         dropTickets { !$1.isFresh(at) || ($1.connection == connection && $1.intent.slot == intent.slot) }
+        if intent.method == "session/prompt" {
+            let prompts = tickets.filter { $0.value.connection == connection && $0.value.intent.method == intent.method }
+            var excess = prompts.count - (Self.promptTicketsKept - 1)
+            for old in prompts.filter({ at - $0.value.at > $0.value.intent.lifetime }).sorted(by: { $0.value.order < $1.value.order }) {
+                guard excess > 0 else { break }
+                dropTickets { key, _ in key == old.key }
+                excess -= 1
+            }
+            let left = tickets.filter { $0.value.connection == connection && $0.value.intent.method == intent.method }
+            for old in left.sorted(by: { $0.value.order < $1.value.order }).dropLast(Self.promptTicketsMax - 1) {
+                dropTickets { key, _ in key == old.key }
+            }
+        } else if intent.method == "_acpmux/permission_respond" {
+            let answers = tickets.filter { $0.value.connection == connection && $0.value.intent.method == intent.method }
+            for old in answers.sorted(by: { $0.value.order < $1.value.order }).dropLast(Self.permissionTicketsKept - 1) {
+                dropTickets { key, _ in key == old.key }
+            }
+        }
         let ticket = UUID().uuidString
-        tickets[ticket] = Ticket(connection: connection, intent: intent, at: at)
+        issued += 1
+        tickets[ticket] = Ticket(connection: connection, intent: intent, at: at, order: issued, postedUnder: postedUnder, postedBy: postedBy)
         lastTicket = ticket
         return ticket
     }
@@ -158,28 +394,78 @@ import CmuxNextCompat
         if let seed = redeemSeed(ticket, pick: pick) { return seed }
         guard let held = tickets[ticket] else { return false }
         dropTickets { key, _ in key == ticket }
-        return held.connection == connection && held.isFresh(now()) && held.intent.matches(pick) && held.uploads.isEmpty
-            && held.intent.sessionId.map { $0 == sessionId } != false
+        let allowed = held.connection == connection && held.isFresh(now()) && held.intent.matches(pick) && held.uploads.isEmpty
+            && held.intent.sessionId.map { $0 == sessionId } != false && isGrantStanding(held)
+        if allowed, let by = held.postedBy {
+            actAsMe?.recordLetThrough(method: held.intent.method, holder: by.holder, driver: by.driver)
+        }
+        return allowed
     }
+
+    /// A posted ticket (``Ticket/postedUnder``) stands only while the grant is on and was not turned off
+    /// since it was reserved; the person's own ticket always does.
+    private func isGrantStanding(_ held: Ticket) -> Bool {
+        guard let under = held.postedUnder else { return true }
+        guard let actAsMe else { return false }
+        return actAsMe.isOn && actAsMe.revocations == under
+    }
+
+    /// Starts `ticket`'s clock again: a permission answer's ticket the person's Fork first paid for,
+    /// held while the App forks the machine (``AgentPaneForkFirst``). False when it is gone (a
+    /// reconnect, a newer answer, or it expired while another ticket was reserved).
+    func renew(_ ticket: String) -> Bool {
+        guard tickets[ticket] != nil else { return false }
+        tickets[ticket]?.at = now()
+        return true
+    }
+
+    /// Drops `ticket`, unspent (a Fork first whose fork failed).
+    func drop(_ ticket: String) { dropTickets { key, _ in key == ticket } }
 
     /// Drops every ticket (a reconnect, the end of a harness switch, the page's release).
     /// A seeded prompt's ticket stays: it belongs to the pane's one seed, not to a connection.
-    public func clearTickets() { dropTickets { _, _ in true } }
+    public func clearTickets() { startPicks = nil; dropTickets { _, _ in true } }
 
-    /// Drops the tickets of `connection` (it closed).
-    public func clearTickets(connection: Int) { dropTickets { $1.connection == connection } }
+    /// Drops picks after a prompt goes out, but keeps every other prompt's own send ticket. A
+    /// rapid second Enter must not be invalidated by the first prompt reaching the relay first.
+    public func clearTicketsKeepingPrompts() {
+        startPicks = nil
+        dropTickets { _, ticket in ticket.intent.method != "session/prompt" }
+    }
+
+    /// Drops the tickets of `connection` (it closed), but the person's own send tickets
+    /// (``isCarriedSend(_:)``): ``carrySendTickets(to:)`` gives them to the pane's next connection.
+    public func clearTickets(connection: Int) { dropTickets { $1.connection == connection && !Self.isCarriedSend($1) } }
+
+    /// The pane's connection `connection` opened: every ticket of an earlier one ends but the person's
+    /// own send tickets, which are its now. The page binds the person's Enter to its prompt at once and
+    /// sends the prompt after its waits; under load the connection is replaced in between (a stalled
+    /// stream reconnects, acpmux restarts), and the Enter's gesture is already in the ticket (Leo,
+    /// 2026-11-06: his typed message came back "Not sent" at load 150-330 after a relaunch). Each still
+    /// redeems once, for its own promptId, within its lifetime; a posted gesture's ticket, a pick and an
+    /// upload's hold still end with their connection.
+    public func carrySendTickets(to connection: Int) {
+        dropTickets { _, ticket in !Self.isCarriedSend(ticket) }
+        for key in tickets.keys { tickets[key]?.connection = connection }
+    }
+
+    /// A send ticket the person's own gesture paid for, with no upload holding it (`session/prompt` or `cloud.startChat`, cmux#73990).
+    private static func isCarriedSend(_ ticket: Ticket) -> Bool {
+        ["session/prompt", "cloud.startChat"].contains(ticket.intent.method) && ticket.postedUnder == nil && ticket.uploads.isEmpty
+    }
 
     // MARK: A send ticket held by its uploads
 
     /// `uploads.begin`'s check: `ticket` is the send ticket the person's Send reserved on this
     /// `connection` for exactly `promptId` in chat `sessionId` (``AgentPaneGestureIntent/sessionId``),
-    /// still fresh. Then `upload` holds it: the ticket's clock stands still while any of its
+    /// still fresh, and a posted one only under its standing grant. Then `upload` holds it: the ticket's clock stands still while any of its
     /// uploads is in progress, so a file of any size still sends. Not spent; false refuses the upload.
     public func holdForUpload(_ ticket: String, upload: String, connection: Int, sessionId: String, promptId: String) -> Bool {
         let at = now()
-        dropTickets { !$1.isFresh(at) }
+        dropEndedHolds()
         guard var held = tickets[ticket], held.connection == connection, held.intent.method == "session/prompt",
-              held.intent.sessionId == sessionId, held.intent.params == ["promptId": .string(promptId)],
+              held.intent.sessionId == sessionId,
+              held.intent.params == ["promptId": .string(AgentPaneHandoffPrompt(id: promptId).ownID)],
               !holdsTicket(upload: upload) else { return false }
         if held.uploads.isEmpty { held.stoppedAt = at }
         held.uploads[upload] = at
@@ -191,7 +477,7 @@ import CmuxNextCompat
     /// hold ended: the uploader stops.
     public func uploadProgressed(_ upload: String) -> Bool {
         let at = now()
-        dropTickets { !$1.isFresh(at) }
+        dropEndedHolds()
         guard let key = tickets.first(where: { $0.value.uploads[upload] != nil })?.key else { return false }
         tickets[key]?.uploads[upload] = at
         return true
@@ -202,9 +488,10 @@ import CmuxNextCompat
     @discardableResult
     public func releaseUpload(_ upload: String) -> Bool {
         let at = now()
-        dropTickets { !$1.isFresh(at) }
+        dropEndedHolds()
         guard let key = tickets.first(where: { $0.value.uploads[upload] != nil })?.key, var held = tickets[key] else { return false }
         held.uploads.removeValue(forKey: upload)
+        held.finishing.remove(upload)
         if held.uploads.isEmpty, let stopped = held.stoppedAt {
             held.at += at - stopped
             held.stoppedAt = nil
@@ -213,8 +500,17 @@ import CmuxNextCompat
         return true
     }
 
-    /// Whether `upload` holds a send ticket.
-    public func holdsTicket(upload: String) -> Bool { tickets.values.contains { $0.uploads[upload] != nil } }
+    /// Whether `upload` holds a send ticket whose grant still stands (``isGrantStanding(_:)``).
+    public func holdsTicket(upload: String) -> Bool {
+        tickets.values.contains { $0.uploads[upload] != nil && isGrantStanding($0) }
+    }
+
+    /// Drops the tickets that expired, and the posted ones whose grant was turned off since they
+    /// were reserved: their uploads stop (``onUploadHoldsEnded``).
+    private func dropEndedHolds() {
+        let at = now()
+        dropTickets { !$1.isFresh(at) || !isGrantStanding($1) }
+    }
 
     // MARK: A seeded prompt's ticket (cx-k21v gap 4)
 
@@ -232,6 +528,15 @@ import CmuxNextCompat
     }
 
     private var seedTicket: SeedTicket?
+
+    /// A prompt the CLI, MCP or a script seeded gets no seed ticket: it waits in the composer for
+    /// the person's own Send, though a typed Send needs no gesture. Set when the handshake hands
+    /// such a prompt out; the first prompt the person sends ends it.
+    public private(set) var automationSeedWaits = false
+
+    public func holdAutomationSeed() { automationSeedWaits = true }
+
+    func releaseAutomationSeed() { automationSeedWaits = false }
 
     /// Issues the seeded prompt's ticket and its promptId (a new one replaces an older one).
     /// Takes no live gesture: the person's action that seeded the prompt is the gesture.
@@ -298,6 +603,13 @@ import CmuxNextCompat
 /// `request.toolCall._meta.acpmux.question` (the daemon's normalized question) is an object is a
 /// question; its items' ids and prompts are the keys its `answers` may use (``questionKeys(permissionId:)``).
 /// A permission seen once without a question is no question (as the policy crate's `is_question`).
+///
+/// Both maps drop a permission when the daemon settles it (RFD 0191 step 3): the
+/// `permission_decision` record (`dir` "mux", `msg.permissionId`) the daemon writes when the
+/// prompt is answered, cancelled or expires, in the `_acpmux/event` stream or in a history reply.
+/// Records apply in order, so a request after the settle (the same id again) is kept. Never
+/// dropped by size: a dropped option reads as unknown, which ``isDeny(permissionId:optionId:)``
+/// treats as allow.
 public nonisolated final class AcpmuxPermissionOptions: Sendable {
     /// permissionId -> optionId -> whether every kind seen for it denies (`reject_*`).
     private let denies = Mutex<[String: [String: Bool]]>([:])
@@ -320,6 +632,9 @@ public nonisolated final class AcpmuxPermissionOptions: Sendable {
     public func observe(_ object: [String: Any], replyTo method: String?) {
         var found: [(permission: String, option: String, denies: Bool)] = []
         var asked: [(permission: String, keys: Set<String>?)] = []
+        // The permissions this frame settles: dropped from both maps before what follows each
+        // settle in the frame (a request for the same id again) is added.
+        var settled = Set<String>()
         func request(_ record: [String: Any]?) {
             guard let record, let permission = record["permissionId"] as? String else { return }
             let request = record["request"] as? [String: Any]
@@ -331,9 +646,16 @@ public nonisolated final class AcpmuxPermissionOptions: Sendable {
             }
         }
         func event(_ value: Any?) {
-            guard let event = value as? [String: Any], event["kind"] as? String == "permission_request",
-                  event["dir"] as? String == "mux" else { return }
-            request(event["msg"] as? [String: Any])
+            guard let event = value as? [String: Any], event["dir"] as? String == "mux" else { return }
+            switch event["kind"] as? String {
+            case "permission_request": request(event["msg"] as? [String: Any])
+            case "permission_decision":
+                guard let permission = (event["msg"] as? [String: Any])?["permissionId"] as? String else { return }
+                settled.insert(permission)
+                found.removeAll { $0.permission == permission }
+                asked.removeAll { $0.permission == permission }
+            default: return
+            }
         }
         switch object["method"] as? String {
         case "_acpmux/permission_pending": request(object["params"] as? [String: Any])
@@ -344,6 +666,11 @@ public nonisolated final class AcpmuxPermissionOptions: Sendable {
             events.forEach(event)
         default: return
         }
+        if !settled.isEmpty {
+            let ended = settled
+            denies.withLock { denies in for permission in ended { denies.removeValue(forKey: permission) } }
+            questions.withLock { questions in for permission in ended { questions.removeValue(forKey: permission) } }
+        }
         if !asked.isEmpty {
             questions.withLock { questions in
                 for entry in asked {
@@ -353,12 +680,18 @@ public nonisolated final class AcpmuxPermissionOptions: Sendable {
                 }
             }
         }
-        guard !found.isEmpty else { return }
-        denies.withLock { denies in
-            for entry in found {
-                denies[entry.permission, default: [:]][entry.option] = (denies[entry.permission]?[entry.option] ?? true) && entry.denies
+        if !found.isEmpty {
+            denies.withLock { denies in
+                for entry in found {
+                    denies[entry.permission, default: [:]][entry.option] = (denies[entry.permission]?[entry.option] ?? true) && entry.denies
+                }
             }
         }
+    }
+
+    /// The permissions each map holds (tests and benches: settled ones are gone).
+    var heldCount: (denies: Int, questions: Int) {
+        (denies.withLock { $0.count }, questions.withLock { $0.count })
     }
 
     /// The keys `answers` may use for `permissionId`: its question's item ids and prompts; nil
@@ -367,14 +700,23 @@ public nonisolated final class AcpmuxPermissionOptions: Sendable {
         questions.withLock { $0[permissionId] ?? nil }
     }
 
-    /// The item ids and prompts of `request.toolCall._meta.acpmux.question`, when it is an object.
+    /// The item ids and prompts of a question request. Claude Code's native
+    /// `AskUserQuestion` shape predates the normalized acpmux envelope, so its
+    /// answer keys come from `toolCall.rawInput.questions[].question`.
     static func questionKeys(_ request: [String: Any]) -> Set<String>? {
-        guard let question = AcpmuxPermissionPrompt.question(request) else { return nil }
-        var keys = Set<String>()
-        for case let item as [String: Any] in question["items"] as? [Any] ?? [] {
-            for key in ["id", "prompt"] { if let value = item[key] as? String { keys.insert(value) } }
+        if let question = AcpmuxPermissionPrompt.question(request) {
+            var keys = Set<String>()
+            for case let item as [String: Any] in question["items"] as? [Any] ?? [] {
+                for key in ["id", "prompt"] { if let value = item[key] as? String { keys.insert(value) } }
+            }
+            return keys
         }
-        return keys
+        let tool = request["toolCall"] as? [String: Any]
+        let meta = tool?["_meta"] as? [String: Any]
+        guard (meta?["claude"] as? [String: Any])?["tool"] as? String == "AskUserQuestion",
+              let questions = (tool?["rawInput"] as? [String: Any])?["questions"] as? [Any] else { return nil }
+        let keys = questions.compactMap { ($0 as? [String: Any])?["question"] as? String }
+        return Set(keys)
     }
 
     /// True when the pane saw `permissionId` offer `optionId` and the stored value says it does not
@@ -384,6 +726,13 @@ public nonisolated final class AcpmuxPermissionOptions: Sendable {
     /// prompt.
     public func isKnownAllow(permissionId: String, optionId: String) -> Bool {
         denies.withLock { $0[permissionId]?[optionId] == false }
+    }
+
+    /// The pending permissions as the `check_frame` op reads them: each option's deny, and each
+    /// question's keys (null: seen without a question). Settled ones are already dropped.
+    var checkState: (denies: [String: [String: Bool]], questions: [String: Any]) {
+        let questions = questions.withLock { $0.mapValues { keys -> Any in keys.map(Array.init) ?? NSNull() } }
+        return (denies.withLock { $0 }, questions)
     }
 
     /// True only when `optionId` is a known deny of `permissionId`; an unknown option counts as allow.

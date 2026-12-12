@@ -96,6 +96,9 @@ async fn events_and_attach_page_backwards_through_transcript_records() {
 async fn a_page_says_it_holds_to_the_log_end_only_when_it_reads_there() {
     let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
     let id = new_session(&mut c, "through").await;
+    // Shown while its turns end, so no read record lands after `last` when a later attach shows it
+    // (a prompt alone holds it hidden, cmux#66105).
+    c.request("_acpmux/view", json!({"sessionId": id, "visible": true})).await.unwrap();
     for text in ["one", "two", "three"] {
         c.request(method::SESSION_PROMPT, prompt(&id, text, None)).await.unwrap();
     }
@@ -127,7 +130,21 @@ async fn a_page_says_it_holds_to_the_log_end_only_when_it_reads_there() {
     // the log's last seq.
     let newest = a.request(method::MUX_ATTACH, ask(method::MUX_ATTACH, json!({})).1).await.unwrap();
     assert_eq!(newest["hasMore"], true);
+    // The person showing the chat with that attach may log a record of its own first.
+    let last = hub.resolve("through").unwrap().meta().last_seq;
     assert_eq!(newest["pageThrough"], json!(last));
+    // So does the app's tail-first ask, whose beforeSeq is a sentinel past the end, with or
+    // without its cursor: no confirming read is needed.
+    for extra in [
+        json!({"beforeSeq": 9007199254740991u64}),
+        json!({"afterSeq": 1, "beforeSeq": 9007199254740991u64}),
+    ] {
+        for m in [method::MUX_EVENTS, method::MUX_ATTACH] {
+            let params = ask(m, extra.clone()).1;
+            let page = a.request(m, params.clone()).await.unwrap();
+            assert_eq!(page["pageThrough"], json!(last), "{m} {params}: {page}");
+        }
+    }
     for (m, params) in [
         ask(method::MUX_EVENTS, json!({"afterSeq": 0, "limit": 10_000})),
         ask(method::MUX_ATTACH, json!({"afterSeq": 0, "limit": 10_000})),
@@ -186,6 +203,126 @@ async fn live_updates_keep_agent_meta_and_event_stream_nests_them() {
 }
 
 #[tokio::test]
+async fn reply_chunks_carry_one_segment_per_run_of_text() {
+    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let id = new_session(&mut c, "segments").await;
+    c.request(method::SESSION_PROMPT, prompt(&id, "reply-segments", None)).await.unwrap();
+    c.request(method::SESSION_PROMPT, prompt(&id, "reply-segments", None)).await.unwrap();
+    let events = hub.events(&id, 0, 1000).unwrap();
+    let chunks: Vec<(String, String)> = find(&events, "agent_message_chunk")
+        .iter()
+        .map(|e| {
+            (
+                e.msg["params"]["update"]["content"]["text"].as_str().unwrap().to_owned(),
+                e.msg["params"]["_meta"]["acpmux"]["segment"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("no segment on {}", e.msg))
+                    .to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(chunks.len(), 14, "{chunks:?}");
+    let (first, second) = chunks.split_at(7);
+    let turns: Vec<&str> =
+        find(&events, "turn_started").iter().map(|e| e.msg["turnId"].as_str().unwrap()).collect();
+    for (turn, run) in [(turns[0], first), (turns[1], second)] {
+        let seg = |i: usize| run[i].1.as_str();
+        // One message is one segment across a background task's note, a subagent's spawn and
+        // update, a plumbing call and a usage tick: the pane keeps it one row over them.
+        for i in 1..5 {
+            assert_eq!(seg(0), seg(i), "{run:?}");
+        }
+        // A chunk with no messageId after it is the next; a thought and a tool call the person
+        // sees end it, where the pane cuts the row, so the chunk after them is a third.
+        assert_ne!(seg(4), seg(5), "{run:?}");
+        assert_ne!(seg(5), seg(6), "{run:?}");
+        assert!(seg(0).starts_with(&format!("{turn}.")), "{run:?} of turn {turn}");
+        // Numbered within the turn, after this daemon run's mark.
+        assert!(
+            seg(0).ends_with(".1") && seg(5).ends_with(".2") && seg(6).ends_with(".3"),
+            "{run:?}"
+        );
+    }
+    // Every turn's segments are its own.
+    assert!(first.iter().all(|(_, a)| second.iter().all(|(_, b)| a != b)));
+}
+
+/// TodoWrite calls and plans are never logged (`todo_tools.rs`), so none cuts a reply: every
+/// chunk of a turn's one message is one segment.
+#[tokio::test]
+async fn todo_calls_and_plans_are_never_logged_nor_cut_a_reply() {
+    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let id = new_session(&mut c, "checklist").await;
+    c.request(method::SESSION_PROMPT, prompt(&id, "reply-checklist", None)).await.unwrap();
+    c.request(method::SESSION_PROMPT, prompt(&id, "reply-checklist", None)).await.unwrap();
+    let events = hub.events(&id, 0, 1000).unwrap();
+    assert!(find(&events, "plan").is_empty());
+    assert!(find(&events, "tool_call").is_empty());
+    let segs: Vec<String> = find(&events, "agent_message_chunk")
+        .iter()
+        .map(|e| e.msg["params"]["_meta"]["acpmux"]["segment"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(segs.len(), 14, "{segs:?}");
+    for run in segs.chunks(7) {
+        assert!(run.iter().all(|s| s == &run[0]), "{run:?}");
+    }
+    assert_ne!(segs[0], segs[7], "each turn's segment is its own: {segs:?}");
+}
+
+/// A usage tick, a call's update and a plan between two reply chunks carry no turn, and none
+/// starts one: the message stays one segment, as the pane keeps it one row (#41540 review F1).
+#[tokio::test]
+async fn reply_segment_survives_ticks_between_chunks() {
+    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let id = new_session(&mut c, "checklist-ticks").await;
+    c.request(method::SESSION_PROMPT, prompt(&id, "reply-checklist-ticks", None)).await.unwrap();
+    c.request(method::SESSION_PROMPT, prompt(&id, "reply-checklist-ticks", None)).await.unwrap();
+    let events = hub.events(&id, 0, 1000).unwrap();
+    let segs: Vec<String> = find(&events, "agent_message_chunk")
+        .iter()
+        .map(|e| e.msg["params"]["_meta"]["acpmux"]["segment"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(segs.len(), 4, "{segs:?}");
+    for run in segs.chunks(2) {
+        assert_eq!(run[0], run[1], "{run:?}");
+        assert!(run[0].ends_with(".1"), "one reply segment in the turn: {run:?}");
+    }
+    assert_ne!(segs[0], segs[2], "each turn's segment is its own: {segs:?}");
+}
+
+/// A DeepSeek Harness todo call and its result are dropped before the log (`todo_tools.rs`): no
+/// row, no plan, and no cut in the reply, and a page of the log starting anywhere reads the same
+/// segment ids (#41540 review F2).
+#[tokio::test]
+async fn dropped_todo_calls_keep_the_reply_segment_across_pages() {
+    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let id = new_session(&mut c, "dsh-todo").await;
+    c.request(method::SESSION_PROMPT, prompt(&id, "reply-dsh-todo", None)).await.unwrap();
+    let events = hub.events(&id, 0, 1000).unwrap();
+    assert!(find(&events, "tool_call").is_empty());
+    assert!(find(&events, "tool_call_update").is_empty());
+    assert!(find(&events, "plan").is_empty());
+    let chunks: Vec<(u64, String)> = find(&events, "agent_message_chunk")
+        .iter()
+        .map(|e| {
+            (e.seq, e.msg["params"]["_meta"]["acpmux"]["segment"].as_str().unwrap().to_owned())
+        })
+        .collect();
+    assert_eq!(chunks.len(), 5, "{chunks:?}");
+    assert!(chunks.iter().all(|(_, s)| s == &chunks[0].1), "{chunks:?}");
+    for (start, _) in &chunks {
+        let page = hub.events(&id, start.saturating_sub(1), 1000).unwrap();
+        for e in find(&page, "agent_message_chunk") {
+            let whole = &chunks.iter().find(|(seq, _)| *seq == e.seq).unwrap().1;
+            assert_eq!(
+                e.msg["params"]["_meta"]["acpmux"]["segment"].as_str(),
+                Some(whole.as_str())
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn codex_retry_records_message_superseded_before_the_redelivery() {
     let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
     let id = new_session(&mut c, "retry").await;
@@ -203,6 +340,16 @@ async fn codex_retry_records_message_superseded_before_the_redelivery() {
         .find(|e| e.msg.pointer("/params/update/messageId") == Some(&json!("m2")))
         .unwrap();
     assert!(sup[0].seq < redelivered.seq);
+    // The retry says so (`turn_retrying`), and the redelivered answer is the model heard again.
+    let retrying = find(&events, "turn_retrying");
+    assert_eq!(retrying.len(), 1, "{:?}", events.iter().map(|e| &e.kind).collect::<Vec<_>>());
+    assert_eq!(retrying[0].msg["turnId"], turn.msg["turnId"]);
+    assert_eq!(retrying[0].msg["source"], "codex");
+    assert_eq!(retrying[0].msg["error"], "stream disconnected");
+    assert_eq!(retrying[0].msg["attempt"], 1);
+    let heard = find(&events, "turn_heard");
+    assert_eq!(heard.len(), 1);
+    assert!(retrying[0].seq < heard[0].seq && heard[0].seq < redelivered.seq);
     // A willRetry error that the harness recovers from leaves the turn completed.
     let result = find(&events, "turn_result")[0];
     assert_eq!(result.msg["status"], "completed");
@@ -366,8 +513,11 @@ async fn turn_result_carries_error_text_and_streamed_error_chunks() {
     assert_eq!(r.msg["errorText"], "Selected model is at capacity.");
     assert_eq!(r.msg["errorCode"], json!({"serverOverloaded": {}}));
     assert_eq!(r.msg["errorSource"], "codex");
+    // The log keeps `failed`; the row of a turn acpmux holds for capacity reads `capacity` (#54477).
+    // The session row reads `capacity` while acpmux holds that turn to retry it (#54477,
+    // `hub/auto_resume.rs` `row_last_turn`); the turn's own result above stays `failed`.
     let summary = hub.session_summary(&hub.resolve("errs").unwrap());
-    assert_eq!(summary["lastTurn"]["status"], "failed");
+    assert_eq!(summary["lastTurn"]["status"], "capacity");
     assert_eq!(summary["lastTurn"]["turnId"], r.msg["turnId"]);
 
     // A clean turn has no error fields.
@@ -375,6 +525,179 @@ async fn turn_result_carries_error_text_and_streamed_error_chunks() {
     assert!(last_result(&hub).msg.get("errorText").is_none());
     let summary = hub.session_summary(&hub.resolve("errs").unwrap());
     assert_eq!(summary["lastTurn"]["status"], "completed");
+}
+
+#[tokio::test]
+async fn antigravity_inband_warning_chunks_fail_the_turn_and_mark_chunks() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let mut cfg: Config = serde_json::from_value(json!({
+        "harnesses": {
+            "antigravity": {
+                "argv": ["python3", fake],
+                "family": "antigravity"
+            }
+        },
+        "defaultHarness": "antigravity"
+    }))
+    .unwrap();
+    cfg.auto_resume_delays_ms = Some(vec![]);
+    cfg.store.mode = StoreMode::Memory;
+    cfg.permission_policy = PermissionPolicy::ApproveAll;
+    let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let mut c = connect(&hub).await;
+    let id = new_session(&mut c, "agy-errs").await;
+    let last_result = |hub: &Arc<Hub>| {
+        hub.events(&id, 0, 10_000)
+            .unwrap()
+            .into_iter()
+            .rev()
+            .find(|e| e.kind == "turn_result")
+            .unwrap()
+    };
+
+    // 1. Mid-turn NOT_FOUND (code 404) streamed as "\n⚠ ...\n" with stopReason "end_turn".
+    let err = c
+        .request(
+            method::SESSION_PROMPT,
+            prompt(&id, "agy-fail: NOT_FOUND (code 404): Requested entity was not found.", None),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err, "NOT_FOUND (code 404): Requested entity was not found.");
+    let r = last_result(&hub);
+    assert_eq!(r.msg["status"], "failed");
+    assert_eq!(r.msg["errorText"], "NOT_FOUND (code 404): Requested entity was not found.");
+    assert_eq!(r.msg["errorSource"], "antigravity");
+    let err_chunk = hub
+        .events(&id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|e| e.kind == "agent_message_chunk")
+        .unwrap();
+    assert_eq!(r.msg["errorChunkSeqs"], json!([err_chunk.seq]));
+    let summary = hub.session_summary(&hub.resolve("agy-errs").unwrap());
+    assert_eq!(summary["lastTurn"]["status"], "failed");
+
+    // 2. Executor model-not-found gets errorCode "model_not_found".
+    let model_err = "agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M532: model not found";
+    let err = c
+        .request(method::SESSION_PROMPT, prompt(&id, &format!("agy-fail: {model_err}"), None))
+        .await
+        .unwrap_err();
+    assert_eq!(err, model_err);
+    let r = last_result(&hub);
+    assert_eq!(r.msg["status"], "failed");
+    assert_eq!(r.msg["errorCode"], "model_not_found");
+    assert_eq!(r.msg["errorSource"], "antigravity");
+
+    // 3. Network error after partial text fails the turn and marks only the error chunk seq.
+    let err = c
+        .request(
+            method::SESSION_PROMPT,
+            prompt(
+                &id,
+                "agy-partial-fail: Checking files... | There was a network issue connecting to the server, please try again.",
+                None,
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err, "There was a network issue connecting to the server, please try again.");
+    let r = last_result(&hub);
+    assert_eq!(r.msg["status"], "failed");
+    assert_eq!(r.msg["errorSource"], "antigravity");
+    let chunks: Vec<_> = hub
+        .events(&id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "agent_message_chunk")
+        .collect();
+    let last_two = &chunks[chunks.len() - 2..];
+    assert_eq!(r.msg["errorChunkSeqs"], json!([last_two[1].seq]));
+
+    // 4. A warning chunk followed by a real reply completes normally.
+    c.request(method::SESSION_PROMPT, prompt(&id, "agy-warn-then-ok: transient notice", None))
+        .await
+        .unwrap();
+    let r = last_result(&hub);
+    assert_eq!(r.msg["status"], "completed");
+    assert!(r.msg.get("errorText").is_none());
+}
+
+/// An Antigravity chat's in-band NOT_FOUND and network errors fail the turn and are never
+/// continued by themselves (#73605, `goal_watch::cut_plan`): agents prompting `agy` on a person's
+/// consumer Google sign-in can get the account restricted. Leo, 2026-12-03: "i dont wanna risk too
+/// much". The turn stays failed until a person acts, even with auto-resume configured.
+#[tokio::test]
+async fn antigravity_inband_not_found_and_network_errors_are_not_continued() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    for (idx, err_text) in [
+        "NOT_FOUND (code 404): Requested entity was not found.",
+        "There was a network issue connecting to the server, please try again.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut cfg: Config = serde_json::from_value(json!({
+            "harnesses": {
+                "antigravity": {
+                    "argv": ["python3", fake],
+                    "family": "antigravity"
+                }
+            },
+            "defaultHarness": "antigravity"
+        }))
+        .unwrap();
+        cfg.auto_resume_delays_ms = Some(vec![50]);
+        cfg.store.mode = StoreMode::Memory;
+        cfg.permission_policy = PermissionPolicy::ApproveAll;
+        let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+        let hub = Hub::new(cfg, store);
+        let mut c = connect(&hub).await;
+        let name = format!("agy-no-resume-{idx}");
+        let id = new_session(&mut c, &name).await;
+        let pid = format!("p-agy-{idx}");
+        let res = c
+            .request(
+                method::SESSION_PROMPT,
+                json!({
+                    "sessionId": id,
+                    "prompt": [{"type": "text", "text": format!("agy-fail-once: {err_text}")}],
+                    "_meta": {"acpmux": {"promptId": pid}}
+                }),
+            )
+            .await;
+        assert_eq!(res.unwrap_err(), err_text);
+
+        let settled = |hub: &Arc<Hub>| {
+            hub.events(&id, 0, 10_000)
+                .unwrap()
+                .into_iter()
+                .find(|e| e.kind == "auto_resume_settled")
+        };
+        let mut why = None;
+        for _ in 0..200 {
+            why = settled(&hub);
+            if why.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let why = why.expect("the cut turn never settled");
+        assert_eq!(why.msg["why"], "not_retried", "{}", why.msg);
+        // Past the configured 50 ms wait: still no continuation.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let events = hub.events(&id, 0, 10_000).unwrap();
+        let results: Vec<_> = events.iter().filter(|e| e.kind == "turn_result").collect();
+        assert_eq!(results.len(), 1, "an Antigravity turn was continued for {err_text}");
+        assert_eq!(results[0].msg["status"], "failed");
+        assert_eq!(results[0].msg["errorSource"], "antigravity");
+        assert!(!events.iter().any(|e| e.kind == "auto_resume_scheduled"));
+        let summary = hub.session_summary(&hub.resolve(&id).unwrap());
+        assert_eq!(summary["lastTurn"]["status"], "failed", "{summary}");
+    }
 }
 
 /// The fake agent over an on-disk store whose event segments roll every `segment_bytes`.
@@ -738,4 +1061,102 @@ async fn orchestration_session_changed_carries_effort() {
     let changed =
         c.wait_for(method::MUX_SESSION_CHANGED, |p| p["session"]["effort"] == "high").await;
     assert_eq!(changed["sessionId"], id);
+}
+
+/// An attach page that starts inside a turn names the prompt that opened it (`turnOpener`), the
+/// record a read of the user messages before the page finds: the pane shows what the turn was
+/// asked with no read of its own after the attach. A page that starts a turn, or holds the log
+/// from its start, names none.
+#[tokio::test]
+async fn an_attach_page_names_the_prompt_of_the_turn_it_starts_inside() {
+    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let id = new_session(&mut c, "opener").await;
+    for text in ["one", "two", "three"] {
+        c.request(method::SESSION_PROMPT, prompt(&id, text, None)).await.unwrap();
+    }
+    let mut a = connect(&hub).await;
+    let attach = |limit: u64| json!({"sessionId": id, "kinds": ["transcript"], "limit": limit});
+    let whole = a.request(method::MUX_ATTACH, attach(10_000)).await.unwrap();
+    assert_eq!(whole["hasMore"], false);
+    assert_eq!(whole["turnOpener"], Value::Null, "{whole}");
+    let starts_turn =
+        |e: &Value| e["dir"] == "mux" && e["kind"] == "user_message" && e["msg"]["steer"] != true;
+    let transcript = whole["events"].as_array().unwrap().clone();
+    let last_prompt = transcript.iter().rposition(starts_turn).expect("a prompt in the log");
+    // Pages that start right after the newest prompt, inside its turn.
+    let inside = transcript.len() - last_prompt - 1;
+    assert!(inside >= 1, "the last turn has records after its prompt: {whole}");
+    for limit in 1..=inside as u64 {
+        let page = a.request(method::MUX_ATTACH, attach(limit)).await.unwrap();
+        let first = page["events"][0]["seq"].as_u64().unwrap();
+        let read = a
+            .request(
+                method::MUX_EVENTS,
+                json!({"sessionId": id, "beforeSeq": first, "limit": 16, "kinds": ["user_message"]}),
+            )
+            .await
+            .unwrap();
+        let expected =
+            read["events"].as_array().unwrap().iter().rev().find(|e| starts_turn(e)).cloned();
+        assert_eq!(page["turnOpener"], expected.clone().unwrap(), "limit {limit}: {page}");
+        let warmed = a
+            .request(
+                method::MUX_EVENTS,
+                json!({
+                    "sessionId": id, "beforeSeq": 9007199254740991u64, "limit": limit,
+                    "kinds": ["transcript"], "turnOpener": true,
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(warmed["turnOpener"], expected.unwrap(), "read-ahead: {warmed}");
+    }
+    // The page that starts with the prompt itself needs none.
+    let at_prompt = a.request(method::MUX_ATTACH, attach(inside as u64 + 1)).await.unwrap();
+    assert!(starts_turn(&at_prompt["events"][0]), "{at_prompt}");
+    assert_eq!(at_prompt["turnOpener"], Value::Null);
+}
+
+/// A chat opens whatever the size of what it shows (Leo, 2026-10-31: "this is completely
+/// hardlocked bc of message size"). An attach page and its `turnOpener` each keep one record of
+/// up to 14 MiB, so a large prompt and its large answer made an attach reply past one message
+/// (16.9 MB), refused as `message.too_large` at every open and every Retry. The reply fits one
+/// message now: the largest record goes as a stub with its seq and kind.
+#[tokio::test]
+async fn an_attach_page_whose_records_together_pass_one_message_still_opens() {
+    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let id = new_session(&mut c, "large-open").await;
+    // The fake agent echoes the prompt as one answer chunk of the same size, and acpmux's
+    // `user_message` holds a plain text prompt once, so a prompt of three fifths of the limit
+    // makes two records that each fit one message and together do not.
+    let body = acpmux::rpc::MAX_MESSAGE_BYTES * 3 / 5;
+    c.request(method::SESSION_PROMPT, prompt(&id, &"x".repeat(body), None)).await.unwrap();
+    let session = hub.resolve("large-open").unwrap();
+    let records = hub.events(&session.id, 0, 10_000).unwrap();
+    let size = |msg: &Value| serde_json::to_string(msg).unwrap().len();
+    let opener = records.iter().find(|r| r.dir == "mux" && r.kind == "user_message").unwrap();
+    let echo = records
+        .iter()
+        .filter(|r| r.seq > opener.seq && r.dir == "in" && r.kind == "agent_message_chunk")
+        .max_by_key(|r| size(&r.msg))
+        .unwrap();
+    let limit = acpmux::rpc::MAX_MESSAGE_BYTES;
+    let (opener_bytes, echo_bytes) = (size(&opener.msg), size(&echo.msg));
+    // Each record fits one message on its own; together they do not.
+    assert!(
+        opener_bytes < limit - (1 << 20) && echo_bytes < limit - (1 << 20),
+        "opener {opener_bytes}, echo {echo_bytes}"
+    );
+    assert!(opener_bytes + echo_bytes > limit, "opener {opener_bytes}, echo {echo_bytes}");
+
+    // The pane's open of the turn's end: a page of the answer, inside the prompt's turn.
+    let mut a = connect(&hub).await;
+    let open = json!({"sessionId": id, "kinds": ["transcript"], "limit": 1, "beforeSeq": echo.seq + 1, "maxBytes": 128 << 10});
+    let page = a.request(method::MUX_ATTACH, open).await.expect("the chat opens");
+    let line = acpmux::rpc::Message::ok(json!(1), page.clone()).to_line();
+    assert!(line.len() <= limit, "the attach reply is {} bytes", line.len());
+    assert_eq!(page["events"][0]["seq"], echo.seq, "{}", &line[..2000.min(line.len())]);
+    assert_eq!(page["turnOpener"]["seq"], opener.seq);
+    let omitted = |e: &Value| e["msg"]["_meta"]["acpmux"]["omitted"]["reason"] == "too_large";
+    assert!(omitted(&page["events"][0]) || omitted(&page["turnOpener"]));
 }

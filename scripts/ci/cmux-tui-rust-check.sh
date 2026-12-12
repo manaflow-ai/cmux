@@ -1,9 +1,29 @@
 #!/usr/bin/env bash
-# cmux-tui's Rust checks on a macOS fleet host, as a cmux-ci step:
+# cmux-tui's Rust checks on a fleet host, as a cmux-ci step:
 #   cmux-ci run --class isolated --script scripts/ci/cmux-tui-rust-check.sh --ref SHA --key KEY \
-#     --arg MODE [--arg TEST_FILTER]
+#     --os linux|macos --arg MODE [--arg TEST_FILTER [--arg SCOPE]]
+# --os: fmt, clippy, test, all, terminal, api-compat and panic go to Blacksmith Linux first (as
+# cmux-tui.yml gates them) unless the step asks for macOS; a test behind cfg(target_os = "macos")
+# needs --os macos, or it runs nothing on Linux. The other modes run on macOS only.
+# duress: the manual acpmux baseline + RFD0050 round, including ignored tests, on an exclusive
+# measurement worker (Linux or Mac). Unit checks run first; artifact is
+# .build/artifacts/acpmux-duress/duress-bench.json. Its one argument is LEGS, not a test filter:
+# empty runs baseline,rfd0050 as before; a comma list of legs (cpu,fork,relay) runs those; `default`
+# runs the bench's own default set, every leg the host's OS can run (a full round of RFD 0124's
+# table: `--arg duress --arg default` on --os linux and --os macos). No SCOPE.
 # MODE: fmt (cargo fmt --check), clippy (-D warnings), test [FILTER] (cargo nextest, a
 # failed test reruns once alone: see workspace_tests), or all [FILTER];
+# test FILTER SCOPE: SCOPE names where the filter's tests are, so cargo builds only those test
+# binaries: crate names with commas (cmux-tui-core,cmux-git) or one CRATE:TARGET (CRATE:lib for unit tests; see crate_scope);
+# panic: the "Rust panic ratchet" step of cmux-tui.yml's Linux lint job, the same two commands
+# (cargo clippy --lib --bins with rust_panic_ratchet.py --flags, then rust_panic_ratchet.py
+# --clippy-json; plans/cmux-next/rust-panic-free.md), so a merge batch or train can judge its tree
+# against scripts/cmux-next/rust-panic-baseline.json before it lands. Linux only: the baseline holds
+# Linux counts, and on macOS clippy also sees the macOS-only code and misses the Linux-only code (a
+# false red or a false green), so off Linux it refuses (exit 2, no cargo). No TEST_FILTER. The clippy
+# JSON is .build/artifacts/panic-clippy.jsonl, which the workflow uploads; a fleet step fetches it with
+# `--os linux --artifact .build/artifacts/panic-clippy.jsonl` (the Linux route returns that one file after a
+# passing run, hq#5957; a failed or red step returns none, so a failed clippy prints its errors);
 # optchat-chief [FILTER]: tests, clippy -D warnings and fmt --check of
 # Native/OptChat/optchat-chief (its own workspace and lockfile), tests first so
 # a red run still reports them; without --locked, so a new dependency resolves
@@ -12,6 +32,8 @@
 # modes above never build it) on macOS, including its VideoToolbox path, without x264
 # (no libx264 on the fleet) and with the bench feature (OpenH264 from source).
 # rd-bench: a release build of cmux-rd-host's bench client (no x264, OpenH264 from source)
+# with the secure link (`serve` and `bench --link`, the Mac Screen session path that
+# cmux-rd-host/scripts/screen-share-vs.py measures between two Macs)
 # at .build/artifacts/cmux-rd (macOS arm64; fetch it with --artifact), so a developer
 # Mac can measure a remote host (the cloud browser VM) without building cargo locally.
 # rb-testhost: fmt, clippy and tests of cmux-tui/crates/cmux-remote-browser-testhost
@@ -24,6 +46,20 @@
 # cmux-tailnet, which links libtailscale built with Go; a pinned Go 1.27.1 is fetched into
 # .build/go-1.27.1 when the host has none), then a release build of both binaries. No fmt
 # step: the imported host code predates a cmux-screen rustfmt config.
+# channel: the feat-cmux-next channel candidate, built and tested by our scheduler with no Actions
+# job (civ2-channel-roll; Leo, 2026-11-23: "but why is it a job. we own/should own the in-between.
+# like ci v2. we own the end to end."). The cmux_next_ daemon tests (the targets of
+# cmux-tui-artifacts.yml "cargo test cmux_next_") and, beside them, acpmux for x86_64-unknown-linux-musl
+# as the machine channel builds it (acpmux-standalone with the shipping features, thin profile: LTO
+# off, 16 codegen units), with incremental off so sccache serves unchanged workspace crates, and
+# .build/artifacts/channel/{acpmux-x86_64-unknown-linux-musl,candidate.json} (commit, tree key,
+# sha256, test summary). The hq controller's channel roll (build-fleet/cmd/controller/channel_roll.go)
+# runs it at each feat-cmux-next tip on our own Linux workers; its pass is the channel marker lane
+# hosts install from (`acpmux host self-update`), with the Actions-written R2 channel as fallback.
+# A failed or timed-out run writes no marker. Linux only. No TEST_FILTER.
+# acpmux-hot: cmux-tui/crates/acpmux-hot/bench.sh (the daemon's hot wasm modules: the guest
+# variants, the swap and rollback bench, and a running daemon's sign-in through a module swapped
+# under it), its outputs at .build/artifacts/acpmux-hot (fetch them with --artifact). No TEST_FILTER.
 # optchat-chief: fmt, clippy and tests of Native/OptChat/optchat-chief (its own workspace)
 # on macOS, where the Chief host runs: its macOS-only code (the acpmux socket peer check,
 # cx-ggai: LOCAL_PEERPID, proc_pidpath, the Security framework) runs only here.
@@ -40,23 +76,77 @@
 # ghostty-vt with its VT, tmux regress, kitty graphics and corpus suites, ghostty-vt-sys,
 # the PTY, sizing, encode and client crates), no fmt, clippy or doc tests: the fast
 # gate for a terminal change (cmux-next-terminal.yml).
+# api-compat: cmux-tui-spec.yml's api-compat job, the same command (`cargo run --locked
+# -p cmux-api-compat --bin api-compat-check`): a protocol change that can break an older
+# or newer peer needs a compat rule, and spec/api-compat.surface.json must be current.
+# api-compat-write: the same with --write (it refuses while a break lacks a rule), which
+# rewrites the snapshot cmux-tui/spec/api-compat.surface.json and, where the crate has the
+# wire ledger, cmux-tui/spec/api-compat.wire.json. The step packs every api-compat file
+# --write may write into .build/artifacts/api-compat-spec.tar (never empty) and prints the
+# diff stat; fetch it with --artifact, run `tar -xf FILE` at your checkout root and commit
+# what changed there. Neither
+# takes a TEST_FILTER or checks out ghostty-next (cmux-api-compat's Cargo.lock closure has
+# no Ghostty crate: tests/test_zig_free_step_lockfiles.py), and neither commits or pushes.
 set -euo pipefail
 if [[ -z "${CMUX_CI_STEP_KEY:-}" ]]; then
   cat >&2 <<'MSG'
 cmux-tui-rust-check.sh runs cargo and runs only as a fleet step:
-  cmux-ci run --class isolated --script scripts/ci/cmux-tui-rust-check.sh --ref SHA --key KEY --arg all
+  cmux-ci run --class isolated --script scripts/ci/cmux-tui-rust-check.sh --ref SHA --key KEY --os linux --arg all
+  (--os macos for a test that runs only on macOS)
 MSG
   exit 2
 fi
 mode="${1:-}"
 filter="${2:-}"
-case "$mode" in fmt|clippy|test|all|terminal|rd-host|rd-bench|rb-testhost|vm-cli|optchat-chief|screen) ;; *) echo "usage: cmux-tui-rust-check.sh fmt|clippy|test|all|terminal|rd-host|rd-bench|rb-testhost|vm-cli|optchat-chief|screen [TEST_FILTER]" >&2; exit 2 ;; esac
+case "$mode" in fmt|clippy|test|all|terminal|duress|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel) ;; *) echo "usage: cmux-tui-rust-check.sh fmt|clippy|test|all|terminal|duress|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel [TEST_FILTER]" >&2; exit 2 ;; esac
+if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == acpmux-hot || "$mode" == channel ) && -n "$filter" ]]; then
+  echo "error: $mode takes no TEST_FILTER" >&2
+  exit 2
+fi
+if [[ "$mode" == channel && "$(uname -s)" != Linux ]]; then
+  echo "error: the channel mode runs only on Linux (it builds the Linux musl acpmux the lane hosts install)" >&2
+  exit 2
+fi
+if [[ "$mode" == panic && "$(uname -s)" != Linux ]]; then
+  echo "error: the panic mode runs only on Linux (rust-panic-baseline.json holds Linux counts; macOS compiles other cfg code): no verdict here. Run it on a Linux fleet step, an rbx lane or a Testbox." >&2
+  exit 2
+fi
 # The crates the terminal mode tests; every other mode's tests take the whole workspace.
 terminal_crates=(ghostty-vt ghostty-vt-sys cmux-pty cmux-terminal-sizing cmux-terminal-client cmux-encode)
 test_scope=(--workspace)
 if [[ "$mode" == terminal ]]; then
   test_scope=()
   for crate in "${terminal_crates[@]}"; do test_scope+=(-p "$crate"); done
+fi
+# test @affected=BASE (a 40-hex commit) tests only the crates a change since BASE can reach:
+# scripts/ci/cargo_affected.py over `git diff BASE...HEAD` (the owning crates and every crate
+# that depends on them; the whole workspace when the change reaches the build, such as
+# Cargo.lock). `cmux-ci test --affected` sends it, sharded or not. An affected set with no
+# crate passes without building. It is a scope, not a TEST_FILTER.
+# duress's one argument is LEGS, not a test filter: read it here, before the filter checks below
+# (a leg list holds commas). Empty keeps the drill's pair; `default` passes no legs= word, so the
+# bench picks every leg this OS runs; else a comma list of leg names, nothing else.
+duress_legs=(legs=baseline,rfd0050)
+if [[ "$mode" == duress && -n "$filter" ]]; then
+  if [[ "$filter" == default ]]; then
+    duress_legs=()
+  elif [[ "$filter" =~ ^[a-z0-9]+(,[a-z0-9]+)*$ ]]; then
+    duress_legs=("legs=$filter")
+  else
+    echo "error: duress takes LEGS (a,b or default), not $filter" >&2
+    exit 2
+  fi
+  filter=""
+fi
+affected_base=""
+doc_exclude=()
+if [[ "$filter" == @affected=* ]]; then
+  affected_base="${filter#@affected=}"
+  filter=""
+  if [[ "$mode" != test || ! "$affected_base" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "error: @affected=BASE takes the test mode and a full 40-hex BASE commit" >&2
+    exit 2
+  fi
 fi
 if [[ -n "$filter" && ! "$filter" =~ ^[A-Za-z0-9_:.-]{1,200}$ ]]; then
   echo "error: TEST_FILTER must be one Rust test-name substring (letters, digits, _ : . -)" >&2
@@ -78,8 +168,58 @@ if [[ -n "$shard" ]]; then
   [[ -z "$filter" ]] || { echo "error: CMUX_RUST_TEST_SHARD does not take a TEST_FILTER" >&2; exit 2; }
   echo "gate-notice: shard $shard (nextest --partition count:$shard)"
 fi
+# test FILTER SCOPE (a third argument) names where the filter's tests are: crate names with commas
+# (-p for each), or one CRATE:TARGET for one integration test target (acpmux:admission is
+# cmux-tui/crates/acpmux/tests/admission.rs: -p acpmux --test admission; a crate whose tests/ files
+# are modules of one `it` binary (autotests = false, tests/it/main.rs: cmux-tui, #56677) takes
+# --test it for a file that has no [[test]] of its own, and the filter picks its tests; CRATE:lib is
+# the library's unit tests, -p CRATE --lib, so a unit test of a big crate like acpmux skips its ~40
+# test binaries, whose cold build overran a 143 GiB pool slot, 2026-11-25). cargo
+# then builds the test binaries of that scope only; a filtered run of the whole workspace builds
+# every test binary of every crate to run a few tests. A filter that matches no test of the scope
+# is red (--no-tests=fail). No third argument: the whole workspace, as before. (2026-11-16)
+crate_scope="${3:-}"
+if [[ -n "$crate_scope" ]]; then
+  # 2 crates as 2 arguments would test the first crate only, with no word on the second one.
+  if [[ $# -gt 3 ]]; then
+    echo "error: the crate scope is one argument (2 crates are CRATE,CRATE), not $(( $# - 2 )) arguments" >&2
+    exit 2
+  fi
+  if [[ "$mode" != test || -z "$filter" || -n "$shard" ]]; then
+    echo "error: a crate scope takes the test mode with a TEST_FILTER (no @affected scope, no shard)" >&2
+    exit 2
+  fi
+  scope_name='[A-Za-z0-9][A-Za-z0-9_-]{0,63}'
+  if [[ "$crate_scope" =~ ^($scope_name):($scope_name)$ ]]; then
+    if [[ "${BASH_REMATCH[2]}" == lib ]]; then
+      # CRATE:lib is the crate's library unit tests (cargo --lib); cargo has no test target named lib.
+      test_scope=(-p "${BASH_REMATCH[1]}" --lib)
+    else
+      scope_crate="${BASH_REMATCH[1]}" scope_target="${BASH_REMATCH[2]}"
+      scope_manifest="cmux-tui/crates/$scope_crate/Cargo.toml"
+      if [[ -f "cmux-tui/crates/$scope_crate/tests/it/main.rs" ]] &&
+        grep -qE '^autotests *= *false' "$scope_manifest" &&
+        ! grep -qE "^name *= *\"$scope_target\"" "$scope_manifest"; then
+        echo "gate-notice: $scope_crate's tests/$scope_target.rs is a module of its one test binary: --test it"
+        scope_target=it
+      fi
+      test_scope=(-p "$scope_crate" --test "$scope_target")
+    fi
+  elif [[ "$crate_scope" =~ ^$scope_name(,$scope_name){0,7}$ ]]; then
+    test_scope=()
+    IFS=, read -r -a scope_crates < <(printf '%s\n' "$crate_scope")
+    for crate in "${scope_crates[@]}"; do test_scope+=(-p "$crate"); done
+  else
+    echo "error: the crate scope must be crate names (letters, digits, - _) with commas, at most 8, or one CRATE:TARGET" >&2
+    exit 2
+  fi
+  echo "gate-notice: crate scope: ${test_scope[*]}"
+fi
 umask 022
 root="$(pwd -P)"
+# Resolved before any cd: BASH_SOURCE is relative when the step runs
+# `bash scripts/ci/cmux-tui-rust-check.sh` from the repo root.
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # Public CI keeps the step-private target directory. HQ marks managed workers
 # with CMUX_FLEET_WORKER_TRUSTED and supplies this reviewed resolver so the
 # pinned cmux-tui toolchain can reuse a stable target directory.
@@ -104,8 +244,11 @@ fi
 # shell integration since 0c9d74bc3ea).
 # A synced copy without the gitlink (rbx lanes have their own snapshot repository)
 # already holds ghostty-next's files: use them.
-ghostty_next_status="$(git -C "$root" submodule status ghostty-next 2>/dev/null || true)"
-if [[ -z "$ghostty_next_status" && -f "$root/ghostty-next/build.zig" ]]; then
+ghostty_next_status=""
+[[ "$mode" == api-compat* ]] || ghostty_next_status="$(git -C "$root" submodule status ghostty-next 2>/dev/null || true)"
+if [[ "$mode" == api-compat* ]]; then
+  echo "ghostty-next: not needed by $mode (cmux-api-compat builds only serde)"
+elif [[ -z "$ghostty_next_status" && -f "$root/ghostty-next/build.zig" ]]; then
   echo "ghostty-next: no gitlink in this tree (a synced copy); using the files present"
 elif ! git -C "$root" submodule update --init --depth 1 ghostty-next; then
   echo "error: git submodule update --init ghostty-next failed; no cargo command ran" >&2
@@ -125,14 +268,60 @@ if ! rustup component add clippy rustfmt; then
   echo "error: rustup component add clippy rustfmt failed; no cargo command ran" >&2
   exit 3
 fi
-echo "rust toolchain: $(rustup show active-toolchain)"
+active_toolchain="$(rustup show active-toolchain)" || { echo "error: rustup show active-toolchain failed; no cargo command ran" >&2; exit 3; }
+echo "rust toolchain: $active_toolchain"
 rustup component list --installed
+# The toolchain cmux-tui/rust-toolchain.toml pins, the one the component add
+# above covers. A mode whose workspace has no toolchain file of its own
+# (optchat-chief, screen) runs under it through RUSTUP_TOOLCHAIN
+# (use_pinned_toolchain). Without it the cargo-clippy and cargo-fmt proxies there
+# fell back to the step RUSTUP_HOME's default, which differs by host
+# (2026-10-29, step 7a7dfb66 on a cloud Mac: a minimal `stable` with no
+# clippy or rustfmt; clippy and fmt failed in 0 s).
+pinned_toolchain="${active_toolchain%% *}"
+use_pinned_toolchain() { export RUSTUP_TOOLCHAIN="$pinned_toolchain"; }
 # Run the pinned toolchain's own cargo, whose bin dir also holds cargo-fmt and
 # cargo-clippy. The cargo on the step's PATH is not always the rustup proxy;
 # then `cargo fmt` looks for cargo-fmt on PATH only (2026-10-05: step fafed265
 # on cmux7 had rustfmt installed and still failed with "no such command").
 toolchain_cargo="$(rustup which cargo)" || { echo "error: rustup which cargo failed" >&2; exit 3; }
 export PATH="$(dirname "$toolchain_cargo"):$PATH"
+# Cargo's job count from the slot's memory and the giant rustc one at a time (scripts/ci/cargo-mem-env.sh; a caller's
+# CARGO_BUILD_JOBS wins; nothing changes where every core fits). A Linux-routed step can land in an 8-CPU container
+# slot under a 24 GiB memory cap, where one job per CPU had the kernel SIGKILL clippy-driver on `acpmux (lib test)`
+# (feat-parity-check.sh clippy-changed, cmux#74280, 2026-12-04).
+if [[ -f "$root/scripts/ci/cargo-mem-env.sh" ]]; then
+  # shellcheck source=scripts/ci/cargo-mem-env.sh
+  source "$root/scripts/ci/cargo-mem-env.sh"
+fi
+if [[ -n "$affected_base" ]]; then
+  # The step's checkout may hold only HEAD's history: fetch BASE when it is missing. With no
+  # BASE to diff against, the scope stays the whole workspace (it never skips a test).
+  depth=()  # --depth only in a checkout that is already shallow, so a full clone stays full
+  [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=200)
+  git -C "$root" cat-file -e "$affected_base^{commit}" 2>/dev/null \
+    || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} origin "$affected_base" 2>/dev/null \
+    || echo "affected: cannot fetch $affected_base"
+  if git -C "$root" merge-base "$affected_base" HEAD >/dev/null 2>&1 \
+      && affected_args="$(python3 "$root/scripts/ci/cargo_affected.py" --root "$root" --base "$affected_base")"; then
+    read -r -a test_scope < <(printf '%s\n' "$affected_args")
+    if [[ "${#test_scope[@]}" -eq 0 ]]; then
+      echo "gate-notice: affected: no cmux-tui crate is affected since ${affected_base:0:12}; no test to run"
+      exit 0
+    fi
+    echo "gate-notice: affected since ${affected_base:0:12}: ${test_scope[*]}"
+    if [[ "${test_scope[0]}" != --workspace ]]; then
+      doc_exclude=()
+      while IFS= read -r crate; do
+        [[ " ${test_scope[*]} " == *" $crate "* ]] || doc_exclude+=(--exclude "$crate")
+      done < <(cargo metadata --no-deps --format-version 1 --locked \
+        | python3 -c 'import json,sys; m=json.load(sys.stdin); ids=set(m["workspace_members"]); print("\n".join(p["name"] for p in m["packages"] if p["id"] in ids))')
+    fi
+  else
+    test_scope=(--workspace)
+    echo "gate-notice: affected: no merge base with ${affected_base:0:12} (or cargo_affected failed); testing the whole workspace"
+  fi
+fi
 echo "cargo: $toolchain_cargo"
 # The step's own target dir (in its checkout) may be warm: the worker's warm
 # slot keeps the checkout's .build between steps. Cargo keeps another rustc's
@@ -167,6 +356,58 @@ warm_target_guard() {
   mkdir -p "$dir" && printf '%s\n' "$want" >"$stamp"
 }
 warm_target_guard
+# Go's caches for cmux-tailnet's build script (crates/cmux-tailnet/build.rs runs
+# `go build` for libtailscale), in this checkout's .build, which a warm slot keeps,
+# so the Go toolchain libtailscale's go.mod selects and its modules are fetched
+# once per slot, not into each step's own HOME. Go writes its module cache
+# read-only; -modcacherw keeps it removable: before it, a step's cleanup failed
+# on it ("step workspace cleanup failed: unlinkat .../home/go/pkg/mod/...:
+# permission denied", 14 of 95 macOS steps on 2026-10-28) and that error
+# replaced the step's own verdict.
+go_caches() {
+  export GOFLAGS=-modcacherw
+  export GOPATH="$root/.build/go-path" GOMODCACHE="$root/.build/go-path/pkg/mod" GOCACHE="$root/.build/go-cache"
+}
+go_caches
+# Go for libtailscale (cmux-tui/crates/cmux-tailnet/build.rs), which every
+# whole-workspace build of cmux-tui (clippy, test, all, panic) and of
+# cmux-screen compiles: the host's go with GOTOOLCHAIN=auto (Go 1.21 or later)
+# when it has one, else the pinned release for this OS and arch
+# (cmux-tui/crates/cmux-tailnet/go-version, which cmux-tui.yml's macOS job
+# installs too; sums from https://go.dev/dl/?mode=json&include=all),
+# checksummed, in the step's own .build. Before it only screen mode fetched Go,
+# and only the darwin tarball, so Linux fleet clippy failed in cmux-tailnet's
+# build script ("`go` was not found", 2026-11-19). Go's caches stay in .build
+# (go_caches), and toolchain downloads go only through the default proxy with
+# the checksum database on: nothing is installed on the host.
+ensure_go() {
+  export GOTOOLCHAIN=auto GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
+  go_caches
+  local version platform sum dir tmp
+  version="$(tr -d '[:space:]' <"$root/cmux-tui/crates/cmux-tailnet/go-version")" || return 3
+  dir="$root/.build/go-$version"
+  if ! command -v go >/dev/null 2>&1; then
+    case "$version-$(uname -s)-$(uname -m)" in
+      1.27.1-Darwin-arm64) platform=darwin-arm64 sum=ee215d57e0ec269c60cc9ceca68e6bda321ba9ee5afe24f4b0988703c2d87d12 ;;
+      1.27.1-Darwin-x86_64) platform=darwin-amd64 sum=8f8f52c6649542cf027bbc9b9c68d1ec042f9f34808a40413f0b8b3f66f3caa4 ;;
+      1.27.1-Linux-x86_64) platform=linux-amd64 sum=63d339f0da5ab53635a56f2490a7984dfe12dfcff22ad749f63edaf590168445 ;;
+      1.27.1-Linux-aarch64) platform=linux-arm64 sum=3450b45a3f9ee8568792736a5c5e70a1f2e9b36c35a8f74958c03e51d7d92bec ;;
+      *) echo "error: no pinned sha256 for Go $version on $(uname -sm); add it here" >&2; return 3 ;;
+    esac
+    if [[ ! -x "$dir/go/bin/go" ]]; then
+      # Extract beside the target and rename, so a cut-off extract never looks complete.
+      tmp="$dir.partial"
+      rm -rf "$dir" "$tmp" && mkdir -p "$tmp" || return 3
+      # shellcheck source=scripts/ci/tailnet-go.sh
+      source "$root/scripts/ci/tailnet-go.sh"
+      tailnet_go_fetch "https://go.dev/dl/go$version.$platform.tar.gz" "$sum" "$tmp/go.tgz" || { rm -rf "$tmp"; return 3; }
+      tar -xzf "$tmp/go.tgz" -C "$tmp" && rm -f "$tmp/go.tgz" && mv "$tmp" "$dir" || return 3
+    fi
+    export PATH="$dir/go/bin:$PATH"
+  fi
+  # libtailscale's go.mod selects the Go of go-version; GOTOOLCHAIN=auto switches to it inside that folder.
+  go version || return 3
+}
 # Every mode runs all of its steps, even after a red one (no fail-fast), and
 # prints a summary table at the end; the step exits with the first red step's
 # exit code. CMUX_RUST_CHECK_FAIL_FAST=1 restores stop-at-first-red (and cargo
@@ -178,6 +419,11 @@ first_rc=0
 step_rows=()
 no_fail_fast=(--no-fail-fast)
 [[ "$fail_fast" != 1 ]] || no_fail_fast=()
+# The same for the workspace clippy: --keep-going lints every crate after a red
+# one, so one run lists every error (2026-10-29: four fleet rounds each showed
+# only the next crate's errors).
+keep_going=(--keep-going)
+[[ "$fail_fast" != 1 ]] || keep_going=()
 step() { # NAME CMD...: runs CMD, records pass/fail/skipped and seconds
   local name="$1" t0 rc=0
   shift
@@ -221,7 +467,7 @@ load_base_red() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -z "${line//[[:space:]]/}" || "$line" == \#* ]] && continue
     filter="" bead="" expires="" entry_os="" reason=""
-    IFS=$'\t' read -r filter bead expires entry_os reason <<<"$line"
+    IFS=$'\t' read -r filter bead expires entry_os reason < <(printf '%s\n' "$line")
     # --skip matches a substring in every test binary: a short filter hides too much.
     if [[ ! "$filter" =~ ^[A-Za-z0-9_:.-]{20,200}$ ]]; then
       echo "gate-notice: base-red ERROR: bad filter (20-200 of letters, digits, _ : . -; use the full test path): $line"; bad=1; continue
@@ -262,34 +508,16 @@ load_base_red() {
 # CMUX_RUST_CHECK_FAIL_FAST=1. CMUX_RUST_CHECK_RERUN_MAX=0 turns the rerun off.
 # Doc tests (nextest does not run them) are their own step, only without a filter.
 # A filter that matches no test is red (--no-tests=fail; cargo test was green).
-nextest_version=0.9.148
+# scripts/ci/install-nextest.sh holds the pin and the checksummed install (one place to bump it);
+# every other caller -- the fast-checks Rust setup, acpmux-lib-under-load.sh, affected_tests_measure.sh
+# -- shares it, so no two of them can run a different cargo-nextest.
+nextest_installer="$script_dir/install-nextest.sh"
+nextest_version="$(bash "$nextest_installer" --print-version)"
 ensure_nextest() {
-  local have dir asset sha archive sum
+  local have dir
   have="$(cargo nextest --version 2>/dev/null | head -n 1 || true)"
   if [[ "$have" != "cargo-nextest $nextest_version "* ]]; then
-    case "$(uname -s)-$(uname -m)" in
-      Darwin-*) asset=universal-apple-darwin sha=6c23b7fb4ca82c571fc8dfedbab45bfa773d45918f933170c85d21cd7f4b852b ;;
-      Linux-x86_64) asset=x86_64-unknown-linux-gnu sha=223ba936714cc861a9cdedad5a8eb664dfdd69d6fbdf6cea6aa8184f523290dc ;;
-      *) echo "error: no pinned cargo-nextest for $(uname -sm)" >&2; return 3 ;;
-    esac
-    dir="$root/.build/tools/cargo-nextest-$nextest_version"
-    if [[ ! -x "$dir/cargo-nextest" ]]; then
-      mkdir -p "$dir"
-      archive="$dir/cargo-nextest.tar.gz"
-      curl --fail --silent --show-error --location --retry 3 --connect-timeout 10 --max-time 120 --output "$archive" \
-        "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$nextest_version/cargo-nextest-$nextest_version-$asset.tar.gz" \
-        || { echo "error: cargo-nextest $nextest_version download failed" >&2; return 3; }
-      if command -v sha256sum >/dev/null; then sum="$(sha256sum "$archive")"; else sum="$(shasum -a 256 "$archive")"; fi
-      if [[ "${sum%% *}" != "$sha" ]]; then
-        rm -f "$archive"
-        echo "error: cargo-nextest archive sha256 ${sum%% *} is not the pinned $sha" >&2
-        return 3
-      fi
-      # extract beside it and rename, so a broken extract never looks installed
-      rm -rf "$dir/x" && mkdir -p "$dir/x" && tar -xzf "$archive" -C "$dir/x" cargo-nextest && mv "$dir/x/cargo-nextest" "$dir/cargo-nextest" \
-        || { rm -rf "$dir/x" "$archive"; echo "error: cargo-nextest archive did not extract" >&2; return 3; }
-      rm -rf "$dir/x" "$archive"
-    fi
+    dir="$(CMUX_NEXTEST_TOOLS_ROOT="$root/.build/tools" bash "$nextest_installer")" || return 3
     export PATH="$dir:$PATH"
     have="$(cargo nextest --version 2>/dev/null | head -n 1 || true)"
   fi
@@ -395,7 +623,7 @@ pty_watch_stop() { # START
   echo "$pty_note"
 }
 # Leaked processes (cx-leo45). Fixtures leave daemons that call setsid, so they
-# leave every process group; on aws-m4pro-7 (job abdb2569, 2026-10-15) about
+# leave every process group; on a cloud Mac (job abdb2569, 2026-10-15) about
 # 238 PTYs were still held by daemons of earlier tests when the run reached
 # open_file_limit, which then failed alone at terminal 273 ("PTY capacity
 # exhausted"). The fixtures must end their own daemons; until they do, the step
@@ -561,13 +789,16 @@ PY
   while IFS= read -r line; do
     echo "$line"
     [[ "$line" != "gate-notice: "* ]] || leak_notes+=("$line")
-  done <<<"$out"
+  done < <(printf '%s\n' "$out")
   return 0
 }
 workspace_tests() {
   # nextest's store is target/nextest under the workspace, not under CARGO_TARGET_DIR.
   local junit="$root/cmux-tui/target/nextest/ci/junit.xml" rc rrc vrc n expr verdict line
-  local args=(nextest run "${test_scope[@]}" --locked --profile ci --no-tests=fail)
+  local no_tests=fail
+  # A partition of a few affected crates can hold no test (2 tests over 4 shards).
+  [[ -z "$affected_base" || -z "$shard" ]] || no_tests=warn
+  local args=(nextest run "${test_scope[@]}" --locked --profile ci --no-tests="$no_tests")
   [[ "$fail_fast" != 1 ]] || args+=(--fail-fast)
   [[ -z "$shard" ]] || args+=(--partition "count:$shard")
   [[ -z "$filter" ]] || args+=("$filter")
@@ -613,30 +844,33 @@ workspace_tests() {
     [[ -n "$line" ]] || continue
     echo "$line"
     rerun_notes+=("$line")
-  done <<<"$verdict"
+  done < <(printf '%s\n' "$verdict")
   [[ "$vrc" -eq 0 && "$rrc" -eq 0 ]] && return 0
   return "$rc"
 }
 doc_tests() {
-  local args=(test --workspace --locked --doc ${no_fail_fast[@]+"${no_fail_fast[@]}"})
+  # --workspace skips crates with no library; an affected scope excludes the rest instead of
+  # naming crates with -p, which fails on a bin-only crate ("no library targets found").
+  local args=(test --workspace ${doc_exclude[@]+"${doc_exclude[@]}"} --locked --doc ${no_fail_fast[@]+"${no_fail_fast[@]}"})
   [[ "${#skip_args[@]}" -eq 0 ]] || args+=(-- "${skip_args[@]}")
   reap_leaked "before doc tests"
   env "$run_marker" cargo "${args[@]}"
 }
 # A warm target (a fleet warm slot, an rbx lane's /w/target) keeps every
-# artifact of every commit it built: cargo never deletes one. On aws-m4pro-9
+# artifact of every commit it built: cargo never deletes one. On one cloud Mac
 # (2026-10-17) debug/deps held 491,261 files (a fresh build: about 26,800), and
 # every test process spent about 14 s in SecCodeCopySelf (cmux_link's
 # own-code check), which scans the executable's folder: tests of 0.2 s took
 # 14-55 s and a shard ran 3569 s with 44 time-outs. prune_target keeps in
 # deps/ only the units this commit's build uses (cargo reports every artifact,
 # fresh or rebuilt, with --message-format=json) and deletes the rest. Build
-# again with the same flags, so cargo only reports: no unit is rebuilt.
+# again with the same flags, so cargo only reports: no unit is rebuilt. An affected run
+# lists its own scope: --workspace there would compile every crate the run skipped.
 prune_target() {
   local deps="$CARGO_TARGET_DIR/debug/deps" list
   [[ -d "$deps" ]] || return 0
   list="$(mktemp "${TMPDIR:-/tmp}/rust-check-artifacts.XXXXXX")"
-  if ! cargo test --workspace --locked --no-run --message-format=json >"$list" 2>/dev/null \
+  if ! cargo test "${test_scope[@]}" --locked --no-run --message-format=json >"$list" 2>/dev/null \
     || { [[ "$mode" == all ]] && ! cargo clippy --workspace --exclude cmux-holder-v3 --all-targets --locked --message-format=json >>"$list" 2>/dev/null; }; then
     rm -f "$list"
     echo "prune: skipped (cargo did not list the build's artifacts)"
@@ -692,7 +926,7 @@ finish() {
   printf '%-28s %-22s %s\n' step result seconds
   local row
   for row in "${step_rows[@]}"; do
-    IFS=$'\t' read -r a b c <<<"$row"
+    IFS=$'\t' read -r a b c < <(printf '%s\n' "$row")
     printf '%-28s %-22s %s\n' "$a" "$b" "$c"
   done
   if [[ "$mode" == test || "$mode" == all || "$mode" == terminal ]] && [[ -f "$test_log" ]]; then
@@ -714,6 +948,7 @@ if [[ "$mode" == optchat-chief ]]; then
   # Its own workspace and lockfile, so its own target dir.
   export CARGO_TARGET_DIR="$root/.build/optchat-chief-target"
   cd "$root/Native/OptChat/optchat-chief"
+  use_pinned_toolchain
   warm_target_guard
   # Its tests bind Unix sockets under the temp dir; the step's own TMPDIR is
   # longer than SUN_LEN (step b1563a89: "path must be shorter than SUN_LEN").
@@ -731,8 +966,15 @@ if [[ "$mode" == rd-host ]]; then
   cd "$root/cmux-tui/crates/cmux-rd-host"
   warm_target_guard
   step "rd-host fmt" cargo fmt --check
-  step "rd-host clippy" cargo clippy --locked --all-targets --no-default-features --features bench -- -D warnings
-  step "rd-host test" cargo test --locked ${no_fail_fast[@]+"${no_fail_fast[@]}"} --no-default-features --features bench ${filter:+"$filter"}
+  # Clippy as the Screen Sharing helper builds the crate (link, computer-use: `cmux rd serve` and
+  # the Computer Use worker) plus the bench client, then the library as cmux-tui links it for
+  # `cmux rd` (link only), so code that only one of them reaches is still compiled and linted.
+  # browser-capture (web pages' screen capture in the helper) is checked ahead of the helper's
+  # builds turning it on: it is empty until the worker lands, and the change that fills it in also
+  # adds it to build-screen-sharing-helper.sh and nightly_pr_build.py.
+  step "rd-host clippy" cargo clippy --locked --all-targets --no-default-features --features bench,link,computer-use,browser-capture -- -D warnings
+  step "rd-host clippy (as cmux-tui links it)" cargo clippy --locked --lib --no-default-features --features link -- -D warnings
+  step "rd-host test" cargo test --locked ${no_fail_fast[@]+"${no_fail_fast[@]}"} --no-default-features --features bench,computer-use,browser-capture ${filter:+"$filter"}
   finish
 fi
 copy_rd_bench() {
@@ -744,38 +986,112 @@ if [[ "$mode" == rd-bench ]]; then
   export CARGO_TARGET_DIR="$root/.build/cmux-rd-host-target"
   cd "$root/cmux-tui/crates/cmux-rd-host"
   warm_target_guard
-  step "rd-bench release build" cargo build --locked --release --no-default-features --features bench
+  step "rd-bench release build" cargo build --locked --release --no-default-features --features bench,link
   step "rd-bench artifact" copy_rd_bench
   finish
 fi
-# Go for libtailscale (cmux-screen/crates/cmux-tailnet/build.rs): the host's go
-# with GOTOOLCHAIN=auto (Go 1.21 or later) when it has one, else the pinned
-# release, checksummed, in the step's own .build. Go's module and build caches
-# also stay in .build, and toolchain downloads go only through the default
-# proxy with the checksum database on: nothing is installed on the host.
-ensure_screen_go() {
-  export GOTOOLCHAIN=auto GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOFLAGS=
-  export GOPATH="$root/.build/go-path" GOMODCACHE="$root/.build/go-path/pkg/mod" GOCACHE="$root/.build/go-cache"
-  local arch sum dir="$root/.build/go-1.27.1" tmp
-  if ! command -v go >/dev/null 2>&1; then
-    case "$(uname -m)" in
-      arm64) arch=arm64; sum=ee215d57e0ec269c60cc9ceca68e6bda321ba9ee5afe24f4b0988703c2d87d12 ;;
-      x86_64) arch=amd64; sum=8f8f52c6649542cf027bbc9b9c68d1ec042f9f34808a40413f0b8b3f66f3caa4 ;;
-      *) echo "error: no pinned Go for $(uname -m)" >&2; return 3 ;;
-    esac
-    if [[ ! -x "$dir/go/bin/go" ]]; then
-      # Extract beside the target and rename, so a cut-off extract never looks complete.
-      tmp="$dir.partial"
-      rm -rf "$dir" "$tmp" && mkdir -p "$tmp" || return 3
-      curl -fsSL -o "$tmp/go.tgz" "https://go.dev/dl/go1.27.1.darwin-$arch.tar.gz" || return 3
-      echo "$sum  $tmp/go.tgz" | shasum -a 256 -c - || return 3
-      tar -xzf "$tmp/go.tgz" -C "$tmp" && rm -f "$tmp/go.tgz" && mv "$tmp" "$dir" || return 3
-    fi
-    export PATH="$dir/go/bin:$PATH"
-  fi
-  # libtailscale's go.mod selects Go 1.27.1; GOTOOLCHAIN=auto switches to it inside that folder.
-  go version || return 3
+if [[ "$mode" == acpmux-hot ]]; then
+  export FAST_CHECKS_OUT="$root/.build/artifacts/acpmux-hot"
+  warm_target_guard
+  step "acpmux-hot bench" bash "$root/cmux-tui/crates/acpmux-hot/bench.sh"
+  finish
+fi
+# channel (see the mode list at the top). cwd is cmux-tui.
+channel_triple=x86_64-unknown-linux-musl
+channel_out="$root/.build/artifacts/channel"
+channel_daemon_tests() {
+  local members status=0
+  read -r -a members < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
+  ((${#members[@]})) || { echo "error: cmux-next-daemon-test-packages.sh printed nothing" >&2; return 3; }
+  # acpmux refuses a state directory with an ancestor owned by another user (config.rs
+  # validate_private_state_ancestors). On a worker that is not root, steps/<id> is the worker's and the step
+  # user cannot own it, so the step's own TMPDIR failed persisted_format_tests and scorecard_replay_tests with
+  # "state path ancestor owned by another user": 12 of 24 channel rolls red on 2026-12-08 and the marker stood
+  # still. A mktemp under /tmp (root, sticky) has only trusted ancestors.
+  local tests_tmp
+  tests_tmp="$(mktemp -d /tmp/channel-tests.XXXXXX)" || return 3
+  TMPDIR="$tests_tmp" cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$channel_out/daemon-tests.txt" || status=$?
+  rm -rf "$tests_tmp"
+  return "$status"
 }
+channel_build_acpmux() {
+  local features cargo_build=(cargo build)
+  # shellcheck source=scripts/lib/rust-targets.sh
+  source "$root/scripts/lib/rust-targets.sh"
+  ensure_rust_targets "$channel_triple" >/dev/null || return 1
+  # cargo-zigbuild where the worker has it (as cmux-tui-build-package.yml builds the leg), else
+  # cargo with the musl target and musl-gcc.
+  if cargo zigbuild --version >/dev/null 2>&1; then cargo_build=(cargo zigbuild); fi
+  features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$channel_triple")"
+  CMUX_TUI_BUILD_COMMIT="$(git -C "$root" rev-parse HEAD)" \
+    CMUX_TUI_GHOSTTY_COMMIT="$(git -C "$root/ghostty-next" rev-parse HEAD 2>/dev/null || echo unknown)" \
+    CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+    "${cargo_build[@]}" --release --locked --target "$channel_triple" \
+      --config profile.release.package.acpmux.codegen-units=16 \
+      -p acpmux-standalone --bin acpmux-standalone ${features:+"$features"} || return 1
+  cp "$CARGO_TARGET_DIR/$channel_triple/release/acpmux-standalone" "$channel_out/acpmux-$channel_triple"
+}
+channel_candidate() {
+  python3 - "$root" "$channel_out" "$channel_triple" <<'PY'
+import hashlib, json, os, re, subprocess, sys, time
+root, out, triple = sys.argv[1:4]
+commit = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
+key = subprocess.check_output([sys.executable, os.path.join(root, "scripts/ci/cmux_tui_tree_key.py"), commit],
+                              cwd=root, text=True).strip()
+binary = os.path.join(out, "acpmux-" + triple)
+digest = hashlib.sha256(open(binary, "rb").read()).hexdigest()
+passed = failed = 0
+for line in open(os.path.join(out, "daemon-tests.txt"), errors="replace"):
+    m = re.match(r"test result: \w+\. (\d+) passed; (\d+) failed", line)
+    if m:
+        passed += int(m.group(1)); failed += int(m.group(2))
+doc = {"schema": "cmux-channel-candidate/v1", "channel": "feat-cmux-next", "commit": commit, "key": key,
+       "binaries": {"acpmux": {triple: {"sha256": digest, "size": os.path.getsize(binary)}}},
+       "tests": {"filter": "cmux_next_", "passed": passed, "failed": failed},
+       "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+open(os.path.join(out, "candidate.json"), "w").write(json.dumps(doc, indent=1) + "\n")
+print("channel candidate:", json.dumps(doc))
+PY
+}
+if [[ "$mode" == channel ]]; then
+  # A warm slot keeps .build: never hand back an older step's candidate.
+  rm -rf "$channel_out"
+  mkdir -p "$channel_out"
+  warm_target_guard
+  # The roll lands on a fresh pool worker, so the slot's target is cold (step 8a2104ca at
+  # 3edfb62c4, 2026-11-25: 2.2 GiB kept, 1201 s: daemon tests 784 s, of which the test build
+  # 11m21s, then the musl build 348 s, run one after the other at a mean 4.8 of 32 cores).
+  # Two changes, neither touching what the binary does:
+  #  - No incremental compile here. sccache cannot cache an incremental unit ("429 not
+  #    cacheable (incremental workspace crates...)"), so every workspace crate compiled from
+  #    nothing on each roll; without it the crates this commit did not change come from the
+  #    shared cache like the registry crates do.
+  #  - The musl release build runs beside the daemon tests: different profile and target
+  #    directories (cargo locks each apart), and the box was mostly idle. The candidate is
+  #    still written only when both passed.
+  export CARGO_INCREMENTAL=0
+  step go ensure_go
+  channel_build_t0=$SECONDS
+  channel_build_log="$channel_out/acpmux-build.txt"
+  # Its own target dir: one cargo target dir is one lock, so a shared one would make the build wait for the
+  # tests instead of running beside them (ci-v2.md step 10b).
+  channel_musl_target="$root/.build/cmux-tui-channel-musl-target"
+  (export CARGO_TARGET_DIR="$channel_musl_target"; channel_build_acpmux) >"$channel_build_log" 2>&1 &
+  channel_build_pid=$!
+  step "channel daemon tests" channel_daemon_tests
+  channel_build_rc=0
+  wait "$channel_build_pid" || channel_build_rc=$?
+  echo "=== step channel acpmux $channel_triple: channel_build_acpmux (beside the daemon tests)"
+  cat "$channel_build_log"
+  if [[ "$channel_build_rc" -eq 0 ]]; then
+    step_rows+=("channel acpmux $channel_triple"$'\t'"pass"$'\t'"$((SECONDS - channel_build_t0))")
+  else
+    step_rows+=("channel acpmux $channel_triple"$'\t'"FAIL (exit $channel_build_rc)"$'\t'"$((SECONDS - channel_build_t0))")
+    [[ "$first_rc" -ne 0 ]] || first_rc=$channel_build_rc
+  fi
+  [[ "$first_rc" -ne 0 ]] || step "channel candidate" channel_candidate
+  finish
+fi
 if [[ "$mode" == screen ]]; then
   if [[ ! -f "$root/cmux-screen/Cargo.toml" ]]; then
     echo "error: screen mode: no cmux-screen workspace at this commit" >&2
@@ -783,9 +1099,10 @@ if [[ "$mode" == screen ]]; then
   fi
   export CARGO_TARGET_DIR="$root/.build/cmux-screen-target"
   cd "$root/cmux-screen"
+  use_pinned_toolchain
   warm_target_guard
-  step "screen go" ensure_screen_go
-  step "screen clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
+  step "screen go" ensure_go
+  step "screen clippy" cargo clippy --locked --workspace --all-targets ${keep_going[@]+"${keep_going[@]}"} -- -D warnings
   step "screen test" cargo test --locked --workspace ${no_fail_fast[@]+"${no_fail_fast[@]}"} ${filter:+"$filter"}
   step "screen release build" cargo build --locked --release -p cmux-screen-host
   step "tailnet release build" cargo build --locked --release --manifest-path "$root/cmux-tui/Cargo.toml" -p cmux-tailnet
@@ -816,19 +1133,99 @@ if [[ "$mode" == vm-cli ]]; then
   export CARGO_TARGET_DIR="$root/.build/cmux-vm-cli-target"
   cd "$root/workers/cmux-vm/cli"
   warm_target_guard
-  step "vm-cli clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
+  step "vm-cli clippy" cargo clippy --locked --workspace --all-targets ${keep_going[@]+"${keep_going[@]}"} -- -D warnings
   step "vm-cli test" cargo test --locked --workspace ${no_fail_fast[@]+"${no_fail_fast[@]}"} ${filter:+"$filter"}
   step "vm-cli release build" cargo build --locked --release -p cmux-vm
   step "vm-cli artifact" copy_vm_cli
   finish
 fi
+# files-host: clippy and tests of cmux-tui/crates/cmux-files-host on macOS, then its release
+# binary wrapped as the unsigned "cmux Files (dev).app" at
+# .build/artifacts/cmux-files-host-dev-unsigned.zip (fetch it with --artifact) for
+# scripts/cmux-next/sign-files-host-dev.sh (docs/cmux-files-host.md).
+copy_files_host() {
+  bash "$root/scripts/cmux-next/build-files-host-dev.sh" "$CARGO_TARGET_DIR/release/cmux-files-host" \
+    "$root/.build/artifacts/cmux-files-host-dev-unsigned.zip"
+}
+if [[ "$mode" == files-host ]]; then
+  CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/cmux-tui/target}"
+  export CARGO_TARGET_DIR
+  warm_target_guard
+  step "files-host clippy" cargo clippy --locked -p cmux-files-host --all-targets -- -D warnings
+  step "files-host test" cargo test --locked -p cmux-files-host ${no_fail_fast[@]+"${no_fail_fast[@]}"}
+  step "files-host release build" cargo build --locked --release -p cmux-files-host
+  step "files-host artifact" copy_files_host
+  finish
+fi
+# The files --write may write: the shape snapshot, and the wire ledger where the crate has one.
+api_compat_files=(cmux-tui/spec/api-compat.surface.json cmux-tui/spec/api-compat.wire.json)
+# Packs those files (the ones present) into the step's artifact and says what --write changed.
+api_compat_pack() {
+  local files=() f stat
+  for f in "${api_compat_files[@]}"; do [[ ! -f "$root/$f" ]] || files+=("$f"); done
+  [[ "${#files[@]}" -gt 0 ]] || { echo "error: no api-compat spec file to return" >&2; return 1; }
+  mkdir -p "$root/.build/artifacts"
+  # No AppleDouble ._* entries from a macOS worker (bsdtar); GNU tar ignores the variable.
+  COPYFILE_DISABLE=1 tar -C "$root" -cf "$root/.build/artifacts/api-compat-spec.tar" "${files[@]}" || return 1
+  stat="$(git -C "$root" --no-pager diff --no-color --no-ext-diff --stat -- "${files[@]}")" || return 1
+  if [[ -n "$stat" ]]; then
+    echo "api-compat-write: changed: $stat"
+  else
+    echo "api-compat-write: ${files[*]} unchanged (already current)"
+  fi
+  echo "api-compat-write: .build/artifacts/api-compat-spec.tar holds ${files[*]}; run tar -xf on it at your checkout root"
+}
+if [[ "$mode" == api-compat ]]; then
+  step "api-compat check" cargo run --locked -p cmux-api-compat --bin api-compat-check
+  finish
+fi
+if [[ "$mode" == api-compat-write ]]; then
+  # A warm slot keeps .build: never hand back an older step's files.
+  rm -f "$root/.build/artifacts/api-compat-spec.tar"
+  step "api-compat write" cargo run --locked -p cmux-api-compat --bin api-compat-check -- --write
+  [[ "$first_rc" -ne 0 ]] || step "api-compat pack" api_compat_pack
+  finish
+fi
+# panic: cmux-tui.yml's "Rust panic ratchet" step (Linux lint job), the same commands from the same
+# directory (cmux-tui): production targets only, every workspace crate against its baseline.
+panic_ratchet() {
+  local flags rc=0 json="$root/.build/artifacts/panic-clippy.jsonl"
+  read -r -a flags < <(printf '%s\n' "$(python3 ../scripts/cmux-next/rust_panic_ratchet.py --flags)")
+  ((${#flags[@]})) || { echo "error: rust_panic_ratchet.py --flags printed no flags" >&2; return 3; }
+  mkdir -p "$root/.build/artifacts"
+  cargo clippy --workspace --lib --bins --locked --message-format=json -- "${flags[@]}" >"$json" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    # --message-format=json sends the compiler's errors to the file only: print them, so the log says why.
+    echo "panic ratchet: cargo clippy failed (exit $rc) before the ratchet could count; its errors:" >&2
+    python3 -c 'import json, sys
+for line in open(sys.argv[1], errors="replace"):
+    try: m = json.loads(line)
+    except ValueError: continue
+    msg = m.get("message") or {}
+    if m.get("reason") == "compiler-message" and msg.get("level") in ("error", "error: internal compiler error"):
+        sys.stderr.write(msg.get("rendered") or msg.get("message") or "")' "$json" || true
+    return "$rc"
+  fi
+  python3 ../scripts/cmux-next/rust_panic_ratchet.py --clippy-json "$json"
+}
+if [[ "$mode" == panic ]]; then
+  step go ensure_go
+  step "panic ratchet" panic_ratchet
+  finish
+fi
+# clippy, test and all build the whole cmux-tui workspace, cmux-tailnet with it (fmt only
+# formats; the terminal crates, api-compat and acpmux-hot do not depend on cmux-tailnet).
+if [[ "$mode" == clippy || "$mode" == test || "$mode" == all || "$mode" == duress ]]; then
+  step go ensure_go
+fi
 if [[ "$mode" == fmt || "$mode" == all ]] && [[ "$shard_i" == 1 ]]; then
-  step fmt cargo fmt --all --check
+  # The it-binary crates' test files are checked per crate, with that crate's edition.
+  step fmt bash "$script_dir/cmux-tui-fmt.sh" --check
 fi
 if [[ "$mode" == clippy || "$mode" == all ]] && [[ "$shard_i" == 1 ]]; then
   # The frozen holder fixture (cmux-holder-v3) is an old shipped holder, never edited: no new
   # lint may fail it (its own [lints] allow everything; `-D warnings` here would override them).
-  step clippy cargo clippy --workspace --exclude cmux-holder-v3 --all-targets --locked -- -D warnings
+  step clippy cargo clippy --workspace --exclude cmux-holder-v3 --all-targets --locked ${keep_going[@]+"${keep_going[@]}"} -- -D warnings
 fi
 if [[ "$mode" == test || "$mode" == all ]]; then
   step "base-red list" load_base_red
@@ -839,8 +1236,30 @@ if [[ "$mode" == test || "$mode" == all ]]; then
   fi
   # A Testbox or another host without a step reaper keeps what the run left.
   reap_leaked "at the end of the step"
-  # Only after a build that cargo finished: a failed build lists no artifacts.
-  step "prune target" prune_target
+  # Only after a build that cargo finished: a failed build lists no artifacts. Not after a run
+  # with a crate scope: the prune keeps only the units that its own build lists, so it would
+  # delete the units of every crate out of the scope from a target that other steps use.
+  if [[ -z "$crate_scope" ]]; then
+    step "prune target" prune_target
+  else
+    echo "prune: skipped (a crate scope builds a part of the workspace)"
+  fi
+fi
+if [[ "$mode" == duress ]]; then
+  [[ "$first_rc" == 0 ]] || finish
+  duress_out="$root/.build/artifacts/acpmux-duress"
+  mkdir -p "$duress_out"
+  # A skipped bench must never reuse a previous warm checkout's report.
+  FAST_CHECKS_OUT="$(mktemp -d "$duress_out/run.XXXXXXXX")"
+  export FAST_CHECKS_OUT
+  # Compile the exact target once and run its non-load tests before the explicit ignored bench.
+  # Fail directly: a failed native counter check must not proceed to a load measurement.
+  cargo test --locked --release -p acpmux --test duress_daemon
+  ACPMUX_DURESS=1 cargo test --locked --release -p acpmux --test duress_daemon -- \
+    --ignored --nocapture duress_bench ${duress_legs[@]+"${duress_legs[@]}"}
+  test -s "$FAST_CHECKS_OUT/duress-bench.json"
+  # The registered bench caller validates the report before recording measurement rows.
+  cp "$FAST_CHECKS_OUT/duress-bench.json" "$duress_out/duress-bench.json"
 fi
 if [[ "$mode" == terminal ]]; then
   step "base-red list" load_base_red

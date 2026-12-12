@@ -18,8 +18,8 @@ public struct PushReply: Codable, Sendable, Equatable, Identifiable {
         /// A text reply; `attachments` are file names in the outbox's attachments folder.
         case text(String, attachments: [String])
 
-        /// Signed with the approval key after Face ID (verify/phone-approvals.md).
-        public var needsFaceID: Bool {
+        /// Signed with the approval key (verify/phone-approvals.md).
+        public var isSigned: Bool {
             switch self {
             case .option, .answers, .allow: true
             case .deny, .text: false
@@ -75,6 +75,14 @@ public struct PushReply: Codable, Sendable, Equatable, Identifiable {
                   decisionNonce: payload.decisionNonce, personInstance: payload.personInstance, action: action, createdAt: now)
     }
 
+    /// This reply answers `payload` exactly: the same Mac, kind and target (session, permission,
+    /// event, notification, decision nonce), so a handed-over Allow never reaches another request.
+    public func answers(_ payload: PushPayload) -> Bool {
+        mac == payload.mac && kind == payload.kind && sessionId == payload.sessionId
+            && permissionId == payload.permissionId && eventId == payload.eventId
+            && notificationId == payload.notificationId && decisionNonce == payload.decisionNonce
+    }
+
     /// The reply a notification button means, or nil for the default tap,
     /// "Answer…", Retry (which carries its own reply) or a button this payload does not offer.
     /// `attachments`: what the long look's "+" staged for Reply (file names in the outbox).
@@ -89,12 +97,10 @@ public struct PushReply: Codable, Sendable, Equatable, Identifiable {
             guard let option = payload.options.first(where: { $0.kind == .allowOnce }) else { return nil }
             action = .allow(optionID: option.id)
         case .allowAlways:
-            // Offered only when there is no single-use Allow, as the Feed (`PushPayload.phoneOptions`).
-            guard let option = payload.phoneOptions.first(where: { $0.kind == .allowAlways }),
-                  !payload.phoneOptions.contains(where: { $0.kind == .allowOnce }) else { return nil }
+            guard let option = payload.options.first(where: { $0.kind == .allowAlways }) else { return nil }
             action = .allow(optionID: option.id)
         case .deny:
-            action = .deny(optionID: payload.phoneOptions.first(where: { $0.kind == .rejectOnce })?.id ?? payload.phoneOptions.first(where: \.isReject)?.id)
+            action = .deny(optionID: payload.options.first(where: { $0.kind == .rejectOnce })?.id ?? payload.options.first(where: \.isReject)?.id)
         case .reply, .terminalReply:
             // A terminal takes text only when its poster asked for a reply.
             if button == .terminalReply, payload.kind != .terminal || !payload.replyable || payload.notificationId == nil { return nil }

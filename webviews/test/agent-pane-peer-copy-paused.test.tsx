@@ -14,8 +14,12 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { translate as t } from "../src/agent-session/acpmux/i18n";
 import type { CloudMachine } from "../src/agent-session/acpmux/cloudMachines";
+import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+import { actTurn, until } from "./support/until";
+
+const { translate: t } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -58,12 +62,8 @@ afterEach(async () => {
   (await import("../src/agent-session/acpmux/cloudMachines")).setCloudMachinesForTest([]);
 });
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 const PEER = "dev-vm-2";
@@ -87,6 +87,7 @@ function fakeApp(start: CloudMachine[]) {
 async function mount(
   peer: string | undefined,
   call: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
+  onReconnect?: (peer: string) => Promise<unknown>,
 ) {
   const { createRoot } = await import("react-dom/client");
   const { PeerCopyBanner } = await import("../src/agent-session/acpmux/PeerCopyBanner");
@@ -94,7 +95,14 @@ async function mount(
   function Host({ peer }: { peer: string | undefined }) {
     const machine = usePeerCloudMachine(peer, call);
     return peer ? (
-      <PeerCopyBanner copy={{ peer, offline: true }} machine={machine.state} onResume={machine.resume} />
+      <PeerCopyBanner
+        copy={{ peer, offline: true }}
+        machine={machine.state}
+        onResume={machine.resume}
+        onReconnect={onReconnect}
+        // Shown at once: this reads the settled banner, not the RESUME_NOTE_DELAY_MS wait (afterDelay.ts).
+        noteDelayMs={0}
+      />
     ) : null;
   }
   root ??= createRoot(host);
@@ -176,8 +184,11 @@ test("a starting machine is read again until it leaves the starting stages, and 
   }
 });
 
-test("a machine stuck starting is read at most STARTING_READS times", async () => {
-  const { STARTING_READS } = await import("../src/agent-session/acpmux/peerCloudMachine");
+test("a machine slow to start is read past the old 3-minute cap until it leaves the starting stages", async () => {
+  // #35206: a busy machine never turns a slow start into a terminal state, so the reads have no
+  // count cap; they stop when the machine leaves the starting stages or the banner goes (above).
+  const { STARTING_READ_MS } = await import("../src/agent-session/acpmux/peerCloudMachine");
+  const ticks = Math.ceil(180_000 / STARTING_READ_MS) + 1;
   const app = fakeApp([{ ...paused, stage: "booting" }]);
   const timers: (() => void)[] = [];
   const cleared: unknown[] = [];
@@ -189,13 +200,13 @@ test("a machine stuck starting is read at most STARTING_READS times", async () =
     await mount(PEER, app.call);
     const before = reads(app.calls);
     // Each tick's read answers before the next (a read in flight is shared, not repeated).
-    for (let i = 0; i < STARTING_READS; i++)
+    for (let i = 0; i < ticks; i++)
       await act(async () => {
         timers[0]!();
         await new Promise((resolve) => setImmediate(resolve));
       });
-    expect(reads(app.calls)).toBe(before + STARTING_READS);
-    expect(cleared).toContain(1);
+    expect(reads(app.calls)).toBe(before + ticks);
+    expect(cleared).not.toContain(1);
     // Still starting, as far as the list knows: the banner keeps saying so, with no Resume.
     expect(banner()?.dataset.machine).toBe("starting");
     expect(timers.length).toBe(1);
@@ -230,6 +241,24 @@ test("a name two of the account's machines share reads offline, with no Resume",
   const { peerCloudMachine } = await import("../src/agent-session/acpmux/peerCloudMachine");
   expect(peerCloudMachine([paused], PEER)?.id).toBe("vm_paused");
   expect(peerCloudMachine([paused, { ...paused, id: "vm_twin" }], PEER)).toBeUndefined();
+});
+
+test("an offline peer is redialed on its own, with no Reconnect button and no failure line", async () => {
+  // Leo, 2026-11-22: "vacuous decisions like that should be just done": acpmux is asked to redial
+  // on the shared backoff (autoRetry.ts, first ask within 1 s) and a refused redial asks again.
+  const app = fakeApp([]);
+  const calls: string[] = [];
+  await mount(PEER, app.call, async (peer) => {
+    calls.push(peer);
+    throw new Error("peer_unreachable: refused by doctor");
+  });
+  expect(host.querySelectorAll("button").length).toBe(0);
+  await until(() => calls.length >= 1, actTurn);
+  expect(calls).toEqual([PEER]);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).not.toContain("peer_unreachable");
+  expect(host.querySelectorAll("button").length).toBe(0);
+  expect(banner()?.textContent).toContain(t("peerCopy.offline.title", { machine: PEER }));
 });
 
 test("a machine the account does not list, or one that is ready, reads offline as before", async () => {

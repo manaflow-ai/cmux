@@ -9,7 +9,12 @@
 //! caller token, so the daemon, not a request field, says which session acts (`hub/person.rs` (a)).
 //!
 //! Limits, decided here and nowhere else:
-//! - Width: a session has at most `maxChildren` open children (not closed).
+//! - Width: a session has at most `maxChildren` live children. A child counts while its harness
+//!   is alive (`ready`, `running` or `waiting`); idle-finished, disconnected and closed children
+//!   do not use a slot. One with a prompt on its way to a turn (queued, or starting its
+//!   harness) counts as live (`waking_children`), so a start never takes the slot a wake needs.
+//!   The limit is checked when a child starts: a prompt to a child it has still wakes it even
+//!   past the limit, as a reopen always did, and the child frees its slot when it hibernates.
 //!   Depth: a session is started at depth `parent.depth + 1` only when that
 //!   is at most the parent's `maxDepth`.
 //! - Running: at most `maxRunning` children run a turn at once; a start or a
@@ -72,76 +77,27 @@
 //! without running anything from that repository: its files are checked out without the
 //! repository's config. A start that fails after it is made removes it again.
 //!
-//! The index of open children per parent is a leaf lock: nothing else is
+//! With `fork: true` the child is a fork of the parent's chat as it is now (`hub/fork.rs`, as Fork
+//! Conversation makes one), with the parent's history, harness, model and folder, and the fork's
+//! `parentId`: an agent branches its own conversation off. It takes no harness, model, effort,
+//! folder or worktree of its own. Its link and lineage are in its meta when it is made, and its
+//! harness starts pinned to the folder the start checked, as a new child's does (`fork_with_boundary`).
+//!
+//! The index of live children per parent (`subsession_index.rs`) is a leaf lock: nothing else is
 //! locked while it is held, so it may be taken under any other lock.
 
 use super::*;
 use crate::store::{SubsessionLimits, SubsessionLink};
-use std::collections::BTreeSet;
+use cmux_json::JsonSet as _;
 
-/// The settings keys (schemas/settings/source/subsessions.json).
-pub const SETTING_ENABLED: &str = "agents.subsessions.enabled";
-pub const SETTING_MAX_CHILDREN: &str = "agents.subsessions.maxChildren";
-pub const SETTING_MAX_DEPTH: &str = "agents.subsessions.maxDepth";
-pub const SETTING_MAX_RUNNING: &str = "agents.subsessions.maxRunning";
-/// `maxRunning`'s default and ceiling until the catalog has its row.
-const MAX_RUNNING_FALLBACK: NumberSetting = NumberSetting { default: 16, max: 1000 };
-pub const SETTING_ANSWER_QUESTIONS: &str = "agents.subsessions.answerQuestions";
-/// The settings catalog source of those keys: their defaults and ranges have
-/// one definition, shared with the app's Settings.
-const CATALOG_SOURCE: &str =
-    include_str!("../../../../../schemas/settings/source/subsessions.json");
+#[path = "subsession_index.rs"]
+mod index;
+pub use index::Index;
 
-/// One number setting of the catalog: its default and the largest value.
-#[derive(Clone, Copy)]
-pub struct NumberSetting {
-    pub default: u32,
-    pub max: u32,
-}
-
-/// The catalog rows the daemon reads.
-pub struct Catalog {
-    pub enabled: bool,
-    pub answer_questions: bool,
-    pub max_children: NumberSetting,
-    pub max_depth: NumberSetting,
-    pub max_running: NumberSetting,
-}
-
-/// The catalog, parsed once from the embedded source.
-pub fn catalog() -> &'static Catalog {
-    static CATALOG: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
-    CATALOG.get_or_init(|| {
-        // crash-allow: the source is a checked-in file embedded with include_str!, so a bad row fails every daemon start in tests/subsessions.rs before it can ship
-        parse_catalog(CATALOG_SOURCE).expect("subsessions.json rows")
-    })
-}
-
-/// The agents.subsessions rows of a settings source file, or None when one is missing.
-fn parse_catalog(source: &str) -> Option<Catalog> {
-    let doc: Value = serde_json::from_str(source).ok()?;
-    let row = |key: &str| -> Option<Value> {
-        doc["lists"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .flat_map(|l| l["rows"].as_array().into_iter().flatten())
-            .find(|r| r["key"] == key)
-            .cloned()
-    };
-    let get = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
-    let number = |key: &str| -> Option<NumberSetting> {
-        let r = row(key)?;
-        Some(NumberSetting { default: get(&r["default"])?, max: get(&r["range"]["max"])? })
-    };
-    Some(Catalog {
-        enabled: row(SETTING_ENABLED)?["default"].as_bool()?,
-        answer_questions: row(SETTING_ANSWER_QUESTIONS)?["default"].as_bool()?,
-        max_children: number(SETTING_MAX_CHILDREN)?,
-        max_depth: number(SETTING_MAX_DEPTH)?,
-        max_running: number(SETTING_MAX_RUNNING).unwrap_or(MAX_RUNNING_FALLBACK),
-    })
-}
+pub use crate::subsession_settings::{
+    Catalog, NumberSetting, SETTING_ANSWER_QUESTIONS, SETTING_ENABLED, SETTING_MAX_CHILDREN,
+    SETTING_MAX_DEPTH, SETTING_MAX_RUNNING, catalog, enabled,
+};
 
 /// Longest short name, in characters.
 const MAX_SHORT_NAME: usize = 40;
@@ -151,19 +107,6 @@ const MAX_REPLY_CHARS: usize = 4000;
 pub const PROVENANCE_KIND: &str = "subsession_message";
 /// The mux record on a parent when a child starts or closes.
 pub const RECORD_KIND: &str = "subsession";
-
-/// Whether sub-session tools are on (settings `agents.subsessions.enabled`,
-/// else the catalog default).
-pub fn enabled() -> bool {
-    match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => {
-            crate::user_settings::value(&doc, SETTING_ENABLED)
-                .and_then(|v| v.as_bool())
-                .unwrap_or(catalog().enabled)
-        }
-        _ => catalog().enabled,
-    }
-}
 
 /// One limit as the settings give it, clamped to 1..=`max` the way the app's
 /// Settings reads it (a fraction rounds down).
@@ -175,114 +118,9 @@ fn setting(key: &str, max: u32) -> Option<u32> {
     Some(n.floor().clamp(1.0, f64::from(max)) as u32)
 }
 
-/// The open children of each parent, and the slots reserved by starts in flight.
-#[derive(Default)]
-pub struct Index {
-    state: StdMutex<IndexState>,
-}
-
-#[derive(Default)]
-struct IndexState {
-    open: HashMap<String, BTreeSet<String>>,
-    reserved: HashMap<String, u32>,
-    /// Every short name a child of each parent has or had, open or closed;
-    /// a failed start keeps its name, so a name is never given twice.
-    names: HashMap<String, BTreeSet<String>>,
-}
-
-impl Index {
-    fn lock(&self) -> std::sync::MutexGuard<'_, IndexState> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Notes `child` of `parent` as open or closed.
-    pub(super) fn set_open(&self, parent: &str, child: &str, open: bool) {
-        let mut s = self.lock();
-        if open {
-            s.open.entry(parent.to_owned()).or_default().insert(child.to_owned());
-        } else if let Some(set) = s.open.get_mut(parent) {
-            set.remove(child);
-            if set.is_empty() {
-                s.open.remove(parent);
-            }
-        }
-    }
-
-    /// Notes a loaded child's short name as taken.
-    pub(super) fn note_name(&self, parent: &str, short: &str) {
-        self.lock().names.entry(parent.to_owned()).or_default().insert(short.to_owned());
-    }
-
-    /// Takes the first free short name of `parent` from `base`, `base-2`, ...
-    pub(super) fn claim_name(&self, parent: &str, base: &str) -> String {
-        let mut s = self.lock();
-        let taken = s.names.entry(parent.to_owned()).or_default();
-        let short = (1..)
-            .map(|n| if n == 1 { base.to_owned() } else { format!("{base}-{n}") })
-            .find(|n| !taken.contains(n))
-            .unwrap_or_else(|| base.to_owned());
-        taken.insert(short.clone());
-        short
-    }
-
-    /// The open children of `parent`.
-    pub(super) fn open_children(&self, parent: &str) -> Vec<String> {
-        self.lock().open.get(parent).map(|s| s.iter().cloned().collect()).unwrap_or_default()
-    }
-
-    /// How many children of `parent` are open.
-    pub fn open_count(&self, parent: &str) -> u32 {
-        self.lock().open.get(parent).map_or(0, |s| s.len() as u32)
-    }
-
-    /// Reserves one child slot of `parent` under `max`, or returns how many
-    /// are open or reserved.
-    fn reserve<'a>(&'a self, parent: &'a str, max: u32) -> Result<Reservation<'a>, u32> {
-        let mut s = self.lock();
-        let used = s.open.get(parent).map_or(0, |set| set.len() as u32)
-            + s.reserved.get(parent).copied().unwrap_or(0);
-        if used >= max {
-            return Err(used);
-        }
-        *s.reserved.entry(parent.to_owned()).or_default() += 1;
-        Ok(Reservation { index: self, parent })
-    }
-
-    fn release(&self, parent: &str) {
-        let mut s = self.lock();
-        if let Some(n) = s.reserved.get_mut(parent) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
-                s.reserved.remove(parent);
-            }
-        }
-    }
-}
-
-/// One width slot held by a start in flight; dropped (an error, a panic, a
-/// cancelled request) it frees the slot.
-struct Reservation<'a> {
-    index: &'a Index,
-    parent: &'a str,
-}
-
-impl Reservation<'_> {
-    /// The start made `child`: it holds the slot from now on, unless it was
-    /// closed meanwhile. Under the child's meta lock, like every other
-    /// change of its entry ([`Hub::set_status`]), so the index follows the
-    /// order of the status writes.
-    fn settle(self, child: &Session) {
-        let m = child.meta.lock().unwrap_or_else(|e| e.into_inner());
-        if m.status != SessionStatus::Closed {
-            self.index.set_open(self.parent, &child.id, true);
-        }
-    }
-}
-
-impl Drop for Reservation<'_> {
-    fn drop(&mut self) {
-        self.index.release(self.parent);
-    }
+/// [`setting`] for another module's key (`lane_fanout.rs`).
+pub(super) fn setting_u32(key: &str, max: u32) -> Option<u32> {
+    setting(key, max)
 }
 
 /// Where a limit value came from.
@@ -341,12 +179,38 @@ pub struct StartRequest {
     /// Work in a new git worktree of the folder's repository
     /// (`subsession_worktree.rs`) instead of the folder itself.
     pub worktree: bool,
+    /// Internal race capability, derived from the owning person's authenticated request.
+    /// Never populated from ordinary sub-session RPC fields. A peer-origin parent still
+    /// owns a real folder on this daemon; its owner may explicitly race there.
+    pub(crate) owner_authorized_race: bool,
+    /// Internal durable race identity; never populated from an RPC request.
+    pub(crate) race_id: Option<String>,
+    /// Start it as a fork of the parent's chat as it is now (`hub/fork.rs`), the way Fork
+    /// Conversation forks one: it has the parent's history, runs its harness, model and
+    /// folder, and shows it was forked from the parent. No harness, model, effort, folder
+    /// or worktree of its own.
+    pub fork: bool,
     /// `_meta.acpmux.forceAdmit` (`acpmux new --parent --force-admit`):
     /// admitted past this host's refusal, logged (`admission.rs`).
     pub force_admit: bool,
     /// A refusal may name this host and its paths: false for a Web client, here or
     /// through a peer (`server/requests.rs`).
     pub local: bool,
+}
+
+impl StartRequest {
+    /// Options that require starting a separate harness or checkout.
+    pub(crate) fn own_launch_option(&self) -> Option<&'static str> {
+        [
+            ("harness", self.harness.is_some()),
+            ("model", self.model.is_some()),
+            ("effort", self.effort.is_some()),
+            ("cwd", self.cwd.is_some()),
+            ("worktree", self.worktree),
+        ]
+        .into_iter()
+        .find_map(|(field, given)| given.then_some(field))
+    }
 }
 
 /// A sub-session's new worktree (and the folder it was made from) until its
@@ -505,8 +369,40 @@ impl Hub {
         })
     }
 
-    /// Notes a sub-session's status change in its parent's index, and tells
-    /// the parent's watchers when it opened or closed.
+    /// How many of `parent`'s child slots are in use now, counted as a start's reservation
+    /// counts them (`races.rs` checks a race fits before it starts).
+    pub(super) fn subsession_slots_used(&self, parent: &str) -> u32 {
+        self.subsessions.used(parent, &self.waking_children(parent))
+    }
+
+    /// `parent`'s open children with a prompt on its way to a turn: queued (for the turn lock or
+    /// a run slot), or holding the turn lock while their harness starts. The index counts the
+    /// ones among them that are not live (`Index::reserve`), so a wake never lets a start take
+    /// its slot. Read over every open child, live ones too: one that hibernates between this
+    /// read and the reservation still counts. A prompt that comes after this read wakes its child
+    /// as one after the reservation would: past the limit, as a reopen does. Prompts a failed
+    /// turn holds (`pause_queue`) or that wait for the owner (`queue_approve.rs`) wake nothing
+    /// until released or approved, so they do not count.
+    pub(super) fn waking_children(&self, parent: &str) -> Vec<String> {
+        let open = self.subsessions.open_children(parent);
+        let children: Vec<Arc<Session>> = {
+            let sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            open.iter().filter_map(|id| sessions.get(id).cloned()).collect()
+        };
+        let waking = |c: &Session| {
+            let held = c.queue().iter().filter(|q| q.aside()).count() as u64;
+            c.queued() > held || c.turn_lock.try_lock().is_err()
+        };
+        children.iter().filter(|c| waking(c)).map(|c| c.id.clone()).collect()
+    }
+
+    /// How many of `parent`'s children use a width slot now: live or waking.
+    pub(super) fn width_used(&self, parent: &str) -> u32 {
+        self.subsessions.used(parent, &self.waking_children(parent))
+    }
+
+    /// Tells the parent's watchers when a sub-session closed or reopened. Its width slot follows
+    /// every status write (`note_status`); hibernating or waking is not a close or a reopen.
     pub(super) fn subsession_status(
         &self,
         id: &str,
@@ -516,8 +412,8 @@ impl Hub {
     ) {
         let event = match (was == SessionStatus::Closed, now == SessionStatus::Closed) {
             (false, true) => "closed",
-            // Reopened (a prompt to a closed child, by the user or a client):
-            // it holds a slot again, past the limit if the parent is full.
+            // Reopened (a prompt to a closed child, by the user or a client): once its harness
+            // is up it holds a slot again, past the limit if the parent is full.
             (true, false) => "reopened",
             _ => return,
         };
@@ -561,6 +457,20 @@ impl Hub {
             .collect()
     }
 
+    fn race_active(parent: &Session, race_id: Option<&str>) -> bool {
+        let Some(race_id) = race_id else { return true };
+        parent.read_meta(|m| {
+            m.races.iter().any(|race| {
+                race.id == race_id && matches!(race.state.as_str(), "running" | "reviewing")
+            })
+        })
+    }
+
+    fn race_cancelled() -> RpcError {
+        RpcError::invalid_params("race was cancelled before its sub-session prompt was accepted")
+            .with_data(json!({"reason": "race.cancelled"}))
+    }
+
     /// `_acpmux/subsession/start`: `parent`'s agent starts a child with a
     /// first prompt. Answers once the prompt is accepted.
     pub async fn start_subsession(
@@ -578,9 +488,19 @@ impl Hub {
         if req.prompt.trim().is_empty() {
             return Err(RpcError::invalid_params("prompt must not be empty"));
         }
+        if req.fork
+            && let Some(field) = req.own_launch_option()
+        {
+            return Err(RpcError::invalid_params(format!(
+                "a fork runs your harness, model and folder: start_session with fork takes no {field}"
+            )));
+        }
         let pm = parent.meta();
         if pm.status == SessionStatus::Closed {
             return Err(RpcError::invalid_params("a closed session starts no sub-session"));
+        }
+        if !Self::race_active(parent, req.race_id.as_deref()) {
+            return Err(Self::race_cancelled());
         }
         let limits = self.subsession_effective(&pm);
         // One depth for every way a session starts another (`lineage.rs`).
@@ -598,17 +518,18 @@ impl Hub {
                 json!({"depth": depth - 1, "maxDepth": limits.max_depth, "source": limits.max_depth_source.as_str()}),
             ));
         }
-        let slot = match self.subsessions.reserve(&parent.id, limits.max_children) {
+        let waking = self.waking_children(&parent.id);
+        let slot = match self.subsessions.reserve(&parent.id, limits.max_children, &waking) {
             Ok(slot) => slot,
-            Err(used) => {
+            Err(live) => {
                 return Err(refused(
                     "subsessions.width_limit",
                     format!(
-                        "start_session refused: width limit reached. This session has {used} open sub-sessions and may have at most {} open at once (source: {}). Close finished ones with stop_session (close: true) to free a slot, or ask for more: the user can raise it (Settings > Agents > Sub-sessions > Open Sub-sessions per Session), and your parent session can raise it within its own limit with set_session_limits; ask it with send_message.",
+                        "start_session refused: width limit reached. This session has {live} live sub-sessions (running, waiting for input, with a harness process alive, or with a message on its way to a turn); finished, dead, idle-finished and closed sub-sessions do not count. It may have at most {} live at once (source: {}). Ask for more: the user can raise it (Settings > Agents > Sub-sessions > Open Sub-sessions per Session), and your parent session can raise it within its own limit with set_session_limits; ask it with send_message.",
                         limits.max_children,
                         limits.max_children_source.as_str()
                     ),
-                    json!({"open": used, "maxChildren": limits.max_children, "source": limits.max_children_source.as_str()}),
+                    json!({"open": live, "live": live, "maxChildren": limits.max_children, "source": limits.max_children_source.as_str(), "counted": "running, waiting, harness-alive, or a message on its way"}),
                 ));
             }
         };
@@ -617,8 +538,10 @@ impl Hub {
         // A stop_session close:true of an ancestor that ran while this start
         // was in flight did not see the child: close it now, not orphaned
         // (and its worktree, dropped unkept, is removed).
-        if parent.meta().status == SessionStatus::Closed {
-            let _ = self.kill(&child, false).await;
+        if parent.read_meta(|m| m.status) == SessionStatus::Closed {
+            let why =
+                crate::close_why::CloseWhy::by("daemon", "its parent closed while it started");
+            let _ = self.kill_why(&child, false, why).await;
             return Err(RpcError::invalid_params(
                 "the session closed while its sub-session started",
             ));
@@ -666,17 +589,27 @@ impl Hub {
                 // Set by the server only where the caller may force (`server/requests.rs`).
                 can_force: req.force_admit,
                 person: false,
+                // A Chief's child is no Chief session: the saturated hold applies to it.
+                chief: false,
                 who: &who,
                 local: req.local,
                 peers: req.local,
                 // A child's name is made unique before this (`unique_name`).
                 name: None,
+                // A family lives on one daemon: a child starts beside its parent.
+                redirect: false,
+                auto: false,
+                waiting: None,
+                harness: Some(harness.clone()),
+                // The parent's lane holds this child (`lane_fanout.rs`).
+                caller: Some(parent.id.as_str()),
             })
             .await?;
         // Its worktree is made, and its harness spawns, only in the very folder checked.
         let (cwd, worktree) = if req.worktree {
             folder.still_here()?;
-            let mut kept = self.subsession_worktree(pm, &folder, &short).await?;
+            let mut kept =
+                self.subsession_worktree(pm, &folder, &short, req.owner_authorized_race).await?;
             kept.source_decided = decided;
             let start = super::subsession_guard::CheckedFolder::resolve(&kept.made.cwd)?;
             // The folder resolved is in the worktree just made, not one that took its place.
@@ -695,6 +628,31 @@ impl Hub {
         } else {
             None
         };
+        let link = SubsessionLink {
+            started_by: parent.id.clone(),
+            short_name: short.clone(),
+            depth,
+            offered: false,
+        };
+        if req.fork {
+            let sub = super::fork::SubsessionFork { link, lineage, checked: &cwd };
+            let fork = admitted
+                .run(self.fork_with_boundary(
+                    parent,
+                    Some(name),
+                    None,
+                    Default::default(),
+                    pm.workspace_id.clone(),
+                    None,
+                    None,
+                    false,
+                    Some(sub),
+                    None,
+                    Default::default(),
+                ))
+                .await?;
+            return self.started_reply(parent, pm, fork, &req, &cwd, short, depth, None).await;
+        }
         let request = NewRequest {
             harness: Some(harness),
             name: Some(name),
@@ -709,20 +667,39 @@ impl Hub {
             // Same family: the parent's mode, set below. Another family: the
             // person's default start mode only under a full-access parent.
             keep_harness_mode: true,
-            subsession: Some(SubsessionLink {
-                started_by: parent.id.clone(),
-                short_name: short.clone(),
-                depth,
-                offered: false,
-            }),
+            subsession: Some(link),
+            created_by: Some(super::created_by::agent(&parent.id, pm)),
             lineage: Some(lineage),
+            // The answer of the Mac that started a remote chain (`cmux_tools_answer.rs`).
+            env: super::cmux_tools_answer::inherited(Default::default(), &pm.session_env),
             ..Default::default()
         };
         let probe = admitted.run(self.new_session(request)).await?;
+        self.started_reply(parent, pm, probe, &req, &cwd, short, depth, worktree).await
+    }
+
+    /// A new sub-session `probe` settled to its parent and given its first
+    /// prompt: the reply `start_session` answers with.
+    #[allow(clippy::too_many_arguments)]
+    async fn started_reply(
+        self: &Arc<Self>,
+        parent: &Arc<Session>,
+        pm: &SessionMeta,
+        probe: Arc<Session>,
+        req: &StartRequest,
+        cwd: &super::subsession_guard::CheckedFolder,
+        short: String,
+        depth: u32,
+        worktree: Option<KeptWorktree>,
+    ) -> Result<(Arc<Session>, Value, Option<KeptWorktree>), RpcError> {
         // From here every refusal closes the child: it never runs unchecked.
-        if let Err(e) = self.settle_subsession(parent, pm, &probe, &cwd, req.name.as_deref()).await
-        {
+        if let Err(e) = self.settle_subsession(parent, pm, &probe, cwd, req.name.as_deref()).await {
             return Err(self.close_refused(&probe, e).await);
+        }
+        if !Self::race_active(parent, req.race_id.as_deref()) {
+            let why = crate::close_why::CloseWhy::by("daemon", "its race ended while it started");
+            let _ = self.kill_why(&probe, false, why).await;
+            return Err(Self::race_cancelled());
         }
         let cm = probe.meta();
         // At its prompt's acceptance: the parent's log has `started` only for a child that runs,
@@ -732,7 +709,7 @@ impl Hub {
         let started: Box<dyn FnOnce() + Send> =
             Box::new(move || hub.subsession_started(&to, &child, &prompt, asked));
         let accepted = self
-            .send_family_prompt(
+            .send_family_prompt_inner(
                 parent,
                 &probe,
                 text_block(&req.prompt),
@@ -741,6 +718,17 @@ impl Hub {
                 false,
                 Some(started),
                 None,
+                req.race_id.as_deref().map(|race_id| {
+                    let parent = parent.clone();
+                    let race_id = race_id.to_owned();
+                    Arc::new(move || {
+                        if Self::race_active(&parent, Some(&race_id)) {
+                            Ok(())
+                        } else {
+                            Err(Self::race_cancelled())
+                        }
+                    }) as Arc<dyn Fn() -> Result<(), RpcError> + Send + Sync>
+                }),
             )
             .await;
         let accepted = match accepted {
@@ -770,19 +758,21 @@ impl Hub {
         });
         if let Some(kept) = &worktree {
             let w = &kept.made;
-            reply["worktree"] = json!({"root": w.root, "branch": w.branch, "base": w.base});
+            reply.set("worktree", json!({"root": w.root, "branch": w.branch, "base": w.base}));
         }
         Ok((probe, reply, worktree))
     }
 
     /// A new worktree of `folder`'s repository for a sub-session named
     /// `name` (`subsession_worktree.rs`), made off the async runtime. Only
-    /// on this machine: a remote parent's folder is not here.
+    /// on this machine. A peer-created session's remote origin remains restricted unless
+    /// the owning person explicitly authorized this race on the daemon that owns it.
     async fn subsession_worktree(
         &self,
         pm: &SessionMeta,
         checked: &super::subsession_guard::CheckedFolder,
         name: &str,
+        owner_authorized_race: bool,
     ) -> Result<KeptWorktree, RpcError> {
         let folder: &Path = checked;
         let refuse = |why: String| {
@@ -792,7 +782,7 @@ impl Hub {
                 json!({"cwd": folder}),
             )
         };
-        if pm.remote_origin {
+        if pm.remote_origin && !owner_authorized_race {
             return Err(refuse("this session runs on another machine".into()));
         }
         let (folder2, held, name2) = (folder.to_path_buf(), checked.held(), name.to_owned());
@@ -831,6 +821,25 @@ impl Hub {
         accepted: Option<Box<dyn FnOnce() + Send>>,
         saved: Option<crate::attach::Saved>,
     ) -> Result<Value, RpcError> {
+        self.send_family_prompt_inner(
+            from, to, blocks, prompt_id, steer, interrupt, accepted, saved, None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_family_prompt_inner(
+        self: &Arc<Self>,
+        from: &Arc<Session>,
+        to: &Arc<Session>,
+        blocks: Vec<Value>,
+        prompt_id: Option<String>,
+        steer: bool,
+        interrupt: bool,
+        accepted: Option<Box<dyn FnOnce() + Send>>,
+        saved: Option<crate::attach::Saved>,
+        race_guard: Option<Arc<dyn Fn() -> Result<(), RpcError> + Send + Sync>>,
+    ) -> Result<Value, RpcError> {
         let fm = from.meta();
         let mut provenance = json!({
             "kind": PROVENANCE_KIND,
@@ -841,15 +850,15 @@ impl Hub {
             "fromRole": super::subsession_send::family_role(&fm, &to.meta()),
         });
         if let Some(link) = &fm.subsession {
-            provenance["fromShortName"] = json!(link.short_name);
+            provenance.set("fromShortName", json!(link.short_name));
         }
         let (tx, rx) = tokio::sync::oneshot::channel::<Value>();
-        // An agent a remote device drove (its turn, or its last one, is a Web
-        // turn) prompts under the remote floor, and so does a prompt to a
-        // session whose last turn was one: a family prompt never runs, or
-        // lets the receiver run, below the floor (`remote_floor.rs`).
-        let web = Self::web_turn(from) || Self::web_turn(to);
-        let stop = self.interrupt_once_queued(to, interrupt);
+        // An agent a remote device drove (its turn, or its last one, is a Web turn) prompts under
+        // the remote floor, and so does a prompt to a session whose last turn was one: a family
+        // prompt never runs, or lets the receiver run, below the floor (`Hub::family_control`).
+        let (control, device) = self.family_control(from, to);
+        // A family message waits behind a review box's review, never stops it (`inbox.rs`).
+        let stop = self.interrupt_once_queued(to, interrupt && !super::inbox::review_box(to));
         let on_accepted: Option<Box<dyn FnOnce(Value) + Send>> = Some(Box::new(move |v| {
             stop(&v);
             if let Some(accepted) = accepted {
@@ -858,13 +867,15 @@ impl Hub {
             let _ = tx.send(v);
         }));
         let opts = PromptOptions {
-            control: if web { Control::Web } else { Control::Local },
+            control,
+            full_access_device: device,
             prompt_id: Some(prompt_id.unwrap_or_else(|| format!("sub-{}", uuid::Uuid::now_v7()))),
             on_accepted: match &saved {
                 Some(saved) => saved.watch(on_accepted),
                 None => on_accepted,
             },
             provenance: Some(provenance),
+            race_guard,
             ..PromptOptions::default()
         };
         let (hub, to2) = (self.clone(), to.clone());
@@ -877,6 +888,12 @@ impl Hub {
             answer
         });
         match rx.await {
+            Ok(v) if v.get("raceCancelled") == Some(&Value::Bool(true)) => {
+                Err(RpcError::invalid_params(
+                    v.get("error").and_then(Value::as_str).unwrap_or("race was cancelled"),
+                )
+                .with_data(json!({"reason": "race.cancelled"})))
+            }
             Ok(v) => Ok(v),
             // Dropped before acceptance: the prompt was refused.
             Err(_) => match turn.await {
@@ -890,13 +907,13 @@ impl Hub {
     /// One family row for the tools: the session's place, state and last reply.
     pub fn subsession_row(&self, s: &Session, with_reply: bool) -> Value {
         let mut summary = self.session_summary(s);
-        // Masked before their cut (`TurnInfo::masked_preview`, `doing`), for `turn` and `doing`.
+        // Masked before its cut (`TurnInfo::masked_preview`), for `turn` and `doing`; the turn's
+        // activity and plan step are masked in every summary (`activity.rs`).
         if let Some(t) = s.turn().filter(|t| summary["turn"]["turnId"] == t.turn_id.as_str()) {
-            summary["turn"]["prompt"] = json!(t.masked_preview);
-            t.doing.mask_into(&mut summary["turn"]);
+            summary.set_path(&["turn", "prompt"], json!(t.masked_preview));
         }
         if summary["waitingPrompt"].is_string() {
-            summary["waitingPrompt"] = json!(super::subsession_send::masked_waiting_prompt(s));
+            summary.set("waitingPrompt", json!(super::subsession_send::masked_waiting_prompt(s)));
         }
         let pick = |k: &str| summary.get(k).cloned().unwrap_or(Value::Null);
         let mut row = json!({
@@ -929,7 +946,7 @@ impl Hub {
             "questions": self.subsession_questions(s), // ancestors may answer them
         });
         if with_reply {
-            row["lastReply"] = json!(self.last_reply(s));
+            row.set("lastReply", json!(self.last_reply(s)));
         }
         // The tools hand this to another session's agent: a secret in the
         // child's text (one it read from a file, say) is masked.
@@ -941,7 +958,7 @@ impl Hub {
         // The last turn's text, and the running turn's again (a turn that changed between the
         // two reads above): a parent may have pasted a key into it, and what it does now is a
         // tool call's title, often a command with its arguments.
-        let turn_text = ["/turn/prompt", "/turn/activity", "/turn/planStep"];
+        let turn_text = ["/turn/prompt", "/turn/activity"];
         for pointer in ["/lastTurn/errorText", "/lastTurn/prompt"].into_iter().chain(turn_text) {
             if let Some(slot) = row.pointer_mut(pointer)
                 && let Some(text) = slot.as_str()
@@ -976,6 +993,7 @@ impl Hub {
                 "depth": self.lineage_depth(&m),
                 "startedBy": m.subsession.as_ref().map(|l| &l.started_by),
                 "openChildren": self.subsessions.open_count(&caller.id),
+                "liveChildren": self.width_used(&caller.id),
                 "maxChildren": e.max_children,
                 "maxDepth": e.max_depth,
                 "maxRunning": e.max_running,
@@ -996,7 +1014,10 @@ impl Hub {
         let target = self.resolve(key)?;
         let tm = target.meta();
         let own_parent = parent_ok
-            && caller.meta().subsession.as_ref().is_some_and(|l| l.started_by == target.id);
+            && caller
+                .read_meta(|m| m.subsession.clone())
+                .as_ref()
+                .is_some_and(|l| l.started_by == target.id);
         if own_parent || self.subsession_is_ancestor(&caller.id, &tm) {
             return Ok(target);
         }
@@ -1024,14 +1045,18 @@ impl Hub {
     ) -> Result<Arc<Session>, RpcError> {
         let target = self.subsession_target(caller, key, parent_ok)?;
         // A child writing to its own parent: the parent's own link is not this caller's business.
-        if caller.meta().subsession.as_ref().is_some_and(|l| l.started_by == target.id) {
+        if caller
+            .read_meta(|m| m.subsession.clone())
+            .as_ref()
+            .is_some_and(|l| l.started_by == target.id)
+        {
             return Ok(target);
         }
-        let mut link = target.meta().subsession.clone();
+        let mut link = target.read_meta(|m| m.subsession.clone());
         for _ in 0..=catalog().max_depth.max {
             let Some(l) = link else { break };
             if l.offered {
-                let name = target.meta().name.clone();
+                let name = target.read_meta(|m| m.name.clone());
                 return Err(refused(
                     "subsessions.person_started",
                     format!(
@@ -1061,6 +1086,18 @@ impl Hub {
         target: &Arc<Session>,
         close: bool,
     ) -> Result<Value, RpcError> {
+        let why = crate::close_why::CloseWhy::by("daemon", "a race or review it ran ended");
+        self.subsession_stop_why(target, close, why).await
+    }
+
+    /// `subsession_stop`, recording who closed each session and why (`close_why.rs`): the
+    /// target takes `why`; each session under it is recorded as closed with its ancestor.
+    pub async fn subsession_stop_why(
+        self: &Arc<Self>,
+        target: &Arc<Session>,
+        close: bool,
+        why: crate::close_why::CloseWhy,
+    ) -> Result<Value, RpcError> {
         if !close {
             // A start or message still waiting for a run slot is stopped too: it never runs.
             if self.waits_for_slot(&target.meta()) {
@@ -1086,8 +1123,16 @@ impl Hub {
         for s in order.iter().rev() {
             // A family prompt still queued would take a run slot later and open it again.
             self.withdraw_family_prompts(s, "closed");
-            if s.meta().status != SessionStatus::Closed {
-                self.kill(s, false).await?;
+            if s.read_meta(|m| m.status) != SessionStatus::Closed {
+                let mut why = why.clone();
+                if s.id != target.id {
+                    why.reason = Some(format!(
+                        "closed with its ancestor {}: {}",
+                        target.id,
+                        why.reason.as_deref().unwrap_or("unrecorded")
+                    ));
+                }
+                self.kill_why(s, false, why).await?;
                 closed.push(Value::String(s.id.clone()));
             }
         }
@@ -1168,60 +1213,125 @@ impl Hub {
     /// Secrets are masked (`secret_scan`) before the text is cut at
     /// `MAX_REPLY_CHARS`, so a cut never leaves a secret's head unmasked.
     pub fn last_reply(&self, s: &Session) -> Option<String> {
-        let last = s.meta().last_seq;
+        let last = s.read_meta(|m| m.last_seq);
         self.reply_between(s, last.saturating_sub(4000), last)
+    }
+
+    /// The session's last agent message for a model race. Races send the full
+    /// reviewer response to the verdict parser, so it is masked but never
+    /// truncated.
+    pub(crate) fn last_reply_unbounded(&self, s: &Session) -> Option<String> {
+        let last = s.read_meta(|m| m.last_seq);
+        // Read backwards in pages until this turn's start. A turn can emit more
+        // than 4,000 update records, so the summary path's fixed tail is not
+        // sufficient for a race verdict.
+        let mut before = last.saturating_add(1);
+        let mut pages = Vec::new();
+        loop {
+            let page = self
+                .events_page(
+                    &s.id,
+                    0,
+                    Some(before),
+                    512,
+                    None,
+                    true,
+                    &crate::hub::EventFilter::all(),
+                )
+                .ok()?;
+            if page.events.is_empty() {
+                break;
+            }
+            let starts_turn = page.events.iter().any(|e| e.kind == "turn_started");
+            before = page.events.first().map(|e| e.seq)?;
+            pages.push(page.events);
+            if starts_turn || !page.has_more {
+                break;
+            }
+        }
+        pages.reverse();
+        let events = pages.into_iter().flatten().collect::<Vec<_>>();
+        masked_reply(&events, last, None)
     }
 
     /// [`Hub::last_reply`] among the records after `after` up to `upto` only (the last 4000 of
     /// them): one turn's reply, read after later turns began (the Cloud hand-off reports,
     /// `daemon/cloud_handoff.rs`).
     pub fn reply_between(&self, s: &Session, after: u64, upto: u64) -> Option<String> {
+        self.reply_between_with_limit(s, after, upto, Some(MAX_REPLY_CHARS))
+    }
+
+    fn reply_between_with_limit(
+        &self,
+        s: &Session,
+        after: u64,
+        upto: u64,
+        max_chars: Option<usize>,
+    ) -> Option<String> {
         let after = after.max(upto.saturating_sub(4000));
         let count = usize::try_from(upto.saturating_sub(after)).unwrap_or(4000);
         let events = self.events(&s.id, after, count).ok()?;
-        let mut reply = String::new();
-        let mut open = false;
-        for e in events.into_iter().take_while(|e| e.seq <= upto) {
-            if e.dir == "mux" && matches!(e.kind.as_str(), "turn_started" | "user_message") {
-                open = false;
-                continue;
-            }
-            let update = e.dir == "in"
-                && !e.kind.ends_with(".replay")
-                && e.msg.get("method").and_then(Value::as_str) == Some(method::SESSION_UPDATE)
-                && e.msg.pointer("/params/_meta/acpmux/subagent").is_none();
-            if !update {
-                continue;
-            }
-            match e.kind.as_str() {
-                "agent_message_chunk" => {
-                    if !open {
-                        reply.clear();
-                        open = true;
-                    }
-                    let chunk = e.msg.pointer("/params/update/content/text");
-                    reply.push_str(chunk.and_then(Value::as_str).unwrap_or_default());
+        masked_reply(&events, upto, max_chars)
+    }
+}
+
+/// Extract and mask one turn's agent reply. `max_chars` is only applied to the
+/// normal session summary path; race callers pass `None` so a reviewer result
+/// remains valid JSON even when it is longer than the summary cap.
+pub(super) fn masked_reply(
+    events: &[crate::store::EventRecord],
+    upto: u64,
+    max_chars: Option<usize>,
+) -> Option<String> {
+    let mut reply = String::new();
+    let mut open = false;
+    for e in events.iter().take_while(|e| e.seq <= upto) {
+        if e.dir == "mux" && matches!(e.kind.as_str(), "turn_started" | "user_message") {
+            open = false;
+            continue;
+        }
+        let update = e.dir == "in"
+            && !e.kind.ends_with(".replay")
+            && e.msg.get("method").and_then(Value::as_str) == Some(method::SESSION_UPDATE)
+            && e.msg.pointer("/params/_meta/acpmux/subagent").is_none();
+        if !update {
+            continue;
+        }
+        match e.kind.as_str() {
+            "agent_message_chunk" => {
+                if !open {
+                    reply.clear();
+                    open = true;
                 }
-                "tool_call" | "tool_call_update" | "agent_thought_chunk" | "plan" => open = false,
-                _ => {}
+                let chunk = e.msg.pointer("/params/update/content/text");
+                reply.push_str(chunk.and_then(Value::as_str).unwrap_or_default());
             }
+            "tool_call" | "tool_call_update" | "agent_thought_chunk" | "plan" => open = false,
+            _ => {}
         }
-        let reply = reply.trim();
-        if reply.is_empty() {
-            return None;
-        }
-        // Mask before the cut: a cut through a secret leaves a head the
-        // scanner no longer recognizes, and that head would go out unmasked.
-        let masked = crate::secret_scan::mask(reply);
-        let mut cut: String = masked.chars().take(MAX_REPLY_CHARS).collect();
-        if masked.chars().count() > MAX_REPLY_CHARS {
+    }
+    let reply = reply.trim();
+    if reply.is_empty() {
+        return None;
+    }
+    // Mask before the cut: a cut through a secret leaves a head the
+    // scanner no longer recognizes, and that head would go out unmasked.
+    let masked = crate::secret_scan::mask(reply);
+    if let Some(max_chars) = max_chars {
+        let mut cut: String = masked.chars().take(max_chars).collect();
+        if masked.chars().count() > max_chars {
             cut.push('…');
         }
-        Some(cut)
+        return Some(cut);
     }
+    Some(masked)
 }
 
 /// A prompt of `text` alone.
 fn text_block(text: &str) -> Vec<Value> {
     vec![json!({"type": "text", "text": text})]
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "subsessions_reply_tests.rs"]
+mod reply_tests;

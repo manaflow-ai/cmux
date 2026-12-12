@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -80,19 +81,62 @@ afterEach(() => {
   delete win.cmuxAcpmuxActions;
 });
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
+});
+
+test("a model notice during the first read wins even when the older reply arrives last", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { QueryClientProvider, notifyManager } = await import("@tanstack/react-query");
+  const { createPaneQueryClient, followHarnessChanges, HarnessCatalogCache, useHarnessCatalog } =
+    await import("../src/agent-session/acpmux/catalog");
+  const queryClient = createPaneQueryClient();
+  const cache = new HarnessCatalogCache(() => undefined);
+  const list = (id: string) => [{ id: "codex", name: "Codex", models: [{ id, name: id }] }];
+  let finishFirst!: (entries: ReturnType<typeof list>) => void;
+  const first = new Promise<ReturnType<typeof list>>((resolve) => {
+    finishFirst = resolve;
+  });
+  let calls = 0;
+  const client: { harnesses(): Promise<ReturnType<typeof list>>; onHarnessesChanged?: () => void } = {
+    harnesses: async () => (++calls === 1 ? first : list("new-model")),
+  };
+  followHarnessChanges(client, queryClient, 1);
+  function Pane() {
+    const catalog = useHarnessCatalog({ id: 1, client }, [], cache, "/project");
+    return <span>{catalog[0]?.models[0]?.id}</span>;
   }
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(
+      <QueryClientProvider client={queryClient}>
+        <Pane />
+      </QueryClientProvider>,
+    );
+  });
+  expect(calls).toBe(1);
+  await act(async () => {
+    client.onHarnessesChanged?.();
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+  });
+  await act(async () => {
+    finishFirst(list("old-model"));
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+  });
+  expect(host.textContent).toBe("new-model");
+  expect(cache.read()?.catalog).toEqual(list("new-model"));
+  act(() => root!.unmount());
+  root = undefined;
+  queryClient.clear();
 });
 
 test("Refresh models re-probes the agents and the open picker lists the new model; a host without models.catalog is not an error", async () => {
   const { createRoot } = await import("react-dom/client");
   const { useState } = await import("react");
-  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
-  const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
+  const { QueryClient, QueryClientProvider, QueryObserver } = await import("@tanstack/react-query");
+  const { harnessCatalogKey, HARNESS_CATALOG_STALE_MS } = await import("../src/agent-session/acpmux/catalog");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  const { composerPickerEntries } = await import("../src/agent-session/acpmux/composerPickerEntries");
   const { usePickerCatalog, resetModelCatalogForTests } = await import("../src/agent-session/acpmux/modelCatalogHost");
   const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
   type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
@@ -153,24 +197,40 @@ test("Refresh models re-probes the agents and the open picker lists the new mode
     } as unknown as Snapshot;
     const picker = usePickerCatalog(snapshot.catalog, { harness });
     pickerCatalog = JSON.stringify(picker.catalog);
+    // The full picker, where Refresh models lives. Every composer's chip opens the shared columns
+    // menu (cmux#55750), so the picker is drawn on its own here, on the composer's catalog.
     return (
-      <ComposerPickers
-        snapshot={snapshot}
-        pickerCatalog={picker.catalog}
-        catalogRefresh={{ status: "idle", date: picker.date, refresh: picker.refresh }}
-        onModel={() => undefined}
-        onMode={() => undefined}
+      <ModelPicker
+        catalog={composerPickerEntries(snapshot, picker.catalog)}
+        harness={harness}
+        label="Codex"
+        efforts={[]}
+        recents={[]}
+        onLand={() => undefined}
         onEffort={() => undefined}
-        onHarness={() => undefined}
-        showPlan={false}
+        catalogRefresh={{ status: "idle", date: picker.date, refresh: picker.refresh }}
       />
     );
   }
 
+  const client = new QueryClient();
+  const queryKey = harnessCatalogKey(1);
+  client.setQueryData(queryKey, initial, { updatedAt: 1 });
+  let reads = 0;
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn: async () => {
+      reads++;
+      return initial;
+    },
+    staleTime: HARNESS_CATALOG_STALE_MS,
+    refetchOnMount: false,
+  });
+  const unsubscribe = observer.subscribe(() => {});
   root = createRoot(host);
   await act(async () => {
     root!.render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <Host />
       </QueryClientProvider>,
     );
@@ -180,17 +240,12 @@ test("Refresh models re-probes the agents and the open picker lists the new mode
   const byLabel = (label: string) =>
     dom.window.document.querySelector<HTMLElement>(`button[aria-label="${label}"]`) ??
     [...dom.window.document.querySelectorAll<HTMLElement>("button")].find((item) => item.textContent === label);
-  // The shortcut opens the compact menu, then More models opens the full list and its Refresh action.
-  await act(async () => {
-    dom.window.dispatchEvent(
-      new dom.window.KeyboardEvent("keydown", { key: "m", metaKey: true, ctrlKey: true, bubbles: true }),
-    );
-  });
-  const more = [...dom.window.document.querySelectorAll<HTMLElement>(".acpmux-quick-menu [role=menuitem]")].find(
-    (item) => item.textContent?.startsWith("More models"),
-  );
-  expect(more).toBeDefined();
-  await act(async () => more!.click());
+  // The chip opens the full list and its Refresh action.
+  expect(reads).toBe(0);
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-menu="Model"]')!.click());
+  expect(reads).toBe(1);
+  expect(probes).toHaveLength(0);
+  unsubscribe();
   const refresh = byLabel("Refresh models")!;
   expect(refresh).toBeDefined();
   await act(async () => refresh.click());

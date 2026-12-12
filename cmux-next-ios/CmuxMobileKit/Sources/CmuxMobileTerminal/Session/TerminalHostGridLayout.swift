@@ -46,6 +46,14 @@ public struct TerminalHostGridLayout: Equatable, Sendable {
         self.visibleRows = visibleRows
     }
 
+    /// The grid's width on a page `pageWidth` wide: between the page's left and right safe-area
+    /// insets (iPhone Duo's vertical bar on one side; 0 on other iPhones), less `sidePadding` on
+    /// each side. Each inset is its own, so the phone claims only the columns a person can see.
+    public static func viewportWidth(pageWidth: CGFloat, leftInset: CGFloat, rightInset: CGFloat,
+                                     sidePadding: CGFloat) -> CGFloat {
+        max(0, pageWidth - leftInset - rightInset) - 2 * sidePadding
+    }
+
     /// Columns the page fits at the phone's font size.
     public var phoneColumns: Int {
         cell.width > 0 ? max(1, Int(floor(viewportWidth / cell.width))) : 0
@@ -129,6 +137,25 @@ public struct TerminalHostGridLayout: Equatable, Sendable {
     public var differsFromPhone: Bool {
         guard let hostColumns, let hostRows else { return false }
         return isCapped || hostColumns != phoneColumns || hostRows != visibleRows
+    }
+
+    /// The primary screen's bottom inset that pins a shorter grid to the
+    /// top of a page `pageHeight` tall whose rows start at `top`: the grid's
+    /// last row ends above the letterbox (nil: no letterbox, the last row
+    /// rests on the composer as usual).
+    public func pinnedBottomInset(pageHeight: CGFloat, top: CGFloat) -> CGFloat? {
+        guard let box = letterbox else { return nil }
+        return max(0, pageHeight - top - box.top)
+    }
+
+    /// The note's compact form, for a grid that fills the page (no
+    /// letterbox): `120×40`, plus `· 12 cols hidden` when the phone shows
+    /// only the first ``columns`` (docs/shared-terminal-sizing.md
+    /// "Showing the bounds"). Nil when the grid is the phone's.
+    public var compactNote: String? {
+        guard differsFromPhone, let hostColumns, let hostRows else { return nil }
+        let size = "\(hostColumns)×\(hostRows)"
+        return isCapped ? "\(size) · \(hostColumns - columns) cols hidden" : size
     }
 
     /// The one-line note in the letterbox: `120×40 · set by Aziz's Mac`.

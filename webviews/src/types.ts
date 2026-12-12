@@ -18,6 +18,10 @@ export type DiffViewerPayload = {
    * (Native/DiffSidecar/src/protocol.rs): `session.ignoreWhitespace` turns on Hide white space.
    */
   sessionCapabilities?: string[];
+  /** The host sends the saved comments to the chat that owns this diff (`comments.send`). */
+  commentsSend?: boolean;
+  /** The host supports persisted replies, resolution and threaded sends. */
+  commentsThreads?: boolean;
   [key: string]: any;
 };
 

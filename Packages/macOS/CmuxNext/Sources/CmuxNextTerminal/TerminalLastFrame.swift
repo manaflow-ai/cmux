@@ -1,3 +1,4 @@
+import AppKit
 public import CoreGraphics
 import IOSurface
 
@@ -15,11 +16,23 @@ public final class TerminalLastFrame {
     private var taken = false
     private var purged = false
 
+    /// Whether the terminal had output when it was evicted (``TerminalSession/showsOutput``): a hover
+    /// card pictures only a frame with output, never a new shell's empty prompt (Leo 2026-10-13).
+    public let showsOutput: Bool
+    /// The pane's size in points and light or dark look (`NSAppearance.Name`) as it was evicted: a hibernated
+    /// workspace's frame keeps them in its `DormantRecord` (``TerminalLastFrames/stow(_:)``).
+    let pointSize: CGSize
+    let appearance: String?
+
     /// The frame `session` presents now; nil before its first draw.
-    public init?(of session: TerminalSession) {
+    public init?(of session: TerminalSession, showsOutput: Bool = true) {
         guard let surface = session.surfaceView.presentedFrame else { return nil }
         self.surface = surface
-        surface.makeVolatile()
+        self.showsOutput = showsOutput
+        pointSize = session.surfaceView.bounds.size
+        appearance = session.view.effectiveAppearance.name.rawValue
+        // Never mark the IOSurface volatile while an off-main pause snapshot is still reading it.
+        if session.surfaceView.picturing !== surface { surface.makeVolatile() }
     }
 
     /// The frame for a new surface that shows it from now on (non-volatile for good); nil when the

@@ -76,18 +76,23 @@ impl CloudWire for ScriptedWire {
 pub struct FakeBackend {
     pub replies: Mutex<HashMap<String, VecDeque<Result<HttpReply, TransportError>>>>,
     pub posted: Mutex<Vec<Posted>>,
+    pub patched: Mutex<Vec<Posted>>,
     pub wires: Mutex<VecDeque<Result<ScriptedWire, ConnectError>>>,
     pub connected: Mutex<Vec<Connected>>,
     /// `GET` requests (body `Null`); replies come from `replies` by path.
     pub got: Mutex<Vec<Posted>>,
     /// `PUT` requests: url and byte count; replies come from `replies` by path.
     pub put: Mutex<Vec<(String, usize)>>,
+    /// Platform `PUT` requests with an install bearer (a project's default environment).
+    pub platform_put: Mutex<Vec<Posted>>,
+    /// Platform `DELETE` requests (body `Null`).
+    pub deleted: Mutex<Vec<Posted>>,
     /// Objects a ranged read serves, by path without the query: (mime, bytes).
     pub objects: Mutex<HashMap<String, (String, Vec<u8>)>>,
 }
 
 fn path_of(url: &str) -> String {
-    url.find("/v1/").map_or(url, |at| &url[at..]).to_string()
+    url.find("/v1/").and_then(|at| url.get(at..)).unwrap_or(url).to_string()
 }
 
 impl FakeBackend {
@@ -170,6 +175,30 @@ impl CloudBackend for FakeBackend {
         self.scripted(&path_of(url))
     }
 
+    fn platform(
+        &self,
+        method: &str,
+        url: &str,
+        bearer: &str,
+        body: &Value,
+    ) -> Result<HttpReply, TransportError> {
+        let requests = match method {
+            "GET" => &self.got,
+            "POST" => &self.posted,
+            "PATCH" => &self.patched,
+            "PUT" => &self.platform_put,
+            "DELETE" => &self.deleted,
+            _ => return Err(TransportError("unsupported platform method".into())),
+        };
+        requests.lock().unwrap_or_else(PoisonError::into_inner).push(Posted {
+            url: url.to_string(),
+            bearer: bearer.to_string(),
+            client_version: None,
+            body: body.clone(),
+        });
+        self.scripted(&path_of(url))
+    }
+
     fn get(
         &self,
         url: &str,
@@ -210,7 +239,7 @@ impl CloudBackend for FakeBackend {
             status: 206,
             content_type: Some(mime.clone()),
             total: Some(bytes.len() as u64),
-            body: bytes[start..end].to_vec(),
+            body: bytes.get(start..end).unwrap_or_default().to_vec(),
         })
     }
 

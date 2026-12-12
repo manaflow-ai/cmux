@@ -1,18 +1,20 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextPalette
+import CmuxNextTestSupport
 import Testing
 
 /// POLISH (subtle shadows, one shared popover elevation): the palette cast its own shadow, black at
 /// 22% with a 28 pt blur, so it and its actions menu looked heavier than every other popup. It
 /// casts the shared popup shadow (`PopupStyle.standard`).
+@Suite(.closesItsWindows)
 @MainActor struct PaletteShadowTests {
     @Test func thePaletteCastsTheSharedPopupShadow() throws {
         _ = NSApplication.shared
         let content = PaletteContentView(model: PaletteModel())
         let window = NSWindow(contentRect: content.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = content
-        defer { window.orderOut(nil) }
+        defer { window.closeAfterTest() }
         let shadows = Self.shadows(in: content)
         #expect(shadows.count == 1)
         let shadow = try #require(shadows.first)
@@ -22,7 +24,9 @@ import Testing
         #expect(abs((shadow.shadowColor?.alphaComponent ?? 0) - elevation.alpha) < 0.001)
     }
 
-    @Test func theActionsMenuOpensInOneFrame() {
+    /// The menu grows in from its corner only where motion can run (a window on screen); off screen, or with
+    /// motion off, it shows whole in one frame.
+    @Test func theActionsMenuShowsWholeWhereItCannotAnimate() {
         _ = NSApplication.shared
         let content = PaletteContentView(model: PaletteModel())
         content.animateActionsMenu(appearing: true)
@@ -31,6 +35,20 @@ import Testing
         #expect(content.actionsMenuView.alphaValue == 1)
         #expect(content.actionsMenuView.layer?.animation(forKey: "opacity") == nil)
         #expect(content.actionsMenuView.layer?.animation(forKey: "sublayerTransform") == nil)
+    }
+
+    @Test func theActionsMenuClosesWithFadeOnlyAndNoScale() throws {
+        _ = NSApplication.shared
+        let content = PaletteContentView(model: PaletteModel())
+        content.animateActionsMenu(appearing: true)
+        let layer = try #require(content.actionsMenuView.layer)
+        Motion.overlays.transaction(nil) {
+            layer.sublayerTransform = CATransform3DMakeScale(0.95, 0.95, 1)
+        }
+        content.animateActionsMenu(appearing: false)
+
+        #expect(layer.animation(forKey: "sublayerTransform") == nil)
+        #expect(CATransform3DIsIdentity(layer.sublayerTransform))
     }
 
     private static func shadows(in view: NSView) -> [NSShadow] {

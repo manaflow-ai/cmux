@@ -1,5 +1,5 @@
 import { preferenceStorage, draftStorage } from "../browser-storage";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useCtx } from "../context";
 import { agentChatText } from "../i18n";
 import { readStoredProviderOptions, persistOptionsSnapshot, updateStoredProviderOption } from "../options-store";
@@ -7,6 +7,7 @@ import { composerDraftKey, routedToTranscript, transcriptComposerLocked, type Op
 import { ArrowUp } from "./icons";
 import { isCtrlJ, insertNewlineAtCaret, useCommandMenu } from "./CommandMenu";
 import { optionAcceptsValue, optionsForSelectedModel } from "./options";
+import { QuestionCard, questionCardKey } from "./QuestionCard";
 import { StatusRow } from "./StatusRow";
 import { AgentMessageRow, Blocks } from "./Transcript";
 import { ShortcutOverlay, useKeymap } from "../hooks/useKeymap";
@@ -51,12 +52,18 @@ function useRestoreModelScopedOptions({
 function useStickToBottom(scrollRef: RefObject<HTMLDivElement | null>, stickRef: RefObject<boolean>, blocks: unknown[], running: boolean) {
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+    if (!el || !stickRef.current) return;
+    // Streaming and Chromium resize can trigger several layout passes for the
+    // same frame. Avoid writing scrollTop when we are already at the target:
+    // those redundant writes restart native scroll anchoring and make the
+    // jump-to-bottom affordance flicker while the user scrolls.
+    const target = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (Math.abs(el.scrollTop - target) > 1) el.scrollTop = target;
   }, [blocks, running, scrollRef, stickRef]);
 }
 
 export function Chat() {
-  const { ready, connectionEpoch, providers, capabilities, providerOptions, session, routing, blocks, options, actions, commands, filesByCwd, fileDiffs, fileDiffErrors, ctrlJ, forkPending, handoffPending, reply, stop, focusTerminal, setOption, fork, handoff, compose, requestProviderOptions, requestFiles, requestFileDiff } = useCtx();
+  const { ready, connectionEpoch, providers, capabilities, providerOptions, session, routing, blocks, options, actions, commands, filesByCwd, fileDiffs, fileDiffErrors, ctrlJ, forkPending, handoffPending, reply, stop, focusTerminal, questions, questionAttempt, answerQuestion, setOption, fork, handoff, compose, requestProviderOptions, requestFiles, requestFileDiff } = useCtx();
   const [text, setText] = useState(() => draftStorage.getItem(composerDraftKey) || "");
   const [openOptionId, setOpenOptionId] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -86,6 +93,9 @@ export function Chat() {
   useProviderCatalogs(ready, connectionEpoch, providers, session?.provider ?? "", catalogCwd, requestProviderOptions);
   useFileCatalog(ready, connectionEpoch, catalogCwd, requestFiles);
   useStickToBottom(scrollRef, stickRef, blocks, running);
+  const onFileDiff = useCallback((path: string) => {
+    if (session) requestFileDiff(session.id, path);
+  }, [requestFileDiff, session?.id]);
   useEffect(() => {
     if (text) draftStorage.setItem(composerDraftKey, text);
     else draftStorage.removeItem(composerDraftKey);
@@ -159,6 +169,7 @@ export function Chat() {
         <Blocks
           blocks={blocks}
           status={session?.status}
+          historyLoading={session?.mode === "transcript" && session.historyLoading === true}
           actions={actions}
           onFork={fork}
           forkPending={forkPending}
@@ -166,7 +177,7 @@ export function Chat() {
           handoffPending={handoffPending}
           fileDiffs={fileDiffs}
           fileDiffErrors={fileDiffErrors}
-          onFileDiff={(path) => { if (session) requestFileDiff(session.id, path); }}
+          onFileDiff={onFileDiff}
         />
       </div>
       <div id="chat-input-row">
@@ -186,6 +197,9 @@ export function Chat() {
             <span className="terminal-attention-text">{session.attention}</span>
             <button className="terminal-attention-btn" type="button" onClick={focusTerminal}>{agentChatText("answerInTerminal")}</button>
           </div>
+        ) : null}
+        {questions[0] ? (
+          <QuestionCard key={questionCardKey(questions[0], questionAttempt)} question={questions[0]} onAnswer={answerQuestion} />
         ) : null}
         <div id="chat-card">
           <div className="input-wrap chat-text-wrap">

@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use super::super::command::{RequestPlan, WireOperation};
 use super::{Backend, envelope, failure_result, success, tool_error, v2_tools};
+use cmux_json::JsonSet as _;
 
 pub(super) struct SettingTool {
     pub name: &'static str,
@@ -48,6 +49,26 @@ pub(super) const TOOLS: &[SettingTool] = &[
         operation: ResourceOperation::SettingsReset,
         description: "Alias of settings_reset: remove an agent-settable schema key's override so its default applies.",
     },
+    SettingTool {
+        name: "settings_history",
+        operation: ResourceOperation::SettingsHistory,
+        description: "List the last changes of the settings file, newest first, whoever made them (the person in Settings, the CLI, agents, a hand edit: origin file): revision, time, origin and the schema keys changed. Values are never returned. A revision is what settings_restore takes.",
+    },
+    SettingTool {
+        name: "settings_undo",
+        operation: ResourceOperation::SettingsUndo,
+        description: "Take back the newest settings change not yet undone (repeated calls walk back one change at a time). Refused when that change touched a user-only setting.",
+    },
+    SettingTool {
+        name: "settings_restore",
+        operation: ResourceOperation::SettingsRestore,
+        description: "Put the settings file back to how it was just before the change with this settings_history revision, as one change that settings_undo can take back. Refused when it would change a user-only setting.",
+    },
+    SettingTool {
+        name: "settings_reset_group",
+        operation: ResourceOperation::SettingsResetGroup,
+        description: "Reset every setting of a Settings section (appearance) or one group in it (appearance.sidebar) to its defaults in one change; other settings stay. Refused when the group sets a user-only setting.",
+    },
 ];
 
 pub(super) fn find(name: &str) -> Option<&'static SettingTool> {
@@ -56,17 +77,45 @@ pub(super) fn find(name: &str) -> Option<&'static SettingTool> {
 
 impl SettingTool {
     fn mutation(&self) -> bool {
-        matches!(self.operation, ResourceOperation::SettingsSet | ResourceOperation::SettingsReset)
+        matches!(
+            self.operation,
+            ResourceOperation::SettingsSet
+                | ResourceOperation::SettingsReset
+                | ResourceOperation::SettingsUndo
+                | ResourceOperation::SettingsRestore
+                | ResourceOperation::SettingsResetGroup
+        )
+    }
+
+    /// The tools that name one schema key.
+    fn keyed(&self) -> bool {
+        matches!(
+            self.operation,
+            ResourceOperation::SettingsGet
+                | ResourceOperation::SettingsSet
+                | ResourceOperation::SettingsReset
+        )
     }
 
     pub(super) fn descriptor_json(&self) -> Value {
         let mut properties = json!({"session": {"type": "string", "minLength": 1}});
         let mut required = Vec::new();
-        if self.operation == ResourceOperation::SettingsList {
-            properties["section"] = json!({"type": "string", "minLength": 1});
-            properties["offset"] = json!({"type": "integer", "minimum": 0});
-            properties["limit"] =
-                json!({"type": "integer", "minimum": 1, "maximum": v2_tools::MAX_PAGE});
+        if self.operation == ResourceOperation::SettingsRestore {
+            properties.set("revision", json!({"type": "string", "pattern": "^[0-9]+$"}));
+            required.push("revision");
+        } else if self.operation == ResourceOperation::SettingsResetGroup {
+            properties
+                .set("group", json!({"type": "string", "enum": Schema::embedded().group_names()}));
+            required.push("group");
+        } else if !self.keyed() && self.operation != ResourceOperation::SettingsList {
+            // History and undo take no target.
+        } else if self.operation == ResourceOperation::SettingsList {
+            properties.set("section", json!({"type": "string", "minLength": 1}));
+            properties.set("offset", json!({"type": "integer", "minimum": 0}));
+            properties.set(
+                "limit",
+                json!({"type": "integer", "minimum": 1, "maximum": v2_tools::MAX_PAGE}),
+            );
         } else {
             let keys: Vec<_> = Schema::embedded()
                 .rows
@@ -74,25 +123,30 @@ impl SettingTool {
                 .filter(|row| !self.mutation() || row.agent_settable)
                 .map(|row| row.key.as_str())
                 .collect();
-            properties["key"] = json!({"type": "string", "enum": keys});
+            properties.set("key", json!({"type": "string", "enum": keys}));
             required.push("key");
         }
         if self.operation == ResourceOperation::SettingsSet {
-            properties["value"] =
-                json!({"description": "A JSON value accepted by this setting's schema."});
+            properties.set(
+                "value",
+                json!({"description": "A JSON value accepted by this setting's schema."}),
+            );
             required.push("value");
         }
         if self.mutation() {
-            properties["idempotency_key"] =
-                json!({"type": "string", "minLength": 1, "maxLength": 128});
-            properties["if_revision"] = json!({"type": "string", "pattern": "^[0-9]+$"});
+            properties.set(
+                "idempotency_key",
+                json!({"type": "string", "minLength": 1, "maxLength": 128}),
+            );
+            properties.set("if_revision", json!({"type": "string", "pattern": "^[0-9]+$"}));
         }
         json!({
             "name": self.name, "description": self.description,
             "inputSchema": {"type": "object", "properties": properties,
                 "required": required, "additionalProperties": false},
             "annotations": {"readOnlyHint": !self.mutation(), "destructiveHint": false,
-                "idempotentHint": true, "openWorldHint": false}
+                "idempotentHint": self.operation != ResourceOperation::SettingsUndo,
+                "openWorldHint": false}
         })
     }
 
@@ -109,7 +163,9 @@ impl SettingTool {
         for name in arguments.keys() {
             let allowed = name == "session"
                 || (listing && matches!(name.as_str(), "section" | "offset" | "limit"))
-                || (!listing && name == "key")
+                || (self.keyed() && name == "key")
+                || (self.operation == ResourceOperation::SettingsRestore && name == "revision")
+                || (self.operation == ResourceOperation::SettingsResetGroup && name == "group")
                 || (self.operation == ResourceOperation::SettingsSet && name == "value")
                 || (self.mutation() && matches!(name.as_str(), "idempotency_key" | "if_revision"));
             if !allowed {
@@ -123,7 +179,7 @@ impl SettingTool {
         {
             return Err(v2_tools::invalid("unknown settings section"));
         }
-        let row = if listing {
+        let row = if !self.keyed() {
             None
         } else {
             let key =
@@ -153,19 +209,42 @@ impl SettingTool {
         }
         let mut params = json!({"machine": "current", "session": "current"});
         if let Some(section) = section {
-            params["section"] = json!(section);
+            params.set("section", json!(section));
         }
         if let Some(row) = row {
-            params["key"] = json!(row.key);
+            params.set("key", json!(row.key));
+        }
+        if self.operation == ResourceOperation::SettingsRestore {
+            let revision = text(arguments, "revision")?
+                .filter(|revision| revision.parse::<u64>().is_ok())
+                .ok_or_else(|| {
+                    v2_tools::invalid(
+                        "revision is a settings_history revision (a u64 decimal string)",
+                    )
+                })?;
+            params.set("revision", json!(revision));
+        }
+        if self.operation == ResourceOperation::SettingsResetGroup {
+            let group = text(arguments, "group")?
+                .filter(|group| !schema.rows_in_group(group).is_empty())
+                .ok_or_else(|| {
+                    v2_tools::invalid(
+                        "group is a settings section or section.group (see the tool's enum)",
+                    )
+                })?;
+            params.set("group", json!(group));
         }
         if self.operation == ResourceOperation::SettingsSet {
-            params["value"] = arguments
-                .get("value")
-                .cloned()
-                .ok_or_else(|| v2_tools::invalid("value is required"))?;
+            params.set(
+                "value",
+                arguments
+                    .get("value")
+                    .cloned()
+                    .ok_or_else(|| v2_tools::invalid("value is required"))?,
+            );
         }
         if self.mutation() {
-            params["origin"] = json!("mcp");
+            params.set("origin", json!("mcp"));
         }
         if let Some(revision) = text(arguments, "if_revision")? {
             if !revision.bytes().all(|byte| byte.is_ascii_digit())
@@ -173,7 +252,7 @@ impl SettingTool {
             {
                 return Err(v2_tools::invalid("if_revision must be a u64 decimal string"));
             }
-            params["if_revision"] = json!(revision);
+            params.set("if_revision", json!(revision));
         }
         let idempotency_key = text(arguments, "idempotency_key")?;
         if let Some(key) = idempotency_key {
@@ -187,6 +266,7 @@ impl SettingTool {
             stream: false,
             resolve: Vec::new(),
             view: Default::default(),
+            filter: Default::default(),
         };
         let result = match backend.resource(session, plan, &[]) {
             Ok(result) => result,
@@ -194,6 +274,9 @@ impl SettingTool {
         };
         if self.mutation() {
             return Ok(success(result, true));
+        }
+        if self.operation == ResourceOperation::SettingsHistory {
+            return Ok(success(project_history(schema, &result), false));
         }
         let projected = if let Some(row) = row {
             if result["key"] != row.key || result["row"]["key"] != row.key {
@@ -225,11 +308,49 @@ impl SettingTool {
     }
 }
 
+/// `settings.history` for an agent: each entry's revision, time, origin and
+/// undone revision, and only the changed keys that are schema settings (or
+/// inside one); other keys name raw configuration and are left out, as are
+/// any fields the owner may add.
+fn project_history(schema: &Schema, result: &Value) -> Value {
+    let known = |key: &str| {
+        schema.row(key).is_some()
+            || schema.rows.iter().any(|row| {
+                key.strip_prefix(row.key.as_str()).is_some_and(|rest| rest.starts_with('.'))
+            })
+    };
+    let entries: Vec<Value> = result["entries"]
+        .as_array()
+        .map(|entries| {
+            entries
+                .iter()
+                .map(|entry| {
+                    let keys: Vec<&str> = entry["keys"]
+                        .as_array()
+                        .map(|keys| {
+                            keys.iter().filter_map(Value::as_str).filter(|key| known(key)).collect()
+                        })
+                        .unwrap_or_default();
+                    let mut projected = json!({
+                        "revision": entry["revision"], "at": entry["at"],
+                        "origin": entry["origin"], "keys": keys,
+                    });
+                    if entry["undoes"].is_string() {
+                        projected.set("undoes", entry["undoes"].clone());
+                    }
+                    projected
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({"entries": entries})
+}
+
 /// Metadata comes from the embedded schema, never arbitrary response fields.
 /// The raw file value may contain invalid objects or credentials even for a
 /// known scalar key. Only a valid effective value crosses the MCP boundary.
 fn project(row: &Row, value: &Value) -> Value {
-    let mut projected = row.raw.clone();
+    let mut projected = row.raw();
     if let Some(object) = projected.as_object_mut() {
         object.remove("accepts");
         object.remove("refuses");
@@ -239,18 +360,21 @@ fn project(row: &Row, value: &Value) -> Value {
     let redacted = !current.is_null()
         && (cmux_config::schema::accepts(row, current, &Domains::default()).is_err()
             || sensitive_value(&projected_value, matches!(row.kind, Kind::Url)));
-    projected["value"] = if redacted { Value::Null } else { projected_value };
-    projected["value_redacted"] = json!(redacted);
-    projected["customized"] = json!(value["customized"].as_bool().unwrap_or(false));
+    projected.set("value", if redacted { Value::Null } else { projected_value });
+    projected.set("value_redacted", json!(redacted));
+    projected.set("customized", json!(value["customized"].as_bool().unwrap_or(false)));
     let managed = &value["managed"];
-    projected["managed"] = match managed["source"].as_str() {
-        Some("mdm") => ManagedSource::Device.to_json(&row.key),
-        Some("team") => {
-            ManagedSource::Team(managed["team"].as_str().unwrap_or_default().to_owned())
-                .to_json(&row.key)
-        }
-        _ => Value::Null,
-    };
+    projected.set(
+        "managed",
+        match managed["source"].as_str() {
+            Some("mdm") => ManagedSource::Device.to_json(&row.key),
+            Some("team") => {
+                ManagedSource::Team(managed["team"].as_str().unwrap_or_default().to_owned())
+                    .to_json(&row.key)
+            }
+            _ => Value::Null,
+        },
+    );
     projected
 }
 
@@ -315,6 +439,17 @@ fn project_value(row: &Row, value: &Value) -> Value {
                         value,
                         &["id", "name", "level", "spacing", "fontSize", "tokens"]
                     ))
+                    .collect::<Vec<_>>()
+            ),
+            None => value.clone(),
+        };
+    }
+    if row.validation == Validation::Domain(DomainKind::CommandLabels) {
+        return match value.as_array() {
+            Some(values) => json!(
+                values
+                    .iter()
+                    .map(|value| fields(value, &["program", "match", "label", "link", "icon"]))
                     .collect::<Vec<_>>()
             ),
             None => value.clone(),

@@ -1,6 +1,8 @@
 //! `acpmux host ticket new|ls|revoke|full-access` (the minting machine) and
-//! `acpmux host join TICKET` (the new one); `cmux host ticket|join` run the
-//! same. See `crate::pairing` for the model and `server/pairing.rs` for the
+//! `printf '%s\n' TICKET | acpmux host join` (the new one); `cmux host
+//! ticket|join` run the same. The ticket reaches `host join` on stdin, never
+//! in argv, where other users of the machine read it (`ps`,
+//! `/proc/PID/cmdline`); `host join TICKET` still works and warns. See `crate::pairing` for the model and `server/pairing.rs` for the
 //! daemon's side. Every command prints one JSON object with `--json`; exit
 //! codes are 0 ok, 1 failed, 2 usage (`errors.rs`).
 
@@ -13,15 +15,25 @@ use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 use crate::cli::command::TicketCmd;
-use crate::cli::errors::AppError;
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::errors::AppError;
+use crate::output::print_json;
 use crate::pairing::{Role, Ticket};
 use crate::rpc::{Message, method};
+use cmux_json::JsonSet as _;
 
-/// The install script a new machine pipes the ticket into
-/// (`web/public/tui/install-static.sh`). `CMUX_INSTALL_URL` overrides it.
-const INSTALL_URL: &str = "https://cmux.com/tui/install-static.sh";
+/// The sha256 of `web/public/tui/install-static.sh`, the install script the
+/// new machine runs before it joins. cmux.com serves it unchanged forever at
+/// [`install_url`]; `cmux-tui/scripts/install-static-pin.py --write` sets
+/// this, and its check (tests/test_tui_install_pin.py) fails when it differs.
+const INSTALL_STATIC_SHA256: &str =
+    "62891caac9c2e52c0554e83368a7101c26c764cf6709b95659565a01cb96168c";
+
+/// The immutable copy of the install script at [`INSTALL_STATIC_SHA256`].
+/// `CMUX_INSTALL_URL` overrides it; the line still checks the pinned sha256.
+fn install_url() -> String {
+    format!("https://cmux.com/tui/install-static/{INSTALL_STATIC_SHA256}.sh")
+}
 
 /// What a daemon-role command shows where the new machine's address goes.
 const ADVERTISE_PLACEHOLDER: &str = "<wss:// address of the new machine>";
@@ -38,10 +50,10 @@ pub(crate) async fn ticket(client: Arc<Client>, cmd: TicketCmd, json_out: bool) 
             let ttl = parse_ttl(&ttl)?;
             let mut params = json!({"role": role.as_str(), "ttlSeconds": ttl});
             if let Some(url) = url {
-                params["url"] = json!(url);
+                params.set("url", json!(url));
             }
             if let Some(label) = label {
-                params["label"] = json!(label);
+                params.set("label", json!(label));
             }
             let mut v = client.request(method::MUX_PAIR_TICKET_NEW, params).await?;
             let ticket = v["ticket"].as_str().unwrap_or_default().to_owned();
@@ -51,8 +63,8 @@ pub(crate) async fn ticket(client: Arc<Client>, cmd: TicketCmd, json_out: bool) 
                 Role::Daemon => format!(" --advertise '{ADVERTISE_PLACEHOLDER}'"),
                 Role::Client | Role::ReadOnly | Role::Phone => String::new(),
             };
-            v["install_command"] = json!(format!("{}{advertise}", install_command(&ticket)));
-            v["join_command"] = json!(format!("cmux host join '{ticket}'{advertise}"));
+            v.set("install_command", json!(format!("{}{advertise}", install_command(&ticket))));
+            v.set("join_command", json!(format!("{}{advertise}", join_line("cmux", "", &ticket))));
             if !json_out {
                 print_minted(&v);
                 return Ok(());
@@ -125,7 +137,7 @@ async fn full_access(client: &Client, id: &str, on: bool) -> Result<Value> {
     };
     match v {
         Err(e) if person(&e) => Err(AppError::new(
-            crate::cli::errors::Code::Runtime,
+            crate::errors::Code::Runtime,
             "person_required",
             "the CLI cannot turn Full access on for a machine: only the cmux app may (Settings > Devices). `cmux host ticket full-access ID off` still turns it off.",
         )
@@ -154,17 +166,33 @@ fn parse_ttl(text: &str) -> Result<u64> {
 }
 
 fn install_command(ticket: &str) -> String {
-    let url = std::env::var("CMUX_INSTALL_URL").unwrap_or_else(|_| INSTALL_URL.to_owned());
-    install_line(&url, ticket)
+    let url = std::env::var("CMUX_INSTALL_URL").unwrap_or_else(|_| install_url());
+    install_line(&url, INSTALL_STATIC_SHA256, ticket)
 }
 
 /// Installs cmux, then joins with the CLI it installed (at the script's
-/// default `~/.cmux/bin`). The ticket goes to `cmux host join`, not to the
-/// script: a script that does not join (cmux.com served one on 2026-10-22)
-/// would install and stop, and a script that does join would spend the
-/// single-use ticket before a second join.
-fn install_line(url: &str, ticket: &str) -> String {
-    format!("curl -fsSL {url} | sh && \"$HOME/.cmux/bin/cmux\" host join --serve '{ticket}'")
+/// default `~/.cmux/bin`). Never `curl | sh` of a moving URL (cmuxterm-hq
+/// docs/design/linux-signed-packages.md, section 4): the script is saved in a
+/// fresh `mktemp -d` directory (only this user opens it, so the file checked
+/// is the file run), checked against `sha256` (`sha256sum`, or `shasum -a 256`
+/// on a Mac), and run only when it matches; the join runs only after the
+/// install succeeded. The ticket goes to `cmux host join`, not to the script:
+/// a script that does not join (cmux.com served one on 2026-10-22) would
+/// install and stop, and a script that does join would spend the single-use
+/// ticket before a second join.
+fn install_line(url: &str, sha256: &str, ticket: &str) -> String {
+    format!(
+        "(d=\"$(mktemp -d)\" && curl -fsSL {url} -o \"$d/install.sh\" \\
+         && echo \"{sha256}  $d/install.sh\" | $(command -v sha256sum || echo shasum -a 256) -c \\
+         && sh \"$d/install.sh\"; s=$?; rm -rf \"$d\"; exit \"$s\") && {}",
+        join_line("\"$HOME/.cmux/bin/cmux\"", " --serve", ticket)
+    )
+}
+
+/// `cmux host join` with the ticket on stdin. `printf` is a shell builtin,
+/// so no process ever has the ticket in its argv.
+fn join_line(cmux: &str, flags: &str, ticket: &str) -> String {
+    format!("printf '%s\\n' '{ticket}' | {cmux} host join{flags}")
 }
 
 fn print_minted(v: &Value) {
@@ -222,19 +250,12 @@ fn print_list(v: &Value) {
     }
 }
 
-/// What `host join` was asked.
-pub(crate) struct JoinArgs {
-    pub ticket: String,
-    pub name: Option<String>,
-    pub peer_name: Option<String>,
-    pub advertise: Option<String>,
-}
+/// What `host join TICKET` prints, once, before it joins: never the ticket.
+pub(crate) const ARGV_TICKET_WARNING: &str = "acpmux host join: a ticket on the command line is readable by other users of this machine (ps); pass it on stdin instead: printf '%s\\n' TICKET | cmux host join";
 
-/// `host join TICKET`: redeem the ticket at the minting machine, then pair in
-/// its role: add it as this daemon's peer (client, read-only), or let it add
-/// this machine (daemon, at `--advertise`).
-pub(crate) async fn join(client: Arc<Client>, args: JoinArgs, json_out: bool) -> Result<()> {
-    let ticket = Ticket::decode(&args.ticket).map_err(AppError::usage)?;
+/// Decode and validate text already read by the shared host-join stdin reader.
+pub(crate) fn join_ticket_text(text: &str) -> Result<Ticket> {
+    let ticket = Ticket::decode(text).map_err(AppError::usage)?;
     if !crate::pairing::transport_ok(&ticket.url) {
         return Err(anyhow!(
             "refusing to send the ticket to {}: only wss://, or ws:// to a loopback host, carries it",
@@ -244,6 +265,29 @@ pub(crate) async fn join(client: Arc<Client>, args: JoinArgs, json_out: bool) ->
     if ticket.expires_ms <= crate::store::now_ms() {
         return Err(anyhow!("this ticket expired; mint a new one on the other machine"));
     }
+    Ok(ticket)
+}
+
+/// A ticket from stdin: one line, one trailing newline (`\n` or `\r\n`)
+/// trimmed, nothing after it. No error quotes the input.
+#[cfg(test)]
+pub(crate) fn read_ticket(input: impl std::io::Read) -> Result<zeroize::Zeroizing<String>> {
+    crate::join_input::read_line(input)
+}
+
+/// What `host join` was asked.
+pub(crate) struct JoinArgs {
+    pub ticket: Ticket,
+    pub name: Option<String>,
+    pub peer_name: Option<String>,
+    pub advertise: Option<String>,
+}
+
+/// `host join`: redeem the ticket at the minting machine, then pair in its
+/// role: add it as this daemon's peer (client, read-only), or let it add this
+/// machine (daemon, at `--advertise`).
+pub(crate) async fn join(client: Arc<Client>, args: JoinArgs, json_out: bool) -> Result<()> {
+    let ticket = args.ticket;
     let name = args.name.unwrap_or_else(crate::pairing::machine_name);
     let peer_name = args.peer_name.unwrap_or_else(|| ticket.minter.clone());
     crate::session_name::validate(&peer_name)
@@ -267,8 +311,8 @@ pub(crate) async fn join(client: Arc<Client>, args: JoinArgs, json_out: bool) ->
             let issued = client
                 .request(method::MUX_PAIR_ISSUE, json!({"name": peer_name, "role": "client"}))
                 .await?;
-            params["advertiseUrl"] = json!(url);
-            params["advertiseToken"] = issued["token"].clone();
+            params.set("advertiseUrl", json!(url));
+            params.set("advertiseToken", issued["token"].clone());
             issued_here = issued["deviceId"].as_str().map(str::to_owned);
         }
         Role::Client | Role::ReadOnly | Role::Phone => {
@@ -310,7 +354,7 @@ pub(crate) async fn join(client: Arc<Client>, args: JoinArgs, json_out: bool) ->
         "url": ticket.url,
     });
     if role == Role::Daemon {
-        out["peer"] = reply["peer"].clone();
+        out.set("peer", reply["peer"].clone());
     } else {
         let token = reply["token"]
             .as_str()
@@ -327,7 +371,7 @@ pub(crate) async fn join(client: Arc<Client>, args: JoinArgs, json_out: bool) ->
                     reply["deviceId"].as_str().unwrap_or("the device")
                 )
             })?;
-        out["peer"] = json!({"name": peer_name, "url": ticket.url});
+        out.set("peer", json!({"name": peer_name, "url": ticket.url}));
     }
     if json_out {
         print_json(&out);
@@ -351,9 +395,14 @@ async fn redeem(ticket: &Ticket, params: Value) -> Result<Value> {
         crate::pairing::TICKET_HEADER,
         ticket.secret.parse().map_err(|_| anyhow!("the ticket's secret is damaged"))?,
     );
-    let (mut ws, _) = tokio_tungstenite::connect_async(req)
-        .await
-        .map_err(|e| anyhow!("could not reach {}: {e}", ticket.url))?;
+    // Bounded here: nothing else bounds the dial, and a ticket has no deadline of its own.
+    let (mut ws, _) = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        crate::happy_dial::connect_ws(req),
+    )
+    .await
+    .map_err(|_| anyhow!("could not reach {}: no answer in 30 s", ticket.url))?
+    .map_err(|e| anyhow!("could not reach {}: {e}", ticket.url))?;
     let request = Message::request(1, method::MUX_PAIR_REDEEM, params);
     ws.send(Frame::Text(request.to_value().to_string().into())).await?;
     while let Some(frame) = ws.next().await {
@@ -371,59 +420,6 @@ async fn redeem(ticket: &Ticket, params: Value) -> Result<Value> {
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::install_line;
-
-    /// A scratch folder removed at drop.
-    struct Dir(std::path::PathBuf);
-    impl Dir {
-        fn path(&self) -> &std::path::Path {
-            &self.0
-        }
-    }
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    /// The line a person pastes on the new machine joins it even when the
-    /// install script it pipes into ignores its arguments, as the script
-    /// cmux.com served on 2026-10-22 did (it installed cmux and stopped).
-    #[cfg(unix)]
-    #[test]
-    fn the_pasted_line_joins_even_through_an_install_script_that_ignores_the_ticket() {
-        let root = std::env::temp_dir().join(format!("acpmux-pair-line-{}", uuid::Uuid::now_v7()));
-        let dir = Dir(root);
-        let home = dir.path().join("home");
-        let bin = dir.path().join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::create_dir_all(&home).unwrap();
-        let log = dir.path().join("cmux.log");
-        // An old install script: it installs a cmux that logs its arguments,
-        // and never reads "$@".
-        let script = format!(
-            "mkdir -p \"$HOME/.cmux/bin\"\nprintf '#!/bin/sh\\necho \"$*\" >> {log}\\n' > \"$HOME/.cmux/bin/cmux\"\nchmod 755 \"$HOME/.cmux/bin/cmux\"\n",
-            log = log.display()
-        );
-        let script_path = dir.path().join("install.sh");
-        std::fs::write(&script_path, script).unwrap();
-        let curl = format!("#!/bin/sh\ncat '{}'\n", script_path.display());
-        std::fs::write(bin.join("curl"), curl).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        let line = install_line("https://cmux.example/install.sh", "cmxt1.abc");
-        let status = std::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg(&line)
-            .env("HOME", &home)
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-            .status()
-            .unwrap();
-        assert!(status.success(), "{line}");
-        let calls = std::fs::read_to_string(&log).unwrap_or_default();
-        assert_eq!(calls.trim(), "host join --serve cmxt1.abc", "{line}");
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "pairing_tests.rs"]
+mod tests;

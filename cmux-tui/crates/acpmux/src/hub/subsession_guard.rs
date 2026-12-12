@@ -28,6 +28,7 @@
 //!   walk reads that answer.
 
 use super::*;
+use cmux_json::JsonSet as _;
 use std::path::{Path, PathBuf};
 
 /// How much a session's harness runs without asking.
@@ -99,7 +100,8 @@ fn policy_rank(p: PermissionPolicy) -> u8 {
     match p {
         PermissionPolicy::DenyAll => 0,
         PermissionPolicy::Ask => 1,
-        PermissionPolicy::ApproveReads => 2,
+        // Review approves what approve-reads does and denies the rest.
+        PermissionPolicy::ApproveReads | PermissionPolicy::Review => 2,
         PermissionPolicy::ApproveEdits => 3,
         PermissionPolicy::ApproveAll => 4,
     }
@@ -108,7 +110,7 @@ fn policy_rank(p: PermissionPolicy) -> u8 {
 /// A sub-session refusal: invalid params with `data.reason`.
 pub(super) fn refusal(reason: &str, message: String, data: Value) -> RpcError {
     let mut data = data;
-    data["reason"] = json!(reason);
+    data.set("reason", json!(reason));
     RpcError::invalid_params(message).with_data(data)
 }
 
@@ -133,6 +135,12 @@ pub(super) fn is_family(provenance: Option<&Value>) -> bool {
     is_family_prompt(provenance) || is_family_retry(provenance) || continuation
 }
 
+/// The family sender a prompt of `provenance` speaks for ([`is_family`]), whose continuation
+/// speaks for it too (`auto_resume.rs` `CutTurn::from`).
+pub(super) fn family_from(provenance: Option<&Value>) -> Option<&str> {
+    provenance.filter(|p| is_family(Some(p))).and_then(|p| p["from"].as_str())
+}
+
 /// The refusal of a child that would ask less than its caller.
 pub(super) fn asks_less(why: &str) -> RpcError {
     refusal(
@@ -142,6 +150,23 @@ pub(super) fn asks_less(why: &str) -> RpcError {
         ),
         json!({"why": why}),
     )
+}
+
+/// [`asks_less`] for a harness that cannot ask: it offers no mode that asks as much, or its
+/// command pins full access. Not a mode that failed to set.
+fn cannot_ask(why: &str) -> RpcError {
+    let mut e = asks_less(why);
+    if let Some(data) = e.data.as_mut() {
+        data.set("cannotAsk", json!(true));
+    }
+    e
+}
+
+/// Whether `e` is a [`cannot_ask`] refusal.
+pub(super) fn is_cannot_ask(e: &RpcError) -> bool {
+    e.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str)
+        == Some("subsessions.asks_less")
+        && e.data.as_ref().and_then(|d| d.get("cannotAsk")) == Some(&json!(true))
 }
 
 /// Which trust walk [`folder_allowed`] makes.
@@ -367,17 +392,36 @@ impl Hub {
     pub(super) async fn ensure_checked_child(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        spawn: &super::spawn::Spawn,
+        launch: (
+            &crate::config::HarnessProfile,
+            String,
+            &std::collections::BTreeMap<String, String>,
+        ),
         checked: Option<&CheckedFolder>,
         stops: u64,
     ) -> Result<Arc<ChildAgent>, RpcError> {
-        let Some(checked) = checked else { return self.ensure_child(session, spawn, stops).await };
-        let cwd = session.meta().cwd;
+        let Some(checked) = checked else { return self.ensure_child(session, launch, stops).await };
+        let cwd = session.read_meta(|m| m.cwd.clone());
         checked.still_at(&cwd)?;
-        let pinned = self.ensure_child(session, spawn, stops);
+        let pinned = self.ensure_child(session, launch, stops);
         let started = Box::pin(crate::cwd_pin::CwdPin::scope(checked.pin, pinned)).await;
         // A spawn its harness's own check failed (the folder moved since) says why.
         started.map_err(|e| checked.still_at(&cwd).err().unwrap_or(e))
+    }
+
+    /// Starts `session`'s harness (`child_for`) pinned to `checked`, as
+    /// [`Hub::ensure_checked_child`] spawns a new sub-session's: a sub-session's fork
+    /// (`fork.rs` `fork_with_boundary`).
+    pub(super) async fn start_checked_child(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        checked: &CheckedFolder,
+    ) -> Result<(), RpcError> {
+        let cwd = session.read_meta(|m| m.cwd.clone());
+        checked.still_at(&cwd)?;
+        let started =
+            Box::pin(crate::cwd_pin::CwdPin::scope(checked.pin, self.child_for(session))).await;
+        started.map(|_| ()).map_err(|e| checked.still_at(&cwd).err().unwrap_or(e))
     }
 
     /// Everything a new sub-session takes before its first prompt: the
@@ -426,7 +470,10 @@ impl Hub {
         // starts as a cross-family child would, at the person's start level, which is not full access.
         let capped = parent_mode.as_deref().is_some_and(super::start_mode::is_full_access)
             && !self.full_access_allowed();
-        let inherit = same_family && !capped;
+        // A toggle (Claude's plan mode) is never inherited (`start_mode.rs`): a chat that starts
+        // a plan's build from its plan approval is still planning, and its builder must not be.
+        let toggled = parent_mode.as_deref().is_some_and(super::start_mode::is_toggle);
+        let inherit = same_family && !capped && !toggled;
         // Another family (or a capped parent): the parent's level on the child's modes
         // (`start_mode.rs`, "Inherit"), which `hold_subsession` then holds to the parent.
         let mode =
@@ -465,6 +512,10 @@ impl Hub {
                 )
             }
         };
+        let (_, home) = crate::routes::places(&*self.config.read().await);
+        if let Err(binding) = crate::routes::remove_chat_binding(&home, &probe.id) {
+            tracing::warn!(session = %probe.id, "could not remove refused fork route binding: {binding}");
+        }
         let message = format!("{}; {closed}", e.message);
         RpcError { message, ..e }
     }
@@ -679,8 +730,13 @@ impl Hub {
     ) -> Result<bool, RpcError> {
         self.subsession_harness_check(pm, harness, model, folder).await?;
         self.subsession_folder_check(pm, folder, Walk::BeforeCard).await?;
-        let decided = self.ensure_folder_trusted(parent, folder, harness, short).await?;
-        let rules = !Self::web_turn(parent);
+        // None: the parent's full access lent its trust (no card, no decision). The walk before
+        // the card already refused a folder marked untrusted; the one after it is for an answer.
+        let Some(decided) = self.ensure_folder_trusted(parent, folder, harness, short).await?
+        else {
+            return Ok(false);
+        };
+        let rules = !self.held_web_turn(parent);
         // The parent as it is after the card: one that left full access meanwhile walks as it is now.
         self.subsession_folder_check(&parent.meta(), folder, Walk::Answered { rules }).await?;
         Ok(decided)
@@ -723,6 +779,9 @@ impl Hub {
         if self.caller_access(pm) == Access::Full {
             return Ok(());
         }
+        // As `session/new` does next (`rediscover.rs`): a harness installed since the catalog
+        // loaded is checked here, never passed as not startable and then started.
+        self.rediscover_head(Some(harness), None).await;
         let resolved = {
             let cfg = self.config.read().await;
             self.resolve_new(
@@ -802,7 +861,7 @@ impl Hub {
             ));
         }
         if let Some(why) = argv_full_access(&cm.harness_argv) {
-            return Err(asks_less(&format!("harness {}: {why}", cm.harness)));
+            return Err(cannot_ask(&format!("harness {}: {why}", cm.harness)));
         }
         let family = crate::web_modes::family_of(&cm);
         let offered: Vec<String> = cm
@@ -814,8 +873,11 @@ impl Hub {
             .flatten()
             .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
             .collect();
-        let own =
-            crate::web_modes::mode_of(pm).filter(|_| crate::web_modes::family_of(pm) == family);
+        // Never the parent's toggle (plan mode, `start_mode.rs`): a builder held to a planning
+        // chat moves to the family's asking mode; a toggle is only the last of those.
+        let own = crate::web_modes::mode_of(pm).filter(|m| {
+            crate::web_modes::family_of(pm) == family && !super::start_mode::is_toggle(m)
+        });
         let bridge: &[&str] = if crate::codex_app_server::is_profile_launch(&cm.harness_argv) {
             crate::web_modes::BRIDGE_ASKING_MODES
         } else {
@@ -823,9 +885,13 @@ impl Hub {
         };
         let mut candidates: Vec<String> = Vec::new();
         let table = self.web_modes();
+        // The family's local asking mode too (Antigravity's `default`, `start_mode.rs`), so a harness
+        // that can ask is moved there, never let through as one that cannot.
+        let local = super::start_mode::asking_mode(&family, &offered);
         let asking = own
             .into_iter()
             .chain(bridge.iter().map(|m| (*m).to_owned()))
+            .chain(local)
             .chain(table.modes(&family).iter().cloned())
             .chain(std::iter::once("ask".to_owned()));
         for mode in asking {
@@ -833,6 +899,7 @@ impl Hub {
                 candidates.push(mode);
             }
         }
+        let none_offered = candidates.is_empty();
         for mode in candidates {
             if self.set_mode(child, &mode).await.is_ok()
                 && self.receiver_access(&child.meta(), pm).await <= mine
@@ -847,53 +914,10 @@ impl Hub {
                 crate::web_modes::mode_of(&cm).as_deref().unwrap_or("(none)")
             )
         });
-        Err(asks_less(&why))
+        Err(if none_offered { cannot_ask(&why) } else { asks_less(&why) })
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::argv_full_access;
-
-    fn argv(a: &[&str]) -> Vec<String> {
-        a.iter().map(|s| (*s).to_owned()).collect()
-    }
-
-    #[test]
-    fn a_command_that_skips_the_checks_is_full_access() {
-        for a in [
-            &["claude", "--dangerously-skip-permissions"][..],
-            &["claude", "--permission-mode", "bypassPermissions"],
-            &["claude", "--permission-mode=bypassPermissions"],
-            &["codex", "-s", "danger-full-access"],
-            &["codex", "--sandbox=danger-full-access"],
-            &["codex", "-c", "sandbox_mode=\"danger-full-access\""],
-            &["codex", "--dangerously-bypass-approvals-and-sandbox"],
-        ] {
-            assert!(argv_full_access(&argv(a)).is_some(), "{a:?}");
-        }
-        for a in [
-            &["claude", "--permission-mode", "default"][..],
-            &["codex", "-s", "workspace-write"],
-            &["opencode", "acp"],
-        ] {
-            assert!(argv_full_access(&argv(a)).is_none(), "{a:?}");
-        }
-    }
-
-    #[test]
-    fn attached_short_flags_and_gemini_auto_approval_are_full_access() {
-        for a in [
-            &["codex", "-sdanger-full-access"][..],
-            &["codex", "-csandbox_mode=danger-full-access"],
-            &["gemini", "-y"],
-            &["qwen", "--approval-mode", "yolo"],
-            &["gemini", "--approval-mode=auto_edit"],
-        ] {
-            assert!(argv_full_access(&argv(a)).is_some(), "{a:?}");
-        }
-        for a in [&["gemini", "--approval-mode", "default"][..], &["codex", "-sworkspace-write"]] {
-            assert!(argv_full_access(&argv(a)).is_none(), "{a:?}");
-        }
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "subsession_guard_tests.rs"]
+mod tests;

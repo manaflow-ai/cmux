@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-07",
+  "row": "app_lines",
+  "allow": 224,
+  "why": "Create a Space page: the page, its controls, its profile menu, its icon image and its strings live in CmuxNextSidebar (SpaceComposerView, SpaceComposerControls, SpaceComposerProfileMenu, SidebarView+SpaceComposer). The App keeps only SpaceComposerController, which needs App types: RoomHandlers.create and update, the window's switchProfile, the icon picker service, the action registry's space.setTheme ask and space.delete, and the browser profile store.",
+  "author": "claude session for lucasr1b (create a space page)",
+  "owner": "lucasr1b (moves the controller when room handlers and the window manager resolve outside CmuxNextApp)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at bbc13a95ab56aa48768a5d4fc61c1452c4c9a7e3",
+  "expiry": "2027-03-07"
+}

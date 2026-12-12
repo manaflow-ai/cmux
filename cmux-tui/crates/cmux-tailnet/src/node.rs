@@ -12,8 +12,8 @@ use crate::localapi::LocalApi;
 use crate::{Error, Result, Status, Watch, WhoIs, ffi};
 
 /// How the node joins the tailnet. Set before [`Node::start`]; tsnet reads
-/// these once.
-#[derive(Debug, Clone)]
+/// these once. `Debug` never shows the auth key.
+#[derive(Clone)]
 pub struct NodeConfig {
     /// Where the node keeps its keys and login (made 0700). One node per folder.
     pub state_dir: PathBuf,
@@ -26,6 +26,9 @@ pub struct NodeConfig {
     pub control_url: Option<String>,
     /// Remove the device from the tailnet when it goes offline.
     pub ephemeral: bool,
+    /// ACL tags (`tag:name`) the node asks for at login; the control server grants only those
+    /// the key's owner may use. Empty: none asked (a tagged auth key still tags the node).
+    pub advertise_tags: Vec<String>,
     /// Where tsnet writes its log. None: discarded (tsnet logs are verbose
     /// and can carry the sign-in link; the link is read from the API instead).
     pub log_fd: Option<RawFd>,
@@ -39,8 +42,23 @@ impl NodeConfig {
             auth_key: None,
             control_url: None,
             ephemeral: false,
+            advertise_tags: Vec::new(),
             log_fd: None,
         }
+    }
+}
+
+impl std::fmt::Debug for NodeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NodeConfig")
+            .field("state_dir", &self.state_dir)
+            .field("hostname", &self.hostname)
+            .field("auth_key", &self.auth_key.as_ref().map(|_| "<redacted>"))
+            .field("control_url", &self.control_url)
+            .field("ephemeral", &self.ephemeral)
+            .field("advertise_tags", &self.advertise_tags)
+            .field("log_fd", &self.log_fd)
+            .finish()
     }
 }
 
@@ -79,6 +97,10 @@ impl Node {
             node.call(|| unsafe { ffi::tailscale_set_control_url(sd, url.as_ptr()) })?;
         }
         node.call(|| unsafe { ffi::tailscale_set_ephemeral(sd, config.ephemeral as i32) })?;
+        if !config.advertise_tags.is_empty() {
+            let tags = cstring(&config.advertise_tags.join(","))?;
+            node.call(|| unsafe { ffi::tailscale_set_advertise_tags(sd, tags.as_ptr()) })?;
+        }
         node.call(|| unsafe { ffi::tailscale_set_logfd(sd, config.log_fd.unwrap_or(-1)) })?;
         Ok(node)
     }
@@ -163,6 +185,7 @@ impl Node {
         self.call(|| unsafe {
             ffi::tailscale_listen(self.sd, network.as_ptr(), addr.as_ptr(), &mut fd)
         })?;
+        close_on_exec(fd);
         Ok(Listener { fd })
     }
 
@@ -175,6 +198,7 @@ impl Node {
         self.call(|| unsafe {
             ffi::tailscale_dial(self.sd, network.as_ptr(), addr.as_ptr(), &mut fd)
         })?;
+        close_on_exec(fd);
         Ok(unsafe { UnixStream::from_raw_fd(fd) })
     }
 
@@ -236,6 +260,8 @@ impl Drop for Node {
     }
 }
 
+const LISTENER_CLOSED: &str = "listener closed";
+
 /// A TCP listener on the tailnet. Each accepted connection carries the
 /// peer's tailnet IP, which is what [`Node::whois`] takes.
 pub struct Listener {
@@ -248,9 +274,10 @@ impl Listener {
         let mut conn = -1;
         match unsafe { ffi::tailscale_accept(self.fd, &mut conn) } {
             0 => {}
-            libc::EBADF => return Err(Error("listener closed".into())),
+            libc::EBADF => return Err(Error(LISTENER_CLOSED.into())),
             _ => return Err(Error("accept failed".into())),
         }
+        close_on_exec(conn);
         let stream = unsafe { UnixStream::from_raw_fd(conn) };
         let mut buf = vec![0 as c_char; 64];
         if unsafe { ffi::tailscale_getremoteaddr(self.fd, conn, buf.as_mut_ptr(), buf.len()) } != 0
@@ -305,13 +332,43 @@ impl Listener {
             }
             return Ok(None);
         }
-        self.accept().map(Some).map_err(|e| std::io::Error::other(e.0))
+        // EBADF keeps its errno, so a caller can tell a closed listener (stop) from one record
+        // that failed (accept again).
+        self.accept().map(Some).map_err(|e| {
+            if e.0 == LISTENER_CLOSED {
+                std::io::Error::from_raw_os_error(libc::EBADF)
+            } else {
+                std::io::Error::other(e.0)
+            }
+        })
     }
 }
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        unsafe { libc::close(self.fd) };
+        // libtailscale stops listening once a read on its end of this socketpair sees EOF. A
+        // process forked meanwhile can hold a copy of our end (until its exec, or past it with a
+        // libtailscale that does not set close-on-exec), and close alone sends no EOF while a
+        // copy is open, so tsnet would keep accepting. Shutdown acts on the socket, whatever
+        // copies remain.
+        unsafe {
+            libc::shutdown(self.fd, libc::SHUT_RDWR);
+            libc::close(self.fd);
+        }
+    }
+}
+
+/// Marks an fd from libtailscale close-on-exec. Our libtailscale patch already creates and
+/// receives them that way (`patches/0002-fds-close-on-exec.patch`); this keeps them from
+/// leaking into every process the host spawns if a libtailscale without it is linked
+/// (`LIBTAILSCALE_A`). An inherited copy outlives our close: the socket stays open, so
+/// libtailscale sees no EOF and keeps the listener or connection alive.
+fn close_on_exec(fd: RawFd) {
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFD);
+        if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
+            libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+        }
     }
 }
 
@@ -330,26 +387,5 @@ fn create_private_dir(path: &std::path::Path) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Write;
-    use std::os::fd::IntoRawFd;
-
-    #[test]
-    fn invalid_configuration_never_reports_secret_values() {
-        let error = cstring("private-auth-key\0suffix").unwrap_err().to_string();
-        assert_eq!(error, "NUL byte in node configuration");
-        assert!(!error.contains("private-auth-key"));
-    }
-
-    #[test]
-    fn accept_readiness_does_not_block_and_detects_truncated_close() {
-        let (reader, mut writer) = UnixStream::pair().unwrap();
-        let mut listener = Listener { fd: reader.into_raw_fd() };
-        assert!(listener.try_accept().unwrap().is_none());
-        writer.write_all(b"partial").unwrap();
-        assert!(listener.try_accept().unwrap().is_none());
-        drop(writer);
-        assert_eq!(listener.try_accept().unwrap_err().kind(), std::io::ErrorKind::UnexpectedEof);
-    }
-}
+#[path = "node_tests.rs"]
+mod tests;

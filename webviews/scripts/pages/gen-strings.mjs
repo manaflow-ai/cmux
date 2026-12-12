@@ -15,9 +15,11 @@
 //   node scripts/pages/gen-strings.mjs --if-stale     # only pages whose inputs are newer (test preload)
 //   node scripts/pages/gen-strings.mjs --check        # fail when a written table differs
 //   node scripts/pages/gen-strings.mjs settings       # only the named pages
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { catalogFiles, readCatalog } from "./catalog.mjs";
 
 const webviews = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const repo = path.resolve(webviews, "..");
@@ -48,6 +50,21 @@ export const LOCALES = [
   "zh-Hant",
 ];
 
+/** The pane connect card's own words outside `connect.` (acpmux/ConnectCard.tsx), for pages that draw it. */
+const CONNECT_CARD_KEYS = [
+  "picker.tryAgain",
+  "picker.connectClaude.refused",
+  "picker.connectClaude.failed",
+  "picker.connectClaude.connected",
+  "picker.connectClaude.invalid",
+  "picker.setup.cancel",
+  "harness.notNow",
+  "cloudSetup.steps.progress",
+  "cloudSetup.chatgpt",
+  "turn.signIn.save",
+  "turn.signIn.keyLabel",
+];
+
 const readJSON = (file) => JSON.parse(fs.readFileSync(path.join(repo, file), "utf8"));
 
 /** Every key a settings schema export names (titles, help, summaries, groups, default labels, choices, page layout). */
@@ -68,8 +85,17 @@ export function schemaKeys(schemaFile) {
 }
 
 // Page -> output and catalogs. `keys(catalogKeys)` picks the keys the page uses (all by default).
-// The History table moves next to the page when the Swift page is deleted (react-pages.md H4).
 export const PAGES = {
+  // The onboarding tool window (Agents, Import from Browsers, Computer Use): the page's own table,
+  // its keys and translations the Swift steps' (CmuxNextOnboarding) it replaces.
+  onboarding: {
+    out: "webviews/src/pages/onboarding/generated/strings.json",
+    catalogs: [
+      { file: "webviews/src/pages/onboarding/Localizable.xcstrings" },
+      // The provider readiness rows' sign-in (logins done right): the shared sign-in card's keys.
+      { file: "webviews/src/pages/shared/signIn/Localizable.xcstrings" },
+    ],
+  },
   gallery: {
     out: "webviews/src/gallery/generated/strings.json",
     catalogs: [{ file: "webviews/src/gallery/Localizable.xcstrings" }],
@@ -81,15 +107,36 @@ export const PAGES = {
       { file: "webviews/src/pages/diff/Localizable.xcstrings" },
       // The changes view's Stage, Commit and Push, which the viewer reuses (cx-ueuc8, diff-viewer/git.ts).
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings",
+        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
         keys: (all) =>
           all.filter(
             (key) =>
               key.startsWith("git.") ||
-              ["changes.stageFile", "changes.unstageFile", "changes.stageFailed"].includes(key),
+              [
+                "changes.stageFile",
+                "changes.unstageFile",
+                "changes.stageFailed",
+                "changes.createPullRequest",
+                "changes.pullRequestFailed",
+              ].includes(key),
           ),
       },
     ],
+  },
+  // The sentences every page shows for a failure it has no sentence of its own for
+  // (pages/shared/userMessage.ts): never the error's own text.
+  pageErrors: {
+    out: "webviews/src/pages/shared/generated/strings.json",
+    catalogs: [{ file: "webviews/src/pages/shared/Localizable.xcstrings" }],
+  },
+  // The device sign-in card and account list (Settings > Accounts, onboarding): their own table.
+  connect: {
+    out: "webviews/src/pages/shared/connect/generated/strings.json",
+    catalogs: [{ file: "webviews/src/pages/shared/connect/Localizable.xcstrings" }],
+  },
+  signIn: {
+    out: "webviews/src/pages/shared/signIn/generated/strings.json",
+    catalogs: [{ file: "webviews/src/pages/shared/signIn/Localizable.xcstrings" }],
   },
   variantPick: {
     out: "webviews/src/ui/variant-pick/generated/strings.json",
@@ -104,11 +151,11 @@ export const PAGES = {
     inputs: ["schemas/settings/settings-schema.json"],
     catalogs: [
       {
-        file: `${sources}/CmuxNextSettings/Localizable.xcstrings`,
+        file: `${sources}/CmuxNextSettings/Localizable.xcstrings.d`,
         keys: () => schemaKeys("schemas/settings/settings-schema.json"),
       },
       {
-        file: `${sources}/CmuxNextSettingsWindow/Localizable.xcstrings`,
+        file: `${sources}/CmuxNextSettingsWindow/Localizable.xcstrings.d`,
         // `settingsWindow.` keys too: the page draws the Swift window's cards (R82 commits 2-5).
         keys: (all) => all.filter((key) => key.startsWith("settingsPage.") || key.startsWith("settingsWindow.")),
       },
@@ -132,6 +179,10 @@ export const PAGES = {
         keys: () => ["action.reloadConfiguration"],
       },
       {
+        file: `${sources}/CmuxNextActions/RemoteActions.xcstrings`,
+        keys: () => ["action.remote.newGroup"],
+      },
+      {
         // Agents > Chiefs (u2586) draws the channels Home's Chief editor (ChiefPage.tsx).
         file: "webviews/src/pages/home-channels/Localizable.xcstrings",
         keys: (all) =>
@@ -148,15 +199,85 @@ export const PAGES = {
           ),
       },
       {
+        // Cloud > Cloud Environments opens the composer's environment editor (pages/cloud/EnvironmentSheet.tsx).
+        file: "webviews/src/pages/cloud/Localizable.xcstrings",
+        keys: (all) =>
+          all.filter(
+            (key) => key.startsWith("environment.") || ["page.loading", "page.retry", "action.cancel"].includes(key),
+          ),
+      },
+      {
         // Machines > Add Device… (add-device-DESIGN.md): the palette action's own title, until the host lists arrive.
         file: `${sources}/CmuxNextActions/RemoteActions.xcstrings`,
         keys: () => ["action.device.add"],
+      },
+      // Settings > Accounts' device sign-in and account list (logins done right).
+      { file: "webviews/src/pages/shared/signIn/Localizable.xcstrings" },
+      {
+        // Connect Claude's one click and its progress line, the chat's connect card's own words.
+        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        keys: (all) => all.filter((key) => key.startsWith("connect.")),
+      },
+      // Settings > Integrations > Connections: the shared connect card and All connections.
+      { file: "webviews/src/pages/shared/connect/Localizable.xcstrings" },
+      {
+        // Settings > Accounts' GitHub CLI fallback, for hosts that predate the localized state fields.
+        file: `${sources}/CmuxNextAccounts/Resources/GitHubConnection.xcstrings`,
+        keys: (all) => all.filter((key) => ["github.cliSignIn", "github.cliSignInDetail"].includes(key)),
       },
     ],
   },
   history: {
     out: "webviews/src/pages/history/generated/strings.json",
-    catalogs: [{ file: `${sources}/CmuxNextHistory/Resources/Localizable.xcstrings` }],
+    catalogs: [{ file: "webviews/src/pages/history/Localizable.xcstrings" }],
+  },
+  terminalHistory: {
+    out: "webviews/src/pages/terminal-history/generated/strings.json",
+    catalogs: [
+      { file: "webviews/src/pages/terminal-history/Localizable.xcstrings" },
+      {
+        file: `${sources}/CmuxNextApp/Resources/Localizable.xcstrings`,
+        keys: () => ["terminalHistory.tab"],
+      },
+      {
+        file: `${sources}/CmuxNextAgentPane/Resources/Localizable.xcstrings`,
+        keys: () => ["terminalHistory.unavailable"],
+      },
+      {
+        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        keys: () => [
+          "files.searching",
+          "find.next",
+          "find.noResults",
+          "find.placeholder",
+          "find.previous",
+          "inbox.earlier",
+          "ledger.total.tools",
+          "message.more",
+          "subagents.empty.title",
+          "transcript.agent",
+          "transcript.jumpLatest",
+          "transcript.loading",
+          "transcript.loadingOlder",
+          "transcript.you",
+        ],
+      },
+    ],
+  },
+  stash: {
+    out: "webviews/src/pages/stash/generated/strings.json",
+    catalogs: [{ file: "webviews/src/pages/stash/Localizable.xcstrings" }],
+  },
+  // The Forum page (the team's hosted agent forum; behind experiments.forum).
+  forum: {
+    out: "webviews/src/pages/forum/generated/strings.json",
+    catalogs: [{ file: "webviews/src/pages/forum/Localizable.xcstrings" }],
+  },
+  // The Feed page (plans/cmux-next/feed-page.md): its table moved next to it when the Swift Feed
+  // module was deleted (the same keys and values), with the refusal toast's `toast.dismiss`.
+  feed: {
+    out: "webviews/src/pages/feed/generated/strings.json",
+    catalogs: [{ file: "webviews/src/pages/feed/Localizable.xcstrings" }],
   },
   // The App Store page reads the `store.` keys of the app platform's table until the Swift store
   // is deleted (react-pages.md A3); then the table moves next to the page.
@@ -174,7 +295,7 @@ export const PAGES = {
     out: "webviews/src/pages/debug-settings/generated/strings.json",
     catalogs: [
       {
-        file: `${sources}/CmuxNextSettingsWindow/Localizable.xcstrings`,
+        file: `${sources}/CmuxNextSettingsWindow/Localizable.xcstrings.d`,
         keys: (all) => all.filter((key) => key.startsWith("debugSettings.") || key === "settingsWindow.reset"),
       },
     ],
@@ -194,6 +315,26 @@ export const PAGES = {
       },
     ],
   },
+  // The Bookmarks page shares its table with the Swift bar, bubble and manager.
+  bookmarks: {
+    out: "webviews/src/pages/bookmarks/generated/strings.json",
+    catalogs: [{ file: `${sources}/CmuxNextBookmarks/Resources/Localizable.xcstrings` }],
+  },
+  // The sidebar's chat history blocks (CmuxNextSidebar SidebarChatHistoryHost): the sidebar's own keys.
+  "sidebar-chats": {
+    out: "webviews/src/pages/sidebar-chats/generated/strings.json",
+    catalogs: [
+      {
+        file: `${sources}/CmuxNextSidebar/Resources/Localizable.xcstrings`,
+        keys: () => [
+          "sidebar.section.pinned",
+          "sidebar.chatHistory.earlier",
+          "sidebar.chatHistory.showMore",
+          "sidebar.chatHistory.loading",
+        ],
+      },
+    ],
+  },
   // Cloud has no Swift page, so its table lives next to the page.
   cloud: {
     out: "webviews/src/pages/cloud/generated/strings.json",
@@ -209,20 +350,57 @@ export const PAGES = {
     out: "webviews/src/pages/files/generated/strings.json",
     catalogs: [{ file: "webviews/src/pages/files/Localizable.xcstrings" }],
   },
-  // The Mobile Pairing page shares its table with its Swift provider (`mobilePairing.page.` keys).
-  "mobile-pairing": {
-    out: "webviews/src/pages/mobile-pairing/generated/strings.json",
+  // The server page (cmux-page://cmux.server-cards/): the menu bar popover's routes. Every card (Add Server, Pair
+  // Another Machine, Add Machine, app health) is native (AddServerDialog, PairInviteDialog, AddMachineDialog).
+  "server-cards": {
+    out: "webviews/src/pages/server-cards/generated/strings.json",
     catalogs: [
+      // The server surfaces' own table (the menu bar panel, Health, pairing); the app's refusals (`refusal.*`) and
+      // Add Server's words (`approver.*`) stay native.
       {
-        file: `${sources}/CmuxNextApp/Resources/MobilePairing.xcstrings`,
-        keys: (all) => all.filter((key) => key.startsWith("mobilePairing.page.")),
+        file: `${sources}/CmuxNextServer/Resources/Localizable.xcstrings`,
+        keys: (all) => all.filter((key) => !key.startsWith("refusal.") && !key.startsWith("approver.")),
       },
     ],
+  },
+  // The Artifacts page (cmux-page://cmux.artifacts/); its table lives next to it.
+  artifacts: {
+    out: "webviews/src/pages/artifacts/generated/strings.json",
+    catalogs: [{ file: "webviews/src/pages/artifacts/Localizable.xcstrings" }],
   },
   // The Stats page (cmux-page://cmux.stats/, hq#1920); its table lives next to it.
   stats: {
     out: "webviews/src/pages/stats/generated/strings.json",
     catalogs: [{ file: "webviews/src/pages/stats/Localizable.xcstrings" }],
+  },
+  // The GitHub page (cmux-page://cmux.github/); its table lives next to it.
+  github: {
+    out: "webviews/src/pages/github/generated/strings.json",
+    catalogs: [{ file: "webviews/src/pages/github/Localizable.xcstrings" }],
+  },
+  // The Task Manager page (cmux-page://cmux.task-manager/): its own words next to it (the columns,
+  // the empty list, the total, moved from the SwiftUI table it replaced), and the tab title and Kill
+  // Process, which the Swift kill question says too, from CmuxNextResources' catalog.
+  "task-manager": {
+    out: "webviews/src/pages/task-manager/generated/strings.json",
+    catalogs: [
+      { file: "webviews/src/pages/task-manager/Localizable.xcstrings" },
+      {
+        file: `${sources}/CmuxNextResources/Resources/Localizable.xcstrings`,
+        keys: () => ["taskManager.title", "taskManager.kill.button"],
+      },
+    ],
+  },
+  // The Tasks page (cmux-page://cmux.tasks/); its table lives next to it (the Swift pane is gone).
+  tasks: {
+    out: "webviews/src/pages/tasks/generated/strings.json",
+    catalogs: [{ file: "webviews/src/pages/tasks/Localizable.xcstrings" }],
+  },
+  // The browser's Page Info windows (site settings, site data, the certificate viewer); their table
+  // lives next to their components in webviews/src/browser-chrome/page-info.
+  "browser-chrome-page-info": {
+    out: "webviews/src/browser-chrome/page-info/generated/strings.json",
+    catalogs: [{ file: "webviews/src/browser-chrome/page-info/Localizable.xcstrings" }],
   },
   // The Chief Usage page (cmux-page://cmux.chief-usage/); its table lives next to it.
   "chief-usage": {
@@ -234,15 +412,18 @@ export const PAGES = {
     out: "webviews/src/pages/chief-views/generated/strings.json",
     catalogs: [{ file: "webviews/src/pages/chief-views/Localizable.xcstrings" }],
   },
-  // The CodeRouter page (cmux-page://cmux.coderouter/) has no Swift page; its table lives next to it.
-  coderouter: {
-    out: "webviews/src/pages/coderouter/generated/strings.json",
-    catalogs: [{ file: "webviews/src/pages/coderouter/Localizable.xcstrings" }],
-  },
   // The channels Home (cmux-page://cmux.home-channels/) has no Swift page; its table lives next to it.
   "home-channels": {
     out: "webviews/src/pages/home-channels/generated/strings.json",
-    catalogs: [{ file: "webviews/src/pages/home-channels/Localizable.xcstrings" }],
+    catalogs: [
+      { file: "webviews/src/pages/home-channels/Localizable.xcstrings" },
+      { file: "webviews/src/pages/home-channels/transcript/Localizable.xcstrings.d" },
+    ],
+  },
+  // Home's Set Up cmux card (setup-card), with the Swift keys it replaces; its table lives next to it.
+  "setup-card": {
+    out: "webviews/src/pages/setup-card/generated/strings.json",
+    catalogs: [{ file: "webviews/src/pages/setup-card/Localizable.xcstrings" }],
   },
   // The agent pane's rows the channels Home reuses for agent runs (tool calls, shell blocks,
   // diffs, Markdown): only their keys, installed as the pane's table (agent-session/acpmux/i18n.ts).
@@ -250,7 +431,7 @@ export const PAGES = {
     out: "webviews/src/pages/home-channels/generated/pane-strings.json",
     catalogs: [
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings",
+        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
         keys: (all) =>
           all.filter(
             (key) =>
@@ -272,6 +453,11 @@ export const PAGES = {
                 "message.sending",
                 "message.sent",
                 "message.delivered",
+                "message.deliveredShort",
+                "message.queued",
+                "message.notDelivered",
+                "message.notDeliveredStopped",
+                "message.notDeliveredNoAgent",
                 // The recipient chip's tooltip, the full id behind its name (MessageCard.tsx).
                 "message.recipientId",
               ].includes(key),
@@ -285,13 +471,13 @@ export const PAGES = {
     out: "webviews/src/pages/changelog/generated/pane-strings.json",
     catalogs: [
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings",
+        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
         keys: (all) =>
           all.filter(
             (key) =>
               /^(prCard|header\.prBadge|header\.prReview)\./.test(key) ||
               [
-                "chatInspector.changes.failingOnBase",
+                "sessionInfo.changes.failingOnBase",
                 "header.prConflicts",
                 "header.prNoChecks",
                 "image.open",
@@ -299,6 +485,50 @@ export const PAGES = {
                 "preview.copyLink",
                 "preview.openIn",
               ].includes(key),
+          ),
+      },
+    ],
+  },
+  // Settings > Agents > Harnesses draws the agent pane's plan usage card under each account
+  // (ProviderAccounts.tsx, acpmux/PlanUsageCard.tsx), which reads the pane's table; the page installs
+  // only its `planUsage.` keys (settings/paneStrings.ts). Without them the shipped page showed the
+  // raw keys (planUsage.window.session) in every account's usage. Settings > Integrations >
+  // Connections draws each app as the pane's connect card (acpmux/ConnectCard.tsx), so the page also
+  // installs that card's own words (CONNECT_CARD_KEYS).
+  "settings-pane": {
+    out: "webviews/src/pages/settings/generated/pane-strings.json",
+    catalogs: [
+      {
+        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        keys: (all) =>
+          all.filter(
+            (key) =>
+              key.startsWith("planUsage.") ||
+              key.startsWith("connect.") ||
+              // Settings > Cloud > Included models (IncludedModelsSection.tsx) and its consent sheet
+              // (acpmux/InferenceConsentDialog.tsx).
+              key.startsWith("inferenceConsent.") ||
+              key.startsWith("cloudIncluded.settings.") ||
+              CONNECT_CARD_KEYS.includes(key),
+          ),
+      },
+    ],
+  },
+  // The Cmd+Shift+P Cloud pricing sheet (cmux-page://cmux.cloud-pricing/) shares CloudPricingCards
+  // with the agent chat pane and reads the same pricing keys from acpmux/Localizable.xcstrings.d.
+  "cloud-pricing": {
+    out: "webviews/src/pages/cloud-pricing/generated/strings.json",
+    catalogs: [
+      {
+        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        keys: (all) =>
+          all.filter(
+            (key) =>
+              key.startsWith("pricing.") ||
+              key.startsWith("cloudStart.pricing.") ||
+              key === "cloudStart.plans.title" ||
+              key === "cloudStart.plans.subscribeFailed" ||
+              key === "image.close",
           ),
       },
     ],
@@ -322,7 +552,18 @@ export const PAGES = {
   // next to it. The pane's build splits it into locales/<code>.js (build-agent-pane-web.sh).
   agentPane: {
     out: "webviews/src/agent-session/acpmux/generated/strings.json",
-    catalogs: [{ file: "webviews/src/agent-session/acpmux/Localizable.xcstrings" }],
+    catalogs: [
+      { file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d" },
+      // An app section's failure row (apps/scene/SceneFailure.tsx) says what the native
+      // AppFailureNSView says: the app platform's own `apps.failure.` and Reload keys.
+      {
+        file: `${sources}/CmuxNextApps/Resources/Localizable.xcstrings`,
+        keys: (all) =>
+          all.filter(
+            (key) => key.startsWith("apps.failure.") || key === "apps.mount.reload" || key === "apps.mount.reload.help",
+          ),
+      },
+    ],
   },
   // The empty states of the diff and markdown pages and their path picker (src/viewer-empty).
   viewerEmpty: {
@@ -361,7 +602,7 @@ function localized(entry, locale) {
 export function generate(page) {
   const wanted = [];
   for (const catalog of page.catalogs) {
-    const strings = readJSON(catalog.file).strings;
+    const strings = readCatalog(path.join(repo, catalog.file)).strings;
     const keys = catalog.keys ? [...catalog.keys(Object.keys(strings))] : Object.keys(strings);
     for (const key of keys) wanted.push([key, strings[key]]);
   }
@@ -419,9 +660,13 @@ function outputsOf(page, json) {
 function inputsOf(page) {
   return [
     fileURLToPath(import.meta.url),
-    ...[...page.catalogs.map((c) => c.file), ...(page.inputs ?? [])].map((f) => path.join(repo, f)),
+    ...page.catalogs.flatMap((c) => catalogFiles(path.join(repo, c.file))),
+    ...(page.inputs ?? []).map((f) => path.join(repo, f)),
   ];
 }
+
+/** The newest modification time of `page`'s inputs; Infinity when one is missing. */
+const newestInput = (page) => Math.max(...inputsOf(page).map((f) => mtime(f) ?? Infinity));
 
 const mtime = (file) => {
   try {
@@ -437,18 +682,23 @@ const mtime = (file) => {
  * branch carries a copy that a merge can make stale. `bestEffort` still writes a page whose
  * catalogs miss translations (install must not fail on a half-translated branch; the tests and the
  * builds run strict). `ifStale` skips a page whose outputs are all newer than its inputs.
+ * `ifUnchanged` skips a page whose stamp (stampFile) says its outputs on disk are the ones this
+ * script made from these exact inputs, by content, not by time: a restored output cache can leave
+ * an old table newer than its inputs, which `ifStale` would keep.
  * Returns the number of failed pages.
  */
 export function writeStrings({
   check = false,
   bestEffort = false,
   ifStale = false,
+  ifUnchanged = false,
   only = [],
   log = console.error,
 } = {}) {
   let failed = 0;
   for (const [name, page] of Object.entries(PAGES)) {
     if (only.length && !only.includes(name)) continue;
+    if (ifUnchanged && !check && stampCurrent(name, page)) continue;
     if (ifStale && !check) {
       const target = path.join(repo, page.out);
       const outs = page.splitLocales
@@ -459,8 +709,7 @@ export function writeStrings({
           ]
         : [target];
       const oldest = Math.min(...outs.map((f) => mtime(f) ?? -Infinity));
-      const newest = Math.max(...inputsOf(page).map((f) => mtime(f) ?? Infinity));
-      if (oldest >= newest) continue;
+      if (oldest >= newestInput(page)) continue;
     }
     let generated;
     try {
@@ -478,7 +727,8 @@ export function writeStrings({
       failed++;
       if (!bestEffort || check) continue;
     }
-    for (const [file, content] of outputsOf(page, json)) {
+    const outputs = outputsOf(page, json);
+    for (const [file, content] of outputs) {
       if (check) {
         const current = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
         if (current !== content) {
@@ -492,18 +742,109 @@ export function writeStrings({
         const temp = `${file}.${process.pid}.tmp`;
         fs.writeFileSync(temp, content);
         fs.renameSync(temp, file);
-      } else {
-        // Unchanged content: touch it so `ifStale` sees it as current.
+      } else if ((mtime(file) ?? -Infinity) < newestInput(page)) {
+        // Unchanged content older than its inputs: touch it so `ifStale` sees it as current. Never
+        // touch a table that is already current: test/preload.ts rewrites the agent pane's table in
+        // every `bun test` process, and each touch is a change to the dev servers that watch it,
+        // which full-reload every agent pane page open in a browser test running beside it.
         const now = new Date();
         fs.utimesSync(file, now, now);
       }
     }
+    if (!check) writeStamp(name, page, outputs);
+  }
+  return failed;
+}
+
+/**
+ * Where writeStrings records what a page's outputs were made from: webviews/node_modules/.cache,
+ * outside src/ so no dev server watches it. No node_modules (before an install): no stamp, and
+ * `ifUnchanged` writes the page as before.
+ */
+const stampFile = (name) => path.join(webviews, "node_modules", ".cache", "gen-strings", `${name}.json`);
+
+/** sha256 over each file's path and bytes; null when one is missing. */
+function digest(files, read = (file) => fs.readFileSync(file)) {
+  const hash = crypto.createHash("sha256");
+  try {
+    for (const file of files)
+      hash
+        .update(`${path.relative(repo, file)}\0`)
+        .update(read(file))
+        .update("\0");
+  } catch {
+    return null;
+  }
+  return hash.digest("hex");
+}
+
+/** Whether `page`'s stamp names these inputs and the outputs now on disk. */
+function stampCurrent(name, page) {
+  let stamp;
+  try {
+    stamp = JSON.parse(fs.readFileSync(stampFile(name), "utf8"));
+  } catch {
+    return false;
+  }
+  if (!stamp?.inputs || !Array.isArray(stamp.outputs) || stamp.inputs !== digest(inputsOf(page))) return false;
+  const outputs = digest(stamp.outputs.map((file) => path.join(repo, file)));
+  return outputs !== null && outputs === stamp.digest;
+}
+
+/** Records that `outputs` (file -> content, now on disk) are what this script makes from `page`'s inputs. */
+function writeStamp(name, page, outputs) {
+  if (!fs.existsSync(path.join(webviews, "node_modules"))) return;
+  const inputs = digest(inputsOf(page));
+  if (!inputs) return;
+  const files = [...outputs.keys()];
+  const stamp = {
+    inputs,
+    outputs: files.map((file) => path.relative(repo, file)),
+    digest: digest(files, (file) => outputs.get(file)),
+  };
+  // Written then renamed, as the tables are: test processes run the preload in parallel.
+  try {
+    const file = stampFile(name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const temp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, `${JSON.stringify(stamp)}\n`);
+    fs.renameSync(temp, file);
+  } catch {}
+}
+
+/** Writes the pane and acpmux protocol types; true when a generator failed. */
+async function writeProtocols() {
+  const scripts = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+  if (process.versions.bun) {
+    const { writePaneProtocol } = await import("../pane-protocol-codegen.ts");
+    const { writeAcpmuxProtocol } = await import("../acpmux-protocol-codegen.ts");
+    writePaneProtocol({ log: () => {} });
+    writeAcpmuxProtocol({ log: () => {} });
+    return false;
+  }
+  const { spawnSync } = await import("node:child_process");
+  let failed = false;
+  for (const script of ["pane-protocol-codegen.ts", "acpmux-protocol-codegen.ts"]) {
+    const run = spawnSync("bun", [path.join(scripts, script)], { stdio: ["ignore", "ignore", "inherit"] });
+    if (run.error?.code === "ENOENT") return false;
+    failed ||= run.status !== 0;
   }
   return failed;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const check = process.argv.includes("--check");
+  // The feature tips table is build output beside the strings tables, made by every run that makes
+  // them (install, the webview and bundle builds, the gallery; gen-feature-tips.mjs).
+  const { writeFeatureTips } = await import("./gen-feature-tips.mjs");
+  const tipsFailed = writeFeatureTips({ check });
+  // The design scale's Tailwind theme and token list are build output too (gen-design-scale.mjs).
+  const { writeDesignScale } = await import("./gen-design-scale.mjs");
+  const scaleFailed = writeDesignScale({ check, log: () => {} });
+  // The pane and acpmux protocol types are build output too (pane-protocol-codegen.ts,
+  // acpmux-protocol-codegen.ts), written only where they changed. Bun imports them; under node
+  // (their imports carry no extension) bun runs them, skipped when no bun is installed.
+  const protocolFailed = check ? false : await writeProtocols();
   const bestEffort = process.argv.includes("--best-effort") || (!check && process.env.CMUX_STRINGS_BEST_EFFORT === "1");
   const failed = writeStrings({
     check,
@@ -511,5 +852,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     ifStale: process.argv.includes("--if-stale"),
     only: process.argv.slice(2).filter((arg) => !arg.startsWith("--")),
   });
-  process.exit(failed && !bestEffort ? 1 : 0);
+  process.exit((failed && !bestEffort) || tipsFailed || scaleFailed || protocolFailed ? 1 : 0);
 }

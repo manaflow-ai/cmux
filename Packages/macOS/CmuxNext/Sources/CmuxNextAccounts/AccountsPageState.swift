@@ -2,7 +2,7 @@ public import CmuxNextCodeRouter
 public import Foundation
 
 /// The Accounts screen as data for the React Settings page (R82 commit 3): the same rows, buttons,
-/// outcomes, confirmation and paste form the SwiftUI view draws, with every text already
+/// outcomes and paste form the SwiftUI view draws, with every text already
 /// localized here (this module owns the Accounts strings). The page draws it and sends one
 /// ``AccountsPageAction`` per gesture; the model does the rest, as for the SwiftUI view.
 public struct AccountsPageState: Encodable, Equatable, Sendable {
@@ -14,31 +14,17 @@ public struct AccountsPageState: Encodable, Equatable, Sendable {
         public let destructive: Bool
     }
 
-    public struct Linked: Encodable, Equatable, Sendable {
-        public let id: String
-        public let label: String
-        public let state: String
-        public let healthy: Bool
-        public let busy: Bool
-    }
-
     public struct Notice: Encodable, Equatable, Sendable {
         /// `success`, `neutral`, `danger` or `attention`.
         public let kind: String
         public let text: String
     }
 
-    public struct Confirm: Encodable, Equatable, Sendable {
-        public let text: String
-        public let confirm: String
-        public let cancel: String
-    }
-
     public struct Paste: Encodable, Equatable, Sendable {
         public let title: String
         public let body: String
         public let placeholder: String
-        /// Buttons by id: `setupToken`, `saveKeychain`, `sendCodeRouter`, `cancel`.
+        /// Buttons by id: `saveKeychain`, `cancelPaste`.
         public let buttons: [Button]
     }
 
@@ -51,10 +37,8 @@ public struct AccountsPageState: Encodable, Equatable, Sendable {
         public let statusKind: String
         public let busy: Bool
         public let buttons: [Button]
-        public let linked: [Linked]
         public let note: String?
         public let outcome: Notice?
-        public let confirm: Confirm?
         public let paste: Paste?
     }
 
@@ -82,11 +66,13 @@ public struct AccountsPageState: Encodable, Equatable, Sendable {
     }
 
     public let teams: Teams?
+    /// The account's teams with roles, details and the create, rename and
+    /// delete forms (``TeamList``); nil when signed out.
+    public let teamList: TeamList?
     public let refresh: String
     public let refreshing: Bool
     /// cmux's own account: who is signed in, sign in, switch and sign out.
     public let cmux: Cmux
-    public let removeTitle: String
     public let groups: [Group]
 }
 
@@ -96,21 +82,26 @@ public enum AccountsPageAction: Equatable, Sendable {
     /// The Settings window came forward: re-detect rows a login or logout left busy.
     case windowFocused
     case cmux(CmuxAccountAction)
-    case reauthenticate(AIProvider), signOut(AIProvider), addKey(AIProvider), deleteSavedKey(AIProvider), connect(AIProvider)
-    case confirmConnect(AIProvider), cancelConfirm
-    case remove(accountID: String)
-    case runSetupToken, cancelPaste
-    case saveKey(AIProvider, String), sendToCodeRouter(AIProvider, String)
+    case reauthenticate(AIProvider), signOut(AIProvider), addKey(AIProvider), deleteSavedKey(AIProvider)
+    case cancelPaste
+    case saveKey(AIProvider, String)
     case selectTeam(String)
+    /// A gesture of the Teams part (`team.<gesture>`).
+    case team(TeamGesture)
 
-    /// Parses the page's `{action, provider?, account?, secret?, team?}` from its field lookup.
+    /// Parses the page's `{action, provider?, account?, secret?, team?, name?}` from its field lookup.
     public init?(field: (String) -> String?) {
         self.init(action: field("action") ?? "", provider: field("provider"), account: field("account"),
-                  secret: field("secret"), team: field("team"))
+                  secret: field("secret"), team: field("team"), name: field("name"))
     }
 
-    /// Parses `{action, provider?, account?, secret?, team?}`; nil for an unknown action or provider.
-    public init?(action: String, provider: String?, account: String?, secret: String?, team: String? = nil) {
+    /// Parses `{action, provider?, account?, secret?, team?, name?}`; nil for an unknown action or provider.
+    public init?(action: String, provider: String?, account: String?, secret: String?, team: String? = nil, name: String? = nil) {
+        if action.hasPrefix("team.") {
+            guard let gesture = TeamGesture(action: String(action.dropFirst("team.".count)), team: team, name: name) else { return nil }
+            self = .team(gesture)
+            return
+        }
         // cmux's row: `cmux.<gesture>` (`cmux.signIn`, `cmux.signOut`, …).
         if action.hasPrefix("cmux.") {
             guard let gesture = CmuxAccountAction(rawValue: String(action.dropFirst("cmux.".count))) else { return nil }
@@ -129,20 +120,10 @@ public enum AccountsPageAction: Equatable, Sendable {
         case ("signOut", let provider?): self = .signOut(provider)
         case ("addKey", let provider?): self = .addKey(provider)
         case ("deleteKey", let provider?): self = .deleteSavedKey(provider)
-        case ("connect", let provider?): self = .connect(provider)
-        case ("confirm", let provider?): self = .confirmConnect(provider)
-        case ("cancelConfirm", _): self = .cancelConfirm
-        case ("remove", _):
-            guard let account, !account.isEmpty else { return nil }
-            self = .remove(accountID: account)
-        case ("setupToken", _): self = .runSetupToken
         case ("cancelPaste", _): self = .cancelPaste
         case ("saveKeychain", let provider?):
             guard let secret else { return nil }
             self = .saveKey(provider, secret)
-        case ("sendCodeRouter", let provider?):
-            guard let secret else { return nil }
-            self = .sendToCodeRouter(provider, secret)
         default: return nil
         }
     }
@@ -153,9 +134,9 @@ extension AccountsModel {
     public var pageState: AccountsPageState {
         AccountsPageState(
             teams: pageTeams,
+            teamList: pageTeamList,
             refresh: AccountsStrings.refresh, refreshing: isRefreshing,
             cmux: Self.cmuxRow(services.cmuxAccount),
-            removeTitle: AccountsStrings.remove,
             groups: AIProvider.Group.allCases.compactMap { group in
                 let rows = rows(in: group)
                 return rows.isEmpty ? nil : .init(id: group.rawValue, title: AccountsStrings.group(group), rows: rows.map(pageRow))
@@ -172,23 +153,15 @@ extension AccountsModel {
         case .signInToCmux: services.runCmuxAccount(.signIn)
         case .cmux(let gesture): services.runCmuxAccount(gesture)
         case .reauthenticate(let provider): return await performReauthenticate(provider)
-        case .signOut(let provider): return signOut(provider)
+        case .signOut(let provider): return await signOut(provider)
         case .addKey(let provider): pasteTarget = provider
         case .deleteSavedKey(let provider): deleteSavedKey(for: provider)
-        case .connect(let provider): connect(provider)
-        case .confirmConnect(let provider): connect(provider, confirmed: true)
-        case .cancelConfirm: confirmTarget = nil
-        case .remove(let id):
-            if let account = await linkedAccount(id: id) { remove(account) }
-        case .runSetupToken: services.runClaudeSetupToken()
         case .cancelPaste: pasteTarget = nil
         case .saveKey(let provider, let secret):
             if let error = saveKey(secret, for: provider) { return error }
             pasteTarget = nil
-        case .sendToCodeRouter(let provider, let secret):
-            pasteTarget = nil
-            connect(provider, pasted: secret)
         case .selectTeam(let id): await selectTeam(id)
+        case .team(let gesture): return await perform(gesture)
         }
         return nil
     }
@@ -216,12 +189,7 @@ extension AccountsModel {
                 buttons.append(.init(id: "deleteKey", title: AccountsStrings.deleteSavedKey, disabled: false, help: nil, destructive: false))
             }
         }
-        if row.canConnect || row.phase == .connecting {
-            buttons.append(.init(id: "connect", title: AccountsStrings.connect, disabled: row.isBusy, help: nil, destructive: false))
-        }
         let outcome: AccountsPageState.Notice? = switch row.outcome {
-        case .connected: .init(kind: "success", text: AccountsStrings.connected)
-        case .removed: .init(kind: "neutral", text: AccountsStrings.removed)
         case .failed(let message): .init(kind: "danger", text: message)
         case nil: nil
         }
@@ -229,37 +197,22 @@ extension AccountsModel {
             provider: provider.rawValue, name: provider.displayName, detail: Self.detail(row),
             status: AccountsStrings.status(row), statusKind: Self.statusKind(row), busy: row.isBusy && row.phase != .detecting,
             buttons: buttons,
-            linked: row.linked.map { account in
-                .init(id: account.id, label: account.label, state: account.state, healthy: account.isHealthy,
-                      busy: row.phase == .removing(accountID: account.id))
-            },
-            note: Self.note(row, cmuxSignedIn: isSignedInToCmux),
+            note: Self.note(row),
             outcome: outcome,
-            confirm: confirmTarget == provider
-                ? .init(text: AccountsStrings.codexRefreshNote, confirm: AccountsStrings.confirmConnect, cancel: AccountsStrings.cancel) : nil,
             paste: pasteTarget == provider ? pasteForm(provider) : nil)
     }
 
-    static func note(_ row: AccountRowState, cmuxSignedIn: Bool) -> String? {
-        if row.shellVariableInUse != nil { return AccountsStrings.shellSignInWins }
-        if row.provider.codeRouterLink == .bedrockKeys, cmuxSignedIn, !row.hasBedrockKeys { return AccountsStrings.bedrockNeedsKeys }
-        return nil
+    static func note(_ row: AccountRowState) -> String? {
+        row.shellVariableInUse != nil ? AccountsStrings.shellSignInWins : nil
     }
 
     private func pasteForm(_ provider: AIProvider) -> AccountsPageState.Paste {
         var buttons: [AccountsPageState.Button] = []
-        if provider == .claude {
-            buttons.append(.init(id: "setupToken", title: AccountsStrings.runSetupToken, disabled: false, help: nil, destructive: false))
-        }
         if provider.acceptsPastedKey {
             buttons.append(.init(id: "saveKeychain", title: AccountsStrings.saveToKeychain, disabled: false, help: nil, destructive: false))
         }
-        if provider.codeRouterLink != .unsupported {
-            buttons.append(.init(id: "sendCodeRouter", title: AccountsStrings.sendToCodeRouter, disabled: !isSignedInToCmux, help: nil, destructive: false))
-        }
         buttons.append(.init(id: "cancelPaste", title: AccountsStrings.cancel, disabled: false, help: nil, destructive: false))
-        return .init(title: provider == .claude ? AccountsStrings.pasteClaudeTitle : AccountsStrings.pasteKeyTitle(provider.displayName),
-                     body: provider == .claude ? AccountsStrings.pasteClaudeBody : AccountsStrings.pasteKeyBody,
+        return .init(title: AccountsStrings.pasteKeyTitle(provider.displayName), body: AccountsStrings.pasteKeyBody,
                      placeholder: AccountsStrings.pastePlaceholder, buttons: buttons)
     }
 

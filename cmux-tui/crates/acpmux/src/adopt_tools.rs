@@ -7,6 +7,7 @@
 //! The transcript is the record: no file is read, so an edit's before and after text are its
 //! hunks' lines (context and removed, context and added), with each file's +/- counts.
 
+use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
 /// One past tool call.
@@ -45,10 +46,13 @@ impl PastTool {
             // A Write's diff is a fragment until its result says it created the file or holds
             // the text it replaced; otherwise Undo would read the file as one the turn created.
             let text = result.done.pointer("/content/0/content/text").and_then(Value::as_str);
-            self.done["content"] = crate::claude_stdio::settle_write(
-                proposed,
-                text.unwrap_or_default(),
-                result.structured.as_ref(),
+            self.done.set(
+                "content",
+                crate::claude_stdio::settle_write(
+                    proposed,
+                    text.unwrap_or_default(),
+                    result.structured.as_ref(),
+                ),
             );
         }
         if let (Some(done), Some(update)) = (self.done.as_object_mut(), result.done.as_object()) {
@@ -138,8 +142,17 @@ fn shell_command(command: &Value) -> Option<String> {
 fn codex_command(id: &str, item: &Value, at: Option<u64>) -> Option<PastTool> {
     let script = shell_command(item.get("command")?)?;
     let cwd = s(item, "cwd").map(|cwd| cwd.strip_prefix("file://").unwrap_or(cwd));
-    let actions: Vec<&Value> =
+    let mut actions: Vec<&Value> =
         item.get("parsed_cmd").and_then(Value::as_array).into_iter().flatten().collect();
+    // A name Codex parsed out of a loop keeps its shell variable (`for f in a b; do cat $f;
+    // done` is "read $f"): such a call reads as its command, so a title never shows a `$f` (Leo,
+    // 2026-11-21: "this is not a good enough tool call heading that we have derived").
+    let unexpanded = |a: &&Value| {
+        ["name", "path", "query"].iter().any(|k| s(a, k).is_some_and(|v| v.contains('$')))
+    };
+    if actions.iter().any(unexpanded) {
+        actions.clear();
+    }
     let path = actions.first().and_then(|a| s(a, "path")).map(str::to_owned);
     let (kind, title) = match actions.as_slice() {
         [a] if s(a, "type") == Some("read") => {
@@ -153,12 +166,17 @@ fn codex_command(id: &str, item: &Value, at: Option<u64>) -> Option<PastTool> {
         }
         _ => ("execute", first_line(&script)),
     };
-    let mut call =
-        json!({"kind": kind, "title": title, "rawInput": {"command": script, "cwd": cwd}});
+    let mut input = json!({"command": script, "cwd": cwd});
+    let description = s(item, "description").map(str::trim).filter(|d| !d.is_empty());
+    if let Some(description) = description {
+        input.set("description", json!(description));
+    }
+    let title = description.filter(|_| kind == "execute").unwrap_or(&title);
+    let mut call = json!({"kind": kind, "title": title, "rawInput": input});
     if kind != "execute"
         && let Some(path) = path
     {
-        call["locations"] = json!([{"path": path}]);
+        call.set("locations", json!([{"path": path}]));
     }
     let output = ["aggregated_output", "formatted_output", "stdout"]
         .iter()
@@ -172,7 +190,7 @@ fn codex_command(id: &str, item: &Value, at: Option<u64>) -> Option<PastTool> {
         "rawOutput": {"exit_code": exit_code, "duration_ms": took},
     });
     if !output.is_empty() {
-        done["content"] = json!([text_content(output)]);
+        done.set("content", json!([text_content(output)]));
     }
     Some(PastTool {
         id: id.to_owned(),
@@ -349,11 +367,11 @@ fn codex_file_change(
         };
         let mut entry = json!({"path": target, "type": change.kind});
         if !failed {
-            entry["additions"] = json!(additions);
-            entry["deletions"] = json!(deletions);
+            entry.set("additions", json!(additions));
+            entry.set("deletions", json!(deletions));
         }
         if change.move_path.is_some() {
-            entry["from"] = json!(change.path);
+            entry.set("from", json!(change.path));
         }
         summary.push(entry);
     }
@@ -411,7 +429,8 @@ fn codex_mcp(id: &str, item: &Value, at: Option<u64>) -> PastTool {
         || item.pointer("/result/isError").and_then(Value::as_bool) == Some(true);
     PastTool {
         id: id.to_owned(),
-        call: json!({"kind": "other", "title": format!("{server}: {tool}"), "rawInput": item.get("arguments")}),
+        call: json!({"kind": "other", "title": format!("{server}: {tool}"),
+            "rawInput": {"server": server, "tool": tool, "arguments": item.get("arguments")}}),
         done: json!({
             "status": if failed { "failed" } else { "completed" },
             "content": result_text(item.pointer("/result/content")),
@@ -481,7 +500,7 @@ pub fn codex_tool(record: &Value, at: Option<u64>) -> Option<(Result<PastTool, T
             let mut done = json!({"status": state});
             if state == "failed" {
                 // The begin event's diffs never applied: the error, or nothing, replaces them.
-                done["content"] = error.map(text_content).into_iter().collect();
+                done.set("content", error.map(text_content).into_iter().collect());
             }
             Some((Err(ToolResult { id: id.to_owned(), done, structured: None }), false))
         }
@@ -498,7 +517,7 @@ pub fn codex_tool(record: &Value, at: Option<u64>) -> Option<(Result<PastTool, T
                 "status": if ok.is_some() { "completed" } else { "failed" },
             });
             if let Some(ok) = ok {
-                item["result"] = ok.clone();
+                item.set("result", ok.clone());
             }
             Some((Ok(codex_mcp(id, &item, at)), false))
         }
@@ -551,11 +570,16 @@ pub fn claude_tool_results(content: &Value, structured: Option<&Value>) -> Vec<T
         .filter(|b| s(b, "type") == Some("tool_result"))
         .filter_map(|block| {
             let failed = block.get("is_error").and_then(Value::as_bool) == Some(true);
+            // Its text, then the images it returned (a Read of a PNG), as a live turn sends them.
+            // What is kept is bounded by the transcript tail adopt reads (`adopt_replay::MAX_BYTES`),
+            // which already holds each image.
+            let mut content = result_text(block.get("content"));
+            content.extend(crate::claude_stdio::result_images(block.get("content")));
             Some(ToolResult {
                 id: s(block, "tool_use_id")?.to_owned(),
                 done: json!({
                     "status": if failed { "failed" } else { "completed" },
-                    "content": result_text(block.get("content")),
+                    "content": content,
                 }),
                 structured: structured.cloned(),
             })
@@ -563,78 +587,6 @@ pub fn claude_tool_results(content: &Value, structured: Option<&Value>) -> Vec<T
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn edit(id: &str) -> Value {
-        json!([{"type": "tool_use", "id": id, "name": "Edit",
-                "input": {"file_path": "/p/src/lib.rs", "old_string": "a", "new_string": "b"}}])
-    }
-
-    fn result(id: &str, is_error: bool) -> ToolResult {
-        let block = json!([{"type": "tool_result", "tool_use_id": id, "content": "ok", "is_error": is_error}]);
-        claude_tool_results(&block, None).remove(0)
-    }
-
-    /// A Claude Code edit shows its diff only once a result that did not fail confirms it: one
-    /// cut off before its result, or refused, changed nothing and counts no edited file.
-    #[test]
-    fn a_claude_edit_shows_its_diff_only_when_its_result_confirms_it() {
-        let [cut_off] = claude_tool_uses(&edit("t1"), Some(1)).try_into().unwrap();
-        assert_eq!(cut_off.done, json!({"status": "failed"}));
-
-        let [mut refused] = claude_tool_uses(&edit("t2"), Some(1)).try_into().unwrap();
-        refused.settle(&result("t2", true), Some(2));
-        assert_eq!(refused.done["status"], "failed");
-        assert_eq!(refused.done["content"], json!([text_content("ok")]));
-
-        let [mut applied] = claude_tool_uses(&edit("t3"), Some(1)).try_into().unwrap();
-        applied.settle(&result("t3", false), Some(2));
-        assert_eq!(applied.done["status"], "completed");
-        assert_eq!(applied.done["content"][0]["type"], "diff", "{}", applied.done);
-        assert_eq!(applied.done["content"][0]["newText"], "b");
-    }
-
-    fn write(id: &str) -> Value {
-        json!([{"type": "tool_use", "id": id, "name": "Write",
-                "input": {"file_path": "/p/notes.md", "content": "new\n"}}])
-    }
-
-    /// An adopted Write as the transcript line records it: the tool_result and, beside the
-    /// message, `toolUseResult`.
-    fn write_settled(id: &str, text: &str, structured: Option<Value>) -> Value {
-        let [mut tool] = claude_tool_uses(&write(id), Some(1)).try_into().unwrap();
-        let block = json!([{"type": "tool_result", "tool_use_id": id, "content": text}]);
-        let [result] = claude_tool_results(&block, structured.as_ref()).try_into().unwrap();
-        tool.settle(&result, Some(2));
-        assert_eq!(tool.done["status"], "completed");
-        tool.done["content"][0].clone()
-    }
-
-    /// An adopted Claude Write reads as a new file (which Undo may trash) only when its result
-    /// says it created the file; over a file that was there it carries the old text, or stays a
-    /// fragment, so Undo never trashes an overwritten file.
-    #[test]
-    fn an_adopted_claude_write_is_new_only_when_its_result_says_it_created_the_file() {
-        let fragment = |diff: &Value| diff.pointer("/_meta/acpmux/fragment") == Some(&json!(true));
-
-        let created = json!({"type": "create", "filePath": "/p/notes.md", "originalFile": null});
-        let diff = write_settled("w1", "File created successfully at: /p/notes.md", Some(created));
-        assert_eq!(diff["oldText"], Value::Null);
-        assert!(!fragment(&diff), "{diff}");
-
-        let updated = json!({"type": "update", "filePath": "/p/notes.md", "originalFile": "old\n"});
-        let diff = write_settled("w2", "The file /p/notes.md has been updated.", Some(updated));
-        assert_eq!(diff["oldText"], "old\n");
-        assert!(!fragment(&diff), "{diff}");
-
-        let diff = write_settled("w3", "The file /p/notes.md has been updated.", None);
-        assert_eq!(diff["oldText"], Value::Null);
-        assert!(fragment(&diff), "{diff}");
-
-        // Cut off before its result: no diff at all, as for any edit.
-        let [cut_off] = claude_tool_uses(&write("w4"), Some(1)).try_into().unwrap();
-        assert_eq!(cut_off.done, json!({"status": "failed"}));
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "adopt_tools_tests.rs"]
+mod tests;

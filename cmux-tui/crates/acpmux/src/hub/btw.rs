@@ -47,6 +47,8 @@
 //! Codex MCP tools run outside its sandbox.
 
 use super::*;
+use std::future::Future;
+use std::pin::Pin;
 
 /// The tag that marks a side chat, valued with its chat's session id
 /// (webviews sessionList.ts `SIDE_TAG`, `_acpmux/side`).
@@ -60,77 +62,413 @@ const CLAUDE_READ_ONLY: &str = "plan";
 const CODEX_READ_ONLY: &str = "read-only";
 /// The context wrapper's closing tag, escaped wherever the chat's text holds it.
 const CONTEXT_CLOSE: &str = "</cmux-btw-context>";
+/// The inline fallback has to finish and clean up before the app's request
+/// deadline. Claude's native side-question bridge has its own deadline too.
+const INLINE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(110);
 /// The ACP tool kinds a side session refuses (`rules.rs` matches the kind):
 /// everything but read, search, fetch and think.
 const REFUSED_KINDS: &[&str] = &["edit", "delete", "move", "execute", "switch_mode", "other"];
 /// Words in a model id or name that mark a small, fast model, best first.
 const SMALL_MODEL_WORDS: &[&str] = &["nano", "mini", "flash", "lite", "small", "fast"];
 
+/// Registers an inline side session's request-unique name for its request's lifetime
+/// (`Hub::inline_btw`), so `discard_failed_creation` cleans its harness transcript.
+struct InlineOwned {
+    hub: Arc<Hub>,
+    name: String,
+}
+
+impl InlineOwned {
+    fn new(
+        hub: &Arc<Hub>,
+        name: &str,
+        family: &str,
+        harness_env: &std::collections::BTreeMap<String, String>,
+    ) -> Self {
+        hub.inline_btw
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(name.to_owned(), (family.to_owned(), harness_env.clone()));
+        Self { hub: hub.clone(), name: name.to_owned() }
+    }
+}
+
+impl Drop for InlineOwned {
+    fn drop(&mut self) {
+        self.hub
+            .inline_btw
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.name);
+    }
+}
+
+/// Run setup and answer work under one inline deadline; legacy side sessions have no deadline.
+async fn with_inline_deadline<T, F>(
+    deadline: Option<tokio::time::Instant>,
+    future: F,
+) -> Result<T, RpcError>
+where
+    F: Future<Output = T>,
+{
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, future)
+            .await
+            .map_err(|_| RpcError::internal("the inline side question timed out")),
+        None => Ok(future.await),
+    }
+}
+
+/// Creation publishes a session before all of its startup awaits finish. Abort a timed-out
+/// creation; its publication guard purges the exact session it may already have published.
+async fn with_inline_creation(
+    hub: Arc<Hub>,
+    deadline: Option<tokio::time::Instant>,
+    family: String,
+    harness_env: std::collections::BTreeMap<String, String>,
+    target_name: String,
+    target_parent: Option<String>,
+    future: Pin<Box<dyn Future<Output = Result<Arc<Session>, RpcError>> + Send>>,
+) -> Result<Arc<Session>, RpcError> {
+    let Some(deadline) = deadline else {
+        return future.await;
+    };
+    // This request's session, found only by its request-unique name and parent; never a sweep
+    // of the shared transcript root.
+    let targets = || -> Vec<Arc<Session>> {
+        hub.sessions()
+            .into_iter()
+            .filter(|candidate| {
+                let meta = candidate.meta();
+                meta.name == target_name && meta.parent_id.as_deref() == target_parent.as_deref()
+            })
+            .collect()
+    };
+    let mut task = tokio::spawn(future);
+    match tokio::time::timeout_at(deadline, &mut task).await {
+        Ok(Ok(Ok(side))) => Ok(side),
+        Ok(result) => {
+            // A creation that failed after publishing still owns its transcript: remove it with
+            // the session (a fork that failed before publishing removes its own copy, fork.rs).
+            for side in targets() {
+                Box::pin(hub.btw_cleanup(&side, &family, &harness_env)).await;
+            }
+            result.map_err(|e| RpcError::internal(e.to_string())).and_then(|result| result)
+        }
+        Err(_) => {
+            // Capture the exact published session before aborting. Its
+            // CreationGuard may purge the registry as soon as the task drops.
+            let targets = targets();
+            task.abort();
+            if let Ok(Ok(side)) = task.await {
+                Box::pin(hub.btw_cleanup(&side, &family, &harness_env)).await;
+            } else {
+                // `fork` publishes its Session before startup awaits can create a
+                // harness transcript. Find only this request's session by its
+                // unique name and parent; never sweep the shared transcript root.
+                for side in targets {
+                    Box::pin(hub.btw_cleanup(&side, &family, &harness_env)).await;
+                }
+            }
+            Err(RpcError::internal("the inline side question timed out"))
+        }
+    }
+}
+
+fn transcript_file(
+    homes: &crate::adopt::HarnessHomes,
+    family: &str,
+    id: &str,
+) -> Option<std::path::PathBuf> {
+    if !crate::adopt::is_bare_id(id) {
+        return None;
+    }
+    match family {
+        "claude" => crate::adopt::find_claude(&homes.claude, id),
+        "codex" => crate::adopt::find_codex(&homes.codex, id),
+        _ => None,
+    }
+}
+
+/// Removes the Claude or Codex transcript `id` names under `homes`; nothing for another family.
+pub(super) fn remove_transcript_in(homes: &crate::adopt::HarnessHomes, family: &str, id: &str) {
+    if let Some(file) = transcript_file(homes, family, id) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+pub(super) fn remove_transcript(
+    family: &str,
+    env: &std::collections::BTreeMap<String, String>,
+    id: &str,
+) {
+    remove_transcript_in(&crate::adopt::HarnessHomes::from_env().with_env(&[env]), family, id);
+}
+
 impl Hub {
-    /// Open a side session about `session` and send it `question`. Returns
-    /// `{sessionId, model, readOnly}`: the side session, the model it was
-    /// put on (null: the harness's default) and how it is kept read-only
-    /// (`mode`: a mode that reads only; `policy`: a mode that asks before
-    /// every change, refused by the rules). An agent with neither is refused
-    /// before anything opens; a mode that cannot be set and confirmed
-    /// discards the side session and errors.
+    /// Open a side session about `session` and send it `question`. Legacy calls
+    /// return `{sessionId, model, readOnly}`. Inline calls return `{text}` and
+    /// either use Claude Code's native transcript-free control request or a
+    /// read-only one-shot side session that is discarded after its answer.
     pub async fn btw(
         self: &Arc<Self>,
         session: &Arc<Session>,
         question: &str,
         model: Option<&str>,
+        target_harness: Option<&str>,
         client: &str,
+        inline: bool,
         opts: PromptOptions,
     ) -> Result<Value, RpcError> {
         let question = question.trim();
         if question.is_empty() {
             return Err(RpcError::invalid_params("question is required"));
         }
+        // One deadline covers the inline fallback from this entry point through answer and cleanup;
+        // it cannot spend separate acceptance and answer windows beyond the app's request budget.
+        let inline_deadline = inline.then(|| tokio::time::Instant::now() + INLINE_TIMEOUT);
+        let meta = session.meta();
+        let (is_claude, harness_env) = if inline {
+            with_inline_deadline(inline_deadline, Box::pin(self.harness_env(&meta))).await?
+        } else {
+            Box::pin(self.harness_env(&meta)).await
+        };
+        let target_harness =
+            target_harness.map(str::trim).filter(|h| !h.is_empty()).map(str::to_owned);
+        let (family, harness_env) = if let Some(target) = target_harness.as_deref() {
+            let cfg = self.config.read().await;
+            let profile = cfg.resolve_harness(target).map_err(RpcError::invalid_params)?;
+            let family = cfg
+                .harnesses
+                .get(&profile)
+                .map(|p| crate::config::derive_family(&profile, p))
+                .unwrap_or_else(|| profile.clone());
+            (family, std::collections::BTreeMap::new())
+        } else {
+            (meta.family.clone().unwrap_or_else(|| meta.harness.clone()), harness_env)
+        };
+        // Claude Code owns a transcript-free side-question callback on its
+        // running stream-json process. It never creates a session or sends an
+        // ACP prompt, so the main turn and its queue stay untouched.
+        if inline {
+            // Claude's native side-question callback only exists during an
+            // active turn. An idle process uses the read-only emulation below.
+            // The translator enforces its own active-turn check at dispatch,
+            // including when it lives in a separate agent-host process.
+            // The callback takes only the question's words, so a question that names an `@` tool
+            // goes to the side session below, which adds the tools note (`tool_mentions.rs`).
+            if target_harness.is_none()
+                && is_claude
+                && session.turn().is_some()
+                && crate::tool_mentions::mentioned(question).is_empty()
+            {
+                match with_inline_deadline(
+                    inline_deadline,
+                    Box::pin(self.btw_inline_claude(session, question)),
+                )
+                .await?
+                {
+                    // The turn can finish after our check, or this Claude
+                    // release may lack the callback. Only an explicit refusal
+                    // falls back; a timeout or an answer failure does not retry.
+                    Err(error)
+                        if error.code == -32601
+                            || error
+                                .message
+                                .starts_with("side_question is not supported in this context")
+                            || error.message.starts_with(
+                                "Unsupported control request subtype: side_question",
+                            ) => {}
+                    result => return result,
+                }
+            }
+        }
+        // Keep the fork/startup state machine off the request task's stack.
+        // Native and emulated paths share a deadline, not one large future.
+        Box::pin(self.btw_side_session(
+            session,
+            question,
+            model,
+            client,
+            opts,
+            inline_deadline,
+            family,
+            harness_env,
+            target_harness,
+        ))
+        .await
+    }
+
+    async fn btw_side_session(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        question: &str,
+        model: Option<&str>,
+        client: &str,
+        opts: PromptOptions,
+        inline_deadline: Option<tokio::time::Instant>,
+        family: String,
+        harness_env: std::collections::BTreeMap<String, String>,
+        target_harness: Option<String>,
+    ) -> Result<Value, RpcError> {
+        let inline = inline_deadline.is_some();
         let explicit = model.map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned);
         let meta = session.meta();
-        // Refused before anything is created when no mode would hold it.
-        let (mode, read_only) = self.read_only_mode(&meta).await?;
-        let mut model = match explicit.clone() {
-            Some(m) => Some(m),
-            None => self.btw_default_model(&meta).await,
+        // Refused before anything is created when no mode would hold it. A cross-harness guest
+        // must check the target profile after creation because the source's mode says nothing
+        // about the target's read-only contract.
+        let (mut mode, mut read_only) = if target_harness.is_some() {
+            (String::new(), "policy")
+        } else {
+            with_inline_deadline(inline_deadline, Box::pin(self.read_only_mode(&meta))).await??
         };
-        let name = self.unique_name(&format!("{}-btw", meta.name));
-        let (side, context) = match self.btw_fork_point(session, &meta).await? {
+        // Inline emulation uses the chat's current model and folder exactly;
+        // the legacy side-session path keeps its cheap default behavior.
+        let mut model = if inline && target_harness.is_none() {
+            crate::hub::model_options::current_model(&meta)
+        } else {
+            match explicit.clone() {
+                Some(m) => Some(m),
+                None if target_harness.is_some() => None,
+                None => self.btw_default_model(&meta).await,
+            }
+        };
+        // Reserve a request-specific name before publishing the fork/new session. A plain
+        // unique_name check races when two inline requests start together, which could make
+        // timeout cleanup identify and purge the other request's session too.
+        let name = self.unique_name(&format!("{}-btw-{}", meta.name, uuid::Uuid::now_v7()));
+        // While this request runs, a creation that fails and is discarded inside `new_session`
+        // or `fork` (out of this request's sight) removes this session's transcript too.
+        let _owned = inline.then(|| InlineOwned::new(self, &name, &family, &harness_env));
+        let (side, context) = match with_inline_deadline(
+            inline_deadline,
+            Box::pin(async {
+                if target_harness.is_some() {
+                    Ok(None)
+                } else {
+                    self.btw_fork_point(session, &meta).await
+                }
+            }),
+        )
+        .await??
+        {
             Some(through) => (
-                self.fork(session, Some(name), None, Default::default(), None, Some(through))
-                    .await?,
+                with_inline_creation(
+                    self.clone(),
+                    inline_deadline,
+                    family.clone(),
+                    harness_env.clone(),
+                    name.clone(),
+                    Some(session.id.clone()),
+                    Box::pin({
+                        let hub = self.clone();
+                        let parent = session.clone();
+                        async move {
+                            Box::pin(hub.fork(
+                                &parent,
+                                Some(name),
+                                None,
+                                Default::default(),
+                                None,
+                                Some(through),
+                                false,
+                            ))
+                            .await
+                        }
+                    }),
+                )
+                .await?,
                 None,
             ),
             None => {
                 let req = NewRequest {
-                    harness: Some(meta.harness.clone()),
-                    preset: meta.preset.clone(),
-                    name: Some(name),
+                    harness: Some(target_harness.clone().unwrap_or_else(|| meta.harness.clone())),
+                    preset: if target_harness.is_some() { None } else { meta.preset.clone() },
+                    name: Some(name.clone()),
+                    suffix_taken_name: false,
+                    // A /btw side chat is started by the agent, not opened in the app for the person (#74192).
+                    opened_for_person: false,
                     cwd: Some(meta.cwd.clone()),
-                    policy: Some(side_policy(self.btw_chat_policy(session).await)),
+                    policy: Some(side_policy(self.btw_chat_policy(session).await, inline)),
                     model: model.clone(),
                     effort: None,
                     adopt: None,
+                    adopt_shown: None,
                     remote: meta.remote_origin,
                     vm_boundary: meta.vm_boundary,
-                    env: Default::default(),
+                    // The answer of the Mac that started its chat (`cmux_tools_answer.rs`).
+                    env: super::cmux_tools_answer::inherited(Default::default(), &meta.session_env),
                     // The side chat works in its chat's workspace (agent_displays.rs).
                     workspace_id: meta.workspace_id.clone(),
                     // Never the start mode (it may be full access): read-only is set below.
                     keep_harness_mode: true,
+                    // It never spawns in a start mode either.
+                    start_mode_ask: None,
                     starter: None,
                     route: None,
                     subsession: None,
                     lineage: None,
+                    created_by: None,
                     disallowed_tools: Vec::new(),
                     checked_cwd: None,
+                    // It sees what its chat sees.
+                    additional_directories: meta.additional_directories.clone(),
+                    // A side chat answers and stops: never its chat's stop condition.
+                    stop_condition: None,
+                    // A restricted chat's side chat runs restricted too (`restricted.rs`):
+                    // the same folder's config stays off.
+                    restricted: meta.restricted,
+                    // The person's side chat, as its chat is.
+                    person: session.person.load(Ordering::SeqCst),
+                    wait_start: false,
+                    throwaway: false,
+                    require_asking: false,
+                    // A side chat never runs on its chat's Cloud credential.
+                    credential: None,
+                    create_key: None,
+                    placed_by: None,
+                    // Its chat's class (a Cloud chat the person started: `interactive`).
+                    // fleet-only-ok: every user's Cloud chat hits the gateway's class split.
+                    priority: meta
+                        .tags
+                        .get(crate::subrouter_priority::TAG) // fleet-only-ok: as above
+                        .map(|t| t.value.clone()),
                 };
-                let side = match self.new_session(req.clone()).await {
+                let side = match with_inline_creation(
+                    self.clone(),
+                    inline_deadline,
+                    family.clone(),
+                    harness_env.clone(),
+                    name.clone(),
+                    None,
+                    Box::pin({
+                        let hub = self.clone();
+                        let req = req.clone();
+                        async move { Box::pin(hub.new_session(req)).await }
+                    }),
+                )
+                .await
+                {
                     // A default model the harness refuses: its own default instead.
-                    Err(e) if explicit.is_none() && model.is_some() => {
+                    Err(e) if !inline && explicit.is_none() && model.is_some() => {
                         tracing::warn!(session = %session.id, "side session model: {}", e.message);
                         model = None;
-                        self.new_session(NewRequest { model: None, ..req }).await?
+                        with_inline_creation(
+                            self.clone(),
+                            inline_deadline,
+                            family.clone(),
+                            harness_env.clone(),
+                            name.clone(),
+                            None,
+                            Box::pin({
+                                let hub = self.clone();
+                                async move {
+                                    Box::pin(hub.new_session(NewRequest { model: None, ..req }))
+                                        .await
+                                }
+                            }),
+                        )
+                        .await?
                     }
                     other => other?,
                 };
@@ -138,33 +476,76 @@ impl Hub {
             }
         };
         let forked = context.is_none();
-        let settled = self.btw_settle(session, &side, question, &mode, read_only).await;
+        if target_harness.is_some() {
+            let target_mode = match with_inline_deadline(
+                inline_deadline,
+                Box::pin(self.read_only_mode(&side.meta())),
+            )
+            .await
+            {
+                Ok(Ok(mode)) => mode,
+                Ok(Err(e)) | Err(e) => {
+                    Box::pin(self.btw_cleanup(&side, &family, &harness_env)).await;
+                    return Err(e);
+                }
+            };
+            (mode, read_only) = target_mode;
+        }
+        let settled = match with_inline_deadline(
+            inline_deadline,
+            Box::pin(self.btw_settle(session, &side, question, &mode, read_only, inline)),
+        )
+        .await
+        {
+            Ok(settled) => settled,
+            Err(e) => {
+                Box::pin(self.btw_cleanup(&side, &family, &harness_env)).await;
+                return Err(e);
+            }
+        };
         // A fork runs its chat's model until it is set (a new session took it at its start).
         let settled = match (settled, model.clone().filter(|_| forked)) {
-            (Ok(mode), Some(m)) => match self.set_model(&side, &m).await {
-                Ok(_) => Ok(mode),
-                Err(e) if explicit.is_some() => Err(e),
-                Err(e) => {
-                    tracing::warn!(session = %side.id, "side session model: {}", e.message);
-                    model = None;
-                    Ok(mode)
+            (Ok(mode), Some(m)) => {
+                let modeled = match with_inline_deadline(
+                    inline_deadline,
+                    Box::pin(self.set_model(&side, &m)),
+                )
+                .await
+                {
+                    Ok(modeled) => modeled,
+                    Err(e) => {
+                        Box::pin(self.btw_cleanup(&side, &family, &harness_env)).await;
+                        return Err(e);
+                    }
+                };
+                match modeled {
+                    Ok(_) => Ok(mode),
+                    Err(e) if inline || explicit.is_some() => Err(e),
+                    Err(e) => {
+                        tracing::warn!(session = %side.id, "side session model: {}", e.message);
+                        model = None;
+                        Ok(mode)
+                    }
                 }
-            },
+            }
             (settled, _) => settled,
         };
         let read_only = match settled {
             Ok(read_only) => read_only,
             Err(e) => {
-                self.btw_discard(&side).await;
+                Box::pin(self.btw_cleanup(&side, &family, &harness_env)).await;
                 return Err(e);
             }
         };
+        let before = side.seq.load(Ordering::SeqCst);
         let mut blocks = vec![json!({"type": "text", "text": question})];
         if let Some(text) = context.filter(|t| !t.is_empty()) {
             blocks.push(
                 json!({"type": "text", "text": text, "_meta": {"acpmux": {"context": true}}}),
             );
         }
+        // An `@computer-use` / `@browser-use` in the question gets its note (`tool_mentions.rs`).
+        crate::tool_mentions::add_note(&mut blocks);
         // Answer once the prompt is recorded; the turn runs on.
         let (accepted_tx, accepted) = oneshot::channel();
         let mut opts = opts;
@@ -173,23 +554,178 @@ impl Hub {
         }));
         let (hub, run_on, client) = (self.clone(), side.clone(), client.to_owned());
         let run = tokio::spawn(async move {
-            let r = hub.prompt_with(&run_on, blocks, &client, false, opts).await;
+            let r = Box::pin(hub.prompt_with(&run_on, blocks, &client, false, opts)).await;
             if let Err(e) = &r {
                 tracing::warn!(session = %run_on.id, "side session question: {}", e.message);
             }
             r
         });
-        if accepted.await.is_err() {
+        if inline {
+            let accepted_result = with_inline_deadline(inline_deadline, accepted).await;
+            match accepted_result {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => {
+                    // Refused before it was recorded: no side session is left behind.
+                    let e = match run.await {
+                        Ok(Err(e)) => e,
+                        Ok(Ok(_)) => {
+                            RpcError::internal("the side session's question was not recorded")
+                        }
+                        Err(e) => RpcError::internal(e.to_string()),
+                    };
+                    Box::pin(self.btw_cleanup(&side, &family, &harness_env)).await;
+                    return Err(e);
+                }
+                Err(_) => {
+                    run.abort();
+                    let _ = run.await;
+                    Box::pin(self.btw_cleanup(&side, &family, &harness_env)).await;
+                    return Err(RpcError::internal("the inline side question timed out"));
+                }
+            }
+        } else if accepted.await.is_err() {
             // Refused before it was recorded: no side session is left behind.
             let e = match run.await {
                 Ok(Err(e)) => e,
                 Ok(Ok(_)) => RpcError::internal("the side session's question was not recorded"),
                 Err(e) => RpcError::internal(e.to_string()),
             };
-            self.btw_discard(&side).await;
+            Box::pin(self.btw_discard(&side)).await;
             return Err(e);
         }
+        if inline {
+            let mut run = run;
+            let answer_result = with_inline_deadline(inline_deadline, &mut run).await;
+            let answer = match answer_result {
+                Ok(Ok(Ok(reply))) => {
+                    let text = self.btw_answer_text(&side, before).ok_or_else(|| {
+                        RpcError::internal("the inline side question returned no text")
+                    });
+                    text.map(|text| (text, reply))
+                }
+                Ok(Ok(Err(e))) => Err(e),
+                Ok(Err(e)) => Err(RpcError::internal(e.to_string())),
+                Err(_) => {
+                    run.abort();
+                    let _ = run.await;
+                    Err(RpcError::internal("the inline side question timed out"))
+                }
+            };
+            // An inline emulation is one-shot: its side session never remains
+            // in the session list, whether the answer succeeded or failed.
+            Box::pin(self.btw_cleanup(&side, &family, &harness_env)).await;
+            return answer.map(|(text, _)| json!({"text": text}));
+        }
         Ok(json!({"sessionId": side.id, "model": model, "readOnly": read_only}))
+    }
+
+    /// Ask Claude Code's native `/btw` callback on the already-running
+    /// process. The callback itself is transcript-free and refuses tool use;
+    /// absence of a live process or a textual answer fails closed.
+    async fn btw_inline_claude(
+        &self,
+        session: &Arc<Session>,
+        question: &str,
+    ) -> Result<Value, RpcError> {
+        let child = session.child.lock().await.clone().ok_or_else(|| {
+            RpcError::invalid_params("inline side questions require a running Claude process")
+        })?;
+        if !child.is_alive().await {
+            return Err(RpcError::invalid_params(
+                "inline side questions require a running Claude process",
+            ));
+        }
+        let response = child
+            .request_within(
+                crate::claude_stdio::SIDE_QUESTION,
+                json!({"question": question}),
+                INLINE_TIMEOUT,
+            )
+            .await
+            .ok_or_else(|| RpcError::internal("the inline side question timed out"))??;
+        let text = Self::side_question_text(&response)
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| RpcError::internal("the inline side question returned no text"))?;
+        Ok(json!({"text": text}))
+    }
+
+    /// Purge the temporary acpmux fork and, for Claude forks, its separate
+    /// conversation file. Claude indexes those files independently of the
+    /// acpmux store, so deleting only the session log leaves a ghost chat.
+    pub(super) async fn btw_cleanup(
+        &self,
+        side: &Arc<Session>,
+        family: &str,
+        harness_env: &std::collections::BTreeMap<String, String>,
+    ) {
+        let meta = side.meta();
+        // Read the store before the kill purges the session's meta.
+        let store_env = self.btw_store_env(&meta, harness_env).await;
+        if let Err(e) = self.kill(side, true).await {
+            tracing::warn!(session = %side.id, "inline side question cleanup: {e}");
+        }
+        if let Some(sid) = meta.agent_session_id {
+            remove_transcript(family, &store_env, &sid);
+        }
+    }
+
+    /// The env the side session's harness was started with, built by the
+    /// spawn's own layering (`spawn_profile_for`: family and profile
+    /// defaults under the profile's env, the preset's on top, `${home}`,
+    /// `${cwd}`, `${model}` and `~/` expanded, the chat store, the session's
+    /// env and its route): the store its transcript is really in. When the
+    /// profile no longer resolves, the parent chat's unexpanded env is all
+    /// that is left.
+    pub(super) async fn btw_store_env(
+        &self,
+        meta: &SessionMeta,
+        fallback: &std::collections::BTreeMap<String, String>,
+    ) -> std::collections::BTreeMap<String, String> {
+        let resolved = {
+            let cfg = self.config.read().await;
+            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
+                .map(|profile| (profile, cfg.defaults_for(&meta.harness)))
+        };
+        let spawned = match resolved {
+            Ok((profile, defaults)) => {
+                self.spawn_profile_for(meta, &profile, &defaults.env).await.ok()
+            }
+            Err(_) => None,
+        };
+        match spawned {
+            Some(profile) => profile.env,
+            None => {
+                tracing::warn!(session = %meta.id, "inline side question cleanup: its spawn env did not resolve");
+                fallback.clone()
+            }
+        }
+    }
+
+    /// The answer chunks written by a one-shot fallback side session. The
+    /// side's own session log is used, never the main chat's transcript.
+    fn btw_answer_text(&self, side: &Session, before: u64) -> Option<String> {
+        let text: String = self
+            .store
+            .events(&side.id, before, 500_000)
+            .unwrap_or_default()
+            .iter()
+            .filter(|e| e.kind == "agent_message_chunk")
+            .filter(|e| !e.msg.get("params").is_some_and(crate::subagents::is_subagents))
+            .filter_map(|e| e.msg.pointer("/params/update/content/text").and_then(Value::as_str))
+            .collect();
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// Claude Code's callback currently returns `{response, synthetic}`. Keep the
+    /// extraction tolerant of the SDK's documented response object and of a
+    /// future plain string/text payload, but never manufacture an answer.
+    pub(super) fn side_question_text(value: &Value) -> Option<String> {
+        let value = value.get("response").unwrap_or(value);
+        value
+            .as_str()
+            .or_else(|| value.get("text").and_then(Value::as_str))
+            .or_else(|| value.get("response").and_then(Value::as_str))
+            .map(str::to_owned)
     }
 
     /// The model a side session starts on when the request names none:
@@ -273,6 +809,34 @@ impl Hub {
         }
     }
 
+    /// `_acpmux/side`: tags `side` the side chat of `chat` (only the `side` tag). `side` must be
+    /// a fork of `chat` (its recorded parent, `hub/fork.rs`), or a session with no parent that
+    /// the calling connection itself created with `session/new` (`own`: the repo tour's task).
+    /// Tagging hides a chat from the lists and files it under `chat`, so a session someone else
+    /// made, or a fork of another chat, is refused, as is the chat itself.
+    pub(crate) fn mark_side(
+        &self,
+        side: &Session,
+        chat: &Session,
+        own: bool,
+    ) -> Result<(), RpcError> {
+        if chat.id == side.id {
+            return Err(RpcError::invalid_params("a chat is not its own side chat"));
+        }
+        let parent = side.read_meta(|m| m.parent_id.clone());
+        let fork = parent.as_deref() == Some(chat.id.as_str());
+        if !(fork || own && parent.is_none()) {
+            return Err(RpcError::invalid_params(
+                "side.not_fork: a side chat is a fork of its chat",
+            )
+            .with_data(json!({"reason": "side.not_fork"})));
+        }
+        let mut tag = serde_json::Map::new();
+        tag.insert(SIDE_TAG.into(), Value::String(chat.id.clone()));
+        self.set_tags(side, Some(&tag), &[], None);
+        Ok(())
+    }
+
     /// Tag, title, policy, rules and `mode` of a new side session, the mode
     /// confirmed in what the session reports. Returns `read_only`. An error
     /// leaves the caller to discard the side session.
@@ -283,6 +847,7 @@ impl Hub {
         question: &str,
         mode: &str,
         read_only: &'static str,
+        inline: bool,
     ) -> Result<&'static str, RpcError> {
         let mut tag = serde_json::Map::new();
         tag.insert(SIDE_TAG.into(), Value::String(chat.id.clone()));
@@ -293,7 +858,7 @@ impl Hub {
                 Some(short_text(first.trim(), 80));
         }
         self.save_meta(side);
-        self.set_policy(side, side_policy(self.btw_chat_policy(chat).await)).await;
+        self.set_policy(side, side_policy(self.btw_chat_policy(chat).await, inline)).await;
         self.set_rules(side, Some(json!({"autoDeny": REFUSED_KINDS})));
         // A fork copies its chat's mode, full access included: always set, then confirm.
         let unset = |why: String| {
@@ -324,7 +889,7 @@ impl Hub {
     fn btw_transcript(&self, session: &Session) -> String {
         // The two kinds it reads, parsed one record at a time (never the whole log).
         let mut lines: Vec<(&str, String)> = Vec::new();
-        let _ = self.store.scan_kinds(
+        let _ = self.scan_kinds_off(
             &session.id,
             &["user_message", "agent_message_chunk"],
             &mut |e: EventRecord| {
@@ -381,9 +946,19 @@ impl Hub {
 }
 
 /// A side session's policy: approve-reads, never wider than its chat's.
-fn side_policy(chat: PermissionPolicy) -> PermissionPolicy {
+fn side_policy(chat: PermissionPolicy, inline: bool) -> PermissionPolicy {
+    if inline {
+        // Inline fallbacks have no pane to answer a permission card. Read-only
+        // questions must therefore allow reads automatically, while DenyAll
+        // remains a deliberate refusal from the parent chat.
+        return if matches!(chat, PermissionPolicy::DenyAll | PermissionPolicy::Review) {
+            chat
+        } else {
+            PermissionPolicy::ApproveReads
+        };
+    }
     match chat {
-        PermissionPolicy::Ask | PermissionPolicy::DenyAll => chat,
+        PermissionPolicy::Ask | PermissionPolicy::DenyAll | PermissionPolicy::Review => chat,
         _ => PermissionPolicy::ApproveReads,
     }
 }
@@ -399,7 +974,7 @@ fn offers_mode(meta: &SessionMeta, mode: &str) -> bool {
 
 /// Whether the session's `mode` config option offers `mode`.
 fn offers_mode_option(meta: &SessionMeta, mode: &str) -> bool {
-    meta.config_options.as_ref().and_then(Value::as_array).is_some_and(|a| {
+    meta.config_options.as_deref().and_then(Value::as_array).is_some_and(|a| {
         a.iter().filter(|o| o.get("id").and_then(Value::as_str) == Some("mode")).any(|o| {
             o.get("options").and_then(Value::as_array).is_some_and(|opts| {
                 opts.iter().any(|v| v.get("value").and_then(Value::as_str) == Some(mode))
@@ -422,7 +997,7 @@ fn smallest_model(meta: &SessionMeta) -> Option<String> {
             }
         }
     }
-    if let Some(opts) = meta.config_options.as_ref().and_then(Value::as_array) {
+    if let Some(opts) = meta.config_options.as_deref().and_then(Value::as_array) {
         for o in opts.iter().filter(|o| o.get("id").and_then(Value::as_str) == Some("model")) {
             for v in o.get("options").and_then(Value::as_array).into_iter().flatten() {
                 if let Some(id) = v.get("value").and_then(Value::as_str) {
@@ -475,3 +1050,7 @@ fn newest(text: &str, max: usize) -> (bool, &str) {
     }
     (true, &text[start..])
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "btw_tests.rs"]
+mod tests;

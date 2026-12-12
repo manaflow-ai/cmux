@@ -43,7 +43,6 @@ pub enum RowKey {
     Section { id: SectionId },
     Group { id: String },
     Workspace { id: String },
-    Tab { workspace: String, id: String },
     EmptySection { id: SectionId },
 }
 
@@ -54,7 +53,6 @@ pub struct Row {
     pub height: f64,
     pub section: SectionId,
     pub group: Option<String>,
-    pub workspace: Option<String>,
     pub sibling_index: i32,
     pub parent_index: Option<i32>,
     pub is_last_in_group: bool,
@@ -120,6 +118,11 @@ pub struct Request {
     pub workspace_onto_start: f64,
     #[serde(default)]
     pub workspace_onto_end: f64,
+    /// The machines the one dragged workspace's chat can move to (the chat's Move to… targets, as the app read them
+    /// when the drag began). A drop in such a machine's section, or on its remote group, moves the chat there (Leo,
+    /// 2026-11-19: a visible move between machines). Empty, the default: rows stay on their own machine, as before.
+    #[serde(default)]
+    pub move_to: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -143,23 +146,9 @@ pub enum Target {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TabDrop {
-    IntoWorkspace {
-        workspace: String,
-    },
-    NewWorkspace {
-        section: SectionId,
-        group: Option<String>,
-        index: i32,
-    },
-    IntoGroup {
-        group: String,
-    },
-    /// Onto a tab row's edge: before `tab` in its pane (rapid-switch item 3,
-    /// a tab row reorders like a strip tab).
-    BeforeTab {
-        workspace: String,
-        tab: String,
-    },
+    IntoWorkspace { workspace: String },
+    NewWorkspace { section: SectionId, group: Option<String>, index: i32 },
+    IntoGroup { group: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -185,10 +174,6 @@ pub struct TabRequest {
     pub tab_into_start: f64,
     #[serde(default = "default_tab_into_end")]
     pub tab_into_end: f64,
-    /// A tab drag (not a workspace or screen drag): a tab row's edge
-    /// answers `BeforeTab`.
-    #[serde(default)]
-    pub reorders_tab_rows: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -267,16 +252,6 @@ fn workspace_target(
                     index: row.sibling_index + i32::from(fraction >= 0.5),
                 })
             }
-        }
-        RowKey::Tab { workspace, .. } => {
-            let parent = rows.iter().find(
-                |candidate| matches!(&candidate.key, RowKey::Workspace { id } if id == workspace),
-            )?;
-            Some(Target::Position {
-                section: parent.section.clone(),
-                group: parent.group.clone(),
-                index: parent.sibling_index + 1,
-            })
         }
         RowKey::Group { id } => {
             if row.is_collapsed {
@@ -387,13 +362,6 @@ fn group_target(
             }
             row.sibling_index + i32::from(fraction >= 0.5)
         }
-        RowKey::Tab { .. } => {
-            if row.section != home {
-                return None;
-            }
-            let parent = row.workspace.as_ref().and_then(|id| rows.iter().find(|candidate| matches!(&candidate.key, RowKey::Workspace { id: candidate_id } if candidate_id == id)))?;
-            parent.sibling_index + 1
-        }
         RowKey::Section { .. } => {
             if row.section == home {
                 if row.is_collapsed { row.child_count } else { 0 }
@@ -488,6 +456,24 @@ fn is_valid(target: &Target, ids: &[String], sections: &[Section]) -> bool {
     })
 }
 
+/// Whether `target` moves the one dragged workspace's chat to another machine: a slot at the top level of a machine
+/// section (or in, or into, its remote group `host:<machine>`, which the app takes as that section) whose machine is
+/// not the workspace's and is one of `move_to`. Never into a document group or onto a row: a move lands loose.
+fn is_move(target: &Target, ids: &[String], sections: &[Section], move_to: &[String]) -> bool {
+    let [id] = ids else { return false };
+    let host = |group: &str| group.strip_prefix("host:").map(str::to_owned);
+    let machine = match target {
+        Target::Position { section, group: None, .. } => sections
+            .iter()
+            .find(|candidate| section_eq(&candidate.id, section))
+            .and_then(|section| section.machine.clone()),
+        Target::Position { group: Some(group), .. } | Target::IntoGroup { group } => host(group),
+        _ => None,
+    };
+    let (Some(machine), Some(workspace)) = (machine, workspace(id, sections)) else { return false };
+    machine != workspace.machine && move_to.contains(&machine)
+}
+
 /// Converts a displayed coordinate to base-layout coordinates.
 pub fn base_y(display_y: f64, gap_y: Option<f64>, gap_height: f64) -> Option<f64> {
     let Some(gap_y) = gap_y else { return Some(display_y) };
@@ -526,6 +512,8 @@ pub fn resolve(request: &Request) -> Option<Target> {
             if let Some(target) = onto_target(row, fraction, ids, request) {
                 return is_valid(&target, ids, &request.sections).then_some(target);
             }
+            // Over another machine's rows the slot they offer is that machine's; a chat that can move there takes it.
+            let moves = |target: &Target| is_move(target, ids, &request.sections, &request.move_to);
             let target = workspace_target(
                 row,
                 fraction,
@@ -540,7 +528,7 @@ pub fn resolve(request: &Request) -> Option<Target> {
             } else {
                 target
             };
-            return is_valid(&target, ids, &request.sections).then_some(target);
+            return (is_valid(&target, ids, &request.sections) || moves(&target)).then_some(target);
         }
         Payload::Group { id } => group_target(
             id,
@@ -555,14 +543,6 @@ pub fn resolve(request: &Request) -> Option<Target> {
     Some(target)
 }
 
-/// The tab row right below `row` when it lists the same workspace's tab.
-fn next_tab_row<'a>(row: &Row, rows: &'a [Row]) -> Option<&'a Row> {
-    let index = rows.iter().position(|candidate| candidate == row)?;
-    let next = rows.get(index + 1)?;
-    matches!((&row.key, &next.key), (RowKey::Tab { workspace: a, .. }, RowKey::Tab { workspace: b, .. }) if a == b)
-        .then_some(next)
-}
-
 /// Resolves a tab dragged in from a pane.
 pub fn resolve_tab_drop(request: &TabRequest) -> Option<TabDrop> {
     let (row, fraction) = hit(request.y, &request.rows)?;
@@ -572,27 +552,9 @@ pub fn resolve_tab_drop(request: &TabRequest) -> Option<TabDrop> {
     };
     let target_workspace = match &row.key {
         RowKey::Workspace { id } => Some(id.as_str()),
-        RowKey::Tab { workspace, .. } => Some(workspace.as_str()),
         _ => None,
     };
     let into = (request.tab_into_start..=request.tab_into_end).contains(&fraction);
-    if let (RowKey::Tab { workspace: id, .. }, false, true) =
-        (&row.key, into, request.reorders_tab_rows)
-    {
-        // A tab row's top edge goes before that tab; its bottom edge before
-        // the next tab row of the workspace. The last tab row's bottom edge
-        // stays the gap after the workspace (new workspace).
-        let before = if fraction < request.tab_into_start {
-            Some(row)
-        } else {
-            next_tab_row(row, &request.rows)
-        };
-        if let Some(RowKey::Tab { id: tab, .. }) = before.map(|row| &row.key) {
-            let ws = workspace(id, &request.sections)?;
-            return machine_ok(Some(ws.machine.as_str()))
-                .then(|| TabDrop::BeforeTab { workspace: id.clone(), tab: tab.clone() });
-        }
-    }
     if let Some(id) = target_workspace.filter(|_| into) {
         let ws = workspace(id, &request.sections)?;
         if machine_ok(Some(ws.machine.as_str())) {
@@ -636,7 +598,6 @@ pub fn tab_drop_refusal(request: &TabRequest) -> Option<TabRefusal> {
     let (row, _) = hit(request.y, &request.rows)?;
     let workspace_id = match &row.key {
         RowKey::Workspace { id } => Some(id.as_str()),
-        RowKey::Tab { workspace, .. } => Some(workspace.as_str()),
         _ => None,
     };
     let workspace_machine = workspace_id

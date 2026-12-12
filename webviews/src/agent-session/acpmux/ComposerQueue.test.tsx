@@ -1,15 +1,18 @@
 // A queued prompt's row shows ChatGPT's and Codex's actions, in their order (Leo, 2026-10-21: "I
 // thought we had a trash can"): Steer (its text beside its glyph), a trash can that deletes it, and
 // a ⋯ menu with Edit message and Turn off queueing. Steer sends the prompt now through
-// `_acpmux/queue_edit` send_now; Delete withdraws it. Steer is a click only: no key sends it.
+// `_acpmux/queue_edit` steer (a stop for an agent that cannot steer); Delete withdraws it. Steer is a click only: no key sends it.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ComposerQueue } from "./ComposerQueue";
+import { shownText } from "./composerQueueModel";
 import { queuedRowsState } from "./queuedRowsState";
 import type { QueueEdit } from "./model";
 import { queueingOn, setQueueing } from "./queueing";
+import { settleReact } from "../../../test/support/domTeardown";
+import { actTurn, until } from "../../../test/support/until";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -58,6 +61,7 @@ afterEach(async () => {
     });
   root = undefined;
   await new Promise((resolve) => setTimeout(resolve, 0));
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -77,11 +81,12 @@ const queue = [
 async function render(
   onChange: (id: string, edit: QueueEdit) => Promise<boolean>,
   onRemove: (id: string) => Promise<boolean>,
+  entries: Parameters<typeof ComposerQueue>[0]["queue"] = queue,
 ) {
   const container = installDom();
   await act(async () => {
     root = createRoot(container);
-    root.render(<ComposerQueue queue={queue} chat="c" t={t} onChange={onChange} onRemove={onRemove} />);
+    root.render(<ComposerQueue queue={entries} chat="c" t={t} onChange={onChange} onRemove={onRemove} />);
   });
   return container;
 }
@@ -97,6 +102,26 @@ async function settle() {
   });
 }
 
+/// Moves the pointer onto `element`, waits out ui/Tooltip's open delay on the real clock, and reads the
+/// tooltip's words (undefined when none opened).
+async function tooltipOn(element: HTMLElement): Promise<string | undefined> {
+  const view = dom!.window;
+  await act(async () => {
+    for (const type of ["pointerover", "pointerenter", "pointermove"])
+      element.dispatchEvent(new view.PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+    for (const type of ["mouseover", "mouseenter", "mousemove"])
+      element.dispatchEvent(new view.MouseEvent(type, { bubbles: true }));
+    // timeout: a test's wait for the tooltip; past it the test's own assertion fails.
+    const deadline = Date.now() + 5000;
+    while (!view.document.querySelector('[role="tooltip"]') && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const tip = view.document.querySelector('[role="tooltip"]');
+  // The one tooltip look: the glass label.
+  if (tip) expect(tip.className).toContain("ui-tooltip ui-glass");
+  return tip?.textContent ?? undefined;
+}
+
 /** A menu item's label, without the key it names (Edit message's ↩). */
 const itemLabel = (item: Element) =>
   [...item.childNodes]
@@ -105,10 +130,14 @@ const itemLabel = (item: Element) =>
     .join("")
     .trim();
 
-/** Opens a row's ⋯ menu; resolves with its items' labels. */
-async function openMore(container: HTMLElement, id: string) {
-  const more = actions(container, id).find((button) => button.dataset.menu === "queued-more")!;
-  await act(async () => more.click());
+/** Opens a row's right-click menu, as a right-click on its text lands; resolves with its items' labels. */
+async function openMenu(container: HTMLElement, id: string) {
+  const target = container.querySelector<HTMLElement>(`[data-prompt-id="${id}"] .acpmux-queued-menu`)!;
+  await act(async () => {
+    target.dispatchEvent(
+      new dom!.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }),
+    );
+  });
   await settle();
   return [...dom!.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(itemLabel);
 }
@@ -119,7 +148,26 @@ function menuItem(label: string) {
   )!;
 }
 
-/** Return on a row edits it in place, as the ⋯ menu's Edit message does. */
+/** A row's right-click menu: the ⋯ menu's items (side chat, queueing) sit after Edit message. */
+const MENU_P1 = (queueing: string) => [
+  "composer.queueSteer",
+  "composer.queueEditMessage",
+  queueing,
+  "composer.queueMoveUp",
+  "composer.queueMoveDown",
+  "composer.queueDelete",
+];
+const MENU_P2_SIDE = [
+  "composer.queueSteer",
+  "composer.queueEditMessage",
+  "composer.queueSideChat",
+  "composer.queueingOff",
+  "composer.queueMoveUp",
+  "composer.queueMoveDown",
+  "composer.queueDelete",
+];
+
+/** Return on a row edits it in place, as the right-click menu's Edit message does. */
 async function startEdit(container: HTMLElement, id: string) {
   const row = container.querySelector<HTMLElement>(`[data-prompt-id="${id}"]`)!;
   row.focus();
@@ -128,19 +176,15 @@ async function startEdit(container: HTMLElement, id: string) {
   });
 }
 
-test("every queued row shows Steer, Delete and More, in that order, each named", async () => {
+test("every queued row shows Steer and Delete, in that order, each named, and no ⋯ menu", async () => {
   const container = await render(
     async () => true,
     async () => true,
   );
   for (const entry of queue) {
     const buttons = actions(container, entry.id);
-    expect(buttons.map((b) => b.dataset.action ?? b.dataset.menu)).toEqual(["steer", "delete", "queued-more"]);
-    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
-      "composer.queueSteer",
-      "composer.queueDelete",
-      "composer.queueActions",
-    ]);
+    expect(buttons.map((b) => b.dataset.action ?? b.dataset.menu)).toEqual(["steer", "delete"]);
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["composer.queueSteer", "composer.queueDelete"]);
     // Steer is a text button: its word shows beside its glyph. Delete is the trash can.
     expect(buttons[0]!.textContent?.trim()).toBe("composer.queueSteer");
     expect(buttons[1]!.querySelector("svg")?.dataset.icon).toBe("action.delete");
@@ -165,9 +209,42 @@ test("Steer sends the prompt now through the queue's steer path; Delete withdraw
   await act(async () => steer!.click());
   const [, remove] = actions(container, "p-1");
   await act(async () => remove!.click());
-  expect(edits).toEqual([["p-2", { op: "send_now" }]]);
+  // `steer`: acpmux stops a turn its agent cannot steer, so a Steer never only waits for the turn to
+  // end (Lucas, 2026-11-28: Antigravity ran it 85 s later). An agent that steers takes the steer.
+  expect(edits).toEqual([["p-2", { op: "steer" }]]);
   expect(removed).toEqual(["p-1"]);
   expect(container.querySelector('[data-prompt-id="p-1"]')).toBeNull();
+});
+
+test("Steer falls back to send_now when acpmux refuses the steer op (an older acpmux)", async () => {
+  const edits: QueueEdit[] = [];
+  const container = await render(
+    async (_id, edit) => {
+      edits.push(edit);
+      if (edit.op === "steer") throw Object.assign(new Error("op must be ..."), { code: "rpc.invalid_params" });
+      return true;
+    },
+    async () => true,
+  );
+  const [steer] = actions(container, "p-2");
+  await act(async () => steer!.click());
+  await settle();
+  expect(edits).toEqual([{ op: "steer" }, { op: "send_now" }]);
+});
+
+test("a Steer whose answer was lost is not sent again as send_now", async () => {
+  const edits: QueueEdit[] = [];
+  const container = await render(
+    async (_id, edit) => {
+      edits.push(edit);
+      throw Object.assign(new Error("timed out"), { code: "native.timed_out" });
+    },
+    async () => true,
+  );
+  const [steer] = actions(container, "p-2");
+  await act(async () => steer!.click());
+  await settle();
+  expect(edits).toEqual([{ op: "steer" }]);
 });
 
 test("a successful Steer hides its action before the next queue snapshot", async () => {
@@ -179,7 +256,6 @@ test("a successful Steer hides its action before the next queue snapshot", async
   expect(actions(container, "p-2").map((button) => button.dataset.action ?? button.dataset.menu)).toEqual([
     "steer",
     "delete",
-    "queued-more",
   ]);
   await act(async () => {
     actions(container, "p-2")[0]!.click();
@@ -187,24 +263,20 @@ test("a successful Steer hides its action before the next queue snapshot", async
   expect(actions(container, "p-2").map((button) => button.dataset.action ?? button.dataset.menu)).toEqual([
     "steer",
     "delete",
-    "queued-more",
   ]);
   await act(async () => {
     resolve!(true);
     await Promise.resolve();
   });
-  expect(actions(container, "p-2").map((button) => button.dataset.action ?? button.dataset.menu)).toEqual([
-    "delete",
-    "queued-more",
-  ]);
+  expect(actions(container, "p-2").map((button) => button.dataset.action ?? button.dataset.menu)).toEqual(["delete"]);
 });
 
-test("the ⋯ menu holds Edit message and Turn off queueing; Edit message opens the text in its row", async () => {
+test("the right-click menu holds Edit message and Turn off queueing; Edit message opens the text in its row", async () => {
   const container = await render(
     async () => true,
     async () => true,
   );
-  expect(await openMore(container, "p-1")).toEqual(["composer.queueEditMessage", "composer.queueingOff"]);
+  expect(await openMenu(container, "p-1")).toEqual(MENU_P1("composer.queueingOff"));
   await act(async () => menuItem("composer.queueEditMessage").click());
   await settle();
   const field = container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-1"] textarea');
@@ -217,14 +289,14 @@ test("Turn off queueing turns queueing off, and the menu then offers to turn it 
     async () => true,
   );
   expect(queueingOn()).toBe(true);
-  await openMore(container, "p-1");
+  await openMenu(container, "p-1");
   await act(async () => menuItem("composer.queueingOff").click());
   await settle();
   expect(queueingOn()).toBe(false);
-  expect(await openMore(container, "p-1")).toEqual(["composer.queueEditMessage", "composer.queueingOn"]);
+  expect(await openMenu(container, "p-1")).toEqual(MENU_P1("composer.queueingOn"));
 });
 
-test("where the chat opens side chats, the ⋯ menu's Open in side chat asks the prompt there and withdraws it", async () => {
+test("where the chat opens side chats, the right-click menu's Open in side chat asks the prompt there and withdraws it", async () => {
   const container = installDom();
   const asked: [string, string][] = [];
   await act(async () => {
@@ -243,15 +315,66 @@ test("where the chat opens side chats, the ⋯ menu's Open in side chat asks the
       />,
     );
   });
-  expect(await openMore(container, "p-2")).toEqual([
-    "composer.queueEditMessage",
-    "composer.queueSideChat",
-    "composer.queueingOff",
-  ]);
+  expect(await openMenu(container, "p-2")).toEqual(MENU_P2_SIDE);
   await act(async () => menuItem("composer.queueSideChat").click());
   await settle();
   expect(asked).toEqual([["p-2", "second"]]);
   expect(container.querySelector('[data-prompt-id="p-2"]')).toBeNull();
+});
+
+// The app's right-click menu is a native one (ui/nativeMenu.ts): it keeps the actions it opened
+// with. Open in side chat asks the row as it is at the pick, so an edit made meanwhile goes too.
+test("Open in side chat picked from a native menu after the prompt changed asks its new text", async () => {
+  const { installNativeMenu } = await import("../../ui/nativeMenu");
+  const container = installDom();
+  const asked: [string, string][] = [];
+  let answer: (reply: unknown) => void = () => {};
+  installNativeMenu(() => new Promise((resolve) => (answer = resolve)));
+  const draw = (rows: typeof queue) =>
+    root!.render(
+      <ComposerQueue
+        queue={rows}
+        chat="c"
+        t={t}
+        onChange={async () => true}
+        onRemove={async () => true}
+        onSideChat={async (id, prompt) => {
+          asked.push([id, prompt]);
+          return true;
+        }}
+      />,
+    );
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      draw(queue);
+    });
+    await openMenu(container, "p-2");
+    await act(async () => draw([queue[0]!, { ...queue[1]!, prompt: "second, edited" }]));
+    await act(async () => answer({ picked: "side-chat" }));
+    await settle();
+    expect(asked).toEqual([["p-2", "second, edited"]]);
+  } finally {
+    installNativeMenu(null);
+  }
+});
+
+// With no ⋯ button, the right-click menu is the only home of Open in side chat and Turn off
+// queueing: a row reached by the arrows opens it from the keyboard too.
+test("Shift-F10 on a focused row opens its menu", async () => {
+  const container = await render(
+    async () => true,
+    async () => true,
+  );
+  const row = container.querySelector<HTMLElement>('[data-prompt-id="p-1"]')!;
+  row.focus();
+  await act(async () => {
+    row.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }));
+  });
+  await settle();
+  expect([...dom!.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(itemLabel)).toEqual(
+    MENU_P1("composer.queueingOff"),
+  );
 });
 
 test("⌘↩ on a row, held or not, sends nothing and keeps focus on it", async () => {
@@ -331,7 +454,8 @@ test("cancel and edit withdraws a queued prompt and restores its text and images
     );
   });
   const cancel = container.querySelector<HTMLButtonElement>('[data-prompt-id="p-1"] [data-action="cancel-edit"]');
-  expect(cancel?.querySelector("svg")?.dataset.icon).toBe("action.close");
+  // A pencil: the prompt goes back into the composer to be edited.
+  expect(cancel?.querySelector("svg")?.dataset.icon).toBe("action.edit");
   await act(async () => cancel!.click());
   await settle();
   expect(restored).toEqual([
@@ -345,6 +469,37 @@ test("cancel and edit withdraws a queued prompt and restores its text and images
     ],
   ]);
   expect(container.querySelector('[data-prompt-id="p-1"]')).toBeNull();
+});
+
+test("cancel and edit leaves a prompt queued when one of its images cannot be read back", async () => {
+  const restored: string[] = [];
+  const unreadable = [
+    {
+      ...pictured[0]!,
+      images: [pictured[0]!.images![0]!, { ...pictured[0]!.images![1]!, src: undefined }],
+    },
+  ];
+  const container = installDom();
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <ComposerQueue
+        queue={unreadable}
+        chat="c"
+        t={t}
+        onCancelEdit={async (id) => {
+          restored.push(id);
+          return true;
+        }}
+        readImage={async () => undefined}
+      />,
+    );
+  });
+  const cancel = container.querySelector<HTMLButtonElement>('[data-prompt-id="p-1"] [data-action="cancel-edit"]');
+  await act(async () => cancel!.click());
+  await settle();
+  expect(restored).toEqual([]);
+  expect(container.querySelector('[data-prompt-id="p-1"]')).not.toBeNull();
 });
 
 const thumbnails = (container: HTMLElement) => [
@@ -575,11 +730,7 @@ test("a teammate's queued prompt shows their name and offers no action", async (
   expect(edits).toEqual([]);
   expect(removed).toEqual([]);
   // The person's own rows keep their actions.
-  expect(actions(container, "p-1").map((b) => b.dataset.action ?? b.dataset.menu)).toEqual([
-    "steer",
-    "delete",
-    "queued-more",
-  ]);
+  expect(actions(container, "p-1").map((b) => b.dataset.action ?? b.dataset.menu)).toEqual(["steer", "delete"]);
 });
 
 // Every other path to a queue change stays shut on a teammate's row: its right-click opens no menu
@@ -695,6 +846,337 @@ test("an open edit closes, unsaved, when the row turns out to be a teammate's", 
   expect(actions(container, "p-1")).toEqual([]);
 });
 
+// A Save whose bridge call fails. Before acpmux could have it (not connected, a typed refusal) the row is
+// still queued, so the typed text goes back into that row's editor, never to the composer (the prompt would
+// show twice). After a timeout or a closed socket the edit may already be applied: nothing is restored and
+// the next snapshot shows the truth. Either way nothing is left unhandled.
+async function failedSave(error: Record<string, unknown> | "answered-no") {
+  const lost: [string, string][] = [];
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  const container = installDom();
+  const draw = (rows: typeof queue) =>
+    root!.render(
+      <ComposerQueue
+        queue={rows}
+        chat="c"
+        t={t}
+        onChange={() =>
+          error === "answered-no" ? Promise.resolve(false) : Promise.reject(Object.assign(new Error("failed"), error))
+        }
+        onRemove={async () => true}
+        onLost={(text, id) => lost.push([id, text])}
+      />,
+    );
+  await act(async () => {
+    root = createRoot(container);
+    draw(queue);
+  });
+  await startEdit(container, "p-1");
+  const field = container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-1"] textarea')!;
+  await act(async () => {
+    field.value = "first, reworded";
+    field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    field.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  // Two macrotask turns: the rejection settles, then Node reports any one nobody handled.
+  await settle();
+  await settle();
+  process.off("unhandledRejection", onUnhandled);
+  const editor = () => container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-1"] textarea');
+  return { lost, unhandled, editor, redraw: (rows: typeof queue) => act(async () => draw(rows)) };
+}
+
+for (const [name, error] of [
+  ["not connected", { code: "native.not_connected" }],
+  ["refused by the host", { code: "chat.queue.refused" }],
+] as const) {
+  test(`a save that fails before acpmux has it (${name}) reopens the row's editor with the typed text`, async () => {
+    const run = await failedSave(error);
+    expect(run.lost).toEqual([]);
+    expect(run.editor()?.value).toBe("first, reworded");
+    expect(run.unhandled).toEqual([]);
+  });
+}
+
+test("a reopened editor hands its text back to the composer if the row is gone when the queue next draws", async () => {
+  const run = await failedSave({ code: "native.not_connected" });
+  expect(run.editor()?.value).toBe("first, reworded");
+  await run.redraw([queue[1]!]);
+  await settle();
+  expect(run.lost).toEqual([["p-1", "first, reworded"]]);
+  expect(run.editor()).toBeNull();
+});
+
+// Overlapping saves of one row: A is pending, the row is reopened and B is saved, then A fails and B
+// succeeds. A's failure is stale (B superseded it), so it must not reopen A's text: the stale editor would
+// autosave A over B when clicked away.
+test("an older save that fails after a newer save of the same row began does not reopen its text", async () => {
+  const calls: { resolve(ok: boolean): void; reject(error: Error): void }[] = [];
+  const lost: [string, string][] = [];
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  const container = installDom();
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <ComposerQueue
+        queue={queue}
+        chat="c"
+        t={t}
+        onChange={() => new Promise<boolean>((resolve, reject) => calls.push({ resolve, reject }))}
+        onRemove={async () => true}
+        onLost={(text, id) => lost.push([id, text])}
+      />,
+    );
+  });
+  const saveAs = async (text: string) => {
+    await startEdit(container, "p-1");
+    const field = container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-1"] textarea')!;
+    await act(async () => {
+      field.value = text;
+      field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      field.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+  };
+  await saveAs("text A");
+  await saveAs("text B");
+  expect(calls).toHaveLength(2);
+  const editor = () => container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-1"] textarea');
+  expect(editor()).toBeNull();
+  await act(async () => calls[0]!.reject(Object.assign(new Error("not connected"), { code: "native.not_connected" })));
+  await settle();
+  await act(async () => calls[1]!.resolve(true));
+  await settle();
+  await settle();
+  process.off("unhandledRejection", onUnhandled);
+  expect(editor()).toBeNull();
+  expect(lost).toEqual([]);
+  expect(unhandled).toEqual([]);
+});
+
+// Two rows saved, then both calls fail in one batch (one bridge reconnect): the first reopens its editor
+// with its text; the second waits, keeps its text, and reopens when the first editor closes. Neither
+// overwrites the other's recovery, and a waiting row that has gone hands its text to the composer.
+async function twoFailedSaves() {
+  const calls: { reject(error: Error): void }[] = [];
+  const lost: [string, string][] = [];
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  const container = installDom();
+  const draw = (rows: typeof queue) =>
+    root!.render(
+      <ComposerQueue
+        queue={rows}
+        chat="c"
+        t={t}
+        onChange={() => new Promise<boolean>((_, reject) => calls.push({ reject }))}
+        onRemove={async () => true}
+        onLost={(text, id) => lost.push([id, text])}
+      />,
+    );
+  await act(async () => {
+    root = createRoot(container);
+    draw(queue);
+  });
+  const saveAs = async (id: string, text: string) => {
+    await startEdit(container, id);
+    const field = container.querySelector<HTMLTextAreaElement>(`[data-prompt-id="${id}"] textarea`)!;
+    await act(async () => {
+      field.value = text;
+      field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      field.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+  };
+  await saveAs("p-1", "one edited");
+  await saveAs("p-2", "two edited");
+  const notConnected = () => Object.assign(new Error("not connected"), { code: "native.not_connected" });
+  await act(async () => {
+    calls[0]!.reject(notConnected());
+    calls[1]!.reject(notConnected());
+  });
+  await settle();
+  await settle();
+  process.off("unhandledRejection", onUnhandled);
+  const editor = (id: string) => container.querySelector<HTMLTextAreaElement>(`[data-prompt-id="${id}"] textarea`);
+  const escape = (id: string) =>
+    act(async () => {
+      editor(id)!.dispatchEvent(
+        new dom!.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+  return { lost, unhandled, editor, escape, redraw: (rows: typeof queue) => act(async () => draw(rows)) };
+}
+
+test("two saves that fail in one batch each keep their text: the second reopens when the first editor closes", async () => {
+  const run = await twoFailedSaves();
+  expect(run.editor("p-1")?.value).toBe("one edited");
+  expect(run.editor("p-2")).toBeNull();
+  expect(run.lost).toEqual([]);
+  await run.escape("p-1");
+  await settle();
+  expect(run.editor("p-1")).toBeNull();
+  expect(run.editor("p-2")?.value).toBe("two edited");
+  expect(run.lost).toEqual([]);
+  expect(run.unhandled).toEqual([]);
+});
+
+test("a waiting recovery whose row is gone when the editor frees hands its text to the composer", async () => {
+  const run = await twoFailedSaves();
+  await run.redraw([queue[0]!]);
+  await run.escape("p-1");
+  await settle();
+  expect(run.lost).toEqual([["p-2", "two edited"]]);
+  expect(run.editor("p-2")).toBeNull();
+});
+
+// A Save answered "no" after a newer Save of the same row began is stale: it must not hand its
+// superseded text to the composer (the newer save's text is the one that counts).
+test("an older save answered no after a newer save began does not hand its text to the composer", async () => {
+  const calls: { resolve(ok: boolean): void }[] = [];
+  const lost: [string, string][] = [];
+  const container = installDom();
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <ComposerQueue
+        queue={queue}
+        chat="c"
+        t={t}
+        onChange={() => new Promise<boolean>((resolve) => calls.push({ resolve }))}
+        onRemove={async () => true}
+        onLost={(text, id) => lost.push([id, text])}
+      />,
+    );
+  });
+  const saveAs = async (text: string) => {
+    await startEdit(container, "p-1");
+    const field = container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-1"] textarea')!;
+    await act(async () => {
+      field.value = text;
+      field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      field.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+  };
+  await saveAs("text A");
+  await saveAs("text B");
+  await act(async () => calls[0]!.resolve(false));
+  await settle();
+  expect(lost).toEqual([]);
+  await act(async () => calls[1]!.resolve(false));
+  await settle();
+  expect(lost).toEqual([["p-1", "text B"]]);
+});
+
+// p-1's Save fails while its removal is pending (Delete hid it at once) and p-2's editor holds the
+// editor, so p-1's text waits. The row is not gone until acpmux says so: when p-2's editor closes the text
+// stays waiting (nothing goes to the composer); a refused removal brings the row back and the text
+// reopens in its editor, an accepted one hands it to the composer.
+async function failedSaveBehindPendingDelete() {
+  const saves = new Map<string, { reject(error: Error): void }>();
+  const removals: { resolve(ok: boolean): void }[] = [];
+  const lost: [string, string][] = [];
+  const container = installDom();
+  const draw = (rows: typeof queue) =>
+    root!.render(
+      <ComposerQueue
+        queue={rows}
+        chat="c"
+        t={t}
+        onChange={(id) => new Promise<boolean>((_, reject) => saves.set(id, { reject }))}
+        onRemove={() => new Promise<boolean>((resolve) => removals.push({ resolve }))}
+        onLost={(text, id) => lost.push([id, text])}
+      />,
+    );
+  await act(async () => {
+    root = createRoot(container);
+    draw(queue);
+  });
+  const saveAs = async (id: string, text: string) => {
+    await startEdit(container, id);
+    const field = container.querySelector<HTMLTextAreaElement>(`[data-prompt-id="${id}"] textarea`)!;
+    await act(async () => {
+      field.value = text;
+      field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      field.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+  };
+  await saveAs("p-1", "one edited");
+  await saveAs("p-2", "two edited");
+  // Delete p-1 while its Save is pending: hidden at once, its removal awaits acpmux.
+  await act(async () => actions(container, "p-1")[1]!.click());
+  await settle();
+  expect(container.querySelector('[data-prompt-id="p-1"]')).toBeNull();
+  const notConnected = () => Object.assign(new Error("not connected"), { code: "native.not_connected" });
+  await act(async () => saves.get("p-2")!.reject(notConnected()));
+  await settle();
+  await act(async () => saves.get("p-1")!.reject(notConnected()));
+  await settle();
+  const editor = (id: string) => container.querySelector<HTMLTextAreaElement>(`[data-prompt-id="${id}"] textarea`);
+  expect(editor("p-2")?.value).toBe("two edited");
+  await act(async () => {
+    editor("p-2")!.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+  });
+  await settle();
+  return { lost, removals, editor, redraw: (rows: typeof queue) => act(async () => draw(rows)) };
+}
+
+test("a failed save behind a pending delete waits for acpmux's answer; a refused delete reopens its editor", async () => {
+  const run = await failedSaveBehindPendingDelete();
+  expect(run.lost).toEqual([]);
+  expect(run.editor("p-1")).toBeNull();
+  await act(async () => run.removals[0]!.resolve(false));
+  await settle();
+  await settle();
+  expect(run.editor("p-1")?.value).toBe("one edited");
+  expect(run.lost).toEqual([]);
+});
+
+test("a failed save behind a pending delete hands its text to the composer once the delete took", async () => {
+  const run = await failedSaveBehindPendingDelete();
+  expect(run.lost).toEqual([]);
+  await act(async () => run.removals[0]!.resolve(true));
+  await run.redraw([queue[1]!]);
+  await settle();
+  await settle();
+  expect(run.lost).toEqual([["p-1", "one edited"]]);
+  expect(run.editor("p-1")).toBeNull();
+});
+
+for (const [name, error] of [
+  ["timed out", { code: "native.timed_out" }],
+  ["closed", { code: "transport.closed" }],
+  ["failed (a reply lost or malformed after the edit applied)", { code: "native.failed" }],
+] as const) {
+  test(`a save that ${name} may already be applied: nothing is restored or reopened`, async () => {
+    const run = await failedSave(error);
+    expect(run.lost).toEqual([]);
+    expect(run.editor()).toBeNull();
+    expect(run.unhandled).toEqual([]);
+  });
+}
+
+test("a save acpmux answers no to (the prompt already started) hands its text back to the composer", async () => {
+  const run = await failedSave("answered-no");
+  expect(run.lost).toEqual([["p-1", "first, reworded"]]);
+  expect(run.editor()).toBeNull();
+});
+
 // The app's right-click menu is a native one (ui/nativeMenu.ts): it keeps the actions it opened
 // with. Picked after the row turned out to be a teammate's, none runs.
 test("a row menu opened before the row turned out to be a teammate's changes nothing", async () => {
@@ -782,4 +1264,407 @@ test("an edit pulled back while its images load, from a row that turned out a te
   await act(async () => reads.splice(0).forEach((read) => read("data:image/png;base64,QQ==")));
   await settle();
   expect(touched).toEqual([]);
+});
+
+test("messages held by the account's rate limit say when they go in, in the person's own clock", async () => {
+  // Leo, 2026-11-27: "oh it prob steered bc error? idk if we should do that tho": what was sent while
+  // the chat was held says exactly that, never "Steering".
+  const seen: [string, unknown][] = [];
+  const say = ((key: string, values?: unknown) => (seen.push([key, values]), key)) as typeof t;
+  const until = Date.now() + 29 * 60_000;
+  const container = installDom();
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <ComposerQueue
+        queue={queue}
+        chat="c"
+        t={say}
+        heldUntil={until}
+        onChange={async () => true}
+        onRemove={async () => true}
+      />,
+    );
+  });
+  const note = container.querySelector('[data-held-for="rate-limit"]');
+  expect(note?.textContent).toBe("composer.queueHeldUntil");
+  const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(until));
+  expect(
+    seen.some(([key, values]) => key === "composer.queueHeldUntil" && (values as { time: string }).time.length > 0),
+  ).toBe(true);
+  expect(seen.find(([key]) => key === "composer.queueHeldUntil")![1]).toEqual({ time });
+  expect(container.textContent).not.toContain("composer.steering");
+  // A reset already past says nothing.
+  await act(async () => {
+    root!.render(
+      <ComposerQueue
+        queue={queue}
+        chat="c"
+        t={say}
+        heldUntil={Date.now() - 1000}
+        onChange={async () => true}
+        onRemove={async () => true}
+      />,
+    );
+  });
+  expect(container.querySelector('[data-held-for="rate-limit"]')).toBeNull();
+});
+
+test("a prompt sent now that acpmux has not taken yet is an ordinary queued row: no Steering label, no Steer button", async () => {
+  // Leo, 2026-11-27: "this just shouldnt exist tho i think i just said that like it should just be
+  // steered if steered".
+  const container = await render(
+    async () => true,
+    async () => true,
+    [
+      { id: "n-1", prompt: "fix the space thing first", next: true },
+      { id: "n-2", prompt: "then the other one" },
+    ],
+  );
+  expect(container.querySelector(".acpmux-queued-kind")).toBeNull();
+  expect(container.textContent).not.toContain("composer.steering");
+  expect(container.querySelector('[data-prompt-id="n-1"] .acpmux-queued-text')?.textContent).toBe(
+    "fix the space thing first",
+  );
+  expect(actions(container, "n-1").some((b) => b.dataset.action === "steer")).toBe(false);
+  expect(actions(container, "n-2").some((b) => b.dataset.action === "steer")).toBe(true);
+});
+
+test("acpmux's ask to resume a subagent never draws in the composer's queue", async () => {
+  // Leo, 2026-11-24: "why would a user steer or whatever on these? they should be separated out from
+  // the user visible steer ui area." It lists in Session Info's Background tasks (agentSide.ts).
+  const raw =
+    'Your subagent "Cap context cost" (agent id af0cbece62b15d0e1) failed on a transient upstream error (529). Resume it';
+  const container = await render(
+    async () => true,
+    async () => true,
+    [
+      { id: "r-1", prompt: raw, retry: { name: "Cap context cost", agentId: "af0cbece62b15d0e1", error: "529" } },
+      { id: "p-1", prompt: "mine" },
+    ],
+  );
+  expect(container.querySelector('[data-prompt-id="r-1"]')).toBeNull();
+  expect(container.querySelector('[data-prompt-id="p-1"]')).not.toBeNull();
+  expect(container.textContent).not.toContain("agent id");
+});
+
+test("shownText is the prompt for the person's rows, and the resume's label, name and error for acpmux's", () => {
+  expect(shownText({ id: "p", prompt: "hello there" }, t)).toBe("hello there");
+  expect(shownText({ id: "r", prompt: "Your subagent … (agent id x1)", retry: { agentId: "x1" } }, t)).toBe(
+    "composer.queuedSubagentRetry x1",
+  );
+});
+
+// Cancel and edit takes the row back with the text it shows. A Save of the row still out would
+// change that text, and one failing after the row left would restore its own beside it, so cancel and
+// edit waits for the Save's answer: nothing is taken back, and nothing typed is lost or shown twice.
+async function cancelAndEditWhileSaving(slowImages = false) {
+  const saves: { resolve(ok: boolean): void; reject(error: Error): void }[] = [];
+  const reads: ((url: string | undefined) => void)[] = [];
+  const taken: [string, string][] = [];
+  const lost: [string, string][] = [];
+  const first = {
+    ...queue[0]!,
+    ...(slowImages ? { images: [{ id: SHOT_A, mimeType: "image/png", name: "shot.png" }] } : {}),
+  };
+  const container = installDom();
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <ComposerQueue
+        queue={[first, queue[1]!]}
+        chat="c"
+        t={t}
+        readImage={slowImages ? () => new Promise<string | undefined>((resolve) => reads.push(resolve)) : undefined}
+        onChange={() => new Promise<boolean>((resolve, reject) => saves.push({ resolve, reject }))}
+        onRemove={async () => true}
+        onCancelEdit={async (id, text) => {
+          taken.push([id, text]);
+          return true;
+        }}
+        onLost={(text, id) => lost.push([id, text])}
+      />,
+    );
+  });
+  const cancel = () =>
+    container.querySelector<HTMLButtonElement>('[data-prompt-id="p-1"] [data-action="cancel-edit"]')!;
+  const save = async () => {
+    await startEdit(container, "p-1");
+    const field = container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-1"] textarea')!;
+    await act(async () => {
+      field.value = "first, reworded";
+      field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      field.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+  };
+  const editor = () => container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-1"] textarea')?.value ?? null;
+  return { saves, reads, taken, lost, cancel, save, editor };
+}
+
+test("cancel and edit does nothing while a Save of the row is out, and the failed Save's text is not lost", async () => {
+  const run = await cancelAndEditWhileSaving();
+  await run.save();
+  await act(async () => run.cancel().click());
+  await settle();
+  expect(run.taken).toEqual([]);
+  await act(async () => run.saves[0]!.reject(Object.assign(new Error("failed"), { code: "native.not_connected" })));
+  await settle();
+  expect(run.editor()).toBe("first, reworded");
+  expect(run.lost).toEqual([]);
+});
+
+test("cancel and edit works again once the Save is answered", async () => {
+  const run = await cancelAndEditWhileSaving();
+  await run.save();
+  await act(async () => run.saves[0]!.resolve(true));
+  await settle();
+  await act(async () => run.cancel().click());
+  await settle();
+  expect(run.taken).toEqual([["p-1", "first"]]);
+});
+
+test("a Save begun while cancel and edit reads the row's images keeps the row queued", async () => {
+  const run = await cancelAndEditWhileSaving(true);
+  await act(async () => run.cancel().click());
+  await run.save();
+  await act(async () => run.reads.forEach((finish) => finish("data:image/png;base64,QQ==")));
+  await settle();
+  expect(run.taken).toEqual([]);
+  await act(async () => run.saves[0]!.reject(Object.assign(new Error("failed"), { code: "native.not_connected" })));
+  await settle();
+  expect(run.editor()).toBe("first, reworded");
+  expect(run.lost).toEqual([]);
+});
+
+test("a Save begun and answered while cancel and edit reads the row's images keeps the row queued", async () => {
+  const run = await cancelAndEditWhileSaving(true);
+  await act(async () => run.cancel().click());
+  await run.save();
+  await act(async () => run.saves[0]!.reject(Object.assign(new Error("failed"), { code: "native.not_connected" })));
+  await settle();
+  await act(async () => run.reads.forEach((finish) => finish("data:image/png;base64,QQ==")));
+  await settle();
+  expect(run.taken).toEqual([]);
+  expect(run.editor()).toBe("first, reworded");
+  expect(run.lost).toEqual([]);
+});
+
+// A press in the list gives its row focus without scrolling it in whole; the next keyboard focus
+// does scroll it in. A press released where the page never hears it (over another window) ends on the
+// next move with no button down, so keyboard focus scrolls rows in again.
+for (const release of ["none", "a move with no button down"] as const)
+  test(`a row's focus after a press ${release === "none" ? "still held does not scroll the list" : `ended by ${release} scrolls it in whole`}`, async () => {
+    const container = await render(
+      async () => true,
+      async () => true,
+    );
+    // An AbortSignal the page's own window takes (listeners may be added with one).
+    saved.set("AbortController", scope.AbortController);
+    scope.AbortController = dom!.window.AbortController;
+    const list = container.querySelector<HTMLElement>(".acpmux-composer-queue")!;
+    const row = container.querySelector<HTMLElement>('[data-prompt-id="p-2"]')!;
+    // A list 40px tall, the second row 60px down it: below the fold.
+    let scrollTop = 0;
+    Object.defineProperty(list, "clientHeight", { configurable: true, get: () => 40 });
+    Object.defineProperty(list, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (to) => (scrollTop = to),
+    });
+    const box = { top: 60, bottom: 100, left: 0, right: 100, width: 100, height: 40, x: 0, y: 60 };
+    row.getBoundingClientRect = () => ({ ...box, toJSON: () => box }) as DOMRect;
+    await act(async () => {
+      row.dispatchEvent(new dom!.window.MouseEvent("pointerdown", { bubbles: true, button: 0, buttons: 1 }));
+      if (release !== "none")
+        dom!.window.document.body.dispatchEvent(
+          new dom!.window.MouseEvent("pointermove", { bubbles: true, buttons: 0 }),
+        );
+      row.dispatchEvent(new dom!.window.FocusEvent("focusin", { bubbles: true }));
+    });
+    expect(scrollTop).toBe(release === "none" ? 0 : 60);
+  });
+
+test("a prompt listed twice draws one row, and the list carries no summary tooltip", async () => {
+  const container = await render(
+    async () => true,
+    async () => true,
+    [
+      { id: "p-1", prompt: "first" },
+      { id: "p-2", prompt: "second" },
+      { id: "p-1", prompt: "first" },
+    ],
+  );
+  expect(container.querySelectorAll('[data-prompt-id="p-1"]').length).toBe(1);
+  expect(container.querySelectorAll(".acpmux-queued").length).toBe(2);
+  expect(container.querySelector("ol")?.hasAttribute("title")).toBe(false);
+});
+
+test("a thumbnail whose first read failed is read again, not left blank", async () => {
+  let reads = 0;
+  const container = installDom();
+  const first = { ...pictured[0]!, images: [{ ...pictured[0]!.images![0]!, src: undefined }] };
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <ComposerQueue
+        queue={[first]}
+        chat="c"
+        t={t}
+        readImage={async () => {
+          reads += 1;
+          // The first read misses (acpmux paused or slow); the next one answers.
+          return reads === 1 ? undefined : "data:image/png;base64,QQ==";
+        }}
+      />,
+    );
+  });
+  await settle();
+  const slot = () => container.querySelector(".acpmux-queued-image-slot");
+  expect(slot()?.getAttribute("data-thumbnail")).toBe("missing");
+  // The retry's backoff is a real timer: turn the event loop until the second read has answered.
+  await until(() => reads === 2 && !!slot()?.querySelector("img"), actTurn);
+  expect(reads).toBe(2);
+  expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QQ==");
+});
+
+test("when the harness cannot steer mid-turn, the row action says Stop & send while running and Send now while idle", async () => {
+  const edits: [string, QueueEdit][] = [];
+  const container = installDom();
+  const draw = (opts: { running: boolean; canSteer: boolean; hasRunningSubagents: boolean }) =>
+    act(async () => {
+      root = root ?? createRoot(container);
+      root.render(
+        <ComposerQueue
+          queue={queue}
+          chat="c"
+          running={opts.running}
+          canSteer={opts.canSteer}
+          hasRunningSubagents={opts.hasRunningSubagents}
+          t={t}
+          onChange={async (id, edit) => {
+            edits.push([id, edit]);
+            return true;
+          }}
+          onRemove={async () => true}
+        />,
+      );
+    });
+
+  await draw({ running: true, canSteer: false, hasRunningSubagents: false });
+  const [btn] = actions(container, "p-1");
+  expect(btn!.dataset.action).toBe("steer");
+  expect(btn!.dataset.interrupt).toBe("true");
+  expect(btn!.getAttribute("aria-label")).toBe("composer.queueStopAndSend");
+  expect(btn!.getAttribute("aria-keyshortcuts")).toBe("Meta+Enter");
+  expect(btn!.querySelector("span")?.textContent?.trim()).toBe("composer.queueStopAndSend");
+  const hint = btn!.querySelector("kbd.ui-key-hint");
+  expect(hint?.getAttribute("data-keys")).toBe("⌘↩");
+  expect(hint?.textContent).toBe("⌘↩");
+  // What Stop & send stops is its ui/Tooltip, the glass label a title tooltip draws too, not a native title.
+  expect(btn!.hasAttribute("title")).toBe(false);
+  expect(await tooltipOn(btn!)).toBe("composer.queueStopAndSendTooltip");
+
+  // The pointer still on it: running subagents are named too.
+  await draw({ running: true, canSteer: false, hasRunningSubagents: true });
+  const [btnWithSubagents] = actions(container, "p-1");
+  expect(btnWithSubagents).toBe(btn);
+  expect(btnWithSubagents!.hasAttribute("title")).toBe(false);
+  expect(await tooltipOn(btnWithSubagents!)).toBe("composer.queueStopAndSendSubagentsTooltip");
+  const menuItems = await openMenu(container, "p-1");
+  expect(menuItems[0]).toBe("composer.queueStopAndSend");
+  const stopMenuShortcut = dom!.window.document.querySelector('[role="menuitem"] .ui-menu-shortcut kbd.ui-key-hint');
+  expect(stopMenuShortcut?.textContent).toBe("⌘↩");
+
+  // While idle (e.g. queue paused after an error or stop), no turn is running to stop or steer: its
+  // tooltip goes at once, and the button stays the same element.
+  await draw({ running: false, canSteer: false, hasRunningSubagents: true });
+  const [idleNonSteerBtn] = actions(container, "p-1");
+  expect(idleNonSteerBtn).toBe(btn);
+  expect(dom!.window.document.querySelector('[role="tooltip"]')).toBeNull();
+  expect(idleNonSteerBtn!.dataset.interrupt).toBeUndefined();
+  expect(idleNonSteerBtn!.getAttribute("aria-keyshortcuts")).toBeNull();
+  expect(idleNonSteerBtn!.querySelector("kbd.ui-key-hint")).toBeNull();
+  expect(idleNonSteerBtn!.getAttribute("aria-label")).toBe("steer.sendNow");
+  expect(idleNonSteerBtn!.textContent?.trim()).toBe("steer.sendNow");
+  expect(idleNonSteerBtn!.hasAttribute("title")).toBe(false);
+  const idleMenuItems = await openMenu(container, "p-1");
+  expect(idleMenuItems[0]).toBe("steer.sendNow");
+
+  await draw({ running: false, canSteer: true, hasRunningSubagents: false });
+  const [idleSteerBtn] = actions(container, "p-1");
+  expect(idleSteerBtn!.dataset.interrupt).toBeUndefined();
+  expect(idleSteerBtn!.querySelector("kbd.ui-key-hint")).toBeNull();
+  expect(idleSteerBtn!.getAttribute("aria-label")).toBe("steer.sendNow");
+  expect(idleSteerBtn!.hasAttribute("title")).toBe(false);
+  // Its own look, as before: the row's action classes on a native button.
+  expect(idleSteerBtn!.tagName).toBe("BUTTON");
+  expect(idleSteerBtn!.type).toBe("button");
+  expect(idleSteerBtn!.className).toBe("acpmux-queued-action acpmux-queued-steer");
+
+  await act(async () => idleSteerBtn!.click());
+  expect(edits).toEqual([["p-1", { op: "steer" }]]);
+});
+
+test("⌘↩ triggers Stop & send on a focused row and outside editors when non-steering", async () => {
+  const edits: [string, QueueEdit][] = [];
+  const container = installDom();
+  const draw = (opts: { running: boolean; canSteer: boolean }) =>
+    act(async () => {
+      root = root ?? createRoot(container);
+      root.render(
+        <ComposerQueue
+          queue={queue}
+          chat="c"
+          running={opts.running}
+          canSteer={opts.canSteer}
+          t={t}
+          onChange={async (id, edit) => {
+            edits.push([id, edit]);
+            return true;
+          }}
+          onRemove={async () => true}
+        />,
+      );
+    });
+
+  await draw({ running: true, canSteer: false });
+  const row2 = container.querySelector<HTMLElement>('[data-prompt-id="p-2"]')!;
+  row2.focus();
+  // Repeated key does nothing.
+  await act(async () => {
+    row2.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", {
+        key: "Enter",
+        metaKey: true,
+        repeat: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(edits).toEqual([]);
+
+  // Single ⌘↩ on focused row sends that row.
+  await act(async () => {
+    row2.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  await settle();
+  expect(edits).toEqual([["p-2", { op: "steer" }]]);
+
+  // ⌘↩ outside editors (e.g. body) sends the first sendable row (p-1).
+  dom!.window.document.body.focus();
+  await act(async () => {
+    dom!.window.document.body.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  await settle();
+  expect(edits).toEqual([
+    ["p-2", { op: "steer" }],
+    ["p-1", { op: "steer" }],
+  ]);
 });

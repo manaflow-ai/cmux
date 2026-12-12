@@ -201,7 +201,9 @@ when `cmux` is not on the client's `PATH`. Global options go before `mcp`:
 - Mutations carry an idempotency key: the `idempotency_key` argument, else a new
   one. A failed call returns `{error, state, idempotency_key}`: `error` is the
   owner's error unchanged, `state` is `rejected`, `not_run` or `in_progress`. Retry
-  an `in_progress` call with the same key; it cannot apply twice.
+  an `in_progress` call with the same key; it cannot apply twice. An app refusal's
+  `data.state: "rejected"` (the app decided: a pane that cannot split) is `rejected`
+  here too, never `not_run`; `not_run` is a request the owner did not get to.
 - App actions send `action.run` with `wait: true`, `after: "sync"`, `cli: true` and
   `origin: "mcp"`. The app changes the user's focus, selection, shown workspace or key
   window only when the call passes `focus: true` or the action's purpose is focus.
@@ -212,6 +214,21 @@ when `cmux` is not on the client's `PATH`. Global options go before `mcp`:
 - Large reads: a read with an array result and no `limit` of its own answers
   `{items, total, offset, next_offset}` (default 100 items, at most 1000). Every
   result is cut to 256 KiB; a cut page says `truncated` and the next offset.
+
+## Labs: repeat a machine read in the CLI
+
+With Settings > Advanced > Labs > Show Preview Features enabled
+(`labs.previewFeatures: true`), a successful `machine_get` result includes
+`cli`, the shell-quoted command for the same machine metadata read. For example:
+`cmux --json machine machine_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa show`.
+The command preserves explicit socket, session and machine routing and `catalog`.
+This is the first slice of the MCP ergonomics design's CLI replay proposal.
+It adds no mutation, permission or tool. The setting is off by default and is
+read on each call; turning it off removes the extra field immediately. Calls
+without a config file, failed reads, non-UTF-8 socket paths, all-session mode,
+and option-like machine selectors receive no replay line. Other MCP results
+remain unchanged. The command reads current metadata when run; it is not a
+snapshot of the earlier result.
 
 ## Excluded
 

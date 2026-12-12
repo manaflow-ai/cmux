@@ -13,11 +13,11 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SPEC = importlib.util.spec_from_file_location("build_names", HERE.parent / "build_names.py")
-assert SPEC and SPEC.loader
-build_names = importlib.util.module_from_spec(SPEC)
-sys.modules["build_names"] = build_names
-SPEC.loader.exec_module(build_names)
+# Imported by name, never loaded by path: one module object per file, so a test that patches it
+# patches what every other test reads (tests/test_script_module_loads.py).
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(0, str(HERE.parent))
+import build_names  # noqa: E402
 
 VECTORS = json.loads((HERE.parents[2] / "schemas" / "build-identity" / "vectors.json").read_text())
 
@@ -50,7 +50,8 @@ class BuildNamesTests(unittest.TestCase):
     def test_the_real_socket_is_in_the_state_folder_before_its_tmp_link(self):
         tmp = "/tmp/cmux-debug--7c2fab35.sock"
         self.assertEqual(build_names.socket_paths(tmp, "/Users/cmux"),
-                         ["/Users/cmux/.local/state/cmux/cmux-debug--7c2fab35.sock", tmp])
+                         ["/Users/cmux/.local/state/cmux-next/cmux-debug--7c2fab35.sock",
+                          "/Users/cmux/.local/state/cmux/cmux-debug--7c2fab35.sock", tmp])
         # A state path past sun_path keeps the socket at its /tmp name.
         self.assertEqual(build_names.socket_paths(tmp, "/Users/" + "x" * 90), [tmp])
 

@@ -22,15 +22,25 @@ await requireBrowserLane("working-loops-compositor.test.tsx", async () => {
     "pages/shared/desktop.css",
     "agent-session/shared/styles.css",
     "agent-session/acpmux/styles.css",
+    "agent-session/acpmux/conversation/spinner.css",
     "agent-session/acpmux/conversation/conversation.css",
   ]
     .map((file) => readFileSync(path.join(src, file), "utf8"))
     .join("\n");
+  const cadence = new Bun.Transpiler({ loader: "ts" }).transformSync(
+    readFileSync(path.join(src, "agent-session/acpmux/conversation/shimmerCadence.ts"), "utf8"),
+  );
   const START = Date.UTC(2026, 9, 21, 9, 0, 0);
   const markup = renderToStaticMarkup(
     <div>
       <div id="thinking">
-        <Thinking since={START} now={() => START + 18_000} below />
+        <Thinking
+          since={START}
+          doing="Read the Freestyle lanes note; check dispatcher"
+          doingAt={START}
+          now={() => START + 50_000}
+          below
+        />
       </div>
       <span id="ring">
         <Spinner loading />
@@ -80,6 +90,13 @@ await requireBrowserLane("working-loops-compositor.test.tsx", async () => {
             `<head><style>${css}</style></head>` +
             `<body>${markup}</body></html>`,
         );
+        // Static markup does not run ShimmerText's mount effect.
+        await page.addScriptTag({
+          type: "module",
+          content: `${cadence}\nfor (const band of document.querySelectorAll('.cv-shimmer__band')) startShimmerCadence(band);`,
+        });
+        if (reducedMotion === "no-preference")
+          await page.waitForFunction(() => document.querySelector(".cv-shimmer__band.is-shimmer-active"));
         await page.evaluate(
           () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
         );
@@ -136,7 +153,61 @@ await requireBrowserLane("working-loops-compositor.test.tsx", async () => {
             clone.querySelectorAll("[aria-hidden='true']").forEach((node) => node.remove());
             return { text: clone.textContent };
           });
-          expect(read.text).toBe("Thinking");
+          expect(read.text).toBe("Read the Freestyle lanes note; check dispatcher");
+        } finally {
+          await page.close();
+        }
+      });
+
+      // Leo, 2026-11-25: "and the overlap when the glimmer goes to the end". The band (inset 0) took
+      // the whole row as its box, time and all, so the glimmer ran past the words onto "50s" at the
+      // end of each pass. Its box is now the words' own, at every row width and at every point of
+      // the pass.
+      test("the shimmer band stays inside the running label's box, never over its timer", async () => {
+        if (!browser) return;
+        const page = await open("no-preference");
+        try {
+          const measure = await page.evaluate(() => {
+            const row = document.querySelector<HTMLElement>("#thinking .cv-shimmer__row")!;
+            const band = row.querySelector<HTMLElement>(".cv-shimmer__band")!;
+            const label = row.querySelector<HTMLElement>(".cv-thinking")!;
+            const timer = row.querySelector<HTMLElement>(".cv-worked__time")!;
+            const lit = row.querySelector<HTMLElement>(".cv-shimmer__lit")!;
+            const animation = [...document.getAnimations()].find(
+              (entry) => (entry as CSSAnimation).animationName === "cmux-cadenced-shimmer-band",
+            );
+            const duration = animation?.effect?.getTiming().duration;
+            band.style.animation = "none";
+            lit.style.animation = "none";
+            const at = (width: number) => {
+              row.style.width = `${width}px`;
+              row.style.maxWidth = `${width}px`;
+              const words = label.getBoundingClientRect();
+              const time = timer.getBoundingClientRect();
+              // The pass's far end: the band at its last step (125%), clipped by nothing but its box.
+              band.style.transform = "none";
+              const box = band.getBoundingClientRect();
+              return {
+                boxLeft: box.left - words.left,
+                boxRight: box.right - words.right,
+                timeGap: time.left - box.right,
+              };
+            };
+            return {
+              text: lit.textContent,
+              litTime: row.querySelector(".cv-shimmer__lit-time") !== null,
+              slots: [at(600), at(180)],
+              duration,
+            };
+          });
+          expect(measure.text).toBe("");
+          expect(measure.litTime).toBe(false);
+          for (const slot of measure.slots) {
+            expect(slot.boxLeft).toBeCloseTo(0, 1);
+            expect(slot.boxRight).toBeCloseTo(0, 1);
+            expect(slot.timeGap).toBeGreaterThanOrEqual(0);
+          }
+          expect(measure.duration).toBe(1_000);
         } finally {
           await page.close();
         }

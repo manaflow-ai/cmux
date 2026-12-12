@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextFocusUI
 import CmuxNextLayout
 import CmuxNextSidebar
 import CmuxNextTabs
@@ -18,6 +19,7 @@ final class WindowShortcutHints {
     private var held: NSEvent.ModifierFlags?
     private var scrollMonitor: Any?
     private var scrollRefresh: Task<Void, Never>?
+    private var warmedHold = false
 
     init(controller: WindowController) {
         self.controller = controller
@@ -45,6 +47,7 @@ final class WindowShortcutHints {
         guard let controller else { return }
         overlay.frame = controller.root.bounds
         overlay.hints = held.map(hints(held:)) ?? []
+        if held == nil { warmedHold = false } else if !warmedHold, !overlay.hints.isEmpty { warmedHold = true; controller.prewarm.digitHold(targets: overlay.hints.compactMap(\.target)) } // once per hold
     }
 
     /// Content scrolled while chips show: re-place them once the scrolled view has taken the event
@@ -80,8 +83,8 @@ final class WindowShortcutHints {
         }
         var hints: [ShortcutHintOverlayView.Hint] = []
         let sidebar = controller.sidebar.container.sidebarView
-        // One source of truth: the digit Cmd-digit selects (SidebarItemOrder.pick's inverse), for every
-        // sidebar destination drawn (Home, the App Store, collapsed groups, workspace rows).
+        // One source of truth: the digit Cmd-digit selects (SidebarItemOrder.pick's inverse), for every sidebar destination
+        // drawn. A sidebar frame is the row's content, so its chip ends on the one trailing edge with no inset; a rail tick's keeps 2.
         let order = controller.sidebar.model.itemOrder, navigation = SidebarNavigation.settings(controller.services)
         // The thin rail (`sidebar.style` = rail) draws each chip beside its tick.
         let container = controller.sidebar.container, rail = container.railView
@@ -89,10 +92,10 @@ final class WindowShortcutHints {
             ? rail.shortcutHintItemFrames.mapValues { sidebar.convert($0, from: rail) } : sidebar.shortcutHintItemFrames
         for (item, rect) in frames.sorted(by: { $0.value.minY < $1.value.minY }) {
             guard let digit = order.number(for: item, navigation), let text = label("selectWorkspaceByNumber", digit: digit) else { continue }
-            hints.append(.init(text: text, rect: root.convert(rect, from: sidebar), target: Self.target(item)))
+            hints.append(.init(text: text, rect: root.convert(rect, from: sidebar), target: Self.target(item), trailingInset: container.isRailShown ? 2 : 0))
         }
-        for (index, rect) in sidebar.shortcutHintSpaceFrames.enumerated() where index < 9 {
-            if let text = label("space.selectByNumber", digit: index + 1) {
+        for (digit, rect) in sidebar.shortcutHintSpaceFrames {
+            if let text = label("space.selectByNumber", digit: digit) {
                 hints.append(.init(text: text, rect: root.convert(rect, from: sidebar)))
             }
         }
@@ -106,7 +109,7 @@ final class WindowShortcutHints {
                 guard index < 8 || index == order.count - 1 else { continue }
                 let digit = index == order.count - 1 && index >= 8 ? 9 : index + 1
                 guard digit <= 9, let text = label("selectSurfaceByNumber", digit: digit) else { continue }
-                hints.append(.init(text: text, rect: root.convert(rect, from: strip)))
+                hints.append(.init(text: text, rect: root.convert(rect, from: strip), target: "tab:\(id.rawValue)"))
             }
         }
         // Pane navigation: each pane of the focused screen shows its Focus Pane 1…9 key and the key of
@@ -114,7 +117,7 @@ final class WindowShortcutHints {
         if let content = controller.content,
            let focused = content.panes.values.first(where: { $0.paneKey == controller.focus.state.pane }),
            let screen = content.layoutModel.screen(containing: focused.layoutPaneID) {
-            let plan = PaneNavigationHintPlan(order: screen.layout.visualPanes, focused: focused.layoutPaneID) { move in
+            let plan = PaneNavigationHintPlan(order: screen.visualPanes, focused: focused.layoutPaneID) { move in
                 let direction: LayoutDirection? = switch move {
                 case .left: .left
                 case .right: .right
@@ -131,7 +134,8 @@ final class WindowShortcutHints {
         }
         for (action, rect) in [(ActionID(rawValue: "toggleSidebar"), root.sidebarToggleFrame),
                                ("focusHistoryBack", root.historyButtonFrame(.back)),
-                               ("focusHistoryForward", root.historyButtonFrame(.forward))] {
+                               ("focusHistoryForward", root.historyButtonFrame(.forward)),
+                               ("newTab", container.isRailShown ? nil : sidebar.shortcutHintNewButtonFrame.map { sidebar.convert($0, to: nil) })] { // the sidebar's +
             if let rect, let text = label(action) { hints.append(.init(text: text, rect: root.convert(rect, from: nil), row: .titlebar)) }
         }
         return hints
@@ -167,10 +171,9 @@ final class WindowShortcutHints {
 
     #if DEBUG || CMUX_BENCH_HOOKS
     var shownHints: [ShortcutHintOverlayView.Hint] { overlay.hints }
-    /// Shows the chips of a hold without the 0.3 s intentional-hold wait or key-window checks.
-    func debugShow(_ flags: NSEvent.ModifierFlags) {
-        held = flags
-        refresh()
+    /// Shows the chips of a hold (nil: hides them) without the 0.3 s intentional-hold wait or key-window checks.
+    @discardableResult func debugShow(_ flags: NSEvent.ModifierFlags?) -> Bool {
+        held = flags; refresh(); return true
     }
     func debugHold(_ flags: NSEvent.ModifierFlags) async -> Bool {
         guard let monitor, let window = controller?.window else { return false }

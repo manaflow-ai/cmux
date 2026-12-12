@@ -9,6 +9,9 @@
 //!   machine, copying it to `DIR/local/<name>-<hash>` there. The grant is
 //!   kept only after that first copy succeeded. A folder another chat of the
 //!   machine shares with the other mode is refused (`grant_mode_conflict`).
+//!   With `--attach` the copy also joins the chat's folders live ([`attach`]):
+//!   the answer gains `attached` (`applied`, `path`), and a machine that
+//!   cannot add it fails the grant with its reason (the copy stays, unused).
 //! - `sync --socket PATH --machine ID [--session ID]`: each shared folder of
 //!   the machine (of that chat) again. `read`: this Mac's changes go and the
 //!   copy is made this Mac's again; nothing comes back. `write`: the
@@ -38,6 +41,9 @@
 //! one entry per copy, each with its own `ok` and, when false, its
 //! `error_code` (`sync_conflict` with `conflicts`). Unix only, like the link.
 
+use cmux_json::JsonSet as _;
+
+mod attach;
 mod grants;
 mod requests;
 mod uploads;
@@ -49,14 +55,15 @@ use serde_json::{Value, json};
 use self::grants::{Grant, Mode, Store};
 use super::sync_cli::{self, Back};
 
-const USAGE: &str = "usage: cmux link access grant --socket PATH --machine ID --session ID --remote-root DIR [--mode read|write] FOLDER
+const USAGE: &str = "usage: cmux link access grant --socket PATH --machine ID --session ID --remote-root DIR [--mode read|write] [--attach] FOLDER
        cmux link access sync --socket PATH --machine ID [--session ID]
        cmux link access revoke --machine ID --session ID [--socket PATH] (--all | FOLDER)
        cmux link access grants [--machine ID] [--session ID]
        cmux link access request [--socket PATH] [--session ID] [--reason TEXT] [--timeout SECONDS] (PATH | --secret NAME)
-       cmux link access upload --socket PATH --remote-root DIR FILE...
+       cmux link access upload --socket PATH --remote-root DIR [--upload-id ID] FILE...
+       cmux link access upload-cancel --socket PATH --remote-root DIR --upload-id ID
        cmux link access triage --socket PATH --machine ID --session ID [--session ID]...
-       cmux link access answer --socket PATH --machine ID --session ID --request ID [--remote-root DIR] (--allow PATH --target PATH | --always PATH --target PATH --folder DIR | --share-secret NAME | --deny [--reason TEXT])
+       cmux link access answer --socket PATH --machine ID --session ID --request ID [--remote-root DIR] [--attach] (--allow PATH --target PATH | --always PATH --target PATH --folder DIR | --share-secret NAME | --deny [--reason TEXT])
          (--share-secret reads the value from stdin, byte for byte: no newline is removed)";
 
 /// File names that never go from a shared folder (ASCII case folded):
@@ -78,6 +85,8 @@ const SECRET_NAMES: &[&str] = &[
     "credentials",
     "credentials.json",
     "credentials.toml",
+    ".credentials.json",
+    ".claude.json",
     "id_rsa",
     "id_dsa",
     "id_ecdsa",
@@ -99,12 +108,29 @@ const SECRET_SUFFIXES: &[&str] = &[
     ".tfstate",
     ".tfvars",
 ];
+/// Paths (ending a relative path, ASCII case folded) of agent and tool sign-ins that never go: a
+/// project's own `.claude` or `.config` files do.
+const SECRET_PATHS: &[&str] = &[
+    ".codex/auth.json",
+    ".claude/.credentials.json",
+    ".config/gh/hosts.yml",
+    ".docker/config.json",
+];
+/// cmux's sign-in, `.config/<dir>/auth.json`, never goes, in Classic's folder or NEXT's own.
+const CMUX_CONFIG_DIRS: &[&str] = &["cmux", "cmux-next"];
 /// Folders whose files never go from a shared folder.
 const SECRET_FOLDERS: &[&str] =
     &[".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", "gcloud", ".gem", ".cargo"];
 
 /// Whether the file at `relative` (in a shared folder) is a secret file.
-fn is_secret(relative: &str) -> bool {
+pub(super) fn is_secret(relative: &str) -> bool {
+    let folded = relative.to_ascii_lowercase();
+    let ends = |path: &str| folded == path || folded.ends_with(&format!("/{path}"));
+    if SECRET_PATHS.iter().any(|path| ends(path))
+        || CMUX_CONFIG_DIRS.iter().any(|dir| ends(&format!(".config/{dir}/auth.json")))
+    {
+        return true;
+    }
     let mut names = relative.split('/').peekable();
     while let Some(name) = names.next() {
         let lower = name.to_ascii_lowercase();
@@ -153,6 +179,7 @@ struct Args {
     machine: Option<String>,
     session: Option<String>,
     remote_root: Option<String>,
+    upload_id: Option<String>,
     mode: Option<String>,
     all: bool,
     positional: Vec<String>,
@@ -172,6 +199,8 @@ struct Args {
     secret: Option<String>,
     /// `answer --share-secret NAME`: the value comes on stdin.
     share_secret: bool,
+    /// `grant --attach`, `answer --attach`: the copy joins the chat's folders ([`attach`]).
+    attach: bool,
 }
 
 fn parse(args: &[String]) -> Option<Args> {
@@ -197,8 +226,10 @@ fn parse(args: &[String]) -> Option<Args> {
             "--secret" => parsed.secret = Some(rest.next()?.clone()),
             "--share-secret" => parsed.share_secret = true,
             "--remote-root" => parsed.remote_root = Some(rest.next()?.clone()),
+            "--upload-id" => parsed.upload_id = Some(rest.next()?.clone()),
             "--mode" => parsed.mode = Some(rest.next()?.clone()),
             "--all" => parsed.all = true,
+            "--attach" => parsed.attach = true,
             flag if flag.starts_with('-') => return None,
             value => parsed.positional.push(value.to_string()),
         }
@@ -248,8 +279,16 @@ pub(super) fn run(args: &[String]) -> i32 {
         eprintln!("{USAGE}");
         return 64;
     }
+    if args.upload_id.is_some() && !matches!(action.as_str(), "upload" | "upload-cancel") {
+        eprintln!("{USAGE}");
+        return 64;
+    }
     // A machine too old for this action says so before anything changes.
-    if let Some(line) = outdated_line(action, args.socket.as_deref()) {
+    if args.attach && !matches!(action.as_str(), "grant" | "answer") {
+        eprintln!("{USAGE}");
+        return 64;
+    }
+    if let Some(line) = outdated_line(action, args.socket.as_deref(), args.attach) {
         println!("{line}");
         return 1;
     }
@@ -274,7 +313,17 @@ pub(super) fn run(args: &[String]) -> i32 {
                 eprintln!("{USAGE}");
                 return 64;
             };
-            grant(socket, machine, session, &root, mode, Path::new(&positional[0]))
+            grant(socket, machine, session, &root, mode, Path::new(&positional[0])).and_then(
+                |mut granted| {
+                    if args.attach {
+                        let remote = granted["grant"]["remote"].as_str().unwrap_or_default();
+                        let folder = granted["grant"]["folder"].as_str().unwrap_or_default();
+                        let attached = attach::attach(socket, session, remote, Path::new(folder))?;
+                        granted.set("attached", attached);
+                    }
+                    Ok(granted)
+                },
+            )
         }
         ("sync", Args { socket: Some(socket), machine: Some(machine), positional, .. })
             if positional.is_empty() =>
@@ -312,7 +361,23 @@ pub(super) fn run(args: &[String]) -> i32 {
                 eprintln!("{USAGE}");
                 return 64;
             };
-            uploads::upload(socket, &root, positional)
+            uploads::upload_with_id(socket, &root, positional, args.upload_id.as_deref())
+        }
+        (
+            "upload-cancel",
+            Args {
+                socket: Some(socket),
+                remote_root: Some(root),
+                upload_id: Some(id),
+                positional,
+                ..
+            },
+        ) if positional.is_empty() => {
+            let Some(root) = grants::remote_root(root) else {
+                eprintln!("{USAGE}");
+                return 64;
+            };
+            uploads::cancel(socket, &root, id)
         }
         (
             "triage",
@@ -367,6 +432,27 @@ pub(super) fn run(args: &[String]) -> i32 {
                 },
                 args.reason.as_deref(),
             )
+            .map(|mut answered| {
+                if args.attach && answered["outcome"] == "delivered" {
+                    // The machine was answered already: a folder that could not join the chat
+                    // is said beside the delivered answer, never instead of it.
+                    let at = answered["at"].as_str().unwrap_or_default();
+                    let folder_remote = answered["folder_remote"].as_str();
+                    let local = args.folder.as_deref().or(positional.first().map(String::as_str));
+                    if let Some(remote) = attach::answered_folder(at, folder_remote) {
+                        let local = Path::new(local.unwrap_or(remote.as_str()));
+                        let (key, value) = match attach::attach(socket, session, &remote, local) {
+                            Ok(attached) => ("attached", attached),
+                            Err(failure) => (
+                                "attach_error",
+                                json!({"error": failure.error, "error_code": failure.code}),
+                            ),
+                        };
+                        answered.set(key, value);
+                    }
+                }
+                answered
+            })
         }
         _ => {
             eprintln!("{USAGE}");
@@ -375,7 +461,7 @@ pub(super) fn run(args: &[String]) -> i32 {
     };
     match answer {
         Ok(mut line) => {
-            line["ok"] = json!(true);
+            line.set("ok", json!(true));
             println!("{line}");
             0
         }
@@ -393,15 +479,17 @@ pub(super) fn run(args: &[String]) -> i32 {
 /// what `action` needs there ([`super::machine_gate`]). `request` runs on the
 /// machine itself and is never gated, and neither is `revoke`: a revoke
 /// always ends the grants on this Mac, whatever the machine runs.
-fn outdated_line(action: &str, socket: Option<&Path>) -> Option<Value> {
+fn outdated_line(action: &str, socket: Option<&Path>, attach: bool) -> Option<Value> {
     let needed = match action {
         "triage" | "answer" => {
             cmux_tui_core::server::agent_transfer::access_requests::ACCESS_REQUEST_CAPABILITY
         }
-        "grant" | "sync" | "upload" => cmux_tui_core::fs_ops::FS_CAPABILITY,
+        "grant" | "sync" | "upload" | "upload-cancel" => cmux_tui_core::fs_ops::FS_CAPABILITY,
         _ => return None,
     };
-    super::machine_gate::outdated(socket?, &[needed]).map(|outdated| outdated.line())
+    let chat_folders = cmux_tui_core::server::agent_transfer::chat_folders::CHAT_FOLDER_CAPABILITY;
+    let needs: &[&str] = if attach { &[needed, chat_folders] } else { &[needed] };
+    super::machine_gate::outdated(socket?, needs).map(|outdated| outdated.line())
 }
 
 fn grant(
@@ -478,9 +566,9 @@ fn grant(
         && before.remote != grant.remote
     {
         let (removed, _) = forget_copies(&store, Some(socket), &[before]);
-        synced["removed"] = json!(removed);
+        synced.set("removed", json!(removed));
     }
-    synced["grant"] = grant_json(&grant);
+    synced.set("grant", grant_json(&grant));
     Ok(synced)
 }
 
@@ -517,9 +605,9 @@ fn sync(socket: &Path, machine: &str, session: Option<&str>) -> Result<Value, Fa
                         "error": format!("{folder} is no longer the shared folder")}),
         };
         drop(store);
-        entry["folder"] = json!(folder);
-        entry["remote"] = json!(remote);
-        entry["mode"] = json!(mode);
+        entry.set("folder", json!(folder));
+        entry.set("remote", json!(remote));
+        entry.set("mode", json!(mode));
         synced.push(entry);
     }
     Ok(json!({ "synced": synced }))
@@ -559,9 +647,9 @@ fn sync_copy(socket: &Path, folder: &Path, remote: &str, mode: Mode, first: bool
     match sync_cli::push_kept(socket, folder, remote, &keep) {
         Ok(summary) => {
             let mut answer = summary.json();
-            answer["ok"] = json!(true);
+            answer.set("ok", json!(true));
             if !pulled.is_null() {
-                answer["pulled"] = pulled;
+                answer.set("pulled", pulled);
             }
             answer
         }

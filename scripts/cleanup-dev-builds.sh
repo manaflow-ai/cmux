@@ -6,14 +6,16 @@
 #   /tmp/cmux-<tag>/                                       (build scratch)
 #   /tmp/cmux-debug-<tag>.sock                             (control socket)
 #   /tmp/cmux-debug-<tag>.log                              (debug log)
-#   /tmp/cmux-reload-<tag>.log                             (build log)
+#   <user temp>/cmux-reload-logs-<uid>/<tag>.log           (build log: scripts/lib/reload-log-path.sh;
+#                                                           /tmp/cmux-reload-<tag>.log before it moved there)
 #   ~/Library/Application Support/cmux/cmuxd-dev-<tag>.sock (cmuxd socket)
 #
 # This script removes those artifacts for tags that are safe to clean.
 # Safety rules (always on):
 #   - Skip any tag whose `cmux DEV <tag>` app is currently running.
-#   - Skip the tag of the app opened last (~/Library/Application Support/cmux/last-app-cli,
-#     written by the app) and of the most recent reload (/tmp/cmux-last-cli-path, legacy).
+#   - Skip the tag of the app opened last (~/Library/Application Support/cmux-next/last-app-cli,
+#     written by the app; cmux/last-app-cli from an older build) and of the most recent
+#     reload (/tmp/cmux-last-cli-path, legacy).
 # A worktree merely existing on the same name is not treated as a
 # protection. Use --keep TAG when you want to preserve a build whose
 # worktree you still have around, or --older-than DAYS to skip anything
@@ -33,11 +35,14 @@
 #   ./scripts/cleanup-dev-builds.sh --keep sidebar-lazy --keep txtbox --apply
 
 set -euo pipefail
+# shellcheck source=scripts/lib/reload-log-path.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/reload-log-path.sh"
 
 DERIVED_DATA_ROOT="$HOME/Library/Developer/Xcode/DerivedData"
 APP_SUPPORT_DIR="$HOME/Library/Application Support/cmux"
 LAST_CLI_PATH_FILE="/tmp/cmux-last-cli-path"
-LAST_APP_CLI_FILE="$APP_SUPPORT_DIR/last-app-cli"
+LAST_APP_CLI_FILE="$HOME/Library/Application Support/cmux-next/last-app-cli"
+LEGACY_APP_CLI_FILE="$APP_SUPPORT_DIR/last-app-cli"
 
 apply=0
 older_than_days=0
@@ -88,6 +93,7 @@ artifact_paths_for_tag() {
         "/tmp/cmux-${tag}.tar" \
         "/tmp/cmux-debug-${tag}.sock" \
         "/tmp/cmux-debug-${tag}.log" \
+        "$(cmux_reload_log_path "$tag")" \
         "/tmp/cmux-reload-${tag}.log" \
         "$APP_SUPPORT_DIR/cmuxd-dev-${tag}.sock"
 }
@@ -129,7 +135,7 @@ derived_data_mtime_days() {
 # The app's own pointer (plans/cmux-next/version-skew.md) and reload.sh's
 # legacy one each protect their tag.
 active_tags=()
-for pointer in "$LAST_APP_CLI_FILE" "$LAST_CLI_PATH_FILE"; do
+for pointer in "$LAST_APP_CLI_FILE" "$LEGACY_APP_CLI_FILE" "$LAST_CLI_PATH_FILE"; do
     [[ -r "$pointer" && ! -L "$pointer" ]] || continue
     last_path="$(LC_ALL=C head -c 4097 "$pointer" 2>/dev/null | head -n 1 || true)"
     if [[ "$last_path" =~ /cmux-([A-Za-z0-9._-]+)/ ]]; then
@@ -204,8 +210,8 @@ printf 'cleanup-dev-builds  (mode: %s)\n\n' "$([[ $apply -eq 1 ]] && echo APPLY 
 
 if (( ${#plan_skip[@]} > 0 )); then
     printf 'skipping:\n'
-    for entry in "${plan_skip[@]}"; do
-        IFS='|' read -r tag bytes reason <<< "$entry"
+    for entry in ${plan_skip[@]+"${plan_skip[@]}"}; do
+        IFS='|' read -r tag bytes reason < <(printf '%s\n' "$entry")
         printf '  %-40s %10s  (%s)\n' "$tag" "$(human_bytes "$bytes")" "$reason"
     done
     echo
@@ -217,8 +223,8 @@ if (( ${#plan_delete[@]} == 0 )); then
 fi
 
 printf 'would delete:\n'
-for entry in "${plan_delete[@]}"; do
-    IFS='|' read -r tag bytes <<< "$entry"
+for entry in ${plan_delete[@]+"${plan_delete[@]}"}; do
+    IFS='|' read -r tag bytes < <(printf '%s\n' "$entry")
     printf '  %-40s %10s\n' "$tag" "$(human_bytes "$bytes")"
 done
 printf '\ntotal reclaimable: %s across %d tag(s)\n' "$(human_bytes "$total_bytes")" "${#plan_delete[@]}"
@@ -230,8 +236,8 @@ fi
 
 echo
 echo 'applying...'
-for entry in "${plan_delete[@]}"; do
-    IFS='|' read -r tag _ <<< "$entry"
+for entry in ${plan_delete[@]+"${plan_delete[@]}"}; do
+    IFS='|' read -r tag _ < <(printf '%s\n' "$entry")
     while IFS= read -r p; do
         if [[ -e "$p" || -L "$p" ]]; then
             rm -rf -- "$p"

@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
+import { useSeeThroughBlur } from "../../../ui/glass/seeThroughBlur";
+import { chatUnderGlass, summaryGlass } from "../chatUnderGlass";
 import { usePresence } from "../../../ui/presence";
+import { SplitEdge } from "../../../ui/SplitEdge";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import type { AcpmuxRow } from "../model";
@@ -12,19 +15,25 @@ import { chatGallery } from "./chatGallery";
 import { useScrollEdges } from "./scrollEdges";
 import { sessionSummary } from "./sessionSummary";
 import type { SubsessionRow } from "../subagents/subsessions";
-import { SUBSESSION_STATUS, SubagentStatusList, subagentStatus, waitingSubagents } from "./SubagentStatusList";
-import { sessionStatus } from "../inspector/ChildSessionRows";
-import { SubagentSummaryCard } from "../inspector/SubagentSummaryCard";
+import { SubagentStatusList } from "./SubagentStatusList";
+import { CountLine } from "./LiveCount";
+import { SUBSESSION_STATUS, subagentStatus, waitingSubagents } from "./subagentStatusListModel";
+import { sessionStatus } from "../session-info/childSessionRowsModel";
+import { orderedCountParts } from "../session-info/subagentsSectionModel";
 import { sessionRetry } from "../subagents/retryState";
 import { SubagentsTab } from "./SubagentsTab";
+import type { ResumeActions } from "../subagents/ResumeControl";
+import { startedChatsOutsideSubsessions } from "./startedChatsOutsideSubsessions";
 import { SummaryBody, type SummaryChanges } from "./SummaryBody";
 import type { ChatToolsControl } from "./SourcesAddMenu";
 import type { SummaryCardControl } from "./cardState";
-import { backgroundCommands } from "../inspector/processes";
+import { backgroundCommands } from "../session-info/processes";
 import type { SummaryBackgroundTask } from "./sessionSummary";
-import type { ProcessRegistry } from "../inspector/processes";
+import type { ProcessRegistry } from "../session-info/processes";
 import type { WorkflowActions } from "./WorkflowSummary";
 import type { WorkflowSummary } from "./workflow";
+import { EnvironmentSection } from "../session-info/EnvironmentSection";
+import type { ComponentProps } from "react";
 import type { WorkflowCapacitySignal } from "./foldWorkflows";
 
 const NO_SESSIONS: readonly StartedSession[] = [];
@@ -33,20 +42,26 @@ const NO_REGISTRY: ProcessRegistry = { processes: [], listed: false };
 
 const NO_SUBSESSIONS: readonly SubsessionRow[] = [];
 
-/// What the chat has produced so far. A wide pane reserves a quiet right column; a narrow pane
-/// uses a popover that dismisses on outside click or Escape. Folded popovers keep their header line,
-/// with the subagents' live counts. The summary is read from the transcript only while the card is
-/// open, so a live turn pays nothing for it otherwise.
-/// A subagent row shows that subagent (`subagents.onOpen`). The Subagents section's title opens a
-/// Subagents tab beside the Summary (SubagentsTab.tsx), as the ChatGPT desktop app's right pane
-/// does; its close button goes back to the summary.
-/// Background work shows as compact task cards: the chat's background commands (`background`, the
-/// process registry's merged with the transcript's, backgroundWork.ts) keep their description,
-/// running/completed/failed state and Stop affordance, and the chats its agent started (`sessions`)
-/// stay under Subagents. The header's counts include the running ones.
+function SummaryTabLabel({ label }: { label: string }) {
+  return (
+    <span className="acpmux-summary-tab__text">
+      <span>{label}</span>
+      <span className="acpmux-summary-tab__measure" aria-hidden="true">
+        {label}
+      </span>
+    </span>
+  );
+}
+
+/// What the chat has produced so far. A wide pane reserves a quiet right column; a narrow pane uses a popover dismissed by outside click or Escape. Neither has a title row; both start with Environment.
+/// The summary is read from the transcript only while the card is open.
+/// A subagent row shows that subagent (`subagents.onOpen`). The Subagents title opens a Subagents tab beside Summary (SubagentsTab.tsx); its close button returns to Summary.
+/// Background commands (`background`, registry merged with transcript, backgroundWork.ts) show as task cards with state and Stop; started chats (`sessions`) stay under Subagents. Header counts include running ones.
 export function SummaryCard({
   card,
+  environment,
   rows,
+  cwd,
   onOpenOutput,
   onOpenImage,
   changes,
@@ -62,34 +77,36 @@ export function SummaryCard({
   workflows,
   workflowActionsFor,
   workflowCapacity,
-  onOpenWorkflow,
+  onOpenSessionInfo,
 }: {
   card: SummaryCardControl;
+  environment?: ComponentProps<typeof EnvironmentSection>;
   rows: readonly AcpmuxRow[];
+  /// The chat's project folder; Outputs excludes files outside it.
+  cwd?: string;
   onOpenOutput?: (path: string) => void;
-  onOpenImage?: (src: string, alt: string) => void;
-  /// The last turn that edited files, with its counts and files; the Changes rows open its diff,
-  /// or a file's.
+  onOpenImage?: (src: string, alt: string, path?: string) => void;
+  /// The last file-editing turn's counts and files; Changes rows open its diff or a file's.
   changes?: SummaryChanges;
   onOpenChanges?: (path?: string) => void;
   subagents: {
-    /// The subagents' own views (the snapshot's `subagentViews`), for their nested subagents.
+    /// The snapshot's `subagentViews`, for nested subagents.
     views: Record<string, AcpmuxRow[]> | undefined;
     /// The subagent this pane shows, if any.
     current: string | undefined;
-    /// The tool calls the chat's open asks are about (SubagentStatusList.tsx `pendingToolCalls`).
+    /// Tool calls the chat's open asks are about (SubagentStatusList.tsx `pendingToolCalls`).
     asks: ReadonlySet<string>;
     onOpen: (id: string) => void;
-    /// Whether new subagents open in panes of their own, and its switch; none where no pane opens.
+    /// Whether new subagents open in their own panes, and its switch; none where no pane opens.
     autoOpen?: { on: boolean; set: (on: boolean) => void };
+    /// Resume on a stopped subagent's row (subagents/ResumeControl.tsx); none if the chat can't.
+    resume?: ResumeActions;
   };
-  /// The chat's sub-sessions (subagents/subsessions.ts `subsessionRows`), listed after its
-  /// subagents, and how a row opens one's chat beside this one.
+  /// Sub-sessions (subagents/subsessions.ts `subsessionRows`), listed after subagents; a row opens that chat beside this one.
   subsessions?: { rows: readonly SubsessionRow[]; onOpen: (sessionId: string) => void };
   /// Sources' + (Attach files or folders), for a chat on this computer.
   onAttach?: () => void;
-  /// The chat's background commands: the process registry's records, the transcript's tasks still
-  /// running (for the folded header, which reads no summary), and Stop (`_acpmux/process/kill`).
+  /// Background commands: registry records, still-running transcript tasks (for the folded header, which reads no summary), and Stop (`_acpmux/process/kill`).
   background?: ProcessRegistry & {
     running: readonly SummaryBackgroundTask[];
     onStop?: (processId: string) => Promise<unknown>;
@@ -104,18 +121,18 @@ export function SummaryCard({
   workflows?: readonly WorkflowSummary[];
   workflowActionsFor?: (workflow: WorkflowSummary) => WorkflowActions;
   workflowCapacity?: WorkflowCapacitySignal;
-  /// Opens Session Info's Background tasks when the compact card represents workflow-only work.
-  onOpenWorkflow?: () => void;
+  /// Opens a complete Session Info section beside the chat.
+  onOpenSessionInfo?: (section: "subagents" | "tasks") => void;
 }) {
   const t = useT();
   const [gallery, setGallery] = useState(false);
-  /// The Subagents tab: absent until the Subagents title opens it, then shown or behind Summary.
+  /// Subagents tab: absent until its title opens it, then shown or behind Summary.
   const [tab, setTab] = useState<"summary" | "subagents" | undefined>(undefined);
   const shown = card.shown;
-  // The card slides in from the pane's right edge and back out (ui/presence.ts): the inline column
-  // travels its own width inside the pane, the popover a few points. It keeps its content while it
-  // leaves; a second open while it is open changes nothing.
-  const presence = usePresence(shown, "right");
+  // The card slides in from the pane's right edge and out (ui/presence.ts), keeping its content while leaving. A column/popover switch is caused by pane width, not a click, so it plays nothing: no column redrawing as a popover sliding off over the chat (Leo 2026-10-21: "the animation for opening up and closing a
+  // browser on the right side ... especially when you have the chat summary ... it just destroys
+  // the overlay").
+  const presence = usePresence(shown, "right", { snapOn: card.column });
   const drawn = presence.present;
   const open = drawn && !card.collapsed;
   const views = subagents.views;
@@ -123,21 +140,28 @@ export function SummaryCard({
   const asks = subagents.asks;
   const waiting = useMemo(() => (drawn ? waitingSubagents(asks, views) : new Set<string>()), [drawn, asks, views]);
   const galleryRow = useRef<HTMLElement | null>(null);
-  const summary = useMemo(() => (open ? sessionSummary(rows) : undefined), [open, rows]);
+  const summary = useMemo(() => (open ? sessionSummary(rows, undefined, cwd) : undefined), [open, rows, cwd]);
   const galleryCount = useMemo(() => (open ? chatGallery(rows).length : 0), [open, rows]);
+  const subsessionRows = subsessions?.rows ?? NO_SUBSESSIONS;
+  // An open card can hold thousands of started chats and sub-sessions; index IDs once per list change instead of searching per chat.
+  const children = useMemo(
+    () => (drawn ? startedChatsOutsideSubsessions(sessions?.list ?? NO_SESSIONS, subsessionRows) : NO_SESSIONS),
+    [drawn, sessions?.list, subsessionRows],
+  );
   const registry = background ?? NO_REGISTRY;
   const running = background?.running ?? NO_TASKS;
-  // The open card merges the registry with every transcript task; a folded one, the running ones.
+  // Open: registry merged with every transcript task; folded: only the running ones.
   const commands = useMemo(
     () => (shown ? backgroundCommands(registry.processes, summary?.backgroundTasks ?? running, registry.listed) : []),
     [shown, registry.processes, registry.listed, summary, running],
   );
   const panel = useRef<HTMLElement>(null);
+  // The popover floats over the chat, so in a see-through Chromium page the chat under it blurs (ui/glass/seeThroughBlur.ts), as WebKit's backdrop does (Leo 2026-10-30: "I don't like the non-glassness"). The inline column covers nothing.
+  useSeeThroughBlur(panel, drawn && !card.column, chatUnderGlass, summaryGlass);
   const popover = shown && !card.column;
   const edges = useScrollEdges();
   const close = card.close;
-  // Closing the Subagents tab leaves focus on the Subagents title that opened it; on a folded
-  // popover, where that title is not drawn, on the fold button, else on the card itself.
+  // Closing the Subagents tab refocuses its title; on a folded popover (no title), the fold button, else the card.
   const closeTab = () => {
     flushSync(() => setTab(undefined));
     const card = panel.current;
@@ -147,7 +171,7 @@ export function SummaryCard({
       card
     )?.focus();
   };
-  // A tab picked on a folded popover opens it: the tab's content is what the click asks for.
+  // A tab picked on a folded popover opens it.
   const showTab = (next: "summary" | "subagents") => {
     if (!card.column && card.collapsed) card.fold(false);
     setTab(next);
@@ -157,6 +181,9 @@ export function SummaryCard({
     const away = (event: Event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target || panel.current?.contains(target)) return;
+      // Capture runs before a child menu's outside-press handler; let that layer consume the dismissal. Its trigger is this card's though its popup is portalled.
+      if (panel.current?.querySelector('[data-menu][data-popup-open], [aria-haspopup="menu"][aria-expanded="true"]'))
+        return;
       // The card's own menus (Sources' +, SourcesAddMenu.tsx) draw in the page's portal, outside it.
       if (target.closest(".acpmux-summary-button, .acpmux-chat-gallery, .acpmux-summary-menu")) return;
       close();
@@ -175,18 +202,14 @@ export function SummaryCard({
     ".acpmux-summary-menu",
   );
   if (!drawn) {
-    // Keep the inline column's width stable before the first summary row arrives. The rail is
-    // intentionally invisible until it has content, but removing it from the flex row would make
-    // the composer jump sideways when the first subagent or tool result is received.
+    // Keep the column's width stable before the first row arrives: removing the invisible rail from the flex row would make the composer jump sideways.
     return card.reserve ? (
-      <aside className="acpmux-summary-card acpmux-summary-card--reserve" aria-hidden="true" data-placement="inline" />
+      <aside className="acpmux-summary-card acpmux-summary-card--reserve" aria-hidden="true" data-placement="inline">
+        {/* Reserves the dragged width too, so the column never changes width when its rows arrive. */}
+        <SummaryColumnEdge />
+      </aside>
     ) : null;
   }
-  const subsessionRows = subsessions?.rows ?? NO_SUBSESSIONS;
-  // A started chat that is also a sub-session shows once, as its sub-session row.
-  const children = (sessions?.list ?? NO_SESSIONS).filter(
-    (child) => !subsessionRows.some((row) => row.sessionId === child.sessionId),
-  );
   const count = (status: string) =>
     agents.filter((agent) => subagentStatus(agent, waiting) === status).length +
     subsessionRows.filter(
@@ -194,27 +217,29 @@ export function SummaryCard({
         (sessionRetry(session).kind === "retrying" ? SUBSESSION_STATUS.working : SUBSESSION_STATUS[session.state]) ===
         status,
     ).length;
-  // A started chat waiting on the person is counted with the waiting subagents.
+  // Started chats waiting on the person count with waiting subagents.
   const waitingCount = count("waiting") + children.filter((child) => sessionStatus(child) === "waiting").length;
   const runningCommands = commands.filter((command) => command.state === "running").length;
-  // A started chat whose turn runs is a running subagent too: one word, as the tray says.
+  // A started chat whose turn runs is a running subagent too.
   const runningCount = count("running") + children.filter((child) => sessionStatus(child) === "running").length;
-  const counts = [
-    waitingCount > 0 && t("summary.subagents.waiting", { n: waitingCount }),
-    runningCount > 0 && t("summary.subagents.running", { n: runningCount }),
-    runningCommands > 0 && t("turn.working.commands", { n: runningCommands }),
-    count("failed") > 0 && t("summary.subagents.failed", { n: count("failed") }),
-    count("stopped") > 0 && t("summary.subagents.stopped", { n: count("stopped") }),
-    count("done") > 0 && t("summary.subagents.done", { n: count("done") }),
-  ].filter(Boolean);
+  // Running shows its mark and number (LiveCount.tsx); waiting keeps its word; a failure follows (shared order).
+  const counts = orderedCountParts(
+    {
+      waiting: waitingCount,
+      failed: count("failed"),
+      running: runningCount,
+      stopped: count("stopped"),
+      done: count("done"),
+    },
+    t,
+    { after: { running: [runningCommands > 0 && t("turn.working.commands", { n: runningCommands })] } },
+  );
   const title = t("summary.open");
   const foldLabel = card.collapsed ? t("summary.expand") : t("summary.collapse");
   const onSubagents = tab === "subagents";
   const hasSubagents = agents.length > 0 || children.length > 0 || subsessionRows.length > 0;
-  const hasAgentWork = hasSubagents || (workflows?.length ?? 0) > 0;
-  const workflowIds = new Set((workflows ?? []).map((workflow) => workflow.id));
-  const summaryAgents = workflowIds.size > 0 ? agents.filter((agent) => !workflowIds.has(agent.id)) : agents;
-  const hasSummaryDetails = summaryAgents.length + children.length + subsessionRows.length > 0;
+  // SummaryBody draws its own Subagents fallback only when the list above is off screen.
+  const subagentList = hasSubagents || (!card.column && counts.length > 0);
   return (
     <>
       <aside
@@ -223,158 +248,157 @@ export function SummaryCard({
           panel.current = node;
           presence.props.ref(node);
         }}
-        className="acpmux-summary-card"
+        // The popover floats over the chat, so it uses shared glass (ui/glass/glass.css), not the solid popup surface (Leo 2026-10-30: "I don't like the non-glassness"). The inline column keeps the page color.
+        className={card.column ? "acpmux-summary-card" : "ui-glass ui-glass-floats acpmux-summary-card"}
         inert={presence.leaving}
-        // ui-allow: focusable from script only, the last place closing the Subagents tab can leave focus.
+        // ui-allow: script-only focus, the last place closing the Subagents tab can leave focus.
         tabIndex={-1}
         aria-label={title}
         data-placement={card.column ? "inline" : "popover"}
         data-collapsed={!card.column && card.collapsed ? "" : undefined}
       >
-        <div className="acpmux-summary-card__head">
-          {tab && !card.column && (
-            // The popover keeps its fold control beside the tabs, so a narrow pane can still fold it.
-            <button
-              type="button"
-              className="acpmux-summary-card__fold acpmux-summary-card__fold--icon"
-              aria-expanded={!card.collapsed}
-              aria-label={foldLabel}
-              onClick={() => card.fold(!card.collapsed)}
-            >
-              <Icon name={card.collapsed ? "disclosure.collapsed" : "disclosure.expanded"} size={10} />
-            </button>
-          )}
-          {tab ? (
-            // Toggle buttons (aria-pressed), as the gallery's filters are: page code carries no raw roles.
-            <div className="acpmux-summary-tabs">
+        {card.column && <SummaryColumnEdge />}
+        {/* No title row in either placement (Leo: "iv easked so many times to not have titling"): the inline
+            column keeps a head only for its live counts, so it never draws an empty band. */}
+        {(tab || !card.column || counts.length > 0) && (
+          <div className="acpmux-summary-card__head">
+            {tab && !card.column && (
+              // The popover keeps a fold control beside the tabs so a narrow pane can fold it.
               <button
                 type="button"
-                className="acpmux-summary-tab"
-                aria-pressed={!onSubagents}
-                data-selected={onSubagents ? undefined : ""}
-                onClick={() => showTab("summary")}
+                className="acpmux-summary-card__fold acpmux-summary-card__fold--icon"
+                aria-expanded={!card.collapsed}
+                aria-label={foldLabel}
+                onClick={() => card.fold(!card.collapsed)}
               >
-                {t("summary.title")}
+                <Icon name={card.collapsed ? "disclosure.collapsed" : "disclosure.expanded"} size={12} />
               </button>
-              <span className="acpmux-summary-tab" data-closable="" data-selected={onSubagents ? "" : undefined}>
+            )}
+            {tab ? (
+              // Toggle buttons (aria-pressed), like the gallery's filters: page code carries no raw roles.
+              <div className="acpmux-summary-tabs">
                 <button
                   type="button"
-                  className="acpmux-summary-tab__label"
-                  aria-pressed={onSubagents}
-                  onClick={() => showTab("subagents")}
+                  className="acpmux-summary-tab"
+                  aria-pressed={!onSubagents}
+                  data-selected={onSubagents ? undefined : ""}
+                  onClick={() => showTab("summary")}
                 >
-                  {t("summary.subagents")}
+                  <SummaryTabLabel label={t("summary.title")} />
                 </button>
-                <button
-                  type="button"
-                  className="acpmux-summary-tab__close"
-                  aria-label={t("summary.subagents.closeTab")}
-                  onClick={closeTab}
-                >
-                  <Icon name="action.close" size={10} />
-                </button>
+                <span className="acpmux-summary-tab" data-closable="" data-selected={onSubagents ? "" : undefined}>
+                  <button
+                    type="button"
+                    className="acpmux-summary-tab__label"
+                    aria-pressed={onSubagents}
+                    onClick={() => showTab("subagents")}
+                  >
+                    <SummaryTabLabel label={t("summary.subagents")} />
+                  </button>
+                  <button
+                    type="button"
+                    className="acpmux-summary-tab__close"
+                    aria-label={t("summary.subagents.closeTab")}
+                    onClick={closeTab}
+                  >
+                    <Icon name="action.close" size={12} />
+                  </button>
+                </span>
+              </div>
+            ) : card.column ? null : (
+              <button
+                type="button"
+                className="acpmux-summary-card__fold acpmux-summary-card__fold--icon"
+                aria-expanded={!card.collapsed}
+                aria-label={foldLabel}
+                onClick={() => card.fold(!card.collapsed)}
+              >
+                <Icon name={card.collapsed ? "disclosure.collapsed" : "disclosure.expanded"} size={12} />
+              </button>
+            )}
+            {/* The popover has no title row, but folded it keeps the live counts in view (its body, where Subagents
+              carries them, is gone). */}
+            {!tab && (card.column || card.collapsed) && counts.length > 0 && (
+              <span className="acpmux-summary-card__counts">
+                <CountLine parts={counts} />
               </span>
-            </div>
-          ) : card.column ? (
-            <span className="acpmux-summary-card__title">{t("summary.title")}</span>
-          ) : (
-            <button
-              type="button"
-              className="acpmux-summary-card__fold"
-              aria-expanded={!card.collapsed}
-              onClick={() => card.fold(!card.collapsed)}
-            >
-              <Icon name={card.collapsed ? "disclosure.collapsed" : "disclosure.expanded"} size={10} />
-              <span className="acpmux-summary-card__title">{t("summary.title")}</span>
-              {counts.length > 0 && <span className="acpmux-summary-card__counts">{counts.join(" · ")}</span>}
-            </button>
-          )}
-          {!tab && card.column && counts.length > 0 && (
-            <span className="acpmux-summary-card__counts">{counts.join(" · ")}</span>
-          )}
-          {!card.column && (
-            <button
-              type="button"
-              className="acpmux-summary-card__close"
-              aria-label={t("summary.close")}
-              onClick={(event) => {
-                // The button goes with the card: focus moves to the header's summary button.
-                const pane = event.currentTarget.closest(".acpmux-stage");
-                card.close();
-                pane?.querySelector<HTMLElement>(".acpmux-summary-button")?.focus();
-              }}
-            >
-              <Icon name="action.close" size={12} />
-            </button>
-          )}
-        </div>
-        {open && onSubagents && (
-          <div className="acpmux-summary-card__body" ref={edges}>
-            <SubagentsTab agents={agents} waiting={waiting} onOpen={subagents.onOpen} />
+            )}
+            {!card.column && (
+              <button
+                type="button"
+                className="acpmux-summary-card__close"
+                aria-label={t("summary.close")}
+                onClick={(event) => {
+                  // The button goes with the card: focus moves to the header's summary button.
+                  const pane = event.currentTarget.closest(".acpmux-stage");
+                  card.close();
+                  pane?.querySelector<HTMLElement>(".acpmux-summary-button")?.focus();
+                }}
+              >
+                <Icon name="action.close" size={12} />
+              </button>
+            )}
           </div>
         )}
-        {summary && !onSubagents && (
+        {open && onSubagents && (
           <div className="acpmux-summary-card__body" ref={edges}>
+            <section className="acpmux-summary-section" aria-label={t("rail.environment")}>
+              <h3 className="acpmux-summary-title">{t("rail.environment")}</h3>
+              {environment && <EnvironmentSection {...environment} />}
+            </section>
+            <SubagentsTab agents={agents} waiting={waiting} onOpen={subagents.onOpen} resume={subagents.resume} />
+          </div>
+        )}
+        {open && !onSubagents && (
+          <div className="acpmux-summary-card__body" ref={edges}>
+            <section className="acpmux-summary-section" aria-label={t("rail.environment")}>
+              <h3 className="acpmux-summary-title">{t("rail.environment")}</h3>
+              {environment && <EnvironmentSection {...environment} />}
+            </section>
             {/* The subagents, sub-sessions and started chats first: they are what the card follows while a turn runs. */}
-            {hasAgentWork && (
-              <>
-                <SubagentSummaryCard
-                  agents={summaryAgents}
-                  waiting={waiting}
-                  sessions={children}
-                  subsessions={subsessionRows}
-                  workflows={workflows}
-                  onOpen={() => {
-                    // Keep all of the existing detail visible, including started chats and
-                    // sub-sessions which the Subagents tab does not list.
-                    const detail = panel.current?.querySelector<HTMLElement>(
-                      hasSummaryDetails ? ".acpmux-summary-agents" : ".acpmux-workflow",
-                    );
-                    if (!hasSummaryDetails && onOpenWorkflow) return onOpenWorkflow();
-                    const toggle = detail?.querySelector<HTMLButtonElement>(".acpmux-workflow__row");
-                    if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
-                    detail?.scrollIntoView({ block: "nearest" });
-                    detail?.querySelector<HTMLElement>("button:not(:disabled)")?.focus({ preventScroll: true });
-                  }}
-                />
-                {hasSubagents && (
-                  <SubagentStatusList
-                    agents={agents}
-                    waiting={waiting}
-                    current={subagents.current}
-                    onOpen={subagents.onOpen}
-                    autoOpen={agents.length > 0 ? subagents.autoOpen : undefined}
-                    // The tab lists subagents only; a chat with only sub-sessions or started chats has none to show there.
-                    onShowAll={agents.length > 0 ? () => setTab("subagents") : undefined}
-                    subsessions={subsessionRows}
-                    sessions={children}
-                    onOpenSession={sessions?.onOpen ?? subsessions?.onOpen}
-                    stack={agents.length === 0 ? summary.subagents : undefined}
-                  />
-                )}
-              </>
+            {subagentList && (
+              <SubagentStatusList
+                agents={agents}
+                counts={!card.column ? counts : undefined}
+                waiting={waiting}
+                current={subagents.current}
+                onOpen={subagents.onOpen}
+                autoOpen={agents.length > 0 ? subagents.autoOpen : undefined}
+                // The tab lists subagents only, so sub-sessions or started chats alone give nothing to show.
+                // The popover has no title row; this title is its way into the tab.
+                onShowAll={agents.length > 0 ? () => setTab("subagents") : undefined}
+                onOpenInPane={onOpenSessionInfo ? () => onOpenSessionInfo("subagents") : undefined}
+                subsessions={subsessionRows}
+                sessions={children}
+                onOpenSession={sessions?.onOpen ?? subsessions?.onOpen}
+                stack={agents.length === 0 ? summary?.subagents : undefined}
+                resume={subagents.resume}
+              />
             )}
-            <SummaryBody
-              summary={summary}
-              galleryCount={galleryCount}
-              onOpenGallery={() => {
-                galleryRow.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-                setGallery(true);
-              }}
-              changes={changes}
-              onOpenChanges={onOpenChanges}
-              subagents={hasAgentWork ? <></> : undefined}
-              onOpenOutput={onOpenOutput}
-              onAttach={onAttach}
-              tools={tools}
-              commands={commands}
-              onStopCommand={background?.onStop}
-              workflow={workflow}
-              workflowActions={workflowActions}
-              workflows={workflows}
-              workflowActionsFor={workflowActionsFor}
-              workflowCapacity={workflowCapacity}
-            />
+            {summary && (
+              <SummaryBody
+                summary={summary}
+                galleryCount={galleryCount}
+                onOpenGallery={() => {
+                  galleryRow.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                  setGallery(true);
+                }}
+                changes={changes}
+                onOpenChanges={onOpenChanges}
+                subagents={subagentList ? <></> : undefined}
+                onOpenOutput={onOpenOutput}
+                onAttach={onAttach}
+                tools={tools}
+                commands={commands}
+                onStopCommand={background?.onStop}
+                onOpenTasksInPane={onOpenSessionInfo ? () => onOpenSessionInfo("tasks") : undefined}
+                workflow={workflow}
+                workflowActions={workflowActions}
+                workflows={workflows}
+                workflowActionsFor={workflowActionsFor}
+                workflowCapacity={workflowCapacity}
+              />
+            )}
           </div>
         )}
       </aside>
@@ -384,18 +408,32 @@ export function SummaryCard({
           rows={rows}
           onClose={() => {
             setGallery(false);
-            // Back to the Outputs row that opened it (not when the image viewer takes its place).
+            // Back to the Outputs row that opened it (not when the image viewer replaces it).
             queueMicrotask(() => galleryRow.current?.focus());
           }}
           onOpenImage={
             onOpenImage &&
-            ((src, alt) => {
+            ((src, alt, path) => {
               setGallery(false);
-              onOpenImage(src, alt);
+              onOpenImage(src, alt, path);
             })
           }
         />
       )}
     </>
+  );
+}
+
+/// The inline column's left edge, its divider from the chat: drags like a split (ui/SplitEdge.tsx), setting the column width on the shell, where the header's push reads it.
+function SummaryColumnEdge() {
+  return (
+    <SplitEdge
+      side="left"
+      property="--acpmux-summary-column-width"
+      storageKey="cmux.agentPane.summary.width"
+      min={240}
+      max={480}
+      on="parent"
+    />
   );
 }

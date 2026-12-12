@@ -39,6 +39,7 @@ import type {
   VMStatus,
 } from "./drivers";
 import { isProviderId, vmCapabilitiesFor } from "./drivers";
+import { addressReleaseFromMetadata, isAddressReleaseRow, VM_ADDRESS_RELEASE_KEY, type VmAddressRelease } from "./addressRelease";
 import { SANDBOX_VM_IDEMPOTENCY_PREFIX, SANDBOX_VM_MARKER_KEY, isSandboxRunVm } from "../runs/model";
 import {
   VmBillingGateway,
@@ -79,6 +80,7 @@ import {
   VmCreateDisabledError,
   VmCreateFailedError,
   VmCreateInProgressError,
+  VmCreateWaitingError,
   VmDatabaseError,
   VmFreeAccessExpiredError,
   VmFileNotFoundError,
@@ -98,7 +100,6 @@ import {
   VmSnapshotInProgressError,
   VmSnapshotIdempotencyConflictError,
   VmSnapshotQuotaExceededError,
-  VmUsageLimitExceededError,
   VmPlanBudgetExceededError,
   VmGoShapeError,
   VM_MODEL_PLANE_FAILURE_CODES,
@@ -121,10 +122,20 @@ import {
   vmFreeAccessWindowDays,
   type VmResourcePoolPolicy,
 } from "./entitlements";
-import { getGoVmUsage, GO_INCLUDED_VM_HOURS } from "./goUsage";
 import { getPlanBudgetUsage, isBudgetPlanId, type PlanBudgetUsage } from "./planUsage";
-import { GO_PAUSE_INTENT_KEY, pauseGoVm } from "./goPause";
+import { GO_PAUSE_INTENT_KEY } from "./goPause";
 import { networkSlugForTeam, networkSlugForUser, privateNetworkUnavailableReason, resolveOwnerNetwork } from "./privateNetwork";
+import { admitNetworkAddress } from "./networkAdmission";
+import { admitFleetCapacity, alertTeamQuotaUsage, noteProviderStartRefusal } from "./fleetAdmission";
+import {
+  createWaitFromMetadata,
+  createWaitStateForCause,
+  isCreateWaitExpired,
+  nextCreateWait,
+  VM_CREATE_WAIT_EXPIRED_FAILURE_CODE,
+  VM_CREATE_WAIT_MAX_MS,
+  VM_CREATE_WAIT_RETRY_AFTER_SECONDS,
+} from "./createWait";
 import { listTeamMemberIdsWithTimeout, type VmTeamDirectory } from "./teamDirectory";
 import { detachNetworkTunnels } from "./teamNetworkAccess";
 import { isProviderDeletionConfirmed, isProviderIdentityNotFoundError, isProviderNotFoundError } from "./providerErrors";
@@ -177,7 +188,7 @@ import {
   type VmPauseReason,
 } from "./idlePause";
 import { guestAgentUpdatesCommand } from "./guestAgentUpdates";
-import { vmKindForCaller } from "./vmKind";
+import { vmKindForCaller, vmKindForCallerNeedsMembers } from "./vmKind";
 
 export {
   homeVolumeNameForUser,
@@ -195,6 +206,7 @@ export {
   networkSlugForUser,
   networkSlugForTeam,
   readVmTunnel,
+  reapIdleVmNetworks,
   reapStaleVmTunnels,
   renameVmAccessGrant,
   resolveOwnerNetwork,
@@ -513,6 +525,10 @@ export function vmWorkflowExitError(cause: Cause.Cause<VmWorkflowError>): unknow
  */
 export function isRetiredProviderRow(row: Pick<CloudVmRow, "provider">): boolean {
   return !isProviderId(row.provider);
+}
+
+export function countSavedUserVms(userId: string, billingTeamId?: string | null) {
+  return Effect.flatMap(VmRepository, (repo) => repo.countSavedUserVms(userId, billingTeamId));
 }
 
 export function listUserVms(userId: string, billingTeamId?: string | null) {
@@ -1266,6 +1282,53 @@ function existingCreateRetry(
   );
 }
 
+/**
+ * The explicit wait of one create (services/vms/createWait.ts). `expired` is
+ * the terminal failure for a same-key retry whose earlier wait ran out;
+ * `waitOrFail` turns a no-room refusal of an opted-in create into a recorded
+ * wait and a `VmCreateWaitingError`, and passes every other error through.
+ */
+function createWaitScope(
+  repo: VmRepositoryShape,
+  input: Pick<CreateVmInput, "waitForCapacity" | "provider">,
+  idempotencyKey: string | undefined,
+  existingRetry: CloudVmRow | null,
+) {
+  const enabled = !!input.waitForCapacity && !!idempotencyKey && !idempotencyKey.startsWith(SANDBOX_VM_IDEMPOTENCY_PREFIX)
+    && !!repo.recordCreateWait;
+  const previous = enabled && existingRetry && existingRetry.status === "failed"
+    ? createWaitFromMetadata(existingRetry.providerMetadata)
+    : null;
+  const expired = previous && isCreateWaitExpired(previous, Date.now())
+    ? new VmCreateFailedError({
+      idempotencyKey: idempotencyKey ?? "",
+      code: VM_CREATE_WAIT_EXPIRED_FAILURE_CODE,
+      message: `no ${previous.state === "waiting_for_address" ? "private network address" : previous.state === "waiting_for_fleet" ? "fleet machine slot" : "start capacity"} freed within ${Math.round(VM_CREATE_WAIT_MAX_MS / 60_000)} minutes of waiting`,
+    })
+    : null;
+  const waitOrFail = <E>(rowId: string, error: E): Effect.Effect<never, E | VmCreateWaitingError> => {
+    const cause = (error as { cause?: unknown } | null)?.cause;
+    const state = enabled ? createWaitStateForCause(cause) : null;
+    if (!state || !repo.recordCreateWait) return Effect.fail(error);
+    const now = Date.now();
+    const wait = nextCreateWait(state, previous, now);
+    if (isCreateWaitExpired(wait, now)) return Effect.fail(error);
+    return repo.recordCreateWait({ id: rowId, wait }).pipe(
+      Effect.catchAll(() => Effect.succeed(false)),
+      Effect.flatMap((recorded): Effect.Effect<never, E | VmCreateWaitingError> => recorded
+        ? Effect.fail(new VmCreateWaitingError({
+          idempotencyKey: idempotencyKey ?? "",
+          state: wait.state,
+          since: wait.since,
+          deadline: wait.deadline,
+          retryAfterSeconds: VM_CREATE_WAIT_RETRY_AFTER_SECONDS,
+        }))
+        : Effect.fail(error)),
+    );
+  };
+  return { expired, waitOrFail };
+}
+
 /** Return the largest memory request from the create inputs. */
 function requestedCreateMemory(input: { memoryMb?: number; imageSize?: { memoryMb: number }; resourceReservation?: { memoryMb: number } }) {
   return Math.max(input.memoryMb ?? 0, input.imageSize?.memoryMb ?? 0, input.resourceReservation?.memoryMb ?? 0);
@@ -1277,11 +1340,13 @@ function requestedCreateVcpus(input: { imageSize?: { cpu: number }; resourceRese
   return vcpus > 0 ? vcpus : null;
 }
 
-const GO_VM_RESERVATION = { vcpus: 2, memoryMb: 4096, diskMb: 16384 } as const;
-/** Enforce Go's fixed machine shape when a Go allocation is requested. */
+/** Plus shares Pro's per-machine sizes and resize ceilings. */
 function requireGoShape(planId: string | null | undefined, shape: VmResourceReservation | null) {
-  return planId === "go" && (!shape || shape.vcpus !== GO_VM_RESERVATION.vcpus || shape.memoryMb !== GO_VM_RESERVATION.memoryMb || shape.diskMb !== GO_VM_RESERVATION.diskMb)
-    ? Effect.fail(new VmGoShapeError({})) : Effect.void;
+  if (planId !== "go" || !shape) return Effect.void;
+  return requireMemoryPlan(planId, shape.memoryMb, shape.vcpus).pipe(
+    Effect.andThen(shape.diskMb > maxDiskMbForPlan(planId)
+      ? Effect.fail(new VmGoShapeError({})) : Effect.void),
+  );
 }
 
 const MB_PER_GB = 1024;
@@ -1345,7 +1410,7 @@ function requestedCreateDiskMb(input: Pick<Parameters<typeof createVm>[0], "imag
   return (input.resourceReservation ?? vmResourceReservationForCreate({ memoryMb: input.memoryMb, imageSize: input.imageSize })).diskMb;
 }
 
-/** Read and reserve the caller's remaining Go runtime allowance; check the Pro and Max allowances. */
+/** Check Plus machine limits and any enabled Pro or Max allowances. */
 function requirePlanCreate(input: Pick<Parameters<typeof createVm>[0], "billingPlanId" | "userId" | "imageSize" | "resourceReservation" | "memoryMb">) {
   return Effect.gen(function* () {
     if (isBudgetPlanId(input.billingPlanId)) {
@@ -1356,16 +1421,8 @@ function requirePlanCreate(input: Pick<Parameters<typeof createVm>[0], "billingP
       yield* requireGoShape("go", input.resourceReservation ?? (input.imageSize ? {
         vcpus: input.imageSize.cpu, memoryMb: input.imageSize.memoryMb, diskMb: input.imageSize.storageMb,
       } : null));
-      const usage = yield* Effect.tryPromise({
-        try: () => getGoVmUsage(input.userId),
-        catch: (cause) => new VmBillingError({ operation: "go_runtime", cause }),
-      });
-      if (usage && usage.remainingSeconds <= 0) {
-        return yield* Effect.fail(new VmUsageLimitExceededError({ includedHours: GO_INCLUDED_VM_HOURS, usedHours: GO_INCLUDED_VM_HOURS }));
-      }
-      if (!usage) return yield* Effect.fail(new VmBillingError({ operation: "go_runtime", cause: "Go subscription is not active" }));
-      return usage.remainingSeconds;
     }
+    return undefined;
   });
 }
 
@@ -1439,13 +1496,17 @@ type CreateVmInput = {
    * failure is already ignored. Without it the row is written inline.
    */
   readonly deferAfterResponse?: (work: Effect.Effect<void>) => void;
+  /**
+   * Queue instead of failing when the private network has no free address or
+   * the provider has no start capacity (services/vms/createWait.ts). Needs an
+   * idempotency key: the same-key retry is what starts the machine.
+   */
+  readonly waitForCapacity?: boolean;
 };
 
 /** Build the repository reservation and entitlement inputs for a new VM row. */
 function createVmBeginInput(input: CreateVmInput): CreateVmInput & Pick<Parameters<VmRepositoryShape["beginCreate"]>[0], "resourcePool" | "resourcePoolPhase" | "planMaxMemoryMb" | "planMaxVcpus" | "sandboxMarker"> {
-  const resourceReservation = input.resourceReservation ?? (input.billingPlanId === "go"
-    ? GO_VM_RESERVATION
-    : vmResourceReservationForCreate({ memoryMb: input.memoryMb, imageSize: input.imageSize }));
+  const resourceReservation = input.resourceReservation ?? vmResourceReservationForCreate({ memoryMb: input.memoryMb, imageSize: input.imageSize });
   const marker = input.providerMetadata?.[SANDBOX_VM_MARKER_KEY];
   return {
     ...input,
@@ -1494,6 +1555,8 @@ export function createVm(input: CreateVmInput): Effect.Effect<VmEntry, VmWorkflo
     }
     const existingEntry = yield* existingCreateRetry(repo, providers, existingRetry, idempotencyKey);
     if (existingEntry) return existingEntry;
+    const createWait = createWaitScope(repo, input, idempotencyKey, existingRetry);
+    if (createWait.expired) return yield* Effect.fail(createWait.expired);
     let runtimeBudgetSeconds: number | undefined;
     if (!existingRetry || isFailedVmCreate(existingRetry) || existingRetry.status === "destroyed") {
       runtimeBudgetSeconds = yield* requirePlanCreate(input);
@@ -1555,6 +1618,41 @@ export function createVm(input: CreateVmInput): Effect.Effect<VmEntry, VmWorkflo
       }
       const existingWithReservation = yield* ensureExistingMachineReservation(repo, providers, existing, existing.providerVmId);
       return vmEntryFromRow(existingWithReservation);
+    }
+
+    // Free-address admission (networkAdmission.ts): a full network refuses
+    // here, before the credit, the cleanup intent and the provider start, with
+    // the same vm_network_full answer the provider's own refusal maps to.
+    const admission = yield* Effect.either(admitNetworkAddress(repo, providers, {
+      provider: input.provider,
+      userId: input.userId,
+      billingTeamId: input.billingTeamId,
+      network: { providerNetworkId: network.providerNetworkId, cidr: network.cidr, scope: network.scope },
+      vmId: create.vm.id,
+    }));
+    if (Either.isLeft(admission)) {
+      yield* repo.markCreateFailed({
+        id: create.vm.id,
+        code: PROVIDER_CREATE_UNAVAILABLE_FAILURE_CODE,
+        message: errorMessage(admission.left.cause),
+      }).pipe(Effect.catchAll(() => Effect.void));
+      return yield* createWait.waitOrFail(create.vm.id, admission.left);
+    }
+
+    // Fleet admission (fleetAdmission.ts): the provider's start capacity
+    // (a recent placement refusal) and the optional fleet machine cap refuse
+    // here with the provider's capacity answer, before any provider call.
+    if (create.activeBefore !== undefined) {
+      alertTeamQuotaUsage({ provider: input.provider, billingTeamId: input.billingTeamId, activeAfter: create.activeBefore + 1, limit: input.maxActiveVms });
+    }
+    const fleetAdmission = yield* Effect.either(admitFleetCapacity(repo, { provider: input.provider }));
+    if (Either.isLeft(fleetAdmission)) {
+      yield* repo.markCreateFailed({
+        id: create.vm.id,
+        code: PROVIDER_CREATE_UNAVAILABLE_FAILURE_CODE,
+        message: errorMessage(fleetAdmission.left.cause),
+      }).pipe(Effect.catchAll(() => Effect.void));
+      return yield* createWait.waitOrFail(create.vm.id, fleetAdmission.left);
     }
 
     // A failed row may have become retryable between the preflight lookup and
@@ -1619,6 +1717,7 @@ export function createVm(input: CreateVmInput): Effect.Effect<VmEntry, VmWorkflo
         displayName: create.vm.displayName ?? create.vm.slug ?? undefined,
         promptIdentity: vmPromptIdentity(create.vm),
         providerMetadata: { ...create.vm.providerMetadata, ...(input.providerMetadata ?? {}) },
+        customerId: input.billingTeamId ?? input.userId,
         providerCredential: input.providerCredential,
         createCleanupIntent: cleanupIntent.options,
         homeVolume: input.perMachineHome
@@ -1628,12 +1727,13 @@ export function createVm(input: CreateVmInput): Effect.Effect<VmEntry, VmWorkflo
             : undefined,
         runtimeBudgetSeconds,
         memoryMb: input.memoryMb,
-        imageSize: input.imageSize ?? (input.billingPlanId === "go" ? { name: "sm", cpu: 2, memoryMb: 4096, storageMb: 16384 } : undefined),
+        imageSize: input.imageSize,
         edgeRules: materials?.edgeRules,
         networkRules,
         network: { id: network.providerNetworkId, memberIngress: network.memberIngress },
       }),
     ).pipe(
+      Effect.tapError((err) => Effect.sync(() => noteProviderStartRefusal(input.provider, err))),
       Effect.tapError((err) =>
         awaitRequestedEvents.pipe(Effect.andThen(Effect.all([
           revokeModelPlane(input.modelPlane, create.vm.id),
@@ -1659,6 +1759,9 @@ export function createVm(input: CreateVmInput): Effect.Effect<VmEntry, VmWorkflo
           }),
         ], { discard: true })), Effect.catchAll(() => Effect.void))
       ),
+      // A start-capacity refusal left nothing on the provider and the row is
+      // failed and refunded above; an opted-in create waits instead.
+      Effect.catchAll((err) => createWait.waitOrFail(create.vm.id, err)),
     );
 
     yield* markCreateNetworkPolicyApplied(repo, input, create.vm.id);
@@ -1918,9 +2021,7 @@ export function openBaseVm(input: {
     const repo = yield* VmRepository;
     const providers = yield* VmProviderGateway;
     const billing = yield* VmBillingGateway;
-    const resourceReservation = input.billingPlanId === "go"
-      ? GO_VM_RESERVATION
-      : vmResourceReservationForCreate({ imageSize: input.imageSize });
+    const resourceReservation = vmResourceReservationForCreate({ imageSize: input.imageSize });
     const beginInput = {
       ...input,
       planMaxMemoryMb: maxMemoryMbForPlan(input.billingPlanId),
@@ -1974,9 +2075,7 @@ export function resetBaseVm(input: {
       ...input,
       planMaxMemoryMb: maxMemoryMbForPlan(input.billingPlanId),
       planMaxVcpus: maxVcpusForPlan(input.billingPlanId),
-      resourceReservation: input.billingPlanId === "go"
-        ? GO_VM_RESERVATION
-        : vmResourceReservationForCreate({ imageSize: input.imageSize }),
+      resourceReservation: vmResourceReservationForCreate({ imageSize: input.imageSize }),
       ...(isPaidVmPlan(input.billingPlanId)
         ? { resourcePool: resourcePoolPolicyForPlan(input.billingPlanId, input.maxActiveVms) }
         : {}),
@@ -2148,6 +2247,7 @@ function finishBaseCreate(
         displayName: create.vm.slug ?? undefined,
         promptIdentity: vmPromptIdentity(create.vm),
         providerMetadata: { ...create.vm.providerMetadata, ...(input.providerMetadata ?? {}) },
+        customerId: input.billingTeamId ?? input.userId,
         providerCredential: input.providerCredential,
         createCleanupIntent: cleanupIntent.options,
         edgeRules: materials?.edgeRules,
@@ -2303,9 +2403,7 @@ function reopenBaseIfProviderDeleted(
               ...input,
               planMaxMemoryMb: maxMemoryMbForPlan(input.billingPlanId),
               planMaxVcpus: maxVcpusForPlan(input.billingPlanId),
-              resourceReservation: input.billingPlanId === "go"
-                ? GO_VM_RESERVATION
-                : vmResourceReservationForCreate({ imageSize: input.imageSize }),
+              resourceReservation: vmResourceReservationForCreate({ imageSize: input.imageSize }),
               ...(isPaidVmPlan(input.billingPlanId)
                 ? { resourcePool: resourcePoolPolicyForPlan(input.billingPlanId, input.maxActiveVms) }
                 : {}),
@@ -2408,7 +2506,7 @@ export function snapshotVm(input: {
           vcpus: snapshotReservation.vcpus,
           memoryMb: snapshotReservation.memoryMb,
           diskMb: snapshotReservation.diskMb,
-          [CLOUD_REMOTE_AUTH_METADATA_KEY]: cloudRemoteAuthMode(vm.providerMetadata),
+          [CLOUD_REMOTE_AUTH_METADATA_KEY]: cloudRemoteAuthMode(vm.providerMetadata, "trusted-carrier"),
         },
       };
       yield* repo.recordSnapshotUsageEventIfMissing
@@ -2775,6 +2873,11 @@ export function resumeVm(input: {
     if (vm.status === "destroyed") {
       return yield* Effect.fail(new VmNotFoundError({ vmId: input.providerVmId }));
     }
+    // A parked machine has no provider machine to resume; resumeParkedVm
+    // restores it from its snapshot through the create path.
+    if (isAddressReleaseRow(vm)) {
+      return yield* Effect.fail(new VmOperationUnsupportedError({ provider: vm.provider, operation: "resumeParked" }));
+    }
     if (!providers.resume || !providers.getStatus) {
       if (vm.status === "running") return { id: providerVmId, status: "running" } satisfies VmPauseResumeResult;
       return yield* Effect.fail(new VmOperationUnsupportedError({ provider: vm.provider, operation: "resume" }));
@@ -2859,7 +2962,7 @@ type SnapshotProviderResources = {
  * Preserve a durable reservation as a floor, while repairing legacy snapshots
  * from provider-confirmed dimensions and failing closed for missing fields.
  */
-function snapshotResourceReservation(
+export function snapshotResourceReservation(
   providerMetadata: Record<string, unknown> | null | undefined,
   providerResources: SnapshotProviderResources | null,
 ): VmResourceReservation {
@@ -2903,6 +3006,10 @@ export function restoreVm(input: {
   readonly provider: ProviderId;
   readonly snapshotId: string;
   readonly idempotencyKey?: string;
+  /** Same contract as createVm: queue at a full network instead of failing. */
+  readonly waitForCapacity?: boolean;
+  /** Read the snapshot's recorded shape on every plan, not only paid ones (parked restores). */
+  readonly readOwnedSnapshotShape?: boolean;
   /** Work to run after the route answers (the guest vm-kind write); detached when absent. */
   readonly deferAfterResponse?: (work: Effect.Effect<void>) => void;
   /** Same contract as createVm: the restored machine gets its own token and edge rule. */
@@ -2923,7 +3030,9 @@ export function restoreVm(input: {
       return yield* Effect.fail(new VmSnapshotNotFoundError({ snapshotId: input.snapshotId }));
     }
     let snapshotReservation: VmResourceReservation | null = null;
-    if (isPaidVmPlan(input.billingPlanId) && repo.ownedSnapshotResourceReservation) {
+    // A parked machine's restore reads the shape the park recorded on every
+    // plan; without it the plan check has no memory to compare and refuses.
+    if ((isPaidVmPlan(input.billingPlanId) || input.readOwnedSnapshotShape) && repo.ownedSnapshotResourceReservation) {
       snapshotReservation = yield* repo.ownedSnapshotResourceReservation({
         userId: input.userId,
         billingTeamId: input.billingTeamId,
@@ -2931,14 +3040,7 @@ export function restoreVm(input: {
         snapshotId: input.snapshotId,
       });
     }
-    const resourceReservation = input.billingPlanId === "go" ? snapshotReservation ?? undefined : isPaidVmPlan(input.billingPlanId)
-      ? restoreResourceReservation(snapshotReservation ?? {
-        ...legacyPoolReservationForPlan(input.billingPlanId),
-        // A snapshot event written before resource metadata existed has no
-        // trustworthy shape. Claim the provider maximum and maximum disk size.
-        diskMb: VM_DISK_MB_MAX,
-      })
-      : undefined;
+    const resourceReservation = restoreReservationForPlan(input.billingPlanId, snapshotReservation);
     const existingRetry = input.idempotencyKey?.trim() && repo.findCreateByIdempotencyKey
       ? yield* repo.findCreateByIdempotencyKey({ billingTeamId: input.billingTeamId, idempotencyKey: input.idempotencyKey.trim() })
       : null;
@@ -2966,6 +3068,7 @@ export function restoreVm(input: {
       ...(resourceReservation ? { memoryMb: resourceReservation.memoryMb } : {}),
       idempotencyKey: input.idempotencyKey,
       origin: "restore",
+      ...(input.waitForCapacity ? { waitForCapacity: true } : {}),
       providerMetadata: { [CLOUD_REMOTE_AUTH_METADATA_KEY]: snapshotRemoteAuthMode },
       ...(resourceReservation ? { resourceReservation } : {}),
       modelPlane: input.modelPlane,
@@ -2973,6 +3076,92 @@ export function restoreVm(input: {
       timing: input.timing,
       deferAfterResponse: input.deferAfterResponse,
     });
+  });
+}
+
+/** The reservation a restore claims: Go takes the snapshot's recorded shape, a paid plan that shape or the maximum, others none. */
+function restoreReservationForPlan(
+  billingPlanId: string,
+  snapshotReservation: VmResourceReservation | null,
+): VmResourceReservation | undefined {
+  if (billingPlanId === "go") return snapshotReservation ?? undefined;
+  if (!isPaidVmPlan(billingPlanId)) return undefined;
+  return restoreResourceReservation(snapshotReservation ?? {
+    ...legacyPoolReservationForPlan(billingPlanId),
+    // A snapshot event written before resource metadata existed has no
+    // trustworthy shape. Claim the provider maximum and maximum disk size.
+    diskMb: VM_DISK_MB_MAX,
+  });
+}
+
+/** Restore key of a parked row: every retry of its resume is the same create. */
+export function parkedRestoreIdempotencyKey(vmId: string): string {
+  return `park-restore:${vmId}`;
+}
+
+/**
+ * Resume a parked machine (addressRelease.ts): restore its snapshot through
+ * restoreVm, so admission, `waiting_for_address` and the model-plane wiring
+ * are the normal create's, then retire the parked row with a pointer to its
+ * successor. The retry of a waiting resume reuses the same create key.
+ */
+export function resumeParkedVm(input: {
+  readonly userId: string;
+  readonly billingCustomerType: BillingCustomerType;
+  readonly billingTeamId: string;
+  readonly billingPlanId: string;
+  readonly maxActiveVms: number | null;
+  readonly teamIds?: readonly string[];
+  readonly providerVmId: string;
+  readonly provider?: ProviderId;
+  readonly waitForCapacity?: boolean;
+  readonly modelPlane?: VmModelPlaneProvisioner;
+  readonly teamDirectory?: VmTeamDirectory;
+  readonly deferAfterResponse?: (work: Effect.Effect<void>) => void;
+  readonly now?: () => number;
+}) {
+  return Effect.gen(function* () {
+    const repo = yield* VmRepository;
+    const vm = yield* requireUserVm(input);
+    const release = addressReleaseFromMetadata(vm.providerMetadata);
+    if (!release || release.state !== "parked" || !repo.writeAddressRelease) {
+      return yield* Effect.fail(new VmOperationUnsupportedError({ provider: vm.provider, operation: "resumeParked" }));
+    }
+    const entry = yield* restoreVm({
+      userId: input.userId,
+      billingCustomerType: input.billingCustomerType,
+      billingTeamId: input.billingTeamId,
+      billingPlanId: input.billingPlanId,
+      maxActiveVms: input.maxActiveVms,
+      provider: vm.provider,
+      snapshotId: release.snapshotId,
+      idempotencyKey: parkedRestoreIdempotencyKey(vm.id),
+      readOwnedSnapshotShape: true,
+      waitForCapacity: input.waitForCapacity,
+      modelPlane: input.modelPlane,
+      teamDirectory: input.teamDirectory,
+      deferAfterResponse: input.deferAfterResponse,
+    });
+    const restored: VmAddressRelease = {
+      ...release,
+      state: "restored",
+      successorProviderVmId: entry.providerVmId,
+      restoredAt: (input.now ?? Date.now)(),
+    };
+    yield* repo.writeAddressRelease({
+      id: vm.id,
+      providerVmId: vm.providerVmId ?? input.providerVmId,
+      fromStatus: "paused",
+      fromState: "parked",
+      release: restored,
+      toStatus: "destroyed",
+    });
+    // The parked machine's model-plane token lives on in its snapshot; the
+    // successor has its own, so the old one is revoked.
+    if (input.modelPlane) {
+      yield* Effect.tryPromise(() => input.modelPlane!.revoke(vm.id)).pipe(Effect.catchAll(() => Effect.void));
+    }
+    return entry;
   });
 }
 
@@ -3316,7 +3505,7 @@ export function forkVm(input: {
             providerMetadata: {
               ...source.providerMetadata,
               ...(handle.providerMetadata ?? {}),
-              [CLOUD_REMOTE_AUTH_METADATA_KEY]: cloudRemoteAuthMode(source.providerMetadata),
+              [CLOUD_REMOTE_AUTH_METADATA_KEY]: cloudRemoteAuthMode(source.providerMetadata, "trusted-carrier"),
             },
           }),
         );
@@ -3399,7 +3588,7 @@ export function forkVm(input: {
       idempotencyKey: input.idempotencyKey,
       origin: "fork",
       providerMetadata: {
-        [CLOUD_REMOTE_AUTH_METADATA_KEY]: cloudRemoteAuthMode(source.providerMetadata),
+        [CLOUD_REMOTE_AUTH_METADATA_KEY]: cloudRemoteAuthMode(source.providerMetadata, "trusted-carrier"),
       },
       modelPlane: input.modelPlane,
       ...(sourceNetworkPolicy ? { networkPolicy: sourceNetworkPolicy } : {}),
@@ -3860,6 +4049,9 @@ function applyObservedProviderStatus(
   },
 ): Effect.Effect<boolean, VmDatabaseError> {
   return Effect.gen(function* () {
+    // A parked machine has no provider machine by design (addressRelease.ts).
+    // Reading that as gone would retire the row and lose its snapshot pointer.
+    if (isAddressReleaseRow(vm)) return false;
     const status = input.forceStatus ?? observedDbStatus(input.providerStatus);
     const usageEvent: VmUsageEventInput | undefined = status === "destroyed"
       ? {
@@ -3910,7 +4102,7 @@ function reconcileObservedProviderStatus(
 ): Effect.Effect<ProviderStatusReconcileOutcome | "unexpected_wake", never> {
   return Effect.gen(function* () {
     const providerVmId = vm.providerVmId;
-    if (!providerVmId || isRetiredProviderRow(vm)) return "skipped" as const;
+    if (!providerVmId || isRetiredProviderRow(vm) || isAddressReleaseRow(vm)) return "skipped" as const;
     const providerStatus = yield* getStatus(vm.provider, providerVmId).pipe(
       Effect.catchAll((err) =>
         isProviderMachineGone(vm.provider, err)
@@ -4111,46 +4303,20 @@ function resumeAfterLostRace(
   });
 }
 
-/** False when the Go allowance is used up, so the machine stays paused. */
+/** Clear any legacy cap before giving a Plus machine back after a race. */
 function restoreGoRuntimeBudget(
   providers: VmProviderGatewayShape,
   vm: CloudVmRow,
   providerVmId: string,
 ): Effect.Effect<boolean, never> {
-  return Effect.gen(function* () {
-    const usage = yield* Effect.tryPromise(() => getGoVmUsage(vm.userId)).pipe(Effect.either);
-    if (usage._tag === "Left") {
-      yield* Effect.logWarning("Could not read Go usage for a machine a re-pause raced", {
-        event: "cloud_vm.repause_race.go_usage_unreadable",
-        vmId: vm.id,
-        providerVmId,
-        cause: usage.left,
-      });
-      return true;
-    }
-    if (usage.right && usage.right.remainingSeconds <= 0) {
-      yield* Effect.logWarning("Left a raced Go machine paused: its allowance is used up", {
-        event: "cloud_vm.repause_race.go_allowance_exhausted",
-        vmId: vm.id,
-        providerVmId,
-      });
-      return false;
-    }
-    const remainingSeconds = usage.right?.remainingSeconds ?? null;
-    yield* Effect.gen(function* () {
-      yield* setRuntimeBudget(providers, vm, providerVmId, remainingSeconds);
-    }).pipe(
-      Effect.timeout(PAUSE_OPERATION_TIMEOUT_MS),
-      Effect.tapError((cause) => Effect.logWarning("Could not restore the runtime budget of a machine a re-pause raced", {
-        event: "cloud_vm.repause_race.go_budget_failed",
-        vmId: vm.id,
-        providerVmId,
-        cause,
-      })),
-      Effect.catchAll(() => Effect.void),
-    );
-    return true;
-  });
+  return setRuntimeBudget(providers, vm, providerVmId, null).pipe(
+    Effect.timeout(PAUSE_OPERATION_TIMEOUT_MS),
+    Effect.tapError((cause) => Effect.logWarning("Could not clear the runtime cap of a machine a re-pause raced", {
+      event: "cloud_vm.repause_race.go_budget_failed", vmId: vm.id, providerVmId, cause,
+    })),
+    Effect.catchAll(() => Effect.void),
+    Effect.as(true),
+  );
 }
 
 function boundedVmStatusReconcileLimit(limit: number | undefined): number {
@@ -4236,7 +4402,12 @@ function waitForRunningOutcome(
   });
 }
 
-function setRuntimeBudget(providers: VmProviderGatewayShape, vm: CloudVmRow, vmId: string, seconds: number | null) {
+function setRuntimeBudget(
+  providers: VmProviderGatewayShape,
+  vm: CloudVmRow,
+  vmId: string,
+  seconds: number | null,
+): Effect.Effect<void, VmProviderOperationError | VmOperationUnsupportedError> {
   if (!providers.setRuntimeBudget) return Effect.fail(new VmOperationUnsupportedError({ provider: vm.provider, operation: "runtime limits" }));
   return providers.setRuntimeBudget(vm.provider, vmId, seconds);
 }
@@ -4265,9 +4436,7 @@ function resumeUntilRunning(
     const resume = providers.resume;
     if (!resume) return;
     if (vm.billingPlanId === "go") {
-      const usage = yield* Effect.tryPromise({ try: () => getGoVmUsage(vm.userId), catch: (cause) => new VmBillingError({ operation: "go_runtime", cause }) });
-      if (usage && usage.remainingSeconds <= 0) return yield* Effect.fail(new VmUsageLimitExceededError({ includedHours: 40, usedHours: 40 }));
-      yield* setRuntimeBudget(providers, vm, providerVmId, usage?.remainingSeconds ?? null);
+      yield* setRuntimeBudget(providers, vm, providerVmId, null);
     } else {
       yield* requirePlanBudget(vm.billingPlanId, vm.userId, null);
     }
@@ -4402,19 +4571,14 @@ function preflightResumeIfSuspended(
   options: ResumePreflightOptions = {},
 ): Effect.Effect<boolean, VmWorkflowError> {
   return Effect.gen(function* () {
+    // Parking or parked (addressRelease.ts): the provider machine is being or
+    // has been removed on purpose. Never probe it and retire the row.
+    if (isAddressReleaseRow(vm)) {
+      return yield* Effect.fail(new VmOperationUnsupportedError({ provider: vm.provider, operation: "resumeParked" }));
+    }
     const getStatus = providers.getStatus;
     const resume = providers.resume;
     if (!getStatus || !resume) return false;
-    if (vm.billingPlanId === "go") {
-      const usage = yield* Effect.tryPromise({
-        try: () => getGoVmUsage(vm.userId),
-        catch: (cause) => new VmBillingError({ operation: "go_runtime", cause }),
-      });
-      if (usage && usage.remainingSeconds <= 0) {
-        yield* pauseGoVm(repo, providers, vm, providerVmId, usage.usedSeconds);
-        return yield* Effect.fail(new VmUsageLimitExceededError({ includedHours: GO_INCLUDED_VM_HOURS, usedHours: GO_INCLUDED_VM_HOURS }));
-      }
-    }
     const forceProviderProbe = options.forceProviderProbe === true;
     // A passive/exec path can trust the row and let the provider operation
     // perform its own wake. User-open paths opt into a live probe because a
@@ -5352,9 +5516,6 @@ export function resizeVm(input: {
     const providers = yield* VmProviderGateway;
     let vm = yield* requireAccessibleUserVm({ ...input, callerPlanId: input.billingPlanId });
     const planId = input.billingPlanId ?? vm.billingPlanId ?? "free";
-    if (planId === "go" && ((input.storageMb ?? 0) > 16 * 1024 || (input.cpu ?? 0) > 2 || (input.memoryMb ?? 0) > 4 * 1024)) {
-      return yield* Effect.fail(new VmGoShapeError({}));
-    }
     for (const [resource, requested, max] of [
       ["cpu", input.cpu, maxVcpusForPlan(planId)],
       ["memory", input.memoryMb, maxMemoryMbForPlan(planId)],
@@ -5808,11 +5969,14 @@ export function openVmCmuxRemote(input: {
   /** Runs best-effort guest work after the response (the route passes `runAfterResponse`). */
   readonly deferAfterResponse?: (work: Effect.Effect<void>) => void;
   readonly modelPlane?: VmModelPlaneRevoker;
+  /** Reads the owner team's members for the caller's `vmKind` (see callerVmKind). */
+  readonly teamDirectory?: VmTeamDirectory;
 }) {
   return Effect.gen(function* () {
     const repo = yield* VmRepository;
     const providers = yield* VmProviderGateway;
     const vm = yield* requireAccessibleUserVm(input);
+    const vmKind = yield* Effect.fork(callerVmKind(vm, input.userId, input.teamDirectory));
     const supportedTransports = providers.attachTransports?.(vm.provider);
     if (supportedTransports && !supportedTransports.includes("cmux-remote")) {
       return yield* Effect.fail(new VmAttachTransportUnsupportedError({
@@ -5887,7 +6051,7 @@ export function openVmCmuxRemote(input: {
       yield* scheduleGuestAgentUpdates(providers, vm, "latest", input.deferAfterResponse);
     }
     // The caller's own sandbox opt-out reads this; see vmKindForCaller.
-    return { ...endpoint, vmKind: vmKindForCaller(vm, input.userId) };
+    return { ...endpoint, vmKind: yield* Fiber.join(vmKind) };
   });
 }
 
@@ -5983,7 +6147,26 @@ type OpenAttachEndpointInput = {
   /** Caller's CURRENT billing plan; used for the free access window. */
   readonly callerPlanId?: string | null;
   readonly modelPlane?: VmModelPlaneRevoker;
+  /** Reads the owner team's members for the caller's `vmKind` (see callerVmKind). */
+  readonly teamDirectory?: VmTeamDirectory;
 };
+
+/**
+ * The caller's `vmKind` for `vm` (vmKindForCaller). Stack is asked for the
+ * owner team's members only when the answer depends on them (a machine the
+ * caller created on a Stack team), with a bounded membership read. With no
+ * directory, or a failed or timed-out read, the list is unknown
+ * and the answer is `team`. The routes start it as soon as the machine is
+ * known, so the read overlaps the endpoint open.
+ */
+function callerVmKind(vm: CloudVmRow, userId: string, directory: VmTeamDirectory | undefined) {
+  if (!directory || !vmKindForCallerNeedsMembers(vm, userId)) {
+    return Effect.succeed(vmKindForCaller(vm, userId));
+  }
+  return listTeamMemberIdsWithTimeout(directory, vm.ownerTeamId).pipe(
+    Effect.map((members) => vmKindForCaller(vm, userId, members)),
+  );
+}
 
 export function openAttachEndpoint(input: OpenAttachEndpointInput) {
   return Effect.gen(function* () {
@@ -6143,6 +6326,7 @@ function openAttachEndpointResult(input: OpenAttachEndpointInput) {
     const repo = yield* VmRepository;
     const providers = yield* VmProviderGateway;
     const vm = yield* requireAccessibleUserVm(input);
+    const vmKind = yield* Effect.fork(callerVmKind(vm, input.userId, input.teamDirectory));
     // A provider that only runs the cmux-tui daemon cannot serve the legacy
     // websocket/SSH attach at all; say so before waking or mutating anything.
     const requestedTransport = input.transport ?? "websocket";
@@ -6234,7 +6418,7 @@ function openAttachEndpointResult(input: OpenAttachEndpointInput) {
         },
       })
       : undefined;
-    return { endpoint, session, vmKind: vmKindForCaller(vm, input.userId) };
+    return { endpoint, session, vmKind: yield* Fiber.join(vmKind) };
   });
 }
 
@@ -6265,14 +6449,12 @@ export function requireAccessibleUserVm(input: ExistingVmAccessInput) {
     }
     if (vm.providerMetadata[GO_PAUSE_INTENT_KEY] != null) {
       const repo = yield* VmRepository;
+      if (!repo.mergeProviderMetadata) return yield* Effect.fail(new VmDatabaseError({ operation: "cancel_go_pause", cause: "Durable metadata writes are unavailable" }));
       if (vm.billingPlanId === "go") {
         const providers = yield* VmProviderGateway;
-        yield* pauseGoVm(repo, providers, vm, input.providerVmId);
-        vm = { ...vm, status: "paused" };
-      } else {
-        if (!repo.mergeProviderMetadata) return yield* Effect.fail(new VmDatabaseError({ operation: "cancel_go_pause", cause: "Durable metadata writes are unavailable" }));
-        yield* repo.mergeProviderMetadata({ id: vm.id, patch: { [GO_PAUSE_INTENT_KEY]: null } });
+        yield* setRuntimeBudget(providers, vm, input.providerVmId, null);
       }
+      yield* repo.mergeProviderMetadata({ id: vm.id, patch: { [GO_PAUSE_INTENT_KEY]: null } });
       vm = { ...vm, providerMetadata: { ...vm.providerMetadata, [GO_PAUSE_INTENT_KEY]: null } };
     }
     // Existing machines are grandfathered during the entitlement rollout.
@@ -6296,12 +6478,14 @@ export function requireAccessibleUserVm(input: ExistingVmAccessInput) {
 export function requireUserVm(input: ExistingVmAccessInput) {
   return Effect.gen(function* () {
     const repo = yield* VmRepository;
-    const vm = yield* repo.findUserVm({
-      userId: input.userId,
-      billingTeamId: input.billingTeamId,
-      providerVmId: input.providerVmId,
-      provider: input.provider,
-    });
+    const scope = { userId: input.userId, billingTeamId: input.billingTeamId, provider: input.provider };
+    let vm = yield* repo.findUserVm({ ...scope, providerVmId: input.providerVmId });
+    // A parked machine that was restored runs under a new provider id; its
+    // old id keeps working by following the successor pointer one hop.
+    if (!vm && repo.findAddressReleaseSuccessor) {
+      const successor = yield* repo.findAddressReleaseSuccessor({ ...scope, providerVmId: input.providerVmId });
+      if (successor) vm = yield* repo.findUserVm({ ...scope, providerVmId: successor });
+    }
     if (!vm || !vm.providerVmId || isRetiredProviderRow(vm)) {
       return yield* Effect.fail(new VmNotFoundError({ vmId: input.providerVmId }));
     }

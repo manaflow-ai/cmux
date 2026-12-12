@@ -22,8 +22,8 @@ import Testing
         var out: [Int: Set<CGFloat>] = [:]
         for row in list.displayed.rows {
             switch row.key {
-            // A header's frame reaches left over its rail (`railReach`, Lawrence 2026-10-23); its level's x is its members'.
-            case .group, .workspace: out[row.indentLevel, default: []].insert(list.frame(for: row).minX + list.railReach(for: row))
+            // A header shares its members' pill edge (Lawrence 2026-12-06): its level's x is its members'.
+            case .group, .workspace: out[row.indentLevel, default: []].insert(list.frame(for: row).minX)
             default: continue
             }
         }
@@ -76,13 +76,13 @@ import Testing
         let panesMember = try #require(list.displayed.row(for: .workspace(WorkspaceID("w-split-spring"))))
         #expect(list.frame(for: perfMember).minX == list.frame(for: panesMember).minX + list.indent.step,
                 "a subgroup's members step in one level from its parent's")
-        // A top-level header keeps its edge padding (`groupEdgePadding`, b5400e7e342), so the gap between the
-        // two headers can be less than one step; the subgroup's header is still right of its parent's.
+        // A header shares its members' pill edge, so the subgroup's header steps in one level from its parent's.
         #expect(list.frame(for: perfHeader).minX > list.frame(for: panesHeader).minX,
                 "a subgroup's header steps in: it can never read as a sibling")
-        #expect(list.frame(for: perfHeader).minX + list.railReach(for: perfHeader) == list.frame(for: perfMember).minX,
-                "a header sits at its members' x, its bar reaching left over their rail")
-        #expect(perf.frame.minX == list.frame(for: perfHeader).minX, "the subgroup's rail starts at its header bar's left edge")
+        #expect(list.frame(for: perfHeader).minX == list.frame(for: perfMember).minX,
+                "a header sits at its members' x: one pill edge for the bar and the rows")
+        #expect(perf.frame.minX == list.frame(for: perfHeader).minX + SidebarStyle.groupRailOffset(),
+                "the subgroup's rail sits just in from its header bar's left edge")
         #expect(perf.level == 1 && panes.level == 0)
         #expect(SidebarGroupLine.opacity(level: 1) < SidebarGroupLine.opacity(level: 0), "a nested rail is fainter")
     }
@@ -91,7 +91,8 @@ import Testing
     @Test func aStaleDepthOrMissingParentNeverIndents() {
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
         func group(_ id: String, parent: String?, depth: Int) -> SidebarNode {
-            var g = SidebarGroup(id: GroupID(id), name: id, workspaces: [SidebarWorkspace(id: WorkspaceID("w-\(id)"), title: id)])
+            // Its member named apart from the group, so the group keeps its header (`SidebarLayout.soleMember`).
+            var g = SidebarGroup(id: GroupID(id), name: id, workspaces: [SidebarWorkspace(id: WorkspaceID("w-\(id)"), title: "w-\(id)")])
             g.parent = parent.map(GroupID.init)
             g.depth = depth
             return .group(g)
@@ -157,7 +158,7 @@ import Testing
         let fixture = SidebarNestedFixture(scenario: .narrow)
         let list = Self.list(fixture.sections, width: fixture.width)
         let cap = list.indent.visualCap(width: list.indentWidth)
-        // Since rows run to 1.5 pt from the right edge (157597d79a2) 196 pt fits one more level; it still stops short.
+        // Since rows ran to 1.5 pt from the right edge (157597d79a2) 196 pt fit one more level; with the 2026-11-02 gap it still stops short.
         #expect(cap < list.indent.maxVisualLevels, "196 pt does not fit every level: the indent stops at \(cap)")
         let deepest = list.displayed.rows.filter { row in
             switch row.key {
@@ -168,7 +169,7 @@ import Testing
         #expect(!deepest.isEmpty)
         for row in deepest {
             let frame = list.frame(for: row)
-            #expect(frame.minX + list.railReach(for: row) == list.inset + CGFloat(cap) * list.indent.step, "\(row.key) draws at the cap")
+            #expect(frame.minX == list.inset + CGFloat(cap) * list.indent.step, "\(row.key) draws at the cap")
             #expect(frame.width >= list.indent.minimumLabelWidth - 1, "\(row.key) keeps \(frame.width) pt for its label")
         }
         Self.expectAligned(list, "narrow")
@@ -177,7 +178,7 @@ import Testing
     /// A collapsed group holding subgroups shows their unread total and loading on its header.
     @Test func aCollapsedParentRollsUpItsSubtree() throws {
         let list = Self.list(SidebarNestedFixture(scenario: .collapsed).sections)
-        #expect(list.displayed.row(for: .group(GroupID("g-lawrence"))) == nil, "a folded group hides its subgroups")
+        #expect(list.displayed.row(for: .group(GroupID("g-studio"))) == nil, "a folded group hides its subgroups")
         let header = try #require(list.rowViews[.group(GroupID("g-builders"))] as? GroupHeaderRowView)
         #expect(header.debugBadge == .count(1), "DerivedData sweep, two levels under Builders, is unread")
         #expect(header.debugActivityVisible, "Build queue and SwiftPM cache load under it")

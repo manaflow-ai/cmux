@@ -14,10 +14,11 @@
 use cmux_chief::acp::{AcpmuxEvent, SessionStatus, SessionSummary};
 use serde_json::{Value, json};
 
-use super::children::{ended_replies, report_of};
+use super::children::{NO_REPLY_TEXT, ended_replies, has_task_prompt, report_of};
 use super::{Brain, Queued, Source};
+use crate::daemon::OpError;
 use crate::fold::TurnFold;
-use crate::state::{SpawnRecord, SpawnRef, SubRecord, SubStatus};
+use crate::state::{PendingReport, SpawnRecord, SpawnRef, SubRecord, SubStatus};
 use crate::subagents::{PROMPT_PREFIX, SpawnPlan};
 
 /// Characters of a task kept for `control status`.
@@ -31,6 +32,15 @@ fn now_ms() -> u64 {
     super::now_ms()
 }
 
+fn report_key(conversation: &str, steps: &[serde_json::Value]) -> String {
+    let mut ids: Vec<&str> = steps
+        .iter()
+        .filter_map(|step| step["id"].as_str())
+        .collect();
+    ids.sort_unstable();
+    format!("{conversation}\0{}", ids.join("\0"))
+}
+
 /// A report carries another person's influence only when its subagent was
 /// spawned under the spawn floor (policy `ask`, a turn another person
 /// started): the turn that reads it refuses local effects. Any other report
@@ -40,10 +50,33 @@ fn report_requires_approval(policy: Option<&str>) -> bool {
     policy == Some(crate::approval::ASK)
 }
 
-/// A subagent run shorter than this, that left nothing to land, is a short
-/// task: its workspace closes when it finishes (`mark_workspace`). Oct 20-27
-/// on Lawrence's Chief: 42% of runs were under 30 minutes, the median 48.
-pub const SHORT_TASK: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// The waits before each new try of a VM pause that failed, the last one
+/// repeated. 2026-10-30: the pool tool refused `chief-sub-a524` for hours
+/// (its old acpmux had no `process list`), and the host tried and logged it
+/// every 5 s tick.
+pub(crate) const PAUSE_BACKOFF: [std::time::Duration; 4] = [
+    std::time::Duration::from_secs(5),
+    std::time::Duration::from_secs(30),
+    std::time::Duration::from_secs(120),
+    std::time::Duration::from_secs(600),
+];
+
+/// A peer whose last pause failed: how many in a row, when the next try may
+/// run (ms), and the error last logged (a new one is logged, a repeat not).
+#[derive(Debug, Default)]
+pub(crate) struct PauseRetry {
+    failures: u32,
+    next_ms: u64,
+    error: Option<String>,
+}
+
+fn span(d: std::time::Duration) -> String {
+    match d.as_millis() {
+        ms if ms < 1000 => format!("{ms} ms"),
+        ms if ms < 120_000 => format!("{} s", ms / 1000),
+        ms => format!("{} min", ms / 60_000),
+    }
+}
 
 impl Brain {
     /// Where a spawn's subagents run: `place` (`cloud`/`local`), else the
@@ -75,12 +108,13 @@ impl Brain {
             peers = vec![crate::subagents::PER_AGENT.to_owned()];
         }
         match place {
-            Some("local") => Ok(Vec::new()),
+            Some("here" | "local" | "mac") => Ok(Vec::new()),
             Some("cloud") if peers.is_empty() => Err(
                 "no cloud peer is set up: `control cloud PEER[,PEER...]` names the acpmux peers (`acpmux host ls`) cloud subagents run on".to_owned(),
             ),
             Some("cloud") => Ok(peers),
-            Some(other) => Err(format!("spawn: no place {other}; cloud or local")),
+            // Paired names are validated by the pure picker against acpmux.
+            Some(_) => Ok(peers),
             None if saved.as_deref() == Some("") => Ok(Vec::new()),
             None => Ok(peers),
         }
@@ -97,13 +131,99 @@ impl Brain {
             .count()
     }
 
+    /// The earliest wall-clock time (ms) one of the cloud checks has work:
+    /// the same rules as `cloud_tick`, `cloud_reap_tick`, `agent_key_tick` and
+    /// `fleet_tick` below (keep them together). A wait not started yet is due
+    /// now (its check starts it). `None`: no check waits for anything.
+    pub(super) fn cloud_due_ms(&self) -> Option<u64> {
+        if self.cloud_vms.is_none() && self.agent_keys.is_none() {
+            return None;
+        }
+        let now = now_ms();
+        let live = |s: &crate::state::SubRecord| {
+            matches!(
+                s.status,
+                SubStatus::Starting | SubStatus::Queued | SubStatus::Running
+            )
+        };
+        let subs = || self.state.spawns.values().flat_map(|r| r.subs.iter());
+        let mut due: Vec<u64> = Vec::new();
+        if self.chief.cloud_auto_pause && self.cloud_vms.is_some() {
+            let mut peers: Vec<String> = subs()
+                .filter(|s| !s.vm_deleted)
+                .filter_map(|s| s.peer.clone())
+                .filter(|p| !self.cloud_reaping.contains(p))
+                .collect();
+            peers.sort_unstable();
+            peers.dedup();
+            for peer in peers {
+                if self.live_on(&peer) > 0 || self.state.cloud_paused.contains(&peer) {
+                    continue;
+                }
+                if let Some(retry) = self.cloud_pause_retry.get(&peer) {
+                    due.push(retry.next_ms);
+                    continue;
+                }
+                let wait = if crate::subagents::is_agent_peer(&peer) {
+                    0
+                } else {
+                    self.cloud_idle.as_millis() as u64
+                };
+                let since = self.cloud_idle_since.get(&peer).copied().unwrap_or(now);
+                due.push(since.saturating_add(wait));
+            }
+        }
+        if self.cloud_vms.is_some() {
+            let reap = self.cloud_reap.as_millis() as u64;
+            for sub in subs().filter(|s| !s.vm_deleted && !live(s)) {
+                if let Some(peer) = sub.peer.as_deref()
+                    && crate::subagents::is_agent_peer(peer)
+                    && !self.cloud_reaping.contains(peer)
+                {
+                    due.push(sub.vm_idle_since.unwrap_or(now).saturating_add(reap));
+                }
+            }
+        }
+        if self.agent_keys.is_some() {
+            let grace = self.agent_key_grace.as_millis() as u64;
+            for sub in subs().filter(|s| s.agent_key.is_some() && !live(s)) {
+                if !self.agent_key_revoking.contains(&sub.id) {
+                    let since = self
+                        .agent_key_done_since
+                        .get(&sub.id)
+                        .copied()
+                        .unwrap_or(now);
+                    due.push(since.saturating_add(grace));
+                }
+            }
+        }
+        if self.fleet.is_some()
+            && subs().any(|s| {
+                !s.fleet_wait.is_empty()
+                    && !s.vm_deleted
+                    && matches!(s.status, SubStatus::Done | SubStatus::Reported)
+                    && !self.fleet_polling.contains(&s.id)
+            })
+        {
+            due.push(
+                self.fleet_polled_ms
+                    .saturating_add(self.fleet_every.as_millis() as u64),
+            );
+        }
+        due.into_iter().min()
+    }
+
     /// B4: pauses each cloud peer's VM after `cloud_idle`
     /// (`cloud.autoPauseIdleSeconds`, 60 s) with no live subagent on it,
     /// once; [`CLOUD_TICK`](super::control::CLOUD_TICK) runs it. A subagent
     /// mid-turn (running, a tool, a prompt, a pending tell) is live, so its
     /// VM never pauses; the pool tool also refuses while a turn or a
     /// background process runs on the VM, and that pause is tried again.
+    /// Only with `cloud.autoPause` on (default off: no auto pause).
     pub(super) fn cloud_tick(&mut self) {
+        if !self.chief.cloud_auto_pause {
+            return;
+        }
         let Some(vms) = self.cloud_vms.clone() else {
             return;
         };
@@ -122,15 +242,26 @@ impl Brain {
         for peer in peers {
             if self.live_on(&peer) > 0 {
                 self.cloud_idle_since.remove(&peer);
+                self.cloud_pause_retry.remove(&peer);
                 continue;
             }
-            if self.cloud_paused.contains(&peer) {
+            if self.state.cloud_paused.contains(&peer) {
+                continue;
+            }
+            // A failed pause waits out its backoff (PAUSE_BACKOFF).
+            if self
+                .cloud_pause_retry
+                .get(&peer)
+                .is_some_and(|r| now < r.next_ms)
+            {
                 continue;
             }
             // A subagent's own VM pauses as soon as its run ends (its final
             // report); a shared peer after `cloud.autoPauseIdleSeconds`.
             let own = crate::subagents::is_agent_peer(&peer);
-            let wait = if own {
+            // A retry: the peer has had no live subagent since the failure,
+            // so its idle wait is already over; only the backoff applies.
+            let wait = if own || self.cloud_pause_retry.contains_key(&peer) {
                 0
             } else {
                 self.cloud_idle.as_millis() as u64
@@ -139,9 +270,12 @@ impl Brain {
             if now.saturating_sub(since) < wait {
                 continue;
             }
-            self.cloud_paused.insert(peer.clone());
+            self.state.cloud_paused.insert(peer.clone());
             self.cloud_idle_since.remove(&peer);
-            if own {
+            self.save();
+            if self.cloud_pause_retry.contains_key(&peer) {
+                // A retry: its failure was logged once, the outcome is too.
+            } else if own {
                 (self.log)(&format!("cloud: pausing {peer} (its subagent's run ended)"));
             } else {
                 (self.log)(&format!(
@@ -158,13 +292,16 @@ impl Brain {
                 .spawn(move || {
                     let began = std::time::Instant::now();
                     match vms.pause(&peer) {
-                        Ok(()) => log(&format!(
-                            "cloud: paused {peer} in {} ms",
-                            began.elapsed().as_millis()
-                        )),
-                        Err(e) => {
-                            log(&format!("cloud: pause {peer}: {e}"));
-                            let _ = tx.send(super::Input::CloudPauseFailed { peer });
+                        Ok(()) => {
+                            log(&format!(
+                                "cloud: paused {peer} in {} ms",
+                                began.elapsed().as_millis()
+                            ));
+                            let _ = tx.send(super::Input::CloudPaused { peer });
+                        }
+                        // The brain logs it, once per new error.
+                        Err(error) => {
+                            let _ = tx.send(super::Input::CloudPauseFailed { peer, error });
                         }
                     }
                 });
@@ -336,8 +473,9 @@ impl Brain {
     /// `peer` (a subagent's own VM) is gone: its subagent is marked so.
     pub(super) fn cloud_vm_deleted(&mut self, peer: &str) {
         self.cloud_reaping.remove(peer);
-        self.cloud_paused.remove(peer);
+        self.state.cloud_paused.remove(peer);
         self.cloud_idle_since.remove(peer);
+        self.cloud_pause_retry.remove(peer);
         for sub in self
             .state
             .spawns
@@ -462,16 +600,61 @@ impl Brain {
     }
 
     /// The pool tool refused or failed to pause `peer`: it is not paused,
-    /// and its idle time starts again.
-    pub(super) fn cloud_pause_failed(&mut self, peer: &str) {
-        self.cloud_paused.remove(peer);
+    /// its idle time starts again, and the next try waits the next step of
+    /// `cloud_pause_backoff` (5 s, 30 s, 2 min, then every 10 min). The
+    /// error is logged when it differs from the one logged before, so a VM
+    /// that stays busy or broken gives one line, not one per tick.
+    pub(super) fn cloud_pause_failed(&mut self, peer: &str, error: &str) {
+        self.state.cloud_paused.remove(peer);
         self.cloud_idle_since.remove(peer);
+        // A result that comes back after the VM was deleted starts no streak.
+        if !self.has_vm_peer(peer) {
+            return;
+        }
+        let backoff = &self.cloud_pause_backoff;
+        let retry = self.cloud_pause_retry.entry(peer.to_owned()).or_default();
+        retry.failures = retry.failures.saturating_add(1);
+        let step = (retry.failures as usize - 1).min(backoff.len() - 1);
+        let wait = backoff[step];
+        retry.next_ms = now_ms().saturating_add(wait.as_millis() as u64);
+        if retry.error.as_deref() != Some(error) {
+            retry.error = Some(error.to_owned());
+            (self.log)(&format!(
+                "cloud: pause {peer} failed ({} in a row): {error}; next try in {}, then less often up to every {}; the same error is not logged again",
+                retry.failures,
+                span(wait),
+                span(backoff[backoff.len() - 1]),
+            ));
+        }
+    }
+
+    /// Whether a subagent whose VM is not deleted runs on `peer`.
+    fn has_vm_peer(&self, peer: &str) -> bool {
+        self.state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .any(|s| !s.vm_deleted && s.peer.as_deref() == Some(peer))
+    }
+
+    /// The pool tool paused `peer`: a failure streak there ends.
+    pub(super) fn cloud_pause_ok(&mut self, peer: &str) {
+        if let Some(retry) = self.cloud_pause_retry.remove(peer) {
+            (self.log)(&format!(
+                "cloud: pause {peer} works again after {} failed tries",
+                retry.failures
+            ));
+        }
     }
 
     /// The host stops: each cloud VM with no live subagent pauses now, on
     /// this thread (the process exits next); one with a subagent mid-turn
     /// keeps running, and its report waits in acpmux for the next host.
+    /// Only with `cloud.autoPause` on (default off: no auto pause).
     pub(super) fn cloud_shutdown(&mut self) {
+        if !self.chief.cloud_auto_pause {
+            return;
+        }
         let Some(vms) = self.cloud_vms.clone() else {
             return;
         };
@@ -485,13 +668,14 @@ impl Brain {
         peers.sort_unstable();
         peers.dedup();
         for peer in peers {
-            if self.live_on(&peer) > 0 || self.cloud_paused.contains(&peer) {
+            if self.live_on(&peer) > 0 || self.state.cloud_paused.contains(&peer) {
                 continue;
             }
             let began = std::time::Instant::now();
             match vms.pause(&peer) {
                 Ok(()) => {
-                    self.cloud_paused.insert(peer.clone());
+                    self.state.cloud_paused.insert(peer.clone());
+                    self.save();
                     (self.log)(&format!(
                         "cloud: host stops: paused {peer} in {} ms",
                         began.elapsed().as_millis()
@@ -508,12 +692,17 @@ impl Brain {
     /// [`PER_AGENT`](crate::subagents::PER_AGENT) each subagent gets its
     /// own VM, `chief-sub-<id>`, at `size` or the size its task needs; a
     /// task that needs the Mac stays here unless `place` is `cloud`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn register_spawn_sized(
         &mut self,
         tasks: &[String],
         peers: &[String],
         place: Option<&str>,
         size: Option<&str>,
+        machines: &[crate::place_route::Machine],
+        family: crate::acpmux::Family,
+        harness: Option<&str>,
+        taken: &[u64],
     ) -> Result<SpawnPlan, String> {
         if let Some(s) = size
             && !crate::subagents::SIZES.contains(&s)
@@ -530,47 +719,100 @@ impl Brain {
         let mut free = self
             .live_cap()
             .map_or(usize::MAX, |n| n.saturating_sub(self.live_subs()));
+        use crate::place_route::{Kind, Machine, Placement, Target};
+        // Paused Cloud VMs are disconnected until the pool resumes them.
+        // Only discard a disconnected saved peer we have no way to resume.
+        let peers: Vec<String> = peers
+            .iter()
+            .filter(|peer| {
+                per_agent
+                    || self.state.cloud_paused.contains(*peer)
+                    || self.cloud_vms.as_ref().is_some_and(|vms| vms.available())
+                    || machines
+                        .iter()
+                        .find(|m| m.kind == Kind::Paired && m.name == **peer)
+                        .is_none_or(|m| m.connected)
+            })
+            .cloned()
+            .collect();
         // B4: each cloud subagent goes to the peer with the fewest live
         // ones (counting this spawn's), ties to the first listed.
         let mut load: Vec<usize> = peers.iter().map(|p| self.live_on(p)).collect();
-        let mut pick = || -> Option<String> {
-            let k = (0..peers.len()).min_by_key(|&k| (load[k], k))?;
-            load[k] += 1;
-            Some(peers[k].clone())
-        };
-        let chosen: Vec<Option<String>> = if per_agent {
-            Vec::new()
-        } else {
-            tasks.iter().map(|_| pick()).collect()
-        };
-        for p in chosen.iter().flatten() {
-            self.cloud_paused.remove(p);
-            self.cloud_idle_since.remove(p);
+        let mut machines = machines.to_vec();
+        if !peers.is_empty() {
+            machines.push(Machine {
+                name: "cloud".into(),
+                kind: Kind::Cloud,
+                os: "linux".into(),
+                connected: true,
+                pressure_ok: true,
+                live_sessions: 0,
+                logins: Vec::new(),
+                harnesses: None,
+            });
         }
+        // A saved `control cloud off` means here until explicitly overridden.
+        let override_place =
+            place.or_else(|| (self.state.cloud_peer.as_deref() == Some("")).then_some("here"));
+        let placements: Vec<Placement> = tasks
+            .iter()
+            .map(|task| {
+                let mut p = crate::place_route::pick_harness(
+                    task,
+                    &machines,
+                    family,
+                    harness,
+                    override_place,
+                )?;
+                if place.is_none() && override_place == Some("here") {
+                    p.reason = "Cloud is off; staying here".into();
+                }
+                if let Target::Peer(name) = &p.target
+                    && let Some(m) = machines.iter_mut().find(|m| m.name == *name)
+                {
+                    m.live_sessions += 1;
+                }
+                Ok(p)
+            })
+            .collect::<Result<_, String>>()?;
         // Never below an id already handed out: a reset or unreadable
         // counter must not give `a<N>` twice (persistent-ids-DESIGN.md).
         let prior = self.state.next_subagent;
-        let first = self
-            .state
-            .next_subagent
-            .max(highest_subagent(&self.state.spawns) + 1);
+        // Queued before this spawn: its own queued ids come after them.
+        let queued_ahead = self.queued_count();
+        let first = free_subagent_run(
+            self.state
+                .next_subagent
+                .max(highest_subagent(&self.state.spawns) + 1),
+            tasks.len() as u64,
+            taken,
+        );
         let ids: Vec<String> = (0..tasks.len() as u64)
             .map(|k| format!("a{}", first + k))
             .collect();
         self.state.next_subagent = first + tasks.len() as u64;
         // One VM per subagent: its own peer, named after its id; a task that
         // needs the Mac (and was not sent to the cloud) runs here.
-        let chosen: Vec<Option<String>> = if per_agent {
-            ids.iter()
-                .zip(tasks)
-                .map(|(id, task)| {
-                    (place == Some("cloud") || !crate::subagents::needs_mac(task))
-                        .then(|| crate::subagents::agent_peer(id))
-                })
-                .collect()
-        } else {
-            chosen
-        };
+        let chosen: Vec<Option<String>> = ids
+            .iter()
+            .zip(&placements)
+            .map(|(id, p)| match &p.target {
+                Target::Here => None,
+                Target::Peer(name) => Some(name.clone()),
+                Target::CloudVm if per_agent => Some(crate::subagents::agent_peer(id)),
+                Target::CloudVm => {
+                    let k = (0..peers.len()).min_by_key(|&k| (load[k], k))?;
+                    load[k] += 1;
+                    Some(peers[k].clone())
+                }
+            })
+            .collect();
+        for p in chosen.iter().flatten() {
+            self.state.cloud_paused.remove(p);
+            self.cloud_idle_since.remove(p);
+            self.cloud_pause_retry.remove(p);
+        }
+        self.save();
         let sizes: Vec<Option<String>> = chosen
             .iter()
             .zip(tasks)
@@ -584,7 +826,7 @@ impl Brain {
             })
             .collect();
         let spawn = format!("s{first}");
-        let record = SpawnRecord {
+        let mut record = SpawnRecord {
             subs: ids
                 .iter()
                 .zip(tasks)
@@ -613,12 +855,38 @@ impl Brain {
                 .collect(),
             delivered: false,
             started_ms: now_ms(),
-            turn: self.state.turn.as_ref().map(|t| t.key.clone()),
+            turn: self
+                .state
+                .turn
+                .as_ref()
+                .map(|t| t.key.clone())
+                .or_else(|| self.state.last_run.as_ref().map(|(_, run)| run.clone())),
+            conversation: match self.state.turn.as_ref() {
+                Some(turn) => turn.conversation.clone(),
+                None => self
+                    .state
+                    .last_run
+                    .as_ref()
+                    .map(|(conversation, _)| conversation.clone())
+                    .or_else(|| self.state.conversation.clone()),
+            },
+            by_automation: self.turn_from_automation,
             answers: match self.state.turn.as_ref() {
                 Some(turn) => turn.answers.clone(),
                 None => self.state.last_answers.clone(),
             },
         };
+        // Bind projection to this assignment while its originating route is known. Later
+        // standalone subagent runs must not inherit the spawn's route after consumption.
+        for sub in &mut record.subs {
+            sub.answers = record.answers.clone();
+            sub.report_run = record.conversation.as_ref().map(|conversation| {
+                (
+                    conversation.clone(),
+                    record.turn.clone().unwrap_or_else(|| spawn.clone()),
+                )
+            });
+        }
         let queued: Vec<String> = record
             .subs
             .iter()
@@ -638,11 +906,13 @@ impl Brain {
             spawn,
             ids,
             queued,
+            queued_ahead,
             limit: self.live_cap_source(),
             engine: self.spawn_engine(),
             peer: chosen.iter().flatten().next().cloned(),
             peers: chosen,
             sizes,
+            placements,
         })
     }
 
@@ -655,10 +925,28 @@ impl Brain {
         }
     }
 
-    pub(super) fn sub_started(&mut self, id: &str, session_id: String, policy: Option<String>) {
+    pub(super) fn sub_started(
+        &mut self,
+        id: &str,
+        session_id: String,
+        policy: Option<String>,
+        harness: Option<String>,
+        made: Option<crate::action_lifetime::Made>,
+        goal: bool,
+    ) {
+        let daemon = self.agents.daemon();
         if let Some(sub) = self.state.sub_mut(id) {
             sub.session_id = Some(session_id);
+            // A peer's session lives on that peer, never on this daemon.
+            sub.daemon = daemon.filter(|_| sub.peer.is_none());
             sub.policy = policy;
+            sub.goal = goal;
+            if made.is_some() {
+                sub.made = made;
+            }
+            if harness.is_some() {
+                sub.harness = harness;
+            }
             if sub.status == SubStatus::Starting {
                 sub.status = SubStatus::Running;
             }
@@ -680,10 +968,56 @@ impl Brain {
         self.flush_inbox(id);
     }
 
-    pub(super) fn sub_workspace(&mut self, id: &str, key: String, name: String) {
+    pub(super) fn sub_workspace(
+        &mut self,
+        id: &str,
+        key: String,
+        name: String,
+        ws: Option<String>,
+    ) {
+        self.sub_workspace_opened(id, key, name, ws, true);
+    }
+
+    /// Its workspace exists; `at_start`: the spawn opened it (a subagent
+    /// that finished meanwhile is closed under the close setting), not a
+    /// `control show` the user asked for.
+    pub(super) fn sub_workspace_opened(
+        &mut self,
+        id: &str,
+        key: String,
+        name: String,
+        ws: Option<String>,
+        at_start: bool,
+    ) {
+        // A later hide or failure can supersede an automatic open too.
+        // Its slot's key fences startup; a manual show also reserves the
+        // visible key. Close a stale result even if hide reached the daemon
+        // before the open created the workspace.
+        if self.state.sub(id).is_some_and(|(_, s)| {
+            if at_start {
+                s.workspace_slot
+                    .as_ref()
+                    .is_some_and(|slot| slot.key != key)
+            } else {
+                s.workspace.as_deref() != Some(key.as_str())
+            }
+        }) {
+            if let Some(workspaces) = self.workspaces.clone() {
+                let (log, id) = (self.log.clone(), id.to_owned());
+                std::thread::spawn(move || {
+                    if let Err(e) = workspaces.close(&key) {
+                        log(&format!(
+                            "subagent {id}: closing its superseded workspace: {e}"
+                        ));
+                    }
+                });
+            }
+            return;
+        }
         let mut shown_session = None;
         let done = if let Some(sub) = self.state.sub_mut(id) {
             sub.workspace = Some(key);
+            sub.ws_id = ws;
             sub.title = name;
             shown_session = sub.session_id.clone().filter(|_| sub.peer.is_none());
             matches!(sub.status, SubStatus::Done | SubStatus::Reported)
@@ -697,9 +1031,67 @@ impl Brain {
             self.forget_unanswered_of(&session);
         }
         // It finished before its workspace was made.
-        if done {
+        if done && at_start {
             self.mark_workspace(id, true);
         }
+    }
+
+    /// Where its workspace opens (`control show`), and its title.
+    pub(super) fn sub_workspace_slot(
+        &mut self,
+        id: &str,
+        name: String,
+        slot: crate::state::WorkspaceSlot,
+    ) {
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.workspace_slot = Some(slot);
+            sub.title = name;
+        }
+        self.save();
+    }
+
+    /// Workspace `key` is gone (opening it failed at spawn or on `control
+    /// show`, or the user closed it): it has none now, and the next `show` or `hide` opens under a fresh key (a half-made
+    /// workspace was closed under this one, and the daemon replays its
+    /// mutations).
+    pub(super) fn sub_workspace_failed(&mut self, id: &str, key: &str) {
+        if let Some(sub) = self.state.sub_mut(id) {
+            if sub.workspace.as_deref() == Some(key) {
+                sub.workspace = None;
+                sub.ws_id = None;
+            }
+            if sub.workspace_slot.as_ref().is_some_and(|s| s.key == key) {
+                super::control::retire_slot_key(sub);
+            }
+        }
+        self.save();
+        self.rewatch_permission(id);
+    }
+
+    /// `id` lost its workspace (the user closed it, or its open failed), or its Home card
+    /// was retired: a prompt it still waits on with no Allow button left is
+    /// watched again, and denied once overdue.
+    pub(super) fn rewatch_permission(&mut self, id: &str) {
+        self.present_home_approval(id);
+        let Some((_, sub)) = self.state.sub(id) else {
+            return;
+        };
+        if self.approval_shown(sub) || sub.policy.as_deref() == Some(crate::approval::ASK) {
+            return;
+        }
+        let (Some(session_id), Some(p)) = (sub.session_id.clone(), sub.permission.clone()) else {
+            return;
+        };
+        self.watch_unanswered(
+            crate::approval::Pending {
+                session_id,
+                permission_id: p.id,
+                tool: crate::approval::tool_name(&p.request),
+                request: p.request,
+                child: Some(id.to_owned()),
+            },
+            "the subagent has no local workspace and its permission remains unanswered",
+        );
     }
 
     pub(super) fn sub_failed(&mut self, id: &str, error: &str) {
@@ -732,8 +1124,17 @@ impl Brain {
     pub(super) fn sub_answer(&mut self, id: &str, answer: &Result<Value, String>) {
         let mut fields = crate::subagents::answer_fields(answer);
         fields["id"] = json!(id);
-        if let Some((spawn, _)) = self.state.sub(id) {
+        if let Some((spawn, sub)) = self.state.sub(id) {
             fields["spawn"] = json!(spawn);
+            // The usage ledger's attribution, from the durable record: the
+            // trace fold's memory of `subagent.start` is gone after a host
+            // restart, and subagents outlive many of them.
+            if let Some(session) = &sub.session_id {
+                fields["session"] = json!(session);
+            }
+            if let Some(harness) = &sub.harness {
+                fields["harness"] = json!(harness);
+            }
         }
         self.trace.emit("subagent.answer", fields);
         // A prompt the harness failed ends the run with a failure report,
@@ -757,11 +1158,24 @@ impl Brain {
         let Some(status) = self.state.sub(&id).map(|(_, s)| s.status) else {
             return true;
         };
+        if session.pending_permissions == 0 {
+            self.end_home_approval(&id, true);
+        }
         if let Some(sub) = self.state.sub_mut(&id) {
             sub.active_ms = now_ms();
             if session.pending_permissions == 0 {
                 sub.permission = None;
             }
+        }
+        if session.pending_permissions == 0 {
+            self.save();
+            self.flush_outbox();
+        }
+        if self.state.sub(&id).is_some_and(|(_, sub)| sub.cancelled) {
+            if !busy(session.status) {
+                self.cancelled_settled(&id);
+            }
+            return true;
         }
         if busy(session.status) {
             // Running again: a tell, or the user writing in its chat.
@@ -772,6 +1186,7 @@ impl Brain {
                     sub.stuck_noted = false;
                     sub.auto_continues = 0;
                     sub.continued_ms = 0;
+                    sub.reopened = true;
                 }
                 self.save();
                 self.mark_workspace(&id, false);
@@ -785,6 +1200,10 @@ impl Brain {
         match session.status {
             SessionStatus::Idle | SessionStatus::Ready => self.finish_sub(&id, &session.session_id),
             SessionStatus::Closed | SessionStatus::Disconnected => {
+                let (reopens, with_last_host) = self.how_closed(&id, &session.session_id);
+                if reopens || (with_last_host && self.resume_closed(&id)) {
+                    return true;
+                }
                 let report = format!(
                     "(stopped without a report: its session is {:?})",
                     session.status
@@ -796,9 +1215,90 @@ impl Brain {
         true
     }
 
+    /// How running subagent `id`'s session closed: whether a newer prompt is
+    /// queued behind the close (acpmux logged it after the `exited`: it
+    /// reopens, so the close is not its end, and a stale close that reaches
+    /// the host after the prompt that resumes it reports nothing), and
+    /// whether it closed before this host started (it ended with the last
+    /// host: `cmux chief shutdown` stops the daemon and its agents).
+    fn how_closed(&mut self, id: &str, session_id: &str) -> (bool, bool) {
+        let floor = self.state.sub(id).map_or(0, |(_, s)| s.floor);
+        let Ok(events) = self.agents.events(session_id, floor) else {
+            return (false, false);
+        };
+        let closed = events.iter().rev().find(|e| {
+            e.dir == "mux"
+                && (e.kind == "exited"
+                    || (e.kind == "status"
+                        && e.msg.get("status").and_then(Value::as_str) == Some("closed")))
+        });
+        let Some(closed) = closed else {
+            return (false, false);
+        };
+        (
+            super::children::prompt_after(&events, closed.seq),
+            closed.at.is_some_and(|at| at < self.born_ms),
+        )
+    }
+
+    /// Running subagent `id`'s session closed with the last host and no
+    /// report (live: `cmux chief shutdown` mid-turn ends its harness with the
+    /// daemon): this host resumes the run with one prompt, once per run, so
+    /// neither a "stopped without a report" nor a second subagent for the
+    /// same task follows. A session that closes while this host runs ends
+    /// the run as before (its daemon's word).
+    fn resume_closed(&mut self, id: &str) -> bool {
+        let Some((session, ok)) = self.state.sub(id).map(|(_, s)| {
+            (
+                s.session_id.clone(),
+                !(s.paused || s.cancelled || s.closed_resumed),
+            )
+        }) else {
+            return false;
+        };
+        let (Some(session), true) = (session, ok) else {
+            return false;
+        };
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.closed_resumed = true;
+        }
+        self.save();
+        let prompt_id = format!("{PROMPT_PREFIX}tell:{id}:{}", now_ms());
+        let blocks = vec![json!({"type": "text", "text": CLOSED_RESUME})];
+        match tell_prompt(
+            &*self.agents,
+            &session,
+            blocks,
+            &prompt_id,
+            self.tx.clone(),
+            id.to_owned(),
+        ) {
+            Ok(()) => {
+                (self.log)(&format!(
+                    "subagent {id}: its session closed mid-run; resumed it"
+                ));
+                self.trace.emit("subagent.closed_resume", json!({"id": id}));
+                true
+            }
+            Err(e) => {
+                (self.log)(&format!(
+                    "subagent {id}: its session closed and could not be resumed: {e}"
+                ));
+                false
+            }
+        }
+    }
+
     /// Reads a subagent's turn ends since its floor; when one ended, its
-    /// last reply is its report.
-    fn finish_sub(&mut self, id: &str, session_id: &str) {
+    /// last reply is its report. Under a goal (goal.rs) a Codex subagent's
+    /// next turns are its own (acpmux `background_turn` brackets): their
+    /// words count as replies, and while its goal goes on it is held for the
+    /// tick (`goal_held`) instead of reported.
+    pub(super) fn finish_sub(&mut self, id: &str, session_id: &str) {
+        if self.state.sub(id).is_some_and(|(_, sub)| sub.cancelled) {
+            self.cancelled_settled(id);
+            return;
+        }
         let floor = self.state.sub(id).map_or(0, |(_, s)| s.floor);
         let events = match self.agents.events(session_id, floor) {
             Ok(events) => events,
@@ -807,13 +1307,152 @@ impl Brain {
                 return;
             }
         };
-        let (replies, last_end, cancelled) = ended_replies(&events);
+        let (mut replies, mut last_end, cancelled) = ended_replies(&events);
+        let goal = super::children::has_goal(&events);
+        if goal
+            && let Some((seq, reply)) = super::children::last_background_reply(&events)
+            && last_end.is_none_or(|end| seq > end)
+        {
+            replies.push(reply);
+            last_end = Some(seq);
+        }
         // Idle before its prompt started (a new session is ready first); the
         // tick settles one that stays idle with no turn end (#7).
         let Some(last_end) = last_end else { return };
+        // A cut turn with a newer prompt queued behind it (a Chief restart cut
+        // the turn, then a tell reopened the session): the next turn ends
+        // the run, not this one.
+        if cancelled && super::children::prompt_after(&events, last_end) {
+            return;
+        }
+        // Codex under its goal ends a turn and starts the next by itself
+        // while the goal is active: that idle is not its end. One quiet for
+        // QUIET_AFTER since reports after all.
+        if !cancelled
+            && super::children::goal_goes_on(&events, self.now(), super::control::QUIET_AFTER)
+        {
+            if let Some(sub) = self.state.sub_mut(id)
+                && !sub.goal_held
+            {
+                sub.goal_held = true;
+                self.save();
+                self.trace.emit("subagent.goal_goes_on", json!({"id": id}));
+            }
+            return;
+        }
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.goal_held = false;
+        }
         self.trace_sub_events(id, &events, floor);
         let report = report_of(&replies, cancelled);
-        self.sub_done(id, report, cancelled, Some(last_end), Some(&events));
+        // Its background work still pending now: each such task wakes it
+        // again with a notice when it ends.
+        let background = self.state.sub(id).map_or_else(Vec::new, |(_, s)| {
+            super::children::background_after(&s.background, &events)
+        });
+        // Under the goal it ended its last run only with its task done, so a
+        // run that only acpmux notices started (its own background command
+        // finished) after that report wakes no Chief turn: its words go in
+        // quietly (live on build 108: a2 reported again what it had reported).
+        // Not after a report that only waited: this run is where its result
+        // comes (tests/subagent_waiting.rs).
+        let after_report = self
+            .state
+            .sub(id)
+            .is_some_and(|(_, s)| s.goal && s.reopened && s.waiting_ms == 0);
+        if !cancelled && after_report && super::children::notice_only(&events) {
+            (self.log)(&format!(
+                "subagent {id}: a notice turn after its report, passed on quietly"
+            ));
+            self.trace.emit("subagent.notice_quiet", json!({"id": id}));
+            self.sub_done(id, report, true, Some(last_end), Some(&events));
+            if let Some(sub) = self.state.sub_mut(id) {
+                sub.background = background;
+            }
+            self.save();
+            return;
+        }
+        // It ended this run only to wait on work it started (a fleet step, a
+        // CI wait, a monitor), which wakes it again: its words reach the
+        // Chief quietly, with no turn and no outcome owed (Nov 12-18: 51% of
+        // Chief turns had nothing else to wake them). Its next run reports.
+        // An end its inbox holds (`mux` `inbox`) wakes it too, at that hold's deadline.
+        let pending = !background.is_empty() || super::children::held_wake_due(&events).is_some();
+        let waits = !cancelled && pending && crate::sub_watch::waits(&report);
+        if waits {
+            (self.log)(&format!(
+                "subagent {id}: waits on {} background task(s), its report goes in quietly",
+                background.len()
+            ));
+            self.trace.emit(
+                "subagent.waiting",
+                json!({"id": id, "background": background.len()}),
+            );
+        }
+        self.sub_done(
+            id,
+            report,
+            cancelled || waits,
+            Some(last_end),
+            Some(&events),
+        );
+        let now = self.now();
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.background = background;
+            if waits {
+                if sub.waiting_ms == 0 {
+                    sub.waiting_ms = now;
+                }
+                sub.waiting_checked_ms = now;
+            }
+        }
+        self.save();
+    }
+
+    /// A cancel is already the user-visible outcome. Late idle/close events
+    /// from the harness must not manufacture a second report or an untold
+    /// outcome.
+    fn cancelled_settled(&mut self, id: &str) {
+        let now = self.now();
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.status = SubStatus::Reported;
+            sub.report = None;
+            sub.stopped = true;
+            sub.waiting_ms = 0;
+            sub.waiting_checked_ms = 0;
+            sub.reported_ms = now;
+            sub.told_ms = now;
+            sub.resume_attempts = 0;
+            sub.reopened = false;
+        }
+        self.save();
+        self.mark_workspace(id, true);
+        self.start_queued();
+    }
+
+    fn settle_without_report(&mut self, id: &str, floor: Option<u64>, reason: &str) {
+        if let Some(sub) = self.state.sub_mut(id) {
+            if let Some(floor) = floor {
+                sub.floor = sub.floor.max(floor);
+            }
+            sub.status = if sub.report.is_some() {
+                SubStatus::Done
+            } else {
+                SubStatus::Reported
+            };
+            sub.reopened = false;
+            sub.closed_resumed = false;
+            sub.awaiting_task = false;
+            sub.resume_attempts = 0;
+            sub.auto_continues = 0;
+            sub.continued_ms = 0;
+        }
+        self.save();
+        (self.log)(&format!("subagent {id}: ignored {reason}"));
+        self.mark_workspace(id, true);
+        self.flush_inbox(id);
+        self.start_queued();
+        self.pause_own_vm(id);
     }
 
     pub(super) fn sub_done(
@@ -831,6 +1470,10 @@ impl Brain {
         else {
             return;
         };
+        // A cancelled subagent's sign-ins wait on nobody now (every stop path ends here).
+        if self.state.sub(id).is_some_and(|(_, s)| s.cancelled) {
+            self.sign_ins.abandoned(id);
+        }
         // control interrupt|restart with a message: the cut run reports
         // nothing; the message is its next prompt, sent now that it stopped.
         let follow = self.state.sub_mut(id).and_then(|s| s.after_stop.take());
@@ -840,6 +1483,8 @@ impl Brain {
                     sub.floor = floor;
                 }
                 sub.status = SubStatus::Done;
+                sub.waiting_ms = 0;
+                sub.waiting_checked_ms = 0;
             }
             self.save();
             match self.tell(id, &message) {
@@ -853,6 +1498,39 @@ impl Brain {
                     self.keep_tell(id, message, &e);
                 }
             }
+        }
+        if report.trim().is_empty() || report.trim() == NO_REPLY_TEXT {
+            self.settle_without_report(id, floor, "an empty report");
+            return;
+        }
+        let previously_told = self.state.sub(id).is_some_and(|(_, sub)| {
+            sub.reopened
+                && sub.waiting_ms == 0
+                && sub.reported_ms > 0
+                && sub.told_ms >= sub.reported_ms
+        });
+        let late_retry_error = !held
+            && !stopped
+            && previously_told
+            && !events.is_some_and(has_task_prompt)
+            && crate::auto_resume::error_line(&report).is_some_and(|line| report.trim() == line)
+            && matches!(
+                crate::auto_resume::classify(&report, false),
+                crate::auto_resume::StopKind::Transient(_)
+                    | crate::auto_resume::StopKind::Network(_)
+            );
+        if late_retry_error {
+            self.settle_without_report(
+                id,
+                floor,
+                "a late retryable error after its outcome was told",
+            );
+            return;
+        }
+        // Every run end starts as no wait; `finish_sub` marks a wait after.
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.waiting_ms = 0;
+            sub.waiting_checked_ms = 0;
         }
         // A run that stopped on an error: its report becomes "stopped: ..."
         // (quiet while an auto-resume is planned) and the continue is set up.
@@ -915,9 +1593,14 @@ impl Brain {
         if land_followup {
             stopped = true;
         }
+        let reported_at = self.now();
         let run_ms = if let Some(sub) = self.state.sub_mut(id) {
+            sub.reported_ms = reported_at;
+            sub.last_report = report.chars().take(300).collect();
             sub.fleet_wait = fleet_wait;
             sub.status = SubStatus::Done;
+            sub.reopened = false;
+            sub.closed_resumed = false;
             sub.awaiting_task = false;
             sub.auto_continues = 0;
             sub.continued_ms = 0;
@@ -955,15 +1638,54 @@ impl Brain {
                 "tools": tools,
                 "tool_errors": tool_errors,
                 "stopped": stopped,
+                // What the report says about its code (sub_watch.rs), as
+                // flags only: product analytics' "first landed work".
+                "landed": !stopped && crate::sub_watch::landed(&report),
+                "unlanded": land_followup,
             }),
         );
         (self.log)(&format!("subagent {id} finished"));
+        // A loop that waits for this run's final report closes now, by code
+        // (memory.rs `close_loops`): only this run's own report, and never a
+        // stopped, held or unlanded one.
+        if !stopped && !held && !resuming && crate::check_in::report_is_final(&report) {
+            self.close_loops(
+                &crate::check_in::CloseWhen::AgentDone(id.to_owned()),
+                &format!("{id} reported its result"),
+            );
+        }
         if land_followup {
             (self.log)(&format!("subagent {id}: not landed, followed up"));
             self.trace.emit("subagent.land_followup", json!({"id": id}));
         }
         self.mark_workspace(id, true);
         self.deliver(&spawn);
+        // A run whose report reaches the Chief is an `agent_done` event
+        // (automations.rs); a quiet or held one is not done yet. Never for a
+        // subagent another person's turn started (its report runs under the
+        // ask floor, an automation's note would not), nor for one an
+        // automation's own turn started (it would fire itself again).
+        let (title, ask, by_automation) = self.state.sub(id).map_or_else(
+            || (String::new(), true, true),
+            |(spawn, s)| {
+                (
+                    s.title.clone(),
+                    report_requires_approval(s.policy.as_deref()),
+                    self.state
+                        .spawns
+                        .get(spawn)
+                        .is_some_and(|r| r.by_automation),
+                )
+            },
+        );
+        if !held && !stopped && !ask && !by_automation {
+            self.automation_event(crate::automations::Event::AgentDone {
+                id: id.to_owned(),
+                title,
+                run_ms,
+                report: report.clone(),
+            });
+        }
         // A tell that could not reach its run goes as its next prompt.
         self.flush_inbox(id);
         self.start_queued();
@@ -1039,6 +1761,32 @@ impl Brain {
                 sub.moving = None;
             }
             return None;
+        }
+        let claude_session = self
+            .state
+            .sub(id)
+            .and_then(|(_, sub)| sub.session_id.as_deref())
+            .and_then(|session| self.session_summary(session))
+            .is_some_and(|session| session.harness.starts_with("claude"));
+        if claude_session
+            && crate::gateway::is_refusal(report)
+            && let Some(gateway) = &self.gateway
+        {
+            let event = gateway.record_refusal(id, report);
+            if matches!(event, crate::gateway::GatewayEvent::EnteredFallback { .. })
+                && let Some(text) = gateway.take_notice()
+            {
+                self.notice("gateway-wide".into(), text);
+            }
+        }
+        if self.gateway.as_ref().is_some_and(|gateway| {
+            gateway.refresh();
+            matches!(
+                gateway.route_for_subagent(self.settings.families.contains_key("codex")),
+                crate::gateway::GatewayRoute::Harness(_)
+            )
+        }) {
+            return Some(self.plan_move(id, "the Claude gateway is unavailable"));
         }
         // A network stop always waits on the probe (off this thread); it
         // returns at once when the endpoint answers.
@@ -1190,7 +1938,7 @@ impl Brain {
 
     /// The engine of a subagent that starts on `harness`: the next turn's
     /// model and effort when it is that turn's harness.
-    fn engine_on(&self, harness: &str) -> crate::subagents::SpawnEngine {
+    pub(super) fn engine_on(&self, harness: &str) -> crate::subagents::SpawnEngine {
         let next = self.next_engine().0;
         let same = next.harness == harness;
         let family = self.family_of(harness);
@@ -1252,6 +2000,7 @@ impl Brain {
             effort: None,
             floor: policy,
             harness: Some(harness.to_owned()),
+            model: None,
         };
         if let Some(sub) = self.state.sub_mut(id) {
             sub.status = SubStatus::Queued;
@@ -1439,55 +2188,41 @@ impl Brain {
     /// Under the close setting, closes a finished subagent's workspace.
     /// Its name is never changed (Lawrence 2026-10-19: "I don't like the
     /// checkmark"): the chat tab's own idle state shows that it is done, and
-    /// a name the user or the Chief gave it stays.
+    /// a name the user or the Chief gave it stays. Nothing else closes it:
+    /// a finished subagent stays where it was, in the sidebar or in the
+    /// "Chief's workspaces" group (Aziz, 2026-11-11: Chief-made agents
+    /// vanished from the sidebar).
     fn mark_workspace(&mut self, id: &str, done: bool) {
         if !done {
+            if let Some(made) = self.state.sub_mut(id).and_then(|s| s.made.as_mut()) {
+                made.expires_ms = None;
+            }
+            return;
+        }
+        if let Some(made) = self.state.sub_mut(id).and_then(|s| s.made.as_mut()) {
+            made.ended(now_ms());
+            self.save();
+        }
+        if !self.sub_close_on_finish {
             return;
         }
         let (Some(workspaces), Some((_, sub))) = (self.workspaces.clone(), self.state.sub(id))
         else {
             return;
         };
-        // Every finished one under the close setting; else a short task's
-        // (a run under SHORT_TASK whose report left nothing to land), so a
-        // sidebar does not fill with workspaces of one-off asks. Its chat
-        // stays readable (zoom).
-        let short = now_ms().saturating_sub(sub.run_ms) < SHORT_TASK.as_millis() as u64
-            && sub.run_ms > 0
-            && !sub.stopped
-            && !sub
-                .report
-                .as_deref()
-                .is_some_and(crate::sub_watch::unlanded);
-        if !(self.sub_close_on_finish || short) {
-            return;
-        }
         let Some(key) = sub.workspace.clone() else {
             return;
         };
-        // The close setting closes every finished one and forgets it; a short
-        // task closes only while none of its terminals runs a command, so its
-        // key stays recorded (a later close of a closed one does nothing).
-        let explicit = self.sub_close_on_finish;
-        if explicit {
-            if let Some(sub) = self.state.sub_mut(id) {
-                sub.workspace = None;
-            }
-            self.save();
+        // The close setting closes every finished one and forgets it.
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.workspace = None;
+            super::control::retire_slot_key(sub);
         }
+        self.save();
         let (log, id) = (self.log.clone(), id.to_owned());
         std::thread::spawn(move || {
-            let closed = if explicit {
-                workspaces.close(&key).map(|()| true)
-            } else {
-                workspaces.close_idle(&key)
-            };
-            match closed {
-                Ok(true) => {}
-                Ok(false) => log(&format!(
-                    "subagent {id}: its workspace stays: a terminal runs a command"
-                )),
-                Err(e) => log(&format!("subagent {id}: closing its workspace: {e}")),
+            if let Err(e) = workspaces.close(&key) {
+                log(&format!("subagent {id}: closing its workspace: {e}"));
             }
         });
     }
@@ -1495,6 +2230,7 @@ impl Brain {
     /// Queues each finished subagent's report of `spawn` as its own item
     /// (or updates the one still queued). A stopped run's is quiet.
     pub(super) fn deliver(&mut self, spawn: &str) {
+        self.show_reports(spawn);
         let Some(record) = self.state.spawns.get(spawn) else {
             return;
         };
@@ -1509,7 +2245,7 @@ impl Brain {
                 // What the work left to show, for the "After work" rule; a
                 // stopped run's quiet report shows nothing.
                 let block = (show && !s.stopped)
-                    .then(|| crate::show::block(report))
+                    .then(|| crate::show::block_in(report, s.ws_id.as_deref()))
                     .flatten()
                     .map(|b| format!("\n{b}"))
                     .unwrap_or_default();
@@ -1525,7 +2261,12 @@ impl Brain {
         for (id, text, floor, requires_approval, quiet) in done {
             // A stopped run (the person's own stop) owes no outcome.
             if !quiet {
-                self.note_finished(&id);
+                let (report, policy) = self
+                    .state
+                    .sub(&id)
+                    .map(|(_, sub)| (sub.report.clone().unwrap_or_default(), sub.policy.clone()))
+                    .unwrap_or_default();
+                self.note_finished(&id, &report, policy.as_deref());
             }
             let source = Source::Spawn(SpawnRef {
                 spawn: spawn.to_owned(),
@@ -1547,6 +2288,14 @@ impl Brain {
                 matches!(&q.source, Source::Spawn(r) if r.spawn == spawn && r.subs.iter().any(|(s, _)| *s == id))
             });
             match queued {
+                // A quiet report still queued (it waited, or only acked)
+                // and now one that wakes: queued anew, so it starts a turn
+                // (replacing it in place woke nothing: tests/subagent_waiting.rs).
+                Some(k) if !quiet && !self.queue[k].wakes() => {
+                    self.queue.remove(k);
+                    (self.log)(&format!("subagent {id}: queued its report"));
+                    self.queue(text, source);
+                }
                 Some(k) => {
                     self.queue[k] = Queued {
                         text,
@@ -1557,11 +2306,292 @@ impl Brain {
                     }
                 }
                 None => {
-                    (self.log)(&format!("subagent {id}: queued its report"));
+                    (self.log)(&format!(
+                        "subagent {id}: queued its report{}",
+                        if quiet { " (quiet)" } else { "" }
+                    ));
                     self.queue(text, source);
                 }
             }
         }
+    }
+
+    /// Old spawn records predate the explicit route. Recover it from durable
+    /// provenance, never from whichever conversation Chief currently has open.
+    fn report_conversation(&self, record: &SpawnRecord, sub: &SubRecord) -> Option<String> {
+        let reassigned = !sub.answers.is_empty() && sub.answers != record.answers;
+        if !reassigned && let Some(conversation) = &record.conversation {
+            return Some(conversation.clone());
+        }
+        let answers = if sub.answers.is_empty() {
+            &record.answers
+        } else {
+            &sub.answers
+        };
+        if let Some((conversation, _)) = self
+            .state
+            .side
+            .iter()
+            .find(|(_, floor)| answers.iter().any(|id| floor.ids.contains(id)))
+        {
+            return Some(conversation.clone());
+        }
+        // A legacy tell only persisted its answer ids, not its turn. The
+        // original spawn's turn cannot establish where that new work belongs.
+        // If its answer ids have no retained route, withhold the projection
+        // rather than publish a private follow-up into the original channel.
+        if reassigned {
+            return None;
+        }
+        // The reply key retains the first logged input's id even after the
+        // bounded side-floor message ids have aged out or the host restarted.
+        let first = record
+            .turn
+            .as_deref()?
+            .strip_prefix("turn:optchat:")?
+            .split(':')
+            .next()?
+            .parse::<u64>()
+            .ok()?;
+        let key = self.chat.logged_key(first)?;
+        let (conversation, _) = key.rsplit_once('#')?;
+        Some(conversation.to_owned())
+    }
+
+    /// Resolve old assignments once, before their reports can be consumed. A
+    /// migrated record has an origin, so clearing report_run after delivery can
+    /// never make a later standalone run inherit the old assignment again.
+    fn recover_legacy_report_routes(&mut self, spawn: &str) {
+        let Some(record) = self
+            .state
+            .spawns
+            .get(spawn)
+            .filter(|r| r.conversation.is_none())
+        else {
+            return;
+        };
+        let Some(origin) = self.report_conversation(record, &SubRecord::default()) else {
+            return;
+        };
+        let turn = record.turn.clone().unwrap_or_else(|| spawn.to_owned());
+        let routes: Vec<_> = record
+            .subs
+            .iter()
+            .filter(|sub| {
+                // The old format records consumption only for the whole spawn.
+                // A direct resume overwrites Reported with Running/Done while
+                // retaining answers. After any report was consumed, provenance
+                // cannot prove which legacy sub still has its first assignment.
+                !record.delivered
+                    && sub.status != SubStatus::Reported
+                    && !sub.stopped
+                    && sub.report_run.is_none()
+            })
+            .filter_map(|sub| {
+                self.report_conversation(record, sub)
+                    .map(|route| (sub.id.clone(), route))
+            })
+            .collect();
+        let Some(record) = self.state.spawns.get_mut(spawn) else {
+            return;
+        };
+        record.conversation = Some(origin);
+        for (id, conversation) in routes {
+            if let Some(sub) = record.subs.iter_mut().find(|sub| sub.id == id) {
+                sub.report_run = Some((conversation, turn.clone()));
+                if sub.answers.is_empty() {
+                    sub.answers = record.answers.clone();
+                }
+            }
+        }
+        self.save();
+    }
+
+    /// Re-queue reports that were persisted as Done before the host reached
+    /// `deliver`. A process exit in that window must not strand the report:
+    /// `spawn_logged` changes the subagent to Reported once the queued turn is
+    /// actually recorded, so replaying here is idempotent across restarts.
+    pub(super) fn redeliver_saved_reports(&mut self) {
+        let spawns: Vec<String> = self
+            .state
+            .spawns
+            .iter()
+            .filter(|(_, record)| {
+                record.subs.iter().any(|sub| {
+                    sub.status == SubStatus::Done
+                        && !sub.stopped
+                        && sub.report.is_some()
+                        && sub.report_run.is_some()
+                })
+            })
+            .map(|(spawn, _)| spawn.clone())
+            .collect();
+        for spawn in spawns {
+            self.deliver(&spawn);
+        }
+    }
+
+    /// Display reports on arrival without changing the Chief turn's status. A separate completed
+    /// report record stays anchored to the assignment's question even if its original run was pruned.
+    /// The owner upserts stable step ids, so a redelivery updates the same row.
+    fn show_reports(&mut self, spawn: &str) {
+        self.recover_legacy_report_routes(spawn);
+        let replayed = self.flush_pending_reports();
+        let Some(record) = self.state.spawns.get(spawn) else {
+            return;
+        };
+        let reports: Vec<_> = record
+            .subs
+            .iter()
+            .filter(|sub| sub.status == SubStatus::Done && !sub.stopped)
+            .filter_map(|sub| {
+                // Only an outstanding assignment may project a report. The migration
+                // above establishes legacy provenance; consumed assignments stay cleared.
+                let (conversation, turn) = sub.report_run.as_ref()?;
+                let conversation = conversation.clone();
+                let answers = &sub.answers;
+                let mut run = json!({
+                    "id": crate::run::report_run_id(turn),
+                    "status": "done",
+                    "started_at": record.started_ms.max(sub.run_ms),
+                    "answers": answers.iter().take(16).collect::<Vec<_>>(),
+                });
+                if let Some((root, _)) = self.reply_thread(&conversation, answers) {
+                    run["thread_root"] = json!(root);
+                }
+                let steps = crate::run::report_notes(
+                    &sub.id,
+                    sub.session_id.as_deref().unwrap_or(""),
+                    sub.run_ms,
+                    sub.floor,
+                    sub.report.as_deref().unwrap_or(""),
+                );
+                let key = report_key(&conversation, &steps);
+                if replayed.contains(&key)
+                    || self
+                        .state
+                        .pending_reports
+                        .iter()
+                        .any(|pending| report_key(&pending.conversation, &pending.steps) == key)
+                {
+                    return None;
+                }
+                Some((conversation, run, steps))
+            })
+            .collect();
+        for (conversation, run, steps) in reports {
+            let pending = PendingReport {
+                conversation: conversation.clone(),
+                run: run.clone(),
+                steps: steps.clone(),
+            };
+            let key = report_key(&pending.conversation, &pending.steps);
+            if !self
+                .state
+                .pending_reports
+                .iter()
+                .any(|old| report_key(&old.conversation, &old.steps) == key)
+            {
+                // Persist before the first network call: a process or daemon
+                // loss after an ambiguous append can then replay by id.
+                self.state.pending_reports.push(pending.clone());
+                self.save();
+            }
+            let mut complete = true;
+            let mut transport_failed = false;
+            for chunk in crate::run::chunks(steps) {
+                let result = match self.daemon.as_mut() {
+                    Some(daemon) => daemon.run_append(&conversation, run.clone(), chunk),
+                    None => {
+                        complete = false;
+                        break;
+                    }
+                };
+                if let Err(e) = result {
+                    if matches!(&e, OpError::Rejected(reason) if reason == "runs_unsupported") {
+                        // This port cannot store display-only runs. Delivery to
+                        // Chief still proceeds; reconnecting cannot fix it.
+                        (self.log)("agent report display unavailable: runs unsupported");
+                        break;
+                    }
+                    complete = false;
+                    if let OpError::Transport(reason) = &e {
+                        transport_failed = true;
+                        (self.log)(&format!(
+                            "appending an agent report failed; reconnecting after transport error: {reason}"
+                        ));
+                    }
+                    (self.log)(&format!(
+                        "appending an agent report failed; retaining it for reconnect: {e}"
+                    ));
+                    break;
+                }
+            }
+            if transport_failed {
+                self.drop_daemon();
+            }
+            if complete {
+                self.state
+                    .pending_reports
+                    .retain(|old| report_key(&old.conversation, &old.steps) != key);
+                self.save();
+            }
+        }
+    }
+
+    pub(super) fn flush_pending_reports(&mut self) -> std::collections::HashSet<String> {
+        if self.daemon.is_none() {
+            return std::collections::HashSet::new();
+        }
+        let pending = std::mem::take(&mut self.state.pending_reports);
+        if pending.is_empty() {
+            return std::collections::HashSet::new();
+        }
+        let mut keep = Vec::new();
+        let mut done = std::collections::HashSet::new();
+        for report in pending {
+            let mut complete = true;
+            let mut transport_failed = false;
+            for chunk in crate::run::chunks(report.steps.clone()) {
+                let result = match self.daemon.as_mut() {
+                    Some(daemon) => {
+                        daemon.run_append(&report.conversation, report.run.clone(), chunk)
+                    }
+                    None => {
+                        complete = false;
+                        break;
+                    }
+                };
+                if let Err(e) = result {
+                    if matches!(&e, OpError::Rejected(reason) if reason == "runs_unsupported") {
+                        (self.log)("agent report display unavailable: runs unsupported");
+                        break;
+                    }
+                    complete = false;
+                    if let OpError::Transport(reason) = &e {
+                        transport_failed = true;
+                        (self.log)(&format!(
+                            "replaying an agent report failed; reconnecting after transport error: {reason}"
+                        ));
+                    }
+                    (self.log)(&format!(
+                        "replaying an agent report failed; retaining it: {e}"
+                    ));
+                    break;
+                }
+            }
+            if transport_failed {
+                self.drop_daemon();
+            }
+            if complete {
+                done.insert(report_key(&report.conversation, &report.steps));
+            } else {
+                keep.push(report);
+            }
+        }
+        self.state.pending_reports = keep;
+        self.save();
+        done
     }
 
     /// The report reached the log (as `user`): the trace's `spawn.report`.
@@ -1600,6 +2630,14 @@ impl Brain {
         key: Option<&str>,
         queue: bool,
     ) -> Result<String, String> {
+        // acpmux sessions have one send tool, #30082's acpmux_send; tell
+        // names subagents (and Chiefs, before it reaches here).
+        if let Some(name) = id.trim().strip_prefix("session:") {
+            return Err(format!(
+                "tell: {id} is an acpmux session; message it with the acpmux_send tool (to: \"{}\")",
+                name.trim()
+            ));
+        }
         let Some((_, sub)) = self.state.sub(id) else {
             return Err(format!("no subagent {id}"));
         };
@@ -1626,9 +2664,14 @@ impl Brain {
         // B4: its VM was paused while it was idle; it resumes before the
         // message (a rare tell to a finished cloud subagent, seconds).
         if !cancelled
-            && let Some(peer) = peer.filter(|p| self.cloud_paused.contains(p))
+            && let Some(peer) = peer.filter(|p| self.state.cloud_paused.contains(p))
             && let Some(vms) = self.cloud_vms.clone()
         {
+            if !vms.available() {
+                return Err(format!(
+                    "{id}'s cloud VM {peer} is paused and this Mac has no pool tool (~/.config/cloud-subagents/vm-cmd) to resume it; set up the pool tool here (deploy.sh install-vm-cmd) or tell it from the Mac that paused it"
+                ));
+            }
             let began = std::time::Instant::now();
             vms.resume(&peer)
                 .map_err(|e| format!("{id}'s cloud VM {peer} did not resume: {e}"))?;
@@ -1636,8 +2679,10 @@ impl Brain {
                 "cloud: resumed {peer} for a tell to {id} in {} ms",
                 began.elapsed().as_millis()
             ));
-            self.cloud_paused.remove(&peer);
+            self.state.cloud_paused.remove(&peer);
             self.cloud_idle_since.remove(&peer);
+            self.cloud_pause_retry.remove(&peer);
+            self.save();
         }
         if cancelled {
             return Ok(format!(
@@ -1652,11 +2697,11 @@ impl Brain {
             .as_ref()
             .map(|t| t.answers.clone())
             .unwrap_or_default();
-        if !told_for.is_empty()
-            && let Some(sub) = self.state.sub_mut(id)
-        {
-            sub.answers = told_for;
-        }
+        let report_run = self.state.turn.as_ref().and_then(|turn| {
+            turn.conversation
+                .clone()
+                .map(|conversation| (conversation, turn.key.clone()))
+        });
         if let Some(key) = key
             && let Some(sub) = self.state.sub_mut(id)
         {
@@ -1667,7 +2712,7 @@ impl Brain {
                 .saturating_sub(crate::state::TELL_KEYS_KEPT);
             sub.tell_keys.drain(..over);
         }
-        if hold {
+        let answer = if hold {
             let (status, paused, waiting) = {
                 let sub = self.state.sub_mut(id).expect("checked above");
                 sub.inbox.push(crate::state::InboxMessage {
@@ -1688,12 +2733,26 @@ impl Brain {
             } else {
                 "it is starting; it gets it the moment its session exists".to_owned()
             };
-            return Ok(format!(
+            Ok(format!(
                 "outcome: queued. Queued for delivery to {id} ({waiting} waiting): {why}. You get a note when it is delivered."
-            ));
+            ))
+        } else {
+            self.tell_mode(id, message, queue)
+                .map(|answer| format!("outcome: done. {answer}"))
+        };
+        if answer.is_ok() {
+            // "Signed in to SITE ...; go on." (chief-auth-escalation): its Feed request closes.
+            self.sign_ins.told(id, message);
         }
-        self.tell_mode(id, message, queue)
-            .map(|answer| format!("outcome: done. {answer}"))
+        if answer.is_ok()
+            && !told_for.is_empty()
+            && let Some(sub) = self.state.sub_mut(id)
+        {
+            sub.answers = told_for;
+            sub.report_run = report_run;
+            self.save();
+        }
+        answer
     }
 
     /// `peers` for subagent `caller`: the subagents at work (starting,
@@ -1845,6 +2904,16 @@ impl Brain {
             .state
             .sub(id)
             .is_some_and(|(_, s)| matches!(s.status, SubStatus::Running | SubStatus::Starting));
+        // A read-now tell stops the agent's current step, and while it waits
+        // on the person's approval that step is the request: acpmux would
+        // cancel it, and the person's card would read "no longer open" with
+        // nobody told (Leo, 2026-10-20: "no silent auto-deny on newer
+        // messages"). Such a tell waits for the step instead.
+        let awaits_approval = self
+            .state
+            .sub(id)
+            .is_some_and(|(_, s)| s.permission.is_some());
+        let interrupt = !queue && !awaits_approval;
         let (agents, forward, sub_id) = (self.agents.clone(), self.tx.clone(), id.to_owned());
         let text = message.to_owned();
         let steered = if running {
@@ -1859,13 +2928,13 @@ impl Brain {
                 // for it, as the pane's Send now does (Lawrence 2026-10-26: "interrupt by
                 // default"; a long `cmux-ci wait` no longer holds it). A `queue` tell (a
                 // peer's message, an FYI) waits for the step.
-                let steered = if queue {
-                    agents.steer(&session, blocks.clone(), &prompt_id)
-                } else {
+                let steered = if interrupt {
                     agents.steer_now(&session, blocks.clone(), &prompt_id)
+                } else {
+                    agents.steer(&session, blocks.clone(), &prompt_id)
                 };
                 if let Err(e) = steered {
-                    if !queue {
+                    if interrupt {
                         log(&format!(
                             "subagent {sub_id}: the tell could not be steered ({e}); its turn is interrupted"
                         ));
@@ -1921,7 +2990,11 @@ impl Brain {
             "tell",
             json!({"id": id, "spawn": spawn, "from": "chief", "steered": steered, "queue": queue, "message": self.trace.text(message)}),
         );
-        let answer = if steered && queue {
+        let answer = if steered && awaits_approval && !queue {
+            format!(
+                "sent to {id}; it waits on the person's approval card in Home, so it reads this once that approval is answered (the approval stays open)"
+            )
+        } else if steered && queue {
             format!("sent to {id}; read between tool calls or after its turn")
         } else if steered {
             format!(
@@ -1956,6 +3029,9 @@ impl Brain {
             return;
         }
         let pending = sub.after_stop.is_some();
+        // Interrupting a turn that waits on the person's approval cancels the
+        // request behind their back: the tell goes after the turn instead.
+        let awaits_approval = sub.permission.is_some();
         if let Some(sub) = self.state.sub_mut(id) {
             sub.after_stop = Some(match sub.after_stop.take() {
                 Some(earlier) => format!("{earlier}\n\n{message}"),
@@ -1968,7 +3044,12 @@ impl Brain {
                 .emit("tell.interrupt", json!({"id": id, "joined": true}));
             return;
         }
-        match self.agents.cancel(session) {
+        let cancelled = if awaits_approval {
+            Err("it waits on the person's approval".to_owned())
+        } else {
+            self.agents.cancel(session)
+        };
+        match cancelled {
             Ok(()) => self
                 .trace
                 .emit("tell.interrupt", json!({"id": id, "joined": false})),
@@ -2083,15 +3164,15 @@ impl Brain {
             self.sub_prompted(&id);
             self.stop_if_cancelled(&id);
         }
-        let open: Vec<(String, Option<String>)> = self
+        let open: Vec<(String, Option<String>, Option<String>)> = self
             .state
             .spawns
             .values()
             .flat_map(|r| r.subs.iter())
             .filter(|s| matches!(s.status, SubStatus::Starting | SubStatus::Running))
-            .map(|s| (s.id.clone(), s.session_id.clone()))
+            .map(|s| (s.id.clone(), s.session_id.clone(), s.daemon.clone()))
             .collect();
-        for (id, session) in open {
+        for (id, session, daemon) in open {
             match session {
                 None => self.sub_done(
                     &id,
@@ -2104,6 +3185,21 @@ impl Brain {
                     Some(summary) => {
                         self.sub_changed(summary);
                     }
+                    // A handed-over session: its own link reports it.
+                    None if self.reported_elsewhere.contains(&session) => {}
+                    // Made on another daemon of this Chief home: absent here
+                    // is not gone (2026-12-01: a `cmux chief` host on the
+                    // home's own acpmux called six live subagents of the
+                    // app's `~/.acpmux` gone, and the app's next host called
+                    // the seven it had started gone; a1390 found the same).
+                    // That daemon is asked: busy there, it stays at work; ended
+                    // there, it reports from there; gone there, it is gone.
+                    None if daemon.as_deref().is_some_and(|d| !self.is_this_daemon(d))
+                        && self.reconcile_on_other_daemon(
+                            &id,
+                            &session,
+                            daemon.as_deref().unwrap_or_default(),
+                        ) => {}
                     None => self.sub_done(
                         &id,
                         "(gone: its session no longer exists, so no report will come)".into(),
@@ -2124,12 +3220,97 @@ impl Brain {
             .values()
             .flat_map(|r| r.subs.iter())
             .filter(|s| s.status == SubStatus::Running && s.session_id.is_some())
+            // Its session is on another daemon: a flush here would fail.
+            .filter(|s| s.daemon.as_deref().is_none_or(|d| self.is_this_daemon(d)))
             .map(|s| s.id.clone())
             .collect();
         for id in running {
             self.flush_queued_tells(&id);
         }
         self.start_queued();
+    }
+
+    /// Whether socket `daemon` (a subagent's record) is this host's daemon,
+    /// or this port cannot say which daemon it talks to.
+    pub(super) fn is_this_daemon(&self, daemon: &str) -> bool {
+        self.agents
+            .daemon()
+            .is_none_or(|here| here == daemon || here == crate::acpmux::same_daemon_key(daemon))
+    }
+
+    /// Subagent `id`, whose `session` was made on acpmux `daemon` (not this
+    /// host's), read there. True when settled here (kept at work, or done
+    /// with what that daemon holds); false: that daemon has no such session,
+    /// and it is gone.
+    fn reconcile_on_other_daemon(&mut self, id: &str, session: &str, daemon: &str) -> bool {
+        let here = self.agents.daemon().unwrap_or_default();
+        match self.agents.session_on(daemon, session) {
+            Ok(None) => false,
+            Ok(Some(s)) if matches!(s.status, SessionStatus::Running | SessionStatus::Waiting) => {
+                self.sub_on_other_daemon(id, daemon);
+                true
+            }
+            Ok(Some(s)) if matches!(s.status, SessionStatus::Ready | SessionStatus::Idle) => {
+                let floor = self.state.sub(id).map_or(0, |(_, sub)| sub.floor);
+                let report = match self.agents.events_on(daemon, session, floor) {
+                    Ok(events) => {
+                        let (replies, _, _) = super::children::ended_replies(&events);
+                        replies
+                            .last()
+                            .cloned()
+                            .unwrap_or_else(|| super::children::NO_REPLY_TEXT.to_owned())
+                    }
+                    Err(e) => format!("(its report could not be read: {e})"),
+                };
+                (self.log)(&format!(
+                    "subagent {id} finished on acpmux {daemon} while this host ran on {here}"
+                ));
+                self.sub_done(id, report, false, None, None);
+                true
+            }
+            Ok(Some(s)) => {
+                self.sub_done(
+                    id,
+                    format!(
+                        "(stopped without a report: its session is {:?} on acpmux {daemon})",
+                        s.status
+                    ),
+                    false,
+                    None,
+                    None,
+                );
+                true
+            }
+            Err(e) => {
+                // Unreadable now: kept, and read again at the next connect.
+                (self.log)(&format!(
+                    "subagent {id} on acpmux {daemon}: {e}; kept at work"
+                ));
+                true
+            }
+        }
+    }
+
+    /// Subagent `id` runs on acpmux `daemon`, not this host's: kept at work,
+    /// and the Chief hears it once per host run (never "gone"), so it neither
+    /// tells the person the work was lost nor starts it again.
+    fn sub_on_other_daemon(&mut self, id: &str, daemon: &str) {
+        let here = self.agents.daemon().unwrap_or_default();
+        if self.on_other_daemon.insert(id.to_owned()) {
+            (self.log)(&format!(
+                "subagent {id} runs on acpmux {daemon}, not this host's {here}: still at work, not gone"
+            ));
+            self.trace.emit(
+                "subagent.other_daemon",
+                json!({"id": id, "daemon": daemon, "here": here}),
+            );
+            self.queue(
+                format!(
+                    "[{id}] runs on another acpmux daemon ({daemon}) than this Chief host's ({here}): it is not gone and still at work; its report comes once the Chief host runs on that daemon again. Do not start its task again."
+                ),
+                Source::Note,
+            );
+        }
     }
 
     /// The live cap: `control cap` (0: none) over the env's.
@@ -2143,8 +3324,51 @@ impl Brain {
         match self.state.live_cap {
             Some(0) => None,
             Some(n) => Some(LiveCap::Control(n)),
-            None => self.max_live.map(LiveCap::Env),
+            None => self.max_live.map(LiveCap::Env).or_else(|| {
+                // The machine's own limit (machine_limits.rs): its ceiling,
+                // and while it is over budget no new start past the floor.
+                let m = self.machine_limit.as_ref()?;
+                let over = self.machine_over.is_some();
+                let n = crate::machine_limits::allowed(m.ceiling, self.live_subs(), over);
+                Some(if over {
+                    LiveCap::Busy(n)
+                } else {
+                    LiveCap::Machine(n)
+                })
+            }),
         }
+    }
+
+    /// Reads the machine's load again (each subagent tick); a machine back
+    /// within budget starts its queued helpers.
+    pub(super) fn read_machine_load(&mut self) {
+        let Some(m) = self.machine_limit.as_ref() else {
+            return;
+        };
+        let over = (m.load)();
+        if over != self.machine_over {
+            match &over {
+                Some(why) => (self.log)(&format!(
+                    "machine over budget ({why}): new helpers wait in the queue"
+                )),
+                None => (self.log)("machine within budget again: queued helpers start"),
+            }
+        }
+        let freed = self.machine_over.is_some() && over.is_none();
+        self.machine_over = over;
+        if freed {
+            self.start_queued();
+        }
+    }
+
+    /// Helpers queued now, in the order they will start (`start_queued`'s).
+    pub(super) fn queued_count(&self) -> usize {
+        self.state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| s.status == SubStatus::Queued && !s.cancelled && !s.paused)
+            .count()
     }
 
     /// Subagents starting or running now on this machine (cloud ones, on a
@@ -2176,54 +3400,97 @@ impl Brain {
                             .unwrap_or(u64::MAX),
                     )
                 })
-                .map(|(spawn, s)| crate::subagents::QueuedStart {
-                    id: s.id.clone(),
-                    spawn: spawn.clone(),
-                    launch: s.queued_launch.clone(),
-                    engine: None,
-                    extra: (!s.inbox.is_empty()).then(|| inbox_text(&s.inbox)),
-                });
-            let Some(mut queued) = next else { return };
-            queued.engine = match queued.launch.as_ref().and_then(|l| l.harness.as_deref()) {
-                Some(harness) => Some(self.engine_on(harness)),
-                None => self.spawn_engine(),
-            };
-            let id = queued.id.clone();
-            let sent = self
-                .sub_starter
-                .as_ref()
-                .is_some_and(|starter| starter.send(queued).is_ok());
-            if !sent {
-                self.sub_failed(&id, "this Chief host cannot start queued subagents");
+                .map(|(spawn, s)| (spawn.clone(), s.id.clone()));
+            let Some((spawn, id)) = next else { return };
+            if !self.start_one(&spawn, &id, "a slot is free") {
                 continue;
             }
-            let mut delivered = 0;
-            if let Some(sub) = self.state.sub_mut(&id) {
-                sub.status = SubStatus::Starting;
-                sub.run_ms = now_ms();
-                sub.queued_launch = None;
-                // Its inbox went in with its task.
-                delivered = sub.inbox.len();
-                sub.inbox.clear();
-            }
-            if delivered > 0 {
-                self.queue(
-                    format!("[{id}] got {delivered} queued message(s) from you with its task."),
-                    Source::Note,
-                );
-            }
-            self.save();
-            (self.log)(&format!("subagent {id}: a slot is free, starting it"));
         }
+    }
+
+    /// chief.stop {start: name} (Start now on a queued agent's tab in Home,
+    /// user 2026-11-07 msg 23835): queued subagent `name` starts at once,
+    /// past the live cap, the others keep their places. Answers
+    /// `{"started": bool, "note"?, "error"?}`.
+    pub(super) fn start_subagent_now(&mut self, name: &str) -> Value {
+        let found = self.state.spawns.iter().find_map(|(spawn, r)| {
+            r.subs
+                .iter()
+                .find(|s| s.id == name)
+                .map(|s| (spawn.clone(), s.status, s.cancelled))
+        });
+        let Some((spawn, status, cancelled)) = found else {
+            return json!({"started": false, "error": format!("no subagent {name}")});
+        };
+        if status != SubStatus::Queued || cancelled {
+            return json!({"started": false, "error": format!("{name} is not queued")});
+        }
+        if let Some(s) = self.state.sub_mut(name) {
+            // The person asked for it by name: a pause no longer holds it.
+            s.paused = false;
+        }
+        if !self.start_one(&spawn, name, "the user started it now") {
+            return json!({"started": false, "error": "this Chief host cannot start queued subagents"});
+        }
+        (self.log)(&format!("the owner started subagent {name} past the cap"));
+        json!({"started": true, "note": format!("Started by the user: {name}.")})
+    }
+
+    /// Starts queued subagent `id` of spawn `spawn` now (no cap check): its
+    /// launch goes to the starter, its inbox with it. False when the host
+    /// cannot start it (it failed, and says why).
+    fn start_one(&mut self, spawn: &str, id: &str, why: &str) -> bool {
+        let Some((_, s)) = self.state.sub(id) else {
+            return false;
+        };
+        let mut queued = crate::subagents::QueuedStart {
+            id: s.id.clone(),
+            spawn: spawn.to_owned(),
+            launch: s.queued_launch.clone(),
+            engine: None,
+            extra: (!s.inbox.is_empty()).then(|| inbox_text(&s.inbox)),
+        };
+        queued.engine = match queued.launch.as_ref().and_then(|l| l.harness.as_deref()) {
+            Some(harness) => Some(self.engine_on(harness)),
+            None => self.spawn_engine(),
+        };
+        let id = queued.id.clone();
+        let sent = self
+            .sub_starter
+            .as_ref()
+            .is_some_and(|starter| starter.send(queued).is_ok());
+        if !sent {
+            self.sub_failed(&id, "this Chief host cannot start queued subagents");
+            return false;
+        }
+        let mut delivered = 0;
+        if let Some(sub) = self.state.sub_mut(&id) {
+            sub.status = SubStatus::Starting;
+            sub.run_ms = now_ms();
+            sub.queued_launch = None;
+            // Its inbox went in with its task.
+            delivered = sub.inbox.len();
+            sub.inbox.clear();
+        }
+        if delivered > 0 {
+            self.queue(
+                format!("[{id}] got {delivered} queued message(s) from you with its task."),
+                Source::Note,
+            );
+        }
+        self.save();
+        (self.log)(&format!("subagent {id}: {why}, starting it"));
+        true
     }
 
     /// `text` with every mention of this Chief's subagents written as its link
     /// (`workspaces::link_subagents`): the user's reply shows them as links
     /// whether or not the model wrote one.
     ///
-    /// Then the last pass (`reply_links::link_refs`): a bare cmux id (`ws_…`, `tab_…`,
-    /// `pane_…`) and a path that exists on this Mac become their `cmux://` and `file://` links
-    /// (Lawrence 2026-10-26: "reply with links to stuff properly").
+    /// Then the last pass (`reply_links::link_refs_named`): a bare cmux id (`ws_…`, `tab_…`,
+    /// `pane_…`), a GitHub reference and a path that exists on this Mac become their
+    /// `cmux://`, `https://github.com` and `file://` links (Lawrence 2026-10-26: "reply with
+    /// links to stuff properly", cmux#25572); a subagent's workspace id is named by its title.
     pub(super) fn link_subagents(&self, text: &str) -> String {
         let linked = crate::workspaces::link_subagents(text, &self.settings.parent, |id| {
             self.state.sub(id).and_then(|(_, s)| s.session_id.clone())
@@ -2234,7 +3501,16 @@ impl Brain {
         // Paths only on a Chief host on the person's Mac: a cloud VM's paths are not files
         // that Home or iOS can open as `file://`.
         let mac = cfg!(target_os = "macos");
-        crate::reply_links::link_refs(&linked, &home, &|p| mac && p.exists())
+        let name_of = |ws: &str| {
+            self.state
+                .spawns
+                .values()
+                .flat_map(|r| &r.subs)
+                .find_map(|s| {
+                    (s.ws_id.as_deref() == Some(ws) && !s.title.is_empty()).then(|| s.title.clone())
+                })
+        };
+        crate::reply_links::link_refs_named(&linked, &home, &|p| mac && p.exists(), &name_of)
     }
 
     /// chief.stop {name}: subagent `name` stops as with chief.stop (its
@@ -2374,6 +3650,7 @@ impl Brain {
                 effort: None,
                 floor: sub.policy.clone(),
                 harness: None,
+                model: None,
             });
         let s = self
             .state
@@ -2429,6 +3706,7 @@ impl Brain {
                 );
                 if *status == SubStatus::Queued {
                     s.cancelled = true;
+                    s.told_ms = now_ms();
                 }
             }
         }
@@ -2471,6 +3749,7 @@ impl Brain {
                     // session never ends the turn (#7).
                     if let Some(s) = self.state.sub_mut(&id) {
                         s.cancelled = true;
+                        s.told_ms = now_ms();
                     }
                 }
                 // Its session is not made yet: cancelled now, so its turn
@@ -2478,6 +3757,7 @@ impl Brain {
                 (_, None) => {
                     if let Some(s) = self.state.sub_mut(&id) {
                         s.cancelled = true;
+                        s.told_ms = now_ms();
                     }
                     starting.push(id.clone());
                 }
@@ -2595,7 +3875,89 @@ mod security_tests {
 /// What the at-work line adds: their tasks are not finished yet.
 const AT_WORK_NOT_DONE: &str = "Their tasks are not done until each reports: never say they are finished, and keep any reply about them to what is under way.";
 
+/// A subagent's name in `<open-items>`: its workspace title, else its task.
+fn name_of(s: &SubRecord) -> &str {
+    if s.title.trim().is_empty() {
+        s.task.as_str()
+    } else {
+        s.title.as_str()
+    }
+}
+
+/// The most rows `<open-items>` shows (the newest first); the rest are counted.
+const OPEN_ITEMS_MAX: usize = 30;
+
 impl Brain {
+    /// `<open-items>`: what the host knows is still open, so the Chief's
+    /// sleep notes need not carry it as prose (tests/open_items.rs). One row
+    /// per subagent at work or waiting: its title, state and for how long,
+    /// its last report's first words, and whether a Chief post named it
+    /// since that report; then the finished subagents no post told yet.
+    /// None when nothing is open. After the delta, never logged.
+    pub(super) fn open_items_block(&self) -> Option<String> {
+        use super::control::{minutes, one_line, state_name};
+        let now = self.now();
+        let mut open: Vec<&SubRecord> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| s.at_work() || s.waiting())
+            .collect();
+        open.sort_by_key(|s| std::cmp::Reverse(s.reported_ms.max(s.run_ms)));
+        let untold: Vec<String> = self
+            .state
+            .untold
+            .iter()
+            .filter_map(|u| {
+                let (_, s) = self.state.sub(&u.id)?;
+                (!s.at_work() && !s.waiting())
+                    .then(|| format!("{} ({})", s.id, one_line(name_of(s), 50)))
+            })
+            .collect();
+        if open.is_empty() && untold.is_empty() {
+            return None;
+        }
+        let mut lines = vec![
+            "<open-items>".to_owned(),
+            "What is still open, kept by the host (no need to repeat it in a sleep note):"
+                .to_owned(),
+        ];
+        for s in open.iter().take(OPEN_ITEMS_MAX) {
+            let since = if s.waiting() { s.waiting_ms } else { s.run_ms };
+            let state = state_name(s, now);
+            let mut row = format!("- {} · {} · {state}", s.id, one_line(name_of(s), 50));
+            if since > 0 {
+                row.push_str(&format!(" {}", minutes(now.saturating_sub(since))));
+            }
+            let report = s.last_report.as_str();
+            if s.reported_ms > 0 && !report.is_empty() {
+                let told = if s.told_ms >= s.reported_ms {
+                    "told"
+                } else {
+                    "not told yet"
+                };
+                row.push_str(&format!(
+                    " · last report {} ago, {told}: \"{}\"",
+                    minutes(now.saturating_sub(s.reported_ms)),
+                    one_line(report, 90)
+                ));
+            }
+            lines.push(row);
+        }
+        if open.len() > OPEN_ITEMS_MAX {
+            lines.push(format!(
+                "- and {} more at work",
+                open.len() - OPEN_ITEMS_MAX
+            ));
+        }
+        if !untold.is_empty() {
+            lines.push(format!("Finished, not told yet: {}.", untold.join(", ")));
+        }
+        lines.push("</open-items>".to_owned());
+        Some(lines.join("\n"))
+    }
+
     /// `Subagents at work now: a1, a3. ...` when any runs (a turn's line
     /// after the view); None when none does. It also says their work is not
     /// done yet, so a turn never reports a task finished while the subagent
@@ -2606,7 +3968,7 @@ impl Brain {
             .spawns
             .values()
             .flat_map(|r| r.subs.iter())
-            .filter(|s| s.at_work())
+            .filter(|s| s.at_work() || s.waiting())
             .map(|s| s.id.as_str())
             .collect();
         (!ids.is_empty()).then(|| {
@@ -2653,26 +4015,48 @@ impl Brain {
             Ok(s) => s,
             Err(_) => return true,
         };
-        if let Some(sub) = self.state.sub_mut(&id) {
-            sub.permission = Some(crate::state::PendingPermission {
-                id: permission_id.to_owned(),
-                request: request.clone(),
-            });
+        let previous = self.state.sub(&id).and_then(|(_, s)| s.permission.clone());
+        let unchanged = previous
+            .as_ref()
+            .is_some_and(|p| p.id == permission_id && p.request == *request);
+        if !unchanged {
+            if let Some(previous) = &previous {
+                self.forget_unanswered(session_id, &previous.id);
+            }
+            self.cancel_home_approval(&id);
+            if let Some(sub) = self.state.sub_mut(&id) {
+                let asked_by = Some(sub.title.trim().to_owned()).filter(|t| !t.is_empty());
+                sub.permission = Some(crate::state::PendingPermission {
+                    id: permission_id.to_owned(),
+                    request: request.clone(),
+                    home_message: None,
+                    home_closed: false,
+                    asked_by,
+                });
+            }
         }
         self.save();
         if ask {
             self.child_permission(&summary, permission_id.to_owned(), request.clone());
             return true;
         }
+        self.present_home_approval(&id);
+        if !unchanged && !self.home_approval_queued(&id) {
+            // Home cannot draw this request as Allow once / Deny: open the
+            // subagent's workspace, whose tab can answer it, instead of
+            // letting it be denied where nobody sees it (Leo, 2026-11-03).
+            self.show_for_permission(&id);
+        }
         let shown = self
             .state
             .sub(&id)
-            .is_some_and(|(_, s)| Self::approval_shown(s));
+            .is_some_and(|(_, s)| self.approval_shown(s));
         let text = super::control::permission_note(&id, request, shown);
         self.queue(text, Source::Note);
         if !shown {
-            // Nobody can allow it: denied once overdue, unless the Chief
-            // denies or steers it first.
+            // No Allow button yet: denied once overdue, unless its Home card
+            // arrives (which forgets this watch), its workspace opens, or the
+            // Chief denies or steers it first.
             self.watch_unanswered(
                 crate::approval::Pending {
                     session_id: session_id.to_owned(),
@@ -2681,22 +4065,58 @@ impl Brain {
                     request: request.clone(),
                     child: Some(id.clone()),
                 },
-                "the app shows no working approval button for this subagent",
+                "the subagent has no local workspace and its permission remains unanswered",
             );
         }
         true
     }
 
+    /// Opens local subagent `id`'s workspace (when it has none) so its tab shows a prompt
+    /// Home cannot. Nothing when this host makes no workspaces, or for a
+    /// peer, an `ask` subagent or one that has a workspace already.
+    fn show_for_permission(&mut self, id: &str) {
+        let Some((_, sub)) = self.state.sub(id) else {
+            return;
+        };
+        if self.workspaces.is_none()
+            || sub.peer.is_some()
+            || sub.workspace.is_some()
+            || sub.session_id.is_none()
+            || sub.policy.as_deref() == Some(crate::approval::ASK)
+        {
+            return;
+        }
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.control_workspace(
+            &crate::tools::ControlCall {
+                action: "show".into(),
+                id: Some(id.to_owned()),
+                ..crate::tools::ControlCall::default()
+            },
+            reply,
+        );
+        // The open runs on its own thread; its outcome comes back as
+        // SubagentWorkspaceShown or SubagentWorkspaceFailed.
+        drop(answer);
+    }
+
     /// Whether the person's app shows `sub`'s prompt with an Allow button
-    /// that works: a local subagent with a workspace (its agent tab draws
-    /// the prompt). A cloud subagent's peer refuses an allow from this
-    /// Mac's app, and one with no workspace has no tab.
-    pub(super) fn approval_shown(sub: &crate::state::SubRecord) -> bool {
-        sub.workspace.is_some() && sub.peer.is_none()
+    /// that works: a local subagent with a workspace (its agent tab), or a
+    /// Home card the conversation owner acknowledged. Such a request waits
+    /// for the person; only one with neither is denied once overdue.
+    pub(super) fn approval_shown(&self, sub: &crate::state::SubRecord) -> bool {
+        sub.peer.is_none()
+            && (sub.workspace.is_some()
+                || sub.permission.as_ref().is_some_and(|p| {
+                    p.home_message.is_some() && !p.home_closed && self.home_approvals_available()
+                }))
     }
 }
 
 /// A tell as the subagent's next prompt; its answer goes to the brain.
+/// The prompt that resumes a subagent whose session closed mid-run (`resume_closed`).
+const CLOSED_RESUME: &str = "Your session closed before you reported (the Chief or its daemon restarted). Go on with your task where it stopped: run again any command that was cut off, then report.";
+
 fn tell_prompt(
     agents: &dyn crate::acpmux::AgentPort,
     session: &str,
@@ -2749,6 +4169,22 @@ fn user_text(msg: &serde_json::Map<String, Value>) -> String {
         .filter_map(|b| b.get("text").and_then(Value::as_str))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The first of `count` numbers in a row, from `from` on, none of which is
+/// `taken` (an `a<N>` whose acpmux session name exists): acpmux refuses a
+/// session name it holds, so a counter that restarted below the old
+/// sessions (memory deleted, sessions kept) would fail every spawn.
+pub(crate) fn free_subagent_run(from: u64, count: u64, taken: &[u64]) -> u64 {
+    let mut first = from;
+    while let Some(hit) = taken
+        .iter()
+        .filter(|&&n| n >= first && n < first + count)
+        .max()
+    {
+        first = hit + 1;
+    }
+    first
 }
 
 /// The highest `a<N>` any recorded spawn gave, 0 when none did.

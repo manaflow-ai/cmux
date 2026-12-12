@@ -29,17 +29,26 @@ public actor MobileHostSupervisor {
         public var browserHosts: (any MobileHostBrowserHosting)?
         /// This Mac's identity key, proved to phones that pinned it; nil: none.
         public var macIdentity: MobileHostMacIdentity?
-        /// The app's simulator surface sources; nil when this build cannot stream
-        /// simulators (hostd then refuses `surface`).
+        /// The app's surface sources (phone tabs' simulators, `s<n>`, and the owner's Cloud
+        /// desktops, `c~<machine>~<team>`); nil when this build streams neither (hostd then refuses `surface`).
         public var surfaceHosts: (any MobileHostSurfaceHosting)?
+        /// Current new-architecture carriers and the plan's Cloud flag; fetched for every phone request, never cached here.
+        public var cloudLinks: @Sendable () async -> MobileHostCloudLinks
+        /// Platform-only exporter for Rust-authorized Open on iPhone requests; nil: this build cannot
+        /// export, and hostd never hears the person's switch (``setSiteDataHandoff(enabled:)``).
+        public var siteData: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)?
 
         public init(launch: MobileHostLaunch, accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String,
                     acpmux: @escaping @Sendable () async -> (url: URL, token: String)?, log: URL?,
                     inherited: [String: String] = ProcessInfo.processInfo.environment,
                     browserHosts: (any MobileHostBrowserHosting)? = nil, macIdentity: MobileHostMacIdentity? = nil,
-                    surfaceHosts: (any MobileHostSurfaceHosting)? = nil) {
+                    surfaceHosts: (any MobileHostSurfaceHosting)? = nil,
+                    cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil,
+                    siteData: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)? = nil) {
+            self.siteData = siteData
             self.macIdentity = macIdentity
             self.surfaceHosts = surfaceHosts
+            self.cloudLinks = cloudLinks ?? { MobileHostCloudLinks() }
             self.launch = launch
             self.accessToken = accessToken
             self.acpmux = acpmux
@@ -55,28 +64,60 @@ public actor MobileHostSupervisor {
     /// Pairing requests and sign-outs from phones (``MobileHostEvent/pairRequest(_:)``,
     /// ``MobileHostEvent/unpaired(phoneDeviceID:)``), in order.
     public nonisolated let pairing: AsyncStream<MobileHostEvent>
-    private let pairingContinuation: AsyncStream<MobileHostEvent>.Continuation
+    private let pairingQueue = MobileHostQueue<MobileHostEvent>(capacity: 32)
     /// The newest `devices` line the app set (``setNewestDevices(_:)``): set at once on the caller's
     /// thread, so every hostd start and restart hands over the newest list, never one that an
     /// update still on its way to this actor would replace.
     private nonisolated let newestDevicesLine = Mutex<Data?>(nil)
+    /// The newest `pair_asking` line (``setPairAsking(_:)``), kept the same way for each new hostd.
+    private nonisolated let newestAskingLine = Mutex<Data?>(nil)
     /// The last `phone_credentials` line (secrets, memory only): sent to each new hostd and on
     /// every change.
     private var phoneCredentialsLine: Data?
-    private let clock: any Clock<Duration>
+    /// The last `needs_you` line (the Feed's open requests) and the account (Stack user) whose feed
+    /// it came from: sent on every change, and to each new hostd of that same account only. A hostd
+    /// of another account (a sign-in as B after A) gets none of A's requests.
+    private var needsYou: (user: String, line: Data)?
+    /// The last `appearance` line (this Mac's theme and wallpaper): the same for every account, sent
+    /// on every change and to each new hostd (``setAppearance(_:)``).
+    var appearanceLine: Data?
+    /// The last `daemon` line (``setDaemonReadiness(_:serial:)``): sent first to each new hostd and on every change.
+    var daemonLine: Data?
+    /// The serial of the read ``daemonLine`` came from (``setDaemonReadiness(_:serial:)``).
+    var daemonSerial: UInt64 = 0
+    /// The person's site-data switch and the reads in flight; never their cookies or storage.
+    var siteDataReads = MobileHostSiteDataReads()
+    /// The person's `mobile.phoneFolderAccess` switch (on by default), replayed to each hostd launch.
+    var phoneFolderAccess = true
+    /// `mobile.startFromPhone` as it applies (nil until the app says), replayed to each hostd launch.
+    var standbyEnabled: Bool?
+    /// The account the running hostd serves (its launch's user), nil with none running.
+    private var processUser: String?
+    let clock: any Clock<Duration>
     private let now: @Sendable () -> Date
-    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
+    let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
     private var state = MobileHostState()
     private var run: Task<Void, Never>?
-    private var process: MobileHostProcess?
-    /// The last token sent: hostd asking again means it expired or was refused, so the next is forced fresh.
-    private var lastToken: String?
+    private(set) var process: MobileHostProcess?
+    private struct ExposureWaiter {
+        var sessionID: String
+        var allowed: Bool
+        var continuation: CheckedContinuation<Void, Error>
+    }
+    private var nextExposureRequest: UInt64 = 0
+    private var exposureWaiters: [UInt64: ExposureWaiter] = [:]
+    private var exposureTimeouts: [UInt64: DemandTimer] = [:]
     /// Bumped by every start and stop; an older call that resumes late drops out.
     private var generation: UInt64 = 0
+    /// ``goingOffline(_:)`` calls waiting for hostd's `went_offline` (`MobileHostSupervisor+Offline.swift`).
+    var offlineWaits = MobileHostOfflineWaits()
 
     /// hostd's exit status after the owner removed this Mac (`host.rs` `EXIT_REMOVED`).
     static let exitRemoved: Int32 = 78
     static let removedReason = "removed"
+    /// hostd's exit status after the service refused this Mac's device id (`host.rs` `EXIT_NOT_OWNED`).
+    static let exitDeviceIDTaken: Int32 = 79
+    static let deviceIDTakenReason = "device-id-taken"
 
     /// A run up this long (seconds) resets the backoff.
     static let healthyRun: TimeInterval = 60
@@ -99,7 +140,7 @@ public actor MobileHostSupervisor {
 
     public init(clock: any Clock<Duration> = ContinuousClock(), now: @escaping @Sendable () -> Date = { Date() }) {
         (states, continuation) = AsyncStream.makeStream(of: MobileHostState.self, bufferingPolicy: .bufferingNewest(1))
-        (pairing, pairingContinuation) = AsyncStream.makeStream(of: MobileHostEvent.self, bufferingPolicy: .bufferingNewest(32))
+        pairing = pairingQueue.stream
         self.clock = clock
         self.now = now
     }
@@ -133,6 +174,12 @@ public actor MobileHostSupervisor {
 
     /// Ends the current run and waits for its hostd to exit.
     private func halt() async {
+        cancelSiteData()
+        let waiters = exposureWaiters
+        exposureWaiters.removeAll()
+        exposureTimeouts.values.forEach { $0.cancel() }
+        exposureTimeouts.removeAll()
+        waiters.values.forEach { $0.continuation.resume(throwing: SessionExposureError.hostUnavailable) }
         let task = run
         run = nil
         task?.cancel()
@@ -140,9 +187,83 @@ public actor MobileHostSupervisor {
         await task?.value
     }
 
+    /// Refresh signaling and live endpoints after wake, without restarting hostd or its links.
+    public func networkChanged() {
+        process?.send(Data("{\"type\":\"network_changed\"}\n".utf8))
+    }
+
     /// Ends the live links of a phone the owner removed (hostd closes them at once).
     public func drop(phoneDeviceIDs: [String]) {
         for id in phoneDeviceIDs { process?.send(MobileHostLaunch.dropPhoneLine(id)) }
+    }
+
+    /// Changes one chat's Remote Control exposure and waits for the Rust host's exact state
+    /// acknowledgement. A dead host never reports success; persistence remains Rust-owned.
+    public func setSessionExposure(sessionID: String, allowed: Bool) async throws {
+        guard let process else { throw SessionExposureError.hostUnavailable }
+        let id = nextExposureRequest
+        nextExposureRequest &+= 1
+        try await withTaskCancellationHandler(operation: {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                exposureWaiters[id] = ExposureWaiter(sessionID: sessionID, allowed: allowed, continuation: continuation)
+                guard process.send(MobileHostLaunch.sessionExposureLine(sessionID: sessionID, allowed: allowed)) else {
+                    exposureWaiters.removeValue(forKey: id)
+                    continuation.resume(throwing: SessionExposureError.hostUnavailable)
+                    return
+                }
+                let timeout = DemandTimer(owner: "MobileHostSupervisor.sessionExposure")
+                exposureTimeouts[id] = timeout
+                timeout.schedule(after: .seconds(3)) { [weak self] in
+                    await self?.timeoutExposureRequest(id)
+                }
+            }
+        }, onCancel: {
+            // task-owner: one actor hop resolves this cancelled request; it never waits or repeats.
+            Task { [weak self] in await self?.cancelExposureRequest(id) }
+        })
+    }
+
+    private func timeoutExposureRequest(_ id: UInt64) {
+        guard let waiter = exposureWaiters.removeValue(forKey: id) else { return }
+        exposureTimeouts.removeValue(forKey: id)?.cancel()
+        waiter.continuation.resume(throwing: SessionExposureError.timedOut)
+    }
+
+    private func cancelExposureRequest(_ id: UInt64) {
+        guard let waiter = exposureWaiters.removeValue(forKey: id) else { return }
+        exposureTimeouts.removeValue(forKey: id)?.cancel()
+        waiter.continuation.resume(throwing: CancellationError())
+    }
+
+    private func resolveExposureRequests(for event: MobileHostEvent) {
+        switch event {
+        case let .sessionExposureState(available, configured, sessions, blockedSessions):
+            let exposed = Set(sessions)
+            let blocked = Set(blockedSessions)
+            let resolved = exposureWaiters.compactMap { id, waiter in
+                (available && (waiter.allowed
+                    ? (configured ? exposed.contains(waiter.sessionID) : true)
+                    : blocked.contains(waiter.sessionID))) ? id : nil
+            }
+            for id in resolved {
+                guard let waiter = exposureWaiters[id] else { continue }
+                exposureWaiters.removeValue(forKey: id)
+                exposureTimeouts.removeValue(forKey: id)?.cancel()
+                waiter.continuation.resume()
+            }
+        case let .sessionExposureError(sessionID, allowed, reason):
+            let resolved = exposureWaiters.compactMap { id, waiter in
+                (waiter.sessionID == sessionID && waiter.allowed == allowed) ? id : nil
+            }
+            for id in resolved {
+                guard let waiter = exposureWaiters[id] else { continue }
+                exposureWaiters.removeValue(forKey: id)
+                exposureTimeouts.removeValue(forKey: id)?.cancel()
+                waiter.continuation.resume(throwing: SessionExposureError.rejected(reason))
+            }
+        default:
+            break
+        }
     }
 
     /// The phones this Mac approved: kept at once for each new hostd, and sent to the running one
@@ -157,6 +278,22 @@ public actor MobileHostSupervisor {
     /// The `devices` line a hostd started now gets.
     nonisolated func devicesForNextHostd() -> Data? { newestDevicesLine.withLock { $0 } }
 
+    /// The pairing requests the app puts before its person now: kept for each new hostd, and sent to
+    /// the running one, which tells only those phones that they are asked.
+    public nonisolated func setPairAsking(_ requests: [MobileHostPairRequest]) {
+        let line = MobileHostLaunch.pairAskingLine(requests)
+        newestAskingLine.withLock { $0 = line }
+        // task-owner: one hop to the running hostd; it sends the newest line, so hops that land out of order still end on it
+        Task { await self.sendNewestAsking() }
+    }
+
+    /// The `pair_asking` line a hostd started now gets.
+    public nonisolated func askingForNextHostd() -> Data? { newestAskingLine.withLock { $0 } }
+
+    private func sendNewestAsking() {
+        if let line = askingForNextHostd() { process?.send(line) }
+    }
+
     private func sendNewestDevices() {
         if let line = devicesForNextHostd() { process?.send(line) }
     }
@@ -167,6 +304,29 @@ public actor MobileHostSupervisor {
         let line = MobileHostLaunch.phoneCredentialsLine(credentials)
         phoneCredentialsLine = line
         process?.send(line)
+    }
+
+    /// The app Feed's open requests (#33818) of `user`'s feed: kept for each new hostd of that
+    /// account and sent to the running one now when it serves that account. hostd serves them to
+    /// phones and pushes each one once. Another account's set replaces the kept one outright.
+    public func setNeedsYou(_ requests: [MobileHostNeedsYouRequest], user: String) {
+        let line = MobileHostLaunch.needsYouLine(requests)
+        guard needsYou?.user != user || needsYou?.line != line else { return }
+        needsYou = (user, line)
+        if processUser == user { process?.send(line) }
+    }
+
+    /// Forgets the kept set (the feed's account changed or signed out): no hostd started from now
+    /// gets it. Nothing goes to the running hostd: an empty set would close each request on that
+    /// account's phones, while the account change itself ends that hostd.
+    public func clearNeedsYou() {
+        needsYou = nil
+    }
+
+    /// The `needs_you` line a hostd started now for `user` gets: only that account's own.
+    func needsYouForHostd(user: String) -> Data? {
+        guard let needsYou, needsYou.user == user else { return nil }
+        return needsYou.line
     }
 
     /// Shows a phase without running hostd (for example, not signed in).
@@ -186,7 +346,22 @@ public actor MobileHostSupervisor {
             // stopped; registering again would undo the removal.
             if state.phase == .removed || reason == Self.removedReason {
                 logger.notice("this Mac was removed from the account's devices; cmux-mobile-host stays stopped")
-                publish { $0.reset(to: .removed) }
+                let stopped = MobileHostStoppedDevice(owner: inputs.launch.userID, deviceID: inputs.launch.deviceID)
+                publish {
+                    $0.reset(to: .removed)
+                    $0.stoppedDevice = stopped
+                }
+                return
+            }
+            // Another account owns the device id hostd registered: restarting with it would be
+            // refused again. The iPhone host renews the id and starts a new hostd.
+            if state.phase == .deviceIDTaken || reason == Self.deviceIDTakenReason {
+                logger.notice("another account owns this Mac's device id; cmux-mobile-host waits for a new one")
+                let refused = MobileHostStoppedDevice(owner: inputs.launch.userID, deviceID: inputs.launch.deviceID)
+                publish {
+                    $0.reset(to: .deviceIDTaken)
+                    $0.stoppedDevice = refused
+                }
                 return
             }
             if Self.resetsBackoff(started: started, online: onlineSince, ended: now()) { backoff.reset() }
@@ -212,7 +387,13 @@ public actor MobileHostSupervisor {
             return "cmux-mobile-host did not start: \(error.localizedDescription)"
         }
         process = child
-        defer { process = nil }
+        processUser = inputs.launch.userID
+        siteDataReads.hasExporter = inputs.siteData != nil
+        defer {
+            endOfflineWaits() // hostd is gone: no went_offline comes
+            cancelSiteData()
+            (process, processUser, siteDataReads.hasExporter) = (nil, nil, false)
+        }
         // A new hostd knows none of the old one's browser hosts.
         defer { if let hosts = inputs.browserHosts { Task { await hosts.stopAll() } } }
         defer { if let sources = inputs.surfaceHosts { Task { await sources.stopAll() } } }
@@ -228,45 +409,72 @@ public actor MobileHostSupervisor {
             return "stopped"
         }
         if status == Self.exitRemoved { return Self.removedReason }
+        if status == Self.exitDeviceIDTaken { return Self.deviceIDTakenReason }
         return "cmux-mobile-host exited with status \(status ?? -1)"
     }
 
-    /// Waits for hostd to exit while pumping its events and feeding it tokens.
+    private enum Watched: Sendable { case exited(Int32), drained, handedOver }
+
+    /// Waits for hostd to exit and drains its final control lines before restarting.
     private func watch(_ child: MobileHostProcess, inputs: Inputs) async -> Int32? {
-        await withTaskGroup(of: Int32?.self) { group in
-            group.addTask { await child.waitForExit() }
+        let logger = logger
+        let tokens = MobileHostTokenSupply(fetch: inputs.accessToken, send: { token in
+            child.send(MobileHostLaunch.tokenLine(token))
+        }, failed: { error in
+            logger.error("no access token for cmux-mobile-host: \(String(describing: type(of: error)), privacy: .public)")
+        })
+        let result = await withTaskGroup(of: Watched.self) { group in
+            group.addTask { .exited(await child.waitForExit()) }
             group.addTask {
-                await self.pump(child, inputs: inputs)
-                return nil
+                await self.pump(child, inputs: inputs, tokens: tokens)
+                return .drained
             }
             group.addTask {
-                await self.handOver(child, inputs: inputs)
-                return nil
+                await self.handOver(child, inputs: inputs, tokens: tokens)
+                return .handedOver
             }
             var exit: Int32?
+            var drained = false
             while let next = await group.next() {
-                if let next {
-                    exit = next
-                    break
+                switch next {
+                case let .exited(status): exit = status
+                case .drained: drained = true
+                case .handedOver: break
                 }
+                if exit != nil, drained { break }
             }
             group.cancelAll()
             if exit == nil { child.stop() }
             return exit
         }
+        await tokens.stop()
+        return result
     }
 
     /// Reads hostd's status lines until its stdout ends, answering its requests.
-    private func pump(_ child: MobileHostProcess, inputs: Inputs) async {
+    private func pump(_ child: MobileHostProcess, inputs: Inputs, tokens: MobileHostTokenSupply) async {
         for await line in child.lines {
             guard let event = MobileHostEvent(line: line) else { continue }
             switch event {
             case .needToken:
-                await sendToken(child, inputs: inputs)
+                await tokens.request()
             case .needAcpmux:
-                await sendAcpmux(child, inputs: inputs)
+                // task-owner: one bounded answer per hostd ask; sends only to the child that asked.
+                // A cold Mac starts acpmux here (seconds): awaited inline, it held every later line
+                // (a phone's pairing request, a browser tab, the token hostd asks for) behind that start.
+                Task { await self.sendAcpmux(child, inputs: inputs) }
+            case let .needCloudLinks(request):
+                // task-owner: one bounded hostd request; sends only to the child that asked.
+                // Looking up an install token must not hold up pairing or token control lines.
+                Task {
+                    let links = await inputs.cloudLinks()
+                    if let line = MobileHostLaunch.cloudLinksLine(request: request, links: links) { child.send(line) }
+                }
+            case let .needSiteData(request):
+                readSiteData(child, inputs: inputs, request: request)
             case .pairRequest, .unpaired:
-                pairingContinuation.yield(event)
+                await pairingQueue.send(event)
+            case let .wentOffline(reason, noted): wentOffline(reason, noted: noted)
             case let .needBrowser(request, tab, url):
                 startBrowser(child, inputs: inputs, request: request, tab: tab, url: url)
             case let .browserStop(tab):
@@ -284,77 +492,34 @@ public actor MobileHostSupervisor {
             default:
                 let at = now()
                 if case .online = event, onlineSince == nil { onlineSince = at }
-                publish { $0.apply(event, at: at) }
+                let refused = event == .deviceIDTaken || event == .removed
+                    ? MobileHostStoppedDevice(owner: inputs.launch.userID, deviceID: inputs.launch.deviceID) : nil
+                publish {
+                    $0.apply(event, at: at)
+                    if let refused { $0.stoppedDevice = refused }
+                }
+                resolveExposureRequests(for: event)
             }
         }
     }
 
-    /// What hostd needs before its first connect: a token and the acpmux endpoint.
-    private func handOver(_ child: MobileHostProcess, inputs: Inputs) async {
-        lastToken = nil
+    /// What hostd needs before its first connect: the daemon's readiness, the site-data and folder switches, a
+    /// token and the acpmux endpoint.
+    private func handOver(_ child: MobileHostProcess, inputs: Inputs, tokens: MobileHostTokenSupply) async {
+        // First: hostd registers only once it has a token below, so no phone's channel opens before it knows.
+        if let daemonLine { child.send(daemonLine) }
+        sendSiteDataHandoff(to: child, inputs: inputs)
+        sendPhoneFolderAccess(to: child)
         if let identity = inputs.macIdentity { child.send(MobileHostLaunch.macIdentityLine(identity)) }
         if let devicesLine = devicesForNextHostd() { child.send(devicesLine) }
+        if let askingLine = askingForNextHostd() { child.send(askingLine) }
         if let phoneCredentialsLine { child.send(phoneCredentialsLine) }
-        await sendToken(child, inputs: inputs)
+        if let line = needsYouForHostd(user: inputs.launch.userID) { child.send(line) }
+        if let appearanceLine { child.send(appearanceLine) }
+        // After the devices line, so the first standby.json lists the paired phones.
+        if let standbyEnabled { child.send(MobileHostLaunch.standbyLine(enabled: standbyEnabled)) }
+        await tokens.request()
         await sendAcpmux(child, inputs: inputs)
-    }
-
-    /// Sends the account's token. The account refreshes a token near expiry by
-    /// itself; when it returns the token hostd already has (refused, or
-    /// expiring within hostd's minute), the refresh is forced.
-    private func sendToken(_ child: MobileHostProcess, inputs: Inputs) async {
-        do {
-            var token = try await inputs.accessToken(false)
-            if token == lastToken { token = try await inputs.accessToken(true) }
-            lastToken = token
-            child.send(MobileHostLaunch.tokenLine(token))
-        } catch {
-            logger.error("no access token for cmux-mobile-host: \(String(describing: type(of: error)), privacy: .public)")
-        }
-    }
-
-    /// Starts a browser host for hostd without holding up its other requests.
-    private func startBrowser(_ child: MobileHostProcess, inputs: Inputs, request: UInt64, tab: String, url: String) {
-        guard let hosts = inputs.browserHosts else {
-            child.send(MobileHostLaunch.browserFailedLine(request: request, reason: "this build has no browser host"))
-            return
-        }
-        let logger = logger
-        // task-owner: one start per need_browser; it ends when the host listens or fails
-        Task {
-            do {
-                let host = try await hosts.start(tab: tab, url: url) { [weak child] in
-                    _ = child?.send(MobileHostLaunch.browserGoneLine(tab: tab))
-                }
-                logger.info("browser host for \(tab, privacy: .public) on port \(host.port, privacy: .public)")
-                child.send(MobileHostLaunch.browserLine(request: request, port: host.port, secret: host.secret))
-            } catch {
-                logger.error("browser host for \(tab, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-                child.send(MobileHostLaunch.browserFailedLine(request: request, reason: String(describing: error)))
-            }
-        }
-    }
-
-    /// Starts a simulator surface source for hostd without holding up its other requests.
-    private func startSurface(_ child: MobileHostProcess, inputs: Inputs, request: UInt64, tab: String) {
-        guard let sources = inputs.surfaceHosts else {
-            child.send(MobileHostLaunch.surfaceFailedLine(request: request, reason: "this build does not stream simulators"))
-            return
-        }
-        let logger = logger
-        // task-owner: one start per need_surface; it ends when the source listens or fails
-        Task {
-            do {
-                let source = try await sources.start(tab: tab) { [weak child] in
-                    _ = child?.send(MobileHostLaunch.surfaceGoneLine(tab: tab))
-                }
-                logger.info("surface source for \(tab, privacy: .public) on port \(source.port, privacy: .public)")
-                child.send(MobileHostLaunch.surfaceLine(request: request, port: source.port, secret: source.secret))
-            } catch {
-                logger.error("surface source for \(tab, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-                child.send(MobileHostLaunch.surfaceFailedLine(request: request, reason: String(describing: error)))
-            }
-        }
     }
 
     private func sendAcpmux(_ child: MobileHostProcess, inputs: Inputs) async {

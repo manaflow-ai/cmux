@@ -63,6 +63,19 @@ public nonisolated struct OmnibarGlassLook: Sendable, Hashable {
     /// The look in effect now (cmux.json).
     @MainActor public static var current: OmnibarGlassLook { OmnibarGlassAppearance.shared.look }
 
+    /// Whether the bar draws glass: a material, and Reduce Transparency off (else the flat fill).
+    @MainActor var drawsGlass: Bool {
+        (material == .regular || material == .clear) && !ReduceTransparency.shared.isEnabled
+    }
+
+    /// The bar's ink with this look (`OmnibarInk`), in the active theme scope.
+    // theme-scoped: read inside performWithTheme (OmnibarStyle.ink)
+    @MainActor var ink: OmnibarInk {
+        // The rest tint and the editing one (`OmnibarPillView.refresh`: boost 0.15).
+        Palette.omnibarInk(glass: drawsGlass, transparent: material == .transparent,
+                           glassTints: drawsGlass ? [tintColor(), tintColor(boost: 0.15)] : [], coverage: backgroundOpacity)
+    }
+
     /// The bar's corner radius at `barHeight`.
     @MainActor func resolvedCornerRadius(barHeight: CGFloat) -> CGFloat {
         min(CGFloat(cornerRadius ?? Double(OmnibarStyle.barCornerRadius)), barHeight / 2)
@@ -82,14 +95,29 @@ public nonisolated struct OmnibarGlassLook: Sendable, Hashable {
     }
 }
 
-/// The look cmux.json asks for, written by the App on every settings load
+/// The look and size cmux.json asks for, written by the App on every settings load
 /// (`BrowserOmnibarPreference`) and read by every omnibar
 /// (`OmnibarGlassLook.current`), which follows it live.
 @MainActor @Observable
 public final class OmnibarGlassAppearance {
     public static let shared = OmnibarGlassAppearance()
     public private(set) var look = OmnibarGlassLook.standard
-    private init() {}
+    /// `browser.omnibar.height` and `fontSize` in points; nil follows density (`OmnibarMetrics.current`).
+    public private(set) var height: Double?
+    public private(set) var fontSize: Double?
+    /// `OmnibarMetrics.current`, kept until the density, Interface Size or this appearance's sizes change (`TokenMemo`).
+    let metricsMemo = TokenMemo<OmnibarMetrics>()
+    init() {}
+
+    /// The appearance chrome reads: a scoped one (tests that change the bar's size without
+    /// touching the app-wide `shared`), else `shared`.
+    public static var current: OmnibarGlassAppearance { scoped ?? shared }
+
+    /// Sets the bar's size overrides; nil follows density. Unchanged values notify nothing.
+    public func applySize(height: Double?, fontSize: Double?) {
+        if self.height != height { self.height = height }
+        if self.fontSize != fontSize { self.fontSize = fontSize }
+    }
 
     /// cmux.json's `browser.omnibar` look keys (`BrowserOmnibarSetting`):
     /// an unknown word keeps the default; `cornerRadius` nil is the theme's,
@@ -101,4 +129,10 @@ public final class OmnibarGlassAppearance {
                                     shadow: shadow, backgroundOpacity: backgroundOpacity)
         if look != next { look = next }
     }
+}
+
+nonisolated extension OmnibarGlassAppearance {
+    /// An appearance code inside `$scoped.withValue` reads instead of `shared` (task-local, so it
+    /// reaches only that scope and the tasks it starts, the omnibar's re-apply loops included).
+    @TaskLocal static var scoped: OmnibarGlassAppearance?
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import Observation
 import QuartzCore
@@ -11,9 +12,6 @@ final class UnreadBadgeView: NSView {
     private(set) var state: UnreadState = .none
     /// The look painted last.
     private(set) var look = NotificationBadgeLook.classic
-    /// A fixed look instead of the Debug Settings one: tab rows draw the quiet
-    /// (muted) dot under their workspace's badge (Lawrence 2026-10-14).
-    var fixedLook: NotificationBadgeLook? { didSet { if fixedLook != oldValue { needsDisplay = true } } }
     /// A dot in the unread blue of a workspace row (`Palette.statusUnread`) in every look: an
     /// item whose unread is a dot, not a count (Home, Lawrence 2026-10-23).
     var notificationDot = false { didSet { if notificationDot != oldValue { needsDisplay = true } } }
@@ -58,31 +56,30 @@ final class UnreadBadgeView: NSView {
     var preferredWidth: CGFloat {
         switch state {
         case .none: 0
-        case .dot: SidebarStyle.dotSize
+        case .dot: SidebarStyle.statusDotSize
         case .count: max(SidebarStyle.badgeHeight + Metrics.space2, ceil(label.attributedStringValue.size().width) + Metrics.space4)
         }
     }
 
     /// Reads the look and repaints once when Debug Settings changes it (no polling).
     private func observedLook() -> NotificationBadgeLook {
-        guard !observesLook else { return NotificationBadgeLook.tunable.value }
-        observesLook = true
-        return withObservationTracking {
+        if let lookTracking, !lookTracking.registration.isEnded { return NotificationBadgeLook.tunable.value }
+        let (look, registration) = CancellableTracking.track {
             NotificationBadgeLook.tunable.value
         } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.observesLook = false
-                self?.needsDisplay = true
-            }
+            Task { @MainActor [weak self] in self?.needsDisplay = true }
         }
+        lookTracking = registration.held
+        return look
     }
 
-    /// One observation of the look is registered at a time.
-    private var observesLook = false
+    /// The one registration of the look: armed again by the paint after it fired, cancelled when the badge is released
+    /// (a released badge's registration stayed on the tunable until its next change).
+    private var lookTracking: CancellableTracking.Held?
 
     override func updateLayer() {
         guard let layer else { return }
-        look = fixedLook ?? observedLook()
+        look = observedLook()
         performWithTheme {
             var colors = self.paint(look, dot: state == .dot)
             if notificationDot, state == .dot { colors = Paint(fill: Palette.statusUnread, text: Palette.statusUnread) }

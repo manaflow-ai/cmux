@@ -23,6 +23,7 @@
 
 use super::subsessions::RECORD_KIND;
 use super::*;
+use cmux_json::JsonSet as _;
 
 /// Longest prompt a `started` record quotes, in characters.
 const MAX_PROMPT_CHARS: usize = 500;
@@ -70,9 +71,9 @@ impl Hub {
     ) {
         let asked = (asked.0.as_deref(), asked.1.as_deref());
         let mut record = Self::subsession_fields(&child.meta(), asked);
-        record["event"] = json!("started");
-        record["state"] = json!("running");
-        record["prompt"] = json!(super::session::masked_preview(prompt, MAX_PROMPT_CHARS));
+        record.set("event", json!("started"));
+        record.set("state", json!("running"));
+        record.set("prompt", json!(super::session::masked_preview(prompt, MAX_PROMPT_CHARS)));
         self.append(parent, "mux", RECORD_KIND, record);
     }
 
@@ -89,15 +90,18 @@ impl Hub {
         let state = end_state(text("status"));
         let error = text("errorText").or_else(|| text("error")).map(crate::secret_scan::mask);
         let mut record = Self::subsession_fields(&m, (None, None));
-        record["event"] = json!("turn_ended");
-        record["state"] = json!(state);
-        record["result"] = json!({
-            "state": state,
-            "turnId": turn_result.get("turnId"),
-            "stopReason": turn_result.get("stopReason"),
-            "reply": m.preview.as_deref().and_then(reply_text),
-            "error": error,
-        });
+        record.set("event", json!("turn_ended"));
+        record.set("state", json!(state));
+        record.set(
+            "result",
+            json!({
+                "state": state,
+                "turnId": turn_result.get("turnId"),
+                "stopReason": turn_result.get("stopReason"),
+                "reply": m.preview.as_deref().and_then(reply_text),
+                "error": error,
+            }),
+        );
         self.append(&parent, "mux", RECORD_KIND, record);
     }
 }
@@ -120,31 +124,6 @@ fn reply_text(preview: &str) -> Option<String> {
     Some(format!("…{}", crate::secret_scan::mask(rest)))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{PREVIEW_BYTES, end_state, reply_text};
-
-    #[test]
-    fn a_reply_is_the_turns_text_without_a_cut_head() {
-        assert_eq!(reply_text("  done.  "), Some("done.".to_owned()));
-        assert_eq!(reply_text(" "), None);
-        // A cut preview (1997 to 2000 bytes) loses its first, maybe cut, word.
-        let cut = format!("tail-of-a-cut-word {}", "x".repeat(PREVIEW_BYTES - 22));
-        assert_eq!(cut.len(), PREVIEW_BYTES - 3);
-        let reply = reply_text(&cut).unwrap();
-        assert!(reply.starts_with("…x") && !reply.contains("tail-of"), "{reply}");
-        // One cut word: only that something was said.
-        assert_eq!(reply_text(&"é".repeat(PREVIEW_BYTES / 2)).as_deref(), Some("…"));
-        // Below the cut: whole.
-        let short = format!("a {}", "é".repeat(900));
-        assert_eq!(reply_text(&short).as_deref(), Some(short.as_str()));
-    }
-
-    #[test]
-    fn a_turn_end_is_done_failed_or_cancelled() {
-        assert_eq!(end_state(Some("completed")), "done");
-        assert_eq!(end_state(Some("cancelled")), "cancelled");
-        assert_eq!(end_state(Some("failed")), "failed");
-        assert_eq!(end_state(None), "failed");
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "subsession_results_tests.rs"]
+mod tests;

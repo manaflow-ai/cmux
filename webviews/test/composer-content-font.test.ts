@@ -97,7 +97,9 @@ await requireBrowserLane("composer-content-font.test.ts", async () => {
                 .first()
                 .evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
             if (context === "new-tab") {
-              expect(await font(".nt-field")).toBeCloseTo(size, 2);
+              // The New Tab card's field is the lab's 14.5 px over a 14 px text size, scaled by the
+              // person's size (--uc-field-text, the one-card New Tab of #57406).
+              expect(await font(".nt-field")).toBeCloseTo((size * 14.5) / 14, 2);
               continue;
             }
             expect(await font(".acpmux-md")).toBeCloseTo(size, 2);
@@ -112,9 +114,11 @@ await requireBrowserLane("composer-content-font.test.ts", async () => {
           }
           // Shell mode is another editor in the same box and must keep the chosen size.
           if (context === "new-tab") {
-            const prompt = page.locator(".nt-field");
-            await prompt.fill("");
-            await prompt.press("!");
+            await page.locator(".nt-field").evaluate((element) => {
+              const field = (element as MarkdownFieldElement).acpmuxMarkdownField;
+              if (!field?.type("")) throw new Error("The New Tab editor is not ready");
+              field.insertTyped("!");
+            });
           } else {
             // Use the editor's typing API: DOM fill can race ProseMirror's mutation observer,
             // leaving its document nonempty when the following beforeinput arrives.
@@ -131,7 +135,11 @@ await requireBrowserLane("composer-content-font.test.ts", async () => {
             context === "new-tab" ? ".nt-screen[data-shell] .nt-field" : ".acpmux-shell-field",
           );
           await shell.waitFor();
-          expect(await shell.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeCloseTo(28, 2);
+          // The New Tab card's shell field keeps the card field's size (--uc-field-text, #57406).
+          expect(await shell.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeCloseTo(
+            context === "new-tab" ? (28 * 14.5) / 14 : 28,
+            2,
+          );
         } finally {
           await page.close();
         }

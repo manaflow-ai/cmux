@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
-import CmuxNextHostPressure
+import CmuxNextHostPressureTunables
 
 /// The window's host pressure indicator in the top row, after the toolbar band
 /// and the incognito badge (`WindowRootView.hostPressureIndicator`; never the
@@ -13,12 +13,11 @@ import CmuxNextHostPressure
 /// closed in that window until the next critical spell. The banner has no timer of its
 /// own: it follows the same level observation, and ends with it.
 ///
-/// Off by default (cmux#22662): it subscribes to the app's `HostPressureService`
-/// only while `HostPressureSampling.samples` holds (the Debug Settings toggle
-/// `hostPressure.enabled` is on and its window can be seen). Stop condition: the
+/// Off by default (`HostPressureTunables.enabled`): it subscribes to the app's `HostPressureService` only
+/// while `HostPressureSampling.samples` holds (the toggle is on and its window can be seen). Stop condition: the
 /// toggle going off, or the window (or the whole app) hiding, minimizing, being fully occluded or
-/// closing, unsubscribes it, and the service stops the monitor and its one 15 s
-/// timer when no window is subscribed. Cleanup: leaving the window, and deinit,
+/// closing, unsubscribes it, and the service stops the monitor and its memory
+/// pressure source when no window is subscribed. Cleanup: leaving the window, and deinit,
 /// cancel the notification, toggle and level observations (from any thread) and
 /// unsubscribe (`HostPressureSubscription` ends itself if it is released without that). While the toggle is off it never creates the service at all.
 final class HostPressureIndicatorView: NSView {
@@ -44,6 +43,7 @@ final class HostPressureIndicatorView: NSView {
     private let watching = HostPressureTasks()
     private let levels = HostPressureTasks()
     private lazy var popover: HostPressurePopover = makePopover()
+    private var madePopover = false
     private(set) var level = HostPressureLevel.normal
     /// Whether it is subscribed to the service now (tests read it).
     var isSampling: Bool { service != nil }
@@ -97,6 +97,8 @@ final class HostPressureIndicatorView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // Out of its window, its popover's panel closes for good (it opens again on the next show).
+        if window == nil, madePopover { popover.closePanel() }
         observeWindow()
         reconcile()
     }
@@ -108,7 +110,7 @@ final class HostPressureIndicatorView: NSView {
 
     /// The gate's inputs now: the toggle and whether the window can be seen. A forced level
     /// (Debug Settings only, for captures) counts as seen while the indicator is in a window:
-    /// capture minis run windows the occlusion state calls hidden. The 15 s read then runs while
+    /// capture minis run windows the occlusion state calls hidden. The monitor then runs while
     /// the level stays forced; Off restores the window gate, and leaving the window still stops it.
     var sampling: HostPressureSampling {
         let forced = HostPressureTunables.force.value(in: store) != .off && window != nil
@@ -163,9 +165,10 @@ final class HostPressureIndicatorView: NSView {
         // task-owner: `levels` (cancelled when it stops sampling and in deinit); event-driven (Observation)
         let store = store
         levels.add(Task { [weak self] in
-            for await (level, verdict, style, bannerOn, spell) in ObservationStream({
+            // The gauges' look only redraws the popover (`show` passes it to `update`).
+            for await (level, verdict, style, bannerOn, spell, _) in ObservationStream({
                 (service.level, service.verdict, HostPressureTunables.style.value(in: store),
-                 HostPressureTunables.banner.value(in: store), service.criticalSpell)
+                 HostPressureTunables.banner.value(in: store), service.criticalSpell, HostPressureTunables.gauges.value(in: store))
             }) {
                 // A value queued before leave() cancelled this shows nothing.
                 guard !Task.isCancelled, let self else { return }
@@ -200,7 +203,7 @@ final class HostPressureIndicatorView: NSView {
             // The popover opens only above normal, so it is made (lazily) and shown only then.
             if wasLevel != .normal { popover.close() }
         } else {
-            popover.content.update(level: level, verdict: verdict, canStop: service?.isForced == false)
+            popover.content.update(level: level, verdict: verdict, canStop: service?.isForced == false, gauges: HostPressureTunables.gauges.value(in: store))
         }
         if wasHidden != isHidden || oldWidth != width {
             // The root lays the top row out: without this its layoutSubtreeIfNeeded keeps the old frame
@@ -259,7 +262,7 @@ final class HostPressureIndicatorView: NSView {
 
     func openPopover() {
         guard level != .normal else { return }
-        popover.content.update(level: level, verdict: service?.verdict, canStop: service?.isForced == false)
+        popover.content.update(level: level, verdict: service?.verdict, canStop: service?.isForced == false, gauges: HostPressureTunables.gauges.value(in: store))
         popover.show(relativeTo: button)
     }
 
@@ -272,27 +275,21 @@ final class HostPressureIndicatorView: NSView {
 
     private func makePopover() -> HostPressurePopover {
         let popover = HostPressurePopover()
+        madePopover = true
         popover.content.onOpenActivity = { [weak self, weak popover] in
             popover?.close()
             _ = self?.services.registry.perform("agentActivity.open")
         }
-        popover.content.onStop = { [weak self] session in self?.confirmStop(session) }
+        popover.content.onStop = { [weak self] session in self?.stop(session) }
         return popover
     }
 
-    /// Asks first; the stop keeps the session (a new message resumes it).
-    private func confirmStop(_ session: HostBudgetSession) {
-        guard let window else { return }
-        let spec = CmuxDialogSpec(title: HostPressureStrings.stopTitle(session.name), lines: [HostPressureStrings.stopBody],
-                                  buttons: [.cancel(),
-                                            CmuxDialogButton(id: "stop", title: HostPressureStrings.stop, role: .default)],
-                                  identifier: "cmux.dialog.hostPressure.stop")
+    /// Stops at once, no question: the session stays and a new message resumes it (Lawrence 2026-11-09, fewer dialogs).
+    private func stop(_ session: HostBudgetSession) {
         popover.close()
-        CmuxDialogCenter.shared.present(spec, in: .window(window)) { [weak self] answer in
-            guard answer.button == "stop", let service = self?.service else { return }
-            // task-owner: one stop request; it ends when acpmux answers (5 s deadline)
-            Task { _ = await service.stopSession(session) }
-        }
+        guard let service else { return }
+        // task-owner: one stop request; it ends when acpmux answers (5 s deadline)
+        Task { _ = await service.stopSession(session) }
     }
 
     /// Cancels every observation on whatever thread it runs; the subscription and the banner end

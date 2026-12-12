@@ -3,7 +3,8 @@
 
 use super::driver::Inner;
 use super::keys::{implied_text, modifier_bits, mouse_button, virtual_key_code};
-use crate::protocol::{DriverError, required_str, timeout_of};
+use crate::protocol::{DriverError, ErrorCode, required_str, timeout_of};
+use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -43,33 +44,59 @@ impl Inner {
         let mut event = json!({"x": x, "y": y, "modifiers": modifiers, "buttons": buttons});
         match kind {
             "move" => {
-                event["type"] = json!("mouseMoved");
-                event["button"] = json!(pressed_button(buttons));
+                event.set("type", json!("mouseMoved"));
+                event.set("button", json!(pressed_button(buttons)));
             }
             "down" => {
-                event["type"] = json!("mousePressed");
-                event["button"] = json!(button);
-                event["clickCount"] = json!(click_count);
+                event.set("type", json!("mousePressed"));
+                event.set("button", json!(button));
+                event.set("clickCount", json!(click_count));
             }
             "up" => {
-                event["type"] = json!("mouseReleased");
-                event["button"] = json!(button);
-                event["clickCount"] = json!(click_count);
+                event.set("type", json!("mouseReleased"));
+                event.set("button", json!(button));
+                event.set("clickCount", json!(click_count));
             }
             "wheel" => {
-                event["type"] = json!("mouseWheel");
-                event["button"] = json!("none");
+                event.set("type", json!("mouseWheel"));
+                event.set("button", json!("none"));
                 // Deltas are view points too under the emulation scale.
                 let scale = self.input_scale();
-                event["deltaX"] =
-                    json!(params.get("deltaX").and_then(Value::as_f64).unwrap_or(0.0) * scale);
-                event["deltaY"] =
-                    json!(params.get("deltaY").and_then(Value::as_f64).unwrap_or(0.0) * scale);
+                event.set(
+                    "deltaX",
+                    json!(params.get("deltaX").and_then(Value::as_f64).unwrap_or(0.0) * scale),
+                );
+                event.set(
+                    "deltaY",
+                    json!(params.get("deltaY").and_then(Value::as_f64).unwrap_or(0.0) * scale),
+                );
             }
             other => return Err(DriverError::invalid(format!("Unknown mouse event {other}"))),
         }
-        self.send_until(&session, "Input.dispatchMouseEvent", event, deadline)?;
+        let sent = self.send_until(&session, "Input.dispatchMouseEvent", event, deadline);
+        self.released(kind, sent)?;
         Ok(Value::Null)
+    }
+
+    /// A release whose tab closed before Chromium answered it was delivered:
+    /// the page closed itself in response (a button whose click handler calls
+    /// `window.close()`), and Chromium drops the reply with the tab's CDP
+    /// session. On a loaded machine the detach wins the race with the reply
+    /// (run 47624495865: a popup's own close button failed the click with
+    /// "Target closed: CDP session … detached"). Playwright's click resolves
+    /// there too. A press, or a release to a browser that is gone (the
+    /// connection closed), still fails.
+    fn released(&self, kind: &str, sent: Result<Value, DriverError>) -> Result<Value, DriverError> {
+        match sent {
+            Err(error)
+                if kind == "up"
+                    && error.code == ErrorCode::Closed
+                    && self.conn.closed_reason().is_none() =>
+            {
+                Ok(Value::Null)
+            }
+            other => other,
+        }
     }
 
     /// Whether this pointer event goes as touch: the app announced touch
@@ -127,7 +154,8 @@ impl Inner {
             other => return Err(DriverError::invalid(format!("Unknown mouse event {other}"))),
         };
         let event = json!({"type": kind, "touchPoints": points, "modifiers": modifiers});
-        self.send_until(session, "Input.dispatchTouchEvent", event, deadline)?;
+        let sent = self.send_until(session, "Input.dispatchTouchEvent", event, deadline);
+        self.released(if kind == "touchEnd" { "up" } else { kind }, sent)?;
         Ok(Value::Null)
     }
 
@@ -174,21 +202,26 @@ impl Inner {
                     .or_else(|| implied_text(key, modifiers));
                 match text {
                     Some(text) => {
-                        event["type"] = json!("keyDown");
-                        event["text"] = json!(text);
-                        event["unmodifiedText"] = json!(text);
+                        event.set("type", json!("keyDown"));
+                        event.set("text", json!(text));
+                        event.set("unmodifiedText", json!(text));
                     }
-                    None => event["type"] = json!("rawKeyDown"),
+                    None => {
+                        event.set("type", json!("rawKeyDown"));
+                    }
                 }
                 let commands = editing_commands(code, modifiers);
                 if !commands.is_empty() {
-                    event["commands"] = json!(commands);
+                    event.set("commands", json!(commands));
                 }
             }
-            "up" => event["type"] = json!("keyUp"),
+            "up" => {
+                event.set("type", json!("keyUp"));
+            }
             other => return Err(DriverError::invalid(format!("Unknown key event {other}"))),
         }
-        self.send_until(&session, "Input.dispatchKeyEvent", event, deadline)?;
+        let sent = self.send_until(&session, "Input.dispatchKeyEvent", event, deadline);
+        self.released(kind, sent)?;
         Ok(Value::Null)
     }
 
@@ -318,24 +351,5 @@ pub(super) fn editing_commands(code: &str, modifiers: i64) -> Vec<&'static str> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pressed_button_prefers_left() {
-        assert_eq!(pressed_button(0), "none");
-        assert_eq!(pressed_button(6), "right");
-        assert_eq!(pressed_button(7), "left");
-    }
-
-    #[test]
-    fn editing_commands_follow_mac_shortcuts() {
-        assert_eq!(editing_commands("KeyA", 4), vec!["selectAll"]);
-        assert_eq!(editing_commands("KeyZ", 12), vec!["redo"]);
-        assert_eq!(editing_commands("ArrowLeft", 9), vec!["moveWordLeftAndModifySelection"]);
-        assert!(editing_commands("KeyA", 0).is_empty());
-        assert!(editing_commands("KeyA", 6).is_empty(), "Control+Meta+A is not select all");
-        assert_eq!(editing_commands("KeyB", 4), vec!["bold"]);
-        assert!(editing_commands("KeyB", 2).is_empty(), "Control+B stays the platform's own");
-    }
-}
+#[path = "input_tests.rs"]
+mod tests;

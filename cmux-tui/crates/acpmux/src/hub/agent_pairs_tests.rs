@@ -142,6 +142,49 @@ fn a_restart_holds_only_what_never_reached_the_session() {
     assert!(owed.resumed.is_empty());
 }
 
+/// A restore point carries the holds still owed and each peer's last pause or resume: the records
+/// past it, folded with them, owe what the whole log owes.
+#[test]
+fn a_restore_point_carries_what_the_pair_records_still_owe() {
+    let rec = |kind: &str, msg: Value| EventRecord {
+        seq: 1,
+        at: 0,
+        dir: "mux".into(),
+        kind: kind.into(),
+        msg,
+        ..Default::default()
+    };
+    let held = |id: &str| {
+        rec(
+            "agent_pair_held",
+            json!({"from": "a", "to": "b", "promptId": id, "client": "acpmux",
+                   "prompt": [{"type": "text", "text": id}],
+                   "provenance": {"kind": "subsession_message", "from": "a", "to": "b"}}),
+        )
+    };
+    let paused = || rec("agent_pair_paused", json!({"peer": "a", "reason": "cap"}));
+    let resumed = rec("agent_pair_resumed", json!({"peer": "a", "by": "request"}));
+    let before = vec![
+        paused(),
+        held("h1"),
+        held("h2"),
+        held("h3"),
+        rec("agent_pair_dropped", json!({"peer": "a", "promptId": "h2"})),
+        resumed,
+        paused(),
+    ];
+    let recorded: HashSet<String> = ["h1".to_owned()].into();
+    let carried = carried_records("b", &before, &recorded);
+    assert_eq!(carried.len(), 2, "h3's hold and the last pause: {carried:?}");
+    let tail = vec![held("h4"), rec("agent_pair_released", json!({"peer": "a", "promptId": "h3"}))];
+    let whole = still_held("b", before.into_iter().chain(tail.clone()).collect(), &recorded);
+    let from_point = still_held("b", carried.into_iter().chain(tail).collect(), &recorded);
+    let ids = |o: &Owed| o.held.iter().map(|h| h.prompt_id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&whole), ["h4"]);
+    assert_eq!(ids(&from_point), ids(&whole));
+    assert_eq!(from_point.resumed, whole.resumed);
+}
+
 #[test]
 fn only_a_whole_messaging_call_is_not_progress() {
     let rec = |update: Value| EventRecord {
@@ -174,4 +217,33 @@ fn only_a_whole_messaging_call_is_not_progress() {
         "rawInput": {"command": "cmux agent message acp:b \"$(make deploy)\""}}))));
     assert!(progress_record(&rec(json!({"title": "Bash",
         "rawInput": {"command": "cmux agent message acp:b 'a' ; make"}}))));
+}
+
+/// A held message keeps its class (`prompt_class.rs`) in its record, so a restart releases it as
+/// what it was; a record from before classes has none (its release reads it as a result).
+#[test]
+fn a_held_message_keeps_its_class_across_its_record() {
+    let held = Held {
+        from: "a".into(),
+        to: "b".into(),
+        blocks: vec![json!({"type": "text", "text": "stuck"})],
+        client: "acpmux".into(),
+        steer: true,
+        steer_only: false,
+        interrupt: false,
+        prompt_id: "p-1".into(),
+        provenance: json!({"kind": "session_message", "from": "a", "fromName": "lane", "to": "b"}),
+        control: Control::Local,
+        trust_gate: false,
+        class: Some(crate::prompt_class::PromptClass::Block),
+        order: 3,
+        failures: 0,
+    };
+    let record = held.record("lane");
+    assert_eq!(record["class"], "block");
+    let back = Held::from_record("b", &record).expect("a held record reads back");
+    assert_eq!(back.class, Some(crate::prompt_class::PromptClass::Block));
+    let mut old = record.clone();
+    old.as_object_mut().unwrap().remove("class");
+    assert_eq!(Held::from_record("b", &old).unwrap().class, None);
 }

@@ -19,7 +19,9 @@
 //!   leaves the queue with a `dequeued` record naming the turn (`joinedTurnId`), and its
 //!   `session/prompt` answers with that turn's answer (`joined_reply`). When that turn fails,
 //!   the joined messages go back to the head of the queue, held, once (`requeue_joined`):
-//!   none is lost to a turn the agent may never have read. A turn that never reached its agent
+//!   none is lost to a turn the agent may never have read. A turn the account's rate limit
+//!   refused before its model read it puts them back every time, the one that led it too
+//!   (`requeue_unread`, `rate_hold.rs`). A turn that never reached its agent
 //!   (its agent could not start, or it was refused) holds nothing: they go back unheld and each
 //!   gets its own try. A reply in place to any of them finds it in that turn's provenance
 //!   (`withdraw.rs` `app_reply_fits`).
@@ -35,6 +37,9 @@
 //! "agent process closed" (2026-10-21): a chat whose agent died completes no turn, so they waited
 //! until someone pressed resume.
 //!
+//! - Agents that come close together go in together, busy or not: one that would start a turn
+//!   in an idle chat waits a moment for the ones right behind it (`agent_gather.rs`).
+//!
 //! Delivery inside a turn stays the steer's (`steer_end.rs`): an agent that steers reads a
 //! message at its next tool boundary. What waits here is what could not steer: an agent that
 //! does not steer, a steer its turn ended before reading, a `--no-steer` send, a send that waits
@@ -48,13 +53,26 @@
 
 use super::queue::{Answer, PromptRun, QueuedPrompt};
 use super::*;
+use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
+
+// `acpmux session inbox NAME --digest`: the agent messages waiting go in as one digest.
+#[path = "inbox_digest.rs"]
+pub(super) mod inbox_digest;
+
+// Which queued prompts go in with a turn, by send mode: one state machine (`queue_fold.rs`).
+#[path = "queue_fold.rs"]
+pub(super) mod queue_fold;
+
+// An idle chat's agent message waits for the ones right behind it (`agent_gather.rs`).
+#[path = "agent_gather.rs"]
+mod agent_gather;
+pub(super) use agent_gather::{AGENT_GATHER_MS, end_gather, gather_until, gathers, open_gather};
 
 /// Text one turn of agent messages takes at most (the first message always goes in whole).
 pub(super) const DIGEST_MAX_BYTES: usize = 128 * 1024;
 
-/// Longest sender name in `_meta.acpmux.fromAgent`, in characters.
-pub const MAX_FROM_AGENT_CHARS: usize = 64;
+pub use crate::prompt_provenance::{MAX_FROM_AGENT_CHARS, declared_sender, on_peer_host};
 
 /// What a joined prompt's wait gets (`queue.rs` `QueuedPrompt::joined`): the turn it joined and,
 /// once that turn ends, its answer.
@@ -73,39 +91,54 @@ pub(super) struct Part {
 }
 
 /// The sender of a prompt that is another agent's message, `None` for the person's. `declared`:
-/// `_meta.acpmux.fromAgent`, or the name of the session a connection proved it runs in.
+/// `_meta.acpmux.fromAgent`, or the name of the session a connection proved it runs in. With
+/// none, its provenance says: a message another session sent (`session_message`, also when a
+/// paused agent pair releases it, `agent_pairs.rs`) or a lane's task result card (`tasks.rs`) is
+/// that session's, by its name. A message the person edited (`editedBy`, `queue_edit.rs`) is
+/// theirs to clear, hold and digest, here and after a restart: it names its sender only to the
+/// agent ([`named_sender`]).
 pub(super) fn agent_sender(provenance: Option<&Value>, declared: Option<&str>) -> Option<String> {
     if let Some(name) = declared {
         return Some(name.to_owned());
     }
+    if provenance.is_some_and(|p| p.get(crate::prompt_provenance::EDITED_BY).is_some()) {
+        return None;
+    }
+    named_sender(provenance)
+}
+
+/// `provenance` for a queue listing (`QueuedPromptSummary.provenance`) when the prompt has no
+/// agent to act for (`agent`) but still names a sender to draw: another agent's message the person
+/// edited, or an unverified prompt. `None` for any other.
+pub(super) fn listed_provenance(provenance: Option<&Value>, agent: Option<&str>) -> Option<Value> {
+    let p = provenance?;
+    if agent.is_some() {
+        return None;
+    }
+    let edited =
+        p.get(crate::prompt_provenance::EDITED_BY).is_some() && named_sender(Some(p)).is_some();
+    (edited || crate::prompt_provenance::is_unverified(Some(p))).then(|| p.clone())
+}
+
+/// The sender `provenance` names when it is another agent's message, edited or not.
+pub(super) fn named_sender(provenance: Option<&Value>) -> Option<String> {
     let p = provenance?;
     let kind = p.get("kind").and_then(Value::as_str);
     if !matches!(
         kind,
-        Some("agent_message" | super::subsessions::PROVENANCE_KIND | super::lane_reports::KIND)
+        Some(
+            "agent_message"
+                | "session_message"
+                | crate::prompt_provenance::NOTICE_KIND
+                | "task_result"
+                | super::subsessions::PROVENANCE_KIND
+                | super::lane_reports::KIND
+        )
     ) {
         return None;
     }
     let field = |k: &str| p.get(k).and_then(Value::as_str).filter(|v| !v.trim().is_empty());
     Some(field("fromName").or_else(|| field("from")).unwrap_or("another agent").to_owned())
-}
-
-/// `_meta.acpmux.fromAgent` of a `session/prompt`: `None` when absent or null.
-pub fn declared_sender(params: &Value) -> Result<Option<String>, RpcError> {
-    match params.pointer("/_meta/acpmux/fromAgent") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(name))
-            if !name.trim().is_empty()
-                && name.chars().count() <= MAX_FROM_AGENT_CHARS
-                && !name.chars().any(|c| c.is_control()) =>
-        {
-            Ok(Some(name.trim().to_owned()))
-        }
-        Some(_) => Err(RpcError::invalid_params(format!(
-            "fromAgent must be one line of 1 to {MAX_FROM_AGENT_CHARS} characters"
-        ))
-        .with_data(json!({"reason": "from_agent.value_refused"}))),
-    }
 }
 
 /// The blocks of one turn of agent messages, `parts` oldest first: a line saying what follows,
@@ -137,8 +170,11 @@ pub(super) fn digest_provenance(parts: &[Part]) -> Value {
         .iter()
         .map(|part| {
             let mut m = json!({"promptId": part.prompt_id, "from": part.sender});
+            if let Some(class) = part.run.class {
+                m.set("class", json!(class));
+            }
             if let Some(p) = &part.run.provenance {
-                m["provenance"] = p.clone();
+                m.set("provenance", p.clone());
             }
             m
         })
@@ -150,7 +186,9 @@ pub(super) fn digest_provenance(parts: &[Part]) -> Value {
 pub const DIGEST_KIND: &str = "agent_digest";
 
 /// What a joined prompt's `session/prompt` answers: the answer of the turn it joined, under its
-/// own prompt id, naming that turn.
+/// own prompt id, naming that turn: the one the answer names when it names one (an inbox digest
+/// steered into the turn that ran then, or run as a turn of its own when that turn ended first,
+/// `inbox_digest.rs`), else the one it joined.
 pub(super) async fn joined_reply(joined: &Joined, prompt_id: &str) -> Answer {
     let mut answer = joined.answer.clone();
     let answer = match answer.wait_for(Option::is_some).await {
@@ -158,9 +196,11 @@ pub(super) async fn joined_reply(joined: &Joined, prompt_id: &str) -> Answer {
         Err(_) => Err(RpcError::internal("the turn this prompt joined was dropped")),
     };
     answer.map(|mut v| {
+        let ran_in = v.pointer("/_meta/acpmux/turnId").and_then(Value::as_str);
+        let turn_id = ran_in.unwrap_or(&joined.turn_id).to_owned();
         merge_mux_meta(
             &mut v,
-            json!({"promptId": prompt_id, "turnId": joined.turn_id, "joinedPromptId": joined.prompt_id}),
+            json!({"promptId": prompt_id, "turnId": turn_id, "joinedPromptId": joined.prompt_id}),
         );
         v
     })
@@ -169,46 +209,71 @@ pub(super) async fn joined_reply(joined: &Joined, prompt_id: &str) -> Answer {
 impl Hub {
     /// The name of session `id` as the sender of a message: its id when it has no name or is gone.
     pub fn session_name(&self, id: &str) -> String {
-        let name = self.resolve(id).ok().filter(|s| s.id == id).map(|s| s.meta().name);
+        let name =
+            self.resolve(id).ok().filter(|s| s.id == id).map(|s| s.read_meta(|m| m.name.clone()));
         name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.to_owned())
     }
 
-    /// After a completed turn: the agent messages a failed turn held run again, in place.
-    pub(super) fn release_held_agent_messages(&self, session: &Arc<Session>) {
-        let ids: Vec<String> = session
-            .queue()
-            .iter()
-            .filter(|q| q.held && q.run.agent.is_some())
-            .map(|q| q.prompt_id.clone())
-            .collect();
+    /// After a completed turn: the agent messages a failed turn held run again, in place. It ends
+    /// a person's Stop's hold too (`cancel.rs`), but only `hold`, the one the caller saw (0: none):
+    /// a Stop since then keeps them held. The hold is checked and ended under the queue lock,
+    /// where `hold_agent_messages` begins it, so a Stop is never lost between the two.
+    pub(super) fn release_held_agent_messages(&self, session: &Arc<Session>, hold: u64) {
+        let ids: Vec<String> = {
+            let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if session
+                .stop_hold
+                .compare_exchange(hold, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+            let ids: Vec<String> = queue
+                .iter_mut()
+                .filter(|q| q.held && q.goes_in_by_itself())
+                .map(|q| {
+                    q.held = false;
+                    q.prompt_id.clone()
+                })
+                .collect();
+            // Logged under the lock that let them go (`queue.rs` `QUEUE_KINDS`).
+            if !ids.is_empty() {
+                let msg = json!({"queued": session.queued(), "promptIds": ids});
+                self.append(session, "mux", "queue_resumed", msg);
+            }
+            ids
+        };
         if !ids.is_empty() {
-            self.resume_held(session, &ids);
+            session.queue_moved.notify_waiters();
         }
     }
 
-    /// After a hold: the agent messages it held go in again by themselves after the
+    /// After a hold: the prompts it held that do not wait for Resume (agent messages, inbox
+    /// notices, and the person's own up to `PERSON_RETRIES` times, `QueuedPrompt::waits_for_resume`)
+    /// go in again by themselves after the
     /// `autoResumeDelaysMs` wait for their hold count (the last wait once those are used up; the
     /// default waits when it is `[]`), or once more while a continuation of the cut turn may
     /// still answer (it releases them). Only these holds: a message released and held again
     /// since waits its own next wait. Also run for the holds a daemon start restored
     /// (`resume_queues`).
     pub(super) fn retry_held_agent_messages(self: &Arc<Self>, session: &Arc<Session>) {
+        let stop_held = session.stop_hold.load(Ordering::SeqCst) != 0;
         let held: Vec<(String, usize)> = session
             .queue()
             .iter()
-            .filter(|q| q.held && q.run.agent.is_some())
+            .filter(|q| q.held && !q.waits_for_resume(stop_held))
             .map(|q| (q.prompt_id.clone(), q.retries))
             .collect();
         let Some(retries) = held.iter().map(|(_, n)| *n).max() else { return };
         let (hub, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
-            let delays = hub.config.read().await.auto_resume_delays_ms.clone();
-            let delays = delays
+            let configured = hub.config.read().await.auto_resume_delays_ms.clone();
+            let delays = Some(super::auto_resume::effective_delays(configured))
                 .filter(|d| !d.is_empty())
                 .unwrap_or_else(|| super::auto_resume::DEFAULT_DELAYS_MS.to_vec());
             let delay = delays[retries.min(delays.len() - 1)];
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-            if session.meta().status == SessionStatus::Closed {
+            if session.read_meta(|m| m.status) == SessionStatus::Closed {
                 return;
             }
             // A continuation of the cut turn releases what it held, the person's prompts too:
@@ -253,12 +318,52 @@ impl Hub {
     ) -> Vec<Part> {
         // A slash command (`/compact`) runs only as a turn's first words: it goes in alone. So does
         // a message with uploaded files: its turn reads and checks them (`prompt_uploads.rs`).
-        if head.agent.is_none()
-            || super::forum::slash_command(&head.blocks).is_some()
-            || crate::prompt_uploads::any(&head.blocks)
-        {
+        // An inbox digest goes in as it was made (`inbox_digest.rs`): it leads none.
+        // An inbox digest's turn takes over the messages it took, so a failed turn puts them
+        // back as it puts back any that joined it: held only after its prompt reached the agent.
+        // Also once the person edited it (it is their prompt then, `queue_edit.rs`).
+        let made =
+            session.inbox_digests.lock().unwrap_or_else(|e| e.into_inner()).remove(prompt_id);
+        if let Some(made) = made {
+            // Its messages wait no more: they are in this turn (`queue_admission.rs`).
+            {
+                let queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                made.release(session, &queue);
+            }
+            let taken = std::mem::take(&mut *made.taken.lock().unwrap_or_else(|e| e.into_inner()));
+            *digest.taken.lock().unwrap_or_else(|e| e.into_inner()) = taken;
+        }
+        if inbox_digest::is_digest(head.provenance.as_ref()) {
             return Vec::new();
         }
+        // A review box runs each agent message as its own prompt behind the review (`inbox.rs`).
+        // The person's prompt joins none, but the one a held chat held: the person's prompts
+        // queued behind it join it (`person_hold.rs`).
+        // Who this turn's batch is for (`queue_fold.rs` `lead`). The hold is read only for the
+        // person's prompt: reading it ends it.
+        let from_agent = head.agent.is_some();
+        let alone_of = |blocks: &[Value], provenance: Option<&Value>| {
+            if crate::prompt_provenance::is_trigger(provenance) {
+                Some(queue_fold::Alone::Trigger)
+            } else if super::forum::slash_command(blocks).is_some() {
+                Some(queue_fold::Alone::SlashCommand)
+            } else if crate::prompt_uploads::any(blocks) {
+                Some(queue_fold::Alone::Uploads)
+            } else {
+                None
+            }
+        };
+        let lead = queue_fold::lead(queue_fold::Head {
+            from_agent,
+            notice: super::inbox::is_notice(head.provenance.as_ref()),
+            person_fold: !from_agent && super::person_hold::folds(session, turn_id),
+            cold_batch: session.cold_batch_turn.load(Ordering::SeqCst),
+            alone: alone_of(&head.blocks, head.provenance.as_ref()),
+            review_box: super::inbox::review_box(session),
+        });
+        let Ok(lead) = lead else {
+            return Vec::new();
+        };
         let mut bytes = blocks_bytes(&head.blocks);
         let taken: Vec<QueuedPrompt> = {
             let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -269,22 +374,42 @@ impl Hub {
             let mut i = 0;
             while i < queue.len() {
                 let q = &queue[i];
-                if q.held {
-                    i += 1;
-                    continue;
-                }
-                let joins = q.run.agent.is_some()
-                    && super::forum::slash_command(&q.run.blocks).is_none()
-                    && !crate::prompt_uploads::any(&q.run.blocks)
-                    && !unclaimed.iter().any(|(id, _)| *id == q.prompt_id)
-                    && !q.steer
-                    && !q.sent_now
-                    && q.run.control == head.control
-                    && q.run.trust_gate == head.trust_gate
-                    && !super::subsession_guard::is_family_prompt(q.run.provenance.as_ref());
                 let size = blocks_bytes(&q.run.blocks);
-                if !joins || bytes + size > DIGEST_MAX_BYTES {
-                    break;
+                let provenance = q.run.provenance.as_ref();
+                let next = queue_fold::Next {
+                    mode: queue_fold::Mode::of(queue_fold::Flags {
+                        held: q.held,
+                        awaiting_owner: q.awaiting_owner,
+                        unclaimed: unclaimed.iter().any(|(id, _)| *id == q.prompt_id),
+                        steer: q.steer,
+                        sent_now: q.sent_now,
+                        steer_on_start: q.steer_on_start,
+                    }),
+                    from_agent: q.run.agent.is_some(),
+                    alone: alone_of(&q.run.blocks, provenance).or_else(|| {
+                        if super::subsession_guard::is_family_prompt(provenance) {
+                            Some(queue_fold::Alone::Family)
+                        } else if inbox_digest::is_digest(provenance) {
+                            Some(queue_fold::Alone::Digest)
+                        } else if super::goal_tools::is_continuation(provenance) {
+                            Some(queue_fold::Alone::Continuation)
+                        } else {
+                            None
+                        }
+                    }),
+                    same_rules: q.run.control == head.control
+                        && q.run.trust_gate == head.trust_gate
+                        && q.run.cloud_mobile == head.cloud_mobile
+                        && q.run.full_access_device == head.full_access_device,
+                    fits: bytes + size <= DIGEST_MAX_BYTES,
+                };
+                match queue_fold::step(lead, next) {
+                    queue_fold::Step::Skip => {
+                        i += 1;
+                        continue;
+                    }
+                    queue_fold::Step::End(_) => break,
+                    queue_fold::Step::Join => {}
                 }
                 bytes += size;
                 let q = queue.remove(i);
@@ -329,55 +454,162 @@ impl Hub {
     /// (`hold`) they are held: the chat's next completed turn or the retry wait releases them
     /// (`release_held_agent_messages`, `retry_held_agent_messages`). After a turn that never
     /// reached it (its agent could not start, or it was refused) they are not: like the prompts
-    /// behind it, each gets its own try. An agent that read them before failing may read them
-    /// twice.
+    /// behind it, each gets its own try. A message held before it was taken (an inbox digest
+    /// takes held ones) stays held. An agent that read them before failing may read them twice.
     pub(super) fn requeue_joined(
         self: &Arc<Self>,
         session: &Arc<Session>,
         digest: &DigestTurn,
         hold: bool,
     ) {
+        self.requeue(session, digest, hold, false);
+    }
+
+    /// After a turn the account's rate limit refused before its model read a word
+    /// (`rate_hold.rs` `unread_by_limit`): its agent messages go back as [`Hub::requeue_joined`]
+    /// puts them, held, however often a turn put them back before (the limit, not they, failed
+    /// it), and so does the one that led it, at the head under a new turn id, run by a task of
+    /// its own (`start_restored`); its sender has had the turn's error. The reset's turn takes
+    /// them all in once (`rate_hold_due`).
+    pub(super) fn requeue_unread(self: &Arc<Self>, session: &Arc<Session>, digest: &DigestTurn) {
+        let lead = digest.lead.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let lead = lead.filter(|_| session.read_meta(|m| m.status) != SessionStatus::Closed);
+        if let Some(lead) = &lead {
+            let q = QueuedPrompt {
+                prompt_id: lead.prompt_id.clone(),
+                turn_id: uuid::Uuid::now_v7().to_string(),
+                client: lead.client.clone(),
+                preview: short_text(super::inbox::relay_body(&prompt_text(&lead.run.blocks)), 200),
+                queued_at: now_ms(),
+                withdraw: Arc::new(Notify::new()),
+                run: lead.run.clone(),
+                restored: false,
+                resume: false,
+                steer: false,
+                steer_on_start: false,
+                agent_steer: false,
+                held: false,
+                awaiting_owner: false,
+                revision: 0,
+                declined: Default::default(),
+                sent_now: false,
+                joined: Arc::new(StdMutex::new(None)),
+                requeued: false,
+                retries: 0,
+            };
+            digest.taken.lock().unwrap_or_else(|e| e.into_inner()).insert(0, q);
+        }
+        self.requeue(session, digest, true, true);
+        let Some(lead) = lead else { return };
+        // Its task claims it as a restored prompt's does (`queue_slot`).
+        {
+            let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(q) = queue.iter_mut().find(|q| q.prompt_id == lead.prompt_id) else { return };
+            q.resume = true;
+            let mut restored = session.restored.lock().unwrap_or_else(|e| e.into_inner());
+            restored.push((q.prompt_id.clone(), q.turn_id.clone()));
+        }
+        if !self.hold_in_protected_folder(session) {
+            self.start_restored(session);
+        }
+    }
+
+    /// [`Hub::requeue_joined`]; `again`: also the messages a failed turn put back before.
+    fn requeue(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        digest: &DigestTurn,
+        hold: bool,
+        again: bool,
+    ) {
         let mut taken =
             std::mem::take(&mut *digest.taken.lock().unwrap_or_else(|e| e.into_inner()));
         // Once: a message that fails every turn it is in must not hold the queue again and again.
-        taken.retain(|q| !q.requeued);
-        if taken.is_empty() || session.meta().status == SessionStatus::Closed {
+        taken.retain(|q| again || !q.requeued);
+        if taken.is_empty() || session.read_meta(|m| m.status) == SessionStatus::Closed {
+            // None go back: what an inbox digest charged for them goes (`queue_admission.rs`).
+            let queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            digest.release(session, &queue);
             return;
         }
-        let ids: Vec<String> = taken.iter().map(|q| q.prompt_id.clone()).collect();
+        // A person's Stop holds every other agent's message (`cancel.rs`): these come back held
+        // by it, so they never start a turn the moment the stopped one ended.
+        let by_stop = session.stop_hold.load(Ordering::SeqCst) != 0;
+        let hold = hold || by_stop;
         let order: Vec<String> = {
             let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             for (i, mut q) in taken.iter().cloned().enumerate() {
                 *q.joined.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 (q.held, q.steer, q.sent_now, q.restored, q.resume, q.requeued) =
-                    (hold, false, false, false, false, true);
+                    (q.held || hold, false, false, false, false, true);
                 queue.insert(i, q);
                 session.queued.fetch_add(1, Ordering::SeqCst);
             }
+            // Back in the queue, they count there: the charge goes in the same critical section,
+            // so a new prompt sees them in one place or the other (`queue_admission.rs`).
+            digest.release(session, &queue);
             queue.iter().map(|q| q.prompt_id.clone()).collect()
         };
         let mut position = session.queued() - taken.len() as u64;
         for q in &taken {
             position += 1;
             let text = prompt_text(&q.run.blocks);
-            let mut queued = json!({"text": text, "client": q.client, "position": position, "promptId": q.prompt_id, "turnId": q.turn_id, "prompt": q.run.blocks, "control": q.run.control.as_str(), "trustGate": q.run.trust_gate, "requeued": true});
+            let mut queued = json!({"text": text, "client": q.client, "position": position, "promptId": q.prompt_id, "turnId": q.turn_id, "prompt": q.run.blocks, "control": q.run.control.as_str(), "trustGate": q.run.trust_gate, "cloudMobile": q.run.cloud_mobile, "phoneAsApp": self.phone_record(q.run.control, q.run.full_access_device.as_deref()), "requeued": true});
             if let Some(agent) = &q.run.agent {
-                queued["fromAgent"] = json!(agent);
+                queued.set("fromAgent", json!(agent));
             }
-            let images = super::prompt_images::keep(&q.run.blocks);
+            if let Some(class) = q.run.class {
+                queued.set("class", json!(class));
+            }
+            let images =
+                super::prompt_images::keep_sourced(&q.run.blocks, q.run.display_parts.as_ref());
             if !images.is_empty() {
-                queued["images"] = Value::Array(images);
+                queued.set("images", Value::Array(images));
             }
+            // As the prompt's first `queued` record had them (`queue.rs`): its row's order, and
+            // what a restart restores its run's display parts (each attachment's source) from.
+            let inline_parts = super::prompt_images::inline_parts(
+                &q.run.blocks,
+                queued
+                    .get("images")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+                q.run.display_parts.as_ref(),
+            );
+            if !inline_parts.is_empty() {
+                queued.set("inlineParts", Value::Array(inline_parts));
+            }
+            if let Some(display_parts) = &q.run.display_parts {
+                queued.set("displayParts", display_parts.clone());
+            }
+            let mut queued = crate::prompt_provenance::marked(queued, q.run.provenance.as_ref());
             super::session::mark_pasted(&mut queued, &q.run.blocks);
-            let queued = crate::prompt_provenance::marked(queued, q.run.provenance.as_ref());
             self.append(session, "mux", "queued", queued);
         }
-        if hold {
-            self.append(session, "mux", "queue_paused", json!({"held": ids, "requeued": true}));
+        // Held: by this failure, or before an inbox digest took them. Their retry is scheduled
+        // again: the one their hold scheduled may have found none of them while they were out.
+        let held: Vec<&String> =
+            taken.iter().filter(|q| q.held || hold).map(|q| &q.prompt_id).collect();
+        if !held.is_empty() {
+            let mut msg = json!({"held": held, "requeued": true});
+            if by_stop {
+                msg.set("reason", json!("stop"));
+            } else {
+                // Agent messages go in again by themselves (`queue.rs` `pause_queue`'s field): a
+                // client reads no pause from them.
+                let retrying: Vec<&String> = taken
+                    .iter()
+                    .filter(|q| held.contains(&&q.prompt_id) && !q.waits_for_resume(false))
+                    .map(|q| &q.prompt_id)
+                    .collect();
+                msg.set("retrying", json!(retrying));
+            }
+            self.append(session, "mux", "queue_paused", msg);
         }
         self.append(session, "mux", "queue_order", json!({"order": order}));
         session.queue_moved.notify_waiters();
-        if hold {
+        if !held.is_empty() {
             self.retry_held_agent_messages(session);
         }
     }
@@ -385,14 +617,80 @@ impl Hub {
 
 /// What one prompt's turn hands the agent messages that join it: its answer, and the queue
 /// entries they left, which go back if it fails.
+/// A turn of agent messages a restart cut and handed to the next daemon: that daemon continues
+/// it with the words of every message that joined it (its `user_message` holds them all,
+/// `restart_resume.rs`), so none goes back to this daemon's queue (`requeue_joined`).
+pub(super) fn forget_joined(joined: Option<&DigestTurn>) {
+    if let Some(joined) = joined {
+        joined.taken.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        joined.lead.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+}
+
 pub(super) struct DigestTurn {
     pub(super) answer: tokio::sync::watch::Sender<Option<Answer>>,
     taken: StdMutex<Vec<QueuedPrompt>>,
+    /// What it charges `Session::digest_bytes` for the messages it took (`queue_admission.rs`).
+    charged: std::sync::atomic::AtomicU64,
+    /// The agent message that started the turn ([`DigestTurn::lead`]).
+    lead: StdMutex<Option<Lead>>,
+}
+
+/// The agent message a turn started with: what puts it back in the queue when the account's
+/// limit refuses that turn unread ([`Hub::requeue_unread`]).
+struct Lead {
+    prompt_id: String,
+    client: String,
+    run: Arc<PromptRun>,
+}
+
+impl DigestTurn {
+    /// Notes `prompt_id`, the prompt the turn started with, when it is another agent's message
+    /// that can go back to the queue as it came: not an inbox digest (its messages are in
+    /// `taken`) nor a trigger's.
+    pub(super) fn lead(&self, prompt_id: &str, client: &str, run: &Arc<PromptRun>) {
+        if run.agent.is_none()
+            || inbox_digest::is_digest(run.provenance.as_ref())
+            || crate::prompt_provenance::is_trigger(run.provenance.as_ref())
+        {
+            return;
+        }
+        let lead =
+            Lead { prompt_id: prompt_id.to_owned(), client: client.to_owned(), run: run.clone() };
+        *self.lead.lock().unwrap_or_else(|e| e.into_inner()) = Some(lead);
+    }
+
+    /// Charges the session's queue for `taken`, which leave it for this digest. `_queue` is the
+    /// queue's guard: the charge is made in the critical section that takes them out.
+    pub(super) fn charge(
+        &self,
+        session: &Session,
+        _queue: &[QueuedPrompt],
+        taken: &[QueuedPrompt],
+    ) {
+        let bytes = taken.iter().map(|q| super::queue_admission::run_bytes(&q.run)).sum::<u64>();
+        self.charged.fetch_add(bytes, Ordering::SeqCst);
+        session.digest_bytes.fetch_add(bytes, Ordering::SeqCst);
+    }
+
+    /// Releases its charge, once: its turn took the messages over, or they went back in the
+    /// queue in this same critical section. `_queue` is the queue's guard.
+    pub(super) fn release(&self, session: &Session, _queue: &[QueuedPrompt]) {
+        let bytes = self.charged.swap(0, Ordering::SeqCst);
+        let _ = session.digest_bytes.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |held| {
+            Some(held.saturating_sub(bytes))
+        });
+    }
 }
 
 impl Default for DigestTurn {
     fn default() -> Self {
-        Self { answer: tokio::sync::watch::channel(None).0, taken: StdMutex::new(Vec::new()) }
+        Self {
+            answer: tokio::sync::watch::channel(None).0,
+            taken: StdMutex::new(Vec::new()),
+            charged: std::sync::atomic::AtomicU64::new(0),
+            lead: StdMutex::new(None),
+        }
     }
 }
 
@@ -407,85 +705,6 @@ fn blocks_bytes(blocks: &[Value]) -> usize {
         .sum()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn run(text: &str, agent: Option<&str>, provenance: Option<Value>) -> Arc<PromptRun> {
-        Arc::new(PromptRun {
-            blocks: vec![json!({"type": "text", "text": text})],
-            display_parts: None,
-            control: Control::default(),
-            trust_gate: false,
-            provenance,
-            agent: agent.map(str::to_owned),
-            supersede: None,
-            full_access_device: None,
-        })
-    }
-
-    #[test]
-    fn agent_messages_and_named_senders_are_agents_and_everything_else_is_the_person() {
-        let message = json!({"kind": "agent_message", "from": "acp:s1", "fromName": "lane-a", "to": "acp:s2", "msgId": "m", "threadId": "t"});
-        assert_eq!(agent_sender(Some(&message), None).as_deref(), Some("lane-a"));
-        let sub = json!({"kind": "subsession_message", "from": "s1", "to": "s2"});
-        assert_eq!(agent_sender(Some(&sub), None).as_deref(), Some("s1"));
-        assert_eq!(agent_sender(None, Some("coord-deputy")).as_deref(), Some("coord-deputy"));
-        assert_eq!(agent_sender(None, None), None, "a plain prompt is the person's");
-        let resume = json!({"kind": "auto_resume", "promptId": "p", "attempt": 1, "turnId": "t"});
-        assert_eq!(agent_sender(Some(&resume), None), None, "a continuation is the person's");
-        let offer =
-            json!({"kind": "offer_result", "offerId": "o", "childSessionId": "c", "title": "t"});
-        assert_eq!(agent_sender(Some(&offer), None), None);
-    }
-
-    #[test]
-    fn from_agent_is_one_short_line() {
-        let named = |v: Value| declared_sender(&json!({"_meta": {"acpmux": {"fromAgent": v}}}));
-        assert_eq!(named(json!(" lane-a ")).unwrap().as_deref(), Some("lane-a"));
-        assert_eq!(named(Value::Null).unwrap(), None);
-        assert!(named(json!("")).is_err());
-        assert!(named(json!("two\nlines")).is_err());
-        assert!(named(json!("x".repeat(65))).is_err());
-        assert!(named(json!(7)).is_err());
-        assert_eq!(declared_sender(&json!({})).unwrap(), None);
-    }
-
-    #[test]
-    fn a_digest_keeps_every_message_whole_and_in_order_under_its_sender() {
-        let parts = vec![
-            Part {
-                prompt_id: "p1".into(),
-                sender: "lane-a".into(),
-                run: run("first\nline two", Some("lane-a"), None),
-            },
-            Part {
-                prompt_id: "p2".into(),
-                sender: "lane-b".into(),
-                run: run("second", Some("lane-b"), None),
-            },
-            Part {
-                prompt_id: "p3".into(),
-                sender: "lane-a".into(),
-                run: run("third", Some("lane-a"), None),
-            },
-        ];
-        let text = prompt_text(&digest_blocks(&parts));
-        let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("{s:?} missing from {text}"));
-        assert!(text.starts_with("3 messages from other agents arrived while you were busy."));
-        assert!(at("[agent message 1 of 3] from lane-a") < at("first\nline two"));
-        assert!(at("first\nline two") < at("[agent message 2 of 3] from lane-b"));
-        assert!(at("[agent message 2 of 3] from lane-b") < at("second"));
-        assert!(at("second") < at("[agent message 3 of 3] from lane-a"));
-        assert!(at("[agent message 3 of 3] from lane-a") < at("third"));
-        let provenance = digest_provenance(&parts);
-        assert_eq!(provenance["kind"], DIGEST_KIND);
-        let senders: Vec<&str> = provenance["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|m| m["from"].as_str().unwrap())
-            .collect();
-        assert_eq!(senders, ["lane-a", "lane-b", "lane-a"]);
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "digest_tests.rs"]
+mod tests;

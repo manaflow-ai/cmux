@@ -6,18 +6,43 @@ import Foundation
 /// input and shell output, images in tool output, the person's attachments,
 /// links and paths in prompts and answers, and the same inside subagents.
 /// Items with data already in the session (attachments, images) are served
-/// inline; the rest load from `fallback` (the Mac's `file` service, or mock).
+/// inline, attachments kept on disk from the phone's file; the rest load from
+/// `fallback` (the Mac's `file` service, or mock).
 public struct SessionArtifacts: Sendable {
     public var artifacts: [TerminalArtifact]
     public var inline: [String: ArtifactContent]
+    /// Attachments held by URL, not bytes (a large picked or pasted file), by reference.
+    public var onDisk: [String: LocalFile]
 
-    public init(artifacts: [TerminalArtifact], inline: [String: ArtifactContent]) {
+    public init(artifacts: [TerminalArtifact], inline: [String: ArtifactContent], onDisk: [String: LocalFile] = [:]) {
         self.artifacts = artifacts
         self.inline = inline
+        self.onDisk = onDisk
     }
 
     public func source(fallback: any ArtifactSource) -> any ArtifactSource {
-        InlineArtifactSource(inline: inline, fallback: fallback)
+        let files = onDisk.isEmpty ? fallback : OnDiskAttachmentSource(files: onDisk, fallback: fallback)
+        return InlineArtifactSource(inline: inline, fallback: files)
+    }
+
+    /// Serves `onDisk` attachments by their `Attachments/` reference through
+    /// `LocalFileArtifactSource`, which opens the file's scope and holds it
+    /// while this source (the open browser) lives.
+    struct OnDiskAttachmentSource: ArtifactSource {
+        let files: [String: LocalFile]
+        let local: LocalFileArtifactSource
+
+        init(files: [String: LocalFile], fallback: any ArtifactSource) {
+            self.files = files
+            local = LocalFileArtifactSource(files: Array(files.values), fallback: fallback)
+        }
+
+        func load(_ artifact: TerminalArtifact) async throws -> ArtifactContent {
+            guard let file = files[artifact.reference] else { return try await local.load(artifact) }
+            var own = file.artifact
+            own.kind = artifact.kind
+            return try await local.load(own)
+        }
     }
 
     /// How strongly a reference was tied to the session (a later, stronger mention wins the label).
@@ -26,7 +51,10 @@ public struct SessionArtifacts: Sendable {
         static func < (lhs: Weight, rhs: Weight) -> Bool { lhs.rawValue < rhs.rawValue }
     }
 
-    public static func collect(turns: [AgentTurn], subagents: [AgentSubagent], cwd: String) -> SessionArtifacts {
+    /// `limit`: the most artifacts kept (the browser passes `TerminalArtifact.heldLimit`, MEM-CAP);
+    /// nil keeps every one (the composer's `@` candidates search the whole chat).
+    public static func collect(turns: [AgentTurn], subagents: [AgentSubagent], cwd: String,
+                               limit: Int? = nil) -> SessionArtifacts {
         var collector = Collector(cwd: cwd)
         for turn in turns {
             collector.scanText(turn.prompt, detail: "In your prompt", weight: .mentioned)
@@ -36,31 +64,57 @@ public struct SessionArtifacts: Sendable {
         for agent in subagents {
             collector.scanText(agent.task ?? "", detail: "In \(agent.name)'s task", weight: .mentioned)
         }
-        return collector.result
+        return collector.result(limit: limit)
     }
 
     struct Collector {
         let cwd: String
         var entries: [String: (artifact: TerminalArtifact, weight: Weight)] = [:]
         var inline: [String: ArtifactContent] = [:]
+        var onDisk: [String: LocalFile] = [:]
         var count = 0
 
         /// Relevance order (the browser lists the highest `order` first):
         /// files the agent edited or created and your attachments, then files
         /// it read, then other files it touched or named, then links. Newest
         /// first within each tier.
-        var result: SessionArtifacts {
+        var result: SessionArtifacts { result(limit: nil) }
+
+        func result(limit: Int?) -> SessionArtifacts {
             let ranked = entries.values.sorted { lhs, rhs in
                 let (a, b) = (Self.tier(lhs.artifact, lhs.weight), Self.tier(rhs.artifact, rhs.weight))
                 return a != b ? a < b : lhs.artifact.order > rhs.artifact.order
             }
-            let artifacts = ranked.enumerated().map { index, entry in
+            let held = limit.map { Self.capped(ranked, limit: $0) } ?? ranked
+            let artifacts = held.enumerated().map { index, entry in
                 var artifact = entry.artifact
-                artifact.order = ranked.count - 1 - index
+                artifact.order = held.count - 1 - index
                 return artifact
             }
-            return SessionArtifacts(artifacts: artifacts, inline: inline)
+            guard held.count < ranked.count else {
+                return SessionArtifacts(artifacts: artifacts, inline: inline, onDisk: onDisk)
+            }
+            let kept = Set(artifacts.map(\.reference))
+            return SessionArtifacts(artifacts: artifacts, inline: inline.filter { kept.contains($0.key) },
+                                    onDisk: onDisk.filter { kept.contains($0.key) })
         }
+
+        /// MEM-CAP: at most `limit` of `ranked` (a chat that listed a whole tree in tool output
+        /// named thousands of paths), in `ranked`'s order. Links rank last, so a plain prefix
+        /// would drop every one (a page the agent fetched) behind a long listing: the newest
+        /// links keep up to ``linkShare`` of the room, files the rest, most relevant first.
+        static func capped(_ ranked: [(artifact: TerminalArtifact, weight: Weight)], limit: Int)
+            -> [(artifact: TerminalArtifact, weight: Weight)] {
+            guard ranked.count > limit else { return ranked }
+            let links = ranked.filter { $0.artifact.kind == .link }
+            let files = ranked.filter { $0.artifact.kind != .link }
+            let linkRoom = min(links.count, max(limit / linkShare, limit - files.count))
+            let kept = Set((files.prefix(limit - linkRoom) + links.prefix(linkRoom)).map(\.artifact.reference))
+            return ranked.filter { kept.contains($0.artifact.reference) }
+        }
+
+        /// Links keep at least one `linkShare`th of a capped list.
+        static let linkShare = 8
 
         static func tier(_ artifact: TerminalArtifact, _ weight: Weight) -> Int {
             if artifact.kind == .link { return 3 }
@@ -84,12 +138,15 @@ public struct SessionArtifacts: Sendable {
             return reference
         }
 
-        mutating func add(_ reference: String, kind: TerminalArtifact.Kind? = nil, line: Int? = nil, detail: String, weight: Weight) {
+        /// `replacesKind`: a newer attachment of the same name, whose kind wins at an equal weight.
+        mutating func add(_ reference: String, kind: TerminalArtifact.Kind? = nil, line: Int? = nil, detail: String, weight: Weight,
+                          replacesKind: Bool = false) {
             let reference = kind == .link ? reference : normalize(reference)
             guard !reference.isEmpty, let kind = kind ?? Self.kind(of: reference) else { return }
             if let existing = entries[reference] {
-                guard weight > existing.weight else { return }
+                guard weight > existing.weight || (replacesKind && weight == existing.weight) else { return }
                 var artifact = existing.artifact
+                if replacesKind { artifact.kind = kind }
                 artifact.detail = detail
                 artifact.line = artifact.line ?? line
                 entries[reference] = (artifact, weight)
@@ -109,15 +166,24 @@ public struct SessionArtifacts: Sendable {
 
         mutating func add(_ attachment: AgentAttachment) {
             let reference = "Attachments/\(attachment.name)"
+            let key = normalize(reference)
+            // The newest attachment of a name is the one that opens: its bytes or its file, never an older one's.
+            if attachment.data != nil {
+                onDisk[key] = nil
+            } else if attachment.fileURL != nil {
+                inline[key] = nil
+                // Too large to hold: the phone's file, never the Mac's (it has no `Attachments/`).
+                onDisk[key] = attachment.localFile
+            }
             switch attachment.kind {
             case .image:
-                add(reference, kind: .image, detail: "Attached", weight: .attached)
-                if let data = attachment.data { inline[normalize(reference)] = .image(data) }
+                add(reference, kind: .image, detail: "Attached", weight: .attached, replacesKind: true)
+                if let data = attachment.data { inline[key] = .image(data) }
             case .file:
                 let kind = Self.kind(of: attachment.name) ?? .binary
-                add(reference, kind: kind, detail: "Attached", weight: .attached)
+                add(reference, kind: kind, detail: "Attached", weight: .attached, replacesKind: true)
                 if let data = attachment.data {
-                    inline[normalize(reference)] = (try? LinkFileArtifactSource.content(
+                    inline[key] = (try? LinkFileArtifactSource.content(
                         for: TerminalArtifact(reference: reference, kind: kind), data: data)) ?? .binary(description: attachment.name)
                 }
             }
@@ -143,8 +209,6 @@ public struct SessionArtifacts: Sendable {
                     scanText(markdown, detail: "In the answer" + suffix, weight: .linked)
                 case .tool(let call):
                     scan(call, suffix: suffix)
-                case .plan(_, let entries):
-                    for entry in entries { scanText(entry.content, detail: "In the plan" + suffix, weight: .mentioned) }
                 case .permission(let record):
                     scan(record.request.toolCall, suffix: suffix)
                 case .subagents(_, let ids):
@@ -152,7 +216,9 @@ public struct SessionArtifacts: Sendable {
                         guard let agent = subagents.first(where: { $0.id == id }) else { continue }
                         scan(agent.items, subagents: subagents, owner: agent.name)
                     }
-                case .thought, .question:
+                case .steer(let message):
+                    scanText(message.text, detail: "In a message" + suffix, weight: .mentioned)
+                case .thought, .question, .notice:
                     break
                 }
             }

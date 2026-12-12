@@ -1,5 +1,7 @@
+import CmuxNextAppCore
 import CmuxNextControl
 import CmuxNextDaemon
+import CmuxNextLayout
 import Foundation
 
 /// The launch window drawn from the daemon's launch snapshot
@@ -16,15 +18,19 @@ struct LaunchSnapshotWindow {
         let daemon = manager.services.daemon
         guard daemon.store.isProvisional else { return false }
         if let document = daemon.launchSnapshotWindows, showSaved(document) { return true }
+        // Every saved window was closed at quit: none of their workspaces shows (#31514).
+        if let windows = daemon.launchSnapshotWindows?.windows, !windows.isEmpty, windows.allSatisfy(\.isClosed) { return false }
         return showEveryWorkspace(daemon.store)
     }
 
     private func showSaved(_ document: WindowStateDocument) -> Bool {
+        manager.spaceInstances.load(document.spaceInstances) // the space bar's first frame lists only this window's instance
         let saved = WindowRegistry(records: document.windows)
-        guard let front = saved.recency.first(where: { id in saved.window(id).map(manager.hasMirroredWorkspace) == true }),
+        guard let front = saved.frontOpen(where: manager.hasMirroredWorkspace),
               let record = document.windows.first(where: { $0.id == front }), let window = saved.window(front) else { return false }
         manager.launchWindowID = front
         manager.state(for: front).adopt(record)
+        manager.launchFocus = LaunchFocusChoice(shownAtLaunch: manager.state(for: front).workspaceID)
         manager.registry.provisional[front] = window.workspaceIDs
         // Unregistered (no workspaces), so it is presented at once.
         manager.makeController(for: WindowRegistry.Window(id: front, frame: window.frame, display: window.display))

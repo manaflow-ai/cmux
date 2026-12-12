@@ -1,15 +1,9 @@
-// The running turn's token count is secondary to its words (Leo, 2026-10-21: "the token font
-// shouldnt be this same color"). "Working for 35s" (or "Thinking 35s") keeps the line's muted color;
-// "· 679.9K out" after it takes the tool rows' quieter one, the theme's tertiary text
-// (`--cv-text-dim`, `--agent-soft`, the host's textTertiary), never a literal color, in tabular
-// numerals so the count ticks in place. Both lines that say it, the Codex layout's live line at the
-// bottom (Thinking.tsx) and the line over the turn with that layout off (WorkingFor.tsx), draw the
-// count in the same span, so one rule covers both. agent-pane-turn-tokens-muted-browser.test.tsx
-// resolves the real stylesheets in Chromium.
+// Live lines retain their elapsed time and text tone without rendering token amounts.
+// The retained standalone token styles remain theme-based.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { tokenLines, tokenLineMarkup } from "./support/turnTokenLines";
+import { SPLIT, TABULAR_NUMS, tokenLines, tokenLineMarkup } from "./support/turnTokenLines";
 
 const conversationCss = readFileSync(
   path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
@@ -23,22 +17,36 @@ const rule = (selector: string) => {
 };
 
 for (const [name, line] of Object.entries(tokenLines))
-  test(`${name}: the count is its own span, which the quieter rule keys on`, () => {
+  test(`${name}: usage data adds no token span or dangling separator`, () => {
     const html = tokenLineMarkup(line);
-    expect(html).toContain(
-      '<span class="cv-worked__count"><span class="cv-worked__sep" aria-hidden="true">·</span><span class="cv-worked__tokens">679.9K out</span></span>',
+    expect(html).not.toContain("cv-worked__tokens");
+    expect(html).not.toContain("cv-worked__sep");
+    expect(html).not.toContain("679.9K");
+    expect(html).toMatch(
+      /<span class="(?:ui-clock )?cv-worked__(label-)?time"(?: data-clock-size="[^"]*")?>35s<\/span>/,
     );
-    // The line's words come before the count's span, outside it.
-    expect(html.indexOf("cv-worked__count")).toBeGreaterThan(html.search(/Working for|Thinking/));
   });
 
-test("the count takes the theme's tertiary text token, in tabular numerals, never a literal color", () => {
+test("the count takes the transcript's dim text token, in tabular numerals, never a literal color", () => {
   const tokens = rule(".cv-worked__count:has(> .cv-worked__tokens)");
   expect(tokens).toContain("color: var(--cv-text-dim);");
-  expect(tokens).toContain("font-variant-numeric: tabular-nums;");
+  expect(tokens).toMatch(TABULAR_NUMS);
   expect(tokens).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|oklch\(/i);
-  // The line's words keep the muted (secondary) token; the count's is the tertiary one.
-  expect(rule(".cv-worked")).toContain("color: var(--cv-text-muted);");
+  // The line's words take the background activity tone (#27074); the count's is the dim one, the
+  // theme's secondary ink since #51433 ("the dim ink is the theme's secondary ink, so it holds 4.5:1").
+  expect(rule(".cv-worked")).toContain("color: var(--cv-activity-text);");
   expect(conversationCss).toContain("--cv-text-muted: var(--agent-muted);");
-  expect(conversationCss).toContain("--cv-text-dim: var(--agent-soft);");
+  expect(conversationCss).toContain("--cv-text-dim: var(--agent-muted);");
 });
+
+for (const [name, line] of Object.entries(tokenLines))
+  test(`${name}: complete usage splits do not add visible amounts or a token tooltip`, () => {
+    const html = tokenLineMarkup(line, SPLIT);
+    expect(html).not.toContain("cv-worked__tokens");
+    expect(html).not.toContain("cv-worked__sep");
+    expect(html).not.toContain('title="Output');
+    expect(html).not.toMatch(/↓|↑|12\.4K|60K/);
+    expect(html).toMatch(
+      /<span class="(?:ui-clock )?cv-worked__(label-)?time"(?: data-clock-size="[^"]*")?>35s<\/span>/,
+    );
+  });

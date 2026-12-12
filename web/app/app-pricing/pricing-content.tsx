@@ -83,7 +83,7 @@ export function AppPricingContent({
   // subscriber's plan current; only the Max card does.
   const isMax = snapshot.planId === MAX_PLAN_ID;
   const isGo = snapshot.planId === GO_PLAN_ID;
-  const showGo = isGo || (goPlanEnabled && !snapshot.isPro);
+  const showGo = isGo || goPlanEnabled;
   const isProCurrent = snapshot.isPro && !isMax && !isGo;
   const requestOrigin = appPricingRequestOrigin(headersList);
   const cmuxScheme = validatedNativeCallbackScheme(
@@ -234,8 +234,8 @@ export function AppPricingContent({
                 <DisabledButton>{pricing.currentPlan}</DisabledButton>
               )}
             </div>
-          ) : appStorePaymentGated ? (
-            <DisabledButton>{pricing.billingUnavailable}</DisabledButton>
+          ) : appStorePaymentGated || pending ? (
+            <DisabledButton>{pending ? pricing.go.cta : pricing.billingUnavailable}</DisabledButton>
           ) : (
             <PricingCheckoutButton
               href={appPricingCheckoutURL(
@@ -408,8 +408,18 @@ export function AppPricingContent({
         style={appPricingStyle(theme)}
       >
         <div className="mx-auto w-full max-w-6xl">
-          {personalization?.banner ??
-            (banner ? <BillingBanner banner={banner} /> : null)}
+          <div className="mb-8 grid">
+            {/* Account state can resolve after the cards paint. Size the slot
+                with the signed-out notice at the actual viewport width. */}
+            <div
+              aria-hidden="true"
+              className={`invisible ${billingBannerClassName}`}
+            >
+              {pricing.signedOutNotice} {pricing.signedOutSignIn}
+            </div>
+            {personalization?.banner ??
+              (banner ? <BillingBanner banner={banner} /> : null)}
+          </div>
 
           <>
             <h1 className="text-2xl font-medium tracking-tight">
@@ -641,11 +651,14 @@ function pricingMessage(
   });
 }
 
+const billingBannerClassName =
+  "col-start-1 row-start-1 border border-border bg-code-bg px-4 py-3 text-sm";
+
 function BillingBanner({ banner }: { banner: BillingBannerModel }) {
   return (
     <div
       role="status"
-      className="mb-8 border border-border bg-code-bg px-4 py-3 text-sm"
+      className={billingBannerClassName}
     >
       {banner.message}
       {banner.action ? (

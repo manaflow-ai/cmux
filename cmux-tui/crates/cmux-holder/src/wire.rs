@@ -32,13 +32,20 @@ pub const MAX_PAYLOAD: usize = 1 << 20;
 /// [`Kind::Attach`]: a holder passes ring segments only on a link of version
 /// 5 or later, and a daemon hands them only to such a holder, so a layout 2
 /// segment never reaches a holder that knows only layout 1, and the daemon
-/// always knows which segment a holder writes.
-pub const VERSION: u16 = 5;
+/// always knows which segment a holder writes. Version 6 adds
+/// [`Kind::SuspendNotice`] and [`Kind::Resumed`] ([`SUSPEND_VERSION`],
+/// `crate::suspend`): a lane microVM's provider snapshots the guest the
+/// holder runs in, and the daemon says so first and after.
+pub const VERSION: u16 = 6;
 /// The first wire version on which ring segments pass between the peers
 /// ([`FLAG_RING`], ring layout 2, [`Kind::Adopted`]). A version 4 holder
 /// passes layout 1 segments; a daemon of this build keeps them and hands
 /// them on, but never hands one to a version 4 holder.
 pub const RING_VERSION: u16 = 5;
+/// The first wire version that carries [`Kind::SuspendNotice`] and
+/// [`Kind::Resumed`] (RFD 0202). A daemon sends neither to an older holder,
+/// which sees the snapshot as a long pause and survives it as before.
+pub const SUSPEND_VERSION: u16 = 6;
 /// Oldest wire version this build still serves.
 pub const MIN_VERSION: u16 = 1;
 /// Output a holder sends one terminal past the offset its daemon last
@@ -132,6 +139,18 @@ pub enum Kind {
     /// exactly this segment as its custody copy, so it never hands a later
     /// holder a segment nobody writes.
     Adopted = 21,
+    /// both (version 6): d->h `nonce u64, reason u8, deadline_ms u32`
+    /// ([`crate::suspend::SuspendNotice`]): the guest is about to be
+    /// snapshotted (reason 0 idle, 1 move, 2 drain) within `deadline_ms`;
+    /// quiesce. h->d `nonce u64`: the holder flushed what it queued for the
+    /// daemon and the snapshot may be taken. A daemon that hears nothing by
+    /// the deadline snapshots anyway; the pause is survivable either way.
+    SuspendNotice = 22,
+    /// d->h (version 6): `paused_ms u64, wall_jump_ms u64` (an `i64`'s
+    /// bits), then the `state_digest` string the provider restored
+    /// ([`crate::suspend::Resumed`]). The guest runs again; the holder
+    /// refreshes what it caches against the wall clock. No answer.
+    Resumed = 23,
 }
 
 impl Kind {
@@ -160,6 +179,8 @@ impl Kind {
             19 => Snapshot,
             20 => Detach,
             21 => Adopted,
+            22 => SuspendNotice,
+            23 => Resumed,
             _ => return None,
         })
     }
@@ -386,24 +407,26 @@ impl Reader {
     /// no frame states are a [`Fault::Malformed`] error: the stream cannot be
     /// read on (never a frame that takes another frame's descriptor).
     pub fn next_frame(&mut self) -> io::Result<Option<Frame>> {
-        let pending = &self.buf[self.start..];
-        if pending.len() < HEADER {
+        let pending = self.buf.get(self.start..).unwrap_or_default();
+        let Some(&[m0, m1, m2, m3, k0, k1, f0, f1, c0, c1, c2, c3, l0, l1, l2, l3]) =
+            pending.first_chunk::<HEADER>()
+        else {
             return Ok(None);
-        }
-        if pending[..4] != MAGIC {
+        };
+        if [m0, m1, m2, m3] != MAGIC {
             return Err(fault(Fault::Malformed, "bad holder frame magic"));
         }
-        let kind = u16::from_le_bytes([pending[4], pending[5]]);
-        let flags = u16::from_le_bytes([pending[6], pending[7]]);
-        let chan = u32::from_le_bytes(pending[8..12].try_into().unwrap_or_default());
-        let len = u32::from_le_bytes(pending[12..16].try_into().unwrap_or_default()) as usize;
+        let kind = u16::from_le_bytes([k0, k1]);
+        let flags = u16::from_le_bytes([f0, f1]);
+        let chan = u32::from_le_bytes([c0, c1, c2, c3]);
+        let len = u32::from_le_bytes([l0, l1, l2, l3]) as usize;
         if len > MAX_PAYLOAD {
             return Err(fault(Fault::Malformed, "holder frame too large"));
         }
-        if pending.len() < HEADER + len {
+        let Some(payload) = pending.get(HEADER..HEADER + len) else {
             return Ok(None);
-        }
-        let payload = pending[HEADER..HEADER + len].to_vec();
+        };
+        let payload = payload.to_vec();
         let frame_at = self.taken;
         self.start += HEADER + len;
         self.taken += (HEADER + len) as u64;
@@ -509,7 +532,7 @@ pub fn send_frame(
 pub fn send_all(fd: RawFd, bytes: &[u8], fds: &[RawFd]) -> io::Result<()> {
     let mut sent = send_with_fds(fd, bytes, fds)?;
     while sent < bytes.len() {
-        sent += send_with_fds(fd, &bytes[sent..], &[])?;
+        sent += send_with_fds(fd, bytes.get(sent..).unwrap_or_default(), &[])?;
     }
     Ok(())
 }
@@ -594,7 +617,7 @@ const RECV_FLAGS: libc::c_int = 0;
 /// every descriptor that is not close-on-exec. Nothing on the receiving
 /// side can close that window on macOS; only the spawning side can (every
 /// daemon child started with `POSIX_SPAWN_CLOEXEC_DEFAULT` and explicit
-/// `dup2` actions, as `cmux-mux2`'s `spawn_pty` does): `cmux-process`'s
+/// `dup2` actions): `cmux-process`'s
 /// `Command` (review 1 of pl-holder-11, major), which every daemon spawn
 /// moves to. `tests/spawn_race.rs` spawns inside this window.
 ///
@@ -731,7 +754,7 @@ impl<'a> In<'a> {
         Ok(head)
     }
     pub fn u8(&mut self) -> io::Result<u8> {
-        Ok(self.take(1)?[0])
+        Ok(self.take(1)?.first().copied().unwrap_or_default())
     }
     pub fn u16(&mut self) -> io::Result<u16> {
         Ok(u16::from_le_bytes(self.take(2)?.try_into().unwrap_or_default()))
@@ -763,46 +786,5 @@ pub fn raw(fd: &OwnedFd) -> RawFd {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::net::UnixStream;
-
-    fn close_on_exec(fd: &OwnedFd) -> bool {
-        // SAFETY: F_GETFD of a descriptor this test owns.
-        let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
-        assert!(flags >= 0, "F_GETFD: {}", io::Error::last_os_error());
-        flags & libc::FD_CLOEXEC != 0
-    }
-
-    /// Every descriptor a frame brings (the daemon's custody copy of a PTY
-    /// master, and of a terminal's ring segment) is close-on-exec once the
-    /// frame is read, though the sender's copies are not: no process the
-    /// multithreaded daemon spawns later inherits a shell's terminal or a
-    /// writable copy of its output.
-    #[test]
-    fn descriptors_a_frame_brings_are_close_on_exec() {
-        let (sender, receiver) = UnixStream::pair().unwrap();
-        let mut ends = [0; 2];
-        // SAFETY: pipe fills two descriptors this test then owns.
-        assert_eq!(unsafe { libc::pipe(ends.as_mut_ptr()) }, 0);
-        // SAFETY: both are fresh descriptors nothing else owns.
-        let (read_end, write_end) =
-            unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
-        assert!(!close_on_exec(&read_end) && !close_on_exec(&write_end), "pipe() sets no flag");
-        let frame = encode_with_fds(Kind::Spawned, FLAG_RING, 7, b"spawned", 2);
-        send_all(sender.as_raw_fd(), &frame, &[raw(&read_end), raw(&write_end)]).unwrap();
-
-        let mut reader = Reader::default();
-        let frame = loop {
-            if let Some(frame) = reader.next_frame().unwrap() {
-                break frame;
-            }
-            assert!(reader.fill(receiver.as_raw_fd()).unwrap(), "the stream ended early");
-        };
-        assert_eq!((frame.kind, frame.chan), (Kind::Spawned as u16, 7));
-        assert_eq!(frame.fds.len(), 2, "a ring spawn brings the master and the segment");
-        for (index, fd) in frame.fds.iter().enumerate() {
-            assert!(close_on_exec(fd), "descriptor {index} arrived without close-on-exec");
-        }
-    }
-}
+#[path = "wire_tests.rs"]
+mod tests;

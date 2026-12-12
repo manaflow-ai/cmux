@@ -16,6 +16,7 @@ import threading
 import sys
 import tempfile
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "nightly_version.py"
@@ -55,12 +56,13 @@ def test_next_track_starts_at_1_0_0():
 
 def test_next_base_comes_from_the_cmux_tui_workspace():
     # cmux-tui/Cargo.toml [workspace.package] is the one cmux-next version;
-    # nightly.yml passes `next-base` to `marketing`. The shipped line is 1.0.0.
+    # nightly.yml passes `next-base` to `marketing`. The shipped line is 2.0.0.
     result = run("next-base")
     assert result.returncode == 0, result.stderr
     base = result.stdout.strip()
-    assert base == "1.0.0", base
-    assert marketing("nightly-next", next_base=base).startswith("1.0.0-nightly.")
+    assert base == "2.0.0", base
+    assert marketing("nightly-next", next_base=base).startswith("2.0.0-nightly.")
+    assert marketing("rc", project=base, next_base=base).startswith("2.0.0-rc.")
 
 
 def test_next_base_refuses_a_workspace_without_a_version():
@@ -106,6 +108,67 @@ def test_build_not_above_classic_nightly_is_refused():
         result = run("check-build", "--build", "3719000000001", "--feed", nxt, "--feed", classic)
         assert result.returncode != 0
         assert "3719500000001" in result.stderr
+
+
+def test_a_feed_above_the_build_is_superseded_only_with_superseded_ok():
+    """Run 40825878411: build 4082587841101 after 4082702109901 had published."""
+    with tempfile.TemporaryDirectory() as d:
+        nxt = write(d, "next.xml", appcast("4082702109901"))
+        classic = write(d, "classic.xml", appcast("3719500000001"))
+        refused = run("check-build", "--already-published-ok", "--build", "4082587841101", "--feed", nxt, "--feed", classic)
+        assert refused.returncode != 0
+        quiet = run("check-build", "--already-published-ok", "--superseded-ok", "--build", "4082587841101",
+                    "--feed", nxt, "--feed", classic)
+        assert quiet.returncode == 0, quiet.stderr
+        assert quiet.stdout.strip().splitlines()[-1] == "superseded=true", quiet.stdout
+        assert "superseded by 4082702109901" in quiet.stdout
+        newer = run("check-build", "--already-published-ok", "--superseded-ok", "--build", "4082800000001",
+                    "--feed", nxt, "--feed", classic)
+        assert newer.returncode == 0, newer.stderr
+        assert newer.stdout.strip().splitlines()[-2:] == ["already_published=false", "superseded=false"], newer.stdout
+        same = run("check-build", "--already-published-ok", "--superseded-ok", "--build", "4082702109901",
+                   "--feed", nxt, "--feed", classic)
+        assert same.stdout.strip().splitlines()[-2:] == ["already_published=true", "superseded=false"], same.stdout
+
+
+def test_superseded_ok_never_hides_an_unreadable_feed():
+    with tempfile.TemporaryDirectory() as d:
+        nxt = write(d, "next.xml", appcast("4082702109901"))
+        result = run("check-build", "--superseded-ok", "--build", "4082587841101",
+                     "--feed", nxt, "--feed", str(Path(d) / "missing.xml"))
+        assert result.returncode != 0
+        assert "superseded=true" not in result.stdout
+
+
+def test_a_feed_with_an_unbound_cmux_prefix_is_read():
+    # The live cmux NEXT feed of 2026-11-01: a carried item's bare <cmux:sourceCommit>
+    # with only sparkle: declared on <rss>, beside an item that binds cmux: inline.
+    unbound = appcast("3717696535601", "3718773117601").replace(
+        "<item><sparkle:version>3717696535601",
+        "<item><cmux:sourceCommit>" + "b" * 40 + "</cmux:sourceCommit><sparkle:version>3717696535601").replace(
+        "<item><sparkle:version>3718773117601",
+        '<item><cmux:sourceCommit xmlns:cmux="https://cmux.com/xml-namespaces/cmux">' + "c" * 40
+        + "</cmux:sourceCommit><sparkle:version>3718773117601")
+    with tempfile.TemporaryDirectory() as d:
+        feed = write(d, "next.xml", unbound)
+        assert run("check-build", "--build", "3719000000001", "--feed", feed).returncode == 0
+        refused = run("check-build", "--build", "3718000000001", "--feed", feed)
+        assert refused.returncode == 1 and "unbound" not in refused.stderr, refused.stderr
+
+
+def test_published_source_before_reads_the_item_below():
+    ns = ' xmlns:cmux="https://cmux.com/xml-namespaces/cmux"'
+    feed_text = appcast("100", "200", "300").replace(
+        "<item><sparkle:version>100", f"<item><cmux:sourceCommit{ns}>{'a' * 40}</cmux:sourceCommit><sparkle:version>100").replace(
+        "<item><sparkle:version>200", "<item><sparkle:version>200").replace(
+        "<item><sparkle:version>300", f"<item><pubDate>Thu, 26 Nov 2026 04:12:09 +0100</pubDate>"
+        f"<cmux:sourceCommit{ns}>{'c' * 40}</cmux:sourceCommit><sparkle:version>300")
+    with tempfile.TemporaryDirectory() as d:
+        feed = write(d, "f.xml", feed_text)
+        assert run("published-source", "--feed", feed).stdout.strip() == "c" * 40
+        # 200 names no source, so the commit published before 300 is 100's.
+        assert run("published-source", "--feed", feed, "--before", "300").stdout.strip() == "a" * 40
+        assert run("published-source", "--feed", feed, "--before", "100").stdout.strip() == ""
 
 
 def test_unreadable_feed_is_refused():

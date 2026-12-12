@@ -223,7 +223,6 @@ pub struct JournalAuthority {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct JournalSubject {
     pub kind: String,
     pub id: String,
@@ -786,7 +785,19 @@ fn decode_resource_change(value: Value) -> Result<ResourceChange> {
     match kind.as_str() {
         "upsert" => {
             let sequence = take_u32(&mut object, "sequence")?;
-            let resource = ResourceKind::parse(&take_required_string(&mut object, "resource")?)?;
+            let resource_name = take_required_string(&mut object, "resource")?;
+            let resource = match ResourceKind::parse(&resource_name) {
+                Ok(resource) => resource,
+                Err(_) => {
+                    // A newer daemon may add a resource collection. Preserve
+                    // the complete change so the caller can ignore it while
+                    // still applying the other changes in this delta.
+                    return Ok(ResourceChange::Unknown {
+                        kind: format!("{kind}:{resource_name}"),
+                        raw: Document(raw),
+                    });
+                }
+            };
             let id = parse_resource_id(resource, &take_required_string(&mut object, "id")?)?;
             let value = take_required(&mut object, "value")?;
             if value.get("id").and_then(Value::as_str) != Some(id.as_str()) {
@@ -800,7 +811,19 @@ fn decode_resource_change(value: Value) -> Result<ResourceChange> {
         }
         "delete" => {
             let sequence = take_u32(&mut object, "sequence")?;
-            let resource = ResourceKind::parse(&take_required_string(&mut object, "resource")?)?;
+            let resource_name = take_required_string(&mut object, "resource")?;
+            let resource = match ResourceKind::parse(&resource_name) {
+                Ok(resource) => resource,
+                Err(_) => {
+                    // A newer daemon may add a resource collection. Preserve
+                    // the complete change so the caller can ignore it while
+                    // still applying the other changes in this delta.
+                    return Ok(ResourceChange::Unknown {
+                        kind: format!("{kind}:{resource_name}"),
+                        raw: Document(raw),
+                    });
+                }
+            };
             let id = parse_resource_id(resource, &take_required_string(&mut object, "id")?)?;
             finish(object, "resource delete")?;
             Ok(ResourceChange::Delete { sequence, resource, id })
@@ -1159,15 +1182,10 @@ fn object(value: Value, context: &str) -> Result<Map<String, Value>> {
         .ok_or_else(|| Error::UnexpectedEnvelope(format!("{context} must be an object")))
 }
 
-fn finish(object: Map<String, Value>, context: &str) -> Result<()> {
-    if object.is_empty() {
-        Ok(())
-    } else {
-        Err(Error::UnexpectedEnvelope(format!(
-            "{context} contains unknown fields: {}",
-            object.keys().cloned().collect::<Vec<_>>().join(", ")
-        )))
-    }
+/// The fields left in `object` after the known ones were taken are ones a newer
+/// daemon added: they are ignored, not refused.
+fn finish(_object: Map<String, Value>, _context: &str) -> Result<()> {
+    Ok(())
 }
 
 fn take_required(object: &mut Map<String, Value>, key: &str) -> Result<Value> {

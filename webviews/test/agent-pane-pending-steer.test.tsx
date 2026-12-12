@@ -5,7 +5,7 @@
 // `chat.queue.edit` action. It never sends session/cancel: Send now does not end the turn.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { CHAT, connect, fakeDaemon, record } from "./support/agentPairDaemon";
+import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -42,6 +42,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { CHAT, connect, fakeDaemon, record } = await import("./support/agentPairDaemon");
 
 // jsdom has no layout. A tall viewport mounts every row of these small conversations.
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 10_000 });
@@ -52,12 +53,8 @@ const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { translate } = await import("../src/agent-session/acpmux/i18n");
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 const sendNowButtons = () =>
@@ -88,7 +85,16 @@ test("Send now on a waiting steer asks queue_edit send_now for its promptId, and
     // underline and nothing in the bubble's left gutter.
     const pending = sendNow!.closest(".cv-user__pending")!;
     expect(pending.classList.contains("cv-user__pending--beside")).toBe(false);
-    expect(pending.querySelector("svg")).toBeNull();
+    // No clock: Send now is text alone. The row's only glyphs are its own icon buttons, Copy
+    // (Leo, 2026-10-29: "i feel like im frequently missing the copy/whatever buttons on these
+    // steers"; #27313, inside the row since #27256).
+    const sendNowButton = pending.querySelector(".cv-user__send-now")!;
+    expect(sendNowButton.querySelector("svg")).toBeNull();
+    const copy = pending.querySelector(`button[aria-label="${translate("turn.copy")}"]`);
+    expect(copy).not.toBeNull();
+    expect(copy!.querySelector("svg")).not.toBeNull();
+    const glyphs = [...pending.querySelectorAll("svg")];
+    expect(glyphs.every((svg) => svg.closest("button.cv-iconbtn") !== null)).toBe(true);
     const actions = pending.parentElement!;
     expect(actions.classList.contains("cv-user__actions")).toBe(true);
     const bubble = actions.previousElementSibling!;
@@ -96,7 +102,10 @@ test("Send now on a waiting steer asks queue_edit send_now for its promptId, and
     expect(bubble.textContent).toContain("Also keep the old flag working");
     expect(actions.firstElementChild).toBe(pending);
     const message = bubble.closest(".cv-user")!;
-    expect([...message.children].map((child) => child.className)).toEqual([
+    // The bubble and its action row share one body, so the waiting controls stay attached to their
+    // bubble (#27168); nothing else sits in the message, its left gutter included.
+    expect([...message.children].map((child) => child.className)).toEqual(["cv-user__body"]);
+    expect([...message.firstElementChild!.children].map((child) => child.className)).toEqual([
       "ui-glass cv-user__bubble selectable",
       "cv-user__actions",
     ]);

@@ -20,9 +20,14 @@ public nonisolated struct ChromiumCookieWrite: Sendable, Equatable, CustomString
     public var expires: Date?
     public var created: Date?
     public var lastAccess: Date?
+    /// CHIPS partition top-level site (`https://...`), or nil for unpartitioned cookies.
+    public var partitionTopLevelSite: String?
+    /// CHIPS cross-site ancestor bit.
+    public var hasCrossSiteAncestor: Bool
 
     public init(url: URL, name: String, value: String, domain: String, path: String, secure: Bool, httpOnly: Bool,
-                sameSite: SameSite, expires: Date?, created: Date?, lastAccess: Date?) {
+                sameSite: SameSite, expires: Date?, created: Date?, lastAccess: Date?,
+                partitionTopLevelSite: String? = nil, hasCrossSiteAncestor: Bool = false) {
         self.url = url
         self.name = name
         self.value = value
@@ -34,6 +39,8 @@ public nonisolated struct ChromiumCookieWrite: Sendable, Equatable, CustomString
         self.expires = expires
         self.created = created
         self.lastAccess = lastAccess
+        self.partitionTopLevelSite = partitionTopLevelSite.flatMap { $0.isEmpty ? nil : $0 }
+        self.hasCrossSiteAncestor = self.partitionTopLevelSite != nil ? hasCrossSiteAncestor : false
     }
 
     public var description: String { "ChromiumCookieWrite(\(name) @ \(domain)\(path), value: <redacted>)" }
@@ -41,18 +48,31 @@ public nonisolated struct ChromiumCookieWrite: Sendable, Equatable, CustomString
     /// Microseconds since 1601-01-01 (`cef_basetime_t`), as a decimal string.
     static func baseTime(_ date: Date?) -> String {
         guard let date else { return "0" }
-        return String(Int64((date.timeIntervalSince1970 + 11_644_473_600) * 1_000_000))
+        return String(microseconds(since1601: date))
+    }
+
+    /// `date` in microseconds since 1601-01-01, held to the Int64 range: another browser's files
+    /// carry far-future expiries (a raw double or Int64), and `Int64(_:)` of those traps.
+    static func microseconds(since1601 date: Date) -> Int64 {
+        let microseconds = (date.timeIntervalSince1970 + 11_644_473_600) * 1_000_000
+        guard !microseconds.isNaN else { return 0 }
+        return Int64(min(max(microseconds, -9.2e18), 9.2e18))
     }
 
     /// The shim's JSON for `cmux_shim_import_cookies`. Built in memory only.
-    static func shimJSON(_ cookies: [ChromiumCookieWrite]) throws -> String {
+    public static func shimJSON(_ cookies: [ChromiumCookieWrite]) throws -> String {
         let list: [[String: Any]] = cookies.map { cookie in
-            [
+            var entry: [String: Any] = [
                 "url": cookie.url.absoluteString, "name": cookie.name, "value": cookie.value, "domain": cookie.domain,
                 "path": cookie.path, "secure": cookie.secure, "httponly": cookie.httpOnly, "same_site": cookie.sameSite.rawValue,
                 "has_expires": cookie.expires != nil, "expires": baseTime(cookie.expires),
                 "creation": baseTime(cookie.created), "last_access": baseTime(cookie.lastAccess),
             ]
+            if let partitionSite = cookie.partitionTopLevelSite, !partitionSite.isEmpty {
+                entry["partition_top_level_site"] = partitionSite
+                entry["has_cross_site_ancestor"] = cookie.hasCrossSiteAncestor
+            }
+            return entry
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: list), as: UTF8.self)
     }

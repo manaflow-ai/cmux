@@ -50,16 +50,28 @@ MARKS = [
     "daemon.first_tree_applied", "daemon_snapshot_loaded", "connecting_status_shown", "connecting_view_left",
     "workspace_content_shown", "first_terminal_frame", "agent_pane.handshake_end",
     "sidebar_rows_shown", "reveal.sidebar", "reveal.tabs", "reveal.pane", "terminal.launch_frame_shown",
-    "agent_pane.launch_image_shown",
+    "launch.visible_terminals_drawn", "agent_pane.launch_image_shown",
 ]
 # Launch regions held clear until their data lands (LaunchReveal); `reveal.<region>` marks when one shows.
 # A region that shows after the first frame was clear in it. The pane also shows in the first frame
-# when its terminal's last frame or its agent page's last image drew there.
-REGIONS = {"sidebar": [], "tabs": [], "pane": ["terminal.launch_frame_shown", "agent_pane.launch_image_shown"]}
+# when every visible terminal's last frame (the last of them, `launch.visible_terminals_drawn`; never the first,
+# `terminal.launch_frame_shown`, which hid REOPEN-F1) or its agent page's last image drew there.
+REGIONS = {"sidebar": [], "tabs": [], "pane": ["launch.visible_terminals_drawn", "agent_pane.launch_image_shown"]}
 # A fresh profile's launch window opens on the empty main pane beside the sidebar (cx-r650e) while
 # cmux-tui starts; its tab strip comes with the first workspace.
 FIRST_REGIONS = {"sidebar": [], "pane": ["connecting_view_shown", "workspace_content_shown"]}
 USABLE = ["workspace_content_shown"]
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 class Client:
@@ -117,7 +129,7 @@ class Tag:
         self.session = "cmux-app-" + self.tag
         self.binary = os.path.join(self.app, "Contents/MacOS/cmux DEV")
         self.tui = os.path.join(self.app, "Contents/Resources/bin/cmux-tui")
-        self.state = os.path.expanduser(f"~/Library/Application Support/cmux/tags/{self.tag}/tui")
+        self.state = os.path.expanduser(f"~/Library/Application Support/cmux-next/tags/{self.tag}/tui")
         self.scratch = tempfile.mkdtemp(prefix="launch-connect-")
         with open(os.path.join(self.scratch, "cmux.json"), "w") as config:
             config.write("{}\n")
@@ -173,7 +185,7 @@ class Launch:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return False
-            ready, _, _ = select.select([self.read_fd], [], [], remaining)
+            ready = _readable([self.read_fd], remaining)
             if not ready:
                 return False
             chunk = os.read(self.read_fd, 65536)

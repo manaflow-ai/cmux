@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 @testable import CmuxNextPalette
+import CmuxNextTestSupport
 import Testing
 
 /// The palette audit's order (plans/cmux-next/palette-ranking.md 5.4): a family folds into one row
@@ -8,13 +9,18 @@ import Testing
 /// rows the focused pane cannot run come last;
 /// a built-in alias puts its command first; nothing is dropped.
 @MainActor
+@Suite(.closesItsWindows)
 struct PaletteFamilyRowsTests {
     @Test func familiesFoldOnTheEmptyQueryAndNoActionIsDropped() async throws {
         let registry = ActionRegistry.standard()
         let items = RegistryPaletteProvider(registry: registry, includeUnbound: true).makeItems()
         let actionRows = Set(items.compactMap(\.actionID))
+        // A row with a subject picker (a Cloud machine's Pause, Exec, Snapshot…) has the context its picker
+        // implies (`ActionContext.implied(byTargetKind:)`): the palette lists it with no Cloud workspace focused.
         let expected = Set(registry.entries.map(\.descriptor)
-            .filter { $0.isPaletteVisible && $0.id != "commandPalette" && registry.isAvailable($0.id) }.map(\.id))
+            .filter { $0.isPaletteVisible && $0.id != "commandPalette"
+                && registry.isAvailable($0.id, in: registry.context.union(.implied(byTargetKind: $0.paletteTarget))) }
+            .map(\.id))
         #expect(actionRows == expected)
 
         let move = try #require(items.first { $0.id == "family:workspace.move" })
@@ -57,7 +63,7 @@ struct PaletteFamilyRowsTests {
         registry.bind("appearance.customize") {}
         registry.bind("moveWorkspaceUp") {}
         let palette = PaletteController(registry: registry, sources: PaletteSources(), frecencyPersistence: nil)
-        defer { palette.hide() }
+        defer { palette.closeForTest() }
         palette.show(.commands)
         await palette.model.settle()
 

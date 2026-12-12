@@ -64,7 +64,7 @@ extension ConversationViewController {
     /// Hides the arrow once the first unread message is at or below the top
     /// of the visible transcript; shows it while that message is above.
     func updateCatchUp() {
-        guard store.catchUpMarker != nil, hasPositionedInitially else {
+        guard store.catchUpMarker != nil, hasPositionedInitially, !store.catchUpIsBelowWindow else {
             setCatchUpVisible(false)
             return
         }
@@ -93,11 +93,19 @@ extension ConversationViewController {
     private func setCatchUpVisible(_ visible: Bool) {
         guard catchUpButton.isHidden == visible else { return }
         catchUpButton.isHidden = false
+        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.catchUpButton.alpha = visible ? 1 : 0
-            self.catchUpButton.transform = visible ? .identity : CGAffineTransform(scaleX: 0.6, y: 0.6)
         } completion: { _ in
             if self.catchUpButton.alpha == 0 { self.catchUpButton.isHidden = true }
+        }
+        // Reduce Motion: the button only fades, at its own size.
+        guard !UIView.reducesMotion else {
+            catchUpButton.transform = .identity
+            return
+        }
+        UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.catchUpButton.transform = visible ? .identity : CGAffineTransform(scaleX: 0.6, y: 0.6)
         }
         if visible {
             catchUpButton.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
@@ -129,7 +137,7 @@ extension ConversationViewController {
         let y = min(max(-top, frame.minY - top - 8), bottomOffset.y)
         store.dismissCatchUp()
         setCatchUpVisible(false)
-        collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: true)
+        collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: !UIView.reducesMotion)
     }
 
     /// Lab hook: the catch-up arrow's state, `visible` / `hidden`.
@@ -141,7 +149,7 @@ extension ConversationViewController {
     /// The unread count of every other conversation, shown in the back button.
     public func setBackUnreadCount(_ count: Int) {
         backUnreadCount = count
-        if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: count) }
+        if let info = store.info { header.configure(info: info, meID: store.meID, unreadCount: count) } else { configureHeaderPlaceholder() }
     }
 }
 #endif

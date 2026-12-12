@@ -134,6 +134,7 @@ extension FeedStore {
         item.isRead = index % 4 != 0
         item.opensTerminal = item.kind == .needsInput
         item.macID = index % 3 == 0 ? "mac-stress-b" : "mac-stress-a"
+        item.tabTitle = ["Fix login redirect", "Pricing page", "Feed perf", "Release notes", "zsh", "Claude", "Docs"][index % 7]
         if index % 9 == 4 { item.replies = ["Ship it after the e2e retry passes."] }
         return item
     }
@@ -182,6 +183,8 @@ final class FeedStressRig {
     private var started = false
     private var liveTimer: Timer?
     private var tick = 0
+    /// Rows the shift probe asked for (`FeedShiftProbe.onArrive`).
+    private var probeArrivals = 0
     private var archive: FeedArchive?
     private var savePending = false
 
@@ -232,6 +235,20 @@ final class FeedStressRig {
     }
 
     private func startLive(store: FeedStore) {
+        #if os(iOS)
+        // FeedShiftProbe (iOS only): one new row on top at the moment a case is about (a deceleration's
+        // tail, a resting finger).
+        if FeedShiftProbe.enabled {
+            FeedShiftProbe.shared.onArrive = { [weak self, weak store] in
+                guard let self, let store else { return }
+                self.probeArrivals += 1
+                // A multiple of four: a response, which the Finished filter the shift test picks shows.
+                var item = FeedStore.stressItem(index: 20_000 + 4 * self.probeArrivals, now: Date())
+                item.id = "stress-arrive-\(self.probeArrivals)"
+                store.upsert(item, atTop: true)
+            }
+        }
+        #endif
         if let hz = config.liveHz, hz > 0 {
             let timer = Timer(timeInterval: 1 / hz, repeats: true) { [weak self, weak store] _ in
                 MainActor.assumeIsolated {
@@ -239,6 +256,14 @@ final class FeedStressRig {
                     self.liveEvent(store)
                 }
             }
+            #if os(iOS)
+            // FeedShiftProbe (iOS only, as its file is): the load waits for the UI test's signal,
+            // sent once it has placed the list. The kit's macOS DEBUG build has no probe.
+            if FeedShiftProbe.enabled {
+                timer.fireDate = .distantFuture
+                FeedShiftProbe.shared.whenStarted { timer.fireDate = Date() }
+            }
+            #endif
             RunLoop.main.add(timer, forMode: .common)
             liveTimer = timer
         }

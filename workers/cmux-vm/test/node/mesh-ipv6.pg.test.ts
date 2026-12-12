@@ -1,9 +1,3 @@
-import clientSessionIndex from "../../migrations/0017_cmux_vm_client_session_index.sql?raw";
-import agentKeys from "../../migrations/0016_cmux_vm_agent_keys.sql?raw";
-import overlayServerCodes from "../../migrations/0015_cmux_vm_overlay_server_codes.sql?raw";
-import overlayServers from "../../migrations/0014_cmux_vm_overlay_servers.sql?raw";
-import creationReceipts from "../../migrations/0010_cmux_vm_creation_receipts.sql?raw";
-import creationReceiptIndex from "../../migrations/0011_cmux_vm_creation_receipt_index.sql?raw";
 import overlayPolicy from "../../migrations/0013_cmux_vm_device_overlay_policy.sql?raw";
 /**
  * The device address store (bead cx-wb5.45) against migrations 0001-0009 on
@@ -12,25 +6,17 @@ import overlayPolicy from "../../migrations/0013_cmux_vm_device_overlay_policy.s
  * purpose; and the schema gate naming 0009 when it was not applied.
  */
 import { PGlite } from "@electric-sql/pglite";
+import { freshPg } from "./fresh-pglite.ts";
 import { Effect, Layer, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import ownership from "../../migrations/0001_cmux_vm_ownership.sql?raw";
-import s2 from "../../migrations/0002_cmux_vm_display_name_audit.sql?raw";
-import snapshots from "../../migrations/0003_cmux_vm_snapshot_parent.sql?raw";
-import mesh from "../../migrations/0004_cmux_vm_mesh.sql?raw";
-import meshM2 from "../../migrations/0005_cmux_vm_mesh_m2.sql?raw";
-import meshM3 from "../../migrations/0006_cmux_vm_mesh_m3.sql?raw";
-import meshM4 from "../../migrations/0007_cmux_vm_mesh_m4.sql?raw";
-import meshM4Retries from "../../migrations/0008_cmux_vm_mesh_m4_retries.sql?raw";
 import deviceAddress from "../../migrations/0009_cmux_vm_mesh_device_address.sql?raw";
-import uncommittedCreations from "../../migrations/0012_cmux_vm_uncommitted_creations.sql?raw";
+import { ALL_MIGRATIONS, migrationsWithout } from "./migrations.ts";
 import { MeshStore, sqlMeshStoreLayer } from "../../src/db/mesh.ts";
 import { checkSchema } from "../../src/db/schema-check.ts";
 import { SqlClient, StoreError } from "../../src/db/sql.ts";
 import { newDeviceId, newMeshId, newTunnelId, TenantId } from "../../src/lib/ids.ts";
 
-const BEFORE = [ownership, s2, snapshots, mesh, meshM2, meshM3, meshM4, meshM4Retries];
-const ALL = [...BEFORE, deviceAddress, creationReceipts, creationReceiptIndex, uncommittedCreations, overlayPolicy, overlayServers, overlayServerCodes, agentKeys, clientSessionIndex];
+const ALL = ALL_MIGRATIONS;
 
 const sqlOver = (db: PGlite) =>
   Layer.succeed(SqlClient, {
@@ -56,7 +42,7 @@ const device = (meshId: string, n: number) => ({
 });
 
 beforeEach(async () => {
-  pg = new PGlite();
+  pg = await freshPg();
   for (const migration of ALL) await pg.exec(migration);
   layer = sqlMeshStoreLayer.pipe(Layer.provide(sqlOver(pg)));
 });
@@ -78,7 +64,7 @@ describe("migration 0009", () => {
 
   it("the schema gate names the column when 0009 was not applied", async () => {
     const old = new PGlite();
-    for (const migration of [...BEFORE, creationReceipts, creationReceiptIndex, uncommittedCreations, overlayPolicy, overlayServers, overlayServerCodes, agentKeys, clientSessionIndex]) await old.exec(migration);
+    for (const migration of migrationsWithout("0009")) await old.exec(migration);
     expect(await Effect.runPromise(Effect.provide(checkSchema, sqlOver(old)))).toEqual(["cmux_vm.mesh_devices.public_ipv6: missing"]);
   });
 

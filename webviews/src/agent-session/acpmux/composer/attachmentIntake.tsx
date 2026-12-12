@@ -2,472 +2,51 @@
 // pictures in the new tab area but it works in the existing chats"): a chat's composer (Composer.tsx)
 // and the New Tab page's field (newtab/NewTabScreen.tsx) take a pasted or dropped image or file the
 // same way, show it as the same chip, and send it with the prompt.
-import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+
 import { ContextMenu } from "../../../ui/ContextMenu";
 import { Dialog } from "../../../ui/Dialog";
-import {
-  filesFrom,
-  isImageFile,
-  pastedImageFiles,
-  installFileDropLifecycle,
-  thumbnail,
-  type AttachmentError,
-  type ComposerAttachment,
-  type DroppedKind,
-  type LinkItem,
-} from "../attachments";
-import type { UploadResult } from "../cloudUploads";
+import { inlineCopyParent, thumbnail, type ComposerAttachment } from "../attachments";
+
 import { ImageViewerContext } from "../conversation/imageViewerContext";
-import { Close, FileDoc, ImageIcon, Spinner } from "../conversation/icons";
-import { type StringKey, type Translate, usePaneLanguage, useT } from "../i18n";
+import { readLinkedImage } from "../chips/host";
+import { linkedImagePath } from "../conversation/userBubbleModel";
+import { Close, FileDoc, ImageIcon, PlayTriangle, Spinner } from "../conversation/icons";
+import { usePaneLanguage, useT } from "../i18n";
 import { imageLabel } from "../imageLabel";
 import { pasteLines, pasteName } from "../conversation/promptCollapse";
-import { keptThumb } from "./imagePool";
+import { keptThumb, localImagePreview } from "./imagePool";
+import { localDraftShape, useDraftRatio } from "./draftMediaShape";
+import type { Thumb } from "./imageWork";
 import { useStripReorder } from "./stripReorder";
-import { intakeFiles, type IntakeError } from "./intakeFiles";
-import { type DropOverlayState, HIDDEN_DROP, landDropOverlay, stepDropOverlay } from "./dropOverlayState";
-import { FADE_BAND_PX } from "../MarkdownField";
+import { copiesAsImage, copyAttachmentImage, dragAttachmentImage, isCopyKey } from "./attachmentImageCopy";
+
+import { SourceBadge } from "./SourceBadge";
+import { useSourceLabel, withSourceLabel } from "./sourceBadgeModel";
+import { FADE_BAND_PX } from "../markdownFieldModel";
 import { useScrollEdges } from "../summary/scrollEdges";
-import { callChipHost } from "../chips/host";
-import { isVideoAttachment, useVideoInfo, useVideoReading } from "./videoAttachments";
+import { isVideoAttachment } from "./videoAttachments";
+import { chipVideoRatio, videoShapeStyle } from "./videoShape";
 import { VideoAttachmentTile } from "./VideoAttachmentTile";
+import { useAttachedVideoPlayer } from "./videoAttachmentTileModel";
 import { FileAttachment } from "../FileAttachment";
-
-const ATTACHMENT_LABELS = {
-  attachments: "composer.attachments",
-  removeAttachment: "composer.removeAttachment",
-  openAttachment: "composer.openAttachment",
-  sentAsFileForCodex: "composer.sentAsFileForCodex",
-  tooLarge: "composer.tooLarge",
-  unsupported: "composer.unsupported",
-  imagesUnsupported: "composer.imagesUnsupported",
-  pastedText: "composer.pastedText",
-  pastedLines: "transcript.pastedLines",
-  editPasted: "composer.pastedText.edit",
-  cancelAttachment: "composer.cancelAttachment",
-  retryAttachment: "composer.retryAttachment",
-  reorderHint: "composer.reorderAttachmentsHint",
-  moved: "composer.attachmentMoved",
-} as const satisfies Record<string, StringKey>;
-
-export function attachmentErrorText(error: AttachmentError, t: Translate): string {
-  return t(ATTACHMENT_LABELS[error.reason], { name: error.name });
-}
-
-function intakeErrorText(error: IntakeError, t: Translate): string {
-  return "text" in error ? error.text : attachmentErrorText(error, t);
-}
-
-export type AttachmentIntakeOptions = {
-  /// The agent takes images (`promptCapabilities.image`); false refuses an image with a note.
-  allowImages: boolean;
-  /// Whether a paste on `target` is this composer's: undefined is not; `uploads` false keeps its
-  /// files for the next prompt and uploads nothing (a chat's shell mode).
-  pasteTarget(target: Node): { uploads: boolean } | undefined;
-  /// The chat's host saves what the composer can't attach (cloudUploads.ts); its chip sends the path.
-  upload?(files: File[], cancelled?: (index: number) => boolean): Promise<UploadResult>;
-  /// For a chat on this Mac: where the files of the person's drop or paste are (composer/intakeFiles.ts
-  /// droppedPaths), so a folder or a file no block takes goes as a link to it, tried before `upload`.
-  localPaths?(kind: DroppedKind, files: File[]): Promise<LinkItem[] | undefined>;
-  /// The chat column a file drag lifts the drop overlay over (composer/dropOverlayState.ts): over
-  /// it a drop attaches; elsewhere in the pane the overlay only arms. Unset: the whole page.
-  dropZone?(): Element | null;
-  /// The chat the composer shows. A file is the chat's it was pasted or dropped in: its placeholder
-  /// shows only there, and a read that ends after the composer moved to another chat hands its
-  /// chips to `elsewhere` instead of this chat's strip.
-  scope?: string;
-  /// Keeps chips whose read ended after the composer left `scope` for that chat (keptAttachments.ts).
-  elsewhere?(scope: string, attachments: ComposerAttachment[]): void;
-  /// A chat on this Mac, whose attached videos the host may read (composer/videoAttachments.ts);
-  /// `localPaths` says so too. Quick Chat has no `localPaths` but is on this Mac.
-  localChat?: boolean;
-  /// When the composer moves to another chat: whether the files still being read move with it (a
-  /// harness switch's new session carries the prompt). A chat that had no id yet always carries.
-  carries?(): boolean;
-};
-
-/** Append a batch while replacing the same attachment id and collapsing repeated local path links
- * (for example, highlighting the same element or dropping the same folder twice). */
-export function appendAttachments(
-  current: readonly ComposerAttachment[],
-  added: readonly ComposerAttachment[],
-): ComposerAttachment[] {
-  const result = [...current];
-  const ids = new Map<string, number>();
-  const links = new Map<string, number>();
-  result.forEach((attachment, index) => {
-    ids.set(attachment.id, index);
-    if (attachment.kind === "link" && attachment.path) links.set(attachment.path, index);
-  });
-  for (const attachment of added) {
-    const previous =
-      ids.get(attachment.id) ??
-      (attachment.kind === "link" && attachment.path ? links.get(attachment.path) : undefined);
-    if (previous !== undefined) {
-      result[previous] = attachment;
-      ids.set(attachment.id, previous);
-      if (attachment.kind === "link" && attachment.path) links.set(attachment.path, previous);
-      continue;
-    }
-    ids.set(attachment.id, result.length);
-    if (attachment.kind === "link" && attachment.path) links.set(attachment.path, result.length);
-    result.push(attachment);
-  }
-  return result;
-}
-
-/// A chip shown the moment a file is pasted, dropped or chosen, while the composer reads, scales or
-/// saves it (intakeFiles.ts can take a large screenshot hundreds of ms): the chip it becomes, or
-/// the refusal's note, takes its place. Leo 2026-10-21: "ME PASTING IT DOESN'T JUST PASTE RIGHT
-/// INTO THE COMPOSER IMMEDIATELY". It spins while it loads and its × cancels it; one that could not
-/// be attached stays, saying why (`failed`), with Retry (Leo, 2026-10-24: "why don't you put a
-/// spinner on the attachment rather than this placeholder that doesn't do anything... I can't even
-/// cancel these").
-export type PendingAttachment = {
-  id: string;
-  name: string;
-  image: boolean;
-  scope?: string;
-  failed?: string;
-  /// Streaming to the session's machine (a file of any size): a send goes without waiting for it,
-  /// and it stays for the next prompt (Leo, 2026-10-25: "...prevent new things from happening").
-  uploading?: boolean;
-};
-
-/// What Retry needs of a pending chip: its file and how it came in.
-/// Whether chip `chip` (an image whose original may still upload) was taken out of its chat's
-/// strip, by its x or a send, so its original goes nowhere. Not when it went to another chat
-/// (`stagedHere` false), the strip has not drawn it yet (`everDrawn` false), or the strip is
-/// another chat's (`showing` is not the chat it was pasted in): there it is only out of view.
-export function chipRemoved(state: {
-  chip: string;
-  stagedHere: boolean;
-  everDrawn: boolean;
-  pastedIn: string | undefined;
-  showing: string | undefined;
-  strip: readonly ComposerAttachment[];
-}): boolean {
-  if (!state.stagedHere || !state.everDrawn || state.pastedIn !== state.showing) return false;
-  return !state.strip.some((attachment) => attachment.id === state.chip);
-}
-
-/// `file`: a promise while its bytes are still being made (MadeFile).
-type PendingSource = { file: File | Promise<File>; uploads: boolean };
-
-/// A file whose bytes are still being made (pastedText.ts pastedTextFile): its tile shows at once,
-/// by its name and type, and it is read once `file` settles.
-export type MadeFile = { name: string; type: string; file: Promise<File> };
-
-/// Whether `file` is a MadeFile, by its shape: a File from another window (a test's DOM, a drop
-/// from a frame) is not `instanceof` this one's File.
-function isMadeFile(file: File | MadeFile): file is MadeFile {
-  return "file" in file && typeof (file as MadeFile).file?.then === "function";
-}
-
-/// The prompt's staged attachments: what a paste on the composer's field or a file drop anywhere on
-/// the page adds (the document-level drop contract, attachments.ts), with the note a refusal leaves.
-/// `attach(files, uploads, kind)` adds files another way (the + menu's chooser, which uploads like a
-/// drop, or a capture). `pending`: the files still being read, shown at once (PendingAttachment).
-export function useAttachmentIntake(options: AttachmentIntakeOptions) {
-  const t = useT();
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
-  const [pending, setPending] = useState<PendingAttachment[]>([]);
-  const [attachError, setAttachError] = useState<string | undefined>();
-  const [dropping, setDropping] = useState(false);
-  /// The drop overlay's state (composer/DropOverlay.tsx). Kept in a ref too: a refused drag's
-  /// `dropEffect` is set inside the drag event, before any render.
-  const [drop, setDropState] = useState<DropOverlayState>(HIDDEN_DROP);
-  const dropRef = useRef<DropOverlayState>(HIDDEN_DROP);
-  const [showDrop] = useState(() => (next: DropOverlayState) => {
-    if (next === dropRef.current) return;
-    dropRef.current = next;
-    setDropState(next);
-  });
-  const live = useRef({ options, t });
-  live.current = { options, t };
-  /// Each batch still being read, with the chat it belongs to (`scope`).
-  const batches = useRef(new Set<{ scope?: string }>());
-  /// Each pending chip's file, for Retry; a chip cancelled by its × is gone from here, so what its
-  /// read makes later is dropped.
-  const sources = useRef(new Map<string, PendingSource>());
-  /// The staged chips now, for an upload to see that its chip was removed (its x, or a send).
-  const stagedNow = useRef<readonly ComposerAttachment[]>([]);
-  stagedNow.current = attachments;
-  /// The chips a render has staged: one not yet rendered is not gone, only not drawn yet.
-  const everStaged = useRef(new Set<string>());
-  for (const attachment of attachments) everStaged.current.add(attachment.id);
-  /// Each intake chip's place in paste order (its gesture, then its file), so a chip ready first
-  /// still lands where it was pasted, across batches too.
-  const places = useRef(new Map<string, number>());
-  const gestures = useRef(0);
-  const scope = options.scope;
-  const lastScope = useRef(scope);
-  // Before paint: a carried placeholder never leaves the strip for a frame.
-  useLayoutEffect(() => {
-    const from = lastScope.current;
-    lastScope.current = scope;
-    if (from === scope || (from !== undefined && !live.current.options.carries?.())) return;
-    for (const batch of batches.current) if (batch.scope === from) batch.scope = scope;
-    setPending((chips) => chips.map((chip) => (chip.scope === from ? { ...chip, scope } : chip)));
-  }, [scope]);
-  /// `uploads`: the person dropped, pasted or chose these, so the chat's host may save what the
-  /// composer can't attach (a moved chat's machine, or this Mac for a local chat) and its chip sends
-  /// the saved path (composer/intakeFiles.ts); never a capture. `kind`: the person's own drop or
-  /// paste, whose files the host of a chat on this Mac knows the paths of (`localPaths`).
-  const [attach] = useState(() => async (given: (File | MadeFile)[], uploads = false, kind?: DroppedKind) => {
-    if (given.length === 0) return;
-    const files = given;
-    const { options: current } = live.current;
-    const batch = { scope: current.scope };
-    // In the paste's or drop's own task, so React draws them before the next frame.
-    const shown: PendingAttachment[] = files.map((file) => ({
-      id: crypto.randomUUID(),
-      name: file.name,
-      image: isImageFile(file),
-      scope: batch.scope,
-    }));
-    shown.forEach((chip, index) => {
-      const file = files[index]!;
-      sources.current.set(chip.id, { file: isMadeFile(file) ? file.file : file, uploads });
-    });
-    const gesture = (gestures.current += 1);
-    batches.current.add(batch);
-    setPending((chips) => [...chips, ...shown]);
-    const paths = current.localPaths;
-    /// The chip each file became, by index, for its original's path arriving later.
-    const made: (string | undefined)[] = [];
-    /// The chips this batch put in this chat's strip (not handed to another chat).
-    const staged = new Set<string>();
-    const marked = new Set<number>();
-    // Each file's placeholder goes in the same render as what it became, the moment it is ready.
-    const settle = (index: number) => {
-      const id = shown[index]!.id;
-      if (!sources.current.delete(id)) return false;
-      setPending((chips) => chips.filter((chip) => chip.id !== id));
-      return true;
-    };
-    const ready = (index: number, attachment: ComposerAttachment) => {
-      if (!settle(index)) return;
-      made[index] = attachment.id;
-      // The composer moved to another chat meanwhile: the chip is the chat's it was pasted in.
-      const now = live.current.options;
-      if (batch.scope !== now.scope) {
-        if (batch.scope !== undefined) now.elsewhere?.(batch.scope, [attachment]);
-        return;
-      }
-      // In paste order, whichever file was ready first: before the first staged chip pasted after it.
-      const place = gesture * 100_000 + index;
-      places.current.set(attachment.id, place);
-      staged.add(attachment.id);
-      setAttachments((staged) => {
-        const at = staged.findIndex((chip) => (places.current.get(chip.id) ?? -1) > place);
-        if (at < 0 || staged.some((chip) => chip.id === attachment.id)) return appendAttachments(staged, [attachment]);
-        return [...staged.slice(0, at), attachment, ...staged.slice(at)];
-      });
-    };
-    const failed = (index: number, error: IntakeError) => {
-      const id = shown[index]!.id;
-      if (!sources.current.has(id)) return;
-      marked.add(index);
-      const failed = intakeErrorText(error, live.current.t);
-      setPending((chips) => chips.map((chip) => (chip.id === id ? { ...chip, failed } : chip)));
-    };
-    try {
-      // A file still being made (a huge paste's text, made a slice per task) is awaited here, after
-      // its tile drew.
-      const settled = await Promise.all(files.map((file) => (isMadeFile(file) ? file.file : file)));
-      // The bytes are made: Retry reads these, never the promise again.
-      settled.forEach((file, index) => {
-        const id = shown[index]!.id;
-        const source = sources.current.get(id);
-        if (source) sources.current.set(id, { ...source, file });
-      });
-      await intakeFiles(
-        settled,
-        {
-          allowImages: current.allowImages,
-          ...(kind && paths ? { localPaths: (batch: File[]) => paths(kind, batch) } : {}),
-          ...(uploads && current.upload ? { upload: current.upload } : {}),
-          // A file not yet a chip: its tile's x. One already a chip (an image whose original still
-          // uploads): the chip is gone from the strip (its x, or it was sent), so its original
-          // would go nowhere.
-          cancelled: (index) => {
-            const chip = made[index];
-            if (!chip) return !sources.current.has(shown[index]!.id);
-            return chipRemoved({
-              chip,
-              stagedHere: staged.has(chip),
-              everDrawn: everStaged.current.has(chip),
-              pastedIn: batch.scope,
-              showing: live.current.options.scope,
-              strip: stagedNow.current,
-            });
-          },
-        },
-        {
-          ready,
-          failed,
-          uploading: (index) => {
-            const id = shown[index]!.id;
-            setPending((chips) => chips.map((chip) => (chip.id === id ? { ...chip, uploading: true } : chip)));
-          },
-          original: (index, path, name) => {
-            const id = made[index];
-            setAttachments((staged) =>
-              staged.map((chip) => (chip.id === id ? { ...chip, originalPath: path, originalName: name } : chip)),
-            );
-          },
-        },
-      );
-    } finally {
-      batches.current.delete(batch);
-      // A file intake said nothing of (it threw) is not left loading.
-      shown.forEach((chip, index) => {
-        if (sources.current.has(chip.id) && !marked.has(index))
-          failed(index, { name: chip.name, reason: "unsupported" });
-      });
-    }
-  });
-  /// A pending chip's ×: it goes, and whatever its read makes later is dropped.
-  const [cancel] = useState(() => (id: string) => {
-    sources.current.delete(id);
-    setPending((chips) => chips.filter((chip) => chip.id !== id));
-  });
-  /// A failed chip's Retry: its file is read again (and uploaded again when it was).
-  const [retry] = useState(() => (id: string) => {
-    const source = sources.current.get(id);
-    const file = source?.file;
-    // A file whose bytes were never made (making them failed) has nothing to retry.
-    if (!source || !file || "then" in file) return;
-    cancel(id);
-    // Without the paste's kind: the host's record of where its files are was for that gesture only.
-    void attach([file], source.uploads);
-  });
-  useEffect(() => {
-    const paste = (event: ClipboardEvent) => {
-      const owned = live.current.options.pasteTarget(event.target as Node);
-      if (!owned) return;
-      const pasted = filesFrom(event.clipboardData);
-      // An image copied as HTML only (from a page or the transcript) or as `![…](data:…)` text (a
-      // prompt copied from a bubble) comes in as a chip too; its text still goes into the field (a
-      // textarea's own paste, the prompt's handler), without the images.
-      const other = pasted.length ? undefined : pastedImageFiles(event.clipboardData);
-      const files = other ? other.files : pasted;
-      if (!other) event.preventDefault();
-      if (files.length) void attach(files, owned.uploads, "paste");
-      if (other?.text !== undefined) pasteTextInto(event, other.text);
-    };
-    const removeFileDropLifecycle = installFileDropLifecycle(
-      (files) => {
-        showDrop(landDropOverlay(dropRef.current, files));
-        void attach(files, true, "drop");
-      },
-      (active, event) => {
-        setDropping(active);
-        const { allowImages, dropZone } = live.current.options;
-        showDrop(stepDropOverlay(dropRef.current, active, event, allowImages, dropZone?.()));
-      },
-    );
-    document.addEventListener("paste", paste);
-    return () => {
-      removeFileDropLifecycle();
-      document.removeEventListener("paste", paste);
-    };
-  }, [attach, showDrop]);
-  const shown = pending.filter((chip) => chip.scope === scope);
-  /// The chips still loading that a send waits for: a failed one waits for its Retry or x, and one
-  /// streaming to the session's machine stays for the next prompt, neither holds the send.
-  const loading = shown.filter((chip) => !chip.failed && !chip.uploading).length;
-  /// The chips not yet a chip or a failure, uploads included (useSendWhenAttached's `unsettled`).
-  const unsettled = shown.filter((chip) => !chip.failed).length;
-  /// The video chips whose poster and frames the host still reads, for a chat on this Mac: a send
-  /// waits for them a few seconds at most (composer/videoAttachments.ts).
-  const videoReading = useVideoInfo(
-    attachments,
-    setAttachments,
-    Boolean(options.localPaths) || options.localChat === true,
-  );
-  /// The landing animation ended: the overlay hides.
-  const [dropLanded] = useState(() => () => showDrop(HIDDEN_DROP));
-  return {
-    attachments,
-    setAttachments,
-    pending: shown,
-    loading,
-    unsettled,
-    videoReading,
-    cancel,
-    retry,
-    attachError,
-    setAttachError,
-    dropping,
-    drop,
-    dropLanded,
-    attach,
-  };
-}
-
-/// A prompt sent while its files are still being read (`pending`) is held and goes, once, when the
-/// last of them is a chip, so it never leaves without them. `hold(send)` holds it when there are
-/// pending files (true; a later hold replaces it) and does nothing otherwise (false). `send` runs
-/// after the render that has the chips, so it must read the composer's state then (a ref). A new
-/// `scope` (the composer moved to another chat) drops a held prompt: it never goes to another chat.
-///
-/// `unsettled` (default `pending`) also counts the files streaming to the session's machine: a send
-/// made while files were still being read waits for those too, so the files it was sent with go
-/// with it (or their x lets it go without them); a send made once only uploads are left goes at
-/// once, and they stay for the next prompt. While one waits, a later send replaces it.
-export function useSendWhenAttached(
-  pending: number,
-  scope?: string,
-  unsettled: number = pending,
-): (send: () => void) => boolean {
-  const held = useRef<(() => void) | undefined>(undefined);
-  const count = useRef(pending);
-  count.current = pending;
-  useEffect(() => {
-    held.current = undefined;
-  }, [scope]);
-  useEffect(() => {
-    const send = held.current;
-    if (unsettled > 0 || !send) return;
-    held.current = undefined;
-    send();
-  }, [unsettled]);
-  const [hold] = useState(() => (send: () => void) => {
-    if (count.current === 0 && !held.current) return false;
-    held.current = send;
-    return true;
-  });
-  return hold;
-}
-
-/// Puts `text` in place of a paste's own text in a plain text field (the New Tab prompt), so the
-/// images lifted out of it never land there as base64; the prompt field takes its paste itself.
-function pasteTextInto(event: ClipboardEvent, text: string) {
-  const target = event.target as Node | null;
-  const view = target?.ownerDocument?.defaultView;
-  if (!view || !(target instanceof view.HTMLTextAreaElement || target instanceof view.HTMLInputElement)) return;
-  event.preventDefault();
-  if (!text || target.ownerDocument.execCommand?.("insertText", false, text)) return;
-  const end = target.value.length;
-  target.setRangeText(text, target.selectionStart ?? end, target.selectionEnd ?? end, "end");
-  target.dispatchEvent(new view.Event("input", { bubbles: true }));
-}
-
-/// Backspace with the caret at the prompt's start (`atStart`: nothing for the key to delete or
-/// lift there) takes back the last staged chip, as a chat composer's Backspace does, so a pasted
-/// image goes without reaching for its ×. A held key's repeat does not: holding Backspace to
-/// clear the prompt stops at its start.
-export function backspacedAttachment(
-  event: { key: string; repeat: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean; ctrlKey: boolean },
-  atStart: boolean,
-  attachments: readonly ComposerAttachment[],
-): ComposerAttachment | undefined {
-  if (event.key !== "Backspace" || event.repeat || !atStart) return undefined;
-  if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return undefined;
-  return attachments[attachments.length - 1];
-}
+import { PastedTextChip } from "./PastedTextChip";
+import { UIPickChip } from "./UIPickChip";
+import { BrowserPickChip } from "./BrowserPickChip";
+import { isBrowserPick } from "./browserPickModel";
+import { isUIPick } from "./uiPickModel";
+import { TextAttachmentCard } from "./TextAttachmentCard";
+import { pastedSize } from "./textAttachmentCardModel";
+import { ATTACHMENT_LABELS, imageShape, type PendingAttachment } from "./attachmentIntakeModel";
+import { RemoveGlyph } from "./RemoveGlyph";
+import { revealControls } from "../../../ui/revealCover";
+import "../../../ui/motion/motion.css";
+import { AttachmentPreviewBoundary } from "./AttachmentPreviewBoundary";
+import { chipRef } from "../conversation/sendMorph";
+import { PasteLoadingMark } from "./pasteLoading";
+import { PASTE_LOADING_CLASS, usePasteLoadingLook } from "./pasteLoadingLook";
+import { intl } from "../../../ui/intl";
+import { useLasting } from "../../../ui/lasting";
 
 /// The staged attachments' chips over the prompt, with a refusal's note.
 export function AttachmentStrip({
@@ -477,25 +56,36 @@ export function AttachmentStrip({
   codex = false,
   onRemove,
   onExpand,
+  onKeepFile,
   onCancel,
-  onRetry,
   onReorder,
+  originalFailures,
+  selected = false,
+  trailing,
 }: {
   attachments: readonly ComposerAttachment[];
+  /// Chips after the attachments that are not attachments (the draft's annotations chip:
+  /// annotations/AnnotationChip.tsx); the strip shows for them alone too.
+  trailing?: React.ReactNode;
+  /// The prompt's whole draft is selected (Select All): the chips are in it, and show so.
+  selected?: boolean;
+  /// Why a staged image's original failed to upload, by chip id (useAttachmentIntake): it is saved
+  /// again on its own while its preview still sends, and its chip says so once that lasts.
+  originalFailures?: Readonly<Record<string, string>>;
   /// A staged chip dragged (or moved with Option-Left/Right) to `index`; unset, chips stay put.
   onReorder?(id: string, index: number): void;
   /// Files still being read: a placeholder chip each, after the staged ones (PendingAttachment).
   pending?: readonly PendingAttachment[];
   /// A pending chip's ×; unset, the chip has none.
   onCancel?(id: string): void;
-  /// A failed chip's Retry; unset, the chip has none.
-  onRetry?(id: string): void;
   error?: string;
   codex?: boolean;
   onRemove(id: string): void;
   /// A pasted text chip's click: its text goes back into the prompt (pastedText.ts). Unset, the chip
   /// only shows.
   onExpand?(id: string): void;
+  /// A pasted text chip's Keep as .txt: it goes as a file instead. Unset, the chip has no such button.
+  onKeepFile?(id: string): void;
 }) {
   const t = useT();
   // More chips than fit scroll sideways: the side with chips past it is marked, and the CSS fades it
@@ -511,30 +101,64 @@ export function AttachmentStrip({
     const chip = chips.find((attachment) => attachment.id === id);
     reorderTo.current?.(id, index);
     if (chip)
-      setAnnounced(translate(ATTACHMENT_LABELS.moved, { name: chip.name, position: index + 1, count: chips.length }));
+      setAnnounced(
+        translate(ATTACHMENT_LABELS.moved, {
+          name: chip.name,
+          position: index + 1,
+          count: chips.length,
+        }),
+      );
   });
   const reorderTo = useRef(onReorder);
   reorderTo.current = onReorder;
+  // A picture dragged out of the strip goes to the host, which drags its file to another app
+  // (attachmentImageCopy.ts); any other chip stays the strip's to reorder.
+  const [dragOut] = useState(() => (id: string) => {
+    const { attachments: chips, t: translate } = live.current;
+    const chip = chips.find((attachment) => attachment.id === id);
+    if (!chip || !copiesAsImage(chip)) return false;
+    void dragAttachmentImage(chip, imageLabel(translate, { name: chip.name })).catch(() => {});
+    return true;
+  });
   const reorder = useStripReorder(
     attachments.map((attachment) => attachment.id),
     onReorder ? move : undefined,
+    dragOut,
   );
   const hint = useId();
   const reorderRef = reorder.ref;
+  // Cmd-C on a focused picture chip (any of its buttons) copies it, as its menu's Copy does.
+  const [stripNode, setStripNode] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!stripNode) return;
+    const key = (event: KeyboardEvent) => {
+      if (!isCopyKey(event) || !(event.target instanceof Element)) return;
+      const slot = event.target.closest<HTMLElement>(".acpmux-attachment-slot");
+      const chip = live.current.attachments[Number(slot?.dataset.attachmentIndex ?? -1)];
+      if (!chip || !copiesAsImage(chip)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void copyAttachmentImage(chip, imageLabel(live.current.t, { name: chip.name })).catch(() => {});
+    };
+    stripNode.addEventListener("keydown", key);
+    return () => stripNode.removeEventListener("keydown", key);
+  }, [stripNode]);
   const stripRef = useCallback(
     (node: HTMLElement | null) => {
       edges(node);
       reorderRef(node);
+      setStripNode(node);
     },
     [edges, reorderRef],
   );
   // The drop overlay says what a drag does (composer/DropOverlay.tsx); a note here would grow the
   // composer mid-drag.
-  if (attachments.length === 0 && pending.length === 0 && !error) return null;
+  if (attachments.length === 0 && pending.length === 0 && !error && !trailing) return null;
   return (
     <fieldset
       ref={stripRef}
       className="acpmux-attachments"
+      data-selected={selected ? "" : undefined}
       data-reorder={onReorder && attachments.length > 1 ? "" : undefined}
       aria-describedby={onReorder && attachments.length > 1 ? hint : undefined}
       aria-label={t(ATTACHMENT_LABELS.attachments)}
@@ -546,6 +170,9 @@ export function AttachmentStrip({
           key={attachment.id}
           className="acpmux-attachment-slot"
           data-attachment-index={index}
+          // Where its chip is when the prompt goes: sent from the latest row, it moves from there
+          // to its slot in the message (conversation/sendMorph.ts).
+          ref={chipRef(attachment.id)}
           data-dragging={reorder.dragging === attachment.id || undefined}
         >
           <AttachmentChip
@@ -553,12 +180,15 @@ export function AttachmentStrip({
             codex={codex}
             onRemove={onRemove}
             {...(onExpand ? { onExpand } : {})}
+            {...(onKeepFile ? { onKeepFile } : {})}
+            {...(originalFailures?.[attachment.id] ? { originalFailed: originalFailures[attachment.id] } : {})}
           />
         </div>
       ))}
       {pending.map((chip) => (
-        <PendingChip key={chip.id} chip={chip} {...(onCancel ? { onCancel } : {})} {...(onRetry ? { onRetry } : {})} />
+        <PendingChip key={chip.id} chip={chip} {...(onCancel ? { onCancel } : {})} />
       ))}
+      {trailing}
       {error && <output className="acpmux-attachment-note">{error}</output>}
       {onReorder && attachments.length > 1 && (
         <span id={hint} className="visually-hidden acpmux-attachment-voiceover-only">
@@ -573,91 +203,304 @@ export function AttachmentStrip({
 }
 
 /// A file still being read: an image's tile in the shape of an image chip, or a file's chip with its
-/// name, with a spinner and a × that cancels it. One that could not be attached says why, with
-/// Retry.
-function PendingChip({
-  chip,
-  onCancel,
-  onRetry,
-}: {
-  chip: PendingAttachment;
-  onCancel?(id: string): void;
-  onRetry?(id: string): void;
-}) {
+/// name, with a spinner and a × that cancels it. One that could not be attached says why, with only
+/// its ×. One whose upload failed keeps loading while it is asked again on its own, and says "Still
+/// trying to upload…" (with the host's words) once that lasts, never with a Retry.
+export function PendingChip({ chip, onCancel }: { chip: PendingAttachment; onCancel?(id: string): void }) {
   const t = useT();
+  const look = usePasteLoadingLook();
+  const ratio = useDraftRatio(chip[localDraftShape]);
   const name = chip.image ? imageLabel(t, { name: chip.name }) : chip.name;
+  const still = useStillUploading(chip, name);
+  if (ratio === 0) return null;
   const remove = onCancel && (
     <button
       type="button"
       className="acpmux-attachment-remove"
+      ref={revealControls}
       aria-label={t(chip.failed ? ATTACHMENT_LABELS.removeAttachment : ATTACHMENT_LABELS.cancelAttachment, { name })}
       onClick={() => onCancel(chip.id)}
     >
-      <svg viewBox="0 0 16 16" width="8" height="8" aria-hidden="true">
-        <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-      </svg>
+      <RemoveGlyph />
     </button>
   );
-  const kind = chip.image ? "acpmux-attachment-image" : "acpmux-attachment-file";
+  // A video wears the glass from its drop on, resolving its path too: the tile it becomes keeps that
+  // look until its poster comes (VideoAttachmentTile.tsx), so a video loads in one look.
+  const pendingClass =
+    chip.resolvingPath && !chip.video
+      ? "acpmux-attachment-pending"
+      : `acpmux-attachment-pending ${PASTE_LOADING_CLASS}`;
+  const indicator = !chip.resolvingPath && (
+    <PasteLoadingMark
+      look={look}
+      size={16}
+      className="acpmux-attachment-spinner"
+      upload={chip.progress === undefined ? undefined : <UploadProgress value={chip.progress} name={name} />}
+    />
+  );
+  if (!chip.image && !chip.video) {
+    // Keep the same file body, byte count and icon slot while the path is resolved or uploaded.
+    const { failed } = chip;
+    return (
+      <div
+        className={`acpmux-attachment acpmux-attachment-file ${failed ? "acpmux-attachment-failed" : pendingClass}`}
+        aria-label={name}
+        aria-busy={failed ? undefined : "true"}
+        data-paste-look={failed || chip.resolvingPath ? undefined : look}
+        {...(still ? { "data-still-trying": "" } : {})}
+        /* tooltip-allow: the tile shows no reason; the tooltip says why it failed or is still trying */
+        title={chip.failed ?? still}
+      >
+        <FileAttachment
+          file={{ name, size: chip.fileSize }}
+          remove={remove}
+          {...(failed ? { failure: failed } : still ? { failure: still } : {})}
+          {...(failed ? {} : { statusIcon: indicator })}
+        />
+      </div>
+    );
+  }
+  // A video, like an image, loads in the tile its poster will fill.
+  const shape = chip.image
+    ? imageShape(ratio ? { width: ratio, height: 1 } : chip.size)
+    : videoShapeStyle(ratio ?? chip.videoShape);
+  const style =
+    shape || chip.preview
+      ? { ...shape, ...(chip.preview ? { backgroundImage: `url("${chip.preview}")` } : {}) }
+      : undefined;
+  // One that could not be attached keeps its shape: what it is (its kind's glyph, a file's name)
+  // and its ×; why is in its tooltip (Leo, 2026-10-31: "video attachments (big attachments?) still
+  // sucks", over a strip of empty tiles with only an underlined Retry).
   if (chip.failed)
     return (
-      <div className={`acpmux-attachment ${kind} acpmux-attachment-failed`} aria-label={name}>
-        <span
-          className="acpmux-attachment-failed-text"
-          /* tooltip-allow: the note is cut to the tile; the tooltip has all of it */ title={chip.failed}
-        >
-          {chip.failed}
-        </span>
-        {onRetry && (
-          <button type="button" className="acpmux-attachment-retry" onClick={() => onRetry(chip.id)}>
-            {t(ATTACHMENT_LABELS.retryAttachment)}
-          </button>
+      <div
+        className="acpmux-attachment acpmux-attachment-image acpmux-attachment-failed"
+        aria-label={name}
+        {...(chip.video ? { "data-video-shape": "", style: videoShapeStyle(ratio ?? chip.videoShape) } : {})}
+        /* tooltip-allow: the tile shows no reason; the tooltip says why it failed */ title={chip.failed}
+      >
+        {chip.image ? (
+          <ImageIcon size={16} className="acpmux-attachment-failed-icon" />
+        ) : (
+          <PlayTriangle size={16} className="acpmux-attachment-failed-icon" />
         )}
         {remove}
       </div>
     );
   return (
-    <div className={`acpmux-attachment ${kind} acpmux-attachment-pending`} aria-busy="true" aria-label={name}>
-      <Spinner loading size={16} className="acpmux-attachment-spinner" />
-      {!chip.image && <span>{chip.name}</span>}
+    <div
+      className={`acpmux-attachment acpmux-attachment-image ${pendingClass}`}
+      data-paste-look={chip.resolvingPath && !chip.video ? undefined : look}
+      aria-busy="true"
+      aria-label={name}
+      // tooltip-allow: the tile is a picture; once its upload has been asked again a while, the
+      // tooltip says it is still trying and why.
+      {...(still ? { "data-still-trying": "", title: still } : {})}
+      // The image's shape from its header (the slot its thumbnail ends in), and its own picture
+      // behind the spinner (a background, not an <img>: the strip's images are its ready chips).
+      {...(chip.image && shape ? { "data-sized": "" } : {})}
+      {...(chip.video ? { "data-video-shape": "" } : {})}
+      {...(chip.sizing ? { "data-sizing": "" } : {})}
+      {...(chip.preview ? { "data-instant": "" } : {})}
+      {...(style ? { style } : {})}
+    >
+      {chip.video ? (
+        <>
+          {/* The tile's own play glyph, where the ready tile draws it. */}
+          <span className="ui-glass acpmux-attachment-video-play" data-video-glyph="" aria-hidden="true">
+            <PlayTriangle size={12} style={{ color: "inherit" }} />
+          </span>
+          {/* An upload's progress only: the glyph is its loading mark, as on the tile it becomes. */}
+          {chip.progress !== undefined && indicator}
+        </>
+      ) : chip.resolvingPath ? (
+        <ImageIcon size={16} />
+      ) : (
+        indicator
+      )}
       {remove}
     </div>
   );
 }
 
-function AttachmentChip({
+/// A loading image tile's picture, from the file itself (PendingAttachment `preview`): under the
+/// tile's spinner, filling it, until the chip it becomes takes its place. One the engine cannot
+/// draw (a HEIC in Chromium) just goes, leaving the tile as it was.
+export function InstantPreview({ src }: { src: string }) {
+  const [broken, setBroken] = useState(false);
+  if (broken) return null;
+  return (
+    <img className="acpmux-attachment-instant" src={src} alt="" draggable={false} onError={() => setBroken(true)} />
+  );
+}
+
+/// A loading chip whose upload failed and is asked again on its own (PendingAttachment `retrying`),
+/// once that has lasted the house deadline (lasting.ts; the gallery's zero grace shows it at once):
+/// its one quiet line, "Still trying to upload {name}…" over the host's words, for its tooltip.
+/// Undefined before, and for any other chip.
+export function useStillUploading(
+  chip: Pick<PendingAttachment, "retrying" | "failed">,
+  name: string,
+): string | undefined {
+  const t = useT();
+  const lasting = useLasting(Boolean(chip.retrying) && !chip.failed);
+  if (!lasting || !chip.retrying) return undefined;
+  return `${t(ATTACHMENT_LABELS.stillUploading, { name })}\n${chip.retrying}`;
+}
+
+/// How much of a file streaming to the chat's machine is there: a ring that fills, on its tile. The
+/// `<progress>` is for assistive technology only, hidden by the strip's own class: the agent pane
+/// does not load the pages' global `.visually-hidden`, so with it the native bar drew beside the
+/// ring, a lone progress bar at the composer's top left (Leo, 2026-11-06, a picture sent under load).
+export function UploadProgress({ value, name, size = 16 }: { value: number; name: string; size?: number }) {
+  const percent = Math.round(value * 100);
+  const radius = 6;
+  const circumference = 2 * Math.PI * radius;
+  return (
+    <>
+      <progress className="acpmux-attachment-voiceover-only" aria-label={name} max={100} value={percent} />
+      <svg className="acpmux-attachment-progress" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
+        <circle className="acpmux-attachment-progress-track" cx="8" cy="8" r={radius} />
+        <circle
+          className="acpmux-attachment-progress-arc"
+          cx="8"
+          cy="8"
+          r={radius}
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - value)}
+          transform="rotate(-90 8 8)"
+        />
+      </svg>
+    </>
+  );
+}
+
+/// A chip's kept thumbnail; a copy pasted beside its original in the prompt (attachments.ts
+/// inlineCopyId) draws the original's.
+const keptThumbOf = (id: string) => keptThumb(id) ?? keptThumb(inlineCopyParent(id) ?? id);
+
+/// A staged attachment's chip: the strip draws it, and so does the prompt for one placed in its text
+/// (composer/inlineAttachments.tsx), with the same preview, open, play and remove.
+type AttachmentChipProps = Parameters<typeof AttachmentChipPreview>[0];
+
+/// A staged attachment's chip. Its preview draws inside a boundary: one that throws is the file's
+/// plain chip instead (AttachmentPreviewBoundary.tsx), never a blank prompt or pane.
+export function AttachmentChip(props: AttachmentChipProps) {
+  return (
+    <AttachmentPreviewBoundary
+      attachment={props.attachment}
+      fallback={<AttachmentFileFallback attachment={props.attachment} onRemove={props.onRemove} />}
+    >
+      <AttachmentChipPreview {...props} />
+    </AttachmentPreviewBoundary>
+  );
+}
+
+/// The chip a failed preview falls back to: the file's name, type and size, and its ×.
+function AttachmentFileFallback({
+  attachment,
+  onRemove,
+}: {
+  attachment: ComposerAttachment;
+  onRemove(id: string): void;
+}) {
+  const t = useT();
+  return (
+    <div
+      className="acpmux-attachment acpmux-attachment-file acpmux-attachment-link"
+      data-preview-failed="true"
+      /* tooltip-allow: the full path is secondary detail for the file chip */
+      title={attachment.path ?? attachment.name}
+    >
+      <FileAttachment
+        file={{
+          name: attachment.name,
+          path: attachment.path,
+          mimeType: attachment.mimeType,
+          size: attachment.size > 0 ? attachment.size : undefined,
+        }}
+        remove={
+          <button
+            type="button"
+            className="acpmux-attachment-remove"
+            ref={revealControls}
+            aria-label={t(ATTACHMENT_LABELS.removeAttachment, { name: attachment.name })}
+            onClick={() => onRemove(attachment.id)}
+          >
+            <RemoveGlyph />
+          </button>
+        }
+      />
+    </div>
+  );
+}
+
+function AttachmentChipPreview({
   attachment,
   codex = false,
   onRemove,
   onExpand,
+  onKeepFile,
+  originalFailed,
 }: {
   attachment: ComposerAttachment;
   codex?: boolean;
   onRemove(id: string): void;
   onExpand?(id: string): void;
+  /// A pasted chip sent as a .txt file instead (composer/pastedChips.ts `keepAsFile`).
+  onKeepFile?(id: string): void;
+  /// An image whose original failed to upload (`originalFailed`, why): it is uploaded again on its
+  /// own, and the chip says so once that lasts (lasting.ts), with no Retry.
+  originalFailed?: string;
 }) {
   const t = useT();
   const language = usePaneLanguage();
   const openImage = useContext(ImageViewerContext);
   const [broken, setBroken] = useState(false);
+  // An original asked again for the house deadline (lasting.ts): only then the chip says so.
+  const stillSavingOriginal = useLasting(Boolean(originalFailed));
   const [thumb, setThumb] = useState<{ url: string; width: number; height: number } | undefined>(() =>
-    keptThumb(attachment.id),
+    keptThumbOf(attachment.id),
   );
   /// The image's natural size, from its thumbnail or from the image itself once it loads.
   const [size, setSize] = useState<{ width: number; height: number }>();
-  const videoReading = useVideoReading(attachment.id);
-  const isImage = attachment.kind === "image" && Boolean(attachment.data);
+  const videoPlayer = useAttachedVideoPlayer(attachment.path, attachment.name, attachment.video);
+  // Disk images send as links. Only their mounted chip requests a preview.
+  const path =
+    attachment.kind === "link" && !attachment.saved && attachment.path?.startsWith("/")
+      ? linkedImagePath({ path: attachment.path, mimeType: attachment.mimeType })
+      : undefined;
+  const fresh = attachment[localImagePreview];
+  const [linkedPreview, setLinkedPreview] = useState<{ path: string; src?: string; thumb?: Thumb }>();
+  useEffect(() => {
+    if (!path) return;
+    let showing = true;
+    const preview = fresh
+      ? fresh().then((thumb) => ({ path, src: thumb?.url, thumb }))
+      : readLinkedImage(path).then((src) => ({ path, src }));
+    void preview.then((result) => {
+      if (showing) setLinkedPreview(result);
+    });
+    return () => {
+      showing = false;
+    };
+  }, [path, fresh]);
+  const drawn = path && linkedPreview?.path === path ? linkedPreview : undefined;
+  const pathPreview = drawn?.src;
+  const displayedThumb = drawn?.thumb ?? thumb;
+  const embeddedImage = attachment.kind === "image" && Boolean(attachment.data);
+  const isImage = embeddedImage || Boolean(pathPreview);
   const image = isImage && !broken;
-  const source = image ? `data:${attachment.mimeType};base64,${attachment.data}` : undefined;
+  const source = image ? (pathPreview ?? `data:${attachment.mimeType};base64,${attachment.data}`) : undefined;
   // A pasted image's name is WebKit's "image.png": show what it is instead (imageLabel.ts).
   const pasted = attachment.kind === "pasted";
   const name = isImage
-    ? imageLabel(t, { name: attachment.name, ...(thumb ?? size) })
+    ? imageLabel(t, { name: attachment.name, ...(displayedThumb ?? size) })
     : pasted
       ? t(ATTACHMENT_LABELS.pastedText)
       : attachment.name;
   useEffect(() => {
-    if (!image || !attachment.data || keptThumb(attachment.id)) return;
+    if (!image || !attachment.data || keptThumbOf(attachment.id)) return;
     let live = true;
     void thumbnail({ mimeType: attachment.mimeType, data: attachment.data }).then((made) => {
       if (live) setThumb(made);
@@ -666,28 +509,50 @@ function AttachmentChip({
       live = false;
     };
   }, [attachment.data, attachment.id, attachment.mimeType, image]);
-  const remove = (
+  // The app it came from, at the tile's top-right corner (composer/SourceBadge.tsx); the × takes
+  // that corner while the pointer is on the tile, and the tooltip names the source.
+  const from = useSourceLabel(attachment.source);
+  const removeButton = (
     <button
       type="button"
       className="acpmux-attachment-remove"
+      ref={revealControls}
       aria-label={t(ATTACHMENT_LABELS.removeAttachment, { name })}
       onClick={() => onRemove(attachment.id)}
     >
-      <svg viewBox="0 0 16 16" width="8" height="8" aria-hidden="true">
-        <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-      </svg>
+      <RemoveGlyph />
     </button>
   );
-  // Its right-click menu: Open (or what a click does) where a click opens it, and Remove (cx-2lm4).
-  const menu = (open: (() => void) | undefined, chip: React.ReactNode, openLabel = t("image.open")) => (
+  const remove = (
+    <>
+      <SourceBadge source={attachment.source} />
+      {removeButton}
+    </>
+  );
+  // A picture's Copy (Leo, 2026-11-27: "i need to be able to copy images that i pasted"): its whole
+  // image onto the pasteboard through the host (attachmentImageCopy.ts), the menu's first row.
+  const copy =
+    copiesAsImage(attachment) && !broken
+      ? () => void copyAttachmentImage(attachment, imageLabel(t, { name: attachment.name })).catch(() => {})
+      : undefined;
+  // Its right-click menu: Copy for a picture, Open (or what a click does) where a click opens it,
+  // and Remove (cx-2lm4).
+  const menu = (
+    open: (() => void) | undefined,
+    chip: React.ReactNode,
+    openLabel = t("image.open"),
+    keep?: () => void,
+  ) => (
     <ContextMenu
       className="acpmux-attachment-menu"
       items={[
+        ...(copy ? [{ id: "copy", label: t("composer.menu.copy"), shortcut: "⌘C", onSelect: copy }] : []),
         ...(open ? [{ id: "open", label: openLabel, onSelect: open }] : []),
+        ...(keep ? [{ id: "keep", label: t(ATTACHMENT_LABELS.keepPasted), onSelect: keep }] : []),
         {
           id: "remove",
           label: t(ATTACHMENT_LABELS.removeAttachment, { name }),
-          separatorBefore: Boolean(open),
+          separatorBefore: Boolean(copy || open || keep),
           onSelect: () => onRemove(attachment.id),
         },
       ]}
@@ -695,88 +560,164 @@ function AttachmentChip({
       {chip}
     </ContextMenu>
   );
+  const open =
+    openImage && (source || (fresh && path))
+      ? () => {
+          // A fresh thumbnail is cropped. The viewer asks for the full image only on an explicit open.
+          if (fresh && path) {
+            void readLinkedImage(path).then((full) => {
+              const expanded = full ?? source;
+              if (expanded) openImage(expanded, name, path);
+            });
+          } else if (source) openImage(source, name, path);
+        }
+      : undefined;
+  const ratio = useDraftRatio(attachment[localDraftShape]);
+  if (ratio === 0) return null;
+  // The strip's width for the draft's shape; a thumbnail in the text sets --acpmux-thumb-width to its
+  // own (markdownField.css), and its picture keeps the shape so it is its size before it decodes.
+  const localShape = ratio
+    ? { width: `var(--acpmux-thumb-width, clamp(48px, var(--acpmux-attach-height) * ${ratio}, 128px))` }
+    : undefined;
+  const localGlyphShape = ratio ? { ...localShape, "--acpmux-thumb-ratio": String(ratio) } : undefined;
+  const localImageShape = ratio ? { ...localGlyphShape, aspectRatio: String(ratio) } : undefined;
+  if (path && !pathPreview && (!drawn || fresh)) {
+    return menu(
+      open,
+      <div
+        className="acpmux-attachment acpmux-attachment-image"
+        // The glyph tile has no picture to take its size from: in the text it is the box its picture
+        // lands in (markdownField.css `[data-glyph]`), from the draft's shape.
+        data-glyph=""
+        style={localGlyphShape}
+        /* tooltip-allow: the image tile shows its glyph while its preview loads */ title={withSourceLabel(name, from)}
+      >
+        {open ? (
+          <button
+            type="button"
+            className="acpmux-attachment-open"
+            aria-label={t(ATTACHMENT_LABELS.openAttachment, { name })}
+            onClick={open}
+          >
+            <ImageIcon size={16} />
+          </button>
+        ) : (
+          <ImageIcon size={16} />
+        )}
+        {remove}
+      </div>,
+    );
+  }
   if (image && source) {
     const img = (
       <img
         alt={name}
         // A drag moves the chip along the strip (stripReorder.ts), never the picture out as a file.
         draggable={false}
-        src={thumb?.url ?? source}
-        onError={() => setBroken(true)}
+        // Its thumbnail's shape before it decodes, so the chip is its final width from its first frame.
+        // An image with no thumbnail (a kept draft's, a linked file's own bytes) takes its shape
+        // from the picture once it loads.
+        style={localImageShape ?? imageShape(displayedThumb ?? size)}
+        src={displayedThumb?.url ?? source}
+        // A kept thumbnail that no longer draws (its blob URL gone) falls back to the image's own
+        // bytes at once; only those failing too is a broken image.
+        onError={() => (thumb && displayedThumb === thumb ? setThumb(undefined) : setBroken(true))}
         onLoad={(event) => {
           const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
           // An image that decodes to no pixels draws nothing: it failed too.
           if (!width || !height) setBroken(true);
-          else if (!thumb) setSize({ width, height });
+          else if (!displayedThumb) setSize({ width, height });
         }}
       />
     );
     return menu(
-      openImage ? () => openImage(source, name) : undefined,
+      open,
       <div
         className="acpmux-attachment acpmux-attachment-image"
-        /* tooltip-allow: an image thumbnail shows no name */ title={name}
+        style={localShape}
+        /* tooltip-allow: an image thumbnail shows no name */ title={withSourceLabel(name, from)}
       >
-        {openImage ? (
+        {open ? (
           <button
             type="button"
             className="acpmux-attachment-open"
             aria-label={t(ATTACHMENT_LABELS.openAttachment, { name })}
-            onClick={() => openImage(source, name)}
+            onClick={open}
           >
             {img}
           </button>
         ) : (
           img
         )}
+        {stillSavingOriginal && (
+          <output
+            className="acpmux-attachment-original-still"
+            aria-label={t(ATTACHMENT_LABELS.stillUploadingOriginal, { name })}
+            /* tooltip-allow: the mark is a glyph; the tooltip says what is still uploading and why */
+            title={`${t(ATTACHMENT_LABELS.stillUploadingOriginal, { name })}\n${originalFailed}`}
+          >
+            <Spinner loading size={12} />
+          </output>
+        )}
         {remove}
       </div>,
     );
   }
   // An image the engine could not draw says so in its slot, instead of an empty tile or a bare
-  // file name; its × still removes it.
-  if (isImage)
-    return menu(
-      undefined,
-      <div className="acpmux-attachment acpmux-attachment-image acpmux-attachment-image-failed">
-        <ImageIcon size={16} className="acpmux-attachment-failed-icon" />
-        <span className="acpmux-attachment-failed-text">{t("image.failed")}</span>
-        {remove}
-      </div>,
-    );
-  // A huge paste (pastedText.ts): its first words and line count; a click puts it back in the prompt.
+  // file name; its × still removes it. Drawing the same bytes again draws nothing more, so it has no
+  // Retry (a kept thumbnail that failed falls back to the bytes themselves first: `onError` above).
+  if (embeddedImage) return menu(undefined, <BrokenImageChip remove={remove} />);
+  // A huge paste (pastedText.ts): a compact chip that opens its whole text, Edit in Prompt and Keep
+  // as .txt in the opened view (PastedTextChip.tsx). Its menu keeps both too.
   if (pasted) {
     const text = attachment.text ?? "";
-    const lines = pasteLines(text);
-    const count = new Intl.NumberFormat(language).format(lines);
     const expand = onExpand ? () => onExpand(attachment.id) : undefined;
-    const body = (
-      <>
-        <span className="acpmux-attachment-pasted-name">{attachment.name || pasteName(text)}</span>
-        <span className="acpmux-attachment-pasted-lines">
-          {`${name} · ${t(ATTACHMENT_LABELS.pastedLines, { n: lines, count })}`}
-        </span>
-      </>
-    );
+    const keep = onKeepFile ? () => onKeepFile(attachment.id) : undefined;
+    const label = `${name} · ${pastedSize(t, language, text)}`;
     return menu(
       expand,
-      <div className="acpmux-attachment acpmux-attachment-pasted">
-        {expand ? (
-          <button
-            type="button"
-            className="acpmux-attachment-pasted-open"
-            /* tooltip-allow: the chip shows the paste's first words; the tooltip says a click puts it back in the prompt */
-            title={t(ATTACHMENT_LABELS.editPasted)}
-            onClick={expand}
-          >
-            {body}
-          </button>
-        ) : (
-          <span className="acpmux-attachment-pasted-open">{body}</span>
-        )}
+      <PastedTextChip
+        host="strip"
+        text={text}
+        name={name}
+        accessibleName={`${attachment.name || pasteName(text)}, ${label}`}
+        remove={remove}
+        {...(expand ? { onEdit: expand } : {})}
+        {...(keep ? { onKeep: keep } : {})}
+      />,
+      t(ATTACHMENT_LABELS.editPasted),
+      keep,
+    );
+  }
+  // A browser pick (browserPickModel.ts): its number and comment over the element, one chip with its
+  // crop inside, opening its whole card in place (BrowserPickChip.tsx).
+  if (attachment.kind === "text" && attachment.text !== undefined && isBrowserPick(attachment))
+    return menu(
+      undefined,
+      <BrowserPickChip host="strip" name={attachment.name} text={attachment.text} remove={remove} />,
+    );
+  // An inspector pick (uiPickModel.ts): the element and a snippet of its text, opening its whole
+  // report in place (UIPickChip.tsx).
+  if (attachment.kind === "text" && attachment.text !== undefined && isUIPick(attachment))
+    return menu(undefined, <UIPickChip host="strip" name={attachment.name} text={attachment.text} remove={remove} />);
+  // A text file (attachments.ts readAttachment) or a picked selection: the same page of its first
+  // lines, under its name and line count.
+  if (attachment.kind === "text" && attachment.text !== undefined) {
+    const lines = pasteLines(attachment.text);
+    const label = `${attachment.name} · ${t(ATTACHMENT_LABELS.pastedLines, { n: lines, count: intl.NumberFormat(language).format(lines) })}`;
+    return menu(
+      undefined,
+      <div
+        className="acpmux-attachment acpmux-attachment-pasted acpmux-text-card"
+        data-text-kind="file"
+        /* tooltip-allow: the card cuts a long name; the tooltip has it whole */
+        title={attachment.path ?? attachment.name}
+      >
+        <span className="acpmux-attachment-pasted-open">
+          <TextAttachmentCard text={attachment.text} label={label} />
+        </span>
         {remove}
       </div>,
-      t(ATTACHMENT_LABELS.editPasted),
     );
   }
   if (attachment.kind === "document" && attachment.data) {
@@ -789,13 +730,31 @@ function AttachmentChip({
       />,
     );
   }
-  // A video goes as its path too, with its poster and length once the host read them; a click plays it.
-  if (isVideoAttachment(attachment) && (attachment.video || videoReading)) {
-    const play = () => void callChipHost("video.quickLook", { src: attachment.path });
-    return menu(
-      attachment.video ? play : undefined,
-      <VideoAttachmentTile name={attachment.name} video={attachment.video} remove={remove} onPlay={play} />,
-      t("media.play"),
+  // A video goes as its path too, with its poster and length once the host read them; a click plays it
+  // in the pane, streamed from its path (VideoAttachmentTile.tsx useAttachedVideoPlayer); in a chat on
+  // another machine, from its upload there. One the host could not read (or never asked: a chat on
+  // another machine) keeps the square with its play glyph and no poster; Quick Look plays it from its
+  // path when the pane may not, and one nothing can play says so on its tile.
+  if (isVideoAttachment(attachment)) {
+    const play = videoPlayer.play;
+    return (
+      <>
+        {menu(
+          play,
+          <VideoAttachmentTile
+            id={attachment.id}
+            name={attachment.name}
+            title={withSourceLabel(attachment.name, from)}
+            video={attachment.video}
+            shape={ratio ?? chipVideoRatio(attachment)}
+            remove={remove}
+            onPlay={play}
+            unplayable={videoPlayer.unplayable}
+          />,
+          t("media.play"),
+        )}
+        {videoPlayer.viewer}
+      </>
     );
   }
   return menu(
@@ -804,7 +763,7 @@ function AttachmentChip({
       className="acpmux-attachment acpmux-attachment-file acpmux-attachment-link"
       data-saved={attachment.saved || undefined}
       /* tooltip-allow: the full path is secondary detail for the file chip */
-      title={attachment.path}
+      title={withSourceLabel(attachment.path, from)}
     >
       <FileAttachment
         file={{
@@ -812,9 +771,23 @@ function AttachmentChip({
           // Native path-only choices have no byte count; do not invent a zero-byte file.
           size: attachment.mimeType || attachment.size > 0 ? attachment.size : undefined,
         }}
-        remove={remove}
+        remove={removeButton}
       />
     </div>,
+  );
+}
+
+/// An image the engine could not draw: it says so in its slot, instead of an empty tile or a bare file
+/// name; its × still removes it. No Retry: the same bytes draw the same way again. The strip's chip
+/// and the prompt's (composer/inlineAttachments.tsx) both draw this one.
+export function BrokenImageChip({ remove }: { remove: React.ReactNode }) {
+  const t = useT();
+  return (
+    <div className="acpmux-attachment acpmux-attachment-image acpmux-attachment-image-failed">
+      <ImageIcon size={16} className="acpmux-attachment-failed-icon" />
+      <span className="acpmux-attachment-failed-text">{t("image.failed")}</span>
+      {remove}
+    </div>
   );
 }
 
@@ -852,7 +825,11 @@ function PdfAttachmentChip({
   const deliveryLabel = codex ? `${pageLabel} · ${t(ATTACHMENT_LABELS.sentAsFileForCodex)}` : pageLabel;
   return (
     <>
-      <div className="acpmux-attachment acpmux-attachment-document" data-page-count={attachment.pageCount ?? undefined}>
+      <div
+        className={`acpmux-attachment acpmux-attachment-document${remove ? " ui-reveal-host" : ""}`}
+        data-reveal-overlap={remove ? "" : undefined}
+        data-page-count={attachment.pageCount ?? undefined}
+      >
         <button
           type="button"
           className="acpmux-attachment-document-open"
@@ -862,8 +839,8 @@ function PdfAttachmentChip({
           <PdfSheetPreview />
         </button>
         <span className="acpmux-attachment-document-meta">
-          <FileDoc size={15} />
-          <span className="acpmux-attachment-document-name">{attachment.name}</span>
+          <FileDoc size={16} />
+          <span className={`acpmux-attachment-document-name${remove ? " ui-reveal-text" : ""}`}>{attachment.name}</span>
           <span className="acpmux-attachment-document-pages">{deliveryLabel}</span>
         </span>
         {remove}
@@ -899,7 +876,7 @@ function PdfAttachmentChip({
             rel="noreferrer"
             aria-label={t(ATTACHMENT_LABELS.openAttachment, { name: attachment.name })}
           >
-            <FileDoc size={15} />
+            <FileDoc size={16} />
             <span>{attachment.name}</span>
           </a>
         )}

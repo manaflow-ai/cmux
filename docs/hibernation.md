@@ -56,7 +56,7 @@ on any exit (`terminate_all_processes`, and its process handles kill their group
 keeps their output in memory only. So a task that must outlive the agent runs under the daemon
 instead:
 
-- It starts with `_acpmux/bg/start` (the agent's MCP tools for it are a follow-up). The daemon
+- It starts with `_acpmux/bg/start`. The daemon
   starts a runner (`acpmux __bg-run`, `src/bg_run.rs`) in a session of its own, never in the
   harness's group. The runner starts the command as the leader of a new session.
 - The task outlives the agent's hibernation, the agent's exit and a daemon restart. Its state is
@@ -92,6 +92,41 @@ instead:
 - The task runs under `bash -c` (`/bin/sh` where there is no bash), in the environment the
   chat's agent runs with: the daemon builds it the way it launched the agent, so a Codex chat's
   task sees what its own shell sees although Codex passes an MCP server only a few names.
+- The agent reaches them through the `acpmux` MCP server's `bg_start`, `bg_list`, `bg_output`
+  and `bg_stop`, for its own chat (`bg_output` gives the exact bytes as base64 too). The agent is
+  steered to `bg_start` for long-running commands: by the server's instructions, and in code mode
+  (where those reach the agent only through `cmux.docs`) by the `cmux_exec` description, which
+  every turn shows, Codex's too.
+- From the agent's shell the same four are `acpmux bg start|list|output|stop` (`cli/bg.rs`), on
+  the agent's caller token: a list or a stop reaches only the tasks its caller started (a Claude
+  Code subagent's Bash carries its mark), and the CLI never widens a stop. Every agent's shell
+  has it, whatever tools its chat lists. Claude Code's TaskStop does not know a `bg-` id, so
+  `process start` names `acpmux bg stop ID` beside the call that reads the task, and the Chief's
+  subagent rules name the three calls. The hook's answer to TaskStop on a `bg-` id
+  (`bg_hook::task_stop_answer`) does not reach the agent on Claude Code 2.1.335: it checks the id
+  before any hook runs, so neither PreToolUse nor PostToolUseFailure sees the call (measured
+  2026-12-03); it answers only a Claude Code that asks its hooks first.
+- A caller that cannot be told from a subagent is no one, never the lead (`server/bg_tasks.rs`
+  `caller_of`). A Codex subagent runs in a thread of its own with no hook to mark it, so in a
+  Codex chat a call is the lead's only when the CLI matched `CODEX_THREAD_ID` with the session's
+  own thread (`callerLead`); a CLI that could not read that id (`callerUnknown`) and the MCP
+  tools, which never know the thread, list and stop no one's tasks unless asked for every task
+  (`all`, `force_other_owner`). Such a caller's read takes no task's end as told, and its start
+  runs as the lead's, which the lead can stop.
+- In Claude Code a PreToolUse hook in the session's `cmux` plugin (`acpmux __bg-hook`,
+  `src/bg_hook.rs`) rewrites a `run_in_background` Bash call (and a known-slow foreground one)
+  into `acpmux process start -- COMMAND` in the foreground (`updatedInput`, no permission
+  decision). That starts the same command as a daemon-owned task on the chat's own daemon (its
+  caller token) and answers at once with the task's id and the chat's own call that reads it:
+  `mcp__acpmux__bg_output {...}`, `mcp__cmux__acpmux_bg_output {...}` when cmux lists every tool
+  or a preset allows it, or `cmux.acpmux_bg_output(...)` in a `cmux_exec` script in code mode. It
+  used to turn the call away with the `bg_start` call to make instead, which cost a turn each
+  time. When the chat's MCP config has no `acpmux` server, a preset's allowlist leaves
+  `bg_start` out, or the hook cannot read the config, the hook says nothing and the native
+  background shell runs, so the agent is never stranded. A start can still fail, so the hook
+  remembers each call it rewrote (the newest 64 per chat): a task that started takes its call
+  out again, and after a failed start the same call again runs natively, as its error says.
+  Codex keeps its unified exec on.
 - A daemon-owned task never keeps a chat awake. A harness-owned background shell, a Codex
   background terminal and a background subagent still do, because hibernating would end them.
 

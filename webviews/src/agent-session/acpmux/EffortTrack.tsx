@@ -1,18 +1,9 @@
-import React, { useEffect, useRef } from "react";
-import type { Choice } from "./ComposerPickers";
+import React, { useLayoutEffect, useRef } from "react";
+import type { Choice } from "./composerPickerModel";
 import type { ReasoningSliderStyle } from "./composerSettings";
 import { useT } from "./i18n";
-
-/** The normalized position of a discrete stop, including the track endpoints. */
-export function effortStopShare(index: number, stopCount: number): number {
-  return stopCount > 1 ? index / (stopCount - 1) : 0;
-}
-
-/** The x-coordinate of a thumb or stop center. Both use this endpoint-inclusive geometry. */
-export function effortStopCenterX(trackLeft: number, trackWidth: number, index: number, stopCount: number): number {
-  return trackLeft + trackWidth * effortStopShare(index, stopCount);
-}
-
+import { effortStopShare } from "./effortTrackModel";
+import { rangeDrag } from "../../ui/rangeRelease";
 /// The effort's stepped slider: a native range input (arrow keys, Home and End step it), drawn
 /// as a track with one stop per level the agent offers (a click on the track jumps to the
 /// nearest stop), over its ends (Faster, Smarter) and the level the model recommends. The model
@@ -47,10 +38,8 @@ export function EffortTrack({
 }) {
   const t = useT();
   const range = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (!focusOnMount) return;
-    const frame = requestAnimationFrame(() => range.current?.focus({ preventScroll: true }));
-    return () => cancelAnimationFrame(frame);
+  useLayoutEffect(() => {
+    if (focusOnMount) range.current?.focus({ preventScroll: true });
   }, [focusOnMount]);
   const at = (id: string | undefined) => efforts.findIndex((choice) => choice.id === id);
   const level = Math.max(0, at(current) >= 0 ? at(current) : at(fallback));
@@ -84,6 +73,8 @@ export function EffortTrack({
           ref={range}
           className="acpmux-effort-range"
           type="range"
+          // Ends a drag whose release the page never hears (rangeRelease.ts).
+          {...rangeDrag()}
           min={0}
           max={Math.max(efforts.length - 1, 0)}
           step={1}

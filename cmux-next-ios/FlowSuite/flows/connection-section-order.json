@@ -1,0 +1,12 @@
+{
+  "id": "connection-section-order",
+  "title": "Settings > Connection reads top to bottom: the mode picker (Built-in, Tailscale only) is the first section and Status (each connected Mac's path, round trip, keystroke echo and candidates, with its footer) the last, below every setting and the Developer section; with one Mac or two linked, none linked, Tailscale only chosen and the largest text, light and dark",
+  "source": ["request:aziz-2026-12-05", "aziz:T32"],
+  "kit": [],
+  "ui": ["ConnectionSectionOrderUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/LinkReportSection.swift",
+    "cmux-next-ios/UITests/ConnectionSectionOrderUITests.swift"
+  ]
+}

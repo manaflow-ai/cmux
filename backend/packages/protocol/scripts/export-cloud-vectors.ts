@@ -54,6 +54,11 @@ const machine = (
   last_active_at: 1790000600000 + n * 1000,
   idle_policy: { idle_seconds: idle },
   error: null,
+  // Freestyle's vCPU and memory list price for the size (backend/apps/api/src/domains/cloud-cost.ts).
+  hourly_rate_usd: Math.round((size[0]! * 0.04032 + (size[1]! / 1024) * 0.0129) * 10_000) / 10_000,
+  running_since: status === "running" ? 1790000300000 + n * 1000 : null,
+  // Seconds run this usage period (the platform's meter); machine 3's is unknown (null), never 0.
+  running_seconds_period: n === 3 ? null : n * 600,
   revision: String(rev)
 })
 
@@ -114,7 +119,7 @@ const AGENT_P = { kind: "install", agent: AGENT }
 /** A signed-in person (session). Money and destructive ops need one (decision: never the default install grants). */
 const SESSION_P = { kind: "session" }
 /** Ops that cost money or destroy data: a user principal, or later an install with a fresh origin.confirmation (ORIGIN). */
-const PERSON_OPS = new Set(["cloud.machine.create", "cloud.machine.delete", "cloud.machine.start", "cloud.machine.pause", "cloud.machine.resize", "cloud.machine.upgrade", "cloud.snapshot.create", "cloud.snapshot.restore", "cloud.snapshot.delete", "cloud.billing.checkout", "cloud.migration.start"])
+const PERSON_OPS = new Set(["cloud.machine.create", "cloud.machine.delete", "cloud.machine.start", "cloud.machine.pause", "cloud.machine.resize", "cloud.machine.upgrade", "cloud.snapshot.create", "cloud.snapshot.restore", "cloud.snapshot.delete", "cloud.billing.checkout", "cloud.migration.start", "cloud.allotment.set"])
 const CUT = "the provider call was cut off; retry with the same key"
 
 const cases: Array<Obj> = []
@@ -229,13 +234,13 @@ kase(
   [opErr("cloud.machine.start", "key-start-quota", "cloud.quota.exceeded", "this plan allows 2 active machines", false, { limit: 2, used: 2, resource: "active", plan: PLAN_ID })],
   { key: "key-start-quota" }
 )
-kase("machine.pause", "cloud.machine.pause", { machine: vm(1) }, [opOk("cloud.machine.pause", "key-pause-1", { machine: { ...M1, status: "pausing", revision: "49" } }, "49")], {
+kase("machine.pause", "cloud.machine.pause", { machine: vm(1) }, [opOk("cloud.machine.pause", "key-pause-1", { machine: { ...M1, status: "pausing", running_since: null, revision: "49" } }, "49")], {
   key: "key-pause-1"
 })
 kase("machine.pause.not_running", "cloud.machine.pause", { machine: vm(2) }, [opErr("cloud.machine.pause", "key-pause-2", "cloud.machine.not_running", "only a running machine can be paused", false, { machine: vm(2), state: "paused" })], { key: "key-pause-2" })
 kase("machine.start.not_paused", "cloud.machine.start", { machine: vm(1) }, [opErr("cloud.machine.start", "key-start-2", "cloud.machine.not_paused", "only a paused machine can be started", false, { machine: vm(1), state: "running" })], { key: "key-start-2" })
 const big = { cpu: 4, memory_mb: 8192, disk_mb: 32768 }
-kase("machine.resize", "cloud.machine.resize", { machine: vm(1), size: big }, [opOk("cloud.machine.resize", "key-resize-1", { machine: { ...M1, size: big, revision: "50" } }, "50")], {
+kase("machine.resize", "cloud.machine.resize", { machine: vm(1), size: big }, [opOk("cloud.machine.resize", "key-resize-1", { machine: { ...M1, size: big, hourly_rate_usd: 0.2645, revision: "50" } }, "50")], {
   key: "key-resize-1"
 })
 kase("machine.resize.grow_only", "cloud.machine.resize", { machine: vm(1), size: { cpu: 1 } }, [opErr("cloud.machine.resize", "key-resize-2", "cloud.size.grow_only", "a machine can only grow (vCPU, memory and disk)", false, { size: M1.size as Json })], { key: "key-resize-2" })
@@ -289,7 +294,7 @@ kase(
 /** transport.md 3.1: the real derivation (fd7c:6d78::/32 + 96 bits of sha256(host id)). */
 const overlay = new Map<number, string>()
 for (const n of [1, 2, 4]) overlay.set(n, await overlayAddress(host(n)))
-const connectInfo = (n: number, state: string, rev: number): Obj => ({
+const connectInfo = (n: number, state: string, rev: number, vmKind: "owner" | "team" = "owner"): Obj => ({
   machine: vm(n),
   host: host(n),
   epoch: 1,
@@ -298,12 +303,13 @@ const connectInfo = (n: number, state: string, rev: number): Obj => ({
   gateway: null,
   services: ["daemon", "ssh"],
   daemon: { version: "0.40.0", capabilities: ["terminal", "files", "ports"] },
+  vm_kind: vmKind,
   revision: String(rev)
 })
 kase("machine.connect_info", "cloud.machine.connect_info", { machine: vm(1) }, [readOk("cloud.machine.connect_info", connectInfo(1, "running", 7), "7")])
 kase("machine.connect_info.by_host", "cloud.machine.connect_info", { host: host(1) }, [readOk("cloud.machine.connect_info", connectInfo(1, "running", 7), "7")])
-kase("machine.connect_info.paused", "cloud.machine.connect_info", { machine: vm(2) }, [readOk("cloud.machine.connect_info", connectInfo(2, "paused", 4), "4")], {
-  note: "A paused machine is not an error: the result says state paused (contract 1.7)."
+kase("machine.connect_info.paused", "cloud.machine.connect_info", { machine: vm(2) }, [readOk("cloud.machine.connect_info", connectInfo(2, "paused", 4, "team"), "4")], {
+  note: "A paused machine is not an error: the result says state paused (contract 1.7). vm_kind team: a shared-team machine, or a caller who is not its creator (only the exact value owner grants owner privileges)."
 })
 kase("machine.connect_info.not_bound", "cloud.machine.connect_info", { machine: vm(4) }, [readErr(400, "BadRequest", "cloud.machine.not_bound", "the machine is still provisioning")])
 
@@ -315,7 +321,7 @@ const mintOk = (value: Obj): Obj => ({
   http: { path: "/v1/ops", status: 200 },
   body: { ok: true, op: "cloud.machine.link_token", value, transaction: tx(), idempotency_key: "", replayed: false, stream: "", sequence: 0 }
 })
-const linkToken = (n: number) => ({ token: `lt_vector_${String(n).padStart(4, "0")}`, expires_at: 1790000300000 + n * 1000, host: host(1), epoch: 1, services: ["daemon", "ssh"] })
+const linkToken = (n: number) => ({ token: `lt_vector_${String(n).padStart(4, "0")}`, expires_at: 1790000300000 + n * 1000, host: host(1), epoch: 1, services: ["daemon", "ssh"], vm_kind: "owner" })
 kase(
   "machine.link_token",
   "cloud.machine.link_token",
@@ -388,6 +394,76 @@ const PLAN = {
   usage: { active: 2, saved: 3, vm_hours_used: 41.5, period_end: 1792000000000 }
 }
 kase("plan.get", "cloud.plan.get", {}, [readOk("cloud.plan.get", PLAN, "12")])
+// ---- the team's allotment (Settings Compute card)
+const ALLOTMENT: Json = {
+  allotment: { commit_micros: 300_000_000, mode: "ask", auto_max_micros: null, tiers: { user_vec_1: "plus" }, snoozed_until: null, changed_at: 1791000000000, changed_by: "user_vec_1" },
+  decision: {
+    allot_micros: 400_000_000,
+    forecast_micros: 352_000_000,
+    position: "up",
+    to_commit_micros: 350_000_000,
+    reasons: [
+      { kind: "over", member: "user_vec_1", count: 3 },
+      { kind: "unused", members: ["user_vec_2"] }
+    ],
+    members: [
+      { member: "user_vec_1", tier: "plus", month_micros: 96_000_000, usd14_micros: 61_000_000, active_days14: 12, share_micros: 200_000_000, rank: 0.61, over_share14: 3, plan_limit_ms14: 0, spare_micros: 2_000_000 },
+      { member: "user_vec_2", tier: "standard", month_micros: 0, usd14_micros: 0, active_days14: 0, share_micros: 200_000_000, rank: 0, over_share14: 0, plan_limit_ms14: 0, spare_micros: 0 }
+    ],
+    order: ["user_vec_1", "user_vec_2"],
+    apply: false
+  },
+  advice: {
+    position: "hold",
+    seats: 2,
+    to_seats: 2,
+    window_hours: 336,
+    floor: 1,
+    burst: 2,
+    peak: 2,
+    lendable: 1,
+    ceiling_hours7: 0,
+    used_minutes: 4100,
+    seat_minutes: 40320,
+    reason: { kind: "fits" },
+    summary: "2 machines fit the last 14 days",
+    members: [{ member: "user_vec_1", minutes: 4100, seat_percent: 20.3, active_hours: 80, floor: 1, burst: 2 }]
+  },
+  hard_cap_micros: 500_000_000,
+  as_of: 1791500000000,
+  names: { user_vec_1: "Ada", user_vec_2: "Sam" }
+}
+kase("allotment.get", "cloud.allotment.get", {}, [readOk("cloud.allotment.get", ALLOTMENT, "14")])
+// The team's hold for its people: a team admin sets 15 minutes, then clears it. The answer is the stored setting.
+const HELD_SETTING: Obj = { commit_micros: 300_000_000, mode: "ask", auto_max_micros: null, tiers: { user_vec_1: "plus" }, snoozed_until: null, changed_at: 1791600000000, changed_by: "user_vec_1" }
+kase(
+  "allotment.set.person_hold",
+  "cloud.allotment.set",
+  { person_hold_seconds: 900 },
+  [opOk("cloud.allotment.set", "key-allot-hold-1", { allotment: { ...HELD_SETTING, person_hold_seconds: 900 } }, "15")],
+  { key: "key-allot-hold-1" }
+)
+kase(
+  "allotment.set.person_hold_clear",
+  "cloud.allotment.set",
+  { person_hold_seconds: null },
+  [opOk("cloud.allotment.set", "key-allot-hold-clear", { allotment: HELD_SETTING }, "16")],
+  { key: "key-allot-hold-clear", note: "null clears the hold: the stored setting has no person_hold_seconds." }
+)
+// The team's usage this month, priced by the billing owner: 10 vCPU-hours, 20 GiB-hours awake, 30 GiB-days held.
+const USAGE = {
+  period: "2026-11",
+  as_of: 1792000000000,
+  metered_since: 1790000000000,
+  vcpu_seconds: 36000,
+  memory_gib_seconds: 72000,
+  stored_gib_seconds: 2592000,
+  usd: { vcpu: 0.45, memory: 0.29, stored: 0.1, total: 0.84 },
+  gaps: [],
+  payment_method: { attached: true, brand: "visa", last4: "4242" },
+  stripe_mode: "test"
+}
+kase("usage.current", "cloud.usage.current", {}, [readOk("cloud.usage.current", USAGE, "12")])
 kase("billing.checkout", "cloud.billing.checkout", { plan: PLAN_ID }, [opOk("cloud.billing.checkout", "key-checkout-1", { url: "https://checkout.example.com/session/cs_vector_0001" }, "13")], {
   key: "key-checkout-1"
 })
@@ -451,9 +527,9 @@ const event = (name: string, ev: string, data: Obj, note?: string) => {
   if (note) e.note = note
   events.push(e)
 }
-event("machine.upsert.newer", "cloud.machine.upsert", { machine: { ...M1, status: "pausing", revision: "55" } })
+event("machine.upsert.newer", "cloud.machine.upsert", { machine: { ...M1, status: "pausing", running_since: null, revision: "55" } })
 event("machine.upsert.stale", "cloud.machine.upsert", { machine: { ...M1, status: "running", revision: "6" } }, "Older than the projection's revision 7 (or 55): dropped.")
-event("machine.upsert.bound", "cloud.machine.upsert", { machine: { ...M4, status: "running", host: host(4), revision: "46" } }, "Provisioning done: the host is bound.")
+event("machine.upsert.bound", "cloud.machine.upsert", { machine: { ...M4, status: "running", host: host(4), running_since: 1790000304000, revision: "46" } }, "Provisioning done: the host is bound.")
 event("machine.upsert.new", "cloud.machine.upsert", { machine: machine(8, "made elsewhere", "provisioning", 45, { bound: false }) })
 event("machine.removed", "cloud.machine.removed", { machine: vm(3), revision: "56" })
 event("machine.removed.stale", "cloud.machine.removed", { machine: vm(1), revision: "3" }, "Older than the record: dropped (the machine stays).")

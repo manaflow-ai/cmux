@@ -8,7 +8,8 @@ use super::super::origin_gate::{set_role_for_test, set_verified_app_for_test};
 use super::super::tests::captured_writer;
 use super::super::*;
 use crate::cloud_conversations::testing::{FakeBackend, wait_until};
-use crate::cloud_conversations::{CloudConversations, ServiceOptions};
+use crate::cloud_conversations::{CloudConversations, CloudError, ServiceOptions};
+use crate::server::feed_client_ops::MuxFeedClientOpsExt;
 
 const CONV: &str = "conv_0123456789ABCDEFGHJKMNPQRS";
 const ME: &str = "user_00000000000000000001";
@@ -38,7 +39,7 @@ fn cloud_mux_with(
     assert!(
         mux.install_cloud_conversations(CloudConversations::with_options(backend.clone(), options))
     );
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     (mux, client, backend)
 }
 
@@ -92,7 +93,7 @@ fn capability_is_advertised_only_with_a_cloud_transport() {
     assert!(capabilities.iter().any(|value| value == "local-conversations-v1"));
 
     let bare = Mux::new_for_test("no-cloud", crate::SurfaceOptions::default());
-    let local = bare.control_clients.register(ClientTransport::Unix, writer());
+    let local = bare.control_clients().register(ClientTransport::Unix, writer());
     let identity = run(&bare, local, json!({"cmd":"identify"})).unwrap();
     assert!(
         !identity["capabilities"]
@@ -133,7 +134,7 @@ fn session_lease_round_trips_without_echoing_the_token() {
 #[test]
 fn every_command_requires_a_trusted_local_connection() {
     let (mux, _, backend) = cloud_mux();
-    let remote = mux.control_clients.register(ClientTransport::WebSocket, writer());
+    let remote = mux.control_clients().register(ClientTransport::WebSocket, writer());
     for request in [
         json!({"cmd":"cloud-session-status"}),
         json!({"cmd":"cloud-session-set","api_base_url":"https://api.cmux.test","access_token":"t","expires_at":1}),
@@ -287,7 +288,7 @@ fn a_connection_bound_to_an_agent_cannot_use_the_humans_cloud_session() {
     let minted =
         run(&mux, client, json!({"cmd":"conversation-agent-token","participant":"agent_mux"}))
             .unwrap();
-    let agent = mux.control_clients.register(ClientTransport::Unix, writer());
+    let agent = mux.control_clients().register(ClientTransport::Unix, writer());
     run(
         &mux,
         agent,
@@ -357,7 +358,7 @@ fn a_later_subscriber_gets_the_current_state_and_a_state_event_after_its_reply()
             .any(|event| event["event"] == "cloud-subscription-state" && event["state"] == "live")
     });
 
-    let second = mux.control_clients.register(ClientTransport::Unix, writer());
+    let second = mux.control_clients().register(ClientTransport::Unix, writer());
     let _ = cloud_events(&events);
     let subscribed = reply(
         &mux,
@@ -613,7 +614,7 @@ fn typing_goes_out_as_the_owners_typing_frame_on_the_shared_socket() {
             .collect()
     };
     let frame = |on: bool| json!({"t":"typing","on":on,"conversation":CONV});
-    let writer_client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let writer_client = mux.control_clients().register(ClientTransport::Unix, writer());
     for (n, on) in [true, false, true].into_iter().enumerate() {
         let sent = run(
             &mux,
@@ -741,7 +742,7 @@ fn presence_goes_out_as_the_owners_presence_set_frame_on_the_shared_socket() {
     wire.push_text(welcome());
     run(&mux, client, json!({"cmd":"cloud-conversation-subscribe","conversation":CONV})).unwrap();
     // Another subscriber keeps the socket when `client` unsubscribes.
-    let other = mux.control_clients.register(ClientTransport::Unix, writer());
+    let other = mux.control_clients().register(ClientTransport::Unix, writer());
     run(&mux, other, json!({"cmd":"cloud-conversation-subscribe","conversation":CONV})).unwrap();
     let mut seen = Vec::new();
     wait_until("the socket to go live", || {
@@ -766,8 +767,8 @@ fn presence_goes_out_as_the_owners_presence_set_frame_on_the_shared_socket() {
         .unwrap();
         assert_eq!(sent["conversation"], CONV, "{sent}");
     };
-    let first = mux.control_clients.register(ClientTransport::Unix, writer());
-    let second = mux.control_clients.register(ClientTransport::Unix, writer());
+    let first = mux.control_clients().register(ClientTransport::Unix, writer());
+    let second = mux.control_clients().register(ClientTransport::Unix, writer());
     view(first, true);
     wait_until("the viewing frame", || !frames(&wire).is_empty());
     // A second viewer, and the first one leaving, change nothing upstream.
@@ -849,7 +850,7 @@ fn the_owners_presence_reaches_the_socket_subscribers_that_asked_for_it() {
 
     // A subscribe (a page that lost events subscribes again) replays the
     // current set after its reply, without waiting for a change.
-    let again = mux.control_clients.register(ClientTransport::Unix, writer());
+    let again = mux.control_clients().register(ClientTransport::Unix, writer());
     let subscribed = reply(
         &mux,
         again,
@@ -1075,4 +1076,143 @@ fn a_snapshot_that_never_decodes_is_asked_for_a_bounded_number_of_times_then_the
         vec![("cloud-conversation-resynced".to_string(), 2)],
         "{seen:#?}"
     );
+}
+
+fn inbox_page(conversations: &[&str], next_cursor: Value, revision: &str) -> Value {
+    let entries: Vec<Value> = conversations
+        .iter()
+        .map(|conversation| json!({"conversation": conversation, "last_seq": 1}))
+        .collect();
+    json!({"ok":true,"op":"inbox.list","value":{"entries":entries,"next_cursor":next_cursor},"revision":revision})
+}
+
+fn listed_ids(value: &Value) -> Vec<&str> {
+    value["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["conversation"].as_str())
+        .collect()
+}
+
+/// `cloud-inbox-list` is one page per call, from the client's cursor, and hands
+/// back the owner's `next_cursor`, so a client can read past the newest 200.
+#[test]
+fn inbox_list_reads_one_page_from_the_cursor_and_returns_the_next() {
+    let (mux, client, backend) = cloud_mux();
+    sign_in(&mux, client);
+    backend.reply("/v1/read", 200, inbox_page(&["conv_a"], json!("k1"), "7"));
+    let first = reply(&mux, client, json!({"id":1,"cmd":"cloud-inbox-list"}));
+    assert_eq!(first["data"]["next_cursor"], "k1", "{first}");
+    backend.reply("/v1/read", 200, inbox_page(&["conv_b"], Value::Null, "8"));
+    let second =
+        reply(&mux, client, json!({"id":2,"cmd":"cloud-inbox-list","cursor":"k1","limit":5}));
+    assert_eq!(listed_ids(&second["data"]), ["conv_b"], "{second}");
+    assert_eq!(second["data"]["next_cursor"], Value::Null);
+    let posted = backend.posted();
+    assert_eq!(posted.len(), 2, "one read per call");
+    assert_eq!(posted[0].body["params"], json!({"limit":200}));
+    assert_eq!(posted[1].body["params"], json!({"limit":5,"cursor":"k1"}));
+}
+
+/// `home-inbox`'s Cloud rows: every page, an entry a later page lists again
+/// once (first copy), the first page's revision.
+#[test]
+fn inbox_list_all_reads_every_page_once() {
+    let (mux, client, backend) = cloud_mux();
+    sign_in(&mux, client);
+    backend.reply("/v1/read", 200, inbox_page(&["conv_a", "conv_b"], json!("k1"), "7"));
+    backend.reply("/v1/read", 200, inbox_page(&["conv_b", "conv_c"], json!("k2"), "8"));
+    backend.reply("/v1/read", 200, inbox_page(&["conv_d"], Value::Null, "9"));
+    let all = super::lease_user(&mux, client)
+        .unwrap()
+        .inbox_list_all(false, Duration::from_secs(60))
+        .unwrap();
+    assert_eq!(listed_ids(&all), ["conv_a", "conv_b", "conv_c", "conv_d"]);
+    assert_eq!(all["revision"], "7");
+    assert_eq!(all["next_cursor"], Value::Null);
+    let cursors: Vec<Value> =
+        backend.posted().iter().map(|post| post.body["params"]["cursor"].clone()).collect();
+    assert_eq!(cursors, [Value::Null, json!("k1"), json!("k2")]);
+}
+
+/// A cursor the owner hands back unchanged ends the read instead of looping;
+/// any page that fails fails the read (the app then keeps its last rows).
+#[test]
+fn inbox_list_all_stops_on_a_stuck_cursor_and_fails_on_a_later_failure() {
+    let (mux, client, backend) = cloud_mux();
+    sign_in(&mux, client);
+    let service = super::lease_user(&mux, client).unwrap();
+    backend.reply("/v1/read", 200, inbox_page(&["conv_a"], json!("k1"), "7"));
+    backend.reply("/v1/read", 200, inbox_page(&["conv_b"], json!("k1"), "7"));
+    let stuck = service.inbox_list_all(false, Duration::from_secs(60)).unwrap();
+    assert_eq!(listed_ids(&stuck), ["conv_a", "conv_b"]);
+    assert_eq!(backend.posted().len(), 2);
+
+    backend.reply("/v1/read", 200, inbox_page(&["conv_c"], json!("k9"), "8"));
+    backend.fail("/v1/read", "connection reset");
+    assert!(service.inbox_list_all(false, Duration::from_secs(60)).is_err());
+
+    // The first page's failure is the read's.
+    backend.fail("/v1/read", "connection reset");
+    assert!(service.inbox_list_all(false, Duration::from_secs(60)).is_err());
+}
+
+/// Past the budget, no further page is read.
+#[test]
+fn inbox_list_all_stops_at_its_budget() {
+    let (mux, client, backend) = cloud_mux();
+    sign_in(&mux, client);
+    backend.reply("/v1/read", 200, inbox_page(&["conv_a"], json!("k1"), "7"));
+    let read =
+        super::lease_user(&mux, client).unwrap().inbox_list_all(false, Duration::ZERO).unwrap();
+    assert_eq!(listed_ids(&read), ["conv_a"]);
+    assert_eq!(read["next_cursor"], "k1");
+    assert_eq!(backend.posted().len(), 1);
+}
+
+/// A page the owner refuses mid-read (a rate limit) leaves the Cloud rows
+/// `unavailable`, never `signed_out`: the app keeps its last rows instead of
+/// showing the person signed out.
+#[test]
+fn a_refused_inbox_page_leaves_the_cloud_rows_unavailable() {
+    let (mux, client, backend) = cloud_mux();
+    sign_in(&mux, client);
+    backend.reply("/v1/read", 200, inbox_page(&["conv_a"], json!("k1"), "7"));
+    backend.reply(
+        "/v1/read",
+        429,
+        json!({"error":{"code":"rate_limited","message":"slow down","retryable":true}}),
+    );
+    let error = super::lease_user(&mux, client)
+        .unwrap()
+        .inbox_list_all(false, Duration::from_secs(60))
+        .map_err(anyhow::Error::from)
+        .unwrap_err();
+    assert_eq!(conversations::cloud_rows_failure(&error), "unavailable", "{error}");
+    for (signed_out, state) in [
+        (CloudError::SignedOut, "signed_out"),
+        (CloudError::SessionExpired, "signed_out"),
+        (CloudError::Unauthenticated, "signed_out"),
+        (CloudError::Unavailable("reset".into()), "unavailable"),
+    ] {
+        assert_eq!(conversations::cloud_rows_failure(&signed_out.into()), state);
+    }
+}
+
+/// The app's feed presence ends with its connection: a frontend that set
+/// active and then went away without a clean exit (a crash) no longer
+/// counts as active, so the person's phone pushes are not held back.
+#[test]
+fn a_closed_frontend_connection_takes_its_feed_presence_with_it() {
+    let (mux, client, _backend) = cloud_mux();
+    let other = mux.control_clients().register(ClientTransport::Unix, writer());
+    mux.feed_client().set_presence(client, true);
+    mux.feed_client().set_presence(other, true);
+    assert!(disconnect_client(&mux, client, false));
+    assert!(mux.feed_client().presence(), "the other frontend still holds it");
+    assert!(disconnect_client(&mux, other, false));
+    assert!(!mux.feed_client().presence(), "a closed connection kept the app active");
+    mux.feed_client().shutdown();
+    mux.cloud_conversations().unwrap().shutdown();
 }

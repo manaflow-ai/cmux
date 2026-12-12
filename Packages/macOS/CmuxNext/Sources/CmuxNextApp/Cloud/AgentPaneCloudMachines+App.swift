@@ -1,42 +1,39 @@
-import CmuxNextActions
+import CmuxNextAgentIntegrations
 import CmuxNextAgentPane
+import CmuxNextCloud
+import CmuxNextDaemonService
 
 extension AgentPaneCloudMachines {
-    /// How old the App's machine list may be when a picker reads it: an open picker reads every
-    /// few seconds, the server's list at most this often (the store also follows each machine's
-    /// own link between reads).
-    static let listAge: Duration = .seconds(60)
-
-    /// The App's answers to `cloudMachine.*`: the machines of the account signed in now
-    /// (``CloudService``, never another user's or team's list), and Open Machine and Resume
-    /// Machine on one of them, run as the person's own.
+    /// The App's answers to `cloudMachine.list` and `cloudMachine.mcpServers` for Cloud v2 webviews:
+    /// returns `machines: []` along with the signed-in account's `team`, `teams`, `plan`, and `defaultSize`,
+    /// and notifies panes on team switches.
     func wire(_ services: AppServices) {
-        list = { [weak services] in
-            guard let services, services.cloud.isSignedIn else { return Inventory(signedIn: false, loaded: false, machines: []) }
-            await services.cloud.refresh(ifOlderThan: Self.listAge)
-            guard services.cloud.isSignedIn, services.cloud.hasLoadedCurrentMachines else {
-                return Inventory(signedIn: services.cloud.isSignedIn, loaded: false, machines: [])
-            }
-            let machines = services.machines.cloud.compactMap { session in
-                session.effectiveStatus == .destroyed ? nil : Machine(id: session.machineID, name: session.machine.title, stage: session.stage.name)
-            }
-            return Inventory(signedIn: true, loaded: true, machines: machines)
+        let inventory: @MainActor () async -> Inventory = { [weak self, weak services] in
+            guard let services, AgentPaneCloudEnvironmentsFlag.cloudReleased else { return Inventory(signedIn: false, loaded: false, machines: []) } // Cloud's release gate closed: no account, plan or machine
+            await services.cloud.auth.awaitRestored()
+            guard services.cloud.isSignedIn else { return Inventory(signedIn: false, loaded: false, machines: []) }
+            services.cloud.auth.activeTeam.refreshIfOld(age: AgentPaneCloudMachines.teamsAge)
+            let plan = await self?.planReads.read(account: services.cloud.account) {
+                try await services.cloud.appOps("cloud.plan.get", .object([:]), nil, .script)
+            } ?? .unknown
+            return Inventory(
+                signedIn: true,
+                loaded: true,
+                machines: [],
+                account: services.cloud.account,
+                complete: true,
+                team: TeamRowText.paneTeam(services.cloud.auth),
+                teams: TeamRowText.paneTeams(services.cloud.auth),
+                plan: plan
+            )
         }
-        open = { [weak services] id in
-            services.map { Self.perform("cloudOpenMachine", on: id, services: $0) { _ in true } } ?? false
-        }
-        resume = { [weak services] id in
-            services.map { Self.perform("cloudResumeMachine", on: id, services: $0) { $0.effectiveStatus == .paused } } ?? false
-        }
-    }
-
-    /// Runs `action` on machine `id` when it is one of the loaded list's and `allowed`; false otherwise.
-    /// `machines.cloud` is the list ``CloudService/refresh()`` reconciled for the account signed in
-    /// now (``CloudService/hasLoadedCurrentMachines``): the same rows `cloudMachine.list` answered.
-    private static func perform(_ action: ActionID, on id: String, services: AppServices, allowed: (CloudMachineSession) -> Bool) -> Bool {
-        guard services.cloud.isSignedIn, services.cloud.hasLoadedCurrentMachines,
-              let session = services.machines.cloud.first(where: { $0.machineID == id }),
-              session.effectiveStatus != .destroyed, allowed(session) else { return false }
-        return services.registry.perform(action, invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: id), origin: .user))
+        teamWatch = TeamRowText.follow(services.cloud.auth) { [weak self] in self?.publishTeamChange() }
+        list = { await inventory() }
+        freshList = { await inventory() }
+        mcpServers = AgentPaneCloudMcpServers.reader(
+            signedIn: { [weak services] in services?.cloud.isSignedIn == true },
+            cli: { [weak services] in await services?.bundledCLI.resolve() },
+            run: SettingsAgentIntegrations.run
+        )
     }
 }

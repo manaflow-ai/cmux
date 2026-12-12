@@ -1,5 +1,6 @@
 import CmuxHomeCore
 import CmuxNextDaemon
+import CmuxNextHomeModel
 import Foundation
 
 nonisolated extension CloudHomeSource {
@@ -86,12 +87,17 @@ nonisolated extension CloudHomeSource {
             // chief.create and question.answer are not cloud-conversation-op kinds yet
             // (home-cloud-proxy.md section 8); refused here exactly as the daemon would.
             throw HomeRejection.invalid("unsupported_op")
-        case .createGroup(let title, let ids):
+        case .createGroup(let title, let ids, let invites):
             let participants = [identity.participant] + state.withLock { state in
                 ids.filter { $0 != identity.localID }.map { state.participantRecord($0, identity: identity) }
             }
             let result = try await send(.create(title: title.isEmpty ? nil : title, participants: participants), in: nil)
             let created = try opened(result, identity: identity, generation: generation)
+            // People and addresses in one New Message: each address joins the group as invited.
+            for (index, contact) in invites.enumerated() {
+                _ = try await send(.createInvite(address: CloudHomeMapping.address(contact), displayName: Self.masked(contact), locale: nil),
+                                   in: created, key: "\(key):invite:\(index)")
+            }
             return HomeOpResult(rev: 0, replayed: result.replayed, conversation: created)
         case .openDirect(let peer):
             let result = try await send(.dmOpen(peer: .participant(identity.toCloud(peer))), in: nil)
@@ -158,20 +164,12 @@ nonisolated extension CloudHomeSource {
         return summary.id
     }
 
-    /// The masked form the Worker shows for an address (home-core `maskAddress`).
+    /// The masked form the Worker shows for an address (home-core
+    /// `maskAddress`; cmux-home-rules' `cloud.source_masked`).
     static func masked(_ contact: ContactAddress) -> String {
-        switch contact {
-        case .email(let value):
-            let pieces = value.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
-            guard pieces.count == 2 else { return "***" }
-            return "\(pieces[0].prefix(1))***@\(pieces[1])"
-        case .phone(let value):
-            // E.164 with a country code and ten national digits at least, so
-            // the last four never show most of the number; anything else shows nothing.
-            let digits = value.dropFirst()
-            guard value.hasPrefix("+"), (11...15).contains(digits.count), digits.allSatisfy({ ("0"..."9").contains($0) }) else { return "***" }
-            return "+\(digits.dropLast(10)) *** *** \(value.suffix(4))"
-        }
+        let wire = switch contact { case .email(let value): ["email": value]; case .phone(let value): ["phone": value] }
+        let reply = try? HomeRules.call("cloud.source_masked", ["contact": wire]) as [String: String]
+        return reply?["masked"] ?? "***"
     }
 
     /// The transport and account for a read, or for an intent whose key

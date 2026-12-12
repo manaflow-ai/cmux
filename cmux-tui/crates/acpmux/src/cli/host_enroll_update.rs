@@ -5,11 +5,13 @@
 //! running this build (the daemon step installs it only when it restarts the
 //! daemon). A Mac is moved to the build of the cmux that connects to it (the
 //! app's peer updates, `host update`), and a cmux Cloud VM by cmux Cloud
-//! (`cmux link machine update --to-bundled`); neither changes here.
+//! (`cmux link machine update --to-bundled`); neither changes here. A Cloud
+//! VM whose daemon is acpmux's own `acpmux.service` (a fleet lane host,
+//! `hosts::cloud_vm_check`) is not cmux's to move, so it gets the timer.
 
 use super::hosts;
 use crate::cli::host_steps::{Step, StepResult, StepState};
-use crate::cli::hosts::Remote;
+use crate::hosts::Remote;
 
 /// Starts each line of [`probe_script`], so a login banner is not read as one.
 const MARK: &str = "ACPMUX_AU=";
@@ -51,16 +53,17 @@ const MARK: &str = "ACPMUX_AU=";
 /// end; without it nothing is installed. Paths are never globbed. acpmux's own timer is
 /// `timer` when enabled and running, `stopped` otherwise (a missing file
 /// too: `--fix` writes it).
-pub(super) fn probe_script() -> String {
+pub(crate) fn probe_script() -> String {
     let home = hosts::REMOTE_HOME;
     let off = hosts::NO_AUTO_UPDATE;
     let cloud = hosts::CLOUD_VM_MARK;
     let cloud_dir = cloud.rsplit_once('/').map_or("/", |(dir, _)| dir);
+    let cloud_check = hosts::cloud_vm_check();
     let service = hosts::UPDATE_SERVICE;
     let timer = hosts::UPDATE_TIMER;
     format!(
         r#"echo {MARK}begin; au_o=$(uname -s) && echo "{MARK}os=$au_o"
-if [ -e {cloud} ]; then echo {MARK}cloud; elif [ -e {cloud_dir} ] && [ ! -x {cloud_dir} ]; then echo {MARK}cloud-unknown; fi; [ ! -e {home}/{off} ] || echo {MARK}off
+{cloud_check}if [ -n "$acpmux_cloud" ]; then echo {MARK}cloud; elif [ -e {cloud} ]; then :; elif [ -e {cloud_dir} ] && [ ! -x {cloud_dir} ]; then echo {MARK}cloud-unknown; fi; [ ! -e {home}/{off} ] || echo {MARK}off
 if au_e=$(systemctl --user show-environment 2>/dev/null); then echo {MARK}systemd; set -f; au_ok=1
 [ ! -e {home} ] || [ -x {home} ] || au_ok=
 au_m=; au_i=$IFS; IFS='
@@ -137,7 +140,7 @@ fi"#
 /// user's manager lingers (asked for when it does not, as `host setup` does);
 /// else it prints `foreign`, `xdg`, `unchecked` or `nolinger` and writes
 /// nothing.
-pub(super) fn guarded_install_script() -> String {
+pub(crate) fn guarded_install_script() -> String {
     format!(
         "au_probe() {{\n{probe}\n}}\nau_o=$(au_probe); echo {MARK}begin\ncase \"$au_o\" in *{MARK}foreign*) echo {MARK}foreign ;; *{MARK}xdg*) echo {MARK}xdg ;; *\"\n{MARK}checked\")\nif {linger}; then\n{install}\nelse echo {MARK}nolinger; fi\n;; *) echo {MARK}unchecked ;; esac",
         probe = probe_script(),
@@ -148,7 +151,7 @@ pub(super) fn guarded_install_script() -> String {
 
 /// What [`probe_script`] found.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Found {
+pub(crate) struct Found {
     pub os: String,
     pub cloud: bool,
     pub off: bool,
@@ -176,12 +179,12 @@ pub(super) struct Found {
 
 /// The words after the script's own (last) `begin` line; `checked` counts
 /// only as the last line.
-pub(super) fn parse(stdout: &str) -> Found {
+pub(crate) fn parse(stdout: &str) -> Found {
     let mut found = Found::default();
     let lines: Vec<&str> = stdout.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let begin = format!("{MARK}begin");
     let Some(start) = lines.iter().rposition(|l| *l == begin) else { return found };
-    let mine = &lines[start + 1..];
+    let mine = lines.get(start + 1..).unwrap_or_default();
     found.checked = mine.last().and_then(|l| l.strip_prefix(MARK)) == Some("checked");
     for word in mine.iter().filter_map(|line| line.strip_prefix(MARK)) {
         match word {
@@ -399,6 +402,6 @@ fn warn(detail: impl Into<String>, again: Option<&str>) -> StepResult {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_enroll_update_tests.rs"]
 mod tests;

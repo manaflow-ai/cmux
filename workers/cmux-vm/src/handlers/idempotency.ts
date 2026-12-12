@@ -1,10 +1,10 @@
 /** The tenant ledger keeps digests and public VM ids, never request bodies. */
-import { Effect } from "effect";
+import { Duration, Effect, Fiber } from "effect";
 import type { GeneratedCreation } from "../domain/generated-creation.ts";
 import { scopedCreationKey } from "../auth/idempotency-key.ts";
 import type { Principal } from "../domain/principal.ts";
 import { conflict, unavailable } from "../errors.ts";
-import type { IdempotencyProgress } from "../limits/ledger.ts";
+import { IDEMPOTENCY_HEARTBEAT_MS, type IdempotencyProgress } from "../limits/ledger.ts";
 import { TenantLimits } from "../limits/service.ts";
 import { OwnershipStore } from "../db/stores.ts";
 
@@ -26,7 +26,7 @@ export const idempotent = <A extends { readonly id: string }, E, R, ER, RR>(
   if (key === undefined) return yield* run(null, null);
   const limits = yield* TenantLimits;
   const scoped = yield* scopedCreationKey(principal, key);
-  const claim = yield* limits.begin(principal.tenantId, scoped, yield* requestFingerprint(request), clientFingerprint, generated).pipe(Effect.mapError(() => unavailable()));
+  const claim = yield* limits.begin(principal.tenantId, scoped, yield* requestFingerprint(request), clientFingerprint, generated).pipe(Effect.mapError(unavailable));
   if (claim.state === "resume" && (claim.progress.phase === "cancelled" || ((claim.progress.phase === "creating" || claim.progress.phase === "capturing") && claim.progress.cancelRequested === true))) {
     return yield* Effect.fail(conflict("This VM creation was cancelled; inspect its status"));
   }
@@ -37,9 +37,9 @@ export const idempotent = <A extends { readonly id: string }, E, R, ER, RR>(
       if (claim.progress?.phase === "creating") {
         // An ownership commit can outlive a failed completion/abandon RPC. SQL may settle it,
         // but an active claim with no committed row never permits another provider operation.
-        const status = yield* (yield* OwnershipStore).allocationStatus(principal.tenantId, claim.progress.vmId).pipe(Effect.mapError(() => unavailable()));
+        const status = yield* (yield* OwnershipStore).allocationStatus(principal.tenantId, claim.progress.vmId).pipe(Effect.mapError(unavailable));
         if (status === "live" || status === "deleted") {
-          yield* limits.advance(principal.tenantId, scoped, { phase: "done", vmId: claim.progress.vmId }).pipe(Effect.mapError(() => unavailable()));
+          yield* limits.advance(principal.tenantId, scoped, { phase: "done", vmId: claim.progress.vmId }).pipe(Effect.mapError(unavailable));
           return yield* replay(claim.progress.vmId);
         }
       }
@@ -51,8 +51,11 @@ export const idempotent = <A extends { readonly id: string }, E, R, ER, RR>(
       break;
   }
   const resumeFrom = claim.state === "resume" ? claim.progress : null;
-  return yield* run(resumeFrom, scoped).pipe(
-    Effect.tap((vm) => limits.advance(principal.tenantId, scoped, { phase: "done", vmId: vm.id }).pipe(Effect.mapError(() => unavailable()))),
+  // The claim's lease is short and renewed while this request lives: if the isolate dies
+  // (deploy, eviction) the heartbeat stops and a same-key resend takes the claim over soon.
+  const heartbeat = limits.renew(principal.tenantId, scoped).pipe(Effect.delay(Duration.millis(IDEMPOTENCY_HEARTBEAT_MS)), Effect.forever);
+  return yield* Effect.acquireUseRelease(Effect.forkDaemon(heartbeat), () => run(resumeFrom, scoped), (fiber) => Fiber.interruptFork(fiber)).pipe(
+    Effect.tap((vm) => limits.advance(principal.tenantId, scoped, { phase: "done", vmId: vm.id }).pipe(Effect.mapError(unavailable))),
     Effect.tapError(() => limits.abandon(principal.tenantId, scoped)),
   );
 });

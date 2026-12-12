@@ -1,7 +1,8 @@
 import CmuxNextCompat
 public import CmuxNextDaemon
-import CmuxNextDesign
+public import CmuxNextDesign
 public import CmuxNextHome
+public import CmuxNextHomeModel
 public import Foundation
 import os
 
@@ -27,17 +28,13 @@ import os
 @MainActor
 public final class HomeDock {
     /// The page tab the dock holds: the Messages and Channels views of Home.
-    public static let page = "home-dock"
-    /// The page tab the dock held before the two views (hq-ec's `home-channels` page alone).
-    static let legacyPage = "home-channels"
-    /// Classic Home for one release (`labs.classicHome`): the top page, with the Chief tab in the
-    /// hidden home workspace. `CMUX_NEXT_CLASSIC_HOME=1` at launch selects it too (GUI tests of the
-    /// native Home). Both are read once, at the first read after launch (the settings file is applied
-    /// before any window or Home starts): a change takes effect after cmux restarts, so Home is
-    /// never half docked (the dock ensure runs only on connects; a live flip would leave the old
-    /// form's tabs and refuse Home's actions).
-    public static var classic: Bool { latched }
-    private static let latched: Bool = DesignSettings.shared.classicHome || classicAtLaunch
+    public static let page = WorkspaceModel.homeDockPage
+    /// Classic Home: the top page, with the Chief tab in the hidden home workspace. Only
+    /// `CMUX_NEXT_CLASSIC_HOME=1` at launch selects it (the GUI checks of the native Home,
+    /// scripts/cmux-next/home_classic.py); its Labs setting `labs.classicHome` is retired. Read once
+    /// at launch, so Home is never half docked (the dock ensure runs only on connects; a live flip
+    /// would leave the old form's tabs and refuse Home's actions).
+    public static var classic: Bool { classicAtLaunch }
     /// `CMUX_NEXT_CLASSIC_HOME=1` in the app's launch environment, read once.
     static let classicAtLaunch = ProcessInfo.processInfo.environment["CMUX_NEXT_CLASSIC_HOME"] == "1"
     public var isClassic: Bool { Self.classic }
@@ -60,6 +57,8 @@ public final class HomeDock {
     /// ever (``placeholderCheckedKey``), so a shell the person opens there later, works in and
     /// leaves at `~` is never closed on a reconnect or a later launch.
     private var placeholderChecked = false
+    /// The allow-tabs step waiting for the dock's resource ids (``allowTabsWhenIdentified``); read by tests.
+    private(set) var allowTabsWait: Task<Void, Never>?
     private let defaults: UserDefaults
     /// Set once the first launch with `pinned-dock-alone-v1` looked for the placeholder shell.
     static let placeholderCheckedKey = "cmuxNext.home.placeholderShellChecked"
@@ -81,29 +80,54 @@ public final class HomeDock {
         return nil
     }
 
-    /// Whether `pane` is in a left dock column with the agent chat role on `screen`.
-    static func isDocked(_ pane: PaneModel, on screen: ScreenModel) -> Bool {
-        dockColumn(pane, on: screen) != nil
+    /// Home's page tab is in its dock, where it stays (`dock.page_is_docked`).
+    public static func pageIsDocked(in home: WorkspaceModel) -> Bool {
+        dockRule("dock.page_is_docked", HomeRequest(home), fallback: false)
+    }
+
+    /// The wait of a dock move that was sent: true once the tree shows `home`'s page in its dock, nil while it waits.
+    /// A Home that went away (its window closed meanwhile) ends it with false: nothing will show that dock, and the
+    /// settle's move in flight would hold every pane action until relaunch.
+    static func dockMoveShown(_ home: WorkspaceModel?) -> Bool? {
+        guard let home else { return false }
+        return pageIsDocked(in: home) ? true : nil
+    }
+
+    /// Home shows from its saved state (launch-shell-first.md, piece 3): once `home`'s page is
+    /// mounted in its dock (called after an on-screen workspace's apply), `.home` is ready. The page
+    /// draws its list and last Chief from the Home cache, or its empty first frame on a first
+    /// install, and the Chief owner fills it in under it: the reveal never waits for the owner's
+    /// first page or the deadline. Classic Home keeps its first-page path. True when it marked.
+    /// `dock.reveal_when_docked`; the cheap checks first, since it runs after every apply.
+    @MainActor public static func revealWhenDocked(_ home: WorkspaceModel, reveal: LaunchReveal) -> Bool {
+        guard home.kind == "home", !reveal.isReady(.home) else { return false }
+        var request = HomeRequest(home)
+        request.classic = classic
+        guard dockRule("dock.reveal_when_docked", request, fallback: false) else { return false }
+        reveal.markReady(.home)
+        return true
     }
 
     /// One connect: the page tab in the home's left chat dock, and the home's Chief conversation
     /// tabs (tabs with a conversation source, which only Home creates there) gone, since the page
     /// shows the Chief conversation. Returns the step for `debug.home`; a failure is that step too
     /// (logged), so the Chief conversation's own setup still runs. Reads the home from the live
-    /// tree each time (it changes while this waits).
-    public func ensure(_ connection: DaemonConnection, store: DaemonStore, home: ResourceID, dock: Dock) async -> String {
+    /// tree each time (it changes while this waits). `settle` counts the dock move until the tree shows its dock.
+    public func ensure(_ connection: DaemonConnection, store: DaemonStore, home: ResourceID, settle: HomeDockSettle? = nil,
+                       dock: Dock) async -> String {
         let needs = [DaemonCapability.pageTabs.rawValue, DaemonCapability.dockColumnRole.rawValue, DaemonCapability.tabColumnRespawn.rawValue]
         guard needs.allSatisfy({ store.supports($0) }) else { return "no home dock: the daemon lacks page tabs, dock roles or column respawn" }
         guard !moveInFlight else { return "home dock move in flight" }
         do {
-            return try await ensureDock(connection, store: store, home: home, dock: dock)
+            return try await ensureDock(connection, store: store, home: home, settle: settle, dock: dock)
         } catch {
             logger.error("home dock: \(String(describing: error), privacy: .public)")
             return "home dock failed: \(String(describing: error))"
         }
     }
 
-    private func ensureDock(_ connection: DaemonConnection, store: DaemonStore, home: ResourceID, dock: Dock) async throws -> String {
+    private func ensureDock(_ connection: DaemonConnection, store: DaemonStore, home: ResourceID, settle: HomeDockSettle?,
+                            dock: Dock) async throws -> String {
         let workspace: @MainActor @Sendable () -> WorkspaceModel? = { store.workspaces.first { $0.resourceID == home } }
         guard let first = await shown(workspace) else { return "home workspace gone" }
         if Self.pageTab(in: first) == nil {
@@ -119,33 +143,30 @@ public final class HomeDock {
         }
         // The tree reports a just-created tab after its event.
         guard let placed = await shown({ workspace().flatMap(Self.pageTab(in:)) }), !Task.isCancelled else { return "page tab not shown" }
-        let chiefs = Set((workspace()?.screens ?? []).flatMap { screen in
-            screen.panes.flatMap { pane in pane.tabs.filter { Self.isChiefTab($0) || Self.isLegacyDockTab($0, in: pane, on: screen) } }
-        }.map(\.surface))
-        let docked = Self.isDocked(placed.pane, on: placed.screen)
-        // A daemon that keeps a lone pinned dock: the dock is pinned in the move, and nothing is
-        // left on its right (`pinned-dock-alone-v1`).
-        let alone = store.supports(DaemonCapability.pinnedDock.rawValue) && store.supports(DaemonCapability.pinnedDockAlone.rawValue)
-        // What stays on the dock's screen once the page and the Chief tabs leave it: an older
-        // daemon undocks a screen without a scrolling column, so there the move leaves a terminal.
-        let stays = placed.screen.panes.flatMap(\.tabs).contains { $0.surface != placed.tab.surface && !chiefs.contains($0.surface) }
-        if !chiefs.isEmpty, stays || !docked { try await connection.closeTabs(Array(chiefs), endTerminals: false) }
-        if docked {
+        // The Chief and legacy dock tabs to close, whether the page is docked, and what the move leaves (`dock.ensure_plan`).
+        let plan = dockRule("dock.ensure_plan", HomeRequest(workspace(), store: store), fallback: EnsurePlan(step: "gone"))
+        guard plan.step == "place" else { return "page tab not shown" }
+        let closeTabs = plan.closeTabs ?? [], alone = plan.alone ?? false
+        if !closeTabs.isEmpty { try await connection.closeTabs(closeTabs.map(SurfaceID.init(rawValue:)), endTerminals: false) }
+        if plan.docked == true {
             let pinned = try await pin(connection, store: store, workspace: workspace)
             let tabs = await allowTabsLogged(connection, store: store, workspace: workspace, fresh: pinned != nil)
             let cleared = alone ? try await closePlaceholder(connection, workspace: workspace) : nil
             let steps = [pinned, tabs, cleared].compactMap { $0 }
             return steps.isEmpty ? "home dock present" : steps.joined(separator: ", ")
         }
-        let respawn: SplitRespawn? = stays || alone ? nil : .terminal(SpawnOptions(workspace: workspace()?.key))
+        let respawn: SplitRespawn? = plan.respawnTerminal == true ? .terminal(SpawnOptions(workspace: workspace()?.key)) : nil
         moveInFlight = true
         defer { moveInFlight = false }
+        // The pane the page leaves may close: callers wait for the dock's pane until the tree shows it (HomeDockSettle).
+        settle?.moveSent()
         let moved = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
             dock(placed.tab, placed.pane, respawn, alone) { done.resume(returning: $0) }
         }
-        guard moved else { return "home dock move failed (see the app log)" }
         // Held until the tree shows the dock (or this run is cancelled), so a connect meanwhile reads it.
-        _ = await shown { workspace().flatMap(Self.pageTab(in:)).flatMap { Self.isDocked($0.pane, on: $0.screen) ? true : nil } }
+        if moved { _ = await shown { Self.dockMoveShown(workspace()) } }
+        settle?.moveLanded()
+        guard moved else { return "home dock move failed (see the app log)" }
         _ = try await pin(connection, store: store, workspace: workspace)
         _ = await allowTabsLogged(connection, store: store, workspace: workspace, fresh: true)
         return "home dock made"
@@ -158,14 +179,17 @@ public final class HomeDock {
     /// to do (pinned already, an older daemon, the dock not shown).
     private func pin(_ connection: DaemonConnection, store: DaemonStore,
                      workspace: @MainActor @Sendable () -> WorkspaceModel?) async throws -> String? {
-        guard store.supports(DaemonCapability.pinnedDock.rawValue),
-              let placed = workspace().flatMap(Self.pageTab(in:)),
-              let dock = Self.dockColumn(placed.pane, on: placed.screen)?.dock, !dock.isPinned else { return nil }
-        if placed.pane.tabs.first?.surface != placed.tab.surface {
+        let home = workspace()
+        guard let plan = dockRule("dock.pin_plan", HomeRequest(home, store: store), fallback: PinPlan?.none),
+              // The dock as the tree has it (its mode too), sent back pinned.
+              let dock = home?.screens.lazy.flatMap(\.columns).first(where: { $0.layout.paneIDs.contains { $0.rawValue == plan.pane } })?.dock
+        else { return nil }
+        let pane = PaneID(rawValue: plan.pane)
+        if plan.moveFirst {
             // The pinned tab is the column's first tab: the page goes first before the pin.
-            _ = try await connection.moveTab(placed.tab.surface, to: placed.pane.handle, index: 0)
+            _ = try await connection.moveTab(SurfaceID(rawValue: plan.surface), to: pane, index: 0)
         }
-        _ = try await connection.request(SetColumnDockRequest(pane: placed.pane.handle, dock: dock, pinned: true))
+        _ = try await connection.request(SetColumnDockRequest(pane: pane, dock: dock, pinned: true))
         return "home dock pinned"
     }
 
@@ -179,33 +203,73 @@ public final class HomeDock {
     /// ``allowTabs``, with a failure logged and returned as the step, so the rest of the connect
     /// (the placeholder check) still runs; the next connect tries again.
     private func allowTabsLogged(_ connection: DaemonConnection, store: DaemonStore,
-                                 workspace: @MainActor @Sendable () -> WorkspaceModel?, fresh: Bool) async -> String? {
+                                 workspace: @escaping @MainActor @Sendable () -> WorkspaceModel?, fresh: Bool) async -> String? {
+        await allowTabsLogged(store: store, workspace: workspace, fresh: fresh) { screen, pane in
+            try await connection.setColumnAllowsTabs(true, screen: screen, pane: pane)
+        }
+    }
+
+    /// The `column.update {allow_tabs: true}` of the dock column on `screen` holding `pane` (tests pass their own).
+    typealias AllowTabs = @Sendable (_ screen: ResourceID, _ pane: ResourceID) async throws -> Void
+
+    /// ``allowTabsLogged(_:store:workspace:fresh:)`` with the request as `allow`.
+    func allowTabsLogged(store: DaemonStore, workspace: @escaping @MainActor @Sendable () -> WorkspaceModel?, fresh: Bool,
+                         allow: @escaping AllowTabs) async -> String? {
         do {
-            return try await allowTabs(connection, store: store, workspace: workspace, fresh: fresh)
+            return try await allowTabs(store: store, workspace: workspace, fresh: fresh, allow: allow)
         } catch {
             logger.error("home dock allow_tabs: \(String(describing: error), privacy: .public)")
             return "home dock allow_tabs failed: \(String(describing: error))"
         }
     }
 
-    private func allowTabs(_ connection: DaemonConnection, store: DaemonStore,
-                           workspace: @MainActor @Sendable () -> WorkspaceModel?, fresh: Bool) async throws -> String? {
-        guard store.supports(DaemonCapability.pinnedDock.rawValue), fresh || !defaults.bool(forKey: Self.dockTakesTabsKey),
-              let placed = workspace().flatMap(Self.pageTab(in:)),
-              let dock = Self.dockColumn(placed.pane, on: placed.screen)?.dock else { return nil }
-        // A dock just pinned may not show its pin in the tree yet; the daemon has it (the pin replied).
-        if dock.allowsTabs, dock.isPinned {
+    private func allowTabs(store: DaemonStore, workspace: @escaping @MainActor @Sendable () -> WorkspaceModel?, fresh: Bool,
+                           allow: @escaping AllowTabs) async throws -> String? {
+        // This step (a connect's, or the wait's own) supersedes a wait for the ids.
+        allowTabsWait?.cancel()
+        allowTabsWait = nil
+        var request = HomeRequest(workspace(), store: store)
+        request.fresh = fresh
+        request.dockTakesTabs = defaults.bool(forKey: Self.dockTakesTabsKey)
+        let plan = dockRule("dock.allow_tabs_plan", request, fallback: AllowTabsPlan(action: "none"))
+        switch plan.action {
+        case "record":
+            // A dock just pinned may not show its pin in the tree yet; the daemon has it (the pin replied).
             defaults.set(true, forKey: Self.dockTakesTabsKey)
             return nil
-        }
-        guard let screen = placed.screen.resourceID, let pane = placed.pane.resourceID else {
-            // The key stays unset, so the next connect tries again.
-            logger.error("home dock allow_tabs: the tree has no resource id for the dock's screen or pane yet")
+        case "waitForIds":
+            // The step runs again when the tree first reports the ids (FC-1: it waited for the next connect, and the
+            // dock took no tab for the whole launch). Event-driven: the store's records, no timer.
+            allowTabsWhenIdentified(store: store, workspace: workspace, fresh: fresh, allow: allow)
             return "home dock allow_tabs waits for resource ids"
+        case "allow":
+            guard let screen = plan.screen, let pane = plan.pane else { return nil }
+            try await allow(ResourceID(rawValue: screen), ResourceID(rawValue: pane))
+            defaults.set(true, forKey: Self.dockTakesTabsKey)
+            return "home dock takes tabs"
+        default:
+            return nil
         }
-        try await connection.setColumnAllowsTabs(true, screen: screen, pane: pane)
-        defaults.set(true, forKey: Self.dockTakesTabsKey)
-        return "home dock takes tabs"
+    }
+
+    /// Runs the allow-tabs step again once Home's page is in a dock whose screen and pane have their resource ids, or
+    /// stops when the page is gone. One wait at a time: a later step (a connect) replaces it.
+    private func allowTabsWhenIdentified(store: DaemonStore, workspace: @escaping @MainActor @Sendable () -> WorkspaceModel?,
+                                         fresh: Bool, allow: @escaping AllowTabs) {
+        allowTabsWait?.cancel()
+        // task-owner: `allowTabsWait`, replaced by the next step and ended when the ids come or the page goes;
+        // event-driven (Observation of the store's records), no timer.
+        allowTabsWait = Task { [weak self] in
+            let identified: @MainActor @Sendable () -> Bool? = {
+                dockRule("dock.ids_ready", HomeRequest(workspace()), fallback: Bool?.some(false))
+            }
+            // `self?.shown` holds this HomeDock across the await on purpose: a window Home makes a HomeDock per connect
+            // (`WindowHomes.ensureDock`) and keeps none, so the wait is what keeps it until the ids come or the page goes.
+            guard await self?.shown(identified) == true, !Task.isCancelled, let self else { return }
+            allowTabsWait = nil // the step below must not cancel the task it runs in
+            let step = await allowTabsLogged(store: store, workspace: workspace, fresh: fresh, allow: allow)
+            logger.notice("home dock allow_tabs once identified: \(step ?? "nothing to do", privacy: .public)")
+        }
     }
 
     /// A home restored from before `pinned-dock-alone-v1` kept the terminal the dock move left on
@@ -214,55 +278,17 @@ public final class HomeDock {
     /// alone; a column with anything real in it is kept as it was. Never again after that check.
     func closePlaceholder(_ connection: DaemonConnection,
                           workspace: @MainActor @Sendable () -> WorkspaceModel?) async throws -> String? {
-        guard !placeholderChecked, !defaults.bool(forKey: Self.placeholderCheckedKey),
-              let placed = workspace().flatMap(Self.pageTab(in:)) else { return nil }
+        var request = HomeRequest(workspace())
+        request.checked = placeholderChecked
+        request.checkedEver = defaults.bool(forKey: Self.placeholderCheckedKey)
+        request.home = NSHomeDirectory()
+        let plan = dockRule("dock.placeholder_plan", request, fallback: PlaceholderPlan(markChecked: false, close: nil))
+        guard plan.markChecked else { return nil }
         placeholderChecked = true
         defaults.set(true, forKey: Self.placeholderCheckedKey)
-        guard let shell = Self.placeholderShell(on: placed.screen, home: NSHomeDirectory()) else { return nil }
-        _ = try await connection.closeTabs([shell.surface], endTerminals: true)
+        guard let shell = plan.close else { return nil }
+        _ = try await connection.closeTabs([SurfaceID(rawValue: shell)], endTerminals: true)
         return "home placeholder shell closed"
-    }
-
-    /// The one tab right of the Home dock on `screen` when it is a placeholder shell, else nil.
-    static func placeholderShell(on screen: ScreenModel, home: String) -> TabModel? {
-        let dockPanes = Set(screen.columns.filter { $0.dock != nil }.flatMap(\.layout.paneIDs))
-        guard screen.columns.contains(where: { $0.dock?.isPinned == true }) else { return nil }
-        let right = screen.panes.filter { !dockPanes.contains($0.handle) }.flatMap(\.tabs)
-        guard right.count == 1, let tab = right.first, isPlaceholderShell(tab, home: home) else { return nil }
-        return tab
-    }
-
-    /// A shell nobody used: a live local terminal at a prompt in the home folder, unnamed, with no
-    /// agent, program status, running command, unread mark or keep-layout record, titled by its
-    /// folder ("~"). It is what the dock move left on Home's right before `pinned-dock-alone-v1`.
-    static func isPlaceholderShell(_ tab: TabModel, home: String) -> Bool {
-        guard tab.kind == .pty, !tab.dead, tab.name == nil, tab.agent == nil, tab.agentSession == nil,
-              tab.commandSinceMs == nil, tab.programStatus.isEmpty, tab.relaunch == nil, tab.remote == nil,
-              !tab.showsUnread, !tab.pinned, tab.tabGroup == nil else { return false }
-        let folder = home.hasSuffix("/") ? String(home.dropLast()) : home
-        // A shell whose folder is unknown is not known to be the placeholder.
-        let atHome = tab.cwd.map { $0 == folder || $0 == folder + "/" } ?? false
-        let title = tab.title.trimmingCharacters(in: .whitespaces)
-        return atHome && (title.isEmpty || title == "~" || title == folder)
-    }
-
-    /// The left chat dock column holding `pane` on `screen`, if any.
-    static func dockColumn(_ pane: PaneModel, on screen: ScreenModel) -> ColumnSnapshot? {
-        screen.columns.first { column in
-            column.dock?.edge == .left && column.dock?.role == .agentChat && column.layout.paneIDs.contains(pane.handle)
-        }
-    }
-
-    /// A Chief conversation tab: a conversation tab whose source is a conversation (not a page or
-    /// an agent session). In the home workspace only Home makes them (`new-conversation-tab`).
-    public static func isChiefTab(_ tab: TabModel) -> Bool {
-        tab.kind == .conversation && tab.page == nil && tab.agentSession == nil && tab.snapshot.conversation?.conversation != nil
-    }
-
-    /// The old dock's `home-channels` page tab (before the switch): only one in the left chat dock,
-    /// so a Channels tab the person opened on the right stays.
-    static func isLegacyDockTab(_ tab: TabModel, in pane: PaneModel, on screen: ScreenModel) -> Bool {
-        tab.page == legacyPage && isDocked(pane, on: screen)
     }
 
     /// The first non-nil value of `read`, observed; nil when cancelled first.
@@ -280,7 +306,7 @@ public final class HomeDock {
         shown(view.mode)
         // task-owner: the dock view (cancelled by its close()); event-driven (Observation)
         view.tasks.append(Task { [weak view] in
-            for await enabled in ObservationStream({ DesignSettings.shared.homeChannelsEnabled }) where !enabled {
+            for await enabled in ObservationStream({ HomeTunables.peopleMessaging.value && DesignSettings.shared.homeChannelsEnabled }) where !enabled {
                 guard let view else { return }
                 // Not only when Channels shows now: a switch to it in flight lands first, then this one (in order).
                 view.switchTo(.messages)
@@ -292,7 +318,7 @@ public final class HomeDock {
     /// app's own daemon connection, with no workspace (the home workspace). The daemon picks the
     /// pane and the tab; nothing is decided here. Other schemes open nothing, as before.
     public func openLink(_ url: URL, on connection: DaemonConnection?) {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+        guard dockRule("dock.opens_link", ["scheme": url.scheme], fallback: false) else { return }
         guard let connection else {
             logger.error("home link: no daemon connection")
             return
@@ -303,6 +329,60 @@ public final class HomeDock {
             do { try await WorkspaceOpenURLClient(connection).openOnHome(url.absoluteString) } catch {
                 logger.error("home link: workspace.open_url: \(String(describing: error), privacy: .public)")
             }
+        }
+    }
+
+    /// The request of the `dock.*` Home ops: the home's tree and the flags each plan reads.
+    nonisolated struct HomeRequest: Encodable {
+        nonisolated struct Capabilities: Encodable {
+            var pinnedDock = false
+            var pinnedDockAlone = false
+        }
+
+        var workspace: DockWorkspace?
+        var capabilities = Capabilities()
+        var fresh = false
+        var dockTakesTabs = false
+        var checked = false
+        var checkedEver = false
+        var home = ""
+        var classic = false
+        var ready = false
+    }
+
+    private nonisolated struct EnsurePlan: Decodable {
+        var step: String
+        var closeTabs: [UInt64]?
+        var docked: Bool?
+        var alone: Bool?
+        var respawnTerminal: Bool?
+    }
+
+    private nonisolated struct PinPlan: Decodable {
+        var moveFirst: Bool
+        var surface: UInt64
+        var pane: UInt64
+    }
+
+    private nonisolated struct AllowTabsPlan: Decodable {
+        var action: String
+        var screen: String?
+        var pane: String?
+    }
+
+    private nonisolated struct PlaceholderPlan: Decodable {
+        var markChecked: Bool
+        var close: UInt64?
+    }
+}
+
+extension HomeDock.HomeRequest {
+    /// The request for `home` (none: the workspace is gone), with the daemon's dock capabilities when `store` is given.
+    @MainActor init(_ home: WorkspaceModel?, store: DaemonStore? = nil) {
+        workspace = home.map(DockWorkspace.init)
+        if let store {
+            capabilities = Capabilities(pinnedDock: store.supports(DaemonCapability.pinnedDock.rawValue),
+                                        pinnedDockAlone: store.supports(DaemonCapability.pinnedDockAlone.rawValue))
         }
     }
 }

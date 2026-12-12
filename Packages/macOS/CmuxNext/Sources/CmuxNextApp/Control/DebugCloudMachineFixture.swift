@@ -1,11 +1,13 @@
 #if DEBUG
 import AppKit
 import CmuxNextActions
+import struct CmuxNextDaemon.DaemonChurnFixture
 import CmuxNextDesign
+import CmuxNextRemote
 import CmuxNextSettings
 import CmuxNextSidebar
 
-/// `debug.cloud_machine_fixture {sidebar?, fill?, menu?, folder?, name?, window?}` (DEBUG builds, captures of a Cloud
+/// `debug.cloud_machine_fixture {sidebar?, fill?, menu?, folder?, name?, status?, detail?, window?}` (DEBUG builds, captures of a Cloud
 /// machine's right-click menu). A capture slot is signed out of cmux Cloud and has no Cloud machine,
 /// so a Cloud machine header's menu there hides every row that needs `cloudWorkspace` (its Tools
 /// folder's Apply Machine Config and Deliver Secrets among them), and no menu change could show a
@@ -18,6 +20,8 @@ import CmuxNextSidebar
 /// - `fill: true`: the window takes its screen's visible height, at its own width (a folder of 20
 ///   rows is taller than the default window, and a capture is cut to the window). Its own step, so
 ///   the header is laid out at the new size before `menu`.
+/// - `backend: true`: Cloud reads as reachable though the build has no Cloud backend or client
+///   (``CloudService/debugBackendFixture``), so signed-out Cloud rows show their sign-in state; `false` ends it.
 /// - `menu: true`: a right-click on that header (`debug.mouse`), so its menu opens as the person's
 ///   does (`SidebarContextMenus.machineMenu`).
 /// - `folder: "Tools"`: with that menu open, types the folder's title (the menu's type-select) and
@@ -26,25 +30,40 @@ import CmuxNextSidebar
 /// Answers the machine id, whether the registry holds `cloudWorkspace`, and the header's frame.
 @MainActor
 enum DebugCloudMachineFixture {
-    /// The fixture machine's id when the call names none.
-    static let defaultName = "demo-cloud"
+    static let defaultName = "demo-cloud" // the fixture machine's id when the call names none
 
-    /// The app services whose `cloudContextDidChange` keeps `cloudWorkspace` (AppServices+Cloud): one
-    /// app's, never another's (tests build their own). Only ``seed(_:_:)`` changes it, and this whole
-    /// type is DEBUG only, so a Release build never holds it.
-    private static var holders: Set<ObjectIdentifier> = []
-
-    static func holdsCloudWorkspace(_ services: AppServices) -> Bool { holders.contains(ObjectIdentifier(services)) }
+    /// A capture's status name (``SidebarMachine/Status/init(fixtureName:)``); none names `connected`.
+    static func parseStatus(_ raw: String?) -> SidebarMachine.Status? { if let raw { SidebarMachine.Status(fixtureName: raw) } else { .connected } }
 
     /// Holds (or, `false`, drops) `cloudWorkspace` in `services`' registry context, as a Cloud machine's
-    /// active workspace does, without a session or a sign-in.
+    /// active workspace does, without a session or a sign-in: only in that app's ``AppServices/DebugFixtures``, never
+    /// another's (tests build their own), and DEBUG only, so a Release build never holds it.
     static func seed(_ services: AppServices, _ on: Bool = true) {
-        if on { holders.insert(ObjectIdentifier(services)) } else { holders.remove(ObjectIdentifier(services)) }
         services.cloudContextDidChange()
     }
 
+    /// `debug.cloud_machine_fixture {churn: {machines?, flip?, from?, spans?}}`: ``DaemonChurnFixture``'s fixture SSH machines (no link), their rows passes.
+    static func churn(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
+        let fixture = { services.machines.ssh.filter { $0.daemon.store.registryID?.hasPrefix("s-churn-") == true } }, seeded = fixture().count
+        for index in seeded..<(seeded + max(0, params["machines"]?.intValue ?? 0)) {
+            guard let host = try? SSHHost(destination: SSHDestination(parsing: "bench@churn-\(index).invalid")).named("Churn \(index)") else { continue }
+            let session = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"), paths: SSHPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("cn-churn-\(index)", isDirectory: true)), environment: { [:] }, mainWork: services.mainWork)
+            services.machines.add(session); DaemonChurnFixture.seed(session.daemon.store, index: index)
+        }
+        let machines = fixture(), from = params["from"]?.intValue ?? 0
+        for step in 0..<max(0, params["flip"]?.intValue ?? 0) where !machines.isEmpty { DaemonChurnFixture.flip(machines[(from + step) % machines.count].daemon.store, index: (from + step) % machines.count) }
+        guard params["spans"]?.boolValue == true else { return ["machines": JSONValue(machines.count)] }
+        let passes = BenchSpans.end().filter { $0.name == "sidebar.pass" }; BenchSpans.begin()
+        return ["machines": JSONValue(machines.count), "passes": JSONValue(passes.count), "pass_ms": .number(passes.reduce(0) { $0 + $1.milliseconds })]
+    }
+
     static func show(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
+        if case .object(let churn)? = params["churn"] { return Self.churn(churn, services: services) }
         let name = params["name"]?.stringValue ?? defaultName
+        guard let status = parseStatus(params["status"]?.stringValue) else {
+            return .object(["error": .string("invalid cloud machine status: \(params["status"]?.stringValue ?? "")")])
+        }
+        let detail = params["detail"]?.stringValue
         let machine = MachineID(name)
         guard let controller = services.windows.controllers.first(where: { c in params["window"]?.stringValue.map { $0 == c.state.id } ?? true })
                 ?? services.windows.active else {
@@ -55,7 +74,7 @@ enum DebugCloudMachineFixture {
             // Machine headers are drawn only with a section per computer (`sidebar.groupByComputer`).
             DesignSettings.shared.sidebarSections.groupsByComputer = show
                 || (services.settings?.snapshot.sidebarSections ?? .defaults).groupsByComputer
-            sidebar.rows.fixture = show ? fixture(machine: machine, name: name) : nil
+            sidebar.rows.fixture = show ? fixture(machine: machine, name: name, status: status, detail: detail) : nil
             sidebar.container.sidebarView.renderNow()
             sidebar.container.layoutSubtreeIfNeeded()
             seed(services, show)
@@ -89,7 +108,7 @@ enum DebugCloudMachineFixture {
     }
 
     /// An open menu's keys for `title`: each letter (type-select), then the right arrow, down and up.
-    private static func folderKeys(_ title: String, window: NSWindow) -> [NSEvent] {
+    static func folderKeys(_ title: String, window: NSWindow) -> [NSEvent] {
         // ANSI key codes 0 to 47 by character (10 and 36 have none here).
         let codes = Array("asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.")
         var keys = title.lowercased().map { (String($0), UInt16(codes.firstIndex(of: $0) ?? 49), NSEvent.ModifierFlags()) }
@@ -105,9 +124,10 @@ enum DebugCloudMachineFixture {
 
     /// This Mac with one workspace, then the Cloud machine with one, so its header shows (one machine's
     /// header titles the list instead).
-    private static func fixture(machine: MachineID, name: String) -> [SidebarSection] {
+    private static func fixture(machine: MachineID, name: String, status: SidebarMachine.Status,
+                                detail: String?) -> [SidebarSection] {
         let local = SidebarMachine(id: .local, name: "This Mac", kind: .local)
-        let cloud = SidebarMachine(id: machine, name: name, kind: .cloud, status: .connected)
+        let cloud = SidebarMachine(id: machine, name: name, kind: .cloud, status: status, detail: detail)
         return [
             SidebarSection(kind: .machine(local), nodes: [.workspace(SidebarWorkspace(id: WorkspaceID("w-local"), machineID: .local, title: "cmux"))]),
             SidebarSection(kind: .machine(cloud), nodes: [.workspace(SidebarWorkspace(id: WorkspaceID("w-cloud"), machineID: machine, title: "api"))]),

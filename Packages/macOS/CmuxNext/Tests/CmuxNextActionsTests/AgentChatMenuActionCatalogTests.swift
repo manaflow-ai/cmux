@@ -13,6 +13,9 @@ struct AgentChatMenuActionCatalogTests {
         "agentPane.toggleMinimap",
         "agentPane.revealCwdInFinder",
         "agentPane.openCwdInTerminal",
+        "agentPane.openCwdInEditor",
+        "agentPane.openCwdInApp",
+        "agentPane.copyCwdPath",
     ]
 
     @Test func menuActionsArePaletteCliAndMcpRows() throws {
@@ -30,6 +33,18 @@ struct AgentChatMenuActionCatalogTests {
     @Test func menuActionIDsDoNotDuplicateAnExistingCatalogRow() {
         let ids = ActionCatalog.all.map(\.id.rawValue)
         #expect(Set(ids).count == ids.count)
+    }
+
+    @Test func newChatCatalogSharesDestinationArgumentsAndPaletteKeyword() throws {
+        let chat = try #require(ActionCatalog.all.first { $0.id.rawValue == "palette.newAgentChat" })
+        #expect(chat.cliName == "agent new-chat")
+        #expect(chat.arguments.map(\.name) == ["cwd", "harness", "model", "host"])
+        #expect(chat.keywords.contains("acpmux"))
+        let on = try #require(ActionCatalog.all.first { $0.id.rawValue == "palette.newAgentChatOn" })
+        #expect(on.title.contains("New Agent Chat on"))
+        #expect(on.arguments.map(\.name) == ["host"])
+        #expect(on.surfacePlan.cli?.isOffered == false)
+        #expect(on.surfacePlan.mcp?.isOffered == false)
     }
 
     @Test func pageMenuActionsGrantViewChangePermissionToCliAndMCPScopes() throws {

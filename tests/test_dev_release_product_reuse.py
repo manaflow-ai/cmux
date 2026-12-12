@@ -20,6 +20,10 @@ import unittest.mock
 import zipfile
 from pathlib import Path
 
+import sys as _step_sys  # noqa: E402
+from pathlib import Path as _StepPath  # noqa: E402
+_step_sys.path.insert(0, str(_StepPath(__file__).resolve().parent))  # tests/cmux_next_step_text.py
+from cmux_next_step_text import inline_steps  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import dev_release_product_reuse as reuse  # noqa: E402
@@ -187,16 +191,60 @@ class Lookup(unittest.TestCase):
         reuse.check_manifest(manifest, KEY, 9)
         self.assertEqual((manifest["origin"], manifest["compiled_run_id"]), ("reused", 3))
         self.assertEqual(manifest["archive_sha256"], hashlib.sha256(APP).hexdigest())
+        self.assertNotIn("swift_mode", manifest, "no mode passed, none recorded")
+
+    def test_a_record_keeps_the_resolved_swift_mode_beside_the_requested_one(self):
+        # #26999: the key prints swift_mode=auto, so an auto-singlefile and an auto-wholemodule compile shared
+        # one key and a report could not tell them apart. The receipt keeps both; the key keeps `auto`.
+        archive = Path(self.tmp.name) / f"cmux-next-dev-daily-unsigned-{SHA}.app.zip"
+        archive.write_bytes(APP)
+        manifest_path = Path(self.tmp.name) / "manifest.json"
+        out = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "9"}), unittest.mock.patch("sys.stdout", out):
+            code = reuse.main(["record", "--key", KEY, "--sha", SHA, "--archive", str(archive),
+                               "--out", str(manifest_path), "--swift-mode", "wholemodule",
+                               "--swift-mode-requested", "auto"])
+        self.assertEqual(code, 0)
+        manifest = json.loads(manifest_path.read_text())
+        self.assertEqual((manifest["swift_mode"], manifest["swift_mode_requested"]), ("wholemodule", "auto"))
+        self.assertEqual(manifest["key"], KEY, "the key is the one the lookup built, unchanged")
+        self.assertIn("swift_mode=wholemodule", out.getvalue())
+        # A value outside the modes is left out, and never fails the record.
+        args = reuse.argparse.Namespace(key=KEY, sha=SHA, archive=str(archive), out=str(manifest_path),
+                                        reused_from_run="", reused_from_sha="", compiled_run="",
+                                        swift_mode="fast", swift_mode_requested="")
+        with unittest.mock.patch("sys.stderr", io.StringIO()):
+            self.assertNotIn("swift_mode", reuse.record(args, {"GITHUB_RUN_ID": "9"}))
+
+    def test_a_hit_carries_its_sources_resolved_mode_into_outputs_and_summary(self):
+        run, record, files, product = setup(7)
+        manifest = json.loads(zipfile.ZipFile(io.BytesIO(files["record-7"])).read("manifest.json"))
+        manifest.update(swift_mode="wholemodule", swift_mode_requested="auto")
+        files["record-7"] = zip_bytes({"manifest.json": json.dumps(manifest).encode()})
+        result = self.lookup(fake((run, record, files, product)))
+        self.assertEqual((result["swift_mode"], result["swift_mode_requested"]), ("wholemodule", "auto"))
+        summary = Path(self.tmp.name) / "summary.md"
+        with unittest.mock.patch("sys.stderr", io.StringIO()):
+            reuse.summarize(result, KEY, str(summary))
+        self.assertIn("swift_mode auto -> wholemodule", summary.read_text())
+        # A record from before the field reads as empty, and the summary says nothing about the mode.
+        old = self.lookup(fake(setup(8)))
+        self.assertEqual(old["swift_mode"], "")
+        self.assertEqual(reuse.swift_mode_note("", ""), "")
+        self.assertEqual(reuse.swift_mode_note("singlefile", "singlefile"), "singlefile")
 
 
 class Workflows(unittest.TestCase):
     def test_only_the_dev_release_compile_reuses_a_product(self):
         for workflow in (ROOT / ".github/workflows").glob("*.y*ml"):
+            if workflow.name == "ci-guards.yml":
+                # The guard harness names this test in its own command; that is not a product reuse consumer.
+                continue
             text = workflow.read_text()
             uses = "dev_release_product_reuse.py" in text or "cmux-next-dev-release-product-" in text
             with self.subTest(workflow=workflow.name):
                 self.assertEqual(uses, workflow.name == "cmux-next.yml")
-        text = (ROOT / ".github/workflows/cmux-next.yml").read_text()
+        text = inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text())
         job = text[text.index("\n  cmux-scheme-compile:\n"):text.index("\n  crash-ends-app:\n")]
         # The landing compile (push only, through dev-landing-place) looks up the same key.
         landing = text[text.index("\n  dev-landing-place:\n"):text.index("\n  request-cmux-next-dev-publish:\n")]
@@ -208,26 +256,38 @@ class Workflows(unittest.TestCase):
         condition = lookup.splitlines()[1]
         self.assertIn("refs/heads/feat-cmux-next", condition)
         self.assertNotIn("pull_request", condition)
-        # A skipped step only ever skips on a dev_daily run; push runs compile Debug with them.
+        # A skipped step only ever skips on a dev_daily run; push runs compile Debug with them. A step
+        # that runs on a dev_daily run alone (the Blacksmith compile cache) may skip on a hit too.
         for line in job.splitlines():
             if "steps.dev-product.outputs.hit != 'true'" in line and line.strip().startswith("if:"):
+                if line.strip().startswith("if: ${{ inputs.dev_daily == true && "):
+                    continue
                 self.assertIn("inputs.dev_daily != true ||", line)
 
     def test_an_unset_switch_leaves_reuse_on(self):
         # An unset variable is null in an expression, and null == '0' is true (both coerce to the
         # number 0): a bare `vars.X == '0'` switched reuse off for every run. Compare its string form.
         import re
-        text = (ROOT / ".github/workflows/cmux-next.yml").read_text()
+        text = inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text())
         job = text[text.index("\n  cmux-scheme-compile:\n"):text.index("\n  crash-ends-app:\n")]
         lookup = job[job.index("id: dev-product\n"):job.index("      - name: Fetch the same-tree cmux-tui")]
         self.assertIn("format('{0}', vars.CI_NEXT_DEV_PRODUCT_REUSE) == '0'", lookup)
         self.assertEqual(re.findall(r"(?<!')vars\.[A-Z0-9_]+\s*==\s*'[0-9]", lookup), [])
 
+    def test_both_record_steps_pass_the_resolved_swift_mode(self):
+        text = inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text())
+        self.assertEqual(text.count("dev_release_product_reuse.py record"), 2)
+        for compile_id in ("compile-cmux-next-dev-release", "compile"):
+            with self.subTest(compile=compile_id):
+                self.assertIn("steps.dev-product.outputs.hit == 'true' && steps.dev-product.outputs.swift_mode || "
+                              f"steps.{compile_id}.outputs.swift_mode", text)
+        self.assertEqual(text.count('--swift-mode "$SWIFT_MODE" --swift-mode-requested "$SWIFT_MODE_REQUESTED"'), 2)
+
     def test_every_variable_the_compile_step_reads_is_keyed(self):
         # The workflow file is keyed, but a repository variable's value is not in it: one that changes
         # the build (the Swift compilation mode) must be passed to the key by the lookup step.
         import re
-        text = (ROOT / ".github/workflows/cmux-next.yml").read_text()
+        text = inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text())
         job = text[text.index("\n  cmux-scheme-compile:\n"):text.index("\n  crash-ends-app:\n")]
         lookup = job[job.index("id: dev-product\n"):job.index("      - name: Fetch the same-tree cmux-tui")]
         compile_step = job[job.index("id: compile-cmux-next-dev-release\n"):job.index("      - name: Upload DEV daily compile timing")]

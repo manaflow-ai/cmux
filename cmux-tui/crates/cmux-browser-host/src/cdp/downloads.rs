@@ -7,6 +7,7 @@
 use super::driver::{CdpDriver, INTERNAL_TIMEOUT, Inner};
 use super::state::{Applied, State};
 use crate::protocol::{DriverError, DriverEvent, required_str, timeout_of};
+use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
@@ -50,7 +51,7 @@ impl Downloads {
 
 fn event(name: &str, target_id: &str, payload: Value) -> DriverEvent {
     let mut payload = payload;
-    payload["targetId"] = json!(target_id);
+    payload.set("targetId", json!(target_id));
     DriverEvent { name: name.to_owned(), payload }
 }
 
@@ -180,41 +181,5 @@ impl CdpDriver {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn begin(state: &mut State, guid: &str) {
-        let mut applied = Applied::default();
-        state.download_event(
-            "Browser.downloadWillBegin",
-            &json!({"guid": guid, "frameId": "T", "url": "u", "suggestedFilename": "f"}),
-            &mut applied,
-        );
-    }
-
-    #[test]
-    fn finished_downloads_are_bounded_and_running_ones_kept() {
-        let mut state = State::default();
-        state.tabs.insert(
-            "T".into(),
-            super::super::state::TabState::new("s".into(), "u".into(), String::new(), None),
-        );
-        state.downloads.dir = Some(PathBuf::from("/d"));
-        begin(&mut state, "running");
-        for i in 0..KEPT_FINISHED + 10 {
-            let guid = format!("g{i}");
-            begin(&mut state, &guid);
-            let mut applied = Applied::default();
-            state.download_event(
-                "Browser.downloadProgress",
-                &json!({"guid": guid, "state": "completed"}),
-                &mut applied,
-            );
-            assert_eq!(applied.events[0].payload["path"], format!("/d/{guid}"));
-        }
-        begin(&mut state, "last");
-        assert!(state.downloads.entries.len() <= KEPT_FINISHED + 2);
-        assert!(state.downloads.get("running").is_some());
-        assert!(state.downloads.get("g0").is_none());
-    }
-}
+#[path = "downloads_tests.rs"]
+mod tests;

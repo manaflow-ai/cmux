@@ -16,11 +16,13 @@ public final class LiveFeed: FeedActions {
         public var workspaceID: String
         public var tabID: String
         public var workspaceTitle: String
+        public var tabTitle: String
 
-        public init(workspaceID: String, tabID: String, workspaceTitle: String) {
+        public init(workspaceID: String, tabID: String, workspaceTitle: String, tabTitle: String = "") {
             self.workspaceID = workspaceID
             self.tabID = tabID
             self.workspaceTitle = workspaceTitle
+            self.tabTitle = tabTitle
         }
     }
 
@@ -38,6 +40,18 @@ public final class LiveFeed: FeedActions {
     private var askSessions: [String: String] = [:]
     /// Every open ask's kind, by Feed item id.
     private var askKinds: [String: WorkspaceTab.WaitingFor] = [:]
+    /// Each finished turn's whole reply, by Feed item id, read from the session's
+    /// transcript (`LiveFeed+FullReply.swift`): a session summary's `preview` is only
+    /// its first 160 characters with the line breaks flattened. Empty: read, and none found.
+    var fullReplies: [String: String] = [:]
+    /// The transcript read of each turn item whose reply is being read (one per item).
+    var replyReads: [String: Task<Void, Never>] = [:]
+    /// Whether finished turns become Feed cards (each reading its whole reply) and a connect
+    /// reads the Mac's history of them. Off while the Feed is hidden (``FeedGate``, read live):
+    /// those cards show nowhere else. Asks are kept either way (``waitingFor``, their answers).
+    var cards: Bool { cardsOverride ?? FeedGate.isEnabled() }
+    /// A fixed answer for ``cards`` (tests, a coordinator that names one).
+    var cardsOverride: Bool?
 
     /// Whether `itemID` is an ask this feed put in the Feed (its Mac answers it).
     func owns(_ itemID: String) -> Bool { askSessions[itemID] != nil }
@@ -93,12 +107,22 @@ public final class LiveFeed: FeedActions {
                 for id in asks { askKinds[id] = nil }
                 for id in asks { store.resolveElsewhere(id, text: "Answered") }
             }
-            guard recordKind == "turn_result" else { return }
-            store.upsert(turnItem(session, fallbackKey: "\(seq)", at: now()), atTop: true)
+            guard recordKind == "turn_result", cards else { return }
+            let item = turnItem(session, fallbackKey: "\(seq)", at: now())
+            store.upsert(item, atTop: true)
+            readFullReply(of: item, sessionID: session.id, turnID: session.lastTurnID, through: seq)
         case .permissionResolved:
             break
         case .sessionsLoaded(let sessions):
             hydrate(sessions)
+        case .sessionsRead(let read):
+            // Read by id for a screen (MEM-CAP pins): not news, so no card; an ask answered
+            // elsewhere still resolves.
+            for session in read where session.pendingPermissions == 0 {
+                guard let asks = openAsks.removeValue(forKey: session.id) else { continue }
+                for id in asks { askKinds[id] = nil }
+                for id in asks { store.resolveElsewhere(id, text: "Answered") }
+            }
         }
     }
 
@@ -106,14 +130,31 @@ public final class LiveFeed: FeedActions {
     /// phone (or a new connection) would show an empty Feed while the Mac has
     /// history. Each session's last finished turn becomes its Feed item, with
     /// the same id a live `turn_result` uses, at the time the turn ended.
+    ///
+    /// A Mac with years of sessions must not turn each connect into one card and
+    /// one transcript read per session: only the newest `FeedStore.memoryLimit`
+    /// turns become cards, and only the newest `fullReplyReads` of those read
+    /// their whole reply (older cards keep the summary's preview).
     func hydrate(_ sessions: [AcpmuxSession]) {
-        let history = sessions.compactMap { session -> FeedItem? in
+        guard cards else { return }
+        let turns = sessions.compactMap { session -> (FeedItem, AcpmuxSession)? in
             guard session.lastTurnStatus != nil, let turnID = session.lastTurnID else { return nil }
-            return turnItem(session, fallbackKey: turnID, at: session.lastTurnEndedAt ?? session.updatedAt ?? now())
+            return (turnItem(session, fallbackKey: turnID, at: session.lastTurnEndedAt ?? session.updatedAt ?? now()), session)
         }
-        log.info("feed history \(history.count, privacy: .public) turns")
-        store.mergeHistory(history)
+        .sorted { $0.0.createdAt > $1.0.createdAt }
+        .prefix(FeedStore.memoryLimit)
+        log.info("feed history \(turns.count, privacy: .public) of \(sessions.count, privacy: .public) sessions")
+        store.mergeHistory(turns.map(\.0))
+        // Replies of cards no longer in the Feed are let go.
+        let shown = Set(store.items.map(\.id))
+        fullReplies = fullReplies.filter { shown.contains($0.key) }
+        for (item, session) in turns.prefix(Self.fullReplyReads) where shown.contains(item.id) {
+            readFullReply(of: item, sessionID: session.id, turnID: session.lastTurnID, through: session.lastSeq)
+        }
     }
+
+    /// How many of the newest turn cards read their whole reply on a read of the Mac.
+    static let fullReplyReads = 40
 
     /// A finished turn's item: keyed by the turn (live and history agree).
     func turnItem(_ session: AcpmuxSession, fallbackKey: String, at date: Date) -> FeedItem {
@@ -124,9 +165,11 @@ public final class LiveFeed: FeedActions {
         let failure = failed ? session.lastTurnError.map {
             TurnFailureCopy(message: $0, harness: session.harness, harnessName: DaemonTree.agentName(session.harness)).sentence
         } : nil
-        let markdown = failure ?? session.preview.flatMap { $0.isEmpty ? nil : $0 }
+        let id = "turn-\(session.id)-\(session.lastTurnID ?? fallbackKey)"
+        // The whole reply once read; until then the preview stands in for it.
+        let markdown = failure ?? fullReplies[id].flatMap { $0.isEmpty ? nil : $0 } ?? session.preview.flatMap { $0.isEmpty ? nil : $0 }
             ?? (failed ? "The turn failed." : stopped ? "Stopped." : "Finished.")
-        var item = item(id: "turn-\(session.id)-\(session.lastTurnID ?? fallbackKey)", kind: failed ? .failed : .response,
+        var item = item(id: id, kind: failed ? .failed : .response,
                         sessionID: session.id, session: session, markdown: markdown,
                         quote: session.lastPrompt.map { FeedItem.Quote($0) })
         item.createdAt = date
@@ -138,27 +181,54 @@ public final class LiveFeed: FeedActions {
         let harness = session?.harness ?? "agent"
         var item = FeedItem(
             id: id, kind: kind, workspaceID: place?.workspaceID ?? "", tabID: place?.tabID ?? sessionID,
-            agentName: session?.name.isEmpty == false ? session!.name : DaemonTree.agentName(harness), harness: harness,
+            // The agent ("Claude", "Codex"), as for a terminal agent's card: a session's name is an id
+            // acpmux or the Chief made ("claude-2", "optchat-sub-…-a12"), not who answered.
+            agentName: DaemonTree.agentName(harness), harness: harness,
             workspaceTitle: place?.workspaceTitle ?? (session?.cwd).map { ($0 as NSString).lastPathComponent } ?? "",
             markdown: markdown, quote: quote, createdAt: now()
         )
         item.macID = macID
+        item.tabTitle = place?.tabTitle ?? ""
         return item
     }
 
     // MARK: FeedActions
 
-    /// Pull to refresh: re-runs `_acpmux/watch` for the Mac's sessions, adds
-    /// any finished turns the Feed missed, resolves asks the Mac no longer
-    /// has, and reads each waiting session's open asks again.
+    /// Pull to refresh: reads the Mac's sessions, adds any finished turns the Feed missed,
+    /// resolves asks the Mac no longer has, and reads each waiting session's open asks again.
+    ///
+    /// The hub holds a capped set of chats (MEM-CAP, ``AcpmuxSessionCap``), so the waiting chats
+    /// are the Mac's pending set (``AcpmuxHub/pendingChats(timeout:)``) where it serves one, read
+    /// with its newest rows (``AcpmuxHub/newestChats(timeout:)``), not its whole list. A Mac that
+    /// serves no pending set is read whole (`_acpmux/watch`) as before.
     public func refresh() async throws {
         await terminal?.refresh()
         guard let hub else { throw AcpmuxConnection.RPCError(code: 0, message: "Not connected to your Mac", reason: nil) }
-        let watched = try await hub.request("_acpmux/watch", .object(["enabled": .bool(true)]))
-        let sessions = (watched["sessions"]?.arrayValue ?? []).compactMap(AcpmuxSession.init)
+        let sessions: [AcpmuxSession]
+        let byID: [String: AcpmuxSession]
+        // Asks the Feed held before any read: only these can be found answered by a capped read.
+        // An ask that arrives while a read is out is newer than what the read says.
+        let askedBefore = Set(openAsks.keys)
+        var readWhole = false
+        if let waiting = try await hub.pendingChats(timeout: .seconds(20)) {
+            // MEM-CAP: the newest rows and every waiting chat, not the whole list (30-38 MB from a
+            // Mac with 10,000 chats).
+            let newest = try await hub.newestChats(timeout: .seconds(20))
+            // The newest rows were read after the pending set: a chat in both is as they say (an
+            // ask answered between the two reads is answered).
+            byID = Dictionary((waiting + newest).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            // In list order: the Feed puts each ask above the ones read before it.
+            sessions = AcpmuxHub.seedOrder(Array(byID.values))
+        } else {
+            sessions = try await hub.wholeList("_acpmux/watch", ["enabled": .bool(true)], timeout: .seconds(20)).compactMap(AcpmuxSession.init)
+            byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            readWhole = true
+        }
         hydrate(sessions)
-        let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        for (sessionID, asks) in openAsks where (byID[sessionID]?.pendingPermissions ?? 0) == 0 {
+        // A capped read (the pending set, the newest rows) answers for the asks held before it,
+        // and only where the hub does not hold the chat as waiting now (its watch is newer).
+        for (sessionID, asks) in openAsks where (byID[sessionID]?.pendingPermissions ?? 0) == 0
+            && (readWhole || (askedBefore.contains(sessionID) && (hub.sessions[sessionID]?.pendingPermissions ?? 0) == 0)) {
             openAsks[sessionID] = nil
             for id in asks { askKinds[id] = nil }
             for id in asks { store.resolveElsewhere(id, text: "Answered") }
@@ -169,7 +239,7 @@ public final class LiveFeed: FeedActions {
                 "beforeSeq": .number(Double(session.lastSeq + 1)),
                 "limit": .number(200),
                 "kinds": .array([.string("permission_request"), .string("permission_decision")]),
-            ]))
+            ]), timeout: .seconds(20))
             for (permissionID, request) in Self.openRequests(page["events"]?.arrayValue ?? []) {
                 handle(.permissionPending(sessionID: session.id, permissionID: permissionID, request: request), sessions: byID)
             }

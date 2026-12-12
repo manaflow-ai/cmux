@@ -9,20 +9,24 @@ use optchat_chief::paths::{Paths, mux_home};
 
 const USAGE: &str = "optchat-chief host --daemon-socket PATH [--mux-home DIR]   run the Chief host (one per MUX_HOME)
 optchat-chief mcp [--socket PATH | --mux-home DIR]           stdio MCP server with zoom and date
+optchat-chief integrations list | add NAME|URL|-- CMD | signin NAME | remove NAME | tools NAME | call NAME TOOL [JSON] | serve
+                                                          the MCP connections of this build (in its acpmux home, shared with every Chief and agent)
 optchat-chief zoom ID N | date ID [--socket PATH | --mux-home DIR]  the memory tools as commands (harnesses without MCP)
 optchat-chief spawn \"task\" [\"task\" ...] | tell ID \"message\"     section 9's subagent tools as commands
 optchat-chief trace [--since 1h] [--turn ID] [--json] [--mux-home DIR]  the monitoring trace as a timeline
 optchat-chief workspace                                   the person's Home workspace now (panes, terminal tails, browsers)
 optchat-chief engine show | set [--harness H] [--model M] [--effort E] [--compactor-harness H] [--compactor-model M]
+optchat-chief brains [list] | migrate hermes [--from DIR] [--apply NAME|all]   open-source brains (hermes, openclaw): state, fallbacks, job import
 optchat-chief stats [--since 24h] [--json] [--mux-home DIR]      per turn, node and subagent: latency, tools, cache, cost
-optchat-chief usage [--since 7d] [--by chief|agent|model|harness|kind] [--top N] [--json] [--mux-home DIR]... [--chiefs]
+optchat-chief usage [--since 7d] [--by chief|agent|model|harness|kind|person] [--top N] [--json] [--mux-home DIR]... [--chiefs]
                                                           tokens, cost, cache hit and turn time over time (the usage ledger)
+optchat-chief usage export [--since 30d] [--until 0] [--person ID] [--json]   export local usage JSONL
 optchat-chief usage backfill [--force] [--mux-home DIR]   convert old traces into the usage ledger
 optchat-chief agents list | prompt NAME \"text\" | allow NAME [OPTION_ID] | deny NAME
 optchat-chief browse [--mux-home DIR] [--out FILE]          the whole memory as one HTML page
 optchat-chief import [--mux-home DIR] FILE                  append JSON lines {\"text\", \"kind\"?, \"date\"?} (host stopped)
 optchat-chief settings [show | set cache.ttl 5m|1h | set replies.thread auto|always|never | set show.afterReport true|false | set trace.full true|false
-                       | set cloud.autoPauseIdleSeconds N] [--mux-home DIR]
+                       | set subagents.showWorkspaces true|false | set cloud.autoPauseIdleSeconds N] [--mux-home DIR]
                                                            per-Chief settings (none of them makes the Chief ask before it acts)
 optchat-chief import-claude-code dry-run|write [--projects DIR] [--mux-home DIR] [--append-after-live]
                                                            Claude Code transcripts (default ~/.claude/projects) as messages;
@@ -41,7 +45,7 @@ optchat-chief pack list | status|login|wait|paste|share|logout|token|check|insta
 optchat-chief github status | login | wait [SECONDS] | pat FILE|- | mac | logout [--json] [--mux-home DIR]
                                                            this Chief's GitHub login (default: the Mac's gh): `pack ... github`
 Env: CMUX_DAEMON_SOCKET, MUX_HOME (~/.cmux/mux), MUX_AGENT_TOKEN_FILE,
-     OPTCHAT_CHIEF_HARNESS / MUX_HARNESS (claude-cr when acpmux has a configured CodeRouter route, else claude), OPTCHAT_COMPACTOR_HARNESS (the Chief's),
+     OPTCHAT_CHIEF_HARNESS / MUX_HARNESS (default claude), OPTCHAT_COMPACTOR_HARNESS (the Chief's),
      MUX_POLICY (approve-all), OPTCHAT_CHIEF_MODEL, ACPMUX_SOCKET / ACPMUX_HOME / ACPMUX_BIN,
      CMUX_SOCKET_PATH, OPTCHAT_ANTHROPIC_BASE_URL (compactor; the team subrouter)";
 
@@ -50,6 +54,17 @@ fn main() -> std::process::ExitCode {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `--version`: the crate version and, in a published build, the commit it
+    // was built from (the Cloud machine's updater smoke-runs a download with it).
+    if matches!(args.as_slice(), [a] if a == "--version" || a == "-V" || a == "version") {
+        match option_env!("OPTCHAT_CHIEF_BUILD_COMMIT") {
+            Some(commit) if !commit.is_empty() => {
+                println!("optchat-chief {} ({commit})", env!("CARGO_PKG_VERSION"));
+            }
+            _ => println!("optchat-chief {}", env!("CARGO_PKG_VERSION")),
+        }
+        return std::process::ExitCode::SUCCESS;
+    }
     // Agent memory parses its own arguments: note text keeps every word,
     // including the Chief's own flags below.
     if args.first().is_some_and(|a| a == "agent-memory") {
@@ -84,10 +99,20 @@ fn main() -> std::process::ExitCode {
             flags.words.get(3).cloned().unwrap_or_default(),
         );
         let home = home(&flags);
+        // The composition root of the launchers: this Chief home's store, the process's stdio.
+        let store_of =
+            |p: &optchat_chief::toolpacks::Pack| optchat_chief::toolpacks::store(&home, p);
         let out = if args[1] == "mcp" {
-            optchat_chief::toolpacks::serve_mcp(&home, &pack, &server)
+            optchat_chief::toolpacks::serve_mcp(
+                &home,
+                &pack,
+                &server,
+                &store_of,
+                Box::new(std::io::BufReader::new(std::io::stdin())),
+                Box::new(std::io::stdout()),
+            )
         } else {
-            optchat_chief::toolpacks::mcp_headers(&home, &pack, &server).map(|h| {
+            optchat_chief::toolpacks::mcp_headers(&home, &pack, &server, &store_of).map(|h| {
                 println!("{h}");
                 0
             })
@@ -147,6 +172,10 @@ fn main() -> std::process::ExitCode {
         if a == "--stop-host" {
             *a = "--stop-host=1".to_owned();
         }
+        // `memory import-from detect --exports`: a boolean too.
+        if a == "--exports" {
+            *a = "--exports=1".to_owned();
+        }
     }
     let mut flags = Flags::parse(&args);
     // `memory search --json` (and only there: `trace` and `stats` read their
@@ -159,6 +188,8 @@ fn main() -> std::process::ExitCode {
     }
     let code = match flags.words.first().map(String::as_str) {
         Some("host") => optchat_chief::host::run(&flags, started_ms),
+        // The machine's MCP connections (one store with cmux): list, add, sign in, call.
+        Some("integrations") => optchat_chief::mcp_hub::cli(&args[1..]),
         Some("mcp") => {
             let socket = flags.value("socket").map(PathBuf::from).unwrap_or_else(|| {
                 let home = flags
@@ -177,8 +208,10 @@ fn main() -> std::process::ExitCode {
             }
         }
         Some(
-            tool @ ("zoom" | "date" | "spawn" | "tell" | "peers" | "react" | "reply" | "send"
-            | "stop" | "sleep" | "remember" | "transcript" | "control" | "profile"
+            tool @ ("zoom" | "date" | "recall" | "follow_up" | "follow_ups" | "check_ins"
+            | "nothing" | "ask" | "memory_read" | "memory_write" | "memory_forget"
+            | "spawn" | "tell" | "peers" | "react" | "reply" | "send" | "stop" | "sleep"
+            | "watch" | "remember" | "transcript" | "control" | "automation" | "profile"
             | "chiefs" | "escalate-auth" | "escalate_auth" | "cloud-workspace"
             | "cloud_workspace"),
         ) => {
@@ -186,7 +219,9 @@ fn main() -> std::process::ExitCode {
                 .value("socket")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| Paths::new(&home(&flags)).tools_socket);
-            let args: Vec<&str> = flags.words.iter().skip(1).map(String::as_str).collect();
+            // The raw words: `--reply-to ID`, `--cwd DIR` and the other tool options
+            // are the tool's, not global flags (cli::tool_words).
+            let args = optchat_chief::cli::tool_words(&args);
             let call = match optchat_chief::tools::command(tool, &args) {
                 Ok(optchat_chief::tools::Command::Call(call)) => Ok(call),
                 Ok(optchat_chief::tools::Command::Help(usage)) => {
@@ -221,6 +256,50 @@ fn main() -> std::process::ExitCode {
                 1
             }
         },
+        Some("rights-hook") => {
+            // Claude Code's PreToolUse/PostToolUse hook of a Chief turn.
+            let phase = args.get(1).map(String::as_str).unwrap_or("");
+            let socket = flags.value("socket").map(std::path::PathBuf::from);
+            if let Some(socket) = socket {
+                let out = optchat_chief::rights::hook(phase, &socket, &mut std::io::stdin());
+                if !out.is_empty() {
+                    println!("{out}");
+                }
+            }
+            0
+        }
+        Some(verb @ ("rights" | "audit")) => {
+            // The table and the log of this Chief (`--mux-home` or MUX_HOME).
+            // Read here, not through `Flags`: a bare flag before it
+            // (`--json --mux-home X`) would take X as its value there, and
+            // the change would go to the default home's table.
+            let (home, words) = match optchat_chief::rights::split_mux_home(&args[1..]) {
+                Ok(split) => split,
+                Err(e) => {
+                    eprintln!("optchat-chief {verb}: {e}");
+                    return std::process::ExitCode::from(2);
+                }
+            };
+            let home = home.unwrap_or_else(optchat_chief::paths::mux_home);
+            let root = optchat_chief::paths::Paths::new(&home).root;
+            let owner =
+                std::env::var("OPTCHAT_CHIEF_OWNER").unwrap_or_else(|_| "user_local".to_owned());
+            let out = if verb == "rights" {
+                optchat_chief::rights::run(&words, &root, &owner)
+            } else {
+                optchat_chief::audit::run(&words, &root, &mut std::io::stdin())
+            };
+            match out {
+                Ok(out) => {
+                    println!("{out}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("optchat-chief {verb}: {e}");
+                    1
+                }
+            }
+        }
         Some("usage") => match optchat_chief::usage::run(&args[1..]) {
             Ok(out) => {
                 print!("{out}");
@@ -240,6 +319,18 @@ fn main() -> std::process::ExitCode {
                 eprintln!(
                     "chief workspace: this cmux session has no Home workspace (the cmux app makes it)"
                 );
+                1
+            }
+        },
+        // The open-source brains (brain_home.rs): their state, and the move of a brain's own
+        // jobs into cmux automations.
+        Some("brains") => match optchat_chief::brain_home::run(&flags) {
+            Ok(out) => {
+                print!("{out}");
+                0
+            }
+            Err(e) => {
+                eprintln!("optchat-chief brains: {e}");
                 1
             }
         },
@@ -310,15 +401,38 @@ fn main() -> std::process::ExitCode {
                         let file = paths.root.join("settings.json");
                         let mut s = optchat_chief::chief_settings::ChiefSettings::load(&file);
                         if let Some((key, value)) = set {
-                            use optchat_chief::chief_settings::{CACHE_TTL, parse_ttl};
+                            use optchat_chief::chief_settings::{
+                                CACHE_TTL, CONTACT, parse_contact, parse_ttl,
+                            };
                             match key {
                                 CACHE_TTL => s.cache_ttl = Some(parse_ttl(value)?),
+                                CONTACT => s.contact = parse_contact(value)?,
                                 optchat_chief::chief_settings::TRACE_FULL => {
                                     s.trace_full = optchat_chief::chief_settings::parse_bool(value)?
+                                }
+                                optchat_chief::chief_settings::CLOUD_AUTO_PAUSE => {
+                                    s.cloud_auto_pause =
+                                        optchat_chief::chief_settings::parse_bool(value)?
                                 }
                                 optchat_chief::chief_settings::CLOUD_AUTO_PAUSE_IDLE_SECONDS => {
                                     s.cloud_auto_pause_idle_secs =
                                         optchat_chief::chief_settings::parse_idle_secs(value)?
+                                }
+                                optchat_chief::chief_settings::SHOW_SUBAGENT_WORKSPACES => {
+                                    s.show_subagent_workspaces =
+                                        optchat_chief::chief_settings::parse_bool(value)?
+                                }
+                                optchat_chief::chief_settings::TRUST_AGENTS => {
+                                    s.trust_agents =
+                                        optchat_chief::chief_settings::parse_bool(value)?
+                                }
+                                optchat_chief::chief_settings::TRUSTED_AGENTS => {
+                                    s.trusted_agents =
+                                        optchat_chief::chief_settings::parse_trusted_agents(value)?
+                                }
+                                optchat_chief::chief_settings::RELAY_MCP_SERVERS => {
+                                    s.relay_mcp_servers =
+                                        optchat_chief::chief_settings::parse_mcp_servers(value)?
                                 }
                                 _ => return Err(format!("unknown setting {key:?}")),
                             }

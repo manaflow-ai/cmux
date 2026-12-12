@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use cmux_mobile_link::dial::{self, SessionEvents};
-use cmux_mobile_link::testing::{FakeOptions, FakeSignaling, TEST_RELAY_PORTS_START, TestTurn};
+use cmux_mobile_link::testing::{FakeOptions, FakeSignaling, TestTurn, is_test_relay};
 use cmux_mobile_link::{
     ChannelEvent, DialOptions, Lane, LaneState, LinkConfig, LinkPath, SignalingClient, TransportKind,
 };
@@ -110,6 +110,58 @@ async fn wireguard_with_an_older_peer_confirms_by_its_datagrams() {
             .await;
     assert_eq!(path, LinkPath::Direct);
     assert_eq!(binary, 0);
+}
+
+/// Tailscale only (PROTOCOL.md "Tailscale-only links"): plain TCP, no
+/// WireGuard, no ICE, no relay frame, and the input lane on a second
+/// connection. Loopback stands in for the tailnet here (`include_loopback`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tailnet_carries_the_link_over_plain_tcp() {
+    let (path, binary) = exercise(TransportKind::Tailnet, FakeOptions::default()).await;
+    assert_eq!(path, LinkPath::Direct);
+    assert_eq!(binary, 0);
+}
+
+/// A Mac with no tailnet address ends a Tailscale-only dial with the bye
+/// the app turns into "Tailscale is off on your Mac".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tailnet_to_a_mac_without_tailscale_fails_with_its_reason() {
+    let server = FakeSignaling::start(FakeOptions::default()).await;
+    let phone_id = uuid::Uuid::new_v4().to_string();
+    let mac_id = uuid::Uuid::new_v4().to_string();
+    let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
+    // The Mac answers without loopback, and a test host has no tailnet address.
+    let mac_task = tokio::spawn({
+        let mac = mac.clone();
+        async move {
+            while let Some(session) = mac.next_session().await {
+                let first = session.first;
+                let events = SessionEvents {
+                    backend: mac.events(),
+                    session_id: first.session_id.clone(),
+                    session: session.events,
+                };
+                let no_loopback = DialOptions { timeout: Duration::from_secs(5), ..DialOptions::default() };
+                let _ = dial::answer(&mac, first, events, &no_loopback, LinkConfig::default()).await;
+            }
+        }
+    });
+    if !cmux_mobile_link::dial::tailnet::tailnet_ips().is_empty() {
+        // A runner on a tailnet has one: the dial would reach it.
+        mac_task.abort();
+        return;
+    }
+    let phone = SignalingClient::connect(&server.base_url, "user:alice", "team", &phone_id).await.unwrap();
+    let error = dial::connect(&phone, &mac_id, TransportKind::Tailnet, &options(), LinkConfig::default())
+        .await
+        .err()
+        .expect("no tailnet on the Mac");
+    assert_eq!(
+        cmux_mobile_link::dial::tailnet::TailnetFailure::classify(&error.to_string()),
+        Some(cmux_mobile_link::dial::tailnet::TailnetFailure::MacOff),
+        "{error}"
+    );
+    mac_task.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -448,7 +500,7 @@ async fn wireguard_without_turn_and_without_udp_fails_fast() {
 async fn wireguard_one_way_lan_settles_on_turn() {
     let turn = TestTurn::start().await;
     let phone = DialOptions { ice_servers: vec![turn.udp_only()], ..options() };
-    let mac = DialOptions { refuse_udp_to: Some(|addr| addr.port() < TEST_RELAY_PORTS_START), ..options() };
+    let mac = DialOptions { refuse_udp_to: Some(|addr| !is_test_relay(addr)), ..options() };
     let run = exercise_turn(phone, mac).await;
     assert_eq!(run.phone, LinkPath::Turn, "{run:?}");
     assert!(run.changes.is_empty(), "path flapped: {run:?}");
@@ -464,7 +516,7 @@ async fn wireguard_one_way_lan_settles_on_turn() {
 async fn wireguard_survives_one_way_udp_through_the_peers_turn() {
     let turn = TestTurn::start().await;
     let phone = DialOptions { ice_servers: vec![turn.udp_only()], ..options() };
-    let mac = DialOptions { drop_udp_to: Some(|addr| addr.port() < TEST_RELAY_PORTS_START), ..options() };
+    let mac = DialOptions { drop_udp_to: Some(|addr| !is_test_relay(addr)), ..options() };
     // Busy, then idle past a keepalive interval (only keepalives, each
     // answered by one `reach`), then busy again: the Mac stays on the route
     // the phone confirmed.
@@ -485,7 +537,7 @@ async fn wireguard_takes_the_turn_allocation_it_missed_while_dialing() {
     let turn = TestTurn::start().await;
     turn.set_udp_blocked(true);
     let phone = DialOptions { ice_servers: vec![turn.udp_only()], ..options() };
-    let mac = DialOptions { drop_udp_to: Some(|addr| addr.port() < TEST_RELAY_PORTS_START), ..options() };
+    let mac = DialOptions { drop_udp_to: Some(|addr| !is_test_relay(addr)), ..options() };
     let (run, ()) = tokio::join!(exercise_turn_for(phone, mac, Duration::from_secs(2)), async {
         // Past the dial's 2 s allocation window, well inside its 20 s timeout.
         tokio::time::sleep(Duration::from_secs(4)).await;
@@ -508,7 +560,7 @@ async fn wireguard_mac_takes_the_turn_allocation_it_missed_while_answering() {
         cmux_mobile_link::api::IceServer { urls: vec!["stun:127.0.0.1:9".into()], ..turn.udp_only() };
     let mac = DialOptions {
         ice_servers: vec![turn.udp_only(), silent_stun],
-        drop_udp_to: Some(|addr| addr.port() < TEST_RELAY_PORTS_START),
+        drop_udp_to: Some(|addr| !is_test_relay(addr)),
         ..options()
     };
     let (run, ()) = tokio::join!(exercise_turn_for(options(), mac, Duration::from_secs(2)), async {
@@ -543,9 +595,7 @@ async fn wireguard_upgrades_from_the_peers_turn_once_direct_works() {
     MAC_LAN_DOWN.store(true, Ordering::Relaxed);
     let phone = DialOptions { ice_servers: vec![turn.udp_only()], ..options() };
     let mac = DialOptions {
-        drop_udp_to: Some(|addr| {
-            MAC_LAN_DOWN.load(Ordering::Relaxed) && addr.port() < TEST_RELAY_PORTS_START
-        }),
+        drop_udp_to: Some(|addr| MAC_LAN_DOWN.load(Ordering::Relaxed) && !is_test_relay(addr)),
         ..options()
     };
     let lan_back = tokio::spawn(async {

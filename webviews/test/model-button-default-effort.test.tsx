@@ -7,6 +7,10 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
+import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { MODEL_PICKER } = await importWithDom(() => import("../src/agent-session/acpmux/composerSelectors"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -40,6 +44,13 @@ let host: HTMLElement;
 
 beforeAll(() => {
   dom = new JSDOM("<!doctype html><div id=root></div>", { pretendToBeVisual: true, url: "https://cmux.test/" });
+  Object.assign(dom.window, {
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  });
   Object.assign(scope, {
     window: dom.window,
     document: dom.window.document,
@@ -72,15 +83,11 @@ afterEach(() => {
   root = undefined;
   host.replaceChildren();
   dom.window.localStorage.clear();
-  for (const popup of dom.window.document.querySelectorAll(".acpmux-quick-menu")) popup.remove();
+  for (const popup of dom.window.document.querySelectorAll(".acpmux-cols, .acpmux-quick-menu")) popup.remove();
 });
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 /// A chat on Claude Code's profile `claude-sr2` (a second account's harness id the model catalog
@@ -200,31 +207,31 @@ async function mount(chat: Chat) {
 
 const doc = () => dom.window.document;
 const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
-const modelButton = () => host.querySelector<HTMLButtonElement>(".acpmux-model .acpmux-picker-button")!;
-const menus = () => [...doc().querySelectorAll<HTMLElement>(".acpmux-quick-menu")];
-const effortRow = () =>
-  [...menus()[0]!.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
-    item.textContent?.startsWith("Effort"),
-  );
+const modelButton = () => host.querySelector<HTMLButtonElement>(MODEL_PICKER)!;
+// Every chat's model chip opens the one shared columns picker (cmux#55750); its Reasoning column
+// lists the shown model's levels, the running model's when the menu opens.
+const menu = () => doc().querySelector<HTMLElement>(".acpmux-cols");
 
 async function openEffort() {
+  if (menu()) await act(async () => modelButton().click());
   await act(async () => modelButton().click());
   await settle();
-  const row = effortRow();
-  expect(row).toBeDefined();
-  await act(async () => row!.click());
-  await settle();
-  return menus().at(-1)!;
+  const tune = menu()?.querySelector<HTMLElement>(".acpmux-cols-tune");
+  expect(tune).not.toBeNull();
+  return tune!;
 }
 
+const levelRows = (popup: HTMLElement) => [...popup.querySelectorAll<HTMLElement>('[role="radio"]')];
+const levelName = (row: HTMLElement) => row.querySelector(".acpmux-cols-name")?.textContent ?? "";
 const checked = (popup: HTMLElement) =>
-  [...popup.querySelectorAll<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')].map(
-    (item) => item.querySelector(".acpmux-menu-label")?.textContent,
-  );
+  levelRows(popup)
+    .filter((row) => row.getAttribute("aria-checked") === "true")
+    .map(levelName);
+/// The level the menu names for the running model: its Reasoning column's checked level.
+const shownEffort = (popup: HTMLElement) => checked(popup)[0];
 
 // The profile's probed Opus 5.5 row names no default level; the catalog's Opus 5.5 does (Medium).
-// On base the button read "Opus 5.5" alone, the Effort row named nothing and its submenu checked
-// no level.
+// Inline effort controls use the catalogued level when the model is resolved.
 test("a profile chat on the agent's default effort names the model's own level on the button", async () => {
   await mount({ harness: "claude-sr2", family: "claude-sr2", effort: "default" });
   const face = modelButton().textContent ?? "";
@@ -233,22 +240,20 @@ test("a profile chat on the agent's default effort names the model's own level o
   expect(host.querySelector(".acpmux-model-detail")?.textContent).toBe("Medium");
 });
 
-test("its Effort row names that level and the submenu checks it", async () => {
+test("its inline effort control names that level and checks it", async () => {
   await mount({ harness: "claude-sr2", family: "claude-sr2", effort: "default" });
   const levels = await openEffort();
-  expect(effortRow()?.querySelector(".acpmux-quick-value")?.textContent).toBe("Medium");
+  expect(shownEffort(levels)).toBe("Medium");
   expect(checked(levels)).toEqual(["Medium"]);
   // The check is the menus' own glyph, not a dot or a badge.
-  const medium = levels.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')!;
-  expect(medium.querySelector(".ui-menu-check")).not.toBeNull();
+  const medium = levels.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')!;
+  expect(medium.querySelector(".acpmux-cols-check svg")).not.toBeNull();
 });
 
 test("a level the chat picked wins over the model's default", async () => {
   const { sent } = await mount({ harness: "claude-sr2", family: "claude-sr2", effort: "default" });
   const levels = await openEffort();
-  const high = [...levels.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
-    (item) => item.textContent?.replace("✓", "").trim() === "High",
-  )!;
+  const high = levelRows(levels).find((row) => levelName(row) === "High")!;
   await act(async () => high.click());
   await settle();
   expect(sent).toEqual(["high"]);
@@ -277,7 +282,7 @@ test("a profile chat on the alias opus, which runs Opus 5.5, names Medium and ch
   });
   expect(host.querySelector(".acpmux-model-detail")?.textContent).toBe("Medium");
   const levels = await openEffort();
-  expect(effortRow()?.querySelector(".acpmux-quick-value")?.textContent).toBe("Medium");
+  expect(shownEffort(levels)).toBe("Medium");
   expect(checked(levels)).toEqual(["Medium"]);
 });
 
@@ -306,7 +311,7 @@ test("an alias whose release is unknown still names no level, never a guess", as
 // Codex review of #24376 at 03c55364: another profile's alias is not this chat's. The catalogued
 // `claude` profile reports `opus` as Opus 5.5, so the join folds `opus` into a row whose level is
 // Medium. A claude-sr2 chat on `opus` that names no release, or one the catalog does not know, runs
-// a model nobody here has resolved: its button names no level and its Effort submenu checks none.
+// a model nobody here has resolved: its button names no level and its effort control checks none.
 for (const running of ["opus", "claude-opus-9-9"]) {
   test(`an alias another profile folded does not lend its level (model option ${running})`, async () => {
     await mount({
@@ -319,7 +324,9 @@ for (const running of ["opus", "claude-opus-9-9"]) {
     });
     expect(host.querySelector(".acpmux-model-detail")?.textContent).toBeUndefined();
     const levels = await openEffort();
-    expect(effortRow()?.querySelector(".acpmux-quick-value")?.textContent).toBeUndefined();
+    // The column lists the levels; none is checked.
+    expect(levelRows(levels).length).toBeGreaterThan(0);
+    expect(shownEffort(levels)).toBeUndefined();
     expect(checked(levels)).toEqual([]);
   });
 }

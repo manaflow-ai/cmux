@@ -1,6 +1,8 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAppInstallLink
 import CmuxNextDaemon
+import CmuxNextMacScreen
 import Foundation
 
 /// cmux:// links: `link.open`, the one resolution path every link takes,
@@ -16,16 +18,23 @@ enum LinkHandlers {
             // start (a script, an agent) still navigates, as it asked, but
             // never takes the key window.
             let background = invocation["background"]?.boolValue == true || !ActionRunScope.viewChangeAllowed()
-            // `<scheme>://stashed` (opened from another app, Open Link…) is the Stashed Tabs page.
-            if let url = URL(string: trimmed), url.scheme?.caseInsensitiveCompare(services.linkScheme) == .orderedSame,
-               url.host()?.lowercased() == "stashed" {
-                _ = try StashHandlers.show(services, focus: !background)
-                return
+            // `<scheme>://stashed` (from another app, Open Link…) is Stashed Tabs; cmux.com's Open in cmux (`<scheme>://apps|setups/install?…`) asks, then installs.
+            if let url = URL(string: trimmed), url.scheme?.caseInsensitiveCompare(services.linkScheme) == .orderedSame, url.host()?.lowercased() == "stashed" {
+                _ = try StashHandlers.show(services, focus: !background); return
+            }
+            if let url = URL(string: trimmed), let draft = DeepLink.buildDraft(for: url, linkScheme: services.linkScheme) { // Fork and customize: a new chat, its ask unsent
+                return _ = registry.perform(DeepLink.buildChatAction, invocation: ActionInvocation(arguments: ["draft": .string(draft)], origin: .user))
+            }
+            if let url = URL(string: trimmed), AppInstallLink.matches(url, linkScheme: services.linkScheme) { return AppInstallLink.open(trimmed, bundled: services.bundledCLI, window: services.windows.active?.window ?? services.keyWindowSource()) }
+            // A screen link (`cmux://mac-screen?device=&display=`, or `https://cmux.com/deeplink/screen?…`): that device's Screen Sharing tab.
+            if let url = URL(string: trimmed), let record = MacScreenRecord(link: url, linkScheme: services.linkScheme) { return services.macScreenTabs.openAddress(record, in: nil, focus: !background) }
+            if let url = URL(string: trimmed), let reference = DeepLink.agentReference(url, linkScheme: services.linkScheme) { // a footer's `cmux://agent?id=aid-…`
+                return try DeepLinkNavigator(services: services).openAgentLink(nil, bare: reference, background ? .bringForward : .raise, asking: true)
             }
             guard let url = URL(string: trimmed), let parsed = DeepLink.read(url, scheme: services.linkScheme) else {
                 throw ActionFailure(message: RefusalStrings.linkNotRecognized(text))
             }
-            try DeepLinkNavigator(services: services).open(parsed.link, background: background)
+            try DeepLinkNavigator(services: services).open(parsed.link, background: background, beside: invocation["source"]?.stringValue)
             // A parameter cmux does not use never costs an agent link its chat: it opens, and a
             // toast names what was left out, so a stray `?cwd=…` is visible instead of silent.
             // Only this kind, and only after it opened: the older kinds have always ignored
@@ -40,11 +49,13 @@ enum LinkHandlers {
             if case .agent = parsed.link.target, !background, !registry.isCapturingRefusal,
                let notice = RefusalStrings.linkParametersIgnored(parsed.ignoredParameters,
                                                                  used: parsed.link.usedParameters) {
-                services.refusalHUD.show(notice, in: services.windows.active?.window ?? NSApp.keyWindow)
+                services.refusalHUD.show(notice, in: services.windows.active?.window ?? services.keyWindowSource())
             }
         })
-        registry.bind("palette.copyWorkspaceLink", run: { invocation in
-            context.copy(try services.link(workspace: try context.workspace(invocation).model))
+        // Every selected row, one link per line, as classic's Copy Workspace Links (#27709).
+        registry.bindEffect("palette.copyWorkspaceLink", requires: nil, effect: { invocation in
+            context.copy(try WindowMembershipHandlers.rowTargets(invocation, context).map { try services.link(workspace: $0) }.joined(separator: "\n"))
+            return .done
         })
         registry.bind("palette.copyPaneLink", run: { invocation in
             guard let pane = context.daemonPane(invocation) else { return }
@@ -59,14 +70,16 @@ enum LinkHandlers {
             guard let (tab, _) = context.daemonTab(invocation) else { return }
             context.copy(try services.link(tab: tab))
         })
+        // A new chat has no link until its first message: its row says so instead of an enabled row that refuses.
+        context.setTargetReason("palette.copySurfaceLink") { agentTab($0, services: services).flatMap { services.agentTabs.session(of: $0) == nil ? RefusalStrings.agentTabHasNoSession : nil } }
     }
 
     /// The agent tab an invocation names: an explicit agent chat tab
     /// target, else the focused pane's selected tab when it is one. Nil
     /// for anything else, which the daemon tab path resolves or refuses.
     static func agentTab(_ invocation: ActionInvocation, services: AppServices) -> String? {
-        let explicit = [invocation.target, invocation["tab"]?.targetValue, invocation["pane"]?.targetValue]
-            .compactMap { $0 }.first { $0.kind == .tab || $0.kind == .pane }
+        let candidates: [ActionTargetRef?] = [invocation.target, invocation["tab"]?.targetValue, invocation["pane"]?.targetValue]
+        let explicit: ActionTargetRef? = candidates.compactMap { $0 }.first { (target: ActionTargetRef) -> Bool in target.kind == .tab || target.kind == .pane }
         if let explicit {
             return explicit.kind == .tab && services.agentTabs.isAgentTab(explicit.id) ? explicit.id : nil
         }

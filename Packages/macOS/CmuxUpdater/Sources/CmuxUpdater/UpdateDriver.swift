@@ -18,7 +18,7 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     let infoFeedURLProvider: () -> String?
     /// Whether the running build is a cmux DEV/staging build that is not on the public release
     /// train. When `true`, the driver must never surface the public appcast's update pill (see
-    /// ``UpdateController/isDevLikeBundleIdentifier(_:)``).
+    /// ``UpdateFeedResolver/isDevLikeBundleIdentifier(_:)``).
     let isDevLikeBundle: Bool
     /// Host actions the driver delegates upward. Held weak; set by ``UpdateController``.
     weak var actionDelegate: (any UpdateActionDelegate)?
@@ -33,17 +33,33 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     var installsInBackground = false
     /// With background installs: whether a found update downloads without a click.
     var downloadsInBackground = true
+    /// Whether installing an update needs an administrator's password (``UpdateInstallAuthorization``,
+    /// for the host bundle; ``UpdateController`` sets it). Such an update never downloads by itself.
+    var installNeedsPassword: @MainActor () -> Bool = { false }
     /// The automatic install whose app quits for it (``UpdateActionDelegate/updaterQuitsForAutomaticInstall(build:)``):
     /// Sparkle's held reply, kept until the app ends so a refused quit can stage it again.
     var quitInstall: (item: SUAppcastItem, install: () -> Void, cancel: (() -> Void)?)?
     /// The host's helper is quitting the app for ``quitInstall`` (``commitQuitInstall()``).
-    var quitInstallCommitted = false
+    var quitInstallCommitted = false { didSet { clicksWhileQuitCommitted = 0 } }
+    /// Install clicks since ``quitInstallCommitted`` was set: a repeat one escalates (``UpdateController/installStagedUpdate()``).
+    var clicksWhileQuitCommitted = 0
     /// Replaces the baked feed when set (``UpdateController/feedOverride``).
     var feedOverride: String?
     /// The release ring whose `sparkle:channel` tags are accepted (``UpdateController/ring``).
     var ring: UpdateRing = .nightly
     /// Builds at or below this are not offered (``UpdateController/skipsBuildsThrough``).
     var skipsBuildsThrough: String?
+    /// A found build waits for a click even in background mode (``UpdateController/asksBeforeInstalling``).
+    var asksBeforeInstalling = false
+    /// Builds the host refuses (``UpdateController/refusesUpdate``).
+    var refusesBuild: (@MainActor (String) -> Bool)?
+    /// The host's bounded refusal-policy read, awaited before any item is accepted.
+    var prepareUpdate: (@MainActor () async -> Void)?
+    /// Optional async pre-download security verifier for a found appcast item (CMUX-2531).
+    /// Returns nil to allow, else a plain-language refusal reason (the item is dismissed before download).
+    var verifyUpdateItem: (@MainActor (UpdateVerificationTarget) async -> String?)?
+    private var preparedOfferGeneration: UInt64 = 0
+    private var preparedOfferReply: (@Sendable (SPUUserUpdateChoice) -> Void)?
     /// The update a background check accepted, and its held install once it is ready.
     var backgroundItem: SUAppcastItem?
     var stagedInstall: (() -> Void)?
@@ -70,8 +86,12 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     /// terminals, agents and running turns across the app relaunch. The flag applies to automatic
     /// installs too; a staged update must never wait behind live work on that host.
     var holdsUserInstalls = true
-    /// The update Sparkle's own silent driver staged (`willInstallUpdateOnQuit`), which never
-    /// reaches ``backgroundItem``; read only while its "Restart to Complete Update" state holds.
+    /// Bytes the download in progress received. Sparkle reports each network chunk (thousands a
+    /// second, on the main thread); the model hears of them only when the shown percent changes.
+    private var downloadedBytes: UInt64 = 0
+    /// The update a legacy/classic Sparkle silent driver staged (`willInstallUpdateOnQuit`), which
+    /// never reaches ``backgroundItem``; read only while its "Restart to Complete Update" state
+    /// holds. NEXT release bundles disable this path in their plist.
     var quitInstallItem: SUAppcastItem?
     /// The update whose relaunch the gate holds, so the host still names it as the staged
     /// update a click installs; read only while that held state is the model's.
@@ -129,9 +149,72 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     func showUpdateFound(with appcastItem: SUAppcastItem,
                          state: SPUUserUpdateState,
                          reply: @escaping @Sendable (SPUUserUpdateChoice) -> Void) {
+        invalidatePreparedOffer()
+        if quitInstallItem?.versionString == appcastItem.versionString, installsInBackground {
+            // Skip is the only public reply that cancels Sparkle's already-running silent
+            // installer. Do not expose that reply as the ordinary staged/quit cancellation:
+            // Sparkle records a skipped version here. After this cycle finishes, a fresh
+            // foreground check clears Sparkle's skipped state and downloads through our own
+            // driver, whose ready reply cancels without skipping the version (Sparkle 2.10).
+            quitInstallItem = nil
+            eventDelegate?.updateDriverNeedsSilentInstallResume()
+            reply(.skip)
+            return
+        }
+        guard prepareUpdate != nil || verifyUpdateItem != nil else {
+            return handleUpdateFound(appcastItem, reply: reply)
+        }
+        let generation = preparedOfferGeneration
+        preparedOfferReply = reply
+        let prepare = prepareUpdate
+        let verify = verifyUpdateItem
+        Task { @MainActor [weak self] in
+            if let prepare {
+                await prepare()
+            }
+            guard let self, self.preparedOfferGeneration == generation else { return }
+            if let verify {
+                let enclosure = appcastItem.propertiesDictionary["enclosure"] as? [AnyHashable: Any]
+                let target = UpdateVerificationTarget(
+                    version: appcastItem.versionString,
+                    fileURL: appcastItem.fileURL,
+                    contentLength: appcastItem.contentLength > 0 ? Int(clamping: appcastItem.contentLength) : nil,
+                    edSignature: enclosure?["sparkle:edSignature"] as? String
+                )
+                if let refusal = await verify(target) {
+                    guard self.preparedOfferGeneration == generation else { return }
+                    self.preparedOfferReply = nil
+                    self.log.append("not offering \(appcastItem.versionString): \(refusal)")
+                    self.setState(.idle)
+                    return reply(.dismiss)
+                }
+            }
+            guard self.preparedOfferGeneration == generation else { return }
+            self.preparedOfferReply = nil
+            self.handleUpdateFound(appcastItem, reply: reply)
+        }
+    }
+
+    /// A policy read belongs to one check. Replacing/cancelling/ending that check releases its
+    /// Sparkle reply at once; a later read completion cannot publish or download its old item.
+    func invalidatePreparedOffer() {
+        preparedOfferGeneration &+= 1
+        let reply = preparedOfferReply
+        preparedOfferReply = nil
+        reply?(.dismiss)
+    }
+
+    private func handleUpdateFound(_ appcastItem: SUAppcastItem,
+                                   reply: @escaping @Sendable (SPUUserUpdateChoice) -> Void) {
         log.append("show update found: \(appcastItem.displayVersionString)")
         if let skip = skipsBuildsThrough, appcastItem.versionString.compare(skip, options: .numeric) != .orderedDescending {
             log.append("not offering \(appcastItem.versionString): a rollback left it (skips through \(skip))")
+            setState(.idle)
+            return reply(.dismiss)
+        }
+        // Before the background accept too: a refused build never downloads.
+        if refusesBuild?(appcastItem.versionString) == true {
+            log.append("not offering \(appcastItem.versionString): the host refuses it")
             setState(.idle)
             return reply(.dismiss)
         }
@@ -139,7 +222,16 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
         available.reply.onConsumed = { [weak self] reply, choice, source in
             self?.handlePromptReply(reply, choice: choice, source: source, item: appcastItem)
         }
-        if installsInBackground && downloadsInBackground { return acceptInBackground(available) }
+        // On a build the person picked (a rollback or Install this version) a newer build waits for
+        // their click, never installs by itself: they chose this build, so forward is theirs too.
+        if installsInBackground && downloadsInBackground && !asksBeforeInstalling {
+            // Background mode never asks anything: Sparkle's password dialog would hold the main thread with
+            // nobody to answer it (``UpdateInstallAuthorization``). A click's install may ask; a person is there.
+            // A check the person started waits for that click too: a check can come from a script, and the
+            // dialog comes when the download ends, so the click is the moment someone is known to be there.
+            guard installNeedsPassword() else { return acceptInBackground(available) }
+            log.append("not downloading \(appcastItem.versionString) by itself: installing it needs an administrator's password; it waits for a click")
+        }
         setState(.updateAvailable(available))
     }
 
@@ -185,6 +277,7 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
 
     func showDownloadInitiated(cancellation: @escaping () -> Void) {
         log.append("show download initiated")
+        downloadedBytes = 0
         setState(.downloading(.init(
             cancel: { [weak self] in
                 cancellation()
@@ -201,6 +294,7 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
         guard case let .downloading(downloading) = model.state else {
             return
         }
+        downloadedBytes = 0
         setState(.downloading(.init(
             cancel: downloading.cancel,
             expectedLength: expectedContentLength,
@@ -208,14 +302,25 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     }
 
     func showDownloadDidReceiveData(ofLength length: UInt64) {
-        log.append("download received data: \(length)")
         guard case let .downloading(downloading) = model.state else {
+            return
+        }
+        downloadedBytes = max(downloadedBytes, downloading.progress) &+ length
+        let step = Self.downloadStep(bytes: downloadedBytes, expected: downloading.expectedLength)
+        let complete = downloading.expectedLength.map { downloadedBytes >= $0 } ?? false
+        guard complete || step != Self.downloadStep(bytes: downloading.progress, expected: downloading.expectedLength) else {
             return
         }
         setState(.downloading(.init(
             cancel: downloading.cancel,
             expectedLength: downloading.expectedLength,
-            progress: downloading.progress + length)))
+            progress: downloadedBytes)))
+    }
+
+    /// The download's shown step: its whole percent, or each MiB while the length is unknown.
+    static func downloadStep(bytes: UInt64, expected: UInt64?) -> UInt64 {
+        guard let expected, expected > 0 else { return bytes >> 20 }
+        return UInt64((Double(bytes) / Double(expected) * 100).rounded(.down))
     }
 
     func showDownloadDidStartExtractingUpdate() {
@@ -223,9 +328,21 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
         setState(.extracting(.init(progress: 0)))
     }
 
+    /// Sparkle calls this once per archive entry: thousands of times a second, on the main thread
+    /// (3,000 to 4,600 a second on Nov 7, when NIGHTLY showed "Not Responding"). Only a change of
+    /// the shown whole percent reaches the model and the log.
     func showExtractionReceivedProgress(_ progress: Double) {
+        if case .extracting(let extracting) = model.state,
+           Self.percent(extracting.progress) == Self.percent(progress) {
+            return
+        }
         log.append(String(format: "show extraction progress: %.2f", progress))
         setState(.extracting(.init(progress: progress)))
+    }
+
+    /// `progress` (`0...1`) as the whole percent the update surfaces show.
+    static func percent(_ progress: Double) -> Int {
+        Int((min(max(progress, 0), 1) * 100).rounded(.down))
     }
 
     func showReady(toInstallAndRelaunch reply: @escaping @Sendable (SPUUserUpdateChoice) -> Void) {
@@ -410,10 +527,12 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     /// Replaces the visible state. Controller paths that supersede a check use this instead of
     /// mutating the model directly.
     func replaceActiveState(with replacement: UpdateState) {
+        invalidatePreparedOffer()
         model.replaceActiveState(with: replacement)
     }
 
     private func beginChecking(cancel: @escaping () -> Void) {
+        invalidatePreparedOffer()
         model.setOverrideState(nil)
         checkTimeoutTask?.cancel()
         checkTimeoutTask = nil
@@ -422,6 +541,7 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
                 cancel()
                 return
             }
+            self.invalidatePreparedOffer()
             self.log.append("update check cancellation requested (source=\(source))")
             if source == .user {
                 self.eventDelegate?.updateDriverUserDidCancelCheck()
@@ -435,6 +555,7 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     }
 
     func setState(_ newState: UpdateState) {
+        invalidatePreparedOffer()
         checkTimeoutTask?.cancel()
         checkTimeoutTask = nil
         applyState(newState)

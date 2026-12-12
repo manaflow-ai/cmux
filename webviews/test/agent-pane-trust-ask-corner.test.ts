@@ -32,7 +32,7 @@ await requireBrowserLane("agent-pane-trust-ask-corner.test.ts", async () => {
     await vite?.close();
   });
 
-  test("the trust bar's corner is the composer card's", async () => {
+  test("the trust ask card matches the ask surface corner radius", async () => {
     const port = (vite!.httpServer!.address() as { port: number }).port;
     const found: string[] = [];
     for (const width of [1100, 420]) {
@@ -46,20 +46,20 @@ await requireBrowserLane("agent-pane-trust-ask-corner.test.ts", async () => {
         timeout: 30_000,
       });
       const corners = await page.evaluate(() => ({
-        bar: getComputedStyle(document.querySelector(".acpmux-trust-ask")!).borderTopLeftRadius,
-        // The card's own corner: its top corners square off under a queue or strip standing on it
-        // (composerLocation.css), so read a bottom one.
-        card: getComputedStyle(document.querySelector(".acpmux-composer-box")!).borderBottomLeftRadius,
+        trust: getComputedStyle(document.querySelector(".acpmux-trust-ask")!).borderTopLeftRadius,
+        permission: getComputedStyle(document.querySelector(".acpmux-permission-ask")!).borderTopLeftRadius,
       }));
       await page.close();
-      if (corners.bar !== corners.card) found.push(`@${width}: bar ${corners.bar}, card ${corners.card}`);
+      if (corners.trust !== corners.permission)
+        found.push(`@${width}: trust ${corners.trust}, permission ${corners.permission}`);
     }
     expect(found).toEqual([]);
   });
 
   // The layout pass's "orphan caption": "Answer the trust question first" stood between the bar
-  // that asks it and the card. The question says it; Send's tooltip keeps the reason.
-  test("no caption stands between the open trust question and the card", async () => {
+  // that asks it and the card. The question says it. Since Leo's P0 of 2026-10-21 Send stays on
+  // under the open question: a prompt sent then waits in the pane until Trust (trustHeld.ts).
+  test("no caption stands between the open trust question and the card, and Send stays on", async () => {
     const port = (vite!.httpServer!.address() as { port: number }).port;
     const page = await browser!.newPage({ viewport: { width: 1100, height: 760 } });
     await page.goto(
@@ -75,8 +75,8 @@ await requireBrowserLane("agent-pane-trust-ask-corner.test.ts", async () => {
     await page.keyboard.type("next step");
     const send = page.locator(".acpmux-send:not(.acpmux-cancel)").first();
     await send.waitFor({ timeout: 10_000 });
-    expect(await send.getAttribute("title")).toBe("Answer the trust question first");
-    expect(await send.isDisabled()).toBe(true);
+    expect(await send.getAttribute("title")).not.toBe("Answer the trust question first");
+    expect(await send.isDisabled()).toBe(false);
     await page.close();
   });
 });

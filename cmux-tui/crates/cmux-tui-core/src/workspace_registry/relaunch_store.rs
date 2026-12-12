@@ -42,18 +42,24 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 
 use super::WorkspaceRegistry;
+use cmux_json::JsonSet as _;
 
 mod agent_launch;
 pub(crate) use agent_launch::{
-    AGENT_JOB_ENV_KEYS, AgentLaunch, account_env_key, agent_launch_from_job,
-    job_is_non_interactive, kept_agent_args, resumable_harness,
+    AGENT_JOB_ENV_KEYS, AgentLaunch, account_env_key, agent_launch_from_job, harness_program,
+    job_is_non_interactive, kept_agent_args, kept_wrapper, resumable_harness,
 };
+
+mod hookless_agents;
+pub(crate) use hookless_agents::HooklessAgent;
 
 /// The environment keys a relaunch record keeps, by exact name.
 ///
-/// - `TERM`, `TERMINFO`, `COLORTERM`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`:
+/// - `TERM`, `TERMINFO`, `COLORTERM`, `TERM_PROGRAM`:
 ///   the terminal identity the app gave the shell, so programs see the same
 ///   terminal after reopen (`TERM` is replayed only with a usable `TERMINFO`).
+///   `TERM_PROGRAM_VERSION` is deliberately excluded: cmux forwards TUI mouse
+///   reports instead of providing Ghostty's native selection path.
 /// - `CMUX_SOCKET_PATH`, `CMUX_BUNDLE_ID`, `CMUX_TAG`: which app owns the
 ///   terminal, so the `cmux` CLI in the reopened shell talks to that app.
 ///
@@ -66,7 +72,6 @@ pub(crate) const ENV_KEYS: &[&str] = &[
     "TERMINFO",
     "COLORTERM",
     "TERM_PROGRAM",
-    "TERM_PROGRAM_VERSION",
     "CMUX_SOCKET_PATH",
     "CMUX_BUNDLE_ID",
     "CMUX_TAG",
@@ -449,9 +454,19 @@ impl WorkspaceRegistry {
                 if non_interactive {
                     record[NON_INTERACTIVE] = json!(true);
                 } else if let Some(launch) = kept {
-                    record["args"] = json!(launch.args);
-                    record["env"] = Value::Object(
-                        launch.env.into_iter().map(|(key, value)| (key, json!(value))).collect(),
+                    record.set("args", json!(launch.args));
+                    if !launch.wrapper.is_empty() {
+                        record.set("wrapper", json!(launch.wrapper));
+                    }
+                    record.set(
+                        "env",
+                        Value::Object(
+                            launch
+                                .env
+                                .into_iter()
+                                .map(|(key, value)| (key, json!(value)))
+                                .collect(),
+                        ),
                     );
                 }
                 Some(record.to_string())
@@ -459,12 +474,13 @@ impl WorkspaceRegistry {
             Some(_) => return Ok(()),
             None => None,
         };
+        // Each agent hook reports its session again: only a different record is written.
         self.connection.get().execute(
             "UPDATE terminal_relaunch SET agent_json = ?2, updated_at_ms = ?3
              WHERE terminal_id = (
                SELECT terminal_id FROM resource_terminals
                WHERE public_id = ?1 AND deleted_revision IS NULL
-             )",
+             ) AND agent_json IS NOT ?2",
             params![terminal_public_id, agent, now_ms()?],
         )?;
         Ok(())
@@ -524,11 +540,19 @@ fn stored_agent_launch(agent: &Value) -> Option<AgentLaunch> {
     }
     let args = kept_agent_args(harness, &args);
     let env = account_env_key(harness)
-        .and_then(|key| Some((key, agent["env"][key].as_str()?)))
+        .and_then(|key| Some((key, agent.get("env")?.get(key)?.as_str()?)))
         .filter(|(_, dir)| Path::new(dir).is_absolute() && !dir.chars().any(char::is_control))
         .map(|(key, dir)| vec![(key.to_string(), dir.to_string())])
         .unwrap_or_default();
-    Some(AgentLaunch { args, env })
+    let wrapper = agent
+        .get("wrapper")
+        .and_then(Value::as_array)
+        .and_then(|words| {
+            words.iter().map(|word| word.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()
+        })
+        .map(|words| kept_wrapper(harness, &words, None))
+        .unwrap_or_default();
+    Some(AgentLaunch { args, env, wrapper })
 }
 
 /// The relaunch fields a closed tab keeps for the terminal `terminal_public_id`.

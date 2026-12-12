@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Nightly routing uses pooled capacity and never a reserved host.
+"""Nightly routing uses pooled capacity and never a reserved host, nor Blacksmith.
 
-Native work follows the dev-build route: an owned controller-managed Mac pool
-first, then the trusted Blacksmith macOS pool. Control, verification and
-publication steps use the Linux pool. A nightly may not name a runner-specific
-label or rely on the old dedicated builder tuple.
+Native work takes an owned controller-managed Mac pool: the picker's idle Mac, else
+our nightly-only minis (Lawrence, 2026-10-30: nightlies never use Blacksmith). Light
+controls take cmux-linux, or the nightly-only minis when they read a routing key; secret-holding
+Linux jobs take GitHub-hosted Ubuntu, the ephemeral runner the signing-secret rules
+allow. A nightly may not name a runner-specific label or rely on the old dedicated
+builder tuple.
 """
 
 from __future__ import annotations
@@ -13,25 +15,79 @@ import re
 import sys
 import unittest
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved step scripts back inline)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / "tests"))
-from runs_on_labels import linux_runner_values, resolve_labels  # noqa: E402
+from runs_on_labels import resolve_labels  # noqa: E402
+import workflow_jobs  # noqa: E402
 
 OVERFLOW_RECORD = '{"probe":"blacksmith-4vcpu-ubuntu-2404"}'
 SWITCH_OFF = {"CI_CLOUD_OVERFLOW_SAVED": []}
 # The probe's runs-on reads the record's .probe, which the resolver does not model;
 # the test still checks it names no macOS label.
-OVERFLOW_UNREAD = ("ci-cloud-overflow-probe.yml#probe",)
+OVERFLOW_UNREAD: tuple[str, ...] = ()
+# A Blacksmith Linux route: a literal label, or a read of one of its per-size pools (.github/runners.json `pools`).
+BLACKSMITH_LINUX = re.compile(r"blacksmith-\d+vcpu-ubuntu|fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+")
 LINUX_LABEL = re.compile(r"blacksmith-\d+vcpu-ubuntu-\d{4}|ubuntu-24\.04")
 # The nightly jobs that hold no release secrets and need no Mac.
-LIGHT_NIGHTLY_JOBS = ("decide", "resolve-nightly-cmux-tui-client", "resolve-nightly-ghostty-cli-helper",
+LIGHT_NIGHTLY_JOBS = ("resolve-nightly-cmux-tui-client", "resolve-nightly-ghostty-cli-helper",
                       "pick-nightly-build-runner", "prepare-nightly-variant-primary",
-                      "prepare-nightly-variant-fallback", "prepare-nightly-variant", "pick-nightly-sign-runner",
+                      "prepare-nightly-variant",
                       "find-nightly-next-recovery")
+# Of those, the ones on our persistent Linux pool. The other three read the routing App key or the helper lookup
+# token, so they stay on the nightly-only minis.
+CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant")
+CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}"
+# RFD 0021 route by need: the essential ones take the nightly's reserved label on attempt 1 (no PR job can ask
+# for it, tests/test_ci_nightly_labels_reserved.py) and the nightly-only cmux-need-secret-nightly on a rerun or loop retry.
+NIGHTLY_PINNED_JOBS = ("resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
+                       "published-build")
+NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || 'cmux-need-secret-nightly' }}"
+# The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
+# no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
+# nightly-only route instead (test_nightly_trusted_routing.py).
+NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
+# An RC dry run (rc-dry/** on manaflow-ai, #80049; or an rc_dry=intel dispatch, #80173) builds on the general Mac pool,
+# our own fleet: the nightly-only minis' admission takes protected refs only and refused it (run 48602701934). Every
+# route that can name a nightly-only label leads with this clause (tests/test_nightly_rc_dry_publishes_nothing.py holds
+# what such a run may do); the guards here read the route past it and admit no pool but mac-std in it.
+RC_DRY_CLAUSE = re.compile(r"^\$\{\{ (?:startsWith\(github\.ref, 'refs/heads/rc-dry/'\)"
+                           r"|\(startsWith\(github\.ref, 'refs/heads/rc-dry/'\) \|\| inputs\.rc_dry == 'intel'\))"
+                           r" && github\.repository_owner == 'manaflow-ai' && 'mac-std' \|\| ")
+RC_DRY_POOL = "mac-std"
 
-SINGLE_HOST = re.compile(r"cmux22|glaeda-runner-[a-z0-9][a-z0-9-]*", re.IGNORECASE)
+
+def without_rc_dry(runs_on: str) -> str:
+    """runs-on past its leading rc-dry clause (exactly RC_DRY_CLAUSE, which names only RC_DRY_POOL); unchanged without one."""
+    return RC_DRY_CLAUSE.sub("${{ ", runs_on, count=1)
+
+
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+
+# A runs-on term that can put a nightly job on our own fleet: the owned nightly slot or side lane, the cmux-linux
+# pool, or a picker's owned output (pick-nightly-build-runner, pick-nightly-sign-runner).
+FLEET_ROUTE = re.compile(r"vars\.CI_NIGHTLY_ONLY_RUNNER|vars\.CI_NIGHTLY_NEXT_BUILD_RUNNER|vars\.CI_SIDE_LANE_RUNNER|vars\.CI_LIGHT_LANE_RUNNER"
+                         r"|'cmux-linux'"
+                         r"|needs\.[\w-]+\.outputs\.(?:owned|owned_pool|sign_owned|sign_owned_pool|mini_runner|runs_on|helper|dedicated)\b"
+                         r"|matrix\.")
+# nightly.yml jobs whose only route is still Blacksmith Linux. Empty since nightlies left Blacksmith entirely
+# (Lawrence, 2026-10-30; tests/test_nightly_never_blacksmith.py): the signer route's jobs, the publication jobs and
+# the sign pick take GitHub-hosted Ubuntu, the rest our own runners. It stays as a ratchet: a nightly job that rides
+# Blacksmith Linux alone fails test_no_new_nightly_job_rides_blacksmith_linux_alone.
+BLACKSMITH_LINUX_ONLY_DEBT: frozenset[str] = frozenset()
+
+# Secret-free late bookkeeping and advisory verdicts have no fresh fleet lease.
+# Only these centrally declared light jobs may bootstrap on hosted Linux.
+PUBLICATION_POOL_JOBS = (
+    "visual-gate-nightly-verdict", "report-visual-gate-nightly",
+    "report-nightly-failure",
+    "close-nightly-failure-issue",
+)
+
+SINGLE_HOST = re.compile(r"cmux82|glaeda-runner-[a-z0-9][a-z0-9-]*", re.IGNORECASE)
 OLD_NIGHTLY_RUNNER = re.compile(r"CI_NIGHTLY_(?:NEXT_)?TRUSTED_(?:POOL|RUNNER)")
 # The cmux-tui nightly calls the shared package builder, which keeps its own
 # fallbacks for other callers; the nightly must override every runner input.
@@ -42,6 +98,14 @@ TUI_NIGHTLY_RUNNER_INPUTS = (
     "linux_arm64_runner",
     "windows_runner",
 )
+
+
+def runs_on_text(job: dict, where: str) -> str:
+    """The job's runs-on as its one cell; a matrix nothing resolves, or more than one cell, fails."""
+    cells = workflow_jobs.runs_on_cells(job)
+    if cells is None or len(cells) != 1:
+        raise AssertionError(f"{where}: runs-on does not resolve to one value: {cells!r}")
+    return cells[0]
 
 
 def nightly_workflows() -> list[Path]:
@@ -57,6 +121,73 @@ def code_lines(path: Path):
 
 
 class NightlyPooledRoutingTests(unittest.TestCase):
+    def test_resolver_and_recovery_use_overflow_without_current_placement(self) -> None:
+        import yaml
+        from test_nightly_trusted_routing import evaluate, parse_expression
+        jobs = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())["jobs"]
+        # The resolver holds the CI pool tokens as GH_TOKEN_SPARES and the recovery finder reads the routing App
+        # key, so off its first attempt each takes the nightly-only minis. Never hosted Ubuntu or Blacksmith,
+        # except a fork's hosted Ubuntu.
+        for name, want in (("resolve-nightly-cmux-tui-client", "glaeda-nightly-only-m4pro"),
+                           ("find-nightly-next-recovery", "glaeda-nightly-only-m4pro")):
+            expression = parse_expression(runs_on_text(jobs[name], name).removeprefix("${{").removesuffix("}}"))
+            for attempt in (1, 2, 3):
+                context = {"github.repository_owner": "manaflow-ai", "github.run_attempt": attempt,
+                           "needs.decide.outputs.track": "nightly-next",
+                           "vars.LINUX_RUNNER": "blacksmith-16vcpu-ubuntu-2404",
+                           "vars.RUNNER_POOLS": '{"linux_16":"blacksmith-16vcpu-ubuntu-2404","linux_32":"blacksmith-32vcpu-ubuntu-2404"}' }
+                with self.subTest(job=name, attempt=attempt):
+                    self.assertEqual(evaluate(expression, context), want)
+                    context["needs.decide.outputs.track"] = "nightly"
+                    self.assertEqual(evaluate(expression, context), want)
+                    context["github.repository_owner"] = "fork-owner"
+                    self.assertEqual(evaluate(expression, context), "ubuntu-24.04")
+
+    def test_loop_retries_use_the_same_linux_pool_as_reruns(self) -> None:
+        import yaml
+        from test_nightly_trusted_routing import evaluate, parse_expression
+        jobs = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())["jobs"]
+        for name in NIGHTLY_PINNED_JOBS:
+            expression = parse_expression(runs_on_text(jobs[name], name).removeprefix("${{").removesuffix("}}"))
+            # A job holding the CI pool tokens retries on the nightly-only minis, never the shared cmux-linux pool.
+            retry_pool = "glaeda-nightly-only-m4pro" if name in NIGHTLY_PINNED_CREDENTIALED_JOBS else "cmux-need-secret-nightly"
+            for event, attempt, retry, expected in (
+                ("push", 1, "", "cmux-need-xl"),
+                ("schedule", 1, "", "cmux-need-xl"),
+                ("workflow_dispatch", 1, "", "cmux-need-xl"),
+                ("push", 2, "", retry_pool),
+                ("workflow_dispatch", 1, "1", retry_pool),
+                ("workflow_dispatch", 1, "2", retry_pool),
+            ):
+                context = {"github.event_name": event, "github.run_attempt": attempt,
+                           "github.repository_owner": "manaflow-ai", "inputs.nightly_next_loop_retry": retry}
+                with self.subTest(job=name, event=event, attempt=attempt, retry=retry):
+                    self.assertEqual(evaluate(expression, context), expected)
+                    context["github.repository_owner"] = "fork-owner"
+                    self.assertEqual(evaluate(expression, context), "ubuntu-24.04")
+
+    def test_mini_jobs_install_gh_before_their_gh_calls(self) -> None:
+        import yaml
+        jobs = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text())["jobs"]
+        for name, first_gh_step in (("resolve-nightly-cmux-tui-client", "Wait through GitHub API rate limits in this job's gh calls"),
+                                    ("find-nightly-next-recovery", "List newer pending nightly-next notarizations")):
+            steps = jobs[name]["steps"]
+            names = [step.get("name") for step in steps]
+            with self.subTest(job=name):
+                ensure = next(i for i, step in enumerate(steps)
+                              if step.get("run") == "bash scripts/ci/nightly-steps/ensure-gh.sh")
+                # Every runner: a mini may lack gh too (the script installs it with Homebrew there).
+                self.assertNotIn("if", steps[ensure])
+                self.assertLess(ensure, names.index("Wait through GitHub API rate limits in this job's gh calls"))
+                self.assertLess(ensure, names.index(first_gh_step))
+        script = (ROOT / "scripts/ci/nightly-steps/ensure-gh.sh").read_text()
+        self.assertIn("apt-get install -y -q gh", script)
+        self.assertIn("HOMEBREW_NO_AUTO_UPDATE=1 \"$brew\" install gh", script)
+        self.assertIn("https://cli.github.com/packages", script)
+        self.assertIn("::error", script)
+        # The pinned, sha256-checked release comes before Homebrew and apt (docs/ci/nightly-decouple.md).
+        self.assertLess(script.index("pinned_gh && exit 0"), script.index("install gh"))
+
     def test_nightly_workflows_are_discovered(self) -> None:
         names = {path.name for path in nightly_workflows()}
         for required in ("nightly.yml", "auto-resume-nightly-notarization.yml"):
@@ -81,56 +212,48 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         self.assertEqual(failures, [], "nightly workflows must not use the retired dedicated runner tuple")
 
     def test_nightlies_skip_the_benchmark_mini(self) -> None:
-        """cmux11s is the dedicated benchmark mini (since 2026-10-20, a153).
+        """cmux71s is the dedicated benchmark mini (since 2026-10-20, a153).
 
         Its runners are off and must stay idle, so no nightly job may name it or
         any pool it carries: the std PR/side/session pools and the shared
         side-lane or daemon variables (which an operator may point at a std
-        pool). Nightly macOS work uses only the cmux15 trusted tuple or the
-        light side lane (light-class minis; cmux11s is std class).
+        pool). Nightly macOS work uses only the signer Mac's trusted tuple or the
+        light side lane (light-class minis; cmux71s is std class).
         """
-        forbidden = re.compile(r"cmux11s|vars\.(CI_NEXT_DAEMON_POOL|CI_NEXT_PROMOTE_POOL|CI_PIN_DAEMON_POOL)\b")
+        forbidden = re.compile(r"cmux71s|vars\.(CI_NEXT_DAEMON_POOL|CI_NEXT_PROMOTE_POOL|CI_PIN_DAEMON_POOL)\b")
         failures = []
         for path in nightly_workflows():
             for number, line in code_lines(path):
                 if forbidden.search(line):
                     failures.append(f"{path.name}:{number}: {line.strip()}")
-        self.assertEqual(failures, [], "nightly jobs must never reach the benchmark mini cmux11s")
+        self.assertEqual(failures, [], "nightly jobs must never reach the benchmark mini cmux71s")
 
-    @unittest.skipUnless((WORKFLOWS / "cmux-tui-nightly.yml").exists(), "no cmux-tui nightly on this branch")
-    def test_tui_nightly_overrides_every_package_builder_runner(self) -> None:
-        text = (WORKFLOWS / "cmux-tui-nightly.yml").read_text(encoding="utf-8")
-        block = text[text.index("uses: ./.github/workflows/cmux-tui-build-package.yml"):]
-        block = block[: block.index("\n  publish-npm:")]
-        for name in TUI_NIGHTLY_RUNNER_INPUTS:
-            with self.subTest(input=name):
-                match = re.search(rf"^\s+{name}: (.+)$", block, re.MULTILINE)
-                self.assertIsNotNone(match, f"cmux-tui nightly must pass {name}")
-                self.assertNotRegex(match.group(1), SINGLE_HOST)
-
-    def test_native_nightlies_follow_owned_pool_then_blacksmith(self) -> None:
-        text = (WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")
+    def test_native_nightlies_follow_owned_pool_then_our_nightly_builders(self) -> None:
+        text = nightly_expand((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))
         job = text[text.index("\n  build-nightly-app:"):]
         runs_on = re.search(r"^    runs-on: (.+)$", job, re.MULTILINE).group(1)
-        # nightly-next: an idle owned Mac, else the moving Blacksmith label (pick-nightly-build-runner).
+        # nightly-next: an idle owned Mac (pick-nightly-build-runner), else the plain nightly-only pool.
         self.assertIn("needs.pick-nightly-build-runner.outputs.owned", runs_on)
-        self.assertIn("needs.pick-nightly-build-runner.outputs.blacksmith", runs_on)
-        self.assertIn("vars.MACOS_RUNNER_26", runs_on)
-        self.assertIn("blacksmith-6vcpu-macos-26", runs_on)
+        self.assertNotIn("needs.pick-nightly-build-runner.outputs.blacksmith", runs_on)
+        self.assertNotIn("vars.MACOS_RUNNER_26", runs_on)
+        self.assertNotIn("RUNNER_POOLS", runs_on)
+        self.assertTrue(runs_on.endswith("|| vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"), runs_on)
 
     def test_secret_bearing_nightlies_use_the_trusted_owned_pool(self) -> None:
-        text = (WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")
-        for name in ("build-sign-notarize-nightly", "sign-nightly-identity-legacy"):
-            job = text[text.index(f"\n  {name}:"):]
-            match = re.search(r"^    runs-on: (.+)$", job, re.MULTILINE)
+        text = nightly_expand((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))
+        # After their owned pick, only the signer's label: a trusted-only mini that runs no pull request job.
+        owned = "|| 'glaeda-trusted-next-signing' }}"
+        for name in ("build-sign-notarize-nightly", "recover-nightly-next-notarization"):
+            runs_on = re.search(r"^    runs-on: (.+)$", text[text.index(f"\n  {name}:"):], re.MULTILINE).group(1)
             with self.subTest(job=name):
-                self.assertNotIn("vars.CI_SEED_TRUSTED_POOL", match.group(1))
-                self.assertIn("vars.MACOS_RUNNER_26", match.group(1))
-                self.assertIn("blacksmith-6vcpu-macos-26", match.group(1))
-                self.assertNotIn("vars.CI_SIDE_LANE_RUNNER", match.group(1))
+                self.assertNotIn("blacksmith", runs_on)
+                self.assertNotIn("RUNNER_POOLS", runs_on)
+                self.assertNotIn("MACOS_RUNNER", runs_on)
+                self.assertNotIn("vars.CI_SEED_TRUSTED_POOL", runs_on)
+                self.assertTrue(runs_on.endswith(owned), runs_on)
 
     def test_prepare_runs_on_linux_and_executes_no_mach_o(self) -> None:
-        """prepare-nightly-variant only moves and reads files, so it runs on Linux.
+        """prepare-nightly-variant only moves and reads files, so it runs on Linux or an owned Mac.
 
         The cmux-tui client install (it runs the client), Apple's strip and the
         capability probes run in build-nightly-app; the theme picker regression
@@ -138,19 +261,16 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         in verify-signed-nightly. llvm-lipo thins, which gives Apple lipo's bytes.
         """
         import yaml
-        document = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))
+        document = yaml.safe_load(nightly_expand((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")))
         jobs = document["jobs"]
-        owned = "vars.LINUX_RUNNER || "
-        self.assertEqual(jobs["prepare-nightly-variant-primary"]["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + owned
-                         + "'blacksmith-4vcpu-ubuntu-2404' }}")
-        self.assertEqual(jobs["prepare-nightly-variant-fallback"]["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + owned
-                         + "'blacksmith-8vcpu-ubuntu-2404' }}")
+        # Our persistent Linux pool, never Blacksmith; a fork takes hosted Ubuntu.
+        for name in ("prepare-nightly-variant-primary", "prepare-nightly-variant"):
+            with self.subTest(job=name):
+                self.assertEqual(workflow_jobs.runs_on_cells(jobs[name]), [NIGHTLY_PINNED_RUNS_ON])
         moved_out = ("install-cmux-tui-client.sh", "strip-release-bundle.sh", "write-cmux-tui-version.sh",
                      "check-daemon-capabilities.sh", "test_bundled_ghostty_theme_picker_helper.sh",
                      "verify-diff-sidecar-artifact.sh", "select-ci-xcode.sh", "ditto ", "otool", "codesign")
-        for name in ("prepare-nightly-variant-primary", "prepare-nightly-variant-fallback"):
+        for name in ("prepare-nightly-variant-primary", "prepare-nightly-variant"):
             runs = "\n".join(step.get("run", "") for step in jobs[name]["steps"])
             names = [step.get("name", "") for step in jobs[name]["steps"]]
             with self.subTest(job=name):
@@ -173,38 +293,109 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         self.assertIn("strip -S -x nightly-helper/ghostty", helper)
 
 
-    def test_light_nightly_jobs_stay_on_linux_while_the_overflow_switch_is_on(self) -> None:
+    def test_light_nightly_overflow_never_takes_blacksmith_without_a_fleet_pick(self) -> None:
         """A job keeps the label it was created with after the overflow switch clears.
 
         On 2026-10-28 the light nightly jobs, created while the overflow record was
         set, waited hours on blacksmith-6vcpu-macos-26 after the switch had cleared,
         and the NEXT feed fell more than two hours behind. They hold no release
-        secrets and need no Mac, so with the record set or not they run on Linux:
-        LINUX_RUNNER (the switch's Linux failover while it is on), else Blacksmith Linux.
-        Their steps still run on a Mac (Apple's lipo, the Mac's tar).
+        secrets, so with the record set or not they take cmux-linux, or our
+        nightly-only minis when they read the routing App key, never hosted Ubuntu
+        or Blacksmith (Lawrence, 2026-10-30; only a fork's fallback names hosted
+        Ubuntu). The prepare steps run on Linux or a Mac (Apple's lipo, the Mac's tar).
         """
         import yaml
-        jobs = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))["jobs"]
-        linux = linux_runner_values()
+        jobs = yaml.safe_load(nightly_expand((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")))["jobs"]
+        owned = {"glaeda-nightly-only-m4pro"}
+        # The one nightly mini's light runners while vars.CI_NIGHTLY_MINI is set (tests/test_nightly_one_mini.py).
+        one_mini = {"glaeda-nightly-mini"}
         for name in LIGHT_NIGHTLY_JOBS:
             with self.subTest(job=name):
-                runs_on = jobs[name]["runs-on"]
-                self.assertIn("vars.LINUX_RUNNER || ", runs_on)
+                runs_on = runs_on_text(jobs[name], name)
+                if name in NIGHTLY_PINNED_CREDENTIALED_JOBS and name != "resolve-nightly-cmux-tui-client":
+                    self.assertRegex(runs_on, RC_DRY_CLAUSE)
+                    self.assertEqual(without_rc_dry(runs_on), NIGHTLY_PINNED_CREDENTIALED_RUNS_ON)
+                elif name in CMUX_LINUX_JOBS:
+                    self.assertEqual(runs_on, NIGHTLY_PINNED_RUNS_ON if name in NIGHTLY_PINNED_JOBS else CMUX_LINUX_RUNS_ON)
+                else:
+                    # rc-dry/** first (#80049), then the fork's fallback, then the nightly-only minis.
+                    self.assertRegex(runs_on, RC_DRY_CLAUSE)
+                    expected_tail = "|| vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+                    self.assertTrue(runs_on.endswith(expected_tail), runs_on)
+                self.assertNotIn("blacksmith", runs_on)
+                self.assertNotIn("RUNNER_POOLS", runs_on)
+                self.assertNotIn("LINUX_RUNNER", runs_on)
                 self.assertNotIn("macos", runs_on)
                 labels = resolve_labels(runs_on, variables={"CI_CLOUD_OVERFLOW_SAVED": [OVERFLOW_RECORD],
-                                                            "LINUX_RUNNER": sorted(linux)})
+                                                            "CI_NIGHTLY_ONLY_RUNNER": sorted(owned),
+                                                            "CI_NIGHTLY_MINI": sorted(one_mini)}, silent=("needs",))
                 self.assertTrue(labels)
                 for label in labels:
                     self.assertIsInstance(label, str, f"{name} can take an unread label {label!r}")
-                    self.assertTrue(label in linux or LINUX_LABEL.fullmatch(label), f"{name} can take {label!r}")
-                self.assertNotIn("secrets.APPLE", yaml.dump(jobs[name]))
-                self.assertNotIn("secrets.CMUX_RELEASE_APP_KEY", yaml.dump(jobs[name]))
-        for name in ("prepare-nightly-variant-primary", "prepare-nightly-variant-fallback"):
+                    # The nightly's reserved label (RFD 0021) is our own GCP pool, never Blacksmith; a rerun takes the
+                    # nightly-only cmux-need-secret-nightly (our owned scaler), never the shared cmux-linux.
+                    pinned = {"cmux-need-xl", "cmux-need-secret-nightly"} if name in NIGHTLY_PINNED_JOBS else set()
+                    # An rc-dry/** run takes the general owned Mac pool (RC_DRY_CLAUSE), never Blacksmith or hosted.
+                    self.assertTrue(label in {"ubuntu-24.04", "cmux-linux", RC_DRY_POOL} | owned | one_mini | pinned,
+                                    f"{name} can take {label!r}")
+                held = workflow_jobs.secret_names(jobs[name])
+                self.assertNotIn(workflow_jobs.ALL_SECRETS, held)
+                self.assertEqual({s for s in held if s.startswith(("APPLE", "CMUX_RELEASE_APP_KEY"))}, set())
+        for name in ("prepare-nightly-variant-primary", "prepare-nightly-variant"):
             steps = {step.get("name"): step for step in jobs[name]["steps"]}
             with self.subTest(job=name):
                 self.assertTrue(steps["Put llvm-lipo on PATH as lipo"]["if"].startswith("runner.os == 'Linux' && "))
                 restore = steps["Restore unsigned nightly products"]["run"]
                 self.assertIn('if [ "$RUNNER_OS" = Linux ]; then', restore)
+
+    def test_nightly_never_queues_on_unverified_generic_fleet_label(self) -> None:
+        """Fleet admission supplies unique reservations, never an unserved pool label."""
+        import yaml
+        jobs = yaml.safe_load(nightly_expand((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")))["jobs"]
+        for name, job in jobs.items():
+            with self.subTest(job=name):
+                cells = workflow_jobs.runs_on_cells(job or {})
+                self.assertIsNotNone(cells, f"{name}: runs-on has a matrix value nothing resolves")
+                for runs_on in cells:
+                    self.assertNotIn("cmux-fleet-linux-x64", runs_on)
+
+    def test_no_new_nightly_job_rides_blacksmith_linux_alone(self) -> None:
+        """No pins: a nightly job needs a fleet route ahead of its Blacksmith Linux label.
+
+        The light-job test above only checked that these jobs stay on Linux, so decide's literal
+        blacksmith-32vcpu-ubuntu-2404 pin passed it. This ratchets BLACKSMITH_LINUX_ONLY_DEBT down."""
+        import yaml
+        jobs = yaml.safe_load(nightly_expand((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")))["jobs"]
+        import json
+        light = json.loads((ROOT / ".github/runners.json").read_text()).get("hosted_light_jobs", {})
+        unresolved = sorted(name for name, job in jobs.items() if workflow_jobs.runs_on_cells(job or {}) is None)
+        self.assertEqual(unresolved, [], "these nightly jobs' runs-on has a matrix value nothing resolves")
+        # Each matrix cell of a runs-on is its own route: one leg alone on Blacksmith Linux is a pin.
+        alone = {name for name, job in jobs.items()
+                 if any(BLACKSMITH_LINUX.search(runs_on)
+                        and not FLEET_ROUTE.search(runs_on)
+                        and not (f"nightly.yml#{name}" in light
+                                 and "github.run_attempt == 1 && 'ubuntu-24.04'" in runs_on)
+                        for runs_on in workflow_jobs.runs_on_cells(job or {}))}
+        self.assertEqual(sorted(alone - BLACKSMITH_LINUX_ONLY_DEBT), [],
+                         "these nightly jobs can only take Blacksmith Linux: give them a fleet route first")
+        self.assertEqual(sorted(BLACKSMITH_LINUX_ONLY_DEBT - alone), [],
+                         "these jobs left Blacksmith-only routing (or are gone): drop them from the debt list")
+        self.assertIn("decide", jobs)
+        self.assertNotIn("decide", BLACKSMITH_LINUX_ONLY_DEBT)
+
+    def test_publication_controls_use_declared_light_routing_without_stale_dependencies(self) -> None:
+        import json
+        import yaml
+        jobs = yaml.safe_load(nightly_expand((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")))["jobs"]
+        declared = json.loads((ROOT / ".github/runners.json").read_text())["hosted_light_jobs"]
+        for name in PUBLICATION_POOL_JOBS:
+            with self.subTest(job=name):
+                # On the nightly-only minis now, so never a hosted light job.
+                self.assertNotIn(f"nightly.yml#{name}", declared)
+                self.assertNotIn("pick-nightly-build-runner", jobs[name]["needs"])
+                self.assertNotIn("needs.pick-nightly-build-runner.outputs.", runs_on_text(jobs[name], name))
+                self.assertIsNone(workflow_jobs.resolve(jobs[name]).environment)
 
     def test_no_job_takes_a_mac_only_while_the_overflow_switch_is_on(self) -> None:
         """The overflow switch never sends a job to a macOS label it would not take otherwise.
@@ -218,22 +409,33 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             jobs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
             for name, job in jobs.items():
-                runs_on = (job or {}).get("runs-on")
-                if "CI_CLOUD_OVERFLOW_SAVED" not in str(runs_on):
+                job = job or {}
+                key = f"{path.name}#{name}"
+                # Each matrix cell (`${{ matrix.runner }}` read as its values) is a route of its own.
+                cells = workflow_jobs.runs_on_cells(job)
+                # A matrix nothing resolves may route through the switch: it fails unless audited by name.
+                if cells is None:
+                    if workflow_jobs.audited_matrix(path.name, name) is None:
+                        self.fail(f"{key}: runs-on has a matrix value nothing resolves")
+                    continue
+                cells = [runs_on for runs_on in cells if "CI_CLOUD_OVERFLOW_SAVED" in runs_on]
+                if not cells:
                     continue
                 checked += 1
-                key = f"{path.name}#{name}"
                 if key in OVERFLOW_UNREAD:
                     unread.add(key)
-                    self.assertIn("ubuntu", str(runs_on))
-                    self.assertNotIn("macos", str(runs_on))
+                    for runs_on in cells:
+                        self.assertIn("ubuntu", runs_on)
+                        self.assertNotIn("macos", runs_on)
                     continue
-                with self.subTest(job=key):
-                    on = {label for label in resolve_labels(runs_on, variables=record) if isinstance(label, str)}
-                    off = {label for label in resolve_labels(runs_on, variables=SWITCH_OFF) if isinstance(label, str)}
-                    self.assertFalse({label for label in on - off if "macos" in label.lower()},
-                                     f"{path.name}#{name}: the overflow switch adds a macOS label")
-        self.assertGreater(checked, 10)
+                for runs_on in cells:
+                    with self.subTest(job=key, runs_on=runs_on):
+                        on = {label for label in resolve_labels(runs_on, variables=record) if isinstance(label, str)}
+                        off = {label for label in resolve_labels(runs_on, variables=SWITCH_OFF) if isinstance(label, str)}
+                        self.assertFalse({label for label in on - off if "macos" in label.lower()},
+                                         f"{path.name}#{name}: the overflow switch adds a macOS label")
+        # CI v2 R5 (#75070) folded the switch out of every runs-on, so none reads it today; a job that reads it again
+        # is checked above. The resolver still catches a macOS overflow (test_the_overflow_rules_fail_on_a_mac_overflow).
         self.assertEqual(unread, set(OVERFLOW_UNREAD), "an OVERFLOW_UNREAD entry no longer names a job")
 
     def test_the_overflow_rules_fail_on_a_mac_overflow(self) -> None:
@@ -243,14 +445,18 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         on = resolve_labels(mac, variables={"CI_CLOUD_OVERFLOW_SAVED": [OVERFLOW_RECORD]})
         self.assertIn("blacksmith-6vcpu-macos-26", on - resolve_labels(mac, variables=SWITCH_OFF))
 
-    def test_the_canary_takes_the_owned_side_label_then_blacksmith(self) -> None:
+    def test_the_canary_takes_cmux_mac_behind_the_overflow_switch(self) -> None:
         import yaml
         jobs = yaml.safe_load((WORKFLOWS / "nightly-next-canary.yml").read_text(encoding="utf-8"))["jobs"]
-        self.assertIn("vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || "
-                      "vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }}", jobs["canary"]["runs-on"])
+        # The one own-branch Mac label (docs/design/ci-v2.md); CI v2 R5 (#75070) folded the unset vars.CI_OVERFLOW_MAC
+        # switch out, so no manaflow-ai route names Blacksmith at all.
+        canary = runs_on_text(jobs["canary"], "canary")
+        self.assertTrue(canary.endswith("|| 'cmux-mac' }}"), canary)
+        self.assertNotRegex(canary, BLACKSMITH_LINUX)
+        self.assertNotIn("blacksmith", canary.lower())
         for name in ("pick", "verdict"):
             with self.subTest(job=name):
-                self.assertRegex(jobs[name]["runs-on"], r"'blacksmith-\d+vcpu-ubuntu-2404' }}$")
+                self.assertRegex(runs_on_text(jobs[name], name), r"'cmux-linux' }}$")
 
     def test_promotion_requests_never_wait_on_blacksmith(self) -> None:
         """The jobs that start a NEXT nightly are part of the nightly path.
@@ -279,7 +485,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         A push whose own request was cancelled by the next push, or whose
         request waited on a stalled pool, asked for nothing. The tick closes
         that gap from events and every 30 minutes (the dedicated builder is
-        cmux22, plans/cmux-next/nightly-builder-DESIGN.md). It starts when a
+        a light mini, plans/cmux-next/nightly-builder-DESIGN.md). It starts when a
         cmux-next or cmux-tui artifacts push run on feat-cmux-next completes,
         whatever its conclusion, and can be started by hand. GitHub runs
         `workflow_run` only from the default branch, so the file must exist
@@ -290,16 +496,18 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         text = path.read_text(encoding="utf-8")
         self.assertRegex(text, r"(?m)^\s+schedule:\s*$")
         self.assertRegex(text, r'(?m)^\s+- cron: "7,37 \* \* \* \*"$')
-        self.assertIn("workflow_run:", text)
-        workflows = re.search(r"(?m)^\s+workflows: \[(.+)\]$", text)
-        self.assertIsNotNone(workflows, "workflow_run must name its workflows")
-        self.assertIn('"cmux-next"', workflows.group(1))
-        self.assertIn('"cmux-tui artifacts"', workflows.group(1))
-        self.assertRegex(text, r"(?m)^\s+branches: \[feat-cmux-next\]$")
-        self.assertRegex(text, r"(?m)^\s+types: \[completed\]$")
-        self.assertIn("github.event.workflow_run.event == 'push'", text)
+        # The simple design: the timer takes the tip and asks for it; no per-commit tree walk.
+        self.assertNotIn("workflow_run:", text)
+        # A comment may name the retired chain; no command may run it.
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotIn("request-nightly-next.sh", code)
         self.assertIn("workflow_dispatch:", text)
-        self.assertIn("scripts/cmux-next/request-nightly-next.sh --tree-ready", text)
+        self.assertIn("heads/feat-cmux-next", text)
+        self.assertIn("promote_nightly_next_sha=", text)
+        # #76838: the tick reads the promote run's answer off the nightly-next ref over git (no REST watch), and a
+        # promotion that never lands still fails the tick at its bound.
+        self.assertIn('git ls-remote "$remote" refs/heads/nightly-next', text)
+        self.assertRegex(text, r'nightly-next did not reach \$sha within \$\{PROMOTE_WAIT_SECONDS\}s.*\n\s+exit 1\n')
         self.assertIn("cancel-in-progress: false", text)
 
     def test_no_workflow_reads_the_retired_decide_runner_variable(self) -> None:

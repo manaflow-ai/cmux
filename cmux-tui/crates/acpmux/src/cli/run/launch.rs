@@ -7,12 +7,15 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use crate::cli::command::NewArgs;
 use crate::client::Client;
+use crate::errors;
 use crate::rpc::method;
 
 /// What the launcher flags of one `acpmux new` add to the plain command.
@@ -61,7 +64,7 @@ impl Launch {
                 if let Some(host) = &args.host {
                     bail!(
                         "--worktree makes the worktree on this machine only: run \
-                         `ssh {host} acpmux new ...` there instead of --host {host}"
+                         `ssh {host} acpmux new ...` there instead of --machine {host}"
                     );
                 }
                 if args.cwd.is_some() {
@@ -76,7 +79,16 @@ impl Launch {
                 Some((json!({"name": name, "base": base}), absolute(repo)?))
             }
         };
+        if let (Some(host), Some(from)) = (&args.host, &args.harness_from) {
+            bail!(
+                "--harness-from copies a session on this machine only: run \
+                 `ssh {host} acpmux new --harness-from {from} ...` there instead of --machine {host}"
+            );
+        }
         let file_prompt = args.prompt_file.as_deref().map(read_prompt_file).transpose()?;
+        if let Some(group) = &args.group {
+            validate_group(group)?;
+        }
         if args.reuse && name.is_none() {
             bail!("--reuse needs --name: the session to reuse is found by it");
         }
@@ -115,9 +127,11 @@ impl Launch {
     pub(super) fn first_prompt(&self, args: &NewArgs, created: &Value) -> Option<String> {
         let mut parts = Vec::new();
         if let Some(to) = &args.report_to {
+            let program = crate::program_name::program();
             parts.push(format!(
                 "You were started by the acpmux session {to}. Report back to it with: \
-                 acpmux send --no-wait {to} '<report>'"
+                 {program} send --no-wait {to} '<report>'. Hand it an image with \
+                 --attach /abs/path.png, never a provider's file id (libfile_…)."
             ));
         }
         if let Some(w) = created.pointer("/_meta/acpmux/worktree") {
@@ -140,6 +154,41 @@ impl Launch {
     }
 }
 
+/// `_meta.acpmux` of `new` for the session it takes over from (`hub/lineage/successor.rs`):
+/// `--harness-from`, and `--report-to` (a successor reports to its predecessor).
+pub(super) fn successor_meta(args: &NewArgs, meta: &mut Value) {
+    if let Some(p) = &args.harness_from {
+        meta[crate::hub::lineage::successor::HARNESS_FROM_FIELD] = json!(p);
+    }
+    if let Some(to) = &args.report_to {
+        meta[crate::hub::lineage::successor::REPORT_TO_FIELD] = json!(to);
+    }
+}
+
+/// The warnings in a new session's reply, one line each: started past this host's lane cap
+/// (`hub/admission.rs`), never a refusal, and running unlike the session it takes over from
+/// (`hub/lineage/successor.rs`).
+pub(crate) fn print_new_warnings(created: &Value) {
+    // Placed on a peer, since this host had no room (`hub/admission_redirect.rs`).
+    if let Some(on) = created.pointer("/_meta/acpmux/placedOn").and_then(Value::as_str) {
+        let why = created.pointer("/_meta/acpmux/placement/why").and_then(Value::as_str);
+        let reason = created.pointer("/_meta/acpmux/placement/reason").and_then(Value::as_str);
+        let here = match reason {
+            Some("busy") => "this host is busy",
+            _ => "this host is at its lane cap",
+        };
+        match why {
+            Some(why) => eprintln!("acpmux: {here}, so it was {why}"),
+            None => eprintln!("acpmux: {here}, so it was placed on {on}"),
+        }
+    }
+    for at in ["/_meta/acpmux/admission/warning", "/_meta/acpmux/successor/warning"] {
+        if let Some(w) = created.pointer(at).and_then(Value::as_str) {
+            eprintln!("acpmux: warning: {w}");
+        }
+    }
+}
+
 /// `name` as a session name, the same as its worktree's folder and branch
 /// (`cmux/<name>`): lowercase letters and digits, every other run one `-`,
 /// at most 48 characters.
@@ -149,6 +198,25 @@ pub(crate) fn session_name(name: &str) -> Result<String> {
         anyhow::anyhow!("--name {name:?} has no letters or digits to name a session")
     })?;
     Ok(out)
+}
+
+/// A group is a person's label, not a cmux object id. Rejecting ids before
+/// `session/new` keeps a bad launcher from creating persistent sidebar junk.
+pub(crate) fn validate_group(group: &str) -> Result<()> {
+    let label = group.trim();
+    let lower = label.to_ascii_lowercase();
+    let id_prefix = ["grp_", "ws_", "tab_", "pane_", "win_", "workspace_group:"]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix));
+    let uuid = uuid::Uuid::parse_str(label).is_ok();
+    if label.is_empty() || id_prefix || uuid {
+        let message = "--group must be a non-empty human label, not a cmux id; use e.g. `--group \"GUI push\"`, or omit --group";
+        let data = json!({"reason": "usage.group_name", "group": group});
+        return Err(errors::AppError::new(errors::Code::Usage, "group_name", message)
+            .with_data(data)
+            .into());
+    }
+    Ok(())
 }
 
 /// `REPO[@BASE]`: the last `@` splits off the base (a ref or commit),
@@ -229,29 +297,40 @@ fn read_prompt_reader<R: Read>(path: &Path, reader: R) -> Result<String> {
     Ok(text)
 }
 
-/// The session named exactly `key` (`NAME` or `HOST/NAME`; its
-/// `_acpmux/info`), None when there is none. `_acpmux/info` also takes a
+/// The session named `key` (`NAME` or `HOST/NAME`; its `_acpmux/info`), in
+/// this case or another, None when there is none. `_acpmux/info` also takes a
 /// prefix of a name: a session it finds by one is not this one.
 pub(super) async fn existing(client: &Client, key: &str) -> Result<Option<Value>> {
+    match client.request(method::MUX_INFO, json!({"sessionId": key})).await {
+        Ok(v) if names(&v, key) => Ok(Some(v)),
+        Ok(_) => Ok(None),
+        Err(e) => {
+            let m = e.to_string().to_lowercase();
+            let none = m.contains("no session")
+                || m.contains("no local session")
+                || m.contains("not found")
+                || m.contains("matches");
+            if none { Ok(None) } else { Err(e) }
+        }
+    }
+}
+
+/// `info` is the session `key` names whole, in this case or another (Leo, 2026-11-05: "stuff
+/// like that should work better yes"): `--name td2-a --reuse` finds `td2-A` rather than starting
+/// a second session beside it. Never by a prefix or without separators, and a bare name never
+/// names a peer's session of that name.
+fn names(info: &Value, key: &str) -> bool {
     let (host, name) = match key.split_once('/') {
         Some((host, name)) => (Some(host), name),
         None => (None, key),
     };
-    match client.request(method::MUX_INFO, json!({"sessionId": key})).await {
-        // A bare name also finds a peer's session of that name: not this machine's.
-        Ok(v)
-            if v.get("name").and_then(Value::as_str) == Some(name)
-                && v.get("peer").and_then(Value::as_str) == host =>
-        {
-            Ok(Some(v))
+    let whole = |found: &str, typed: &str| found.eq_ignore_ascii_case(typed);
+    let peer = info.get("peer").and_then(Value::as_str);
+    info.get("name").and_then(Value::as_str).is_some_and(|found| whole(found, name))
+        && match (peer, host) {
+            (Some(peer), Some(host)) => whole(peer, host),
+            (peer, host) => peer == host,
         }
-        Ok(_) => Ok(None),
-        Err(e) => {
-            let m = e.to_string().to_lowercase();
-            let none = m.contains("no session") || m.contains("not found") || m.contains("matches");
-            if none { Ok(None) } else { Err(e) }
-        }
-    }
 }
 
 /// Refuses to reuse `info` (the session named `name`) for this launch: it
@@ -309,209 +388,170 @@ pub(super) fn name_taken(e: &anyhow::Error) -> bool {
 
 /// The sidebar workspace key for session `id`: the same on every run, so
 /// the app keeps one row for it (a lowercase UUID, as `agent open` takes).
-fn workspace_key(id: &str) -> String {
+pub(crate) fn workspace_key(id: &str) -> String {
     let h = crate::sha256::sha256_hex(format!("acpmux-launch:{id}").as_bytes());
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
 
+/// The name a workspace opened for an unnamed launch shows: the session's own
+/// name (`gcp-lane-11/ergo-help` for a peer's session, so two peers' `codex-1`
+/// read apart), never the app's `workspace-N`. `name` is the session's name
+/// as the daemon reported it, `session_id` its raw id (`name` falls back to it
+/// when the daemon reported none, which names nothing) and `peer` the machine
+/// that runs it. Nil when there is nothing better than `workspace-N`.
+pub(super) fn default_workspace_name(
+    name: &str,
+    session_id: &str,
+    peer: Option<&str>,
+) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() || name == session_id {
+        return None;
+    }
+    match peer.map(str::trim).filter(|peer| !peer.is_empty()) {
+        Some(peer) if !name.starts_with(&format!("{peer}/")) => Some(format!("{peer}/{name}")),
+        _ => Some(name.to_owned()),
+    }
+}
+
+/// The words of `cmux agent open` for session `id` in group `group`. `title`
+/// (an explicit launch name) goes as `--name`, which reuses a predecessor row
+/// of that name in the group. `default_name` (an unnamed launch's session name,
+/// `default_workspace_name`) goes as `--default-name`: the new workspace's
+/// name, which never matches a predecessor row, so a peer's generated session
+/// name cannot put its chat in another session's workspace.
+fn group_open_args(
+    id: &str,
+    key: &str,
+    title: Option<&str>,
+    default_name: Option<&str>,
+    group: &str,
+) -> Vec<String> {
+    let mut args = vec!["agent".to_owned(), "open".to_owned(), id.to_owned()];
+    if let Some(title) = title {
+        args.extend(["--name".to_owned(), title.to_owned()]);
+    } else if let Some(default_name) = default_name {
+        args.extend(["--default-name".to_owned(), default_name.to_owned()]);
+    }
+    args.extend(["--key".to_owned(), key.to_owned(), "--group".to_owned(), group.to_owned()]);
+    args
+}
+
 /// Shows session `id` in the cmux app's sidebar group `group` through the
-/// app's `agent open` action (`cmux agent open`), optionally named `title`.
-/// Unnamed launches omit the title so a peer's generated session name cannot
-/// accidentally match another session's workspace in the same group.
-/// A remote create returns the ID mirrored by the local daemon. Open that
-/// ID here, without `--host`: the workspace belongs to this Mac and its
+/// app's `agent open` action (`cmux agent open`), named `title` (an explicit
+/// launch name) or else `default_name` (`group_open_args`).
+/// A remote create's ID stays qualified with its owning peer. Open that
+/// qualified ID here, without `--host`: the workspace belongs to this Mac and its
 /// acpmux forwards the chat to the peer. This also avoids a name lookup in
 /// the app's peer inventory, which may not have seen the new session yet.
-pub(super) fn show_in_group(id: &str, title: Option<&str>, group: &str) -> Result<()> {
+pub(super) fn show_in_group(
+    id: &str,
+    session_name: &str,
+    title: Option<&str>,
+    default_name: Option<&str>,
+    group: &str,
+    daemon_cli_path: Option<&std::path::Path>,
+    deadline: Option<Instant>,
+) -> Result<()> {
     let key = workspace_key(id);
-    let mut args = vec!["agent", "open", id];
-    if let Some(title) = title {
-        args.extend(["--name", title]);
+    // Prefer the app's bundled CLI when the daemon was started by the app.
+    // A plain shell can otherwise resolve an older standalone `cmux` first.
+    let primary =
+        select_cli(daemon_cli_path, std::env::var_os(crate::login_env::BUNDLED_CLI_ENV).as_deref());
+    let path_cli = PathBuf::from("cmux");
+    let named = group_open_args(id, &key, title, default_name, group);
+    let plain = group_open_args(id, &key, None, None, group);
+    let mut args = named.iter().map(String::as_str).collect::<Vec<_>>();
+    let (mut cli, mut result) = run_with_fallback(&primary, &args, &path_cli, deadline);
+    // An app older than `defaultName` refuses the whole open (an unknown argument): once more
+    // without it, so a newer acpmux beside an older app still shows the session, unnamed as before.
+    if title.is_none()
+        && default_name.is_some()
+        && !result.as_ref().is_ok_and(|output| output.status.success())
+        && !result.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut)
+    {
+        args = plain.iter().map(String::as_str).collect();
+        (cli, result) = run_with_fallback(&primary, &args, &path_cli, deadline);
     }
-    args.extend(["--key", &key, "--group", group]);
-    let retry = std::iter::once("cmux")
+    let command = std::iter::once(cli.to_string_lossy().as_ref())
         .chain(args.iter().copied())
         .map(crate::harness_health::channel::quote)
         .collect::<Vec<_>>()
         .join(" ");
-    let out = std::process::Command::new("cmux").args(args).output().with_context(|| {
-        format!(
-            "the session was created, but --group could not run cmux; put the running Mac app's \
-             bundled CLI on PATH, then retry on that Mac: {retry}"
+    let out = result.map_err(|error| -> anyhow::Error {
+        if error.kind() == std::io::ErrorKind::TimedOut {
+            return crate::errors::AppError::timeout(format!(
+                "session {session_name} was created, but showing it in --group {group} did not finish \
+                 before the deadline ({error}); to show it, run only: {command}"
+            ))
+            .with_session(id)
+            .into();
+        }
+        anyhow::anyhow!(
+            "session {session_name} was created, but --group could not run cmux ({error}); put the running Mac app's \
+             bundled CLI on PATH and run on that Mac: {command}"
         )
     })?;
     if !out.status.success() {
         bail!(
-            "the session runs, but the cmux app did not show it: {retry}: {}",
+            "session {session_name} was created, but the cmux app did not show it ({}): {}; to show it, run only: {command}",
+            out.status,
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn launch(words: &[&str]) -> Launch {
-        #[derive(clap::Parser)]
-        struct New {
-            #[command(flatten)]
-            args: NewArgs,
-        }
-        let dir = std::env::temp_dir().join(format!("acpmux-launch-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let brief = dir.join("brief.md");
-        std::fs::write(&brief, "do it\n").unwrap();
-        let mut argv = vec!["new".to_owned()];
-        argv.extend(words.iter().map(|w| w.replace("BRIEF", &brief.to_string_lossy())));
-        let new = <New as clap::Parser>::try_parse_from(argv).unwrap();
-        Launch::prepare(&new.args).unwrap()
+fn run_with_fallback(
+    primary: &Path,
+    args: &[&str],
+    fallback: &Path,
+    deadline: Option<Instant>,
+) -> (PathBuf, std::io::Result<std::process::Output>) {
+    let result = run_bounded(primary, args, deadline);
+    if primary != fallback
+        && !result.as_ref().is_ok_and(|output| output.status.success())
+        && !result.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut)
+    {
+        let fallback_result = run_bounded(fallback, args, deadline);
+        return (fallback.to_path_buf(), fallback_result);
     }
-
-    #[test]
-    fn a_launched_session_never_gets_ask_user_question() {
-        // Nobody sits at its chat: a multiple-choice question would lock it.
-        let ask = Some(json!(["AskUserQuestion"]));
-        assert_eq!(launch(&["-n", "x", "--prompt-file", "BRIEF"]).disallowed_tools(), ask);
-        assert_eq!(launch(&["--report-to", "coord", "go"]).disallowed_tools(), ask);
-        assert_eq!(launch(&["-n", "x", "go"]).disallowed_tools(), None);
-        assert_eq!(launch(&["-n", "x", "--reuse"]).disallowed_tools(), None);
-    }
-
-    #[test]
-    fn a_name_with_slashes_becomes_a_session_name() {
-        assert_eq!(session_name("gui/composer").unwrap(), "gui-composer");
-        assert_eq!(session_name("lane-launcher").unwrap(), "lane-launcher");
-        assert_eq!(session_name(" a // b c ").unwrap(), "a-b-c");
-        assert_eq!(session_name("/.x/").unwrap(), "x");
-        // One worktree, one session: the name is the worktree's.
-        assert_eq!(session_name("Lane_A").unwrap(), session_name("lane-a").unwrap());
-        assert!(session_name("//").is_err());
-    }
-
-    #[test]
-    fn a_remote_session_can_join_a_group_without_an_explicit_name() {
-        let prepared = launch(&[
-            "--host",
-            "gcp-codex-lane-2",
-            "-m",
-            "codex",
-            "--group",
-            "Remote demo",
-            "-d",
-            "say hi",
-        ]);
-        assert!(prepared.name.is_none());
-        assert!(!prepared.reuse);
-    }
-
-    #[test]
-    fn a_named_remote_group_launch_keeps_reuse_and_its_title() {
-        let prepared = launch(&[
-            "--host",
-            "peer",
-            "--group",
-            "Remote demo",
-            "--name",
-            "Remote task",
-            "--reuse",
-            "-d",
-        ]);
-        assert_eq!(prepared.name.as_deref(), Some("remote-task"));
-        assert_eq!(prepared.title.as_deref(), Some("Remote task"));
-        assert!(prepared.reuse);
-    }
-
-    #[test]
-    fn the_last_at_splits_off_the_base() {
-        assert_eq!(split_worktree("~/r@origin/feat"), ("~/r", Some("origin/feat")));
-        assert_eq!(split_worktree("/a@b/r@main"), ("/a@b/r", Some("main")));
-        assert_eq!(split_worktree("/r"), ("/r", None));
-        assert_eq!(split_worktree("/r@"), ("/r@", None));
-    }
-
-    #[test]
-    fn only_a_session_with_no_turn_and_nothing_queued_was_never_prompted() {
-        let fresh = json!({"turn": null, "lastPrompt": null, "lastTurn": null, "turnCount": 0, "queued": 0});
-        assert!(never_prompted(&fresh));
-        for (k, v) in [
-            ("turn", json!({"prompt": "go"})),
-            ("lastPrompt", json!("go")),
-            ("turnCount", json!(1)),
-            ("queued", json!(1)),
-        ] {
-            let mut info = fresh.clone();
-            info[k] = v;
-            assert!(!never_prompted(&info), "{k}");
-        }
-    }
-
-    #[test]
-    fn a_session_outside_its_worktree_or_ended_is_not_reused() {
-        let top = std::env::temp_dir().join(format!("acpmux-reuse-{}", uuid::Uuid::now_v7()));
-        let (repo, wt, other) = (top.join("repo"), top.join("wts/lane"), top.join("wts/lane-2"));
-        std::fs::create_dir_all(&repo).unwrap();
-        let git = |dir: &Path, args: &[&str]| {
-            let ok = std::process::Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
-                .args(args)
-                .status()
-                .unwrap()
-                .success();
-            assert!(ok, "git {args:?}");
-        };
-        git(&repo, &["init", "-q"]);
-        git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
-        git(&repo, &["worktree", "add", "-q", "-B", "a", &wt.to_string_lossy()]);
-        std::fs::create_dir_all(wt.join("sub")).unwrap();
-        git(&repo, &["worktree", "add", "-q", "-B", "b", &other.to_string_lossy()]);
-        let at = |cwd: &Path, status: &str| json!({"cwd": cwd, "status": status});
-        let r = Some(repo.as_path());
-        assert!(check_reusable(&at(&wt, "ready"), "lane", r).is_ok());
-        assert!(check_reusable(&at(&wt.join("sub"), "running"), "lane", r).is_ok());
-        assert!(check_reusable(&at(&repo, "ready"), "lane", r).is_err());
-        assert!(check_reusable(&at(&repo, "ready"), "lane", None).is_ok());
-        assert!(check_reusable(&at(&wt, "closed"), "lane", r).is_err());
-        assert!(check_reusable(&at(&other, "ready"), "lane", r).is_err());
-        let _ = std::fs::remove_dir_all(&top);
-    }
-
-    #[test]
-    fn the_sidebar_key_is_a_stable_uuid() {
-        let k = workspace_key("lane");
-        assert_eq!(k, workspace_key("lane"));
-        assert_ne!(k, workspace_key("lane2"));
-        assert!(uuid::Uuid::parse_str(&k).is_ok());
-    }
-
-    #[test]
-    fn an_empty_or_missing_prompt_file_fails() {
-        let dir = std::env::temp_dir().join(format!("acpmux-launch-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let empty = dir.join("empty.md");
-        std::fs::write(&empty, " \n").unwrap();
-        assert!(read_prompt_file(&empty).unwrap_err().to_string().contains("is empty"));
-        assert!(read_prompt_file(&dir.join("missing.md")).is_err());
-        let brief = dir.join("brief.md");
-        std::fs::write(&brief, "do it\n").unwrap();
-        assert_eq!(read_prompt_file(&brief).unwrap(), "do it\n");
-        let oversized = dir.join("oversized.md");
-        std::fs::write(&oversized, vec![b'x'; (MAX_PROMPT_FILE + 1) as usize]).unwrap();
-        assert!(read_prompt_file(&oversized).unwrap_err().to_string().contains("more than 1 MiB"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn stdin_prompt_paths_read_from_the_already_open_stdin() {
-        for path in ["-", "/dev/stdin", "/proc/self/fd/0", "/dev/fd/0"] {
-            assert_eq!(
-                read_prompt_file_with(Path::new(path), std::io::Cursor::new("do it\n")).unwrap(),
-                "do it\n",
-                "{path}"
-            );
-        }
-    }
+    (primary.to_path_buf(), result)
 }
+
+fn run_bounded(path: &Path, args: &[&str], deadline: Option<Instant>) -> std::io::Result<Output> {
+    let mut command = Command::new(path);
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let done = crate::bounded_child::wait(command.spawn()?, None, deadline, "cmux agent open")?;
+    Ok(Output { status: done.status, stdout: done.stdout, stderr: done.stderr })
+}
+
+fn select_cli(daemon_cli_path: Option<&Path>, env_cli_path: Option<&std::ffi::OsStr>) -> PathBuf {
+    for path in [daemon_cli_path.map(Path::to_path_buf), env_cli_path.map(PathBuf::from)]
+        .into_iter()
+        .flatten()
+    {
+        if is_executable_file(&path) {
+            return path;
+        }
+    }
+    PathBuf::from("cmux")
+}
+
+#[cfg(unix)]
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable_file(path: &Path) -> bool {
+    path.is_file()
+}
+
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "launch_tests.rs"]
+mod tests;

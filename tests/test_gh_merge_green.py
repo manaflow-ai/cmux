@@ -1,4 +1,5 @@
 """Fix-forward merging requires actual builds and same-base test evidence."""
+import atexit
 import copy
 from datetime import datetime, timedelta, timezone
 import base64
@@ -10,14 +11,26 @@ import subprocess
 import tempfile
 import os
 import shlex
+import shutil
+import signal
 import textwrap
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("merge_green", ROOT / "scripts/ci/main_fix_evidence.py")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 # No helper run reaches the real repository: merged-head checks use a fixture clone.
-os.environ["GH_MERGE_GREEN_REPO_DIR"] = os.path.join(tempfile.gettempdir(), "gh-merge-green-no-repo")
+# A missing folder inside a private one: a fixed name in the shared temp folder could be planted with a repo.
+_NO_REPO_PARENT = tempfile.mkdtemp(prefix="gh-merge-green-")
+atexit.register(shutil.rmtree, _NO_REPO_PARENT, True)
+os.environ["GH_MERGE_GREEN_REPO_DIR"] = os.path.join(_NO_REPO_PARENT, "no-repo")
 # Under GH_MERGE_GREEN_TEST the freeze check reads GH_MERGE_GREEN_FREEZE_ISSUES and
 # GH_MERGE_GREEN_FREEZE_EVENTS, never the repository's issues. Every run gets empty
 # fixtures (no freezes); a test run without them refuses.
@@ -27,6 +40,33 @@ _NO_FREEZES.close()
 os.environ["GH_MERGE_GREEN_FREEZE_ISSUES"] = _NO_FREEZES.name
 os.environ["GH_MERGE_GREEN_FREEZE_EVENTS"] = _NO_FREEZES.name
 os.environ["GH_MERGE_GREEN_TEST"] = "1"
+os.environ["BASE_RED_EXCUSE_FIXTURE_SHA"] = "1"  # the fake gh answers for HEAD, a placeholder sha
+
+
+# Every gh-merge-green run is bounded: one that never ends (a fake gh whose list never ends, a check
+# that waits forever) fails its test instead of running on after the test process is gone. A run
+# leads its own process group, so the timeout ends gh-merge-green and everything it started, not only
+# the first process: a base_red_excuse.py it started ran on for a day at 9.4 GB once its test had died
+# (2026-11-03).
+RUN_TIMEOUT = 300
+
+
+def run(args, *, capture_output=False, text=False, env=None, cwd=None, check=False, timeout=RUN_TIMEOUT):
+    pipe = subprocess.PIPE if capture_output else None
+    with subprocess.Popen(args, stdout=pipe, stderr=pipe, text=text, env=env, cwd=cwd,
+                          start_new_session=True) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise AssertionError(f"{args[0]} did not end within {timeout} s") from None
+        except BaseException:
+            os.killpg(process.pid, signal.SIGKILL)
+            raise
+    if check and process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, args, stdout, stderr)
+    return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
 HEAD = "a" * 40
 MERGED_SHA = "d" * 40
 BASE = "b" * 40
@@ -158,6 +198,90 @@ class MainFixEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(module.Refused, "Build package and tests"):
             self.validate()
 
+    def test_a_red_check_hidden_behind_a_newer_green_sibling_of_its_name_still_refuses(self):
+        """hq#17005's class in the reader that grants the exception. GitHub names a check run by its job name, so two
+        workflows each with a job of one name are two check runs of that name at one head. While this sweep read only
+        the newest of each name, a red whose same-named sibling in another workflow finished later and green was
+        invisible to it -- and this sweep exists so that no failed check goes unexplained."""
+        for conclusion in ("failure", "timed_out"):  # spelled out, not read from the module: a test that imports the
+            # set it checks would follow a wrong edit to that set instead of catching it
+            with self.subTest(conclusion=conclusion):
+                self.gh = FakeGitHub()
+                self.sibling_pair(conclusion)
+                with self.assertRaisesRegex(module.Refused,
+                                            "lane tests: failed check has no same-base test match") as caught:
+                    self.validate()
+                # Naming the sibling, not only the name: the newest check run of that name is green, so a reader
+                # given the name alone would go looking at a green check and find nothing to fix.
+                self.assertIn("check run 90", str(caught.exception))
+                self.assertIn("sibling of the newest 91", str(caught.exception))
+
+    def test_a_superseded_siblings_cancel_is_not_a_red_anyone_must_explain(self):
+        """What the refusal above must not swallow. Concurrency cancels the earlier runs of a workflow at a head, and
+        every one of their check runs is a candidate of its name, so holding a sibling to the newest's standard
+        refuses ordinary heads: 8375182a4233 carried three runs of each workflow and three names whose newest was
+        green over a `cancelled` sibling (`language-boundaries` 136911939180 over 136911786510, `pr-capture-check,
+        design spec, perf section, cloud backend` 136911938901 over 136911787830, and `risk evidence`). A sibling
+        refuses only on a verdict a job reached; `startup_failure` is here too because such an attempt ran no job at
+        all, which is check_runs_at's own reading of it."""
+        for conclusion in ("cancelled", "stale", "startup_failure", "action_required"):
+            with self.subTest(conclusion=conclusion):
+                self.gh = FakeGitHub()
+                self.sibling_pair(conclusion)
+                self.assertIn(HEAD, self.validate())
+
+    def test_the_newest_of_a_name_still_refuses_on_every_red_including_a_cancel(self):
+        """The sibling carve-out is about siblings only: for the newest check run of a name nothing else speaks for
+        the name, so a cancel there is still unexplained and still refuses."""
+        for conclusion in ("failure", "timed_out", "cancelled", "stale", "startup_failure", "action_required"):
+            with self.subTest(conclusion=conclusion):
+                self.gh = FakeGitHub()
+                self.sibling_pair("success", newest=conclusion)
+                with self.assertRaises(module.Refused) as caught:
+                    self.validate()
+                self.assertIn("lane tests: failed check has no same-base test match", str(caught.exception))
+                # The newest check run's refusal says the name and stops. An implementation that always appended the
+                # sibling clause would satisfy the message above, and would then name a sibling of a check that has
+                # none.
+                self.assertNotIn("sibling of the newest", str(caught.exception))
+
+    def test_the_base_match_waiver_does_not_reach_a_sibling_it_never_examined(self):
+        """The waiver `cmux-next swift test` earns by failing the same way on the base was read from one check run,
+        the newest of that name; a sibling of it is another workflow's job, whose own failure nobody compared with
+        anything. Letting the waiver cover the name rather than the check run would excuse exactly the red this sweep
+        is for. The same holds for `ci-status`, below."""
+        for name in (module.SWIFT, "ci-status"):
+            with self.subTest(name=name):
+                self.gh = FakeGitHub()
+                self.gh.fail_test()
+                # Older than the matched check run (ids 3 and 4), so the matched one stays the name's newest. The id
+                # repeats one the fake already uses for another name, which nothing here reads: this check run is
+                # never fetched as a job, only swept.
+                self.gh.head_checks.append({"id": 2 if name == module.SWIFT else 3, "name": name,
+                                            "status": "completed", "conclusion": "failure",
+                                            "app": {"slug": "github-actions"}, "check_suite": {"id": 9100},
+                                            "details_url": "https://github.com/manaflow-ai/cmux/actions/runs/91/job/91"})
+                with self.assertRaises(module.Refused) as caught:
+                    self.validate()
+                self.assertIn(f"{name}: failed check has no same-base", str(caught.exception))
+
+    def sibling_pair(self, older, newest="success"):
+        """One job name in two workflows: two check runs of 'lane tests' at the head, the older one with conclusion
+        OLDER and the newer with NEWEST."""
+        for ident, suite, conclusion in ((90, 9000, older), (91, 9001, newest)):
+            self.gh.head_checks.append({"id": ident, "name": "lane tests", "status": "completed",
+                                        "app": {"slug": "github-actions"}, "check_suite": {"id": suite},
+                                        "conclusion": conclusion,
+                                        "details_url": f"https://github.com/manaflow-ai/cmux/actions/runs/{ident}/job/{ident}"})
+
+    def test_two_check_runs_of_one_name_that_are_both_green_still_pass(self):
+        """The other half: keeping every candidate must not invent a refusal where nothing is red."""
+        for suite, ident in ((9000, 90), (9001, 91)):
+            self.gh.head_checks.append({"id": ident, "name": "lane tests", "status": "completed", "conclusion": "success",
+                                        "app": {"slug": "github-actions"}, "check_suite": {"id": suite},
+                                        "details_url": f"https://github.com/manaflow-ai/cmux/actions/runs/{ident}/job/{ident}"})
+        self.assertIn(HEAD, self.validate())
+
     def test_same_base_failure_is_named_in_audit(self):
         self.gh.fail_test()
         evidence = self.validate()
@@ -284,7 +408,7 @@ class InstalledHelperRegression(unittest.TestCase):
             gh.write_text("#!/bin/sh\necho gh-called >&2\nexit 2\n")
             gh.chmod(0o755)
             for flag in ("--help", "-h"):
-                result = subprocess.run(
+                result = run(
                     [str(ROOT / "scripts/gh-merge-green"), flag],
                     env={**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"], "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1"},
                     capture_output=True,
@@ -315,7 +439,7 @@ class InstalledHelperRegression(unittest.TestCase):
                 "exit 2\n"
             )
             gh.chmod(0o755)
-            result = subprocess.run(
+            result = run(
                 [str(symlink), "manaflow-ai/cmux#42", "--main-fix", "--squash"],
                 cwd=directory,
                 env={
@@ -330,7 +454,7 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists(), result.stderr)
 
-    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", risk_tier_workflow=None, now=None):
+    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", risk_tier_workflow=None, now=None, api_routes=()):
         gh = Path(directory) / "gh"
         checks = [{"id": 1, "name": check_name, "status": "completed", "conclusion": check_conclusion}]
         checks.extend(
@@ -358,8 +482,14 @@ class InstalledHelperRegression(unittest.TestCase):
             "printf '%s' " + shlex.quote(cmux_next_workflow) + "; exit 0"
             if cmux_next_workflow else "exit 1"
         )
+        # API routes a test adds, matched before the generic ones: (extended regex on the arguments, JSON payload).
+        extra_routes = "".join(
+            "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -Eq " + shlex.quote(pattern) + "; then "
+            "printf '%s\\n' " + shlex.quote(json.dumps(payload)) + "; exit 0; fi\n"
+            for pattern, payload in api_routes)
         gh.write_text(
             "#!/bin/sh\n"
+            + extra_routes +
             "if [ \"$1 $2\" = 'pr view' ] && [ -e \"$MERGE_MARKER\" ]; then "
             "printf '%s\\n' '{\"headRefOid\":\"" + HEAD + "\",\"baseRefName\":\"" + base + "\",\"state\":\"MERGED\",\"mergeCommit\":{\"oid\":\"" + MERGED_SHA + "\"},\"labels\":[]}'; exit 0; fi\n"
             "if [ \"$1 $2\" = 'pr view' ]; then "
@@ -380,7 +510,7 @@ class InstalledHelperRegression(unittest.TestCase):
             "exit 2\n"
         )
         gh.chmod(0o755)
-        return subprocess.run(
+        return run(
             [str(ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", *extra_args, "--squash"],
             env={**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"], "MERGE_MARKER": str(marker), "EVENT_LOG": str(event_log or Path(directory) / "events"), "MERGE_ARGS_LOG": str(Path(directory) / "merge-args"), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1", **({"GH_MERGE_GREEN_NOW": now} if now else {})},
             capture_output=True,
@@ -438,7 +568,7 @@ class InstalledHelperRegression(unittest.TestCase):
                 "exit 2\n"
             )
             gh.chmod(0o755)
-            result = subprocess.run(
+            result = run(
                 [str(symlink), "manaflow-ai/cmux#42", "--main-fix", "--squash"],
                 cwd=directory,
                 env={
@@ -549,6 +679,15 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists())
 
+    def test_a_startup_failure_cmux_next_run_is_no_result(self):
+        """A cmux-next run whose newest attempt ended in startup_failure ran nothing: no verdict, never green."""
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            result = self.run_helper(directory, marker, cmux_next_runs=[("completed", "startup_failure", 3)])
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("startup_failure", result.stderr)
+
     def test_a_finished_cmux_next_run_merges(self):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "merged"
@@ -624,6 +763,8 @@ class InstalledHelperRegression(unittest.TestCase):
             "risk evidence",
         ):
             for status, conclusion in (("completed", "failure"), ("in_progress", "")):
+                if name == "risk evidence" and status != "completed":
+                    continue  # never waited for: test_risk_evidence_unfinished_or_missing_does_not_hold_the_merge
                 with self.subTest(name=name, status=status), tempfile.TemporaryDirectory() as directory:
                     marker = Path(directory) / "merged"
                     events = Path(directory) / "events"
@@ -641,71 +782,22 @@ class InstalledHelperRegression(unittest.TestCase):
                     self.assertIn(name, result.stderr)
                     self.assertIn("--override cannot bypass", result.stderr)
 
-    RISK_TIER_WORKFLOW = """name: risk tier
-jobs:
-  evidence:
-    steps:
-      - name: Require the tier's evidence
-        env:
-          ENFORCE_FROM: "2026-10-24T00:00:00Z"
-"""
+    def test_risk_evidence_unfinished_or_missing_does_not_hold_the_merge(self):
+        """risk evidence only warns since cmux#69412, so a queued, running or absent one is no verdict to wait for."""
+        for extra in ([("risk evidence", "queued", "")], [("risk evidence", "in_progress", "")], []):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as directory:
+                marker = Path(directory) / "merged"
+                result = self.run_helper(directory, marker, extra_checks=extra)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(marker.exists())
 
-    def run_risk_case(self, directory, marker, *, now, completed_at=None, started_at=None, workflow=None):
-        extra = [] if completed_at is None else [("risk evidence", "completed", "success", started_at or completed_at, completed_at)]
-        return self.run_helper(directory, marker, extra_checks=extra,
-                               risk_tier_workflow=self.RISK_TIER_WORKFLOW if workflow is None else workflow, now=now)
-
-    def test_risk_evidence_started_while_advisory_refuses_even_if_it_finished_after(self):
-        # The evidence step decides advisory-or-not while the job runs, so a job that started
-        # before the cutover may have graded as advisory and still finished after it.
+    def test_a_finished_red_risk_evidence_still_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "merged"
-            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z",
-                                        started_at="2026-10-23T23:58:00Z", completed_at="2026-10-24T00:01:00Z")
-            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertFalse(marker.exists())
-            self.assertIn("advisory", result.stderr)
-
-    def test_a_risk_tier_workflow_without_a_readable_enforce_from_refuses(self):
-        workflow = self.RISK_TIER_WORKFLOW.replace('ENFORCE_FROM: "2026-10-24T00:00:00Z"', 'ENFORCE_FROM: "2026-10-24"')
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / "merged"
-            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z",
-                                        completed_at="2026-10-24T00:30:00Z", workflow=workflow)
-            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertFalse(marker.exists())
-            self.assertIn("ENFORCE_FROM", result.stderr)
-
-    def test_risk_evidence_graded_while_advisory_refuses_after_the_cutover(self):
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / "merged"
-            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z", completed_at="2026-10-23T12:00:00Z")
-            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertFalse(marker.exists())
-            self.assertIn("advisory", result.stderr)
-
-    def test_risk_evidence_missing_refuses_after_the_cutover(self):
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / "merged"
-            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z")
+            result = self.run_helper(directory, marker, extra_checks=[("risk evidence", "completed", "failure")])
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
             self.assertIn("risk evidence", result.stderr)
-
-    def test_risk_evidence_graded_after_the_cutover_merges(self):
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / "merged"
-            result = self.run_risk_case(directory, marker, now="2026-10-24T01:00:00Z", completed_at="2026-10-24T00:30:00Z")
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue(marker.exists())
-
-    def test_risk_evidence_advisory_verdict_still_merges_before_the_cutover(self):
-        for completed_at in ("2026-10-22T12:00:00Z", None):
-            with self.subTest(completed_at=completed_at), tempfile.TemporaryDirectory() as directory:
-                marker = Path(directory) / "merged"
-                result = self.run_risk_case(directory, marker, now="2026-10-23T01:00:00Z", completed_at=completed_at)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertTrue(marker.exists())
 
     def test_red_lint_check_refuses_without_override(self):
         name = "cmux-next checks (god files, concurrency, crash safety, l10n)"
@@ -747,7 +839,9 @@ jobs:
     def test_refusal_prints_repair_guidance(self):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "merged"
-            result = self.run_helper(directory, marker, check_name="other-check")
+            # Into feat-cmux-next ci-status is not required (ci.yml skips it there); a red cmux-next run refuses.
+            result = self.run_helper(directory, marker, check_name="other-check",
+                                     cmux_next_runs=(("completed", "failure", 1),))
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
             self.assertIn("fix:", result.stderr)
@@ -759,7 +853,7 @@ jobs:
             marker = Path(directory) / "merged"
             gh.write_text("#!/bin/sh\ncase \"$*\" in\n*'pr view'*) echo '{\"headRefOid\":\"" + HEAD + "\",\"baseRefName\":\"feat-cmux-next\",\"labels\":[]}';;\n*'pulls/42') echo '{\"state\":\"open\",\"head\":{\"sha\":\"" + HEAD + "\"},\"base\":{\"sha\":\"" + BASE + "\",\"ref\":\"feat-cmux-next\"}}';;\n*'pr merge'*) touch \"$MERGE_MARKER\";;\n*) echo '[]';;\nesac\n")
             gh.chmod(0o755)
-            result = subprocess.run([str(ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", "--main-fix", "--squash"], env={**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"], "MERGE_MARKER": str(marker), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1"}, capture_output=True, text=True)
+            result = run([str(ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", "--main-fix", "--squash"], env={**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"], "MERGE_MARKER": str(marker), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1"}, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists(), "the helper merged without any compile evidence")
 
@@ -801,7 +895,7 @@ jobs:
                 exit 2
             """))
             gh.chmod(0o755)
-            result = subprocess.run(
+            result = run(
                 [str(ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", "--squash"],
                 env={**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"], "MERGE_MARKER": str(marker), "INCLUDE_CONFLICT": "0", "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1"},
                 capture_output=True,
@@ -811,7 +905,7 @@ jobs:
             self.assertTrue(marker.exists())
 
             marker.unlink()
-            result = subprocess.run(
+            result = run(
                 [str(ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", "--squash"],
                 env={**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"], "MERGE_MARKER": str(marker), "INCLUDE_CONFLICT": "1", "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1"},
                 capture_output=True,
@@ -826,7 +920,7 @@ class WorkflowPresenceRegression(unittest.TestCase):
     """Repositories without the aggregate workflow use all exact-head verdicts."""
 
     def run_case(self, *, workflow=False, probe_status=404, checks=None, statuses=None, app_workflow=False, files=None, workflow_body=None,
-                 raw_content=None, app_workflow_body=None, extra_args=()):
+                 raw_content=None, app_workflow_body=None, extra_args=(), rest_checks_fail=False):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             marker = directory / "merged"
@@ -834,7 +928,8 @@ class WorkflowPresenceRegression(unittest.TestCase):
             payload = {"head": HEAD, "workflow": workflow, "probe_status": probe_status,
                        "checks": checks if checks is not None else [{"id": 1, "name": "tests", "status": "completed", "conclusion": "success"}],
                        "statuses": statuses or [], "app_workflow": app_workflow, "files": files or [],
-                       "workflow_body": workflow_body, "raw_content": raw_content, "app_workflow_body": app_workflow_body}
+                       "workflow_body": workflow_body, "raw_content": raw_content, "app_workflow_body": app_workflow_body,
+                       "rest_checks_fail": rest_checks_fail}
             fixture = directory / "fixture.json"
             fixture.write_text(__import__("json").dumps(payload))
             gh = directory / "gh"
@@ -867,7 +962,22 @@ class WorkflowPresenceRegression(unittest.TestCase):
                 elif a[0] == 'api' and '--paginate' in a:
                     sys.exit(3)
                 elif a[0] == 'api' and any('/check-runs' in arg for arg in a):
-                    print(json.dumps({'total_count': len(x['checks']), 'check_runs': x['checks']}))
+                    if x.get('rest_checks_fail'):
+                        sys.exit(1)
+                    every = any('filter=all' in arg for arg in a)
+                    shown = [{k: v for k, v in c.items() if k != 'hidden_by_latest'} for c in x['checks']
+                             if every or not c.get('hidden_by_latest')]
+                    print(json.dumps({'total_count': len(shown), 'check_runs': shown}))
+                elif a[:2] == ['api', 'graphql'] and x.get('rest_checks_fail'):
+                    query = next(arg for arg in a if arg.startswith('query='))
+                    every = 'checkType:ALL' in query.replace(' ', '')
+                    runs = [{'databaseId': c['id'], 'name': c['name'], 'status': c['status'].upper(),
+                             'conclusion': (c.get('conclusion') or '').upper() or None}
+                            for c in x['checks'] if every or not c.get('hidden_by_latest')]
+                    print(json.dumps({'data': {'repository': {'object': {'checkSuites': {
+                        'pageInfo': {'hasNextPage': False},
+                        'nodes': [{'id': 'S1', 'app': {'slug': 'github-actions'},
+                                   'checkRuns': {'nodes': runs, 'pageInfo': {'hasNextPage': False}}}]}}}}}))
                 elif a[0] == 'api' and any('/statuses' in arg for arg in a):
                     print(json.dumps(x['statuses']))
                 elif a[0] == 'api' and any('/files' in arg for arg in a):
@@ -876,7 +986,7 @@ class WorkflowPresenceRegression(unittest.TestCase):
                     sys.exit(2)
                 """))
             gh.chmod(0o755)
-            result = subprocess.run([str(ROOT / 'scripts/gh-merge-green'), 'manaflow-ai/cmuxterm-hq#1254', *extra_args, '--squash'],
+            result = run([str(ROOT / 'scripts/gh-merge-green'), 'manaflow-ai/cmuxterm-hq#1254', *extra_args, '--squash'],
                 env={**os.environ, 'PATH': str(directory) + os.pathsep + os.environ['PATH'], 'FIXTURE': str(fixture), 'MERGE_MARKER': str(marker), 'QUERIES': str(queries), 'GH_MERGE_GREEN_NO_AUTO_UPDATE': '1'}, capture_output=True, text=True)
             return result, marker.exists(), queries.read_text()
 
@@ -925,6 +1035,39 @@ class WorkflowPresenceRegression(unittest.TestCase):
             result, merged, _ = self.run_case(probe_status=code)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(merged)
+
+    # cmux#35906 merged as 633d5e38 pinned at e1d1894a with its 'publish tree-addressed cmux-tui' red in run
+    # 41931705470 unexcused: two reruns ended in startup_failure with no jobs, and GitHub's default check-runs list
+    # (each suite's newest attempt only) dropped the red. An attempt that ran nothing is no result: a check reads as
+    # its last real attempt left it, over REST (filter=all) and over the GraphQL fallback (checkType:ALL) alike.
+    PUBLISH = "publish tree-addressed cmux-tui"
+
+    def test_a_red_under_startup_failure_reruns_still_refuses(self):
+        checks = [{"id": 1, "name": "tests", "status": "completed", "conclusion": "success"},
+                  {"id": 2, "name": self.PUBLISH, "status": "completed", "conclusion": "failure", "hidden_by_latest": True}]
+        for rest_checks_fail in (False, True):
+            with self.subTest(graphql=rest_checks_fail):
+                result, merged, _ = self.run_case(checks=checks, rest_checks_fail=rest_checks_fail)
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(merged)
+                self.assertIn(self.PUBLISH, result.stderr)
+
+    def test_a_red_then_a_real_green_rerun_merges(self):
+        checks = [{"id": 1, "name": "tests", "status": "completed", "conclusion": "success"},
+                  {"id": 2, "name": self.PUBLISH, "status": "completed", "conclusion": "failure", "hidden_by_latest": True},
+                  {"id": 3, "name": self.PUBLISH, "status": "completed", "conclusion": "success"}]
+        for rest_checks_fail in (False, True):
+            with self.subTest(graphql=rest_checks_fail):
+                result, merged, _ = self.run_case(checks=checks, rest_checks_fail=rest_checks_fail)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(merged)
+
+    def test_a_startup_failure_alone_is_no_result_not_green(self):
+        # Its only attempt ran no jobs, so it created no check run: nothing reported, never a green.
+        result, merged, _ = self.run_case(checks=[])
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(merged)
+        self.assertIn("no checks have reported", result.stderr)
 
     def test_present_ci_workflow_still_requires_ci_status(self):
         result, merged, _ = self.run_case(workflow=True)
@@ -1082,7 +1225,7 @@ class HelperCheckoutUpdateRegression(unittest.TestCase):
             fake_gh = directory / "gh"
             fake_gh.write_text("#!/bin/sh\nexit 2\n")
             fake_gh.chmod(0o755)
-            result = subprocess.run(
+            result = run(
                 [str(ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42"],
                 env={**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"],
                      "CHECKOUT": str(checkout), "GIT_LOG": str(log), "MODE": mode,
@@ -1098,7 +1241,7 @@ class HelperCheckoutUpdateRegression(unittest.TestCase):
         self.assertEqual(result.returncode, 0, stderr + "\n" + log)
         self.assertTrue(marker_exists, stderr + "\n" + log)
         self.assertEqual(marker_content, "updated")
-        self.assertIn("fetch --quiet origin main", log)
+        self.assertIn("fetch --no-recurse-submodules --quiet origin main", log)  # #62625: fetches skip submodule pins
         self.assertIn("merge --ff-only", log)
 
     def test_dirty_checkout_warns_and_does_not_update(self):
@@ -1292,7 +1435,7 @@ class RetiredTokenRegression(unittest.TestCase):
             gh = Path(directory) / "gh"
             gh.write_text("#!/bin/sh\nexit 2\n")
             gh.chmod(0o755)
-            result = subprocess.run(
+            result = run(
                 [str(ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", "--window-token"],
                 env={**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"], "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1"},
                 capture_output=True, text=True)
@@ -1337,13 +1480,13 @@ class MergedHeadChecksRegression(unittest.TestCase):
     )
 
     def git(self, *args, cwd):
-        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+        return run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
     def fixture(self, directory, pr_files, *, pr_script=None, base_files=None, base_script=None):
         directory = Path(directory)
         origin = directory / "origin.git"
         work = directory / "work"
-        self.git("init", "-q", "--bare", str(origin), cwd=directory)
+        git_fixture_env.init_repo(origin, "--bare", cwd=directory)
         self.git("init", "-q", "-b", "feat-cmux-next", str(work), cwd=directory)
         for args in (("config", "user.email", "t@example.invalid"), ("config", "user.name", "t")):
             self.git(*args, cwd=work)
@@ -1389,7 +1532,8 @@ class MergedHeadChecksRegression(unittest.TestCase):
         return work, head, directory / "bin"
 
     def run_merge(self, directory, pr_files, *, fork=False, trust_head=False, extra_args=(), changed_files=None,
-                  policy_status=0, policy_payload=None, check_conclusion="success", **kwargs):
+                  policy_status=0, policy_payload=None, check_conclusion="success",
+                  cmux_next_runs=(("completed", "success", 1),), api_routes=(), **kwargs):
         global HEAD
         work, head, bin_dir = self.fixture(directory, pr_files, **kwargs)
         Path(directory, "pr-head").write_text(head)
@@ -1409,11 +1553,18 @@ class MergedHeadChecksRegression(unittest.TestCase):
                 "import sys\n"
                 "assert sys.argv[1:] == ['heavy-local-ok', '--json']\n"
                 f"print({policy_payload!r})\n"
-                f"sys.exit({policy_status})\n"
+                + ("import os, signal; os.kill(os.getpid(), signal.SIGTERM)\n" if policy_status == -15
+                   else f"sys.exit({policy_status})\n")
             )
-        saved = HEAD, os.environ.get("GH_MERGE_GREEN_REPO_DIR"), os.environ["PATH"], os.environ.get("CHECK_LOG"), os.environ.get("LEO_WORKSPACE")
+        saved = HEAD, os.environ.get("GH_MERGE_GREEN_REPO_DIR"), os.environ["PATH"], os.environ.get("CHECK_LOG"), os.environ.get("LEO_WORKSPACE"), os.environ.get("GH_MERGE_GREEN_CMUX_CI"), os.environ.get("GH_MERGE_GREEN_MERGED_COMPILE")
         HEAD = head
         os.environ.update(
+            # No fleet client unless the test gives one (run_with_fleet): the PATH below keeps the host's, and on a
+            # machine with cmux-ci installed the gate compiled against this fixture's GitHub and refused as stale.
+            GH_MERGE_GREEN_CMUX_CI=saved[5] or str(Path(directory) / "no-cmux-ci"),
+            # With no client the merged compile gate has no verdict, which is no merge (cmux#76836): a test of the
+            # other checks turns the gate off unless it names a client or sets the switch itself.
+            GH_MERGE_GREEN_MERGED_COMPILE=saved[6] or ("1" if saved[5] else "0"),
             GH_MERGE_GREEN_REPO_DIR=str(work),
             CHECK_LOG=str(log),
             LEO_WORKSPACE=str(workspace),
@@ -1423,12 +1574,14 @@ class MergedHeadChecksRegression(unittest.TestCase):
             marker = Path(directory) / "merged"
             result = InstalledHelperRegression.run_helper(
                 self, directory, marker, changed_files=tuple(changed_files or pr_files), is_cross_repository=fork,
-                check_conclusion=check_conclusion,
+                check_conclusion=check_conclusion, cmux_next_runs=cmux_next_runs,
+                api_routes=api_routes(head) if callable(api_routes) else api_routes,
                 extra_args=((*extra_args, "--trust-fork-head", head) if trust_head else extra_args))
         finally:
             HEAD = saved[0]
             os.environ["PATH"] = saved[2]
-            for name, value in (("GH_MERGE_GREEN_REPO_DIR", saved[1]), ("CHECK_LOG", saved[3]), ("LEO_WORKSPACE", saved[4])):
+            for name, value in (("GH_MERGE_GREEN_REPO_DIR", saved[1]), ("CHECK_LOG", saved[3]), ("LEO_WORKSPACE", saved[4]),
+                                ("GH_MERGE_GREEN_CMUX_CI", saved[5]), ("GH_MERGE_GREEN_MERGED_COMPILE", saved[6])):
                 if value is None:
                     os.environ.pop(name, None)
                 else:
@@ -1490,6 +1643,99 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertIn("--only swift --base", log)
             self.assertIn("--file Packages/macOS/CmuxNext/Sources/A.swift", log)
             self.assertNotIn("bun", log)
+
+    # cmux#73303 (2026-12-03): its head compiled on its own base and its checks were green, but GitHub's merge commit
+    # with the tip (#73209 had just merged) did not compile: two `pick` parameters in CloudMoveCore. The fleet's
+    # `cmux-ci compile-check --ref 5777c33f --app --release` (job 58a54568b2688d1d36de24ef) printed FLEET_73303.
+    MERGE_73303 = "5777c33fef968beb96a600b754bdc869508e6a8f"
+    TIP_73303 = "f920bcf9fa4df3d5d1306f6811ba27a9a751549b"
+    CLOUD_MOVE_CORE = "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudMoveCore.swift"
+    FLEET_73303 = (
+        "compile check app: failed (91 s)\n"
+        "compile check cmux-tui: passed (282 s)\n"
+        "compile check errors (3):\n"
+        "  [app] error: emit-module command failed with exit code 1 (use -v to see invocation)\n"
+        "  [app] Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudMoveCore.swift:141:50: error: invalid redeclaration of 'pick'\n"
+        "  [app] Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudMoveCore.swift:149:18: error: cannot assign value of type 'CloudWorkPick?' to type 'CloudChatSize?'\n")
+
+    def merge_commit_routes(self, head):
+        return (
+            ("pulls/42( |$)", {"number": 42, "head": {"sha": head}, "merge_commit_sha": self.MERGE_73303, "mergeable": True}),
+            ("branches/feat-cmux-next( |$)", {"commit": {"sha": self.TIP_73303}}),
+            (f"commits/{self.MERGE_73303}( |$)", {"parents": [{"sha": self.TIP_73303}, {"sha": head}]}),
+        )
+
+    def run_with_fleet(self, directory, script):
+        fleet = Path(directory) / "fake-cmux-ci"
+        fleet.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FLEET_LOG\"\n" + script)
+        fleet.chmod(0o755)
+        saved = {k: os.environ.get(k) for k in ("GH_MERGE_GREEN_CMUX_CI", "FLEET_LOG")}
+        os.environ.update(GH_MERGE_GREEN_CMUX_CI=str(fleet), FLEET_LOG=str(Path(directory) / "fleet.log"))
+        Path(directory, "fleet.log").touch()
+        try:
+            result, marker, _ = self.run_merge(directory, {self.CLOUD_MOVE_CORE: "struct CloudMoveCore {}\n"},
+                                               api_routes=self.merge_commit_routes)
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        return result, marker, Path(directory, "fleet.log").read_text()
+
+    def test_cmux_73303_a_merge_commit_that_does_not_compile_refuses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, fleet = self.run_with_fleet(
+                directory, "case \"$*\" in *--app*) printf '%s' " + shlex.quote(self.FLEET_73303) + "; exit 1;; esac\n")
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("invalid redeclaration of 'pick'", result.stderr)
+            self.assertIn(f"merge commit {self.MERGE_73303[:12]}", result.stderr)
+            self.assertIn(f"--ref {self.MERGE_73303}", fleet)
+
+    def test_a_merge_commit_that_compiles_merges(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, fleet = self.run_with_fleet(directory, "printf 'compile check app: passed (80 s)\\n'\n")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+            self.assertIn(f"--ref {self.MERGE_73303} --app", fleet)
+            self.assertIn("--recipe-version 2", fleet)
+            # the Debug and the Release app, side by side
+            self.assertIn(f"--ref {self.MERGE_73303} --app --package CmuxNext", fleet)
+            self.assertIn(f"--ref {self.MERGE_73303} --app --release --recipe-version 2", fleet)
+
+    def test_a_fleet_with_no_verdict_after_the_retries_does_not_merge(self):
+        # cmux#76452, #76597, #76603 (2026-12-07): the gate gave no verdict (exit 75), the lander warned and merged,
+        # and each agent added an override. The gate retries itself now; no verdict after that is no merge.
+        with tempfile.TemporaryDirectory() as directory:
+            saved = os.environ.get("MERGED_COMPILE_NO_VERDICT_BACKOFF_S")
+            os.environ["MERGED_COMPILE_NO_VERDICT_BACKOFF_S"] = "0"
+            try:
+                result, marker, fleet = self.run_with_fleet(directory, "echo 'controller unreachable'; exit 2\n")
+            finally:
+                if saved is None:
+                    os.environ.pop("MERGED_COMPILE_NO_VERDICT_BACKOFF_S", None)
+                else:
+                    os.environ["MERGED_COMPILE_NO_VERDICT_BACKOFF_S"] = saved
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("merge commit of", result.stderr)
+            self.assertIn("was not compiled", result.stderr)
+            # both legs ran (the gate's own retries, manaflow-ai/cmux-infra, run them again before the 75)
+            self.assertGreaterEqual(len(fleet.strip().splitlines()), 2, fleet)
+
+    def test_a_lander_with_no_fleet_client_does_not_merge_a_compile_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            os.environ["GH_MERGE_GREEN_MERGED_COMPILE"] = "1"
+            try:
+                result, marker, _ = self.run_merge(directory, {self.CLOUD_MOVE_CORE: "struct CloudMoveCore {}\n"},
+                                                   api_routes=self.merge_commit_routes)
+            finally:
+                os.environ.pop("GH_MERGE_GREEN_MERGED_COMPILE", None)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertIn("this lander has no cmux-ci client", result.stderr)
+            self.assertIn("GH_MERGE_GREEN_CMUX_CI", result.stderr)
 
     def test_a_test_only_swift_change_uses_a_scoped_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1612,27 +1858,30 @@ class MergedHeadChecksRegression(unittest.TestCase):
                 else:
                     self.assertIn("missing", result.stderr)
 
-    def test_host_policy_error_refuses_without_starting_bun(self):
-        for policy_status in (1, 2):
+    def test_host_policy_error_or_crash_skips_without_starting_bun(self):
+        for policy_status in (1, 2, 77, -15):
             with self.subTest(policy_status=policy_status), tempfile.TemporaryDirectory() as directory:
                 result, marker, log = self.run_merge(
-                    directory, {"webviews/Good.tsx": "x\n"}, policy_status=policy_status)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertFalse(marker.exists())
+                    directory, {"webviews/BAD.tsx": "x\n"}, policy_status=policy_status)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(marker.exists())
                 self.assertNotIn("bun", log)
-                self.assertIn("host policy", result.stderr)
+                self.assertIn("skipped merged-head web check", result.stderr)
+                self.assertIn("not checked", result.stderr)
 
-    def test_malformed_host_policy_refuses_without_starting_bun(self):
+    def test_malformed_host_policy_skips_without_starting_bun(self):
         for policy_status, payload in ((0, "not json"), (3, "not json"),
-                                       (0, '{"host":"fixture","policy":"no-build","reason":"denied"}')):
+                                       (0, '{"host":"fixture","policy":"no-build","reason":"denied"}'),
+                                       (0, '{} {"host":"fixture","policy":"heavy-ok","reason":"allowed"}')):
             with self.subTest(status=policy_status, payload=payload), tempfile.TemporaryDirectory() as directory:
                 result, marker, log = self.run_merge(
-                    directory, {"webviews/Good.tsx": "x\n"},
+                    directory, {"webviews/BAD.tsx": "x\n"},
                     policy_status=policy_status, policy_payload=payload)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertFalse(marker.exists())
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(marker.exists())
                 self.assertNotIn("bun", log)
-                self.assertIn("host policy failed", result.stderr)
+                self.assertIn("skipped merged-head web check", result.stderr)
+                self.assertIn("not checked", result.stderr)
 
     def test_host_policy_skip_preserves_swift_failure(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1647,7 +1896,8 @@ class MergedHeadChecksRegression(unittest.TestCase):
     def test_host_policy_skip_preserves_github_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             result, marker, log = self.run_merge(
-                directory, {"webviews/Good.tsx": "x\n"}, policy_status=3, check_conclusion="failure")
+                directory, {"webviews/Good.tsx": "x\n"}, policy_status=3,
+                cmux_next_runs=(("completed", "failure", 1),))
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
             self.assertNotIn("bun", log)
@@ -1752,7 +2002,7 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                 "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1",
                 "GH_MERGE_GREEN_TEST": "1",
             })
-            result = subprocess.run(
+            result = run(
                 [str(helper), "example/repo#123", *merge_args],
                 cwd=ROOT,
                 env=env,

@@ -1,5 +1,5 @@
 // Leo, 2026-10-24 (cosmic-gray), pasting Retina screenshots from the clipboard: "the attachments,
-// they freeze. They still fucking freeze. I thought we fixed this before, but they freeze the
+// they freeze. They still freeze. I thought we fixed this before, but they freeze the
 // composer... if it's loading, why don't you put a spinner on the attachment rather than this
 // placeholder that doesn't do anything... we shouldn't have this limit... I can't even cancel
 // these, like, you know, supposedly in-progress attachments."
@@ -8,7 +8,8 @@
 //   run in a worker (composer/imageWorker.ts), so the page's main thread never stalls on them.
 // - A host that never answers (`chat.attach.dropped`, `chat.upload.*`) never leaves a tile loading
 //   forever: an image becomes its chip once its preview is made, whatever its original's upload does.
-// - A loading tile spins and has a working ×; a tile that failed says why, and Retry tries again.
+// - A loading tile spins and has a working ×; a tile whose upload failed keeps loading and is asked
+//   again on its own, with no Retry (Leo, 2026-11-22; composer/uploadRetry.ts).
 // The page is the pane's dev entry with the in-page mock transport.
 //
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
@@ -17,10 +18,11 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("agent-pane-paste-large-screenshots.test.ts", async () => {
   /// The longest the main thread may stall while screenshots attach: a key typed then lands within it.
-  const MAX_STALL_MS = 120;
+  const MAX_STALL_MS = 120; // motion-allow: a stall budget, not motion
   setDefaultTimeout(180_000);
   try {
     await (await chromium.launch({ headless: true })).close();
@@ -125,21 +127,24 @@ await requireBrowserLane("agent-pane-paste-large-screenshots.test.ts", async () 
   /// heartbeat that records the main thread's longest stall from then on.
   /// `paste` false only starts the heartbeat (a baseline with nothing pasted).
   const pasteScreenshots = (page: Page, paste = true) =>
-    page.evaluate((paste) => {
-      const state = window as unknown as { screenshots: File[]; stall: number; beat: number };
-      state.stall = 0;
-      let last = performance.now();
-      state.beat = window.setInterval(() => {
-        const now = performance.now();
-        state.stall = Math.max(state.stall, now - last);
-        last = now;
-      }, 4);
-      if (!paste) return;
-      const data = new DataTransfer();
-      for (const file of state.screenshots) data.items.add(file);
-      const target = document.querySelector(".acpmux-composer-prompt [contenteditable]")!;
-      target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-    }, paste);
+    page.evaluate(
+      ({ paste, COMPOSER_EDITOR }) => {
+        const state = window as unknown as { screenshots: File[]; stall: number; beat: number };
+        state.stall = 0;
+        let last = performance.now();
+        state.beat = window.setInterval(() => {
+          const now = performance.now();
+          state.stall = Math.max(state.stall, now - last);
+          last = now;
+        }, 4);
+        if (!paste) return;
+        const data = new DataTransfer();
+        for (const file of state.screenshots) data.items.add(file);
+        const target = document.querySelector(COMPOSER_EDITOR)!;
+        target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      },
+      { paste, COMPOSER_EDITOR },
+    );
 
   const longestStall = (page: Page) =>
     page.evaluate(() => {
@@ -148,12 +153,24 @@ await requireBrowserLane("agent-pane-paste-large-screenshots.test.ts", async () 
       return state.stall;
     });
 
+  // The attachments the default inline view places in the prompt's line: one chip per attachment,
+  // a spinner while it loads (and while a failed upload is asked again), its x when it failed
+  // (inlineAttachments.tsx).
+  const INLINE = ".acpmux-composer-prompt .acpmux-md-inline-chip";
+  const LOADING = `${INLINE}[data-state="loading"]`;
+  const FAILED = `${INLINE} .acpmux-attachment-failed`;
+
+  /// The prompt's text, without the attachments placed in it (each an atom in the line).
   const promptText = (page: Page) =>
-    page.locator(".acpmux-composer-prompt [contenteditable]").evaluate((node) => node.textContent?.replace(/ /g, " "));
+    page.locator(COMPOSER_EDITOR).evaluate((node) => {
+      const copy = node.cloneNode(true) as Element;
+      for (const atom of copy.querySelectorAll("[data-inline-attachment]")) atom.remove();
+      return copy.textContent?.replace(/\u00a0/g, " ");
+    });
 
   test("pasting three large Retina screenshots never blocks typing", async () => {
     const page = await newChat();
-    const prompt = page.locator(".acpmux-composer-prompt [contenteditable]");
+    const prompt = page.locator(COMPOSER_EDITOR);
     await prompt.click();
     const sizes = await makeScreenshots(page, 3);
     expect(Math.min(...sizes)).toBeGreaterThan(2 * 1024 * 1024);
@@ -176,7 +193,7 @@ await requireBrowserLane("agent-pane-paste-large-screenshots.test.ts", async () 
 
   test("a host that never answers never leaves a pasted screenshot loading", async () => {
     const page = await newChat({ "chat.attach.dropped": "hang", "chat.upload.begin": "hang" });
-    await page.locator(".acpmux-composer-prompt [contenteditable]").click();
+    await page.locator(COMPOSER_EDITOR).click();
     await makeScreenshots(page, 2);
     await pasteScreenshots(page);
     await page.waitForFunction(
@@ -184,49 +201,64 @@ await requireBrowserLane("agent-pane-paste-large-screenshots.test.ts", async () 
       undefined,
       { timeout: 20_000 },
     );
-    expect(await page.locator(".acpmux-attachment-pending").count()).toBe(0);
+    expect(await page.locator(LOADING).count()).toBe(0);
     // The host was asked, and its silence held nothing up.
     expect(await page.evaluate(() => (window as unknown as { calls: string[] }).calls)).toContain("chat.upload.begin");
     await page.close();
   });
 
-  test("a loading tile spins and its × takes it away for good", async () => {
+  test("a loading tile's × takes it away for good", async () => {
     const page = await newChat();
-    await page.locator(".acpmux-composer-prompt [contenteditable]").click();
+    await page.locator(COMPOSER_EDITOR).click();
     await makeScreenshots(page, 1);
     await pasteScreenshots(page);
-    const loading = page.locator(".acpmux-attachment-pending");
+    const loading = page.locator(LOADING);
     await loading.waitFor();
-    expect(await loading.locator(".acpmux-attachment-spinner").count()).toBe(1);
-    await loading.locator(".acpmux-attachment-remove").click();
+    // Its indicator comes only once the read passes 400 ms (composer/pasteLoading.tsx, whose own
+    // timer composer-paste-instant.test.tsx checks); a read here can end sooner, so × goes at once.
+    await loading.locator(".acpmux-md-inline-remove").click();
     expect(await loading.count()).toBe(0);
     // Its read ending later brings nothing back: nothing on the page says when a cancelled read
     // ends, so the test gives it the time a read of this screenshot takes here.
     // fixed-wait: a cancelled read has no observable end; the assertion is that nothing appears.
     await page.waitForTimeout(3000);
     expect(await page.locator(".acpmux-attachment").count()).toBe(0);
+    expect(await page.locator(INLINE).count()).toBe(0);
     await page.close();
   });
 
-  test("a file whose upload failed says why, and Retry attaches it", async () => {
+  test("a file whose upload failed keeps loading and is attached on its own once the host takes it", async () => {
     const page = await newChat({ "chat.upload.begin": "fail", "chat.upload.chunk": "ok", "chat.upload.finish": "ok" });
-    await page.locator(".acpmux-composer-prompt [contenteditable]").click();
-    await page.evaluate(() => {
-      const data = new DataTransfer();
-      data.items.add(new File([new Uint8Array(4096)], "notes.bin", { type: "application/octet-stream" }));
-      const target = document.querySelector(".acpmux-composer-prompt [contenteditable]")!;
-      target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-    });
-    const failed = page.locator(".acpmux-attachment-failed");
-    await failed.waitFor();
-    expect(await failed.textContent()).toContain("The disk is full.");
-    // The host takes it this time.
+    await page.locator(COMPOSER_EDITOR).click();
+    await page.evaluate(
+      ({ COMPOSER_EDITOR }) => {
+        const data = new DataTransfer();
+        data.items.add(new File([new Uint8Array(4096)], "notes.bin", { type: "application/octet-stream" }));
+        const target = document.querySelector(COMPOSER_EDITOR)!;
+        target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      },
+      { COMPOSER_EDITOR },
+    );
+    // The loading chip is cut to its size in the line; it keeps loading through the failure, with no
+    // Retry and never a failed tile (its tooltip says "Still trying" only after the house deadline).
+    const loading = page.locator(`${INLINE} .acpmux-attachment[aria-busy="true"]`);
+    await loading.waitFor();
+    const before = (await loading.boundingBox())!;
+    const composer = page.locator(".acpmux-composer-box");
+    const composerHeight = (await composer.boundingBox())!.height;
+    expect(await page.locator(FAILED).count()).toBe(0);
+    expect(await page.locator(`${INLINE} .acpmux-attachment-retry`).count()).toBe(0);
+    // The host takes it from now on: the next ask (its backoff, 0.5-2 s) attaches it, untouched.
     await page.evaluate(() => {
       (window as unknown as { host: Record<string, string> }).host["chat.upload.begin"] = "ok";
     });
-    await failed.locator(".acpmux-attachment-retry").click();
-    await page.locator(".acpmux-attachment-link").waitFor();
-    expect(await failed.count()).toBe(0);
+    const ready = page.locator(`${INLINE} .acpmux-attachment-link`);
+    await ready.waitFor({ timeout: 10_000 });
+    expect(await page.locator(FAILED).count()).toBe(0);
+    const after = (await ready.boundingBox())!;
+    expect(after.width).toBeCloseTo(before.width);
+    expect(after.height).toBeCloseTo(before.height);
+    expect((await composer.boundingBox())!.height).toBeCloseTo(composerHeight);
     await page.close();
   });
 
@@ -234,8 +266,9 @@ await requireBrowserLane("agent-pane-paste-large-screenshots.test.ts", async () 
   // is converted to JPEG or PNG in the worker, never on the page. (Chromium has no HEIF decoder, so
   // here it goes as a file; the app's WebKit decodes it in the worker.)
   test("a 5.2 MB HEIF photo never blocks typing", async () => {
-    const page = await newChat();
-    await page.locator(".acpmux-composer-prompt [contenteditable]").click();
+    // The host takes its upload: one that fails is asked again on its own and keeps loading.
+    const page = await newChat({ "chat.upload.begin": "ok", "chat.upload.chunk": "ok", "chat.upload.finish": "ok" });
+    await page.locator(COMPOSER_EDITOR).click();
     await page.evaluate(() => {
       const bytes = new Uint8Array(5.2 * 1024 * 1024);
       for (let at = 0; at < bytes.length; at += 65536) crypto.getRandomValues(bytes.subarray(at, at + 65536));
@@ -252,9 +285,9 @@ await requireBrowserLane("agent-pane-paste-large-screenshots.test.ts", async () 
     for (let at = 0; at < 5; at += 1) await page.keyboard.press("Backspace");
     await pasteScreenshots(page);
     // Its tile is there at once.
-    expect(await page.locator(".acpmux-attachment").count()).toBe(1);
+    expect(await page.locator(INLINE).count()).toBe(1);
     await page.keyboard.type(" a photo from my phone", { delay: 20 });
-    await page.waitForFunction(() => !document.querySelector(".acpmux-attachment-pending"));
+    await page.waitForFunction((loading) => !document.querySelector(loading), LOADING);
     const stall = await longestStall(page);
     console.log(`a 5.2 MB HEIF: longest main-thread stall ${stall.toFixed(0)} ms (${idle.toFixed(0)} ms idle)`);
     expect(await promptText(page)).toBe(" a photo from my phone");
@@ -267,7 +300,7 @@ await requireBrowserLane("agent-pane-paste-large-screenshots.test.ts", async () 
   // session's machine and the chip gets its path; removing the chip later stops it.
   test("a pasted screenshot's original uploads, and its chip's x stops the upload", async () => {
     const page = await newChat({ "chat.upload.begin": "ok", "chat.upload.chunk": "ok", "chat.upload.finish": "ok" });
-    await page.locator(".acpmux-composer-prompt [contenteditable]").click();
+    await page.locator(COMPOSER_EDITOR).click();
     await makeScreenshots(page, 1);
     await pasteScreenshots(page);
     await page.locator(".acpmux-attachment-image img").waitFor();

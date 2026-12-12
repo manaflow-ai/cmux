@@ -63,6 +63,16 @@ pub fn peer_token(fd: std::os::fd::RawFd) -> Option<PeerToken> {
     }
 }
 
+/// The file this process runs, symbolic links resolved (the canonical `current_exe`). Read the
+/// app bundle a binary belongs to from this, never from `current_exe` alone, which on macOS keeps
+/// the link the process was started by: a daemon launchd starts as `~/.local/bin/acpmux`, a link
+/// into `cmux NIGHTLY.app/Contents/Resources/bin`, read itself as outside any app and refused
+/// every `person_enroll` ("this binary is not inside an app bundle", Leo, 2026-11-12).
+pub fn own_executable() -> Result<std::path::PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|error| format!("current_exe: {error}"))?;
+    std::fs::canonicalize(&exe).map_err(|error| format!("canonicalize {}: {error}", exe.display()))
+}
+
 /// The executable of the process `token` names, read by the token itself
 /// (`proc_pidpath_audittoken`): the kernel answers only while the pid still
 /// has the token's pid version, so a process that reused the pid, or one
@@ -174,6 +184,66 @@ pub fn same_team_as_this_build(path: &std::path::Path) -> Result<TeamMatch, Stri
     }
 }
 
+/// The Team ID the code at `path` (an app bundle or an executable) is signed
+/// with; `None` when it is ad hoc, unsigned, or not on macOS. The signature is
+/// read, not validated: a bundle whose `bin/` a live try changed still names
+/// its team.
+pub fn team_of_path(path: &std::path::Path) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::caller::macos::path_team(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Ok(None)
+    }
+}
+
+/// Checks that the executable at `path` is validly signed by `team` (an app's
+/// Team ID, read with [`team_of_path`]). A different team, an ad hoc or
+/// unsigned file, or a signature that does not validate, is an error.
+pub fn signed_by_team(path: &std::path::Path, team: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::caller::macos::path_signed_by(path, team)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (path, team);
+        Err("code signatures are checked only on macOS".to_string())
+    }
+}
+
+/// Resolve a signed macOS update clone to its matching installed executable.
+/// Both bundles and executable signatures must validate; a path alone grants
+/// no trust. Unsigned builds and other platforms return `None`.
+pub fn verified_clone_executable(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::caller::macos::verified_clone_executable(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// As [`verified_clone_executable`], also checking the running socket peer by
+/// audit token against the installed executable's designated requirement.
+pub fn verified_clone_peer(token: &PeerToken) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::caller::macos::verified_clone_peer(&token.0)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = token;
+        None
+    }
+}
+
 /// `CFBundleIdentifier` characters allowed into the requirement text.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn plain_bundle_identifier(identifier: &str) -> bool {
@@ -196,6 +266,10 @@ pub(crate) fn containing_bundle(executable: &std::path::Path) -> Option<std::pat
                 && executable.starts_with(candidate.join("Contents"))
         })
         .map(std::path::Path::to_path_buf)
+        .or_else(|| {
+            verified_clone_executable(executable)
+                .and_then(|installed| containing_bundle(&installed))
+        })
 }
 
 #[cfg(test)]

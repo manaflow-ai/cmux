@@ -41,7 +41,7 @@ public final class BrowserDebugWindow: NSObject, BrowserTabDelegate {
         super.init()
         window.title = "cmux-next browser (\(tab.engineKind.rawValue))"
         window.isReleasedWhenClosed = false
-        window.install(kind: .browserDebug, content: chrome, scope: .app)
+        window.install(kind: .browserDebug, content: chrome, scope: .app, activeLook: nil) // no app window owns it (a dev hook)
         tab.delegate = self
         if !activate { WindowPlacement.noActivate = true }
         WindowPlacement.present(window)
@@ -68,6 +68,10 @@ public final class BrowserDebugWindow: NSObject, BrowserTabDelegate {
             observe()
         case .unhandledEscape, .unhandledKey, .resizePopup, .verificationPageWaiting, .designMode, .protectedMediaUnavailable:
             break
+        case .devTools(let command):
+            if let placement = command.placement { (tab as? any BrowserDevToolsHosting)?.performDevTools(placement) }
+        case .goToHistoryEntry(let offset):
+            (tab as? any BrowserBackForwardListing)?.goToEntry(offset: offset)
         case .takeFocus:
             chrome.perform(.focusAddressBar)
         case .openURL(let url, _):

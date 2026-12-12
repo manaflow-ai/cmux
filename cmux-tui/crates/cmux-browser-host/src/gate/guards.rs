@@ -4,6 +4,7 @@
 
 use super::Gate;
 use crate::protocol::{DriverError, ErrorCode};
+use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::sync::PoisonError;
 
@@ -53,7 +54,7 @@ static CAPTURE_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 impl Gate {
     fn policy_active(&self) -> bool {
         let policy = self.policy.lock().unwrap_or_else(PoisonError::into_inner);
-        policy.base().is_active() || policy.agent().is_active()
+        policy.is_active()
     }
 
     /// Refuses a cookie call the domain policy does not allow, before the
@@ -182,7 +183,7 @@ impl Gate {
             let mut call = json!({"targetId": target, "world": "host", "source": source, "args": args,
                 "closedRoots": source != CAPTURE_UNMASK});
             if !frame.is_null() {
-                call["frameId"] = frame.clone();
+                call.set("frameId", frame.clone());
             }
             self.driver.call("frame.evaluate", &call)
         };

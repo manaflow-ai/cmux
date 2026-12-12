@@ -62,7 +62,14 @@ fn launches(log: &[String]) -> Vec<&String> {
 async fn a_chats_harness_runs_in_its_own_cgroup_scope() {
     let log = chat_scope_log(
         "scope",
-        &[("ACPMUX_SESSION_MEMORY_MB", "512"), ("ACPMUX_SESSION_CPU_WEIGHT", "40")],
+        &[
+            ("ACPMUX_SESSION_MEMORY_MB", "512"),
+            // Set: the default throttle depends on this machine's swap (none without).
+            ("ACPMUX_SESSION_MEMORY_HIGH_MB", "460"),
+            ("ACPMUX_SESSION_SWAP_MB", "0"),
+            ("ACPMUX_SESSIONS_SWAP_MAX", "0"),
+            ("ACPMUX_SESSION_CPU_WEIGHT", "40"),
+        ],
     )
     .await;
     let launches = launches(&log);
@@ -73,7 +80,7 @@ async fn a_chats_harness_runs_in_its_own_cgroup_scope() {
         "--scope",
         "--slice=acpmuxsessions.slice",
         "-p MemoryMax=536870912",
-        "-p MemoryHigh=483183819",
+        "-p MemoryHigh=482344960",
         "-p TasksMax=4096",
         "-p CPUWeight=40",
         "-p OOMPolicy=continue",
@@ -87,13 +94,19 @@ async fn a_chats_harness_runs_in_its_own_cgroup_scope() {
     assert_eq!(calls.len(), 2, "{log:?}");
     assert_eq!(
         calls[0],
-        "systemctl --user --no-pager show acpmuxsessions.slice -p MemoryMax -p MemoryHigh -p TasksMax"
+        "systemctl --user --no-pager show acpmuxsessions.slice -p MemoryMax -p MemoryHigh -p TasksMax -p MemorySwapMax"
     );
     let set = calls[1];
+    // The slice's task default is a quarter of this machine's threads-max,
+    // between 16384 and 262144 (16384 when it can't be read).
+    let tasks = std::fs::read_to_string("/proc/sys/kernel/threads-max")
+        .ok()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .map_or(16_384, |n| (n / 4).clamp(16_384, 262_144));
     assert!(
         set.starts_with("systemctl --user set-property --runtime acpmuxsessions.slice MemoryMax=")
             && set.contains(" MemoryHigh=")
-            && set.ends_with(" TasksMax=16384"),
+            && set.ends_with(&format!(" TasksMax={tasks} MemorySwapMax=infinity")),
         "{set}"
     );
     let at = |needle: &str| log.iter().position(|l| l.contains(needle)).unwrap();
@@ -118,8 +131,14 @@ async fn no_limits_set_means_no_scope() {
         "nolimits",
         &[
             ("ACPMUX_SESSION_MEMORY_MB", "0"),
+            ("ACPMUX_SESSION_SWAP_MB", "0"),
+            ("ACPMUX_SESSIONS_SWAP_MAX", "0"),
             ("ACPMUX_SESSION_TASKS_MAX", "0"),
             ("ACPMUX_SESSION_CPU_WEIGHT", "0"),
+            // On by default since #54137: off too, or a scope is made (and its slice call
+            // takes the one `limit_slice` turn the scope test's start waits on).
+            ("ACPMUX_SESSION_CPU_QUOTA_PCT", "0"),
+            ("ACPMUX_SESSION_IO_WEIGHT", "0"),
         ],
     )
     .await;

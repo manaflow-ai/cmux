@@ -12,8 +12,12 @@ import unittest
 import yaml
 
 
+import sys as _step_sys  # noqa: E402
+from pathlib import Path as _StepPath  # noqa: E402
+_step_sys.path.insert(0, str(_StepPath(__file__).resolve().parent))  # tests/cmux_next_step_text.py
+from cmux_next_step_text import inline_steps  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())
+WORKFLOW = yaml.safe_load(inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text()))
 
 
 class ReleaseBuildRetentionTests(unittest.TestCase):
@@ -42,7 +46,8 @@ touch "$1/compiled.o"
         self.write_executable(scripts / "check-app-personalities.sh", "#!/bin/bash\n")
         # The DEV step builds through compile-dev-release.sh; without the compilation cache (unset
         # here) it builds per runner instance, the path these tests pin.
-        for name in ("release-derived-data-path.sh", "compile-dev-release.sh", "host_build_lock.py"):
+        for name in ("release-derived-data-path.sh", "compile-dev-release.sh", "host_build_lock.py",
+                     "release-compile-fleet-cas.sh"):
             shutil.copy2(ROOT / "scripts/cmux-next" / name, scripts / name)
         self.job_number = 0
 
@@ -53,10 +58,12 @@ touch "$1/compiled.o"
 
     def run_build(self, lane="package", **overrides):
         job, step, build = {
-            "package": ("release-compile", "Release compile", "check-release-compile.sh"),
+            # With no fleet-cas node (none under FLEET_CAS_ROOT here) the fleet cache wrapper builds per
+            # runner, the path these tests pin; release-compile-fleet-cas.test.sh covers the node.
+            "package": ("release-compile", "Release compile", "release-compile-fleet-cas.sh"),
             "dev": ("cmux-scheme-compile", "Compile the cmux NEXT DEV Release app", "compile-dev-release.sh"),
         }[lane]
-        step = next(s for s in WORKFLOW["jobs"][job]["steps"] if s.get("name") == step)
+        step = next(s for s in WORKFLOW["jobs"][job]["steps"] if (s.get("name") or "") == step or (s.get("name") or "").startswith(step + " ("))
         # Run through the compiler invocation; packaging has its own tests.
         lines = []
         for line in step["run"].splitlines():
@@ -84,6 +91,7 @@ touch "$1/compiled.o"
             # compiled-product lookup missed, which is the path compiled here.
             "REUSED_ARCHIVE": "",
             "DEV_DAILY_SHA": "a" * 40,
+            "FLEET_CAS_ROOT": str(self.root / "no-fleet-cas"),
         }
         env.update(overrides)
         result = subprocess.run(["/bin/bash", "-eu", "-c", "\n".join(lines)], cwd=self.workspace,
@@ -99,6 +107,12 @@ touch "$1/compiled.o"
                 second, mode = self.run_build(lane)
                 self.assertEqual(first, second, "owned Release compilation moved to a new job temporary")
                 self.assertEqual(mode, "incremental")
+
+    def test_release_compile_without_a_fleet_cas_node_keeps_the_runner_path(self):
+        for mode in ("read", "off"):
+            with self.subTest(mode=mode):
+                path, _ = self.run_build(CMUX_NEXT_RELEASE_FLEET_CAS=mode)
+                self.assertIn("/Library/Caches/cmux-next-ci/release-compile/", str(path))
 
     def test_worker_workspace_and_release_lane_have_distinct_build_databases(self):
         original, _ = self.run_build()

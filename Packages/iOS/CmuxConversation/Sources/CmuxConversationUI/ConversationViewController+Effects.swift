@@ -143,7 +143,7 @@ extension ConversationViewController: ConversationEffectReplayHandling {
         effects.screenView = overlay
         collectionView.layoutIfNeeded()
         let cell = indexPath(for: rowID).flatMap { collectionView.cellForItem(at: $0) as? MessageCell }
-        let fallback = CGRect(x: view.bounds.width - layoutMargin - 200, y: composerContainer.frame.minY - 60, width: 200, height: 44)
+        let fallback = CGRect(x: view.bounds.width - transcriptMargins.right - 200, y: composerContainer.frame.minY - 60, width: 200, height: 44)
         let anchor = cell?.effectAnchor(in: overlay) ?? fallback
         overlay.play(effect, anchor: anchor, bubble: { [weak cell] in cell?.makeBubbleCopy() }) { [weak self, weak overlay] in
             guard let self, let overlay, self.effects.screenView === overlay else { return }
@@ -156,7 +156,10 @@ extension ConversationViewController: ConversationEffectReplayHandling {
     func shakeNeighbors(of source: MessageCell?) {
         guard let source else { return }
         let sourceY = source.frame.midY
-        for cell in collectionView.visibleCells where cell !== source {
+        // Reduce Motion: no jolt (the slam itself is a fade then, and its
+        // impact hook doesn't fire); the haptic stays.
+        let neighbors = UIView.reducesMotion ? [] : collectionView.visibleCells
+        for cell in neighbors where cell !== source {
             let direction: CGFloat = cell.frame.midY < sourceY ? -1 : 1
             let distance = abs(cell.frame.midY - sourceY)
             let amplitude = max(1.5, 8 - distance / 70) * direction

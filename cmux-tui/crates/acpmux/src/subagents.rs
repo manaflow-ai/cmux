@@ -1,18 +1,24 @@
 //! Subagent attribution for session updates.
 //!
-//! Harnesses report subagents three ways: native ACP subagent sessions
+//! Harnesses report subagents five ways: native ACP subagent sessions
 //! (draft agentclientprotocol/agent-client-protocol#1992: `subagent_spawned`,
 //! `subagent_state_update`, and the child's updates under its own session
-//! id), Codex's legacy `spawnAgent` collaboration calls, and Codex's legacy
-//! subagent activity items. The hub forwards every update under its own
+//! id), Codex's legacy `spawnAgent` collaboration calls, Codex's legacy
+//! subagent activity items, OpenCode's `task` tool calls
+//! (`subagents_opencode.rs`), and Antigravity's `invoke_subagent` tool calls
+//! (`subagents_antigravity.rs`). The hub forwards every update under its own
 //! session id, so the child's id would be lost; this module writes one model
 //! into each update's `_meta.acpmux` instead:
 //!
 //! - `subagent`: the subagent whose session the update belongs to.
 //! - `subagents`: subagents this update starts or changes, each
-//!   `{id, parent, name?, task?, prompt?, kind?, state, toolCallId?}`, with `parent`
+//!   `{id, parent, name?, task?, prompt?, kind?, state, toolCallId?, startedAt?}`, with `parent`
 //!   null for the session's own subagents and `state` one of `running`,
-//!   `completed`, `failed`, `cancelled` or `disconnected`. A running one's
+//!   `completed`, `failed`, `cancelled` or `disconnected`. `startedAt` (epoch ms) is when the
+//!   tree first read the subagent's spawn, on every event of it, so a client that read none of
+//!   its spawn (a page after it, a lag re-read) still knows it began earlier and draws no
+//!   "started working" line for it; one met first through progress gets its `elapsedMs` back
+//!   from that progress's time, and one with neither has none. A running one's
 //!   progress adds `tokens`, `toolUses`, `elapsedMs`, `action` and, for a
 //!   Claude workflow (`kind: "workflow"`), `agents: {done, started, failed?,
 //!   queued?}`, its `runId` and `scriptPath` (what a resume names again)
@@ -32,11 +38,20 @@
 //!   agent its `agentId` (what SendMessage resumes it by; a resume reports it `running`
 //!   again).
 //!   `background: true` marks one that outlives its parent's turn (every
-//!   Codex child, which runs in its own thread).
+//!   Codex child, which runs in its own thread), on every event of it, and on
+//!   every subagent below it: a client never waits on one for the turn's end.
 
-use crate::hub::merge_mux_meta;
+use crate::protocol::merge_mux_meta;
+use expiry::Expiry;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
+
+#[path = "subagents_recent.rs"]
+mod recent;
+pub use recent::{RECENT_SUBAGENTS, RecentSubagent};
+#[path = "subagents_listed.rs"]
+pub(crate) mod listed;
+pub use listed::{ListedSubagent, SubagentListing};
 
 /// Whether a `session/update` params object is a subagent's (the hub tags it
 /// `_meta.acpmux.subagent`, ``SubagentTree::annotate``). A subagent's text and
@@ -47,11 +62,29 @@ pub fn is_subagents(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/subagent").is_some()
 }
 
+/// Whether `session_id` names a subagent of the chat `chat`: `<chat>/<child>`, the session a Claude
+/// subagent's lines stream under (`claude_stdio/subagent_route.rs`, ACP draft #1992), as the pane reads
+/// it (webviews `subagentFold.ts` `ownerOf`). Such an update is never the chat's own, also before the
+/// child's spawn reaches the tree: a background subagent's tool calls arrive under the chat a while
+/// before its `subagent_spawned` (Leo's chat, 2026-12-04: 25 of one child's updates came first), and
+/// read as the chat's own they cut its reply mid-sentence (`hub/stream.rs` `cuts_reply`; Leo: "wtf
+/// happened to the chat rendering?").
+pub fn is_child_session(chat: &str, session_id: &str) -> bool {
+    !chat.is_empty()
+        && session_id
+            .strip_prefix(chat)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .is_some_and(|child| !child.is_empty())
+}
+
 /// The subagents seen in one session, each mapped to its parent subagent
 /// (`None` for the session's own).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SubagentTree {
     parents: HashMap<String, Option<String>>,
+    /// Children whose sender was not in the replay window yet. Once that sender
+    /// appears, they can be restored as genuine grandchildren.
+    pending: HashMap<String, HashSet<String>>,
     /// Bounded per-child text; projected only on existing lifecycle/progress events.
     previews: HashMap<String, ChildPreview>,
     /// The session's own agent session id (its harness thread), once known:
@@ -60,17 +93,192 @@ pub struct SubagentTree {
     /// The background subagents still running: they outlive the turn that
     /// started them, so the session works on past it (`hub/work_below.rs`).
     background: HashSet<String>,
+    /// Every subagent ever marked background, ended ones included: one that ended (a failed
+    /// Claude agent) and runs again (SendMessage resumed it, its retry went on) says `running`
+    /// without the mark, and is background work again. Its ids are among `parents`' keys and
+    /// leave with them (a root learned late), so it holds no more than the tree already does; the
+    /// tree goes with its hub session.
+    was_background: HashSet<String>,
+    /// Every subagent that runs now (live updates only), foreground or background, at any
+    /// depth, oldest first, each with the label a list names it by (its name, else its task):
+    /// the summary's `subagentsRunning` and `subagentNames` (`hub/views.rs`).
+    running: Vec<(String, Option<String>)>,
+    /// Each subagent's name, from the newest event that named it (its spawn, a workflow's launch). An
+    /// event that names it not (a progress or state update) is given it, so a client that read the chat's log from a
+    /// page after the spawn still names the subagent and not its raw id (Leo, 2026-11-02, on
+    /// Session Info rows named "01a18fcd-c1c7-7c…": "but what's going on with these?").
+    names: HashMap<String, String>,
+    /// Codex's native ids for this session. Legacy activity can echo a root id
+    /// while a child is running; it is the root, never a subagent. The tree
+    /// lives as long as the hub session, and a harness restart or a new Codex
+    /// conversation names a new root, so every root learned is kept: replayed
+    /// history still names the earlier ones.
+    root_threads: HashSet<String>,
+    /// What ends a subagent its harness never said ended (`expiry.rs`).
+    expiry: Expiry,
+    /// The latest subagents, live and finished, each with its state: the summary's
+    /// `recentSubagents`, which the sidebar nests under the chat (`subagents_recent.rs`).
+    #[serde(default)]
+    recent: std::collections::VecDeque<recent::RecentEntry>,
+    /// Moves once on each live change to `recent`, so the hub tells watchers the list moved
+    /// even when the running count did not (`hub/tap.rs`).
+    #[serde(default)]
+    recent_revision: u64,
+    /// Every subagent the chat started with its last state, for the Background tasks panel's
+    /// whole list (`_acpmux/subagents`, `subagents_listed.rs`): one small entry per id `parents`
+    /// already holds, so it grows no faster than the tree.
+    #[serde(default)]
+    listed: HashMap<String, listed::Listed>,
+    /// Moves on each state change `listed` takes: the order the ended ones list in, latest first.
+    #[serde(default)]
+    listed_seq: u64,
+    /// The stamp of the logged update a fold of the chat's log reads now (`set_log_clock`), so
+    /// `listed` takes the log's times, not the fold's: an adoption resumed from its checkpoint
+    /// lists what a whole read does. None for a live update (`set_clock`).
+    #[serde(skip)]
+    logged_at: Option<u64>,
+    /// The chat's acpmux session id (`set_chat`): an update under `<chat>/<child>` is that child's
+    /// whether or not its spawn was seen yet (`is_child_session`).
+    #[serde(skip)]
+    chat: Option<String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 struct ChildPreview {
     text: String,
     message_id: Option<String>,
     streaming: bool,
     tokens: Option<u64>,
+    /// The `task` its spawn (or a later progress) gave it (Claude's Agent `description`). A state
+    /// or progress update that says none carries it, as `names` carries its name, so a reader
+    /// whose page starts after the spawn still names it by its description (Leo, 2026-11-03: a
+    /// background agent's end read "Subagent finished: Subagent").
+    task: Option<String>,
+    /// The `agentId` an event of it gave (a Claude agent's task id, the id SendMessage names it
+    /// by), carried onto a later event that says none: its completed or cancelled end, so a page
+    /// holding only that end still says which agent it was (cmux#33292, cmux#33336).
+    agent_id: Option<String>,
+    /// When the tree first read its spawn (epoch ms), stamped as `startedAt` on every event of
+    /// it; or, for one first met through progress, that progress's time less its `elapsedMs`.
+    started_at: Option<u64>,
+    /// `started_at` came from a spawn the tree read, not from a progress's `elapsedMs`: a spawn
+    /// read later (a log's) replaces an estimate, never a spawn's own time.
+    #[serde(default)]
+    started_exact: bool,
+    /// The current message's whole text, for the `result` its `completed` end carries (the chat's
+    /// "Subagent finished" card shows the whole reply; `text` is the tray's capped one-liner). Leo,
+    /// 2026-11-09: "this isn't rendering the full message". Bounded by `RESULT_CHARS`, freed at
+    /// the child's end, so only live children hold one.
+    result: String,
+    /// `result`'s char count, so a chunk appends in O(chunk), not a recount per token.
+    result_chars: usize,
+    /// The message outgrew `RESULT_CHARS` (or came in capped): its end carries no `result`, and
+    /// the client falls back to `lastMessage`.
+    result_cut: bool,
+}
+
+impl ChildPreview {
+    /// Starts a new message's whole text.
+    fn reset_result(&mut self) {
+        self.result.clear();
+        self.result_chars = 0;
+        self.result_cut = false;
+    }
+
+    /// Appends a chunk; past `RESULT_CHARS` the text is dropped, never cut mid-markdown.
+    fn push_result(&mut self, text: &str) {
+        if self.result_cut {
+            return;
+        }
+        let chars = text.chars().count();
+        if self.result_chars + chars > RESULT_CHARS {
+            self.result = String::new();
+            self.result_chars = 0;
+            self.result_cut = true;
+        } else {
+            self.result.push_str(text);
+            self.result_chars += chars;
+        }
+    }
+
+    /// Frees the whole text once the child ended.
+    fn free_result(&mut self) {
+        self.result = String::new();
+        self.result_chars = 0;
+        self.result_cut = false;
+    }
 }
 
 impl SubagentTree {
+    /// Seed the native harness session id before the first update. The hub's
+    /// ACP wrapper id is different from Codex's native thread id. A new id (a
+    /// harness restart, a new conversation) joins the roots already known.
+    pub fn set_root(&mut self, id: &str) {
+        self.remember_root(id);
+    }
+
+    /// Seeds every native root the chat had: its current id and its earlier ones
+    /// (`SessionMeta::retired_agent_session_ids`), which replayed or persisted records still name.
+    pub fn set_roots<'a>(&mut self, roots: impl IntoIterator<Item = &'a str>) {
+        for root in roots {
+            self.remember_root(root);
+        }
+    }
+
+    /// Whether a `SendMessage` to `to` names one of this session's subagents: its name, its id, or
+    /// the agent id an event of it gave (`hub/native_messaging.rs`).
+    pub fn answers_to(&self, to: &str) -> bool {
+        self.names.values().any(|name| name == to)
+            || self.parents.contains_key(to)
+            || self.previews.values().any(|p| p.agent_id.as_deref() == Some(to))
+    }
+
+    /// The name a `SendMessage` to `to` reads by: the subagent whose agent id (what Claude Code
+    /// names it by), session id or name `to` is, as its list names it (its name, else its task).
+    /// None when no subagent of this session is `to`, or nothing names it.
+    pub fn recipient(&self, to: &str) -> Option<String> {
+        let to = to.trim();
+        if to.is_empty() {
+            return None;
+        }
+        let child = if self.parents.contains_key(to) {
+            Some(to)
+        } else {
+            self.previews
+                .iter()
+                .find(|(_, p)| p.agent_id.as_deref() == Some(to))
+                .map(|(id, _)| id.as_str())
+        }?;
+        self.names
+            .get(child)
+            .cloned()
+            .or_else(|| {
+                self.previews.get(child).and_then(|p| p.task.as_deref()).map(truncate_label)
+            })
+            .filter(|name| !name.trim().is_empty() && name != to)
+    }
+
+    /// The recipient a Claude Code `SendMessage` call of the chat's own agent names, for its
+    /// `_meta.acpmux.recipient` (``recipient``). The row that draws it ("Sent to <name>") reads
+    /// this, and so names the subagent even when the chat's page holds no row of its Agent call:
+    /// a reload's window starts after it (Leo, 2026-11-22, on "Sent to a6c31b7e": "some nonsense
+    /// line about like... cmux... did something", paraphrased).
+    fn send_recipient(&self, update: &Value) -> Option<String> {
+        if !matches!(
+            update.get("sessionUpdate").and_then(Value::as_str),
+            Some("tool_call" | "tool_call_update")
+        ) || update.pointer("/_meta/claude/tool").and_then(Value::as_str) != Some("SendMessage")
+        {
+            return None;
+        }
+        self.recipient(update.pointer("/rawInput/to").and_then(Value::as_str)?)
+    }
+
+    /// Whether `session_id` is one this session knows: one of its subagents, or a root thread.
+    pub fn knows(&self, session_id: &str) -> bool {
+        self.parents.contains_key(session_id) || self.is_root(session_id)
+    }
+
     /// Whether `session_id` is one of this session's subagents.
     pub fn owns(&self, session_id: &str) -> bool {
         self.own.as_deref() != Some(session_id) && self.parents.contains_key(session_id)
@@ -82,6 +290,12 @@ impl SubagentTree {
     /// it); that is not a spawn, and recording it made the chat its own
     /// subagent: every later update of the chat read as that subagent's, and
     /// every later spawn nested under it.
+    pub fn set_chat(&mut self, chat: &str) {
+        if self.chat.as_deref() != Some(chat) {
+            self.chat = Some(chat.to_owned());
+        }
+    }
+
     pub fn set_own(&mut self, own: Option<&str>) {
         if self.own.as_deref() != own {
             self.own = own.map(str::to_owned);
@@ -94,13 +308,24 @@ impl SubagentTree {
         self.annotate_live(params, true)
     }
 
+    /// `annotate_live` of a logged record written at `at`, its time the one a start or end takes.
+    pub fn annotate_at(&mut self, params: &mut Value, live: bool, at: u64) -> Option<String> {
+        let was = self.logged_at.replace(at);
+        let owner = self.annotate_live(params, live);
+        self.logged_at = was;
+        owner
+    }
+
     /// ``annotate``; a replayed update (`live` false: a `session/load` replays history) never
     /// changes which background subagents run, since the replay may hold a start without its end.
     pub fn annotate_live(&mut self, params: &mut Value, live: bool) -> Option<String> {
         let owner = params
             .get("sessionId")
             .and_then(Value::as_str)
-            .filter(|sid| self.owns(sid))
+            .filter(|sid| {
+                self.owns(sid)
+                    || self.chat.as_deref().is_some_and(|chat| is_child_session(chat, sid))
+            })
             .map(str::to_owned);
         if let (Some(child), Some(update)) = (owner.as_deref(), params.get("update")) {
             let preview = self.previews.entry(child.to_owned()).or_default();
@@ -109,6 +334,7 @@ impl SubagentTree {
                     let id = update.get("messageId").and_then(Value::as_str).map(str::to_owned);
                     if !preview.streaming || id != preview.message_id {
                         preview.text.clear();
+                        preview.reset_result();
                     }
                     preview.streaming = true;
                     preview.message_id = id;
@@ -116,6 +342,7 @@ impl SubagentTree {
                         // One child, bounded bytes, no sibling walk and no new event per token.
                         let left = LAST_MESSAGE_CHARS + 1 - preview.text.chars().count();
                         preview.text.extend(text.chars().take(left));
+                        preview.push_result(text);
                     }
                 }
                 Some("usage_update") => {
@@ -134,7 +361,13 @@ impl SubagentTree {
             params.get("update").map(|u| self.events(u, owner.as_deref())).unwrap_or_default();
         for event in &mut events {
             let Some(id) = event.get("id").and_then(Value::as_str) else { continue };
+            self.mark_background_work(id.to_owned(), event);
+            let Some(id) = event.get("id").and_then(Value::as_str) else { continue };
+            self.name_event(id.to_owned(), event);
+            let Some(id) = event.get("id").and_then(Value::as_str) else { continue };
+            let now = self.now_ms();
             let preview = self.previews.entry(id.to_owned()).or_default();
+            stamp_started(preview, event, now);
             // A progress/state event is authoritative over an earlier usage_update;
             // retain its total for a later lifecycle event that omits tokens.
             if let Some(tokens) = event.get("tokens").and_then(Value::as_u64) {
@@ -144,6 +377,13 @@ impl SubagentTree {
                 // Explicit lifecycle text supersedes streamed text for later events.
                 preview.text = message.to_owned();
                 preview.streaming = false;
+                // `events` already capped it: a capped one is not the whole reply.
+                preview.reset_result();
+                if message.chars().count() == LAST_MESSAGE_CHARS && message.ends_with('…') {
+                    preview.result_cut = true;
+                } else {
+                    preview.push_result(message);
+                }
             }
             if event.get("tokens").is_none()
                 && let Some(tokens) = preview.tokens
@@ -157,6 +397,26 @@ impl SubagentTree {
             {
                 object.insert("lastMessage".into(), json!(truncate_last_message(&preview.text)));
             }
+            let state = event.get("state").and_then(Value::as_str);
+            let ended = matches!(state, Some("completed" | "failed" | "cancelled"));
+            // A replayed `running` is history, not news of it.
+            let running = state == Some("running");
+            if state == Some("completed")
+                && event.get("result").is_none()
+                && !preview.result_cut
+                && !preview.result.is_empty()
+                && let Some(object) = event.as_object_mut()
+            {
+                object.insert("result".into(), json!(preview.result));
+            }
+            if ended {
+                preview.free_result();
+            }
+            if (live || !running)
+                && let Some(id) = event.get("id").and_then(Value::as_str).map(str::to_owned)
+            {
+                self.expiry_event(&id, running);
+            }
         }
         let mut fields = Map::new();
         if let Some(owner) = &owner {
@@ -164,14 +424,100 @@ impl SubagentTree {
         }
         if live {
             self.note_background(&events);
+            self.note_running(&events);
         }
+        self.note_recent(&events, live);
+        self.note_listed(&events, live);
         if !events.is_empty() {
             fields.insert("subagents".into(), Value::Array(events));
+        }
+        if let Some(recipient) = params.get("update").and_then(|u| self.send_recipient(u)) {
+            fields.insert("recipient".into(), json!(recipient));
         }
         if !fields.is_empty() {
             merge_mux_meta(params, Value::Object(fields));
         }
         owner
+    }
+
+    /// Takes in what `log` (a tree rebuilt from the chat's log) knows: every subagent it started,
+    /// and which of them still run. A subagent this tree already knows keeps its own state, since
+    /// a live update may have ended it after the log was read.
+    pub fn adopt(&mut self, log: SubagentTree) {
+        let known: HashSet<String> = self.parents.keys().cloned().collect();
+        for (id, parent) in log.parents {
+            self.parents.entry(id).or_insert(parent);
+        }
+        for (sender, children) in log.pending {
+            self.pending.entry(sender).or_default().extend(children);
+        }
+        for (id, preview) in log.previews {
+            match self.previews.entry(id) {
+                std::collections::hash_map::Entry::Occupied(mut known) => {
+                    let known = known.get_mut();
+                    if known.task.is_none() {
+                        known.task = preview.task;
+                    }
+                    if known.agent_id.is_none() {
+                        known.agent_id = preview.agent_id;
+                    }
+                    // A log's spawn time replaces a progress's estimate; an estimate fills a gap.
+                    let exact = preview.started_exact && !known.started_exact;
+                    if preview.started_at.is_some() && (known.started_at.is_none() || exact) {
+                        known.started_at = preview.started_at;
+                        known.started_exact = preview.started_exact;
+                    }
+                }
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(preview);
+                }
+            }
+        }
+        for (id, name) in log.names {
+            self.names.entry(id).or_insert(name);
+        }
+        self.background.extend(log.background.into_iter().filter(|id| !known.contains(id)));
+        self.was_background.extend(log.was_background);
+        for (id, label) in log.running {
+            if !known.contains(&id) && !self.running.iter().any(|(r, _)| *r == id) {
+                self.running.push((id, label));
+            }
+        }
+        self.root_threads.extend(log.root_threads);
+        self.adopt_expiry(log.expiry, &known);
+        self.adopt_recent(log.recent);
+        self.adopt_listed(log.listed, &known);
+    }
+
+    /// Learns `id`'s name from `event` when it names it, or gives `event` the name learned before
+    /// when it carries neither a name nor a task.
+    fn name_event(&mut self, id: String, event: &mut Value) {
+        let text =
+            |key: &str| event.get(key).and_then(Value::as_str).filter(|v| !v.trim().is_empty());
+        // Secrets are masked before the cut, as `note_running`'s labels are: a token across the cut
+        // would no longer match the scanner.
+        let label = |t: &str| {
+            truncate_label(
+                &crate::secret_scan::mask(t).split_whitespace().collect::<Vec<_>>().join(" "),
+            )
+        };
+        if let Some(name) = text("name") {
+            // The newest name wins: a workflow's launch renames the run it started as "Workflow".
+            self.names.insert(id, label(name));
+            return;
+        }
+        // A task names one that has no name (a Codex legacy spawn says only its prompt). An event
+        // with a task but no name, for one already named, still gets that name (a progress whose
+        // task the tree repeated, ``label``).
+        if let Some(task) = text("task")
+            && !self.names.contains_key(&id)
+        {
+            self.names.insert(id, label(task));
+            return;
+        }
+        if let (Some(name), Some(object)) = (self.names.get(&id), event.as_object_mut()) {
+            object.insert("name".into(), json!(name));
+        }
     }
 
     /// How many background subagents still run.
@@ -181,18 +527,118 @@ impl SubagentTree {
 
     /// The harness is gone, and its background subagents with it.
     pub fn end_background(&mut self) {
+        self.expiry_harness_exit();
         self.background.clear();
+        self.running.clear();
+    }
+
+    /// The subagents that run now and their labels, oldest first. A foreground subagent ends
+    /// with its turn even when the harness never said so (a cancelled turn), so without a
+    /// running turn (`turn_runs` false) only the background ones count.
+    pub fn running_now(&self, turn_runs: bool) -> Vec<(&str, Option<&str>)> {
+        self.running
+            .iter()
+            .filter(|(id, _)| turn_runs || self.background.contains(id))
+            .map(|(id, label)| (id.as_str(), label.as_deref()))
+            .collect()
+    }
+
+    /// A turn ended or a new one began: the foreground subagents of the one before are over
+    /// even when the harness never said so (a cancelled turn), so only the background ones
+    /// still run. Without it, the next turn's `running_now(true)` showed them again.
+    pub fn end_foreground(&mut self) {
+        let background = &self.background;
+        self.running.retain(|(id, _)| background.contains(id));
+    }
+
+    /// How many subagents run now, whatever their turn (`running_now` with a running turn):
+    /// the tap compares it around each update to tell watchers of a change.
+    pub fn running_count(&self) -> usize {
+        self.running.len()
+    }
+
+    /// Follows every running subagent through one live update's events: one that runs joins
+    /// (keeping the first label any event gives it), any that ends leaves.
+    fn note_running(&mut self, events: &[Value]) {
+        for event in events {
+            let Some(id) = event.get("id").and_then(Value::as_str) else { continue };
+            let at = self.running.iter().position(|(known, _)| known == id);
+            if event.get("state").and_then(Value::as_str) != Some("running") {
+                if let Some(at) = at {
+                    self.running.remove(at);
+                }
+                continue;
+            }
+            let label = ["name", "task"]
+                .iter()
+                .filter_map(|k| event.get(*k).and_then(Value::as_str))
+                // A task can be the subagent's whole prompt: its secrets are masked before it is
+                // cut, as a turn's preview is (`session::masked_preview`), so none leaves on the
+                // summary's `subagentNames` or half a one survives the cut.
+                .map(|t| {
+                    crate::secret_scan::mask(t).split_whitespace().collect::<Vec<_>>().join(" ")
+                })
+                .find(|t| !t.is_empty())
+                .map(|t| truncate_label(&t));
+            match at {
+                Some(at) => {
+                    if let Some(slot) = self.running.get_mut(at)
+                        && slot.1.is_none()
+                    {
+                        slot.1 = label;
+                    }
+                }
+                None => self.running.push((id.to_owned(), label)),
+            }
+        }
     }
 
     /// Follows the background subagents through one update's events: one
     /// marked `background` that runs is added (a later event of it need not
-    /// repeat the mark), and any that ends leaves.
+    /// repeat the mark), any that ends leaves, and one that ended runs again as
+    /// background work (`was_background`).
+    /// Whether `id` is work that outlives the chat's turn: a subagent marked background, or one
+    /// below such a subagent at any depth (a background helper's own Agent calls run in the
+    /// helper's turn, never the chat's).
+    fn is_background_work(&self, id: &str) -> bool {
+        let mut at = Some(id);
+        // The tree has no loops (``spawn``), but a bound costs nothing.
+        for _ in 0..=self.parents.len() {
+            match at {
+                Some(node) if self.was_background.contains(node) => return true,
+                Some(node) => at = self.parents.get(node).and_then(Option::as_deref),
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// Every event of background work says so (`background: true`), not only the spawn that
+    /// marked it: a progress or state update, and a subagent spawned below a background one. A
+    /// client that never read the spawn (a page after it), or that sees a background helper's
+    /// own subagent, then never counts it as one the chat's turn waits on (Leo, 2026-11-12, on
+    /// "Waiting on 16 subagents 14m 24s" while every helper ran in the background: "this is
+    /// taking a REALLY long time? shouldn't this have backgrounded?"). Replayed events are
+    /// marked too: being background is what the subagent is, not whether it runs now.
+    fn mark_background_work(&mut self, id: String, event: &mut Value) {
+        if event.get("background") == Some(&Value::Bool(true)) {
+            self.was_background.insert(id);
+        } else if self.is_background_work(&id)
+            && let Some(object) = event.as_object_mut()
+        {
+            object.insert("background".into(), json!(true));
+        }
+    }
+
     fn note_background(&mut self, events: &[Value]) {
         for event in events {
             let Some(id) = event.get("id").and_then(Value::as_str) else { continue };
             if event.get("state").and_then(Value::as_str) != Some("running") {
                 self.background.remove(id);
             } else if event.get("background") == Some(&Value::Bool(true)) {
+                self.was_background.insert(id.to_owned());
+                self.background.insert(id.to_owned());
+            } else if self.was_background.contains(id) {
                 self.background.insert(id.to_owned());
             }
         }
@@ -209,7 +655,14 @@ impl SubagentTree {
                         event.insert(key.into(), json!(v));
                     }
                 }
-                for key in ["model", "effort", "reasoningEffort", "lastMessage", "last_message"] {
+                for key in [
+                    "model",
+                    "effort",
+                    "reasoningEffort",
+                    "permissionMode",
+                    "lastMessage",
+                    "last_message",
+                ] {
                     if let Some(v) = s(update, key) {
                         let key = if key == "reasoningEffort" {
                             "effort"
@@ -240,6 +693,8 @@ impl SubagentTree {
                     event.insert("background".into(), json!(true));
                 }
                 event.insert("state".into(), json!("running"));
+                self.remember_label(&id, &event);
+                self.note_spawned(&id);
                 vec![Value::Object(event)]
             }
             Some("subagent_state_update") => {
@@ -264,6 +719,22 @@ impl SubagentTree {
                 if let Some(tokens) = update.get("tokens").and_then(Value::as_u64) {
                     event.insert("tokens".into(), json!(tokens));
                 }
+                // An end acpmux wrote after the fact (`expiry.rs`): when it really ended and
+                // started, and that it was recovered, so a client draws it where it ended.
+                for key in ["endedAt", "startedAt"] {
+                    if let Some(at) = update.get(key).and_then(Value::as_u64) {
+                        event.insert(key.into(), json!(at));
+                    }
+                }
+                if update.get("recovered") == Some(&Value::Bool(true)) {
+                    event.insert("recovered".into(), json!(true));
+                }
+                // A resumed agent runs in the background again (`claude_stdio`'s `running_again`).
+                if update.get("background") == Some(&Value::Bool(true)) {
+                    event.insert("background".into(), json!(true));
+                }
+                self.remember_label(&id, &event);
+                self.label(&id, &mut event);
                 vec![Value::Object(event)]
             }
             // A running subagent's or workflow's live numbers (claude_stdio/workflows.rs).
@@ -291,6 +762,7 @@ impl SubagentTree {
                     "reasoningEffort",
                     "lastMessage",
                     "last_message",
+                    "agentId",
                 ] {
                     if let Some(v) = update.get(key).filter(|v| !v.is_null()) {
                         let key = if key == "reasoningEffort" {
@@ -311,9 +783,17 @@ impl SubagentTree {
                         event.insert(key.into(), value);
                     }
                 }
+                self.remember_label(&id, &event);
+                self.label(&id, &mut event);
                 vec![Value::Object(event)]
             }
-            Some("tool_call" | "tool_call_update") => self.codex_legacy(update, owner),
+            Some("tool_call" | "tool_call_update") => match self
+                .antigravity_subagent(update, owner)
+                .or_else(|| self.opencode_task(update, owner))
+            {
+                Some(events) => events,
+                None => self.codex_legacy(update, owner),
+            },
             _ => vec![],
         }
     }
@@ -328,6 +808,7 @@ impl SubagentTree {
         if let Some(collab) = codex.and_then(|c| c.get("collaboration"))
             && collab.get("tool").and_then(Value::as_str) == Some("spawnAgent")
         {
+            let sender = collab.get("senderThreadId").and_then(Value::as_str);
             let input = update.get("rawInput");
             let states = input.and_then(|i| i.get("agentsStates"));
             let task = input.and_then(|i| i.get("prompt")).and_then(Value::as_str);
@@ -344,7 +825,26 @@ impl SubagentTree {
                         .and_then(|s| s.get(id))
                         .and_then(|s| s.get("status"))
                         .and_then(Value::as_str);
-                    let mut event = self.spawn(id, owner)?;
+                    // A sender this tree knows (the root or a child) decides the parent. An unseen
+                    // one decides nothing yet: the child keeps any parent it has, and moves under the
+                    // sender once that sender's own spawn arrives (`resolve_pending`).
+                    let resolved = sender.is_some_and(|sender| {
+                        self.is_root(sender) || self.parents.contains_key(sender)
+                    });
+                    let (parent, authoritative) = match sender {
+                        Some(sender) if resolved => (self.authoritative_parent(sender), true),
+                        Some(_) => (None, false),
+                        None => (owner.map(str::to_owned), false),
+                    };
+                    if let Some(sender) = sender {
+                        self.remember_pending(sender, id);
+                    }
+                    let mut event = if authoritative {
+                        self.spawn_authoritative(id, parent.as_deref())?
+                    } else {
+                        self.spawn_with_parent(id, parent.as_deref())?
+                    };
+                    self.note_spawned(id);
                     if let Some(task) = task {
                         event.insert("task".into(), json!(task));
                     }
@@ -403,6 +903,11 @@ impl SubagentTree {
         }
         let Some(activity) = codex.and_then(|c| c.get("subagent")) else { return vec![] };
         let Some(id) = activity.get("threadId").and_then(Value::as_str) else { return vec![] };
+        // The root's own id is occasionally echoed as a legacy activity item
+        // while a direct child is active. Do not manufacture a root child.
+        if self.is_root(id) {
+            return vec![];
+        }
         let name = activity
             .get("path")
             .and_then(Value::as_str)
@@ -443,16 +948,91 @@ impl SubagentTree {
         vec![Value::Object(event)]
     }
 
+    /// The time of the update being read: the clock `set_clock` gave it (a live update's arrival,
+    /// a logged one's stamp), else the wall clock.
+    fn now_ms(&self) -> u64 {
+        if let Some(at) = self.logged_at {
+            return at;
+        }
+        match self.expiry_clock() {
+            0 => crate::store::now_ms(),
+            at => at,
+        }
+    }
+
+    /// The tree read `id`'s spawn now: its start, unless a spawn read before gave one (a progress's
+    /// estimate gives way to it).
+    fn note_spawned(&mut self, id: &str) {
+        let now = self.now_ms();
+        let preview = self.previews.entry(id.to_owned()).or_default();
+        if !preview.started_exact {
+            preview.started_at = Some(now);
+            preview.started_exact = true;
+        }
+    }
+
+    /// Keeps the task an event of `id` gives (at most a last message's length, so a task that is
+    /// a whole prompt is never repeated on every later event), and its agentId.
+    fn remember_label(&mut self, id: &str, event: &Map<String, Value>) {
+        let text = |key: &str| event.get(key).and_then(Value::as_str).filter(|v| !v.is_empty());
+        if let Some(v) = text("task") {
+            let preview = self.previews.entry(id.to_owned()).or_default();
+            preview.task = (v.chars().count() <= LAST_MESSAGE_CHARS).then(|| v.to_owned());
+        }
+        if let Some(v) = text("agentId") {
+            self.previews.entry(id.to_owned()).or_default().agent_id = Some(v.to_owned());
+            self.expiry_agent(id, v);
+        }
+    }
+
+    /// Writes the task and agentId `id` was given into an event that says none.
+    fn label(&self, id: &str, event: &mut Map<String, Value>) {
+        let Some(preview) = self.previews.get(id) else { return };
+        for (key, value) in [("task", &preview.task), ("agentId", &preview.agent_id)] {
+            if let Some(value) = value
+                && !event.contains_key(key)
+            {
+                event.insert(key.into(), json!(value));
+            }
+        }
+    }
+
     /// Records `id` under `owner` the first time it appears and starts its
     /// event with its id and parent. None when `id` is not a subagent of
-    /// `owner`'s: the session itself, or `owner` or one of its ancestors (a
-    /// child reporting on the thread above it), which would make a loop.
+    /// `owner`'s: the session itself, the known native root, or an ancestor.
     fn spawn(&mut self, id: &str, owner: Option<&str>) -> Option<Map<String, Value>> {
-        if self.own.as_deref() == Some(id) || self.is_ancestor(id, owner) {
+        self.spawn_with_parent(id, owner)
+    }
+
+    fn spawn_authoritative(
+        &mut self,
+        id: &str,
+        parent: Option<&str>,
+    ) -> Option<Map<String, Value>> {
+        if self.own.as_deref() == Some(id) || self.is_root(id) || self.is_ancestor(id, parent) {
+            return None;
+        }
+        self.forget_pending(id);
+        let parent = parent.map(str::to_owned);
+        let stored = self.parents.entry(id.to_owned()).or_insert_with(|| parent.clone());
+        if *stored != parent {
+            *stored = parent;
+        }
+        let current = stored.clone();
+        self.resolve_pending(id);
+        let mut event = Map::new();
+        event.insert("id".into(), json!(id));
+        event.insert("parent".into(), json!(current));
+        Some(event)
+    }
+
+    fn spawn_with_parent(&mut self, id: &str, parent: Option<&str>) -> Option<Map<String, Value>> {
+        if self.own.as_deref() == Some(id) || self.is_root(id) || self.is_ancestor(id, parent) {
             return None;
         }
         let parent =
-            self.parents.entry(id.to_owned()).or_insert_with(|| owner.map(str::to_owned)).clone();
+            self.parents.entry(id.to_owned()).or_insert_with(|| parent.map(str::to_owned)).clone();
+        self.resolve_pending(id);
         let mut event = Map::new();
         event.insert("id".into(), json!(id));
         event.insert("parent".into(), json!(parent));
@@ -472,6 +1052,113 @@ impl SubagentTree {
         }
         false
     }
+
+    /// Codex's sender id is authoritative when it names a known child or the
+    /// native root. An unseen sender is deliberately left parentless: it may
+    /// be a child whose spawn record has not arrived yet, so treating it as the
+    /// root would create the hierarchy shown by the reported bug.
+    fn authoritative_parent(&self, sender: &str) -> Option<String> {
+        if self.is_root(sender) {
+            None
+        } else if self.parents.contains_key(sender) {
+            Some(sender.to_owned())
+        } else {
+            None
+        }
+    }
+
+    fn remember_pending(&mut self, sender: &str, child: &str) {
+        if !self.is_root(sender) && !self.parents.contains_key(sender) {
+            self.pending.entry(sender.to_owned()).or_default().insert(child.to_owned());
+        }
+    }
+
+    fn forget_pending(&mut self, child: &str) {
+        self.pending.retain(|_, children| {
+            children.remove(child);
+            !children.is_empty()
+        });
+    }
+
+    fn resolve_pending(&mut self, sender: &str) {
+        let Some(children) = self.pending.remove(sender) else { return };
+        for child in children {
+            if self.is_ancestor(&child, Some(sender)) {
+                continue;
+            }
+            if let Some(parent) = self.parents.get_mut(&child) {
+                *parent = Some(sender.to_owned());
+            }
+        }
+    }
+
+    fn is_root(&self, id: &str) -> bool {
+        self.root_threads.contains(id)
+    }
+
+    /// Record a native root id (a restart's new root joins the earlier ones),
+    /// and repair an out-of-order echo that arrived before session metadata
+    /// identified it.
+    fn remember_root(&mut self, id: &str) {
+        // The hub seeds the roots on every update: a known one allocates nothing.
+        if self.is_root(id) {
+            return;
+        }
+        self.root_threads.insert(id.to_owned());
+        self.previews.remove(id);
+        self.parents.remove(id);
+        let root_children = self.pending.remove(id).unwrap_or_default();
+        for child in root_children {
+            self.forget_pending(&child);
+            if let Some(parent) = self.parents.get_mut(&child) {
+                *parent = None;
+            }
+        }
+        // An echo that arrived before the root was known counted it as background work.
+        self.background.remove(id);
+        self.was_background.remove(id);
+        self.running.retain(|(known, _)| known != id);
+        let children = self
+            .parents
+            .iter()
+            .filter_map(|(child, parent)| (parent.as_deref() == Some(id)).then_some(child.clone()))
+            .collect::<Vec<_>>();
+        for child in children {
+            self.forget_pending(&child);
+            if let Some(parent) = self.parents.get_mut(&child) {
+                *parent = None;
+            }
+        }
+    }
+}
+
+/// The most characters of a running subagent's label (`SubagentTree::running_now`).
+const LABEL_CHARS: usize = 60;
+
+fn truncate_label(text: &str) -> String {
+    if text.chars().count() <= LABEL_CHARS {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(LABEL_CHARS - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// Writes `startedAt` into an event that has none: the start the tree knows, else, for a subagent
+/// first met through progress that says how long it ran (`elapsedMs`), `now` less that, which is
+/// kept for its later events. Neither: none, so a client never takes the event for its start.
+fn stamp_started(preview: &mut ChildPreview, event: &mut Value, now: u64) {
+    let Some(object) = event.as_object_mut() else { return };
+    if object.contains_key("startedAt") {
+        return;
+    }
+    if preview.started_at.is_none()
+        && let Some(elapsed) = object.get("elapsedMs").and_then(Value::as_u64)
+    {
+        preview.started_at = Some(now.saturating_sub(elapsed));
+    }
+    if let Some(at) = preview.started_at {
+        object.insert("startedAt".into(), json!(at));
+    }
 }
 
 /// A Codex agent status as a subagent state (codex-acp's `terminalStateOf`).
@@ -489,6 +1176,10 @@ fn codex_state(status: Option<&str>) -> &'static str {
 /// already being emitted, never for every streamed token.
 const LAST_MESSAGE_CHARS: usize = 240;
 
+/// The most characters of a subagent's whole final reply (`ChildPreview::result`); a longer one
+/// sends no `result`.
+const RESULT_CHARS: usize = 32_000;
+
 fn truncate_last_message(text: &str) -> String {
     let mut chars = text.chars();
     let value: String = chars.by_ref().take(LAST_MESSAGE_CHARS).collect();
@@ -499,280 +1190,19 @@ fn truncate_last_message(text: &str) -> String {
     }
 }
 
-#[cfg(test)]
-mod codex_tests {
-    use super::*;
+#[path = "subagent_expiry.rs"]
+pub mod expiry;
 
-    fn subagents(tree: &mut SubagentTree, update: Value) -> Vec<Value> {
-        let mut params = json!({"sessionId": "s1", "update": update});
-        tree.annotate(&mut params);
-        params
-            .pointer("/_meta/acpmux/subagents")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    }
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "subagents_codex_tests.rs"]
+mod codex_tests;
 
-    /// Leo's Codex chat (2026-10-22): its child `needs_you_review` reported
-    /// the chat's own thread as running, under the child's session. That is
-    /// not a spawn: the chat stays the root, its own updates stay its own, and
-    /// its next child sits beside the first rather than under the chat.
-    #[test]
-    fn a_child_reporting_its_parent_thread_never_makes_the_chat_a_subagent() {
-        let chat = "01a1658b-c32f-72b1-ab04-d5444235a91c";
-        let review = "01a16655-c696-7982-9c38-9ededd986f9b";
-        let prior_art = "01a16656-bb2d-7513-b459-4a893451d37a";
-        let mut tree = SubagentTree::default();
-        tree.set_own(Some(chat));
-        let mut annotate = |sid: &str, update: Value| {
-            let mut params = json!({"sessionId": sid, "update": update});
-            let owner = tree.annotate(&mut params);
-            (owner, params.pointer("/_meta/acpmux").cloned())
-        };
-        annotate(
-            chat,
-            json!({"sessionUpdate": "subagent_spawned", "subagentSessionId": review,
-                   "name": "needs_you_review", "task": "needs_you_review"}),
-        );
-        // The child names its parent thread.
-        let (owner, mux) = annotate(
-            review,
-            json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": chat, "state": "running"}),
-        );
-        assert_eq!(owner.as_deref(), Some(review));
-        assert_eq!(mux, Some(json!({"subagent": review})), "the chat is not one of its subagents");
-        // The chat's own words stay the chat's.
-        let (owner, mux) = annotate(
-            chat,
-            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hi"}}),
-        );
-        assert_eq!((owner, mux), (None, None));
-        // Its next child is a top-level subagent, not a grandchild under the chat.
-        let (_, mux) = annotate(
-            chat,
-            json!({"sessionUpdate": "subagent_spawned", "subagentSessionId": prior_art,
-                   "name": "needs_you_prior_art"}),
-        );
-        assert_eq!(mux.unwrap()["subagents"][0]["parent"], Value::Null);
-        // A grandchild reporting on the subagent above it makes no loop either.
-        let grandchild = "01a16657-46e1-79a0-a61e-d1a99a36d095";
-        annotate(
-            prior_art,
-            json!({"sessionUpdate": "subagent_spawned", "subagentSessionId": grandchild, "name": "g"}),
-        );
-        let (_, mux) = annotate(
-            grandchild,
-            json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": prior_art, "state": "running"}),
-        );
-        assert_eq!(mux, Some(json!({"subagent": grandchild})));
-        assert!(!tree.owns(chat));
-    }
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "subagents_background_tests.rs"]
+mod background_tests;
 
-    /// A failed Claude agent's entry says why and which agent a resume names.
-    #[test]
-    fn a_failed_subagent_carries_its_error_and_agent_id() {
-        let mut tree = SubagentTree::default();
-        subagents(
-            &mut tree,
-            json!({"sessionUpdate": "subagent_spawned", "subagentSessionId": "s1/t1", "name": "Push relay"}),
-        );
-        let end = subagents(
-            &mut tree,
-            json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": "s1/t1", "state": "failed",
-                   "agentId": "a8e1", "error": "API Error: 503"}),
-        );
-        assert_eq!(
-            end,
-            [
-                json!({"id": "s1/t1", "parent": null, "state": "failed", "agentId": "a8e1", "error": "API Error: 503"})
-            ]
-        );
-    }
+#[path = "subagents_opencode.rs"]
+mod opencode;
 
-    /// Codex runs a `spawnAgent` child in its own thread: it outlives the turn
-    /// that spawned it (the model may end its turn without a `wait`), so it is
-    /// background work, and a client never ends it at the turn's end.
-    #[test]
-    fn codex_spawned_agents_are_background() {
-        let mut tree = SubagentTree::default();
-        let spawn = subagents(
-            &mut tree,
-            json!({"sessionUpdate": "tool_call", "toolCallId": "c1",
-                   "rawInput": {"prompt": "Audit", "agentsStates": {"t1": {"status": "running"}}},
-                   "_meta": {"codex": {"collaboration": {"tool": "spawnAgent", "receiverThreadIds": ["t1"]}}}}),
-        );
-        assert_eq!(spawn.len(), 1);
-        assert_eq!(spawn[0]["background"], json!(true));
-        let activity = subagents(
-            &mut tree,
-            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c2",
-                   "_meta": {"codex": {"subagent": {"threadId": "t1", "path": "/root/auditor", "activity": "working"}}}}),
-        );
-        assert_eq!(activity[0]["state"], json!("running"));
-        assert_eq!(activity[0]["background"], json!(true));
-    }
-
-    #[test]
-    fn claude_context_occupancy_is_not_reported_as_tokens() {
-        let mut tree = SubagentTree::default();
-        subagents(
-            &mut tree,
-            json!({"sessionUpdate": "subagent_spawned", "subagentSessionId": "claude-child"}),
-        );
-        let mut usage = json!({
-            "sessionId": "claude-child",
-            "update": {"sessionUpdate": "usage_update", "used": 100, "size": 200000}
-        });
-        tree.annotate(&mut usage);
-        let completed = subagents(
-            &mut tree,
-            json!({
-                "sessionUpdate": "subagent_state_update",
-                "subagentSessionId": "claude-child",
-                "state": "completed"
-            }),
-        );
-        assert!(
-            completed[0].get("tokens").is_none(),
-            "context occupancy leaked as tokens: {completed:?}"
-        );
-    }
-
-    #[test]
-    fn claude_context_updates_do_not_erase_a_real_token_total() {
-        let mut tree = SubagentTree::default();
-        subagents(
-            &mut tree,
-            json!({"sessionUpdate": "subagent_spawned", "subagentSessionId": "claude-child"}),
-        );
-        let mut total = json!({
-            "sessionId": "claude-child",
-            "update": {"sessionUpdate": "usage_update", "totalTokens": 42}
-        });
-        tree.annotate(&mut total);
-        let mut context = json!({
-            "sessionId": "claude-child",
-            "update": {"sessionUpdate": "usage_update", "used": 100, "size": 200000}
-        });
-        tree.annotate(&mut context);
-        let completed = subagents(
-            &mut tree,
-            json!({
-                "sessionUpdate": "subagent_state_update",
-                "subagentSessionId": "claude-child",
-                "state": "completed"
-            }),
-        );
-        assert_eq!(completed[0]["tokens"], 42);
-    }
-
-    #[test]
-    fn subagent_progress_tokens_take_precedence_over_cached_usage() {
-        let mut tree = SubagentTree::default();
-        subagents(
-            &mut tree,
-            json!({"sessionUpdate": "subagent_spawned", "subagentSessionId": "child"}),
-        );
-        let mut usage =
-            json!({"sessionId": "child", "update": {"sessionUpdate": "usage_update", "used": 100}});
-        tree.annotate(&mut usage);
-        let events = subagents(
-            &mut tree,
-            json!({"sessionUpdate": "subagent_progress", "subagentSessionId": "child", "tokens": 200}),
-        );
-        assert_eq!(events[0]["tokens"], 200);
-        let completed = subagents(
-            &mut tree,
-            json!({
-                "sessionUpdate": "subagent_state_update",
-                "subagentSessionId": "child",
-                "state": "completed"
-            }),
-        );
-        assert_eq!(completed[0]["tokens"], 200);
-        let explicit = subagents(
-            &mut tree,
-            json!({
-                "sessionUpdate": "subagent_state_update",
-                "subagentSessionId": "child",
-                "state": "completed",
-                "tokens": 300,
-                "lastMessage": "final answer"
-            }),
-        );
-        assert_eq!(explicit[0]["tokens"], 300);
-        assert_eq!(explicit[0]["lastMessage"], "final answer");
-    }
-
-    #[test]
-    fn native_and_codex_subagents_carry_orchestration_fields() {
-        let mut tree = SubagentTree::default();
-        let native = subagents(
-            &mut tree,
-            json!({"sessionUpdate": "subagent_spawned", "subagentSessionId": "claude/task",
-                "model": "claude-opus", "effort": "high", "lastMessage": "é".repeat(300)}),
-        );
-        assert_eq!(native[0]["model"], "claude-opus");
-        assert_eq!(native[0]["effort"], "high");
-        assert_eq!(native[0]["lastMessage"].as_str().unwrap().chars().count(), 240);
-
-        let codex = subagents(
-            &mut tree,
-            json!({"sessionUpdate": "tool_call_update",
-                "_meta": {"codex": {"subagent": {"threadId": "codex/task",
-                    "activity": "working", "model": "gpt-6", "effort": "xhigh",
-                    "lastMessage": "Reviewing", "tokens": 1234}}}}),
-        );
-        assert_eq!(
-            codex[0],
-            json!({"id": "codex/task", "parent": null,
-                "model": "gpt-6", "effort": "xhigh", "lastMessage": "Reviewing", "tokens": 1234,
-                "state": "running", "background": true})
-        );
-    }
-}
-
-#[cfg(test)]
-mod background_tests {
-    use super::*;
-
-    fn annotate(tree: &mut SubagentTree, update: Value, live: bool) {
-        let mut params = json!({"sessionId": "s1", "update": update});
-        tree.annotate_live(&mut params, live);
-    }
-
-    /// manaflow-ai/cmux#25230: the background subagents a chat runs past its turn, from their
-    /// start to their end; a foreground one ends with its turn, and a replay changes nothing.
-    #[test]
-    fn background_subagents_run_from_their_start_to_their_end() {
-        let mut tree = SubagentTree::default();
-        tree.set_own(Some("s1"));
-        let spawn = |id: &str, background: bool| json!({"sessionUpdate": "subagent_spawned", "subagentSessionId": id, "background": background});
-        let end = |id: &str| json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": id, "state": "completed"});
-        annotate(&mut tree, spawn("fg", false), true);
-        assert_eq!(tree.background_running(), 0);
-        annotate(&mut tree, spawn("replayed", true), false);
-        assert_eq!(tree.background_running(), 0, "a replay starts nothing");
-        annotate(&mut tree, spawn("bg", true), true);
-        // Moved to the background later (Claude's task_started is_backgrounded).
-        annotate(
-            &mut tree,
-            json!({"sessionUpdate": "subagent_progress", "subagentSessionId": "fg", "background": true}),
-            true,
-        );
-        assert_eq!(tree.background_running(), 2);
-        // Progress without the mark keeps it.
-        annotate(
-            &mut tree,
-            json!({"sessionUpdate": "subagent_progress", "subagentSessionId": "bg"}),
-            true,
-        );
-        assert_eq!(tree.background_running(), 2);
-        annotate(&mut tree, end("bg"), true);
-        annotate(&mut tree, end("fg"), true);
-        assert_eq!(tree.background_running(), 0);
-        annotate(&mut tree, spawn("bg2", true), true);
-        tree.end_background();
-        assert_eq!(tree.background_running(), 0, "its harness exited");
-    }
-}
+#[path = "subagents_antigravity.rs"]
+mod antigravity;

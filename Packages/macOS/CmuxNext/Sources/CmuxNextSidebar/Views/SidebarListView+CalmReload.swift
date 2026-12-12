@@ -11,6 +11,8 @@ import AppKit
 /// - While the pointer is over the rows, such a change waits: rows never jump under the pointer
 ///   or under a scroll. It shows, still without motion, when the pointer leaves the list, or with
 ///   the next reload of any kind.
+/// - Under a held drag it waits too, until the release (`SidebarListView+HeldDragChange`), and there a request
+///   made before the lift does not count as the user's.
 extension SidebarListView {
     /// Shows a model change (a structural set, or a row whose new content changes its height).
     /// `animates`: whether the change may animate at all (provisional rows swap in place).
@@ -18,8 +20,10 @@ extension SidebarListView {
     @discardableResult
     func showModelChange(animates: Bool) -> Bool {
         let byUser = model.followsUserIntent
-        if !byUser, holdsModelChangeNow {
+        // Under a held drag a request from before its lift does not make the change the user's (`askedBeforeLift`).
+        if !byUser || askedBeforeLift, holdsModelChangeNow {
             holdsModelChange = true
+            heldDrag.drag = drag // the drag it waits under; none: it waits for the pointer
             return false
         }
         reload(animated: animates && byUser, fromModel: true)
@@ -32,11 +36,24 @@ extension SidebarListView {
         reload(animated: false, fromModel: true)
     }
 
-    /// A change waits now: the pointer is over the rows and no drag, drop or landing runs (those
-    /// reload at their end, which shows the change).
-    private var holdsModelChangeNow: Bool {
-        guard window != nil, drag == nil, settling == nil, landing == nil, external == nil, !displayed.rows.isEmpty else { return false }
-        return pointerIsOverList(self)
+    /// Shows a held change once the pointer is over neither the rows nor this list's shown hover card
+    /// (it left the list, or the card it rested on hid).
+    func releaseHeldModelChangeIfPointerLeft() {
+        guard holdsModelChange, !pointerIsOverList(self), !pointerIsOnShownHoverCard else { return }
+        releaseHeldModelChange()
+    }
+
+    /// The pointer rests on the hover card of one of this list's rows: the card follows its row, so
+    /// rows hold still while it is read.
+    var pointerIsOnShownHoverCard: Bool { hoverCard.isVisible && hoverCards.pointerIsOnShownCard }
+
+    /// A change waits now: the pointer is over the rows and no drop or landing runs (those reload at
+    /// their end, which shows the change), or a drag is held that stands on its own base
+    /// (`holdsChange(under:)`: its release shows the change).
+    var holdsModelChangeNow: Bool {
+        guard window != nil, settling == nil, landing == nil, external == nil, !displayed.rows.isEmpty else { return false }
+        if let drag { return holdsChange(under: drag) }
+        return pointerIsOverList(self) || pointerIsOnShownHoverCard
     }
 
     /// The window's pointer is inside the list's visible part, with the list on screen in the active app

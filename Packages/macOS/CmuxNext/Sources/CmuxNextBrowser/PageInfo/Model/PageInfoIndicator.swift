@@ -11,8 +11,6 @@ public nonisolated struct PageInfoIndicator: Hashable, Sendable {
         case notSecure
         case dangerous
         case file
-        /// The product name (cmux), for internal pages.
-        case product
         /// An extension keyword session: the extension's name.
         case keyword(String)
     }
@@ -71,7 +69,7 @@ public nonisolated struct PageInfoIndicator: Hashable, Sendable {
     public static func resolve(site: PageInfoSite, chip: OmnibarPresentation.Chip) -> PageInfoIndicator {
         switch chip {
         case .input(let symbol): resolve(site: site, isFocused: true, editingSymbol: symbol)
-        case .page(let focused): resolve(site: site, isFocused: focused, editingSymbol: nil)
+        case .page: resolve(site: site, isFocused: false, editingSymbol: nil)
         case .keyword(let name): PageInfoIndicator(symbol: PageInfoIndicator.extensionPageSymbol, label: .keyword(name), isTriggerable: false)
         case .engineKeyword(let label): PageInfoIndicator(symbol: PageInfoIndicator.searchSymbol, label: .keyword(label), isTriggerable: false)
         }
@@ -80,6 +78,9 @@ public nonisolated struct PageInfoIndicator: Hashable, Sendable {
     private static func pageIndicator(for site: PageInfoSite) -> PageInfoIndicator {
         switch site.kind {
         case .empty:
+            if let url = site.url, BrowserURLDisplay.onboardingDemoDisplayURL(for: url) != nil {
+                return PageInfoIndicator(symbol: PageInfoIndicator.secureSymbol, isTriggerable: false)
+            }
             return PageInfoIndicator(symbol: PageInfoIndicator.searchSymbol, isTriggerable: false)
         case .web(let connection):
             switch connection {
@@ -95,7 +96,9 @@ public nonisolated struct PageInfoIndicator: Hashable, Sendable {
         case .file:
             return PageInfoIndicator(symbol: PageInfoIndicator.fileSymbol, label: .file, isTriggerable: true)
         case .internalPage, .viewSource, .devTools:
-            return PageInfoIndicator(symbol: PageInfoIndicator.productSymbol, label: .product, isTriggerable: true)
+            // An internal page (chrome://, about:, cmux://, view-source:, devtools:) shows the same icon a web page
+            // does and no "cmux" text: the omnibar's leading icon looks the same on every page (#73312).
+            return PageInfoIndicator(symbol: PageInfoIndicator.secureSymbol, isTriggerable: true)
         case .extensionPage:
             return PageInfoIndicator(symbol: PageInfoIndicator.extensionPageSymbol, isTriggerable: true)
         }

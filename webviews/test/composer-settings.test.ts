@@ -8,12 +8,20 @@ test("composer spell checking is opt-in and off by default", () => {
   expect(readComposerSettings({ spellChecking: "true" }).spellChecking).toBe(false);
 });
 
-test("attachments show inline by default; strip is the other view", () => {
+test("machine load warnings are on by default and accept an explicit off value", () => {
+  expect(DEFAULT_COMPOSER.showMachineLoadWarnings).toBe(true);
+  expect(readComposerSettings({}).showMachineLoadWarnings).toBe(true);
+  expect(readComposerSettings({ showMachineLoadWarnings: false }).showMachineLoadWarnings).toBe(false);
+  expect(readComposerSettings({ showMachineLoadWarnings: "false" }).showMachineLoadWarnings).toBe(true);
+});
+
+test("attachments show inline by default; strip is chosen, both reads as inline", () => {
   expect(DEFAULT_COMPOSER.attachmentView).toBe("inline");
   expect(readComposerSettings({}).attachmentView).toBe("inline");
   expect(readComposerSettings({ attachmentView: "strip" }).attachmentView).toBe("strip");
   expect(readComposerSettings({ attachmentView: "inline" }).attachmentView).toBe("inline");
-  for (const bad of ["Strip", "row", 1, true, null]) {
+  expect(readComposerSettings({ attachmentView: "both" }).attachmentView).toBe("inline");
+  for (const bad of ["Strip", "Both", "row", 1, true, null]) {
     expect(readComposerSettings({ attachmentView: bad }).attachmentView).toBe("inline");
   }
 });
@@ -99,4 +107,37 @@ test("a host snapshot wins over a late success from an older send-to-bottom writ
     settings.registerComposerHost(undefined);
     settings.setComposerSettings(DEFAULT_COMPOSER);
   }
+});
+
+test("new chats start on this Mac by default; Cloud only when the setting says so", () => {
+  expect(DEFAULT_COMPOSER.newChatsIn).toBe("local");
+  expect(readComposerSettings({}).newChatsIn).toBe("local");
+  expect(readComposerSettings({ newChatsIn: "cloud" }).newChatsIn).toBe("cloud");
+  expect(readComposerSettings({ newChatsIn: "Cloud" }).newChatsIn).toBe("local");
+  expect(readComposerSettings({ newChatsIn: true }).newChatsIn).toBe("local");
+});
+
+// agentPane.composerLook and agentPane.emptyChatComposerPosition: a cmuxProfile can carry both; the
+// defaults are the page's behaviour before them (the standard composer; the composer at the bottom).
+test("the composer look setting is auto by default; studio is the one set look", () => {
+  expect(DEFAULT_COMPOSER.composerLook).toBe("auto");
+  expect(readComposerSettings({}).composerLook).toBe("auto");
+  expect(readComposerSettings({ composerLook: "studio" }).composerLook).toBe("studio");
+  for (const bad of ["Studio", "codex", "claude", true, null])
+    expect(readComposerSettings({ composerLook: bad }).composerLook).toBe("auto");
+});
+
+test("an empty chat's composer sits at the bottom by default; center only when the setting says so", () => {
+  expect(DEFAULT_COMPOSER.emptyChatComposerPosition).toBe("bottom");
+  expect(readComposerSettings({}).emptyChatComposerPosition).toBe("bottom");
+  expect(readComposerSettings({ emptyChatComposerPosition: "center" }).emptyChatComposerPosition).toBe("center");
+  for (const bad of ["Center", "middle", true])
+    expect(readComposerSettings({ emptyChatComposerPosition: bad }).emptyChatComposerPosition).toBe("bottom");
+});
+
+test("composer vim keys are opt-in and off by default", () => {
+  expect(DEFAULT_COMPOSER.composerVimKeys).toBe(false);
+  expect(readComposerSettings({}).composerVimKeys).toBe(false);
+  expect(readComposerSettings({ composerVimKeys: true }).composerVimKeys).toBe(true);
+  expect(readComposerSettings({ composerVimKeys: "true" }).composerVimKeys).toBe(false);
 });

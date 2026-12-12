@@ -2,7 +2,17 @@
 # nightly.yml legacy-identity-target: "Compare the cmux NEXT feed with the old feed".
 # Moved out of the workflow verbatim to keep nightly.yml under GitHub's
 # workflow file size limit; the step's env: still sets every input.
+#
+# The step's notes, moved from nightly.yml:
+# Full commit SHAs every copied build must contain (space-separated);
+# unset means no requirement, and then the kill switch
+# NIGHTLY_NEXT_LEGACY_IDENTITY is the only protection.
+#
+# build-sign-notarize-nightly runs it too, as the first step of its cmux
+# NIGHTLY-identity copy, with LEGACY_TARGET_RECORD=off: it decides the same
+# way but leaves the failure issue and the pending artifacts to this job.
 set -euo pipefail
+record="${LEGACY_TARGET_RECORD:-on}"
 curl -fsSL --retry 3 -A "cmux-nightly-legacy/1" -o next-all.xml "${NIGHTLY_NEXT_FEED_BASE}/${LEGACY_APPCAST}"
 curl -fsSL --retry 3 -A "cmux-nightly-legacy/1" -o old-all.xml "${NIGHTLY_NEXT_LEGACY_FEED_BASE}/${LEGACY_APPCAST}"
 # The old feed's installs run the same updater as cmux NEXT's and
@@ -48,7 +58,7 @@ pending_args=()
 candidates="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=cmux-nightly-identity-pending-meta&per_page=20" \
   --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "nightly-next" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | reverse | .[] | "\(.id) \(.workflow_run.id)"')" \
   || { echo "::error title=cmux NIGHTLY-identity could not list pending submissions (cx-x7hwx)::$candidates"; exit 1; }
-for candidate in $(tr ' ' ':' <<<"$candidates"); do
+for candidate in $(tr ' ' ':' < <(printf '%s\n' "$candidates")); do
   meta_id="${candidate%%:*}" meta_run="${candidate##*:}"
   origin="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$meta_run" --jq '"\(.path) \(.event)"' 2>/dev/null || true)"
   case "$origin" in
@@ -106,10 +116,10 @@ action=none build="" pending_run="" bundle_run=""
 for _ in 1 2 3; do
   decision="$(python3 scripts/ci/nightly-next-legacy-target.py next.xml old.xml "$DMG_PREFIX" --max-pending-hours 6 --max-same-build-hours 48 \
     --failure-log failures.txt --max-failures 2 ${candidate_args[@]+"${candidate_args[@]}"} ${pending_args[@]+"${pending_args[@]}"} ${refuse_args[@]+"${refuse_args[@]}"})"
-  action="$(sed -n 's/^action=//p' <<<"$decision")"
-  build="$(sed -n 's/^build=//p' <<<"$decision")"
-  pending_run="$(sed -n 's/^pending_run=//p' <<<"$decision")"
-  bundle_run="$(sed -n 's/^bundle_run=//p' <<<"$decision")"
+  action="$(sed -n 's/^action=//p' < <(printf '%s\n' "$decision"))"
+  build="$(sed -n 's/^build=//p' < <(printf '%s\n' "$decision"))"
+  pending_run="$(sed -n 's/^pending_run=//p' < <(printf '%s\n' "$decision"))"
+  bundle_run="$(sed -n 's/^bundle_run=//p' < <(printf '%s\n' "$decision"))"
   [ "$action" != none ] || break
   # shellcheck disable=SC2086 # REQUIRED is a space-separated SHA list
   rc=0
@@ -129,7 +139,7 @@ for _ in 1 2 3; do
   echo "::warning title=cmux NIGHTLY-identity build $build refused (cx-x7hwx)::$check"
   refuse_args+=(--refuse-build "$build")
   note="Build $build skipped (not counted): $check."
-  if [ "$action" = continue ] && [[ "$check" == missing* ]]; then
+  if [ "$record" = on ] && [ "$action" = continue ] && [[ "$check" == missing* ]]; then
     for run in "$pending_run" "$bundle_run"; do
       for name in cmux-nightly-identity-pending-meta cmux-nightly-identity-pending-bundle; do
         gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=$name" --jq '.artifacts[].id' \
@@ -151,7 +161,7 @@ if [ "$action" = new ] && [ "$CURRENT_BUILD_READY" = true ] && [ "$build" = "$CU
 fi
 echo "source_run=$source_run" >> "$GITHUB_OUTPUT"
 echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
-if [ -n "$notes" ]; then
+if [ "$record" = on ] && [ -n "$notes" ]; then
   body="$notes"$'\n'"Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (requirement: NIGHTLY_LEGACY_REQUIRED_COMMITS=${REQUIRED:-none})"
   if issue="$(./scripts/ci/nightly-next-legacy-failure-issue.sh "$GITHUB_REPOSITORY")"; then
     if [ -n "$issue" ]; then

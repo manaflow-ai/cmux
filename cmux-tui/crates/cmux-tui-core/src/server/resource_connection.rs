@@ -152,6 +152,17 @@ pub(super) fn handle_resource_connection_message(
         operation if super::participant_avatars::handles(operation) => {
             super::participant_avatars::handle(mux, client, request, writer)
         }
+        operation if super::cloud_api::handles(operation) => {
+            super::cloud_api::handle(mux, client, request, writer)
+        }
+        // A download and an unpack: never on this reader thread (server/language_packs_op.rs).
+        ResourceOperation::LanguagePacksEnsure => {
+            super::language_packs_op::handle(mux, client, request, writer)
+        }
+        // Git runs a child process: never on this reader thread (server/git_lane.rs).
+        operation if crate::git_ops::handles(operation) => {
+            super::git_lane::submit(mux, client, request, writer)
+        }
         ResourceOperation::SessionShutdown => {
             handle_resource_session_shutdown(mux, client, request, id, writer)
         }
@@ -172,7 +183,11 @@ pub(super) fn handle_resource_connection_message(
         | ResourceOperation::TerminalViewerRelease
         | ResourceOperation::BrowserViewerResize
         | ResourceOperation::BrowserViewerRelease => {
-            let result = handle_resource_connection_control(mux, client, &request);
+            let mut result = handle_resource_connection_control(mux, client, &request);
+            // A client's snapshot, to a remote device, leaves out incognito terminals (#31210).
+            if let Ok(reply) = &mut result {
+                super::incognito_remote::prune_reply(mux, client, reply);
+            }
             send_resource_response(writer, id, operation, result)
         }
         ResourceOperation::ClientDetach => {
@@ -238,10 +253,12 @@ pub(super) fn handle_resource_connection_message(
             }
         }
         ResourceOperation::SessionEvents => {
+            super::incognito_orphans::close_orphaned(mux, client);
             match prepare_session_event_stream(mux, client, writer, &request) {
                 Ok((result, start)) => {
                     if !send_resource_response(writer, id, operation, Ok(result)) {
-                        let _ = mux.control_clients.take_resource_stream(client, &start.stream_id);
+                        let _ =
+                            mux.control_clients().take_resource_stream(client, &start.stream_id);
                         return false;
                     }
                     start_session_event_stream(mux.clone(), client, writer.clone(), start);
@@ -269,7 +286,8 @@ pub(super) fn handle_resource_connection_message(
             match prepared {
                 Ok((result, start)) => {
                     if !send_resource_response(writer, id, operation, Ok(result)) {
-                        let _ = mux.control_clients.take_resource_stream(client, &start.stream_id);
+                        let _ =
+                            mux.control_clients().take_resource_stream(client, &start.stream_id);
                         return false;
                     }
                     start_session_journal_stream(mux.clone(), client, writer.clone(), start);
@@ -279,7 +297,13 @@ pub(super) fn handle_resource_connection_message(
             }
         }
         ResourceOperation::SessionSnapshot => {
-            let result = resource_session_snapshot(mux, client, &request.selectors);
+            super::incognito_orphans::close_orphaned(mux, client);
+            let mut result = resource_session_snapshot(mux, client, &request.selectors);
+            // To a remote device, without the incognito workspaces' rows (#31210), as the
+            // snapshot `session.events` opens with.
+            if let Ok(snapshot) = &mut result {
+                super::incognito_remote::prune_reply(mux, client, snapshot);
+            }
             send_resource_response(writer, id, operation, result)
         }
         ResourceOperation::TerminalWait | ResourceOperation::TerminalWaitExit => {
@@ -302,11 +326,37 @@ pub(super) fn handle_resource_connection_message(
                 "connection-owned operation fell through to the transport-independent router"
             );
             let operation = request.envelope.operation;
+            let ephemeral = request.fields.get("ephemeral").and_then(Value::as_bool) == Some(true);
+            let claim = if operation == ResourceOperation::WorkspaceCreate && ephemeral {
+                super::incognito_orphans::begin_move(mux, true)
+            } else if super::incognito_orphans::moves_content(operation) {
+                super::incognito_orphans::begin_move(mux, false)
+            } else {
+                None
+            };
+            // A person's v2 typing names its terminal by id (`terminal.input` for extensions).
+            let typed = activity::typed_terminal(operation, &request.selectors);
             let handled = crate::resource_router::handle_parsed_resource_request(mux, request);
             crate::debug_spans::mark("router.answered");
             match handled {
-                Ok(response) => {
+                Ok(mut response) => {
+                    if let Some(claim) = claim
+                        && super::incognito_orphans::answered_ok(&response)
+                    {
+                        claim.finish(mux, client);
+                    }
+                    super::incognito_orphans::note_create(
+                        mux, client, operation, ephemeral, &response,
+                    );
                     activity::note_resource_input(mux, client, operation, &response);
+                    activity::note_resource_typing(mux, client, typed.as_deref(), &response);
+                    // A remote device's reply leaves out incognito rows (#31210).
+                    super::incognito_remote::prune_reply(mux, client, &mut response);
+                    let code = response.get("error").and_then(|error| error.get("code"));
+                    crate::diagnostics::request_log::reply_follows(
+                        super::incognito_orphans::answered_ok(&response),
+                        code.and_then(Value::as_str),
+                    );
                     writer.send_control(&response).is_ok()
                 }
                 // Only a response that cannot be encoded fails here.
@@ -394,7 +444,7 @@ fn cancel_resource_stream(
         .as_deref()
         .ok_or_else(|| ResourceError::not_found("stream", "<missing>"))
         .and_then(|stream| StreamPublicId::parse(stream.to_string()))?;
-    if let Some(stream) = mux.control_clients.take_resource_stream(client, &stream_id) {
+    if let Some(stream) = mux.control_clients().take_resource_stream(client, &stream_id) {
         stream.canceled.store(true, Ordering::Release);
         let end = resource_stream_end(&stream_id, "canceled", None, None, None);
         writer
@@ -414,7 +464,7 @@ fn cancel_resource_request(
         &request.fields,
         "request_id",
     )?)?;
-    let canceled = match mux.control_clients.cancel_resource_wait(client, &request_id) {
+    let canceled = match mux.control_clients().cancel_resource_wait(client, &request_id) {
         ResourceWaitCancel::Missing => false,
         ResourceWaitCancel::Canceled(lifecycle) => {
             lifecycle.wait_for_worker_finish();

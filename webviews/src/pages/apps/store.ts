@@ -4,16 +4,29 @@
 // answers, and install, uninstall, update and grant changes go through the host's native
 // confirmation (coordinator Q4), so the page shows the owner's result, never its own guess.
 import { isPageError, type PageClient } from "../shared/pageClient";
+import { userMessage } from "../shared/userMessage";
 import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
+// The theme route that carries Settings > Advanced > Experiments to this page (no agent bridge here):
+// `experiments.appStoreFeatures` turning on or off re-reads the Features list, which says whether the
+// tab shows.
+import "../../experiments/hostSettings";
+import { subscribeExperimentSwitches } from "../../experiments/switches";
 import { fromDetail, listCatalog, listInstalled, listUpdates, type WireDetail } from "./wire";
 import {
   categories,
   filterApps,
+  keepUnchangedApps,
   listedInStore,
   parseRoute,
   type CardStyle,
   type StoreLayout,
   type StoreTab,
+  featuredApps,
+  type BrowseStyle,
+  type DiscoverShelf,
+  type ExamplesStyle,
+  type ListingStyle,
+  type FeaturesStyle,
 } from "./model";
 import {
   AppsOps,
@@ -23,11 +36,14 @@ import {
   type AppUpdate,
   type AppsChanged,
   type CatalogApp,
+  type FeatureRow,
+  type FeaturesList,
   type Grants,
   type InstalledApp,
   type LogLine,
   type WireAsset,
   type WireLogs,
+  CUSTOMIZE_ACTION,
 } from "./types";
 
 export type Connection = "connecting" | "connected" | "disconnected";
@@ -40,10 +56,31 @@ export interface AppsSnapshot {
   layout: StoreLayout;
   /** The Discover card style (`card=`); `standard` unless a DEV route asks for another. */
   card: CardStyle;
+  /** Where Discover offers the Examples shelf (`examples=`); `chip` unless a DEV route asks. */
+  examplesStyle: ExamplesStyle;
+  /** How a listing's page is laid out (`listing=`); `carousel` unless a DEV route asks. */
+  listing: ListingStyle;
+  /** How Discover's home is laid out (`browse=`); `hero` unless a DEV route asks. */
+  browse: BrowseStyle;
+  /** How the Features tab lays out its switches (`features=`); `list` unless a DEV route asks. */
+  featuresStyle: FeaturesStyle;
+  /** Built-in features as switches (`cmux.apps.features.list`), each an existing setting. */
+  features: FeatureRow[];
+  featuresStatus: "idle" | "loading" | "ready" | "error";
+  /** `experiments.appStoreFeatures` is on (the daemon's `apps.features.list` says so): the toolbar
+   * shows the Features tab. Off by default (Leo's UI rule: a new look merges default-off). */
+  featuresEnabled: boolean;
+  /** The owner link answers no `apps.features.*` (an older daemon): the tab says so. */
+  featuresUnsupported?: boolean;
+  /** The owner link offers the Examples shelf (developer mode, or a `cmux ext dev` app). */
+  examplesOffered: boolean;
+  /** The shelf Discover shows; `store` whenever the owner does not offer Examples. */
+  shelf: DiscoverShelf;
   query: string;
   category?: string;
+  /** Every listing on every shelf (the `cmux ext dev` apps too, for Installed's icons). */
   catalog: CatalogApp[];
-  /** The catalog filtered by query and category. */
+  /** The catalog's listings on the shelf, filtered by query and category. */
   visible: CatalogApp[];
   categories: string[];
   installed: InstalledApp[];
@@ -55,6 +92,13 @@ export interface AppsSnapshot {
   updatesRevision?: number;
   selection?: string;
   detail?: AppDetail;
+  /** The first screenshot of each featured app (a data URL), for Discover's hero. */
+  previews: Record<string, string>;
+  /**
+   * A deep link named an app the store does not list (`appStore.show` for a sample that left
+   * Discover): the page shows Discover with this quiet note, cleared by the next navigation.
+   */
+  notice?: "notInStore";
   grants: Record<string, Grants>;
   /** Installed row panels. */
   grantsShown?: string;
@@ -81,19 +125,30 @@ export class AppsStore {
   private readonly listeners = new Set<() => void>();
   private unwatch?: () => void;
   private unpage?: () => void;
-  /** Icon data URLs by `app\u0000asset`; a failed load is "" so it is not asked again. */
+  private unswitches?: () => void;
+  /**
+   * Package files (icons, screenshots) as data URLs by `app\u0000path`; a failed load is "" so it
+   * is not asked again.
+   */
   private readonly icons = new Map<string, string>();
   private starting = false;
+  private lifetime = 0;
   private generation = 0;
   /** Monotonic token so a slower updates.list response cannot replace a newer one. */
   private updatesGeneration = 0;
   private detailGeneration = 0;
+  private grantsGeneration = 0;
+  private logsGeneration = 0;
+  private featuresGeneration = 0;
   /**
    * The idempotency key of each action still in flight or failed with a retryable error, by op and
    * params: the person's next try of the same action sends the same key, so a retry after a
    * timeout never installs or toggles twice. Success, a refusal or a declined sheet ends it.
    */
   private readonly pendingKeys = new Map<string, string>();
+  // A mutation already waiting on its native confirmation: a second click on Install (or on any
+  // other mutation) while the first sheet loads joins that call instead of asking again.
+  private readonly inFlight = new Map<string, Promise<void>>();
 
   constructor(
     private readonly client: PageClient | null,
@@ -104,6 +159,15 @@ export class AppsStore {
       tab: route.tab,
       layout: route.layout,
       card: route.card,
+      listing: route.listing,
+      browse: route.browse,
+      featuresStyle: route.features,
+      features: [],
+      featuresStatus: "idle",
+      featuresEnabled: false,
+      examplesStyle: route.examples,
+      examplesOffered: false,
+      shelf: route.shelf,
       query: "",
       catalog: [],
       visible: [],
@@ -117,6 +181,7 @@ export class AppsStore {
       detailStatus: client && route.app && listedInStore({ id: route.app }) ? "loading" : "idle",
       grants: {},
       logs: {},
+      previews: {},
       loading: client !== null,
       connection: client ? "connecting" : "disconnected",
     };
@@ -135,31 +200,53 @@ export class AppsStore {
 
   /** Watches the owner and loads the first view. Idempotent, also while a start is in flight. */
   async start(): Promise<void> {
-    if (!this.client || this.unwatch || this.starting) return;
+    if (!this.client || this.unwatch || this.unpage || this.starting) return;
+    const lifetime = ++this.lifetime;
     this.starting = true;
     try {
-      const unwatch = await this.client.subscribe<AppsChanged>(AppsOps.watch, () => void this.reload());
-      if (!this.starting) {
-        unwatch();
-        return;
+      try {
+        const unwatch = await this.client.subscribe<AppsChanged>(AppsOps.watch, () => {
+          if (lifetime === this.lifetime) void this.reload();
+        });
+        if (lifetime !== this.lifetime) {
+          unwatch();
+          return;
+        }
+        this.unwatch = unwatch;
+      } catch (error) {
+        if (lifetime !== this.lifetime) return;
+        // Older owners without a change stream can still answer reads.
+        if (!(isPageError(error) && error.code === "cmux.protocol.unknown_op")) {
+          this.set({ connection: "disconnected", loading: false, error: message(error) });
+          return;
+        }
       }
-      this.unwatch = unwatch;
-    } catch (error) {
-      if (!(isPageError(error) && error.code === "cmux.protocol.unknown_op")) {
-        this.set({ connection: "disconnected", loading: false, error: message(error) });
-        return;
+      try {
+        const unpage = await subscribePageStreams(this.client, {
+          onConnection: (connected) => {
+            if (lifetime === this.lifetime) this.onConnection(connected);
+          },
+        });
+        if (lifetime !== this.lifetime) {
+          unpage();
+          return;
+        }
+        this.unpage = unpage;
+      } catch (error) {
+        if (lifetime !== this.lifetime) return;
+        this.set(failure(error));
+      }
+      if (lifetime === this.lifetime) {
+        // Whether the Features tab shows comes from the daemon's gate; a flip of the switch re-reads.
+        this.unswitches = subscribeExperimentSwitches(() => {
+          if (lifetime === this.lifetime) void this.loadFeatures();
+        });
+        void this.loadFeatures();
+        await this.reload();
       }
     } finally {
-      this.starting = false;
+      if (lifetime === this.lifetime) this.starting = false;
     }
-    try {
-      this.unpage = await subscribePageStreams(this.client, {
-        onConnection: (connected) => this.onConnection(connected),
-      });
-    } catch (error) {
-      this.set(failure(error));
-    }
-    await this.reload();
   }
 
   /** The host reports the owner link: down shows the disconnected state; back up re-reads. */
@@ -173,8 +260,17 @@ export class AppsStore {
   }
 
   stop(): void {
+    ++this.lifetime;
+    ++this.generation;
+    ++this.updatesGeneration;
+    ++this.detailGeneration;
+    ++this.grantsGeneration;
+    ++this.logsGeneration;
+    ++this.featuresGeneration;
     this.unpage?.();
     this.unpage = undefined;
+    this.unswitches?.();
+    this.unswitches = undefined;
     this.starting = false;
     this.unwatch?.();
     this.unwatch = undefined;
@@ -195,7 +291,15 @@ export class AppsStore {
           .catch((error: unknown) => ({ result: undefined, error })),
       ]);
       if (generation !== this.generation) return;
-      const listed = catalog.apps.filter(listedInStore);
+      // The icons already loaded go on first, so a listing that did not change keeps its object
+      // (and its memoized card) across the reload.
+      const listed = keepUnchangedApps(
+        this.snapshot.catalog,
+        catalog.apps.filter(listedInStore).map((app) => {
+          const icon = this.withIcon(app.id, app.icon);
+          return icon === app.icon ? app : { ...app, icon };
+        }),
+      );
       // Installed rows carry no icon: they take their listing's.
       const iconOf = new Map(listed.map((app) => [app.id, app.icon]));
       const installedRows = installed.apps
@@ -218,10 +322,14 @@ export class AppsStore {
           failure: update.failure ?? app.failure,
         };
       });
+      const examplesOffered = catalog.examples === true;
+      const shelf: DiscoverShelf = examplesOffered ? this.snapshot.shelf : "store";
       this.set({
         catalog: listed,
-        visible: filterApps(listed, this.snapshot.query, this.snapshot.category),
-        categories: categories(listed),
+        examplesOffered,
+        shelf,
+        visible: filterApps(listed, this.snapshot.query, this.snapshot.category, shelf),
+        categories: categories(listed, shelf),
         installed: mergedInstalled,
         updates,
         updatesLoading: acceptUpdates ? false : this.snapshot.updatesLoading,
@@ -240,11 +348,19 @@ export class AppsStore {
         connection: "connected",
         error: undefined,
       });
+      if (generation !== this.generation) return;
+      const selection = this.snapshot.selection;
+      if (selection && !listed.some((app) => app.id === selection)) this.leaveUnlisted();
       if (this.snapshot.selection) await this.loadDetail(this.snapshot.selection);
+      if (generation !== this.generation) return;
       if (this.snapshot.grantsShown) await this.loadGrants(this.snapshot.grantsShown);
+      if (generation !== this.generation) return;
       if (this.snapshot.logsShown) await this.loadLogs(this.snapshot.logsShown);
+      if (generation !== this.generation) return;
       this.showIcons();
       void this.loadIcons(generation);
+      // Awaited so a reload settles with Discover's hero art, the way it settles the detail above.
+      await this.loadPreviews(generation);
     } catch (error) {
       if (generation !== this.generation) return;
       const failed = failure(error);
@@ -281,7 +397,11 @@ export class AppsStore {
         installed: this.snapshot.installed.map((app) => {
           const update = updatesByApp.get(app.id);
           if (!update) return app.update ? { ...app, update: undefined, failure: undefined } : app;
-          return { ...app, update: { version: update.version }, failure: update.failure ?? app.failure };
+          return {
+            ...app,
+            update: { version: update.version },
+            failure: update.failure ?? app.failure,
+          };
         }),
       });
     } catch (error) {
@@ -296,29 +416,63 @@ export class AppsStore {
     this.setTab(route.tab);
     if (route.layout !== this.snapshot.layout) this.set({ layout: route.layout });
     if (route.card !== this.snapshot.card) this.set({ card: route.card });
+    if (route.listing !== this.snapshot.listing) this.set({ listing: route.listing });
+    if (route.browse !== this.snapshot.browse) this.set({ browse: route.browse });
+    if (route.features !== this.snapshot.featuresStyle) this.set({ featuresStyle: route.features });
     if (route.app !== this.snapshot.selection) void this.select(route.app);
   }
 
   setTab(tab: StoreTab): void {
     if (tab !== this.snapshot.tab)
-      this.set({ tab, selection: this.snapshot.layout === "split" ? this.snapshot.selection : undefined });
+      this.set({
+        tab,
+        notice: undefined,
+        selection: this.snapshot.layout === "split" ? this.snapshot.selection : undefined,
+      });
   }
 
   setQuery(query: string): void {
     this.set({
       query,
-      visible: filterApps(this.snapshot.catalog, query, this.snapshot.category),
+      notice: undefined,
+      visible: filterApps(this.snapshot.catalog, query, this.snapshot.category, this.snapshot.shelf),
     });
   }
 
   setCategory(category: string | undefined): void {
     const next = this.snapshot.category === category ? undefined : category;
-    this.set({ category: next, visible: filterApps(this.snapshot.catalog, this.snapshot.query, next) });
+    this.set({
+      category: next,
+      notice: undefined,
+      visible: filterApps(this.snapshot.catalog, this.snapshot.query, next, this.snapshot.shelf),
+    });
+  }
+
+  /** Shows `shelf` on Discover; Examples only while the owner offers it. A category resets. */
+  setShelf(shelf: DiscoverShelf): void {
+    const next: DiscoverShelf = this.snapshot.examplesOffered ? shelf : "store";
+    if (next === this.snapshot.shelf && this.snapshot.tab === "discover") return;
+    const { catalog, query } = this.snapshot;
+    this.set({
+      tab: "discover",
+      notice: undefined,
+      shelf: next,
+      category: undefined,
+      selection: this.snapshot.layout === "split" ? this.snapshot.selection : undefined,
+      visible: filterApps(catalog, query, undefined, next),
+      categories: categories(catalog, next),
+    });
   }
 
   async select(app: string | undefined): Promise<void> {
     if (app && !listedInStore({ id: app })) app = undefined;
+    // Once the catalog is in, an app it does not list goes to Discover, never an error page.
+    if (app && this.snapshot.catalogStatus === "ready" && !this.snapshot.catalog.some((row) => row.id === app)) {
+      this.leaveUnlisted();
+      return;
+    }
     this.set({
+      notice: undefined,
       selection: app,
       detail: app === this.snapshot.detail?.id ? this.snapshot.detail : undefined,
       detailStatus: app ? "loading" : "idle",
@@ -333,17 +487,24 @@ export class AppsStore {
     if (this.snapshot.selection === app) this.set({ detailStatus: "loading", detailError: undefined });
     try {
       const detail = fromDetail(await this.client.call<WireDetail>(AppsOps.catalogGet, { app }));
-      if (generation === this.detailGeneration && this.snapshot.selection === app)
+      if (generation === this.detailGeneration && this.snapshot.selection === app) {
         this.set({
-          detail: { ...detail, icon: this.withIcon(app, detail.icon) },
+          detail: { ...detail, icon: this.withIcon(app, detail.icon), screenshotImages: this.loadedShots(detail) },
           detailStatus: "ready",
           detailError: undefined,
         });
-      if (detail.installed) await this.loadGrants(app);
+        void this.loadScreenshots(detail, generation);
+      }
+      if (detail.installed && generation === this.detailGeneration && this.snapshot.selection === app)
+        await this.loadGrants(app);
     } catch (error) {
       if (generation === this.detailGeneration && this.snapshot.selection === app) {
         const failed = failure(error);
         const notFound = isPageError(error) && error.code === "cmux.apps.not_found";
+        if (notFound) {
+          this.leaveUnlisted();
+          return;
+        }
         this.set({
           detailStatus: notFound ? "not-found" : "error",
           detailError: failed.error,
@@ -354,6 +515,18 @@ export class AppsStore {
     }
   }
 
+  /** Drops a selection the store does not list: Discover, with the quiet "not in the store" note. */
+  private leaveUnlisted(): void {
+    ++this.detailGeneration;
+    this.set({
+      selection: undefined,
+      detail: undefined,
+      detailStatus: "idle",
+      detailError: undefined,
+      notice: "notInStore",
+    });
+  }
+
   /** Retries the selected app without dropping its route or list selection. */
   retryDetail(): Promise<void> {
     const app = this.snapshot.selection;
@@ -362,10 +535,14 @@ export class AppsStore {
 
   private async loadGrants(app: string): Promise<void> {
     if (!this.client) return;
+    const lifetime = this.lifetime;
+    const generation = ++this.grantsGeneration;
     try {
       const grants = await this.client.call<Grants>(AppsOps.grantsGet, { app });
+      if (lifetime !== this.lifetime || generation !== this.grantsGeneration) return;
       this.set({ grants: { ...this.snapshot.grants, [app]: grants } });
     } catch (error) {
+      if (lifetime !== this.lifetime || generation !== this.grantsGeneration) return;
       this.set(failure(error));
     }
   }
@@ -379,12 +556,17 @@ export class AppsStore {
   /** Shows or hides an installed app's logs: the owner's last lines, read again on each reload. */
   async toggleLogs(app: string): Promise<void> {
     const shown = this.snapshot.logsShown === app ? undefined : app;
-    this.set({ logsShown: shown, logs: shown ? { ...this.snapshot.logs, [app]: [] } : this.snapshot.logs });
+    this.set({
+      logsShown: shown,
+      logs: shown ? { ...this.snapshot.logs, [app]: [] } : this.snapshot.logs,
+    });
     if (shown) await this.loadLogs(shown);
   }
 
   private async loadLogs(app: string): Promise<void> {
     if (!this.client) return;
+    const lifetime = this.lifetime;
+    const generation = ++this.logsGeneration;
     try {
       const wire = await this.client.call<WireLogs>(AppsOps.logs, { app, limit: LOG_LINES });
       const lines: LogLine[] = wire.lines.map((line) => ({
@@ -392,8 +574,10 @@ export class AppsStore {
         message: line.message,
         at_ms: line.ts_ms,
       }));
-      if (this.snapshot.logsShown === app) this.set({ logs: { ...this.snapshot.logs, [app]: lines } });
+      if (lifetime === this.lifetime && generation === this.logsGeneration && this.snapshot.logsShown === app)
+        this.set({ logs: { ...this.snapshot.logs, [app]: lines } });
     } catch (error) {
+      if (lifetime !== this.lifetime || generation !== this.logsGeneration) return;
       this.set(failure(error));
     }
   }
@@ -412,12 +596,79 @@ export class AppsStore {
       return icon === app.icon ? app : { ...app, icon };
     };
     const { catalog, visible, installed, detail } = this.snapshot;
+    // A visible listing is its catalog object, patched once: the next reload keeps the same one.
+    const patched = new Map<CatalogApp, CatalogApp>();
+    const nextCatalog = catalog.map((app) => {
+      const next = patch(app);
+      if (next !== app) patched.set(app, next);
+      return next;
+    });
     this.set({
-      catalog: catalog.map(patch),
-      visible: visible.map(patch),
+      catalog: patched.size ? nextCatalog : catalog,
+      visible: patched.size ? visible.map((app) => patched.get(app) ?? patch(app)) : visible,
       installed: installed.map(patch),
       detail: detail ? patch(detail) : detail,
     });
+  }
+
+  /** Loads one package file through `asset.get` (cached by app and path); "" when it has none. */
+  private async asset(app: string, path: string): Promise<string> {
+    const key = `${app}\u0000${path}`;
+    const known = this.icons.get(key);
+    if (known !== undefined || !this.client) return known ?? "";
+    try {
+      const wire = await this.client.call<WireAsset>(AppsOps.assetGet, { app, path });
+      const url = wire.data_url.startsWith("data:image/") ? wire.data_url : "";
+      this.icons.set(key, url);
+      return url;
+    } catch {
+      // A missing screenshot is not an error: the page shows the ones it has.
+      this.icons.set(key, "");
+      return "";
+    }
+  }
+
+  /** The screenshots of `detail` already loaded, in order; undefined while none are. */
+  private loadedShots(detail: AppDetail): string[] | undefined {
+    const urls = detail.screenshots.map((path) => this.icons.get(`${detail.id}\u0000${path}`));
+    if (urls.some((url) => url === undefined)) return undefined;
+    return urls.filter((url): url is string => !!url);
+  }
+
+  /** Loads the selected app's screenshots and shows them on its page. */
+  private async loadScreenshots(detail: AppDetail, generation: number): Promise<void> {
+    if (detail.screenshots.length === 0 || this.loadedShots(detail)) return;
+    const urls = await Promise.all(detail.screenshots.map((path) => this.asset(detail.id, path)));
+    const current = this.snapshot.detail;
+    if (generation !== this.detailGeneration || current?.id !== detail.id) return;
+    this.set({ detail: { ...current, screenshotImages: urls.filter(Boolean) } });
+  }
+
+  /**
+   * Loads the first screenshot of the apps Discover features (its hero shows one): their details,
+   * then that one file. An app with no screenshot keeps its icon art.
+   */
+  private async loadPreviews(generation: number): Promise<void> {
+    const client = this.client;
+    if (!client || this.snapshot.layout !== "grid") return;
+    const wanted = featuredApps(
+      this.snapshot.catalog.filter((app) => (app.shelf ?? "store") === "store"),
+      2,
+    ).filter((app) => !(app.id in this.snapshot.previews));
+    if (wanted.length === 0) return;
+    const found = await Promise.all(
+      wanted.map(async (app) => {
+        try {
+          const detail = fromDetail(await client.call<WireDetail>(AppsOps.catalogGet, { app: app.id }));
+          const path = detail.screenshots[0];
+          return [app.id, path ? await this.asset(app.id, path) : ""] as const;
+        } catch {
+          return [app.id, ""] as const;
+        }
+      }),
+    );
+    if (generation !== this.generation) return;
+    this.set({ previews: { ...this.snapshot.previews, ...Object.fromEntries(found) } });
   }
 
   /** Loads the icons no earlier reload loaded (`cmux.apps.asset.get`), then shows them. */
@@ -433,9 +684,11 @@ export class AppsStore {
         const asset = app.icon?.asset ?? "";
         try {
           const wire = await client.call<WireAsset>(AppsOps.assetGet, { app: app.id, path: asset });
+          if (generation !== this.generation) return;
           this.icons.set(`${app.id}\u0000${asset}`, wire.data_url.startsWith("data:image/") ? wire.data_url : "");
         } catch {
           // No icon is not an error: the generic glyph stays.
+          if (generation !== this.generation) return;
           this.icons.set(`${app.id}\u0000${asset}`, "");
         }
       }),
@@ -443,11 +696,19 @@ export class AppsStore {
     if (generation === this.generation) this.showIcons();
   }
 
-  // Mutations. Install, uninstall, update and grant changes show a native confirmation in the
-  // host; the page waits for the owner's answer and re-reads.
+  // Mutations. The Install click is the consent only for an app that gets read scopes alone (the
+  // listing's `one_click`): it shows no card. An app that asks for more gets the host's native
+  // consent sheet, which lists the scopes and alone grants them (no grant without disclosure);
+  // uninstall, update and grant changes show one too. The page waits for the owner's answer and
+  // re-reads.
 
   install(app: string): Promise<void> {
-    return this.intent(AppsOps.install, { app, grant_optional: false });
+    // The card the person read (the open listing, else the list card's catalog row): the owner
+    // grants what it showed, and refuses the install if the app's scopes changed since.
+    const { detail, catalog } = this.snapshot;
+    const shown = detail?.id === app ? detail : catalog.find((row) => row.id === app);
+    const digest = shown?.scopes_digest;
+    return this.intent(AppsOps.install, { app, grant_optional: false, ...(digest ? { scopes_digest: digest } : {}) });
   }
 
   uninstall(app: string): Promise<void> {
@@ -479,6 +740,45 @@ export class AppsStore {
       : this.intent(AppsOps.grantRevoke, { app, scope });
   }
 
+  /**
+   * Re-reads the Features tab's switches. Each is an existing setting another surface (Settings,
+   * the CLI) can change too, so the tab reads on open and when the window comes back.
+   */
+  async loadFeatures(): Promise<void> {
+    if (!this.client) return;
+    const generation = ++this.featuresGeneration;
+    if (this.snapshot.features.length === 0) this.set({ featuresStatus: "loading" });
+    try {
+      const list = await this.client.call<FeaturesList>(AppsOps.featuresList, {});
+      if (generation !== this.featuresGeneration) return;
+      const enabled = list.enabled === true;
+      this.set({
+        features: enabled ? (list.features ?? []) : [],
+        featuresStatus: "ready",
+        featuresUnsupported: false,
+        featuresEnabled: enabled,
+      });
+    } catch (error) {
+      if (generation !== this.featuresGeneration) return;
+      const unsupported = isPageError(error) && error.code === "cmux.protocol.unknown_op";
+      this.set({
+        featuresStatus: "error",
+        featuresUnsupported: unsupported,
+        ...(unsupported ? { featuresEnabled: false } : {}),
+      });
+    }
+  }
+
+  /** Turns one built-in feature on or off: its own setting, written the way Settings writes it. A
+   * switch needs only the person's click (page-router.json `gesture`), never a sheet. */
+  async setFeature(id: string, on: boolean): Promise<void> {
+    const before = this.snapshot.features;
+    // The switch moves on the click; a refusal puts it back when the list is read again.
+    this.set({ features: before.map((row) => (row.id === id ? { ...row, on } : row)) });
+    await this.intent(AppsOps.featuresSet, { id, on }, { reread: false });
+    await this.loadFeatures();
+  }
+
   /** Opens the app's page: the host action `app.open` (a host verb, not a daemon op). */
   open(app: string): Promise<void> {
     return this.intent(
@@ -488,12 +788,38 @@ export class AppsStore {
     );
   }
 
-  private async intent(
+  /** Opens Settings > Customize, every customization one click each (the Customize cmux… card). */
+  openCustomize(): Promise<void> {
+    return this.intent(
+      CUSTOMIZE_ACTION.op,
+      { action: CUSTOMIZE_ACTION.action, args: CUSTOMIZE_ACTION.args },
+      { reread: false, mutation: false },
+    );
+  }
+
+  private intent(
+    op: string,
+    params: Record<string, unknown>,
+    options: { reread?: boolean; mutation?: boolean } = {},
+  ): Promise<void> {
+    if (options.mutation === false) return this.run(op, params, options);
+    const action = `${op}\u0000${JSON.stringify(params)}`;
+    const pending = this.inFlight.get(action);
+    if (pending) return pending;
+    const call = this.run(op, params, options).finally(() => {
+      if (this.inFlight.get(action) === call) this.inFlight.delete(action);
+    });
+    this.inFlight.set(action, call);
+    return call;
+  }
+
+  private async run(
     op: string,
     params: Record<string, unknown>,
     { reread = true, mutation = true }: { reread?: boolean; mutation?: boolean } = {},
   ): Promise<void> {
     if (!this.client) return;
+    const lifetime = this.lifetime;
     const action = `${op}\u0000${JSON.stringify(params)}`;
     let key = mutation ? this.pendingKeys.get(action) : undefined;
     if (mutation && !key) {
@@ -502,13 +828,17 @@ export class AppsStore {
     }
     try {
       await this.client.call(op, key ? { ...params, idempotency_key: key } : params);
-      this.pendingKeys.delete(action);
+      if (key && this.pendingKeys.get(action) === key) this.pendingKeys.delete(action);
+      if (lifetime !== this.lifetime) return;
       if (this.snapshot.error) this.set({ error: undefined });
     } catch (error) {
-      if (!(isPageError(error) && error.retryable)) this.pendingKeys.delete(action);
+      if (!(isPageError(error) && error.retryable) && (!key || this.pendingKeys.get(action) === key))
+        this.pendingKeys.delete(action);
+      if (lifetime !== this.lifetime) return;
       if (!(isPageError(error) && error.code === CANCELLED)) this.set(failure(error));
       return;
     }
+    if (lifetime !== this.lifetime) return;
     if (reread) await this.reload();
   }
 
@@ -524,9 +854,8 @@ function newKey(): string {
   return `pg_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
+/** The plain sentence of a failure; the owner's own text stays in the error, for logs. */
+const message = (error: unknown): string => userMessage(error);
 
 function updateFromInstalled(app: InstalledApp): AppUpdate[] {
   return app.update
@@ -543,6 +872,6 @@ function updateFromInstalled(app: InstalledApp): AppUpdate[] {
 }
 
 function failure(error: unknown): Partial<AppsSnapshot> {
-  if (isPageError(error) && error.code === LINK_CLOSED) return { connection: "disconnected", error: error.message };
+  if (isPageError(error) && error.code === LINK_CLOSED) return { connection: "disconnected", error: message(error) };
   return { error: message(error) };
 }

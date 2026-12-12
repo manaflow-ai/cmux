@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use super::super::OutputMode;
 use super::{AppCommand, Options, READ_TIMEOUT, UsageError, WAITING_RUN_TIMEOUT, failure};
+use cmux_json::JsonSet as _;
 
 /// `browser.page.wait` answers by its own timeout (default 5 s, the old
 /// `cmux browser wait`); the CLI waits that long plus this margin.
@@ -21,8 +22,8 @@ pub(super) const WAIT_MARGIN: Duration = Duration::from_secs(5);
 pub(super) const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(35);
 
 /// `cmux browser <tab_…|page> <verb> …`: page commands for a browser tab the
-/// app hosts (`page` is the focused tab). A daemon browser (`browser_…`) is
-/// the mux grammar's.
+/// app hosts (`page` is the browser nearest the caller, or the focused tab
+/// outside cmux). A daemon browser (`browser_…`) is the mux grammar's.
 pub(super) fn parse_page(target: &str, args: &[String]) -> Result<AppCommand, UsageError> {
     let messages = &crate::localization::catalog().app_control;
     let usage = || UsageError::new(messages.browser_page_usage);
@@ -35,6 +36,7 @@ pub(super) fn parse_page(target: &str, args: &[String]) -> Result<AppCommand, Us
     }
     let words: Vec<&String> = rest.iter().filter(|arg| !arg.starts_with("--")).collect();
     let mut timeout = READ_TIMEOUT;
+    let mut passkey_wait = None;
     let method = match (verb.as_str(), words.as_slice()) {
         ("navigate" | "goto" | "open", [url]) => {
             params.insert("url".into(), json!(url));
@@ -142,12 +144,32 @@ pub(super) fn parse_page(target: &str, args: &[String]) -> Result<AppCommand, Us
             if verb == "fill" { "browser.page.fill" } else { "browser.page.type" }
         }
         // An agent at a passkey step asks the person: the app brings the tab forward on
-        // their click, then clicks SELECTOR (plans/cmux-next/agent-browser-passkey-DESIGN.md).
-        ("passkey", [] | [_]) => {
-            if let [selector] = words.as_slice() {
-                params.insert("selector".into(), json!(selector));
+        // their click, then clicks SELECTOR, or with none the page's own passkey control
+        // (plans/cmux-next/agent-browser-passkey-DESIGN.md).
+        // `--reason TEXT` names why; `--wait` waits for their click (app/passkey.rs).
+        ("passkey", _) => {
+            let (words, options) = words_and_options(rest, &["reason", "timeout-ms"], &["wait"])?;
+            match words.as_slice() {
+                [] => {}
+                [selector] => {
+                    params.insert("selector".into(), json!(selector));
+                }
+                _ => return Err(usage()),
             }
+            if let Some(reason) = options.value("reason") {
+                params.insert("reason".into(), json!(reason));
+            }
+            let limit = match options.value("timeout-ms") {
+                Some(ms) => Duration::from_millis(ms.parse().map_err(|_| usage())?),
+                None => super::passkey::DEFAULT_WAIT,
+            };
+            passkey_wait = options.flag("wait").then_some(limit);
             "browser.page.passkey"
+        }
+        // `passkey-status REQUEST`: pending, triggered (the person clicked), failed, expired or unknown.
+        ("passkey-status", [request]) => {
+            params.insert("request".into(), json!(request));
+            "browser.page.passkey_status"
         }
         ("tabs", []) => {
             if Options::parse(rest, &[], &["all"])?.flag("all") {
@@ -234,6 +256,7 @@ pub(super) fn parse_page(target: &str, args: &[String]) -> Result<AppCommand, Us
     };
     let flagged = [
         "snapshot",
+        "passkey",
         "wait",
         "tabs",
         "new-tab",
@@ -264,6 +287,9 @@ pub(super) fn parse_page(target: &str, args: &[String]) -> Result<AppCommand, Us
     {
         params.insert("agent".into(), json!(agent));
     }
+    if let Some(limit) = passkey_wait {
+        return Ok(AppCommand::PasskeyWait { params: Value::Object(params), limit });
+    }
     Ok(AppCommand::Call {
         method,
         params: Value::Object(params),
@@ -291,10 +317,12 @@ const AGENT_METHODS: &[&str] = &[
 ];
 
 /// The methods the CLI names its caller on: [`super::CALLER_METHODS`], and
-/// every page input verb, so the agent cursor's tag says who drives and where
-/// and a click on it goes there (user, 2026-10-20).
+/// every page verb. A verb without a tab runs on the browser nearest the
+/// caller (its own workspace, then its window), never on the person's focused
+/// tab in another window (#26648); an input verb's agent cursor tag says who
+/// drives and where, and a click on it goes there (user, 2026-10-20).
 pub(super) fn takes_caller(method: &str) -> bool {
-    super::CALLER_METHODS.contains(&method) || AGENT_METHODS.contains(&method)
+    super::CALLER_METHODS.contains(&method) || method.starts_with("browser.page.")
 }
 
 /// `--agent NAME` (or `--agent=NAME`) anywhere in `args`, taken out; None
@@ -524,7 +552,7 @@ pub(super) fn save_screenshot(mut result: Value, out: Option<&str>, output: Outp
     match output {
         OutputMode::Human => super::super::wire::print_local_success(&Value::String(path), output),
         _ => {
-            result["path"] = json!(path);
+            result.set("path", json!(path));
             super::super::wire::print_local_success(&result, output)
         }
     }
@@ -671,3 +699,30 @@ fn storage(args: &[String], params: &mut Map<String, Value>) -> Option<&'static 
 #[cfg(test)]
 #[path = "page_browser_use_tests.rs"]
 mod browser_use_tests;
+
+/// The line a person's `cmux window|pane|tab screenshot` adds under the result when the app
+/// masked areas of the image (`masked_areas`: `home`, `chat`, `browser`, ...): an agent's capture
+/// covers them in grey for privacy, and without this line the grey reads as a blank pane. None
+/// for any other run, a raw capture, or a result with no masked area.
+pub(super) fn masked_note(params: &Value, value: &Value) -> Option<String> {
+    let action = params.get("action")?.as_str()?;
+    if !matches!(
+        action,
+        "window screenshot"
+            | "pane screenshot"
+            | "tab screenshot"
+            | "window.screenshot"
+            | "pane.screenshot"
+            | "tab.screenshot"
+    ) {
+        return None;
+    }
+    let result = value.get("result").unwrap_or(value);
+    let areas: Vec<&str> =
+        result.get("masked_areas")?.as_array()?.iter().filter_map(Value::as_str).collect();
+    if areas.is_empty() {
+        return None;
+    }
+    let messages = &crate::localization::catalog().app_control;
+    Some(messages.screenshot_masked.replace("{areas}", &areas.join(", ")))
+}

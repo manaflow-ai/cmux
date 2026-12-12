@@ -28,13 +28,16 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
         public var category: Category
         /// An SF Symbol the source names; never required.
         public var symbol: String?
+        /// Optional pull request for the shared PR chip.
+        public var pr: URL?
 
-        public init(id: String, title: String, summary: String?, category: Category, symbol: String? = nil) {
+        public init(id: String, title: String, summary: String?, category: Category, symbol: String? = nil, pr: URL? = nil) {
             self.id = id
             self.title = title
             self.summary = summary
             self.category = category
             self.symbol = symbol
+            self.pr = pr
         }
     }
 
@@ -42,6 +45,11 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
     public struct Changelog: Codable, Equatable, Sendable {
         public var from: String
         public var to: String
+
+        public init(from: String, to: String) {
+            self.from = from
+            self.to = to
+        }
     }
 
     /// Shown at most.
@@ -71,6 +79,9 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
     /// whole list (2026-10-20). Nil in a record saved before this field existed.
     public var rest: [Item]?
     public var changelog: Changelog
+    /// "What's in this build": the PRs merged after the installed build through this one, by
+    /// area (the popover's disclosure). Nil when the feed lists none or before they load.
+    public var pullRequests: BuildPullRequests?
 
     /// Picks the first source with at least one item: the notes' What's New
     /// document, their highlights, their summary, then the appcast lines.
@@ -99,7 +110,7 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
             let entries = document.entries.sorted { (order.firstIndex(of: $0.category) ?? 9) < (order.firstIndex(of: $1.category) ?? 9) }
             let items = entries.map { entry in
                 Item(id: entry.id, title: entry.title.resolved(for: languages),
-                     summary: Self.oneLine(entry.summary.resolved(for: languages)), category: Category(entry.category))
+                     summary: Self.oneLine(entry.summary.resolved(for: languages)), category: Category(entry.category), pr: entry.pr)
             }
             return (.whatsNew, Self.language(of: document.entries.first?.title, for: languages), items)
         }
@@ -108,7 +119,10 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
         }
         if let summary = notes?.summary, !summary.isEmpty {
             let items = summary.enumerated().map { index, line in
-                Item(id: "summary-\(index)", title: line.title, summary: nil, category: Category(group: line.group))
+                let description = line.description?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return Item(id: "summary-\(index)", title: line.title,
+                            summary: description?.isEmpty == false ? description : nil,
+                            category: Category(group: line.group))
             }
             return (.summary, "en", items)
         }

@@ -9,8 +9,67 @@ impl Translator {
         // A Ctrl-B the hub stopped waiting for leaves no mark (`end_background_asks`).
         let now = std::time::Instant::now();
         self.end_background_asks(false, |_, deadline| deadline.is_some_and(|d| d <= now)).await;
+        // A `/rename` acpmux wrote is never the chat's (`live_name.rs`).
+        if let Some(answer) = self.rename_line(line).await {
+            return answer;
+        }
         let kind = line.get("type").and_then(Value::as_str).unwrap_or("");
         let sub = line.get("subtype").and_then(Value::as_str).unwrap_or("");
+        let main_line = line.get("parent_tool_use_id").and_then(Value::as_str).is_none();
+        // A hook run's report (`--include-hook-events`): counted (hook_bytes.rs), and a run that
+        // said something becomes one bounded `hook_run` row the Verbose view shows (hook_runs.rs);
+        // the raw line itself stays out of the log.
+        if hook_bytes::unlogged(line) {
+            if let Some(counted) = hook_bytes::response_bytes(line) {
+                self.hook_bytes.add(counted);
+            }
+            let Some(run) = hook_runs::update(line) else { return Vec::new() };
+            let parent = line.get("parent_tool_use_id").and_then(Value::as_str);
+            let sid = self.line_session(parent);
+            return vec![Message::notification(
+                method::SESSION_UPDATE,
+                json!({"sessionId": sid, "update": run}),
+            )];
+        }
+        let compaction_fenced = self.compaction_metadata_fenced.load(Ordering::SeqCst);
+        if main_line && kind == "system" && sub == "status" {
+            if line.get("status").and_then(Value::as_str) == Some("compacting") {
+                // A new prompt has begun its own compaction. The stopped one may
+                // never emit a boundary or result; its marker must not consume this
+                // compaction's answer. Prompt text is not attribution evidence.
+                if !self.cancelled.load(Ordering::SeqCst) && self.prompt_echo.lock().await.is_none()
+                {
+                    self.cancelled_compaction.store(false, Ordering::SeqCst);
+                    self.cancelled_compaction_boundary.store(false, Ordering::SeqCst);
+                }
+                self.compacting.store(true, Ordering::SeqCst);
+            } else if line.get("compact_result").is_some() {
+                // A successful compaction still has its boundary and summary
+                // to deliver; the boundary below is the point at which Claude
+                // can take another prompt. Failed compactions end at result.
+                if line.get("compact_result").and_then(Value::as_str) != Some("success") {
+                    // Failed compaction has no boundary. Attribute its terminal
+                    // result separately from the fence on untagged GUI metadata.
+                    if self.cancelled_compaction.load(Ordering::SeqCst) {
+                        self.cancelled_compaction_boundary.store(true, Ordering::SeqCst);
+                    }
+                    if !compaction_fenced {
+                        self.compacting.store(false, Ordering::SeqCst);
+                    }
+                }
+            }
+        } else if main_line && ((kind == "system" && sub == "compact_boundary") || kind == "result")
+        {
+            if kind == "system"
+                && sub == "compact_boundary"
+                && self.cancelled_compaction.load(Ordering::SeqCst)
+            {
+                self.cancelled_compaction_boundary.store(true, Ordering::SeqCst);
+            }
+            if kind == "result" || !compaction_fenced {
+                self.compacting.store(false, Ordering::SeqCst);
+            }
+        }
         // A subagent's lines stream under its own session, ended or not (`subagent_route`).
         let parent = line.get("parent_tool_use_id").and_then(Value::as_str);
         let sid = self.line_session(parent);
@@ -18,6 +77,15 @@ impl Translator {
             Message::notification(method::SESSION_UPDATE, json!({"sessionId": sid, "update": u}))
         };
         let mut out = Vec::new();
+        // A subagent line of a resume this harness never started: it runs again (`place_resume`).
+        if parent.is_some()
+            && let Some(running) = self.place_resume(line).await
+        {
+            out.push(Message::notification(
+                method::SESSION_UPDATE,
+                json!({"sessionId": self.acp_session_id, "update": running}),
+            ));
+        }
         // A local slash command answers with a synthetic assistant line, or
         // `/clear` with its reset, before its result (Claude Code 2.1.299);
         // `/compact` with its boundary, and nothing else (2.1.303).
@@ -40,6 +108,15 @@ impl Translator {
                 .get("compact_result")
                 .and_then(Value::as_str)
                 .is_some_and(|result| result != "success");
+        // A user line of the chat's own (the prompt's echo, a steer, tool results, a hook's
+        // feedback) goes out as its next model call's request (`model_calls.rs`).
+        if kind == "user" && parent.is_none() {
+            self.model_clock.requested(super::prompt_cache::now_ms());
+        }
+        // The turn's last assistant line on the main loop: Claude Code's own API error or not.
+        if kind == "assistant" && parent.is_none() {
+            *self.api_error.lock().await = super::api_error::text(line);
+        }
         if kind == "assistant"
             || (kind == "system" && (sub == "conversation_reset" || sub == "compact_boundary"))
             || compaction_failed
@@ -51,8 +128,16 @@ impl Translator {
                 if let Some(s) = line.get("session_id").and_then(Value::as_str) {
                     *self.session_id.lock().await = Some(s.to_owned());
                 }
+                // A durable cron this conversation made in an earlier process (`loops.rs`).
+                if let (Some(cwd), Some(s)) = (
+                    line.get("cwd").and_then(Value::as_str),
+                    line.get("session_id").and_then(Value::as_str),
+                ) && let Some(goal) = self.durable_loops(cwd, s).await
+                {
+                    out.push(upd(goal));
+                }
                 if let Some(m) = line.get("model").and_then(Value::as_str) {
-                    *self.model.lock().await = m.to_owned();
+                    super::model_ids::apply_init(&self.model, m).await;
                 }
                 if let Some(m) = line.get("permissionMode").and_then(Value::as_str) {
                     *self.mode.lock().await = m.to_owned();
@@ -84,7 +169,7 @@ impl Translator {
                 // commands are sent again, tagged, when that changes the list.
                 if let Some(skills) = line.get("skills").and_then(Value::as_array) {
                     *self.skills.lock().await =
-                        skills.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                        Some(skills.iter().filter_map(Value::as_str).map(str::to_owned).collect());
                     if let Some(u) = self.commands_update(false).await {
                         out.push(upd(u));
                     }
@@ -110,6 +195,12 @@ impl Translator {
                                 .await
                                 .insert(parent.unwrap_or("").to_owned(), id.to_owned());
                         }
+                        if parent.is_none() {
+                            let model = ev.pointer("/message/model").and_then(Value::as_str);
+                            self.call_started(ev.pointer("/message/usage"), model).await;
+                            // The call's first byte (`model_calls.rs`).
+                            self.model_clock.started(super::prompt_cache::now_ms());
+                        }
                         if parent.is_none()
                             && let Some(m) = ev.pointer("/message/model").and_then(Value::as_str)
                         {
@@ -126,6 +217,17 @@ impl Translator {
                         let d = ev.get("delta").cloned().unwrap_or(Value::Null);
                         match d.get("type").and_then(Value::as_str) {
                             Some("text_delta") => {
+                                // Claude Code emits the chat's text as stream events (rather than
+                                // a whole `assistant` line). Mark real streamed output before the
+                                // result arrives, so a text-only turn whose result reports zero
+                                // API turns is not mistaken for resumed-process startup noise.
+                                if parent.is_none()
+                                    && d.get("text")
+                                        .and_then(Value::as_str)
+                                        .is_some_and(|text| !text.is_empty())
+                                {
+                                    self.turn_output.store(true, Ordering::SeqCst);
+                                }
                                 if let Some(p) = parent {
                                     self.streamed_subagents.lock().await.insert(p.to_owned());
                                 }
@@ -140,6 +242,8 @@ impl Translator {
                             Some("thinking_delta") => {
                                 if let Some(p) = parent {
                                     self.streamed_subagents.lock().await.insert(p.to_owned());
+                                } else {
+                                    self.model_clock.thought();
                                 }
                                 let t = d.get("thinking").and_then(Value::as_str).unwrap_or("");
                                 if !t.is_empty() {
@@ -151,42 +255,7 @@ impl Translator {
                     }
                     Some("message_delta") => {
                         if let Some(u) = ev.get("usage") {
-                            // `used` is the context held by the last request. It is the prompt
-                            // side of the usage, including cache reads/writes, and deliberately
-                            // excludes output: the context ring must not grow from generated text.
-                            let input = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
-                            let cache_read = u
-                                .get("cache_read_input_tokens")
-                                .and_then(Value::as_u64)
-                                .unwrap_or(0);
-                            let cache_write = u
-                                .get("cache_creation_input_tokens")
-                                .and_then(Value::as_u64)
-                                .unwrap_or(0);
-                            let output =
-                                u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
-                            let used = input + cache_read + cache_write;
-                            // A subagent's usage is its own context, not the chat's.
-                            if parent.is_none() {
-                                self.context_used.store(used, Ordering::SeqCst);
-                            }
-                            let size = self.context_window.load(Ordering::SeqCst);
-                            // One model call's own usage, marked so a client can add a turn's
-                            // calls up (the pane's running line). The result's resend below is
-                            // the context ring's and is not marked. A subagent's calls are
-                            // marked too: they are the turn's spend. The four counts split the
-                            // call so the line can say its output apart from what it read (fresh
-                            // input, cache reads and cache writes).
-                            out.push(upd(json!({
-                                "sessionUpdate": "usage_update",
-                                "used": used,
-                                "size": size,
-                                "inputTokens": input,
-                                "cachedReadTokens": cache_read,
-                                "cachedWriteTokens": cache_write,
-                                "outputTokens": output,
-                                "_meta": {"acpmux": {"call": true}},
-                            })));
+                            out.push(upd(self.call_usage(u, parent.is_some())));
                         }
                     }
                     _ => {}
@@ -240,33 +309,68 @@ impl Translator {
                         {
                             out.push(upd(self.spawn_subagent(id, name, &input).await));
                         }
-                        // The todo list is the turn's ACP plan (cx-ncc.80): clients
-                        // draw it as a checklist.
-                        if name == "TodoWrite"
-                            && let Some(plan) = todo_plan(&input)
-                        {
-                            out.push(upd(plan));
+                        // A call of the chat's own that blocks its turn (`foreground_work.rs`).
+                        if main_line && let Some(id) = c.get("id").and_then(Value::as_str) {
+                            self.foreground_call(name, id, &input).await;
                         }
                         // Every shell, so one moved to the background later
-                        // keeps its command (cx-ncc.84).
-                        if name == "Bash"
+                        // keeps its command (cx-ncc.84). A Monitor runs its
+                        // command in the background too, and Claude's task
+                        // events for it carry only its description: without
+                        // its call the tray read the description ("hold") as
+                        // the command.
+                        let monitor = name == "Monitor";
+                        if (name == "Bash" || monitor)
                             && let Some(id) = c.get("id").and_then(Value::as_str)
                         {
-                            let command =
-                                input.get("command").and_then(Value::as_str).unwrap_or("");
-                            let shell = BackgroundShell {
-                                sid: sid.clone(),
-                                command: command.to_owned(),
-                                task: None,
-                                background: input.get("run_in_background")
-                                    == Some(&Value::Bool(true)),
-                                launched: input.get("run_in_background")
-                                    == Some(&Value::Bool(true)),
-                                asked: false,
-                                announced: false,
-                                output: None,
-                            };
-                            self.background_shells.lock().await.insert(id.to_owned(), shell);
+                            let background = monitor
+                                || input.get("run_in_background") == Some(&Value::Bool(true));
+                            let mut shells = self.background_shells.lock().await;
+                            let shell =
+                                shells.entry(id.to_owned()).or_insert_with(|| BackgroundShell {
+                                    sid: sid.clone(),
+                                    command: String::new(),
+                                    description: None,
+                                    task: None,
+                                    background,
+                                    launched: background,
+                                    asked: false,
+                                    announced: false,
+                                    output: None,
+                                    workflow_owned: false,
+                                    workflow_agent: None,
+                                    owner_tries: 0,
+                                });
+                            // A task event may already have supplied the task id and description.
+                            let late_command = shell.announced && shell.command.is_empty();
+                            if let Some(command) = input.get("command").and_then(Value::as_str) {
+                                shell.command = command.to_owned();
+                                // task_started sometimes uses the command itself as its description.
+                                if shell.description.as_deref() == Some(command.trim()) {
+                                    shell.description = None;
+                                }
+                            }
+                            if let Some(description) = input
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|d| !d.is_empty())
+                            {
+                                shell.description = Some(description.to_owned());
+                            }
+                            shell.background |= background;
+                            shell.launched |= background;
+                            if late_command && !shell.command.is_empty() {
+                                let mut update = background_task_update(id, shell, "running");
+                                update.set("origin", json!(origin(shell)));
+                                out.push(shell_update(shell, update));
+                            }
+                        }
+                        // Claude's /loop tools, the chat's goal from their results (`loops.rs`).
+                        if parent.is_none()
+                            && let Some(id) = c.get("id").and_then(Value::as_str)
+                        {
+                            self.note_loop_call(id, name, &input).await;
                         }
                         let mut call = tool_call_fields(name, &input);
                         call.set("sessionUpdate", json!("tool_call"));
@@ -287,6 +391,17 @@ impl Translator {
                     }
                 }
             }
+            // Claude Code's queue of the lines it was given: the turn's prompt waits behind a
+            // turn of Claude Code's own (`queued`) until it starts. Only the prompt's own uuid
+            // counts; a steered line's never holds a result.
+            "command_lifecycle" => {
+                let command = line.get("command_uuid").and_then(Value::as_str).unwrap_or("");
+                let prompt = self.prompt_echo.lock().await;
+                if !command.is_empty() && prompt.as_deref() == Some(command) {
+                    let state = line.get("state").and_then(Value::as_str).unwrap_or("");
+                    self.prompt_queued.store(state == "queued", Ordering::SeqCst);
+                }
+            }
             // Claude Code's echo of a user line it read (`--replay-user-messages`):
             // first the turn's prompt, then each steered line in order.
             // Matched by the line's uuid; an echo of anything else is ignored.
@@ -295,6 +410,7 @@ impl Translator {
                 let mut prompt = self.prompt_echo.lock().await;
                 if !uuid.is_empty() && prompt.as_deref() == Some(uuid) {
                     *prompt = None;
+                    self.prompt_queued.store(false, Ordering::SeqCst);
                     // What follows is this prompt's output, not a stopped turn's tail.
                     self.turn_output.store(false, Ordering::SeqCst);
                     return out;
@@ -312,8 +428,13 @@ impl Translator {
                     drop(steers);
                     self.forget_batch(uuid).await;
                     for k in read {
+                        let mut steered = json!({"stopReason": "steered"});
+                        // Read after the turn it was steered into ended: the next one's (`carry.rs`).
+                        if let Some(seq) = self.carried_steer(&k).await {
+                            steered.set("_meta", json!({"claude": {"carried": seq}}));
+                        }
                         let id: Id = serde_json::from_str(&k).unwrap_or(Value::String(k));
-                        out.push(Message::ok(id, json!({"stopReason": "steered"})));
+                        out.push(Message::ok(id, steered));
                     }
                     // A turn the client stopped: Claude Code runs a line it
                     // read after the stop as one more turn, so that turn is
@@ -333,8 +454,23 @@ impl Translator {
                     && compaction_summary_text(line).is_some()
                     && self.awaiting_summary.swap(false, Ordering::SeqCst) =>
             {
-                if let Some(text) = compaction_summary_text(line) {
+                if !compaction_fenced && let Some(text) = compaction_summary_text(line) {
                     out.push(upd(json!({"sessionUpdate": "compaction_summary", "text": text})));
+                }
+            }
+            // A Stop hook that blocked the stop: Claude Code writes its reason as a synthetic user
+            // line, `Stop hook feedback:\n<reason>`, and the agent goes on. The chat draws it as one
+            // quiet line, so what the agent writes next reads as the hook's doing, not the agent
+            // saying it again (Leo, 2026-11-22: "i assume you got re-prompted here. i thought we
+            // removed those. you also basically said the same thing, so there didnt seem to be a
+            // point to that. if you did get hooked, i think it should get displayed better.").
+            "user"
+                if parent.is_none()
+                    && line.get("isSynthetic").and_then(Value::as_bool) == Some(true)
+                    && stop_hook_feedback(line).is_some() =>
+            {
+                if let Some(reason) = stop_hook_feedback(line) {
+                    out.push(upd(json!({"sessionUpdate": "stop_hook_feedback", "text": reason})));
                 }
             }
             "user" => {
@@ -356,6 +492,15 @@ impl Translator {
                         };
                         let is_err = c.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                         let tool = c.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
+                        // Claude Code words every move through Ctrl-B as the person's; one
+                        // acpmux made itself (`hub/auto_background.rs`) is not.
+                        let text = match self.background_shells.lock().await.get(tool) {
+                            Some(s) if !s.asked && !s.launched => relabel_auto_background(&text),
+                            _ => text,
+                        };
+                        self.foreground_done(tool).await;
+                        // A clean result is what a later identical call is stubbed from (dedupe.rs).
+                        self.dedupe_result(tool, is_err, &text).await;
                         // A failed launch never ran; a foreground shell no task
                         // named is done.
                         {
@@ -387,8 +532,14 @@ impl Translator {
                             Some(diffs) if !is_err => {
                                 settle_write(diffs, &text, line.get("tool_use_result"))
                             }
+                            // The text, then any images it returned (a Read of a PNG, an MCP
+                            // screenshot), so a chat on another machine shows them inline.
                             _ => {
-                                json!([{"type": "content", "content": {"type": "text", "text": text}}])
+                                let mut blocks = vec![
+                                    json!({"type": "content", "content": {"type": "text", "text": text}}),
+                                ];
+                                blocks.extend(result_images(c.get("content")));
+                                Value::Array(blocks)
                             }
                         };
                         out.push(upd(json!({
@@ -398,6 +549,11 @@ impl Translator {
                             "content": content,
                         })));
                         if let Some(update) = self.workflow_launched(tool, is_err, line).await {
+                            out.push(upd(update));
+                        }
+                        if let Some(update) =
+                            self.loop_result(tool, is_err, line.get("tool_use_result")).await
+                        {
                             out.push(upd(update));
                         }
                         // A background subagent's result is only its launch, unless the launch
@@ -423,6 +579,8 @@ impl Translator {
                             });
                             if is_err {
                                 self.failed_with(&mut update, tool, &child, agent, &text).await;
+                            } else if let Some(agent) = agent {
+                                update.set("agentId", json!(agent));
                             }
                             out.push(upd(update));
                         }
@@ -430,7 +588,7 @@ impl Translator {
                 }
             }
             "control_request" => {
-                let req = line.get("request").cloned().unwrap_or(Value::Null);
+                let req = line.get("request").unwrap_or(&Value::Null);
                 let rid = line.get("request_id").and_then(Value::as_str).unwrap_or("").to_owned();
                 match req.get("subtype").and_then(Value::as_str) {
                     Some("can_use_tool") => {
@@ -462,7 +620,7 @@ impl Translator {
                             "kind": tool_kind(name),
                             "status": "pending",
                             "rawInput": input,
-                            "_meta": {"claude": {"tool": name, "interactive": interactive, "suggestions": req.get("permission_suggestions"), "description": req.get("description")}}
+                            "_meta": {"claude": {"tool": name, "interactive": interactive, "suggestions": req.get("permission_suggestions"), "description": ask_description(req)}}
                         });
                         with_edit(&mut call, name, &input);
                         out.push(Message::request(
@@ -476,15 +634,57 @@ impl Translator {
                         ));
                     }
                     // An MCP server's form, asked as a question (elicitation.rs).
-                    Some("elicitation") => out.extend(self.elicit(&sid, &rid, &req).await),
-                    // Anything else (hook_callback, mcp_message) is declined
-                    // with an error response, so claude does not wait on it.
+                    Some("elicitation") => out.extend(self.elicit(&sid, &rid, req).await),
+                    // The policy gate's hook asks the hub, or answers at once (policy_gate.rs).
+                    Some("hook_callback")
+                        if req.get("callback_id").and_then(Value::as_str)
+                            == Some(policy_gate::GATE_CALLBACK) =>
+                    {
+                        out.extend(self.gate_hook(&sid, &rid, req).await);
+                    }
+                    // Harness magic: a call whose answer is in the context already (dedupe.rs).
+                    Some("hook_callback")
+                        if req.get("callback_id").and_then(Value::as_str)
+                            == Some(dedupe::DEDUPE_CALLBACK) =>
+                    {
+                        self.dedupe_hook(&rid, req).await;
+                    }
+                    // Harness magic: a repo's rule for a path the call touched (path_rules.rs).
+                    Some("hook_callback")
+                        if req.get("callback_id").and_then(Value::as_str)
+                            == Some(path_rules::PATH_RULES_CALLBACK) =>
+                    {
+                        self.path_rules_hook(&rid, req).await;
+                    }
+                    // Harness magic: a directory's rules, the first time it is touched
+                    // (dir_rules.rs).
+                    Some("hook_callback")
+                        if req.get("callback_id").and_then(Value::as_str)
+                            == Some(dir_rules::DIR_RULES_CALLBACK) =>
+                    {
+                        self.dir_rules_hook(&rid, req).await;
+                    }
+                    // One of the person's hook providers (hook_providers.rs): answered off
+                    // the reader, by its deadline.
+                    Some("hook_callback")
+                        if req.get("callback_id").and_then(Value::as_str).is_some_and(|id| {
+                            id.starts_with(crate::hook_providers::CALLBACK_PREFIX)
+                        }) =>
+                    {
+                        self.provider_hook(&rid, req);
+                    }
+                    // A registered hook fired: answered with no decision (hook_callback.rs).
+                    Some("hook_callback") => self.answer_hook_callback(&rid, req).await,
+                    // Anything else (mcp_message) is declined with an error
+                    // response, so claude does not wait on it.
                     other => self.decline_control(&rid, other.unwrap_or("?")).await,
                 }
             }
             // Claude Code no longer needs the answer to one of its requests.
             "control_cancel_request" => {
                 let rid = line.get("request_id").and_then(Value::as_str).unwrap_or("");
+                // A gate hook Claude Code stopped waiting on: its late answer is dropped.
+                self.forget_gate(rid).await;
                 if let Some(id) = self.cancel_control_request(rid).await {
                     out.push(Message::notification(
                         method::CANCEL_REQUEST,
@@ -497,30 +697,17 @@ impl Translator {
                 let rid = resp.get("request_id").and_then(Value::as_str).unwrap_or("");
                 let ok = resp.get("subtype").and_then(Value::as_str) == Some("success");
                 let inner = resp.get("response").cloned().unwrap_or(Value::Null);
-                if let Some(acp) = rid.strip_prefix("init-") {
-                    let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
-                    self.pending.lock().await.remove(&id.to_string());
+                if rid.starts_with("init-") {
+                    // The hub's `initialize` was answered when it was written
+                    // (`outbound.rs`); Claude Code's own answer brings its commands.
                     if !ok {
-                        out.push(Message::err(
-                            id,
-                            RpcError::internal(
-                                resp.get("error")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("claude initialize failed"),
-                            ),
-                        ));
+                        let why = resp.get("error").and_then(Value::as_str).unwrap_or("no reason");
+                        tracing::warn!(session = %self.acp_session_id, "claude initialize failed: {why}");
                         return out;
                     }
                     if let Some(cmds) = inner.get("commands").and_then(Value::as_array) {
                         *self.slash_commands.lock().await = cmds.clone();
                     }
-                    out.push(Message::ok(id, json!({
-                        "protocolVersion": 1,
-                        "agentInfo": {"name": AGENT_NAME, "title": "Claude Code", "version": inner.get("version").cloned().unwrap_or(Value::Null)},
-                        "agentCapabilities": {"loadSession": true, "promptCapabilities": {"image": true, "embeddedContext": true}, "sessionCapabilities": {"fork": {}, "list": {}, "close": {}}},
-                        "authMethods": [],
-                        "_meta": {"steering": {"supported": true}, "claude": {"commands": inner.get("commands"), "capabilities": inner.get("capabilities")}}
-                    })));
                     if inner.get("commands").is_some_and(Value::is_array)
                         && let Some(u) = self.commands_update(true).await
                     {
@@ -554,6 +741,8 @@ impl Translator {
                             ),
                         ));
                     }
+                } else if let Some(acp) = rid.strip_prefix("psp-") {
+                    out.extend(self.suggestions_set(acp, &sid).await);
                 } else if let Some(acp) = rid.strip_prefix("stop-") {
                     // A stop_task's answer (`subagent_stop`, `STOP_TASK`); the
                     // task's end is its own event.
@@ -581,6 +770,22 @@ impl Translator {
                 } else if let Some(uuid) = rid.strip_prefix("rebatch-") {
                     // A line dropped to be written again with more messages (`steer_batch.rs`).
                     out.extend(self.rebatched(uuid, ok, &inner).await);
+                } else if let Some(acp) = rid.strip_prefix("side-") {
+                    // Claude Code's native `/btw` callback answers once with its result payload.
+                    let id: Id = serde_json::from_str(acp).unwrap_or(Value::String(acp.to_owned()));
+                    self.pending.lock().await.remove(&id.to_string());
+                    out.push(if ok {
+                        Message::ok(id, inner)
+                    } else {
+                        Message::err(
+                            id,
+                            RpcError::internal(
+                                resp.get("error")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("Claude Code side question failed"),
+                            ),
+                        )
+                    });
                 } else if let Some(rest) = rid.strip_prefix("unsteer-") {
                     // A steer taken back, or read first (`steer_withdraw.rs`).
                     out.extend(self.steer_withdrawn(rest, ok, &inner).await);
@@ -613,34 +818,56 @@ impl Translator {
             "result" => {
                 // A compaction's summary comes before its turn's result.
                 self.awaiting_summary.store(false, Ordering::SeqCst);
-                // `is_error` with a success subtype is how Claude reports a
-                // usage limit or an API refusal: a failed turn, not a reply.
-                let is_error = line.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                let cancelled_compaction = main_line
+                    && self.cancelled_compaction.load(Ordering::SeqCst)
+                    && self.cancelled_compaction_boundary.swap(false, Ordering::SeqCst);
+                if cancelled_compaction {
+                    self.cancelled_compaction.store(false, Ordering::SeqCst);
+                }
+                // Whether the result fails its turn, and with what (`api_error::verdict`).
+                let (api_failure, is_error, soft_errors) =
+                    super::api_error::verdict(line, self.api_error.lock().await.take());
                 // A resumed process emits one empty result (num_turns 0, no
                 // API time) right after its system/init, before the real
                 // turn. That is startup noise, not the end of our prompt; a
                 // failed result is never noise. A local slash command's result
                 // looks the same but follows its output, and ends the prompt.
+                // 2.1.305 can replay /compact after that output, clearing
+                // turn_output. Its explicit local_command still proves it ended.
+                let local_command = line
+                    .get("local_command")
+                    .and_then(Value::as_str)
+                    .is_some_and(|command| !command.is_empty());
                 let startup_noise = sub == "success"
                     && !is_error
+                    && !local_command
                     && !self.turn_output.load(Ordering::SeqCst)
                     && line.get("num_turns").and_then(Value::as_u64) == Some(0)
                     && line.get("duration_api_ms").and_then(Value::as_u64) == Some(0)
+                    && !cancelled_compaction
                     && !self.cancelled.load(Ordering::SeqCst);
                 if startup_noise {
                     return out;
                 }
                 // A call named early whose whole call never came ends with its turn.
                 out.extend(self.end_announced().await);
+                // This result's main-loop calls; the next turn counts its own from here.
+                let calls = self.turn_calls.swap(0, Ordering::SeqCst);
+                // Every result ends the step its calls ran in, also one that returns below
+                // (an abandoned prompt's, or a stopped turn that still runs an unread steer):
+                // a call whose result never came runs in the foreground no more.
+                self.foreground_ended().await;
                 // The window Claude Code reports for the chat's model: the pane's
                 // context ring fills by used over it (cx-ncc.79).
-                if let Some(window) = self.result_context_window(line).await {
-                    self.context_window.store(window, Ordering::SeqCst);
+                if let Some(window) = self.result_ring_window(line, parent.is_none()).await {
                     let used = self.context_used.load(Ordering::SeqCst);
                     if used > 0 && parent.is_none() {
-                        out.push(upd(
-                            json!({"sessionUpdate": "usage_update", "used": used, "size": window}),
-                        ));
+                        let mut usage =
+                            json!({"sessionUpdate": "usage_update", "used": used, "size": window});
+                        if self.context_from_compaction.load(Ordering::SeqCst) {
+                            usage.set("_meta", json!({"acpmux": {"compactionDerived": true}}));
+                        }
+                        out.push(upd(self.cache.resend(usage)));
                     }
                 }
                 // The result of a turn acpmux already ended (a Stop Claude Code
@@ -652,27 +879,71 @@ impl Translator {
                 let abandoned = std::mem::take(&mut *self.abandoned.lock().await);
                 let next_unread = self.prompt_echo.lock().await.is_some();
                 if !abandoned.is_empty()
-                    && (next_unread || !self.turn_output.load(Ordering::SeqCst))
+                    && (cancelled_compaction
+                        || next_unread
+                        || !self.turn_output.load(Ordering::SeqCst))
                 {
-                    for k in abandoned {
+                    for k in abandoned.iter().cloned() {
                         self.pending.lock().await.remove(&k);
                         let id: Id = serde_json::from_str(&k).unwrap_or(Value::String(k));
                         out.push(Message::ok(id, json!({"stopReason": "cancelled"})));
                     }
                     return out;
                 }
-                // A steered line Claude Code has not read yet: it runs it as
-                // one more turn of this prompt, whose result ends it (when
-                // echoes come at all; without them the steer fails below).
-                // A stop stays in force for that turn (`cancelled` is kept).
-                let unread = !self.steers.lock().await.is_empty();
-                if unread && self.prompt_echo.lock().await.is_none() {
+                // The result of a turn Claude Code ran while the prompt waited in its queue (a task
+                // notification's, a loop tick's): the prompt has not started, so this is not its
+                // end. The prompt, its steers and the turn stay as they are; the prompt's own
+                // result ends it. A stopped chat's result still ends it (the stop is for the whole
+                // turn), and a local command's (no model turn) cannot be another turn's.
+                if self.prompt_queued.load(Ordering::SeqCst)
+                    && !self.cancelled.load(Ordering::SeqCst)
+                    && !cancelled_compaction
+                    && !local_command
+                    && (line.get("num_turns").and_then(Value::as_u64).unwrap_or(0) > 0
+                        || line.get("duration_api_ms").and_then(Value::as_u64).unwrap_or(0) > 0)
+                {
                     return out;
                 }
-                // Out of the turn first: a steer that takes the steer locks after `fail_steers`
-                // finds it ended and is not left waiting (`steer_batch.rs` `write_steer`).
-                self.in_turn.store(false, Ordering::SeqCst);
-                out.extend(self.fail_steers().await);
+                // A normal result from the new prompt means the cancelled compaction did not
+                // produce a result. Resolve its abandoned request independently, then continue
+                // settling the new prompt; do not let the stale marker consume this result.
+                if !abandoned.is_empty() {
+                    for k in abandoned.iter().cloned() {
+                        self.pending.lock().await.remove(&k);
+                        let id: Id = serde_json::from_str(&k).unwrap_or(Value::String(k));
+                        out.push(Message::ok(id, json!({"stopReason": "cancelled"})));
+                    }
+                }
+                // A steered line Claude Code has not read yet: it runs it next, as a turn of its
+                // own (when echoes come at all; without them the steer fails below). A clean end,
+                // or the step a Send now stopped, ends this prompt's turn here, and the next turn
+                // is that one (`carry.rs`; Leo, 2026-11-03: "idk why we're getting into these
+                // weird thinking states"). A stopped or failed turn runs it as one more turn of
+                // this prompt, whose result ends it; a stop stays in force for that turn
+                // (`cancelled` is kept).
+                let step_stopped = self.step_stopped.swap(false, Ordering::SeqCst);
+                let unread = !self.steers.lock().await.is_empty();
+                let mut carried = None;
+                // The turn a Send now ended: it ends `cancelled`, whatever the stopped step said.
+                let mut sent_now = false;
+                if unread && self.prompt_echo.lock().await.is_none() {
+                    let stopped = self.cancelled.load(Ordering::SeqCst);
+                    let clean = !stopped && !is_error && !sub.starts_with("error");
+                    if !clean && (stopped || !step_stopped) {
+                        return out;
+                    }
+                    sent_now = !clean;
+                    carried = Some(self.carry_unread().await);
+                }
+                if carried.is_none() {
+                    // Out of the turn first: a steer that takes the steer locks after
+                    // `fail_steers` finds it ended and is not left waiting (`steer_batch.rs`
+                    // `write_steer`).
+                    self.in_turn.store(false, Ordering::SeqCst);
+                    out.extend(self.fail_steers().await);
+                }
+                self.cancelled_compaction.store(false, Ordering::SeqCst);
+                self.cancelled_compaction_boundary.store(false, Ordering::SeqCst);
                 *self.prompt_echo.lock().await = None;
                 // A Ctrl-B still unanswered leaves no mark past its turn.
                 self.end_background_asks(false, |_, _| true).await;
@@ -681,16 +952,22 @@ impl Translator {
                 // from the last response's usage, with no token-count API call.
                 let n = self.next_control.fetch_add(1, Ordering::SeqCst);
                 self.stdin_replies.lock().await.push(json!({"type": "control_request", "request_id": format!("ctx-{n}"), "request": {"subtype": "get_context_usage", "detail": "summary"}}));
+                // Before `pending` is read: a carried turn's prompt that comes meanwhile either
+                // waits there or finds this answer kept (`carry.rs`).
+                let mut carry = self.carry.lock().await;
                 let waiting: Vec<String> = self
                     .pending
                     .lock()
                     .await
                     .iter()
-                    .filter(|(_, p)| matches!(p, Pending::Prompt))
+                    .filter(|(k, p)| {
+                        matches!(p, Pending::Prompt) && !abandoned.iter().any(|old| old == *k)
+                    })
                     .map(|(k, _)| k.clone())
                     .collect();
                 let cancelled = self.cancelled.swap(false, Ordering::SeqCst);
                 let stop = if cancelled
+                    || sent_now
                     || (sub == "error_during_execution"
                         && line.get("result").map(Value::is_null).unwrap_or(true))
                 {
@@ -723,33 +1000,124 @@ impl Translator {
                         })));
                     }
                 }
+                // The turn's dedupe counts, on its result while the feature is on.
+                let dedupe_counts = Some(self.dedupe.turn_ended()).filter(|_| dedupe::enabled());
+                // The turn's stop-hook continuations (`hub/stop_condition.rs`), likewise.
+                let continue_counts =
+                    Some(self.stop_continue.lock().await.turn_ended()).filter(|_| {
+                        self.stop_condition.load(Ordering::Relaxed)
+                            && crate::stop_continue::continue_enabled()
+                    });
+                // And its path rules' counts, while that feature is on (path_rules.rs).
+                let path_rule_counts =
+                    Some(self.path_rules.turn_ended()).filter(|_| path_rules::enabled());
+                let dir_rule_counts =
+                    Some(self.dir_rules.turn_ended()).filter(|_| dir_rules::enabled());
+                // The bytes hooks added to the turn's context (RFD 0179 build 10).
+                let hook_bytes = self.hook_bytes.turn_ended();
+                // The turn's cache misses by cause (RFD 0158 §1); the hub drops them when the
+                // alarm is off (`hub/cache_alarm.rs`).
+                let cache_misses = self.cache.take_turn_misses().to_json();
+                // Its calls' cache rebuilds (`hub/cache_rebuild.rs`).
+                let cache_rebuilds = self.cache.take_turn_rebuilds();
+                // Hitting the turn limit is a normal stop, not a failure.
+                let answer = if (sub.starts_with("error") || is_error)
+                    && !cancelled
+                    && stop != "cancelled"
+                    && stop != "max_turn_requests"
+                {
+                    Err(RpcError::internal(
+                        api_failure
+                            .as_deref()
+                            .or_else(|| line.get("result").and_then(Value::as_str))
+                            .unwrap_or(sub),
+                    ))
+                } else {
+                    let mut claude = json!({"subtype": sub, "cost_usd": line.get("total_cost_usd"), "usage": line.get("usage"), "num_turns": line.get("num_turns")});
+                    // `usage` adds every call's reads up, and each call reads the whole context
+                    // again, so a long turn's sum is many times what the context holds: the
+                    // context at the turn's end and how many calls made the sum go beside it
+                    // (hub/turn_usage.rs).
+                    let context = self.context_end.load(Ordering::SeqCst);
+                    if context > 0 {
+                        claude.set("contextTokens", json!(context));
+                    }
+                    if calls > 0 {
+                        claude.set("modelCalls", json!(calls));
+                        claude.set("cacheRebuild", cache_rebuilds.to_json());
+                    }
+                    if let Some(next) = &carried {
+                        claude.set("carried", next.clone());
+                    }
+                    if let Some(bytes) = &hook_bytes {
+                        claude.set("hookBytes", bytes.clone());
+                    }
+                    if let Some(errors) = &soft_errors {
+                        claude.set("errors", json!(errors));
+                    }
+                    let mut meta = json!({"claude": claude});
+                    let mut hm = serde_json::Map::new();
+                    if let Some(dedupe) = dedupe_counts {
+                        hm.insert("dedupe".into(), dedupe.to_json());
+                    }
+                    if let Some(counts) = path_rule_counts {
+                        hm.insert(path_rules::FEATURE.into(), counts.to_json());
+                    }
+                    if let Some(rules) = dir_rule_counts {
+                        hm.insert("dirRules".into(), rules.to_json());
+                    }
+                    if let Some(misses) = cache_misses {
+                        hm.insert("cacheAlarm".into(), misses);
+                    }
+                    if let Some(counts) = continue_counts {
+                        hm.insert(crate::stop_continue::CONTINUE_FEATURE.into(), counts.to_json());
+                    }
+                    if !hm.is_empty() {
+                        meta.set("harnessMagic", Value::Object(hm));
+                    }
+                    Ok(json!({"stopReason": stop, "_meta": meta}))
+                };
+                // No prompt waits: the carried turn's prompt still to come takes it.
+                if waiting.is_empty() {
+                    carry.keep(answer.clone());
+                }
+                self.carry_settled(&mut carry, carried.is_some());
                 for k in waiting {
                     self.pending.lock().await.remove(&k);
                     let id: Id = serde_json::from_str(&k).unwrap_or(Value::String(k.clone()));
-                    // Hitting the turn limit is a normal stop, not a failure.
-                    if (sub.starts_with("error") || is_error)
-                        && !cancelled
-                        && stop != "cancelled"
-                        && stop != "max_turn_requests"
-                    {
-                        out.push(Message::err(
-                            id,
-                            RpcError::internal(
-                                line.get("result").and_then(Value::as_str).unwrap_or(sub),
-                            ),
-                        ));
-                    } else {
-                        out.push(Message::ok(id, json!({"stopReason": stop, "_meta": {"claude": {"subtype": sub, "cost_usd": line.get("total_cost_usd"), "usage": line.get("usage"), "num_turns": line.get("num_turns")}}})));
-                    }
+                    out.push(match answer.clone() {
+                        Ok(v) => Message::ok(id, v),
+                        Err(e) => Message::err(id, e),
+                    });
                 }
+                drop(carry);
             }
             // A compaction left the context smaller than the last message held:
             // the ring waits for the next message rather than refill (cx-ncc.79).
             "system" if sub == "compact_boundary" && parent.is_none() => {
+                // There is no source turn id. Neither a fresh running status nor a
+                // boundary count proves that this is not the stopped compaction's tail.
+                // Keep turn-result attribution separate from GUI/context metadata.
+                if compaction_fenced {
+                    self.awaiting_summary.store(false, Ordering::SeqCst);
+                    return out;
+                }
                 let after = line.pointer("/compact_metadata/post_tokens").and_then(Value::as_u64);
                 self.context_used.store(after.unwrap_or(0), Ordering::SeqCst);
+                self.context_end.store(after.unwrap_or(0), Ordering::SeqCst);
+                self.context_from_compaction.store(true, Ordering::SeqCst);
+                self.cache.compacted();
                 self.awaiting_summary.store(true, Ordering::SeqCst);
-                out.push(upd(compaction_update("completed", line)));
+                // What was read before is in the summary at most (dedupe.rs).
+                self.dedupe.reset();
+                // The rules said before it are gone from the context: due again (path_rules.rs).
+                self.path_rules.reset();
+                self.dir_rules.reset();
+                // Keep the cancelled boundary marker until its result; consuming it
+                // here would let that zero-turn result answer the next echoed prompt.
+                if !self.cancelled_compaction_boundary.load(Ordering::SeqCst) {
+                    out.push(upd(compaction_update("completed", line)));
+                }
             }
             // Claude Code 2.1.303 says `status: compacting` when a compaction
             // starts, and clears it with `compact_result` when it ends.
@@ -757,17 +1125,57 @@ impl Translator {
                 let result = line.get("compact_result").and_then(Value::as_str);
                 match (line.get("status").and_then(Value::as_str), result) {
                     (Some("compacting"), _) => out.push(upd(compaction_update("running", line))),
-                    (None, Some(result)) if result != "success" => {
+                    (None, Some(result)) if result != "success" && !compaction_fenced => {
                         out.push(upd(compaction_update("failed", line)))
                     }
                     _ => {}
                 }
             }
+            // Claude Code retrying a model call it was refused (429, 529, no response). Without
+            // this a turn that only retries reads as running with no activity: the offload
+            // probes' 2026-12-01 haiku seeds sat 122 s at `activity: null` (`hub/activity.rs`
+            // names it as the turn's activity).
+            "system" if sub == "api_retry" && parent.is_none() => {
+                let field = |key: &str| line.get(key).cloned().unwrap_or(Value::Null);
+                out.push(upd(json!({
+                    "sessionUpdate": "session_info_update",
+                    "_meta": {"acpmux": {"modelRetry": {
+                        "attempt": field("attempt"),
+                        "maxRetries": field("max_retries"),
+                        "retryDelayMs": field("retry_delay_ms"),
+                        "errorStatus": field("error_status"),
+                        "error": field("error"),
+                    }}},
+                })));
+            }
             // The account's plan usage limits, newest per window (`usage_limits.rs`).
             "rate_limit_event" => out.extend(self.usage_limits_update(line).await),
+            "prompt_suggestion" if parent.is_none() => {
+                out.extend(self.suggestion_update(line).map(upd))
+            }
+            // Another session's message Claude Code holds instead of giving it to the model, and
+            // how that hold ends (`hub/native_messaging.rs`). Information only: Claude Code has
+            // no host approval for it.
+            "system" if sub == "peer_message_hold" => {
+                let field = |key: &str| line.get(key).cloned().unwrap_or(Value::Null);
+                out.push(upd(json!({
+                    "sessionUpdate": crate::claude_stdio::native_messaging::HOLD_UPDATE,
+                    "state": field("state"),
+                    "messageUuid": field("message_uuid"),
+                    "lane": field("lane"),
+                    "from": field("from"),
+                    "fromName": field("from_name"),
+                    "cause": field("cause"),
+                    "outcome": field("outcome"),
+                })));
+            }
             "system" if sub.starts_with("task_") => {
                 if let Some(update) = self.background_shell_task(sub, line, &sid).await {
                     out.push(update);
+                }
+                // A run's snapshot: its agents' shells not yet attributed are looked for again.
+                if sub == "task_progress" && line.get("workflow_progress").is_some() {
+                    out.extend(self.attribute_workflow_shells().await);
                 }
                 if let Some(progress) = self.subagent_progress(sub, line).await {
                     out.push(upd(progress));
@@ -784,118 +1192,6 @@ impl Translator {
         out
     }
 
-    /// A result's context window for the chat's model (`modelUsage`, keyed by
-    /// model id and cumulative over the session): the entry of the model the
-    /// main loop last ran, else of the configured one. None keeps the last
-    /// window: another entry may be a subagent's or an earlier model's.
-    async fn result_context_window(&self, line: &Value) -> Option<u64> {
-        let usage = line.get("modelUsage")?.as_object()?;
-        let window =
-            |entry: &Value| entry.get("contextWindow").and_then(Value::as_u64).filter(|w| *w > 0);
-        let looped = self.loop_model.lock().await.clone();
-        let configured = self.model.lock().await.clone();
-        usage.get(&looped).and_then(window).or_else(|| usage.get(&configured).and_then(window))
-    }
-
-    /// Claude's task events for a shell (cx-ncc.84): a `local_bash`
-    /// task_started names its task and says whether it runs in the background,
-    /// a task_updated may move it there (either way a `running`
-    /// `background_task_update` goes out once), and a background one's
-    /// `task_notification`, or a task_updated whose patch says it was stopped
-    /// (Claude Code may send no notification after `stop_task`), returns a
-    /// `background_task_update` saying how it ended (`completed`, `failed`
-    /// or `stopped`), with Claude's reason or summary when it gave one. The
-    /// update goes to the session the shell's Bash call ran in, a
-    /// subagent's too. A shell ends once: a later end finds no shell.
-    async fn background_shell_task(&self, sub: &str, line: &Value, sid: &str) -> Option<Message> {
-        let text = |key: &str| line.get(key).and_then(Value::as_str).filter(|v| !v.is_empty());
-        let task = text("task_id");
-        let mut shells = self.background_shells.lock().await;
-        // A task_updated or notification may name only the task.
-        let tool = match text("tool_use_id") {
-            Some(tool) => tool.to_owned(),
-            None => {
-                let task = task?;
-                shells.iter().find(|(_, s)| s.task.as_deref() == Some(task))?.0.clone()
-            }
-        };
-        let backgrounded = |at: Option<&Value>| at == Some(&Value::Bool(true));
-        // How it ended: a notification's status, or a task_updated patch's.
-        let status = match sub {
-            "task_updated" => line.pointer("/patch/status").and_then(Value::as_str),
-            _ => text("status"),
-        };
-        match sub {
-            "task_started" if text("task_type") == Some("local_bash") => {
-                let shell = shells.entry(tool.clone()).or_insert_with(|| BackgroundShell {
-                    sid: sid.to_owned(),
-                    command: text("description").unwrap_or("").to_owned(),
-                    task: None,
-                    background: false,
-                    launched: backgrounded(line.get("is_backgrounded")),
-                    asked: false,
-                    announced: false,
-                    output: None,
-                });
-                shell.task = task.map(str::to_owned).or(shell.task.take());
-                shell.output = text("output_file").map(str::to_owned).or(shell.output.take());
-                shell.background |= backgrounded(line.get("is_backgrounded"));
-                return running(&tool, shell);
-            }
-            "task_updated" => {
-                let shell = shells.get_mut(&tool)?;
-                shell.background |= backgrounded(line.pointer("/patch/is_backgrounded"));
-                shell.output = text("output_file").map(str::to_owned).or(shell.output.take());
-                // Claude Code may send no notification after `stop_task`: a
-                // stopped task ends here. A completed or failed one waits
-                // for its notification, which carries the summary.
-                if !matches!(status, Some("stopped" | "killed")) {
-                    return running(&tool, shell);
-                }
-            }
-            "task_notification" => {}
-            _ => return None,
-        }
-        let mut shell = shells.remove(&tool).filter(|s| s.background)?;
-        shell.output = text("output_file").map(str::to_owned).or(shell.output.take());
-        let state = match status {
-            Some("failed") => "failed",
-            Some("killed" | "stopped") => "stopped",
-            _ => "completed",
-        };
-        let mut update = background_task_update(&tool, &shell, state);
-        if let Some(task) = task {
-            update.set("taskId", json!(task));
-        }
-        for key in ["reason", "summary"] {
-            if let Some(value) = text(key) {
-                update.set(key, json!(value));
-            }
-        }
-        Some(shell_update(&shell, update))
-    }
-
-    /// The background shells still running when Claude's stdout closed: they
-    /// ended with its process, so each is reported `stopped`, marked
-    /// `_meta.acpmux.endedBy: "harness_exit"` for the hub (`hub/processes.rs`
-    /// lists it `lost`); the update itself is what clients show. A call named
-    /// early whose input was still streaming ends `failed` with them.
-    pub async fn end_background_shells(&self) -> Vec<Message> {
-        let mut shells: Vec<_> =
-            self.background_shells.lock().await.drain().filter(|(_, s)| s.background).collect();
-        shells.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut out = self.end_all_announced().await;
-        out.extend(shells.into_iter().map(|(tool, shell)| {
-            let update = background_task_update(&tool, &shell, "stopped");
-            Message::notification(
-                method::SESSION_UPDATE,
-                json!({"sessionId": shell.sid, "update": update,
-                           "_meta": {"acpmux": {"endedBy": "harness_exit"}}}),
-            )
-        }));
-        out
-    }
-
     /// Claude's task events for a subagent: `task_started` or `task_updated`
     /// moves it to the background, and `task_notification` ends a background
     /// one (its Agent tool call returned at launch). Returns the subagent's
@@ -903,22 +1199,34 @@ impl Translator {
     /// `subagent_state_update` with its tool id when it ended.
     async fn subagent_task(&self, sub: &str, line: &Value) -> Option<(Value, Option<String>)> {
         let task = line.get("task_id").and_then(Value::as_str).unwrap_or("");
-        // SendMessage resumed an agent that failed: its task starts again under the SendMessage
-        // call, and it is that subagent running again (its lines still name its Agent call).
+        // SendMessage resumed an agent that ended (failed, or done and given more work): its task
+        // starts again under the SendMessage call, and it is that subagent running again (its
+        // lines still name its Agent call).
         let resumed = {
-            let mut failed = self.failed_agents.lock().await;
-            let at = failed.iter().position(|(agent, _, _)| !task.is_empty() && agent == task);
-            at.filter(|_| sub == "task_started").and_then(|at| failed.remove(at))
+            let mut ended = self.ended_agents.lock().await;
+            let at = ended.iter().position(|(agent, _, _)| !task.is_empty() && agent == task);
+            at.filter(|_| sub == "task_started").and_then(|at| ended.remove(at))
         };
         if let Some((_, tool, child)) = resumed {
-            self.subagents.lock().await.insert(tool.clone(), child.clone());
-            self.background_subagents.lock().await.insert(tool.clone());
-            self.subagent_tasks.lock().await.insert(task.to_owned(), tool);
-            let update = json!({"sessionUpdate": "subagent_state_update",
-                "subagentSessionId": child, "state": "running", "agentId": task});
-            return Some((update, None));
+            return Some((self.running_again(task, &tool, &child).await, None));
         }
-        let tool = self.task_tool(line).await?;
+        let Some(tool) = self.task_tool(line).await else {
+            // A resume of an agent this harness never started (a harness before it ran it): its
+            // first line names its Agent call (`place_resume`).
+            if sub == "task_started"
+                && !task.is_empty()
+                && line.get("task_type").and_then(Value::as_str) == Some("local_agent")
+            {
+                let mut unplaced = self.unplaced_resumes.lock().await;
+                if !unplaced.iter().any(|agent| agent == task) {
+                    if unplaced.len() >= MAX_ENDED_AGENTS {
+                        unplaced.pop_front();
+                    }
+                    unplaced.push_back(task.to_owned());
+                }
+            }
+            return None;
+        };
         if !self.subagents.lock().await.contains_key(&tool) {
             return None;
         }
@@ -977,13 +1285,46 @@ impl Translator {
         if status == "paused" {
             update.set("reason", json!("paused"));
         }
+        // A workflow resumes by its run id, never by SendMessage: it names no agent.
+        let agent = (!workflow && !task.is_empty()).then(|| task.to_owned());
         if state == "failed" {
-            // A workflow resumes by its run id, never by SendMessage: it names no agent.
-            let agent = (!workflow && !task.is_empty()).then(|| task.to_owned());
             let error = line.get("summary").and_then(Value::as_str).unwrap_or_default();
             self.failed_with(&mut update, &tool, &child, agent, error).await;
+        } else if let Some(agent) = agent {
+            // Any end says which agent it was, so a page holding only the end names it
+            // (cmux#33292), and is kept: a SendMessage that continues it reports it running.
+            update.set("agentId", json!(agent));
+            self.remember_ended(agent, &tool, &child).await;
         }
         Some((update, Some(tool)))
+    }
+
+    /// A resumed agent tracked again under its Agent call `tool` and session `child`, and its
+    /// `subagent_state_update` saying it runs in the background: the hub counts it as work
+    /// below the chat (`subagentsRunning`), so the idle pass leaves its harness up.
+    async fn running_again(&self, task: &str, tool: &str, child: &str) -> Value {
+        self.subagents.lock().await.insert(tool.to_owned(), child.to_owned());
+        self.background_subagents.lock().await.insert(tool.to_owned());
+        self.subagent_tasks.lock().await.insert(task.to_owned(), tool.to_owned());
+        json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": child,
+            "state": "running", "agentId": task, "background": true})
+    }
+
+    /// A subagent line of a resume this harness never started (`unplaced_resumes`): its
+    /// `agent_id` and its Agent call (`parent_tool_use_id`) place it, and it runs again.
+    pub(super) async fn place_resume(&self, line: &Value) -> Option<Value> {
+        let agent = line.get("agent_id").and_then(Value::as_str).filter(|v| !v.is_empty())?;
+        let tool = line.get("parent_tool_use_id").and_then(Value::as_str)?;
+        {
+            let mut unplaced = self.unplaced_resumes.lock().await;
+            let at = unplaced.iter().position(|a| a == agent)?;
+            unplaced.remove(at);
+        }
+        if self.subagents.lock().await.contains_key(tool) {
+            return None;
+        }
+        let child = self.line_session(Some(tool));
+        Some(self.running_again(agent, tool, &child).await)
     }
 
     /// The Agent call a task line is about: its `tool_use_id` when that is a subagent's, else
@@ -1014,13 +1355,18 @@ impl Translator {
         }
         if let Some(agent) = agent {
             update.set("agentId", json!(agent));
-            let mut failed = self.failed_agents.lock().await;
-            failed.retain(|(a, _, _)| *a != agent);
-            if failed.len() >= MAX_FAILED_AGENTS {
-                failed.pop_front();
-            }
-            failed.push_back((agent, tool.to_owned(), child.to_owned()));
+            self.remember_ended(agent, tool, child).await;
         }
+    }
+
+    /// Keeps an ended plain agent for a SendMessage resume (`ended_agents`).
+    async fn remember_ended(&self, agent: String, tool: &str, child: &str) {
+        let mut ended = self.ended_agents.lock().await;
+        ended.retain(|(a, _, _)| *a != agent);
+        if ended.len() >= MAX_ENDED_AGENTS {
+            ended.pop_front();
+        }
+        ended.push_back((agent, tool.to_owned(), child.to_owned()));
     }
 
     /// Records a new Agent or Workflow tool call as a subagent session and
@@ -1070,33 +1416,19 @@ impl Translator {
         if let Some(effort) = effort {
             update.set("effort", json!(effort));
         }
+        // The chat's permission mode as it starts (Leo, 2026-11-22: "are their permissions/model
+        // locked right then and there?"). Claude Code runs a subagent's tool calls under its
+        // chat's permissions, so the card says which; its model above is fixed here, at spawn.
+        let mode = self.mode.lock().await.clone();
+        if !mode.is_empty() {
+            update.set("permissionMode", json!(mode));
+        }
         // It outlives a stopped turn: a client keeps it running past one.
         if background {
             update.set("background", json!(true));
         }
         update
     }
-}
-
-/// TodoWrite's `todos` as an ACP `plan` update: each item's text and status
-/// (pending, in_progress or completed, as ACP names them). Nil for input
-/// that is not a todo list.
-fn todo_plan(input: &Value) -> Option<Value> {
-    let entries: Vec<Value> = input
-        .get("todos")?
-        .as_array()?
-        .iter()
-        .filter_map(|todo| {
-            let content = todo.get("content").and_then(Value::as_str)?;
-            let status = todo
-                .get("status")
-                .and_then(Value::as_str)
-                .filter(|status| matches!(*status, "in_progress" | "completed"))
-                .unwrap_or("pending");
-            Some(json!({"content": content, "status": status, "priority": "medium"}))
-        })
-        .collect();
-    Some(json!({"sessionUpdate": "plan", "entries": entries}))
 }
 
 /// A `compaction` update: a compaction of the chat's context `state`
@@ -1151,6 +1483,15 @@ fn compaction_summary_text(line: &Value) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
+/// The reason of a Stop hook's block, from the synthetic user line Claude Code writes for it
+/// (`Stop hook feedback:\n<reason>`); None for any other line, and for a head with no reason.
+pub(super) fn stop_hook_feedback(line: &Value) -> Option<String> {
+    const HEAD: &str = "Stop hook feedback:";
+    let text = compaction_summary_text(line)?;
+    let reason = text.trim_start().strip_prefix(HEAD)?.trim();
+    (!reason.is_empty()).then(|| reason.to_owned())
+}
+
 /// The output file a background Bash launch's result names ("… Output is
 /// being written to: PATH"), as Claude Code words it; None for any other text.
 fn launch_output_file(text: &str) -> Option<String> {
@@ -1160,50 +1501,44 @@ fn launch_output_file(text: &str) -> Option<String> {
     (path.starts_with('/') && path.ends_with(".output")).then(|| path.to_owned())
 }
 
-/// A `background_task_update` for one shell.
-fn background_task_update(tool: &str, shell: &BackgroundShell, state: &str) -> Value {
-    json!({
-        "sessionUpdate": "background_task_update",
-        "taskId": shell.task.as_deref().unwrap_or(""),
-        "toolCallId": tool,
-        "command": shell.command,
-        "state": state,
-    })
+/// The exit code a Claude Code task summary ends with: the number after its
+/// last "exit code " ("… completed (exit code 0)", "… failed with exit code 1").
+/// The last, so a command's description that says those words is not read.
+pub(super) fn summary_exit_code(summary: &str) -> Option<i64> {
+    let (_, rest) = summary.rsplit_once("exit code ")?;
+    let end = rest
+        .char_indices()
+        .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && c == '-')))
+        .map_or(rest.len(), |(i, _)| i);
+    rest.get(..end)?.parse().ok()
 }
 
-/// The `running` update of a shell Claude runs in the background now, once
-/// per shell, with its `origin`: the hub lists it as a process
-/// (`hub/processes.rs`) and keeps a chat with one alive (`hub/idle.rs`).
-/// Clients note only how a shell ended.
-fn running(tool: &str, shell: &mut BackgroundShell) -> Option<Message> {
-    if !shell.background || shell.announced {
-        return None;
-    }
-    shell.announced = true;
-    let mut update = background_task_update(tool, shell, "running");
-    update.set("origin", json!(origin(shell)));
-    Some(shell_update(shell, update))
+/// Claude Code's own one-line description of a `can_use_tool` ask, unless it is only the head of
+/// acpmux's subagent mark line: for a subagent's Bash call with no description of its own (a
+/// safety check's ask), Claude Code describes it by the command's first line, which is
+/// `export ACPMUX_CALLER_SUBAGENT=...` (`bg_hook::subagent_mark`). Leo, 2026-11-23, on a card
+/// that read so: "this is \"ok\" but could be improved".
+fn ask_description(req: &Value) -> Option<&str> {
+    req.get("description")
+        .and_then(Value::as_str)
+        .filter(|d| !crate::bg_hook::starts_with_subagent_mark(d))
 }
 
-/// How a shell got to the background: `background` when it started there,
-/// `user_backgrounded` when the person moved it (Ctrl-B), else
-/// `auto_backgrounded` (Claude Code moved it).
-fn origin(shell: &BackgroundShell) -> &'static str {
-    match (shell.launched, shell.asked) {
-        (true, _) => "background",
-        (false, true) => "user_backgrounded",
-        (false, false) => "auto_backgrounded",
+/// Claude Code's result for a shell it moved to the background says "manually backgrounded by
+/// user" whenever the move came through Ctrl-B's request, which acpmux also sends on its own
+/// (`hub/auto_background.rs`). For a move the person did not ask for, the chat says it was moved.
+pub(super) fn relabel_auto_background(text: &str) -> String {
+    match text.strip_prefix("Command was manually backgrounded by user with ID: ") {
+        Some(rest) => match rest.split_once(". Output") {
+            Some((id, tail)) => {
+                format!("Command was moved to the background (ID: {id}). Output{tail}")
+            }
+            None => format!("Command was moved to the background (ID: {rest})"),
+        },
+        None => text.to_owned(),
     }
 }
 
-/// `update` as a session update in the shell's session, with its output
-/// file once Claude named it as `_meta.acpmux.outputFile`, which the hub
-/// takes off before the update is logged (`hub/processes.rs`): the path
-/// stays in the registry.
-fn shell_update(shell: &BackgroundShell, update: Value) -> Message {
-    let mut params = json!({"sessionId": shell.sid, "update": update});
-    if let Some(output) = &shell.output {
-        params.set("_meta", json!({"acpmux": {"outputFile": output}}));
-    }
-    Message::notification(method::SESSION_UPDATE, params)
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "inbound_relabel_tests.rs"]
+mod relabel_tests;

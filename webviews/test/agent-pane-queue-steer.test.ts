@@ -10,7 +10,7 @@
 //   bottom stack's order, #20521), never under either; the list is named "Queued prompts" (its rows
 //   carry no header or number, Leo 2026-10-21), and a long one opens whole
 //   (acpmux lists only a 200-character preview; the pane keeps the text its `queued` record had).
-// - A prompt sent now to an agent that cannot steer reads "Steering" in the queue, apart from the
+// - A prompt sent now to an agent that cannot steer waits first in the queue with no "Steering" label, apart from the
 //   queued ones, and its bubble's read receipt reads read once it runs.
 // - A steer's read receipt (in its bubble's hover row, Claude Code desktop's ✓ / ✓✓) is one check
 //   while the reply it went into still streams, and two once the agent's next message starts; a
@@ -32,6 +32,7 @@ import { chromium, webkit, type Browser, type Page } from "playwright";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+import { MAIN_DOCK } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -276,18 +277,14 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
     page.locator(".cv-user", { hasText: text }).locator(read ? ".cv-user__time" : ".cv-user__pending");
 
   describe("queued and steering prompts", () => {
-    test("queued prompts sit between the pull request bar and the composer, named Queued prompts, and a long one opens whole", async () => {
+    test("queued prompts sit above the composer, named Queued prompts, and a long one opens whole", async () => {
       const page = await openChat(true);
-      const dock = page.locator(".acpmux-pr-dock");
-      await dock.waitFor();
       // acpmux's later listing carries only the preview.
       changed();
       await caughtUp(page, "queued prompts.");
       const list = await page.locator(".acpmux-composer-queue").boundingBox();
-      const bar = await dock.boundingBox();
       // A chat that has sent shows no location strip (#20869): the queue stands on the card.
       const composer = await page.locator(".acpmux-composer-box").boundingBox();
-      expect(bar!.y + bar!.height).toBeLessThanOrEqual(list!.y + 1);
       expect(list!.y + list!.height).toBeLessThanOrEqual(composer!.y + 1);
       expect(await page.locator(".acpmux-queue-header").count()).toBe(0);
       expect(await page.locator(".acpmux-composer-queue").getAttribute("aria-label")).toBe("Queued prompts (2)");
@@ -352,12 +349,14 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
         ],
       ];
       const page = await openChat(true, { width: 900, height: 655 }, asks);
-      await page.locator(".acpmux-pr-dock").waitFor();
       await page.locator(".acpmux-permission-card").waitFor();
       await page.locator(".acpmux-queued-text", { hasText: "the pr thing" }).click();
       // The prompt has opened, and the list has come to rest fitted to it: a frame for the fit,
       // then its max-height transition (#24718) and any other finite animation run out.
       await page.locator('.acpmux-queued-text[aria-expanded="true"]', { hasText: "the pr thing" }).waitFor();
+      // The list keeps its height while the pointer that opened the row is on it, and fits whole
+      // rows again once it leaves (ComposerQueue `held`).
+      await page.mouse.move(4, 4);
       await page.evaluate(async () => {
         await window.cmuxPaintFrame();
         const finite = () =>
@@ -369,8 +368,6 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
       });
       const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!;
       const list = await box(".acpmux-composer-queue");
-      const scroller = await box(".acpmux-scroll");
-      const dock = await box(".acpmux-pr-dock");
       const composer = await box(".acpmux-composer-box");
       // Every queued prompt shows whole: the list never hides part of one. A list past its cap
       // scrolls and rests on whole rows (ComposerQueue fitList), so a prompt is in it or wholly
@@ -387,26 +384,25 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
         expect(r.y).toBeGreaterThanOrEqual(list.y - 1);
         expect(r.y + r.height).toBeLessThanOrEqual(list.y + list.height + 1);
       }
-      // The transcript runs under the stack to the pane's bottom (bottomStack.css), and the stack
-      // holds the question above the pull requests, the pull requests above the queue and the
-      // queue above the composer.
+      // The stack holds the question above the queue and the queue above the composer.
       const card = await box(".acpmux-permission-card");
-      const stack = await box(".acpmux-main > .acpmux-dock");
+      const stack = await box(MAIN_DOCK);
       expect(stack.y).toBeLessThanOrEqual(card.y + 1);
-      expect(Math.abs(scroller.y + scroller.height - (stack.y + stack.height))).toBeLessThanOrEqual(1);
-      expect(card.y + card.height).toBeLessThanOrEqual(dock.y + 1);
-      expect(dock.y + dock.height).toBeLessThanOrEqual(list.y + 1);
+      expect(card.y + card.height).toBeLessThanOrEqual(list.y + 1);
       // The queue shows its own bottom edge: nothing below tucks it under.
       expect(list.y + list.height).toBeLessThanOrEqual(composer.y + 1);
       await page.close();
     });
 
-    test("a prompt sent now to an agent that cannot steer reads Steering, then read under its bubble", async () => {
+    test("a prompt sent now to an agent that cannot steer waits as a queued row, then read under its bubble", async () => {
       const page = await openChat(false);
       send(["mux", "queued", { text: "stop and fix the space thing first", promptId: "q-now", turnId: "turn-4" }]);
       send(["mux", "queue_order", { promptId: "q-now", order: ["q-now", "q-1", "q-2"], next: true }]);
       const now = page.locator(".acpmux-queued", { hasText: "fix the space thing first" });
-      await now.locator(".acpmux-queued-kind", { hasText: "Steering" }).waitFor({ timeout: 10_000 });
+      // No "Steering" state: it waits as an ordinary queued row, first in line, with no Steer button.
+      await now.waitFor({ timeout: 10_000 });
+      expect(await page.locator(".acpmux-queued-kind").count()).toBe(0);
+      expect(await now.getByRole("button", { name: "Steer", exact: true }).count()).toBe(0);
       // The queued prompts carry no number (Leo, 2026-10-21).
       expect(await page.locator(".acpmux-queued-mark").count()).toBe(0);
       send(["mux", "turn_result", { status: "cancelled", turnId: "turn-1" }]);
@@ -421,7 +417,7 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
       await page.close();
     });
 
-    test("Steer on a queued prompt keeps its row, reading Steering, until it runs (live run, 2026-10-14)", async () => {
+    test("Steer on a queued prompt keeps its row, with no Steering label, until it runs (live run, 2026-10-14)", async () => {
       // A live run: after Send now (now Steer) the row went at once and nothing showed until the stopped turn
       // ended, because the queue hid the row as if it were leaving.
       const page = await openChat(false);
@@ -429,7 +425,8 @@ await requireBrowserLane("agent-pane-queue-steer.test.ts", async () => {
       await row.hover();
       // A queued row shows Steer, Delete and ⋯ (ChatGPT's order, 2026-10-21): click Steer by its name.
       await row.getByRole("button", { name: "Steer", exact: true }).click();
-      await row.locator(".acpmux-queued-kind", { hasText: "Steering" }).waitFor({ timeout: 10_000 });
+      await row.getByRole("button", { name: "Steer", exact: true }).waitFor({ state: "detached", timeout: 10_000 });
+      expect(await page.locator(".acpmux-queued-kind").count()).toBe(0);
       // The stopped turn has not ended yet: once the page has handled what came after Steer, the
       // row still shows.
       await caughtUp(page, "queue order.");

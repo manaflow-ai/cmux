@@ -189,6 +189,16 @@ class IrTests(unittest.TestCase):
                 "result": "PaneSurfaceResult",
                 "fields": {
                     "pane": ("ref", "Id", "required", False, False, None, None, None),
+                    "side": (
+                        "ref",
+                        "ColumnSide",
+                        "optional",
+                        True,
+                        True,
+                        None,
+                        12,
+                        "column-left-v1",
+                    ),
                     "width": (
                         "scalar",
                         "float32",
@@ -339,6 +349,16 @@ class IrTests(unittest.TestCase):
                         None,
                         9,
                         "layout-undo-v1",
+                    ),
+                    "expected_layout_revision": (
+                        "scalar",
+                        "uint64",
+                        "optional",
+                        True,
+                        True,
+                        None,
+                        None,
+                        "layout-revision-fence-v1",
                     ),
                 },
             },

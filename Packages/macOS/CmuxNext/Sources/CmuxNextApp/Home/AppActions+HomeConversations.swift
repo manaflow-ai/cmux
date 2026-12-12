@@ -1,6 +1,8 @@
 import CmuxHomeCore
 import CmuxNextActions
+import CmuxNextCloud
 import CmuxNextHome
+import CmuxNextHomeModel
 import CmuxNextHomeEngine
 import Foundation
 
@@ -14,7 +16,7 @@ import Foundation
 extension AppActions {
     static func bindHomeConversations(_ services: AppServices) {
         let registry = services.registry
-        registry.bind("home.newMessage", invoke: { invocation in
+        registry.bind("home.newMessage", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let to = invocation["to"]?.stringValue?.trimmingCharacters(in: .whitespaces), !to.isEmpty else {
                 guard services.home.dock.isClassic else { return openDockRoute(HomeDockRoute.newMessage, services) { $0.presentNewMessage() } }
                 homePage(services)?.presentNewMessage()
@@ -25,7 +27,14 @@ extension AppActions {
             let title = invocation["title"]?.stringValue ?? ""
             runHome(services) { await services.home.startConversation(recipients, title: title) }
         })
-        registry.bind("home.invite", invoke: { invocation in
+        // Close New Message (the draft row's x, Escape in To:, palette, CLI, MCP) acts only on an open draft.
+        registry.bindEffect("home.closeNewMessage", unavailable: {
+            newMessagePage(services) == nil ? RefusalStrings.noNewMessage : nil
+        }, effect: { _ in
+            guard let page = newMessagePage(services) else { return .refused(RefusalStrings.noNewMessage) }
+            page.closeNewMessage(); return .done
+        })
+        registry.bind("home.invite", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let text = invocation["email"]?.stringValue, !text.isEmpty else {
                 guard services.home.dock.isClassic else { return openDockRoute(HomeDockRoute.newInvite, services) { $0.presentInvite(prefill: "") } }
                 homePage(services)?.presentInvite(prefill: "")
@@ -37,7 +46,16 @@ extension AppActions {
             }
             runHome(services) { await services.home.invite(address) }
         })
-        registry.bind("home.newChief", invoke: { invocation in
+        // Invite to Team: its dialog shows over the active window now (HomeTeamInviteRun).
+        let cloud = services.cloud
+        registry.bindEffect("home.inviteToTeam", unavailable: {
+            HomeMessagingPolicy.peopleUnavailable() ?? (!cloud.isSignedIn ? CloudStrings.signInFirst : cloud.auth.activeTeam.team == nil ? CloudStrings.noTeams : nil)
+        }, effect: { invocation in
+            guard let team = cloud.auth.activeTeam.team else { return .refused(CloudStrings.noTeams) }
+            guard let window = services.windows.active?.window else { return .refused(RefusalStrings.homeNotReady) }
+            return HomeTeamInviteRun(auth: cloud.auth, teamID: team.id, teamName: team.displayName).effect(invocation, over: window)
+        })
+        registry.bind("home.newChief", unavailable: HomeMessagingPolicy.multipleChiefsUnavailable, invoke: { invocation in
             guard let name = invocation["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
                 guard services.home.dock.isClassic else { return openChannelsRoute(HomeDockRoute.newChief, services) { $0.presentNewChief() } }
                 homePage(services)?.presentNewChief()
@@ -70,11 +88,14 @@ extension AppActions {
                 return
             }
             let work = ActionWork {
-                guard let reason = await services.home.archiveChief(chief) else { return nil }
+                guard let reason = await services.home.directory.archiveChiefReason(chief) else { return nil }
                 return ActionWorkFailure(refusal: .unavailable, reason: reason)
             }
-            registry.track(work)
+            registry.trackOrRefuse(work)
         })
+        // The primary Chief (texts to the cmux line reach it): Settings' Primary row and `cmux chief primary`.
+        // action-wait-allow: the account decides (the name may match no Chief); the flag lives only on the account's record
+        registry.bindEffect("home.setPrimaryChief", effect: { invocation in let chief = invocation["chief"]?.stringValue; return .waiting(.network) { await services.home.directory.setPrimaryChiefWork(chief) } })
         registry.bind("home.deleteChief", invoke: { invocation in
             guard let chief = invocation["chief"]?.stringValue, !chief.isEmpty else {
                 registry.refuse(HomeStrings.deleteFailed)
@@ -84,7 +105,7 @@ extension AppActions {
                 guard let reason = await services.home.deleteChief(chief) else { return nil }
                 return ActionWorkFailure(refusal: .unavailable, reason: reason)
             }
-            registry.track(work)
+            registry.trackOrRefuse(work)
         })
         // Ctrl-Tab / Ctrl-Shift-Tab and Cmd-Shift-] / [ on Home: the next or previous conversation in
         // the list, wrapping as a pane's tabs do; opening it gives its message box the keyboard.
@@ -136,7 +157,7 @@ extension AppActions {
         })
         registry.bind("home.switchView", invoke: { switchHomeView(services, $0) })
         registry.bind("home.openConversation", invoke: { invocation in
-            guard let id = invocation["conversation"]?.stringValue, !id.isEmpty else {
+            guard let id = invocation["conversation"]?.stringValue, !id.isEmpty, ChiefProfilePagePolicy.allowsConversation(ConversationID(id), rows: services.home.homeStore.rows, visible: services.home.visibleHomeRows(services.home.homeStore.rows)) else {
                 registry.refuse(RefusalStrings.homeNotReady)
                 return
             }
@@ -155,6 +176,11 @@ extension AppActions {
     /// The Home page of the active window, shown (nil, refused, when no
     /// window may show it). A run that may not change the view (a socket
     /// run without focus) is told so, not that Home is not ready.
+    /// The active window's Home page (classic, else the docked Home's) holding a New Message draft.
+    static func newMessagePage(_ services: AppServices) -> TopHomePageView? {
+        [services.windows.active?.topPages.views[.home] as? TopHomePageView, HomeDockTab.view(services)?.messages].lazy.compactMap { $0 }.first { $0.newMessage != nil }
+    }
+
     static func homePage(_ services: AppServices) -> TopHomePageView? {
         guard ActionRunScope.viewChangeAllowed() else {
             services.registry.refuse(RefusalStrings.homeNeedsFocus)

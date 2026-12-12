@@ -29,6 +29,7 @@ class FakeHost:
         self.heal = {}  # restarted unit -> callable
         self.step = 0.1  # seconds each command takes
         self.manager_alive = True
+        self.chats = {}  # user -> why their ~/chats is unusable
 
     def now(self):
         return self.t
@@ -75,6 +76,9 @@ class FakeHost:
 
     def linger_users(self):
         return self.linger
+
+    def chats_fault(self, user):
+        return self.chats.get(user.pw_name)
 
     def read_json(self, path):
         return json.loads(self.files[path]) if path in self.files else None
@@ -140,6 +144,32 @@ class HealthTests(unittest.TestCase):
         self.assertRegex(h["checkedAt"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual((h["problems"], h["fixed"]), ([], []))
 
+    def test_an_unusable_chats_folder_is_reported_for_its_user(self):
+        host = FakeHost()
+        host.linger = ["cmux"]
+        self.assertEqual(details(run(host)), [])
+        host.chats["cmux"] = "is writable by its group or others (mode 775)"
+        self.assertEqual(details(run(host)), ["acpmux: cmux's ~/chats is writable by its group or others (mode 775), so session starts there are refused"])
+
+    def test_the_real_host_names_each_chats_folder_fault(self):
+        with tempfile.TemporaryDirectory() as home:
+            user = SimpleNamespace(pw_name="me", pw_uid=os.getuid(), pw_dir=home)
+            real, chats = cmh.Host(), os.path.join(home, "chats")
+            self.assertIsNone(real.chats_fault(user))  # none yet: acpmux makes it
+            os.mkdir(chats, 0o700)
+            os.chmod(chats, 0o775)
+            self.assertEqual(real.chats_fault(user), "is writable by its group or others (mode 775)")
+            os.chmod(chats, 0o755)
+            self.assertIsNone(real.chats_fault(user))
+            self.assertEqual(real.chats_fault(SimpleNamespace(pw_name="other", pw_uid=os.getuid() + 1, pw_dir=home)),
+                             f"is owned by uid {os.getuid()}, not other")
+            os.rename(chats, chats + "-real")
+            os.symlink(chats + "-real", chats)
+            self.assertEqual(real.chats_fault(user), "is a symlink, not a directory")
+            os.unlink(chats)
+            open(chats, "w").close()
+            self.assertEqual(real.chats_fault(user), "is not a directory")
+
     def test_dns_heals_by_restarting_resolved_relinking_and_restarting_tailscaled_when_opted_in(self):
         host = FakeHost()
         host.resolving, host.linked, host.tailscaled = set(), False, True
@@ -169,15 +199,51 @@ class HealthTests(unittest.TestCase):
         restarts = lambda: sum(c == "systemctl restart systemd-resolved.service" for c in host.calls)
         for resolving in (set(), set(), {"github.com"}, set(), set()):
             host.resolving = resolving
-            run(host)
+            run(host, {"dnsRecheckMinutes": 0})
             host.t += 60
         self.assertEqual(restarts(), 0, "a good pass in between starts the count again")
         host.resolving = set()
-        run(host)
+        run(host, {"dnsRecheckMinutes": 0})
         self.assertEqual(restarts(), 1)
         host.t += 60
         run(host, {"dnsFailuresBeforeHeal": 1})
         self.assertEqual(restarts(), 1, "still once per 15 min")
+
+    def test_an_idle_machine_looks_up_only_every_recheck_interval(self):
+        host = FakeHost()
+        lookups = lambda: sum(c.startswith("getent ") for c in host.calls)
+        for _ in range(30):
+            run(host)
+            host.t += 60
+        # 30 passes a minute apart: a lookup on the first pass, then one per 15 min (not one a minute).
+        self.assertEqual(lookups(), 2)
+
+    def test_a_failed_lookup_is_rechecked_every_pass_until_the_heal(self):
+        host = FakeHost()
+        run(host)
+        host.resolving = set()
+        host.t += 15 * 60  # the next due lookup finds DNS broken
+        for _ in range(3):
+            run(host)
+            host.t += 60
+        self.assertEqual(sum(c == "systemctl restart systemd-resolved.service" for c in host.calls), 1)
+
+    def test_the_first_pass_after_a_resume_looks_up_at_once(self):
+        host = FakeHost()
+        run(host)
+        host.t += 60
+        run(host)
+        before = sum(c.startswith("getent ") for c in host.calls)
+        host.t += 240  # paused for 4 min (less than dnsRecheckMinutes): the timer did not run
+        run(host)
+        self.assertGreater(sum(c.startswith("getent ") for c in host.calls), before)
+
+    def test_recheck_zero_looks_up_every_pass(self):
+        host = FakeHost()
+        for _ in range(3):
+            run(host, {"dnsRecheckMinutes": 0})
+            host.t += 60
+        self.assertEqual(sum(c.startswith("getent ") for c in host.calls), 3)
 
     def test_a_heal_that_resolves_every_name_starts_the_count_again(self):
         host = FakeHost()
@@ -318,7 +384,22 @@ class HealthTests(unittest.TestCase):
         host.failed = {"leo": ["acpmux.service"]}
         host.peers = [{"name": f"p{i}", "connected": False, "downSince": None, "error": "x"} for i in range(9)]
         h = run(host)
-        self.assertEqual([p["check"] for p in h["problems"]], ["acpmux", "dns", "disk"] + ["peer"] * 5)
+        self.assertEqual([p["check"] for p in h["problems"]], ["disk", "acpmux", "dns"] + ["peer"] * 5)
+
+    def test_failed_unit_flood_keeps_critical_disk_and_each_other_check_visible(self):
+        host = FakeHost()
+        host.linger, host.start_ok = ["leo"], False
+        host.failed = {"leo": [f"acpmux-{i}.service" for i in range(12)]}
+        host.free, host.avail = 1 * cmh.GB, 0
+        host.resolving = set()
+        host.peers = [{"name": "cosmic-gray", "connected": False, "downSince": None, "error": HANDSHAKE}]
+        h = run(host)
+        self.assertEqual(len(h["problems"]), cmh.MAX_PROBLEMS)
+        self.assertEqual((h["problems"][0]["check"], h["problems"][0]["severity"]), ("disk", "critical"))
+        self.assertTrue({"acpmux", "dns", "disk", "ram", "peer"}.issubset(
+            {p["check"] for p in h["problems"]}))
+        self.assertEqual(h["problems"][1]["check"], "acpmux", "critical stays first under truncation")
+        self.assertEqual(len(host.failed["leo"]), 12, "the failed units were inspected without a successful heal")
 
     def test_fixed_keeps_24_hours_and_at_most_20(self):
         host = FakeHost()

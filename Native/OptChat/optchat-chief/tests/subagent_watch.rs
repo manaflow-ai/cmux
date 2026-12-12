@@ -153,9 +153,17 @@ struct Setup {
 }
 
 fn setup(events: Vec<Value>) -> Setup {
+    setup_with_owner(events, false)
+}
+
+fn setup_with_owner(events: Vec<Value>, connected: bool) -> Setup {
     let sub = Arc::new(Mutex::new(events));
     let mut h = Harness::new(script(sub));
     h.agents.hold(true);
+    // Connect before spawning: a later reconnect also reconciles the child.
+    if connected {
+        h.connect();
+    }
     let traces = h.dir.path().join("traces");
     h.brain
         .set_trace(optchat_chief::trace::Trace::open(&traces, false).unwrap());
@@ -224,6 +232,19 @@ impl Setup {
                 action,
                 id: Some("a1".into()),
                 message,
+                ..ControlCall::default()
+            })
+        })
+        .unwrap()
+    }
+
+    /// `control <action>` with no id (the summary).
+    fn control_all(&mut self, action: &str) -> String {
+        let a = self.sp.clone();
+        let action = action.to_owned();
+        run(&mut self.h, move || {
+            a.control(ControlCall {
+                action,
                 ..ControlCall::default()
             })
         })
@@ -374,6 +395,36 @@ fn status_names_the_task_the_work_and_the_pushes() {
 }
 
 #[test]
+fn the_summary_reads_the_same_heartbeats_as_per_id_status() {
+    // 2026-11-27 13:30 PT (acp-chief-issues.md): `control status` with no id marked all 10 subagents
+    // [stalled] while per-id status showed them running-tool, a heartbeat under 30 s ago. The summary read
+    // each watch as the last per-id read (or tick) left it, never folding in the events since.
+    let t0 = now_ms();
+    let mut s = setup(vec![
+        prompt("optchat-sub:a1", t0),
+        started(t0),
+        bash("t", "cargo test -p optchat-chief", t0 + 1000),
+        beat("t", t0 + 60_000),
+    ]);
+    s.at(t0 + 70_000);
+    // A per-id read makes the watch, as a tick does.
+    let first = s.control("status", None);
+    assert!(first.contains("[running-tool]"), "{first}");
+    // The tool beats on every 30 s for 40 minutes, well past STALL_AFTER since that read.
+    let beats: Vec<Value> = (1..=80)
+        .map(|i| beat("t", t0 + 60_000 + i * 30_000))
+        .collect();
+    s.h.agents.append_events(&s.session, beats);
+    s.at(t0 + 60_000 + 80 * 30_000 + 5_000);
+    let summary = s.control_all("status");
+    assert!(summary.contains("a1 [running-tool]"), "{summary}");
+    assert!(summary.contains("1 running-tool"), "{summary}");
+    assert!(!summary.contains("stalled"), "{summary}");
+    let one = s.control("status", None);
+    assert!(one.contains("[running-tool]"), "{one}");
+}
+
+#[test]
 fn an_idle_session_without_a_turn_end_is_done_not_at_work() {
     // a51, a60, a62: idle in acpmux for 15 h, "running" for the host.
     let t0 = now_ms();
@@ -471,4 +522,36 @@ fn an_ack_to_a_chief_tell_is_quiet() {
         "{sub:?}"
     );
     assert!(sub.stopped, "an ack starts no Chief turn");
+}
+
+#[test]
+fn a_stopped_report_stays_quiet_in_home() {
+    let t0 = now_ms();
+    let mut s = setup_with_owner(
+        vec![
+            prompt("optchat-sub:a1", t0),
+            started(t0),
+            say("Partial work before cancellation.", t0 + 1000),
+            json!({"dir": "mux", "kind": "turn_end", "at": t0 + 2000, "msg": {"stopReason": "cancelled"}}),
+        ],
+        true,
+    );
+    s.idle();
+    s.at(t0 + 10 * MIN);
+    s.tick();
+    assert!(s.sub().stopped, "the cancellation was observed");
+    assert!(s.h.brain.state().pending_reports.is_empty());
+    assert!(
+        s.h.owner
+            .lock()
+            .unwrap()
+            .run_steps
+            .iter()
+            .all(|(_, run, _)| {
+                !run["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("reports:"))
+            }),
+        "a stopped report stays quiet in Home"
+    );
 }

@@ -1,3 +1,4 @@
+import CmuxEgress
 import Foundation
 
 /// Where a path that a reply names is, for its chip (decision D4). The path is untrusted reply
@@ -36,7 +37,7 @@ nonisolated struct AgentPaneReplyPaths {
     init(roots: [String], imageRoots: [String] = [], home: String = NSHomeDirectory(), base: String?) {
         self.roots = roots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
         self.imageRoots = imageRoots.compactMap(AcpmuxPathPolicy.canonical).filter { $0 != "/" }
-        self.home = AcpmuxPathPolicy.canonical(home) ?? home
+        self.home = AcpmuxPathPolicy.stableCanonical(home) ?? home
         self.base = base
     }
 
@@ -58,7 +59,7 @@ nonisolated struct AgentPaneReplyPaths {
     /// ``AgentPaneModel/sessionRoots()``'s rule), and for images and videos also the chat's folder
     /// (the session's, else the workspace's), `/tmp` and home.
     init(_ scope: Scope) {
-        let home = AcpmuxPathPolicy.canonical(NSHomeDirectory()) ?? NSHomeDirectory()
+        let home = AcpmuxPathPolicy.stableCanonical(NSHomeDirectory()) ?? NSHomeDirectory()
         let session = scope.session.flatMap(AcpmuxPathPolicy.canonical).flatMap { $0 != "/" && $0 != home ? $0 : nil }
         let base = session ?? scope.primary.resolve()
         guard scope.local else {
@@ -78,7 +79,7 @@ nonisolated struct AgentPaneReplyPaths {
 
     static func isImagePath(_ text: String) -> Bool {
         guard let path = imagePath(text) else { return false }
-        return imageExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
+        return imageExtensions.contains((path as NSString).pathExtension.lowercased())
     }
 
     /// The local path spelling of an image token, with URL decoration removed. Non-local file
@@ -94,17 +95,35 @@ nonisolated struct AgentPaneReplyPaths {
     }
 
     /// Folders under the home folder that hold credentials, and file names that are secrets. A
-    /// path in one of them, or a name that matches, is never a chip (D4).
-    static let deniedFolders = [".ssh", ".gnupg", "Library/Keychains", ".aws", ".config/gh"]
+    /// path in one of them, or a name that matches, is never a chip (D4). The shared rule's
+    /// (CmuxEgress `WebMedia`, schemas/web-media/policy.json `local`), the Chief pane's too.
+    static let deniedFolders = WebMedia.deniedFolders
 
-    static func isDeniedName(_ name: String) -> Bool {
-        let lower = name.lowercased()
-        return lower.hasSuffix(".pem") || lower.hasSuffix(".key") || lower.hasPrefix(".env")
-    }
+    static func isDeniedName(_ name: String) -> Bool { WebMedia.isDeniedName(name) }
 
     /// The absolute path `text` names, before symlinks: `~/` from home, a relative path from
     /// ``base``, `file://` URLs decoded, `..` and `.` removed. Nil for text that is not a path.
-    func expanded(_ text: String) -> String? {
+    func expanded(_ text: String) -> String? { Self.expand(text, home: home, base: base, onThisMac: true) }
+
+    /// The absolute path a Cloud chat's reply names on its machine (cx-k21v): a relative path from
+    /// the chat's folder there (`cwd`), `file://` URLs decoded, `..` and `.` removed, by spelling
+    /// alone. This Mac's disk is never asked, and `~/` (that machine's home is not known here) is
+    /// not a path. Nil for text that is not one.
+    static func machinePath(_ text: String, cwd: String?) -> String? {
+        expand(text, home: nil, base: cwd, onThisMac: false)
+    }
+
+    /// Whether a path of another machine is on the deny list, by its spelling: a secret's name, or
+    /// a credentials folder (``deniedFolders``) anywhere in it, as that machine's home is not known.
+    static func isDeniedOnMachine(_ path: String) -> Bool {
+        if isDeniedName((path as NSString).lastPathComponent) { return true }
+        let spelled = path + "/"
+        return deniedFolders.contains { spelled.contains("/" + $0 + "/") }
+    }
+
+    /// ``expanded(_:)``'s rule. `home` nil: `~` names no path. `onThisMac` false: the URL is made
+    /// with no look at this Mac's disk (a plain `fileURLWithPath` checks whether a folder is there).
+    private static func expand(_ text: String, home: String?, base: String?, onThisMac: Bool) -> String? {
         guard !text.isEmpty, text.utf8.count <= Self.maximumLength, !text.utf8.contains(0) else { return nil }
         var path = text
         if path.lowercased().hasPrefix("file://") {
@@ -117,12 +136,14 @@ nonisolated struct AgentPaneReplyPaths {
             path = path.split(maxSplits: 1, whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init) ?? path
         }
         if path == "~" || path.hasPrefix("~/") {
+            guard let home else { return nil }
             path = home + path.dropFirst()
         } else if !path.hasPrefix("/") {
             guard let base, base.hasPrefix("/") else { return nil }
             path = base + "/" + path
         }
-        return URL(fileURLWithPath: path).standardizedFileURL.path
+        let url = onThisMac ? URL(fileURLWithPath: path) : URL(fileURLWithPath: path, isDirectory: false)
+        return url.standardizedFileURL.path
     }
 
     /// Whether `path` (absolute) is on the deny list, by its spelling.
@@ -184,11 +205,12 @@ nonisolated struct AgentPaneReplyPaths {
     }
 
     /// Movies AVFoundation reads (``AgentPaneVideoInfo``); the page's `isVideoAttachment` names the same.
-    static let videoExtensions: Set<String> = ["mov", "mp4", "m4v"]
+    /// The shared rule's (``WebMedia/localVideoExtensions``), which the Chief pane plays by too.
+    static let videoExtensions = WebMedia.localVideoExtensions
 
     static func isVideoPath(_ text: String) -> Bool {
         guard let path = imagePath(text) else { return false }
-        return videoExtensions.contains(URL(fileURLWithPath: path).pathExtension.lowercased())
+        return videoExtensions.contains((path as NSString).pathExtension.lowercased())
     }
 
     /// Resolves a video an attachment names (its poster and Quick Look) with the image roots: a
@@ -196,5 +218,15 @@ nonisolated struct AgentPaneReplyPaths {
     func resolveVideo(_ text: String) -> Resolved? {
         guard Self.isVideoPath(text) else { return nil }
         return resolve(text, inside: roots + imageRoots)
+    }
+
+    /// Resolves a path a reply names the way the pane shows it: an image with ``resolveImage(_:)``, a
+    /// video with ``resolveVideo(_:)`` (it plays from there), anything else inside the roots. One
+    /// answer for `link.inspect`'s place, Open, Reveal and a drag, so a chip the page draws as
+    /// inside never opens as outside.
+    func resolveShown(_ text: String) -> Resolved? {
+        if Self.isImagePath(text) { return resolveImage(text) }
+        if Self.isVideoPath(text) { return resolveVideo(text) }
+        return resolve(text)
     }
 }

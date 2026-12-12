@@ -9,7 +9,7 @@ import CmuxNextCompat
 /// The strip is wider than the line and lies across the edge (`SidebarResizeBand`), so the
 /// container mounts it in its superview: inside the container AppKit would clip the outer part
 /// out of hit testing, cursor rects and hover (u2255).
-final class SidebarResizeHandle: NSView {
+final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     enum Phase {
         case began
         case changed(CGFloat)
@@ -23,6 +23,10 @@ final class SidebarResizeHandle: NSView {
     private var pointerHover: PointerHover?
     private var startX: CGFloat = 0
     private let line = CALayer()
+    /// The wallpaper's rim light along the edge (`appearance.wallpaperLighting`, ``WallpaperRimLayer``).
+    private lazy var wallpaperRim = WallpaperRimLayer(host: self)
+    /// The accent band on the edge while hovered or dragged (`DividerGlowBand`).
+    let glow = DividerGlowBand()
 
     /// Width of the line at rest (`sidebar.border`); 0 shows it only on
     /// hover or while dragging.
@@ -39,11 +43,38 @@ final class SidebarResizeHandle: NSView {
         }
     }
 
+    /// In a curved-card window, the top of the card: the root supplies this y coordinate after layout;
+    /// flat styles leave it at zero. A resting border line (`sidebar.border`) runs the whole edge
+    /// whatever it says (``updateLineFrame()``).
+    var lineMinY: CGFloat = 0 {
+        didSet {
+            guard lineMinY != oldValue else { return }
+            needsLayout = true
+            updateLineFrame()
+        }
+    }
+
+    /// The line's frame after layout, exposed for geometry tests without exposing its layer.
+    var drawnLineFrame: CGRect { line.frame }
+
+    /// The line frame for the current bounds and metrics, valid before `layout()` updates the layer.
+    var resolvedLineFrame: CGRect { resolvedLineFrame(restingWidth: restingLineWidth) }
+
+    func resolvedLineFrame(restingWidth: CGFloat) -> CGRect {
+        let width = restingWidth > 0 ? restingWidth : Metrics.lineWidth(Metrics.dividerThickness)
+        let minY = restingWidth > 0 ? 0 : min(max(0, lineMinY), bounds.height)
+        return CGRect(x: edgeOffset - width / 2, y: minY, width: width, height: bounds.height - minY)
+    }
+
     /// The hairline shows at rest when the sidebar border is on, else only
     /// on hover or while dragging, and never as hover feedback beside the
-    /// curved main pane: the card's edge is the seam there. The hit area and
-    /// the resize cursor stay.
-    var isLineVisible: Bool { restingLineWidth > 0 || ((isHovered || isDragging) && !Metrics.mainPaneCurved) }
+    /// curved main pane: the card's edge is the seam there, and the glow
+    /// (``glow``) marks the hover. The hit area and the resize cursor stay.
+    /// In the rounded shell (`CornerFlush.isShellActive`) no line or glow is drawn.
+    var isLineVisible: Bool {
+        guard !CornerFlush.isShellActive else { return false }
+        return restingLineWidth > 0 || ((isHovered || isDragging) && !Metrics.cardEdgeIsSidebarSeam)
+    }
 
     /// The drawn width: the border's, else the divider hairline.
     var lineWidth: CGFloat { restingLineWidth > 0 ? restingLineWidth : Metrics.lineWidth(Metrics.dividerThickness) }
@@ -53,6 +84,8 @@ final class SidebarResizeHandle: NSView {
         wantsLayer = true
         line.opacity = 0
         layer?.addSublayer(line)
+        layer?.addSublayer(wallpaperRim)
+        layer?.addSublayer(glow.layer)
         setAccessibilityElement(true)
         setAccessibilityRole(.splitter)
         setAccessibilityLabel(Strings.resize)
@@ -63,21 +96,35 @@ final class SidebarResizeHandle: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    private static var resizeCursor: NSCursor {
+        if #available(macOS 15, *) { return .columnResize }
+        return .resizeLeftRight
+    }
+
     override func resetCursorRects() {
-        if #available(macOS 15, *) {
-            addCursorRect(bounds, cursor: .columnResize)
-        } else {
-            addCursorRect(bounds, cursor: .resizeLeftRight)
-        }
+        addCursorRect(bounds, cursor: Self.resizeCursor)
     }
 
     override func layout() {
         super.layout()
+        updateLine()
+        updateLineFrame()
+    }
+
+    private func updateLineFrame() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let width = lineWidth
-        line.frame = CGRect(x: edgeOffset - width / 2, y: 0, width: width, height: bounds.height)
+        let frame = resolvedLineFrame
+        let width = frame.width
+        line.frame = frame
+        let suppressLine = CornerFlush.isShellActive
+        wallpaperRim.isHidden = suppressLine
         CATransaction.commit()
+        // The glow runs the whole edge, also where the line keeps to the titlebar band beside the card.
+        glow.place(along: CGRect(x: line.frame.minX, y: 0, width: width, height: bounds.height), vertical: true)
+        if !suppressLine {
+            wallpaperRim.place(CGRect(x: line.frame.minX, y: 0, width: max(1, width), height: bounds.height), cornerRadius: 0, lineWidth: max(1, width))
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -87,6 +134,7 @@ final class SidebarResizeHandle: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        ResizeBands.register(self) // the band has priority over any scroller's knob under it
         applyLineTheme()
     }
 
@@ -94,7 +142,8 @@ final class SidebarResizeHandle: NSView {
     /// (`Palette.separator`, `Metrics.lineWidth`): a borders change repaints
     /// here, and the relayout picks up the width.
     private func applyLineTheme() {
-        performWithTheme { line.backgroundColor = Palette.separator.cgColor }
+        performWithTheme { line.backgroundColor = (Palette.surfaceOverride(.splitDivider) ?? Palette.chromeDivider).cgColor }
+        glow.applyTheme(self)
         needsLayout = true
     }
 
@@ -115,12 +164,25 @@ final class SidebarResizeHandle: NSView {
         pointerHover?.refresh()
     }
 
+    /// Removed mid-drag: the release never arrives here, so the drag (and its band) ends now.
+    override func viewWillMove(toSuperview newSuperview: NSView?) {
+        super.viewWillMove(toSuperview: newSuperview)
+        if newSuperview == nil { isDragging = false }
+    }
+
     override func viewDidUnhide() {
         super.viewDidUnhide()
         pointerHover?.refresh()
     }
 
+    func refreshStyle() {
+        updateLine()
+        updateLineFrame()
+    }
+
     private func updateLine() {
+        // Hover and drag light it in every style, except in the rounded shell where the resize edge stays invisible.
+        glow.set(CornerFlush.isShellActive ? .rest : (isDragging ? .dragging : isHovered ? .hovered : .rest))
         let target: Float = isLineVisible ? 1 : 0
         guard line.opacity != target else { return }
         Motion.sidebar.set(line, "opacity", to: target, fade: .hover)

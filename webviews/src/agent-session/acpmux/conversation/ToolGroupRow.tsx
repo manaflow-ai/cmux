@@ -1,22 +1,45 @@
 // Consecutive calls of one kind under one line ("Ran 3 commands", "Read 4 files", "Edited
-// App.tsx +12 -3") over the calls on a tree guide: commands as command rows, edits as their
-// diffs, reads and searches as their own rows, and a thought between two calls in its place.
-import { useFindReveal } from "./chatFind";
-import { useId, useMemo, type ReactNode } from "react";
+// App.tsx +12 -3"). Opened, commands, reads and searches list as Claude Code desktop lists a run's
+// steps: one bordered, rounded group, the thought that led into the run first as its full text,
+// then one row per step (a call's one-line summary, a later thought cut to one line), each with
+// its disclosure right after its words, hairlines between them. Edits keep their diffs on a tree
+// guide.
+import { FindReveal, foldFind, useFindReveal } from "./chatFind";
+import { memo, useContext, useId, useMemo, useRef, type ReactNode } from "react";
 import { toolFiles } from "../diff";
 import type { AcpmuxActivity } from "../model";
 import { CommandRow } from "./CommandRow";
+import { EditCounts } from "./EditCounts";
+import { useEditTotals } from "./editCountsModel";
+import { FailedCount } from "./FailedCount";
 import { EditDiff } from "./EditDiff";
-import { ThoughtRow } from "./ThoughtRow";
+import { StepThought, ThoughtRow } from "./ThoughtRow";
 import { ToolRow } from "./ToolRow";
-import { ChevronRight, Magnifier, OpenBook, Pencil, Spinner, TerminalSquare } from "./icons";
-import { groupCalls, isFailed, isRunning, toolGroupLabel, type ToolGroupKind } from "./toolGroups";
+import { Magnifier, OpenBook, Pencil, TerminalSquare } from "./icons";
+import { isQuietThought, isThought } from "./thoughts";
+import { countsFailed, groupCalls, isRunning, toolGroupLabel, type ToolGroupKind } from "./toolGroups";
+import { RunScroll } from "./RunScroll";
+import { ShimmerEnabledContext } from "./shimmerEnabledContext";
 import { useT } from "../i18n";
-import { useTranscriptDisclosure } from "./transcriptDisclosure";
+import {
+  callDisclosureKeys,
+  FoldPin,
+  useFoldPin,
+  useTranscriptDisclosure,
+  useTranscriptViewContext,
+} from "./transcriptDisclosureModel";
 import { useAnchoredCollapse } from "./useAnchoredCollapse";
-import { WriteLabel, writeCall } from "./WriteLabel";
+import { scrollListTo } from "./motionOwner";
+import { WriteLabel } from "./WriteLabel";
+import { writeCall } from "./writeLabelModel";
+import { ToolLabel } from "./ToolVerb";
+import { Tick } from "../subagents/trayMotion";
 import { toolFailure } from "./toolFailure";
-import { failureWord, InlineFailureCause, ToolFailureCause } from "./ToolFailureCause";
+import { InlineFailureCause, ToolFailureCause } from "./ToolFailureCause";
+import { failureWord, InStep } from "./toolFailureCauseModel";
+import { stepProbe, sameList } from "./toolGroupRowModel";
+import { DisclosureChevron } from "./DisclosureChevron";
+import { useRevealPins, useStepWindow, windowedSteps } from "./stepWindow";
 
 function groupIcon(kind: ToolGroupKind): ReactNode {
   switch (kind) {
@@ -25,149 +48,411 @@ function groupIcon(kind: ToolGroupKind): ReactNode {
     case "reads":
       return <OpenBook />;
     case "edits":
-      return <Pencil size={16} strokeWidth={1.1} />;
+      return <Pencil size={16} />;
     case "searches":
       return <Magnifier />;
   }
 }
 
-/// How many of a group's latest calls show under its open line; the earlier ones wait behind
-/// "+K more", so a long run stays dense (one line per call) without hiding what just ran.
-export const GROUP_TAIL = 5;
+/// One drawn step of an opened group: the call or thought at `at` in the group's items, and a
+/// thought's number among the group's thoughts (-1 for a call), which names it wherever it draws.
+type StepEntry = { at: number; key: string; thought: number };
 
-/// Where a group's shown tail starts: at its GROUP_TAIL-th call from the end, or 0 when it has no
-/// more calls than that.
-export function tailStart(items: readonly AcpmuxActivity[]): number {
-  let calls = 0;
-  for (let index = items.length - 1; index >= 0; index -= 1)
-    if (items[index]!.tool && ++calls === GROUP_TAIL) return groupCalls(items).length > GROUP_TAIL ? index : 0;
-  return 0;
+/// The group's step entries, rebuilt only when its shape changes (a call or thought joins, or one
+/// takes another's place), never when a call already listed streams output: the transcript replaces
+/// only that call's activity, so the entries, keyed by tool id and place, stay as they were.
+function useStepEntries(items: readonly AcpmuxActivity[]): StepEntry[] {
+  const last = useRef<StepEntriesMemo["current"]>(undefined);
+  return useKeptStepEntries(last, items);
+}
+
+/// The last items and their entries, kept across renders (`useStepEntries`).
+type StepEntriesMemo = { current: { items: readonly AcpmuxActivity[]; entries: StepEntry[] } | undefined };
+
+/// A hook of its own, the memo read in a plain function: a hook that reads its ref during render
+/// (or counts with `++` in a closure) stays out of the React Compiler.
+function useKeptStepEntries(last: StepEntriesMemo, items: readonly AcpmuxActivity[]): StepEntry[] {
+  return keptStepEntries(last, items);
+}
+
+function keptStepEntries(last: StepEntriesMemo, items: readonly AcpmuxActivity[]): StepEntry[] {
+  const prior = last.current;
+  if (
+    prior &&
+    prior.items.length === items.length &&
+    items.every((item, at) => {
+      const before = prior.items[at]!;
+      return item === before || (item.tool ? item.tool.id === before.tool?.id : !before.tool);
+    })
+  ) {
+    last.current = { items, entries: prior.entries };
+    return prior.entries;
+  }
+  stepProbe.build?.();
+  let thoughts = 0;
+  const seen = new Set<string>();
+  const entries = items.map((item, at) => {
+    if (!item.tool) return { at, key: `thought:${thoughts}`, thought: thoughts++ };
+    // A call id seen twice (a child that reused it) keeps two rows apart by place.
+    const id = item.tool.id;
+    const key = id && !seen.has(id) ? `call:${id}` : `call:${id}:${at}`;
+    if (id) seen.add(id);
+    return { at, key, thought: -1 };
+  });
+  last.current = { items, entries };
+  return entries;
+}
+
+type EntryNode = { kind: ToolGroupKind; key: string | number; node: ReactNode };
+const entryCache = new WeakMap<AcpmuxActivity, EntryNode>();
+
+/// An edits group's item rows (commands, reads and searches draw as Steps), one element per item,
+/// kept by item identity. direct.ts and childRows.ts
+/// replace only the item a chunk changed, so an unchanged item keeps its element and React skips
+/// its row: a streamed chunk renders only the changed call, never its siblings, and no sibling
+/// output or thought is parsed again. The pass is an identity check per item, with no element,
+/// render or parse for an unchanged one. It is the walk React makes over the children anyway,
+/// and it notices a delayed update to any earlier call, not only the tail. Items are immutable
+/// snapshots, so an entry lives exactly as long as its item (a WeakMap, no cleanup needed).
+function entryNodes(
+  items: readonly AcpmuxActivity[],
+  kind: ToolGroupKind,
+  thoughtId: (n: number) => string,
+): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let thoughts = 0;
+  for (let at = 0; at < items.length; at += 1) {
+    const item = items[at]!;
+    // A thought's stable ordinal keeps its choice when more calls append to the group.
+    const key = item.tool ? item.tool.id || at : thoughtId(thoughts++);
+    let entry = entryCache.get(item);
+    if (entry?.kind !== kind || entry.key !== key) {
+      const node = !item.tool ? (
+        <ThoughtRow key={key} id={key as string} item={item} />
+      ) : kind === "commands" ? (
+        <CommandRow key={key} item={item} />
+      ) : (
+        <ToolRow key={key} item={item} />
+      );
+      entry = { kind, key, node };
+      entryCache.set(item, entry);
+    }
+    nodes.push(entry.node);
+  }
+  return nodes;
+}
+
+/// Two drawings of one thought say the same: the transcript merges consecutive thoughts into a new
+/// object on each update (thoughts.ts mergeThoughts), so a thought is compared by what it shows.
+const sameThought = (a: AcpmuxActivity, b: AcpmuxActivity) =>
+  a.text === b.text && a.startedAt === b.startedAt && a.endedAt === b.endedAt;
+
+/// One step row between the group's hairlines. Memoized on its activity, so a call streaming its
+/// output draws again alone and its siblings stay as they were.
+const Step = memo(
+  function Step({
+    item,
+    commands,
+    thoughtId,
+    lead,
+    probeKey,
+  }: {
+    item: AcpmuxActivity;
+    commands: boolean;
+    thoughtId: string;
+    lead: boolean;
+    probeKey: string;
+  }) {
+    stepProbe.render?.(probeKey);
+    if (!item.tool && isQuietThought(item)) return null;
+    return (
+      <div
+        className={item.tool ? "cv-step" : lead ? "cv-step is-thought is-lead" : "cv-step is-thought"}
+        data-step={probeKey}
+        data-step-call={item.tool?.id}
+      >
+        {item.tool ? (
+          commands ? (
+            <CommandRow item={item} />
+          ) : (
+            <ToolRow item={item} />
+          )
+        ) : (
+          <StepThought id={thoughtId} item={item} lead={lead} />
+        )}
+      </div>
+    );
+  },
+  (a, b) =>
+    a.commands === b.commands &&
+    a.thoughtId === b.thoughtId &&
+    a.lead === b.lead &&
+    a.probeKey === b.probeKey &&
+    (a.item === b.item || (!a.item.tool && !b.item.tool && sameThought(a.item, b.item))),
+);
+
+/// An opened run's step rows, windowed (stepWindow.ts): the steps in the run's view and a view's worth
+/// over and under it draw, and a box as tall as the steps it stands for takes each stretch not drawn,
+/// so the run is as tall as with every step drawn and a scroll lands where it would. A click that
+/// opens a long run draws a window's worth in its frame at any length (Leo, 2026-11-06: "The tool
+/// call expansion, when it has several tool calls, I think sometimes it lags a bit"), and a scroll
+/// draws only the steps it brings in. A step taller or shorter than its box moves only what is under
+/// it, or, above the view, the view's offset with it, so nothing in view moves. Find's match, the
+/// focused step and a selection's ends stay drawn wherever the view is.
+function StepList({
+  id,
+  disclosureKey,
+  entries,
+  items,
+  kind,
+  thoughtId,
+}: {
+  id: string;
+  disclosureKey: string;
+  entries: readonly StepEntry[];
+  items: readonly AcpmuxActivity[];
+  kind: ToolGroupKind;
+  thoughtId: (n: number) => string;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  // A new array only when the entries are (a step joins or takes another's place), never per chunk.
+  const keys = useMemo(() => entries.map((entry) => entry.key), [entries]);
+  const pieces = useStepWindow({
+    list,
+    keys,
+    // Read while this render builds the window (useStepWindow `rebuild`), so this render's items are the latest.
+    quiet: (at) => {
+      const item = items[at];
+      return Boolean(item && !item.tool && isQuietThought(item));
+    },
+    pinned: useRevealPins(items),
+  });
+  return (
+    <div
+      ref={list}
+      className="cv-tool-group is-flat cv-steps"
+      id={id}
+      data-kind={kind}
+      data-tool-group-items={disclosureKey}
+    >
+      {/* Every call here is a step: a failure reads as one plain line (InStep). */}
+      {/* A background command is a step like any other, its words shimmering while it runs;
+          no line under the steps counts them (Leo, 2026-11-06: "why doesn't it just show it
+          normally like the other ones?"). */}
+      <InStep.Provider value>
+        {windowedSteps(pieces, (from, to) =>
+          entries
+            .slice(from, to)
+            .map(({ at, key, thought }) => (
+              <Step
+                key={thought < 0 ? key : thoughtId(thought)}
+                probeKey={key}
+                item={items[at]!}
+                commands={kind === "commands"}
+                thoughtId={thought < 0 ? "" : thoughtId(thought)}
+                lead={at === 0 && thought === 0}
+              />
+            )),
+        )}
+      </InStep.Provider>
+    </div>
+  );
 }
 
 /// Commands, reads and searches open by default, one row per call, as the Codex and Claude Code
 /// desktop apps list them; edits stay closed, since each opens to its whole diff. A finished run
 /// that is this one group (`folded`: text followed it) stays closed too, one summary line between
 /// the paragraphs ("Ran 3 commands"), as the Codex app folds finished work. The glyph turns while
-/// any call runs.
-export function ToolGroupRow({
-  kind,
-  items,
-  disclosureKey,
-  folded = false,
-  thoughtId = (n) => `${disclosureKey}:thought:${n}`,
-}: {
+type GroupProps = {
   kind: ToolGroupKind;
   items: readonly AcpmuxActivity[];
   disclosureKey: string;
   folded?: boolean;
+  /// The key of the run line this group's line takes the place of (TurnRows.tsx): opened, it opens this.
+  inherits?: readonly string[];
+  /// The key of the run line this group's line takes the place of: closed by the reader, it closes this.
+  closedBy?: readonly string[];
+  foldId?: number;
+  onLoadFold?: (fold: number) => Promise<void>;
+  /** Original single-call title, revealed when Find matches a path the summary shortens. */
+  findTitle?: string;
   /// The id of the group's n-th thought (TurnRows.tsx `thoughtIds`): the same one the thought had
   /// drawn on its own before a call joined it to this group.
   thoughtId?: (n: number) => string;
-}) {
+};
+
+/// A group's line shows the same: its items the same objects (the transcript replaces only the call a
+/// chunk changed, direct.ts), the same links, and thought ids that name the same thoughts (TurnRows.tsx
+/// makes a new `thoughtId` each draw over one row id and count, so the first id says which).
+const sameGroup = (a: GroupProps, b: GroupProps): boolean =>
+  a.kind === b.kind &&
+  a.disclosureKey === b.disclosureKey &&
+  a.folded === b.folded &&
+  a.findTitle === b.findTitle &&
+  a.foldId === b.foldId &&
+  a.onLoadFold === b.onLoadFold &&
+  sameList(a.items, b.items) &&
+  sameList(a.inherits, b.inherits) &&
+  sameList(a.closedBy, b.closedBy) &&
+  (a.thoughtId === b.thoughtId ||
+    (a.thoughtId !== undefined && b.thoughtId !== undefined && a.thoughtId(0) === b.thoughtId(0)));
+
+/// Commands, reads and searches open by default, one row per call, as the Codex and Claude Code
+/// desktop apps list them; edits stay closed, since each opens to its whole diff. A finished run
+/// that is this one group (`folded`: text followed it) stays closed too, one summary line between
+/// the paragraphs ("Ran 3 commands"), as the Codex app folds finished work. The glyph turns while
+/// any call runs. Memoized on what it shows (`sameGroup`), so a chunk streamed to another group in
+/// the row draws this one again never.
+export const ToolGroupRow = memo(function ToolGroupRow({
+  kind,
+  items,
+  disclosureKey,
+  folded = false,
+  findTitle,
+  inherits,
+  closedBy,
+  foldId,
+  onLoadFold,
+  thoughtId: thoughtIdOf,
+}: GroupProps) {
+  // Not a default parameter: the React Compiler cannot compile a default that is an arrow.
+  const thoughtId = thoughtIdOf ?? ((n: number) => `${disclosureKey}:thought:${n}`);
   const t = useT();
-  const [open, setOpen] = useTranscriptDisclosure(disclosureKey, kind !== "edits" && !folded);
-  const [all, setAll] = useTranscriptDisclosure(`${disclosureKey}:all`);
+  const reveal = useContext(FindReveal);
+  const showFindTitle = Boolean(findTitle && reveal?.needle && foldFind(findTitle).includes(reveal.needle));
+  // The Verbose transcript view opens every group, edits included. Thinking opens a group that
+  // holds a thought, so the thought it opens is on screen.
+  const thinking = useTranscriptViewContext() === "thinking";
+  const holdsThought = useMemo(() => thinking && items.some(isThought), [thinking, items]);
+  // A call in the group the reader opened, before or after it was grouped, keeps the group open when
+  // its run finishes; a choice inside the group pins it (`pin`).
+  const members = useMemo(() => callDisclosureKeys(items), [items]);
+  // Its thoughts' ids, as `entryNodes` numbers them: closing the group forgets their open choices.
+  const thoughts = items.filter((item) => !item.tool).map((_, n) => thoughtId(n));
+  const [open, setOpen] = useTranscriptDisclosure(disclosureKey, (kind !== "edits" && !folded) || holdsThought, true, {
+    inherits,
+    members,
+    closedBy,
+    thoughts,
+  });
+  const pin = useFoldPin(disclosureKey);
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
-  // The calls behind "+K more", and where the shown tail starts (a thought between two hidden
-  // calls hides with them).
-  const cut = kind === "edits" || all ? 0 : tailStart(items);
-  const hidden = cut ? groupCalls(items.slice(0, cut)).length : 0;
+  // Read off the hook's result once: `ref={fold.headerRef}` makes the compiler treat `fold` as a ref.
+  const { headerRef } = fold;
+  // Find opens the run; its window keeps the steps that hold the match drawn (StepList).
   useFindReveal(items, () => setOpen(true));
-  // A match in a call behind "+K more" shows the whole group.
-  useFindReveal(
-    useMemo(() => items.slice(0, cut), [items, cut]),
-    () => setAll(true),
-  );
-  // Each entry with its place in the whole group: a thought is named by how many thoughts come
-  // before it, which a call appended after it or "+K more" never moves, so its open state stays
-  // with it (ThoughtRow keeps it by `id`), even when one activity shows twice.
-  const shown = useMemo(() => {
-    let thoughts = 0;
-    return items.map((item, at) => ({ item, at, thought: item.tool ? -1 : thoughts++ })).slice(cut);
-  }, [items, cut]);
-  const entryRow = ({ item, thought }: (typeof shown)[number], call: (item: AcpmuxActivity) => ReactNode) =>
-    item.tool ? call(item) : <ThoughtRow key={thoughtId(thought)} id={thoughtId(thought)} item={item} />;
+  // Every step shows, as Claude Code desktop lists a run's: no "+K more" behind the latest few.
+  const entries = useStepEntries(kind === "edits" ? [] : items);
   const detailsId = useId();
   const tools = useMemo(() => groupCalls(items).map((item) => item.tool!), [items]);
   const files = useMemo(() => (kind === "edits" ? toolFiles(tools) : []), [kind, tools]);
   // The line's totals leave out a file a Write rewrote with old contents unknown (model.ts
   // `contentsUnknown`), as the edited-files card does: its written text is not lines added.
-  const counted = useMemo(() => (kind === "edits" ? toolFiles(tools, { known: true }) : []), [kind, tools]);
+  const totals = useEditTotals(items);
   const running = tools.some(isRunning);
-  const failures = tools.filter(isFailed).length;
-  const additions = counted.reduce((sum, file) => sum + file.additions, 0);
-  const deletions = counted.reduce((sum, file) => sum + file.deletions, 0);
+  const failures = tools.filter(countsFailed).length;
   // A lone Write reads as what it wrote, "Wrote notes.md +18", not as an edit (WriteLabel.tsx).
-  const write = kind === "edits" && tools.length === 1 ? writeCall(tools[0]!) : undefined;
+  const single = tools.length === 1 ? tools[0] : undefined;
+  const description = single?.description?.trim() || undefined;
+  const write = kind === "edits" && single && !description ? writeCall(single) : undefined;
   // A group of one call says why it failed as a lone call does (toolFailure.ts); several say how many.
   const failure = useMemo(() => (tools.length === 1 ? toolFailure(tools[0]!) : undefined), [tools]);
   return (
     <>
       <button
         type="button"
-        className={`cv-tool is-toggle${running ? " is-live" : " is-strong"}`}
+        className={`cv-tool is-toggle is-run${running ? " is-live" : " is-strong"}`}
+        data-tool-group={disclosureKey}
         aria-expanded={open}
         aria-controls={open ? detailsId : undefined}
-        ref={fold.headerRef}
-        onClick={fold.toggle}
+        ref={headerRef}
+        onClick={(event) => {
+          // The click itself, so a drag across the line opens nothing (useAnchoredCollapse `deliberateClick`).
+          const opening = !open;
+          if (fold.toggle(event) && opening && foldId !== undefined) void onLoadFold?.(foldId);
+        }}
       >
-        <span className="cv-tool__icon">{running ? <Spinner size={16} /> : groupIcon(kind)}</span>
-        <span className="cv-tool__text" data-find-skip>
-          {write ? (
+        <span className="cv-tool__icon">{groupIcon(kind)}</span>
+        {write ? (
+          <span className="cv-tool__text" data-find-skip>
             <WriteLabel tool={tools[0]!} write={write} t={t} />
-          ) : (
-            <>
-              {toolGroupLabel(
-                t,
-                kind,
-                items,
-                files.map((file) => file.path),
-              )}
-              {counted.length > 0 && (
-                <span className="cv-tool__counts">
-                  <span className="cv-edit-diff__add">+{additions}</span>
-                  <span className="cv-edit-diff__del">-{deletions}</span>
-                </span>
-              )}
-            </>
-          )}
-          {failures > 0 && (
-            <span className="cv-tool__failed">
-              {" "}
-              {failure ? failureWord(t, failure) : t("tools.failedCount", { n: failures })}
+            {failures > 0 && (
+              <span className="cv-tool__failed">
+                {" "}
+                {failure ? failureWord(t, failure) : t("tools.failedCount", { n: failures })}
+              </span>
+            )}
+            <InlineFailureCause failure={failure} />
+          </span>
+        ) : (
+          // The summary cuts with an ellipsis; the totals after it never do (EditCounts.tsx).
+          <span className={totals ? "cv-tool__text has-counts" : "cv-tool__text"} data-find-skip>
+            <span className="cv-tool__summary">
+              {/* The group's line reads as words, "Ran 2 commands", its count never pushed out to the
+                  verb column its calls' rows share (Leo, 2026-10-29: "Why is there space between ran
+                  and two?"). */}
+              {/* A count that grows rolls on its own and new words roll in, on the one text roll
+                  every live label shares (ui/motion/TextRoll.tsx, #56303). */}
+              <ToolLabel whole>
+                <Tick
+                  steadyCounts
+                  text={
+                    description ??
+                    toolGroupLabel(
+                      t,
+                      kind,
+                      items,
+                      files.map((file) => file.path),
+                    )
+                  }
+                />
+              </ToolLabel>
             </span>
-          )}
-          <InlineFailureCause failure={failure} />
-        </span>
-        <ChevronRight
-          size={14}
-          strokeWidth={1.2}
-          className={`cv-tool__chevron cv-rotor${open ? " is-open" : " is-hover"}`}
-        />
+            {totals && <EditCounts totals={totals} zero={kind === "edits"} />}
+            {/* One call says why it failed in a word; several say how many, "(2 failed)", as Claude
+                Code desktop's header does (FailedCount.tsx). */}
+            {failures > 0 && failure ? (
+              <span className="cv-tool__failed"> {failureWord(t, failure)}</span>
+            ) : (
+              <FailedCount n={failures} />
+            )}
+            <InlineFailureCause failure={failure} />
+          </span>
+        )}
+        <DisclosureChevron open={open} />
       </button>
       <ToolFailureCause failure={failure} />
       {fold.present && (
-        <div {...fold.bodyProps}>
-          <div className={kind === "edits" ? "cv-tool-group" : "cv-tool-group is-flat"} id={detailsId}>
-            {hidden > 0 && (
-              <button type="button" className="cv-tool cv-tool-group__more" onClick={() => setAll(true)}>
-                <span className="cv-tool__text">{t("tools.more", { n: hidden })}</span>
-              </button>
-            )}
-            {kind === "commands"
-              ? shown.map((entry) =>
-                  entryRow(entry, (item) => <CommandRow key={item.tool!.id || entry.at} item={item} />),
-                )
-              : [
-                  ...files.map((file) => <EditDiff key={file.path} file={file} />),
-                  // Reads and searches, and edits that carried no diff (a delete, a move), as rows.
-                  ...shown
-                    .filter(({ item }) => !files.length || !item.tool?.diffs?.length)
-                    .map((entry) => entryRow(entry, (item) => <ToolRow key={item.tool!.id || entry.at} item={item} />)),
-                ]}
-          </div>
-        </div>
+        <FoldPin.Provider value={pin}>
+          <ShimmerEnabledContext value={false}>
+            <div {...fold.bodyProps}>
+              {showFindTitle && <pre className="cv-mcp-call__body selectable">{findTitle}</pre>}
+              {kind === "edits" ? (
+                <div className="cv-tool-group" id={detailsId} data-tool-group-items={disclosureKey}>
+                  {!files.length
+                    ? entryNodes(items, kind, thoughtId)
+                    : [
+                        ...files.map((file) => <EditDiff key={file.path} file={file} />),
+                        // Edits that carried no diff (a delete, a move), as rows.
+                        ...entryNodes(items, kind, thoughtId).filter((_, index) => !items[index]!.tool?.diffs?.length),
+                      ]}
+                </div>
+              ) : (
+                <RunScroll running={running}>
+                  <StepList
+                    id={detailsId}
+                    disclosureKey={disclosureKey}
+                    entries={entries}
+                    items={items}
+                    kind={kind}
+                    thoughtId={thoughtId}
+                  />
+                </RunScroll>
+              )}
+            </div>
+          </ShimmerEnabledContext>
+        </FoldPin.Provider>
       )}
     </>
   );
-}
+}, sameGroup);

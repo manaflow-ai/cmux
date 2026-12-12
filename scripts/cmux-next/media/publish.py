@@ -12,7 +12,7 @@ steps' screenshots inline and the rest folded. With no tour output, `--note`
 says why in one line. The comment this used to keep on its own (COMMENT_MARKER)
 is deleted on the first write.
 
-Uploads go through scripts/pr-media.py's contents-API writer, after its
+Uploads go through scripts/pr-media.py's git writer, after its
 privacy check (scripts/ci/pr_media_privacy.py) has passed every file of the
 tour: one refused file uploads none of that tour's media. Nothing is
 posted when the pull request's head has moved past SHA: the newer push's run
@@ -36,13 +36,19 @@ from typing import Any, Callable
 ROOT = Path(__file__).resolve().parents[3]
 COMMENT_MARKER = "<!-- cmux-next:tour-media -->"
 TOURS_DIR = "scripts/cmux-next/media/tours"
-# Frames are taken about every 0.5 s; played at 4 per second the video runs at 2x.
-VIDEO_FPS = 4
-GIF_FPS = 4
-VIDEO_SIZE = (1280, 800)
-# tour.py's MAX_FRAMES: a larger artifact does not make a longer video.
-MAX_FRAMES = 600
+# Native window recordings carry their own timestamps and are encoded at that rate. The still-frame
+# fallback uses the manifest's measured interval. This is the target rate for any downstream reel
+# normalisation; it must never turn a real recording into a four-frame-per-second clip.
+VIDEO_FPS = 60
+# tour.py's FRAME_INTERVAL, for a manifest that names none.
+DEFAULT_FRAME_INTERVAL = 0.5
+# Tours capture at 2x (tour.py checks real 2x pixels), so the video keeps them: at 1280x800 a Retina window
+# was halved and read as low resolution.
+VIDEO_SIZE = (2560, 1600)
+# The GIF's frame rate comes from pr_media.gif_attempts: 50 fps from a 60 Hz recording when it fits, else 30,
+# stepping down width first and then rate until it fits under the inline limit (never above the clip's rate).
 GIF_WIDTHS = (720, 560, 440)
+VIDEO_NAME = "capture.mov"
 TOUR_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 # A step's main-window shot, or one of its other windows (tour.py: <shot>--w<window number>).
 SHOT_PATH = re.compile(r"shots/[0-9]{2}-[a-z0-9-]{1,40}(?:-failed)?(?:--w[0-9]{1,9})?\.png")
@@ -50,6 +56,8 @@ SHOT_PATH = re.compile(r"shots/[0-9]{2}-[a-z0-9-]{1,40}(?:-failed)?(?:--w[0-9]{1
 MAX_WINDOW_SHOTS = 20
 WINDOW_KIND = re.compile(r"[A-Za-z0-9._-]{1,40}")
 STATUS_TEXT = {"ok": "ok", "failed": "**failed**", "unavailable": "unavailable"}
+# An ok step whose shot no `expect` checked (tour.py's `checked`): it ran, but nothing read the screen.
+UNCHECKED_TEXT = "ok, unchecked (no expect)"
 
 
 def load_pr_media() -> Any:
@@ -106,6 +114,8 @@ def clean_step(step: dict[str, Any]) -> dict[str, Any]:
         "detail": str(step.get("detail") or "")[:500],
         "command": str(step.get("command") or "")[:500],
         "shot": step["shot"] if isinstance(step.get("shot"), str) else "",
+        # False when no `expect` checked the step; absent in manifests from before tour.py wrote it.
+        **({"checked": step["checked"]} if isinstance(step.get("checked"), bool) else {}),
         # The step's other windows (floating panels, popovers, sheets), each a shot tour.py wrote.
         "windows": [
             {"shot": window["shot"], "kind": window["kind"] if WINDOW_KIND.fullmatch(str(window.get("kind"))) else "window"}
@@ -126,34 +136,98 @@ def shot_file(directory: Path, shot: Any) -> Path | None:
     return path
 
 
+def input_framerate(manifest: dict[str, Any]) -> str:
+    """ffmpeg's -framerate for the tour's frames: one over the seconds between them, so the video runs in
+    real time. A missing or unreasonable frame_interval falls back to tour.py's default."""
+    interval = manifest.get("frame_interval")
+    if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not 1 / 120 <= interval <= 60:
+        interval = DEFAULT_FRAME_INTERVAL
+    return f"{1 / interval:.6g}"
+
+
+def capture_file(directory: Path, manifest: dict[str, Any]) -> Path | None:
+    """Return tour.py's native window recording when it is a safe local file.
+
+    The manifest is untrusted job output. Keep the publisher inside the tour directory and reject
+    links so a malformed capture cannot make the media job read another artifact.
+    """
+    name = manifest.get("video")
+    if name != VIDEO_NAME or not isinstance(name, str):
+        return None
+    path = directory / name
+    try:
+        if path.is_symlink() or not path.is_file() or path.parent.resolve() != directory.resolve():
+            return None
+    except OSError:
+        return None
+    return path
+
+
+def fit_filter(width: int, height: int) -> str:
+    """ffmpeg filters that put any frame in width x height with nothing blank: the frame scaled to fit (up or
+    down, lanczos), centered on a dimmed, blurred copy of itself scaled to cover. A narrower or smaller frame
+    (a cropped step, another window) stays the same picture, not a strip between white bars."""
+    return (f"split[fit_back][fit_front];"
+            f"[fit_back]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+            f"boxblur=40:2,colorchannelmixer=rr=0.7:gg=0.7:bb=0.7[fit_blur];"
+            f"[fit_front]scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos[fit_pic];"
+            f"[fit_blur][fit_pic]overlay=(W-w)/2:(H-h)/2,setsar=1")
+
+
 def make_video(directory: Path, manifest: dict[str, Any], into: Path, pr_media: Any,
                run: Callable[..., Any] = subprocess.run) -> tuple[Path | None, Path | None]:
-    """(mp4, gif) from the tour's frames; (None, None) with fewer than two frames."""
-    if len(manifest.get("frames") or []) < 2 or not shutil.which("ffmpeg"):
+    """(mp4, gif) from a native recording, or measured-rate still frames."""
+    native = capture_file(directory, manifest)
+    frames = manifest.get("frames") or []
+    if (native is None and len(frames) < 2) or not shutil.which("ffmpeg"):
         return None, None
     mp4 = into / "tour.mp4"
     env = pr_media.tool_env()
-    done = run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-framerate", str(VIDEO_FPS),
-                "-i", str(directory / "frames/frame-%05d.jpg"),
-                "-frames:v", str(MAX_FRAMES),
+    if native is not None:
+        # ScreenCaptureKit writes a window-only MOV at the display's real rate (normally 60 Hz).
+        # Do not add an input -framerate: that would discard its timestamps and create 4 fps video.
+        source = ["-i", str(native)]
+        rate = ["-fps_mode", "passthrough"]
+    else:
+        source = ["-framerate", input_framerate(manifest), "-i",
+                  str(directory / "frames/frame-%05d.jpg")]
+        rate = []
+    done = run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", *source, "-t", "300",
                 # A fixed output size: a frame of another size cannot break the stream.
-                "-vf", f"scale={VIDEO_SIZE[0]}:{VIDEO_SIZE[1]}:force_original_aspect_ratio=decrease,"
-                       f"pad={VIDEO_SIZE[0]}:{VIDEO_SIZE[1]}:(ow-iw)/2:(oh-ih)/2:color=white",
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(mp4)],
+                "-vf", fit_filter(*VIDEO_SIZE),
+                *rate, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(mp4)],
                capture_output=True, text=True, env=env)
     if done.returncode != 0 or not mp4.is_file():
         print(f"warning: no video for {directory.name}: {done.stderr.strip()}", file=sys.stderr)
         return None, None
     gif = into / "tour.gif"
-    for width in GIF_WIDTHS:
-        done = run(pr_media.gif_argv(mp4, gif, GIF_FPS, width), capture_output=True, text=True, env=env)
-        if done.returncode == 0 and gif.is_file() and gif.stat().st_size <= pr_media.INLINE_MAX_BYTES - 512 * 1024:
-            return mp4, gif
+    # The rate is known, so nothing is probed: a native recording runs at the display's rate (a variable-rate
+    # capture's average undercounts it, and must not cap the gif below 30), the still fallback at its measured one.
+    source_rate = float(VIDEO_FPS) if native is not None else float(input_framerate(manifest))
+    # pr-media.py's two passes (the palette into a file, then the frames): memory stays flat however long the tour.
+    palette = into / ".tour.palette.png"
+    try:
+        for fps, width in pr_media.gif_attempts(GIF_WIDTHS, None, source_rate):
+            done = None
+            for argv in pr_media.gif_passes(mp4, palette, gif, fps, width):
+                done = run(argv, capture_output=True, text=True, env=env)
+                if done.returncode != 0:
+                    break
+            if done.returncode == 0 and gif.is_file() \
+                    and gif.stat().st_size <= pr_media.INLINE_MAX_BYTES - 512 * 1024:
+                return mp4, gif
+    finally:
+        palette.unlink(missing_ok=True)
     return mp4, None
 
 
+def unchecked(step: dict[str, Any]) -> bool:
+    """An ok step with a shot that no `expect` checked."""
+    return step.get("status") == "ok" and bool(step.get("shot")) and step.get("checked") is False
+
+
 def step_row(step: dict[str, Any]) -> str:
-    status = STATUS_TEXT.get(step.get("status", ""), "")
+    status = UNCHECKED_TEXT if unchecked(step) else STATUS_TEXT.get(step.get("status", ""), "")
     detail = f": {cell(step['detail'])}" if step.get("detail") else ""
     # A code span cannot hold its own backticks, and inside one nothing else is Markdown.
     one_line = re.sub(r"[\r\n]+", " ", str(step.get("command") or "")).replace("`", "'")
@@ -186,8 +260,9 @@ def step_images(step: dict[str, Any], urls: dict[str, str]) -> str:
 
 def tour_section(manifest: dict[str, Any], urls: dict[str, str]) -> str:
     steps = manifest.get("steps") or []
-    counts = {status: sum(1 for step in steps if step.get("status") == status)
+    counts = {status: sum(1 for step in steps if step.get("status") == status and not unchecked(step))
               for status in ("ok", "failed", "unavailable")}
+    counts["unchecked"] = sum(1 for step in steps if unchecked(step))
     summary = ", ".join(f"{count} {status}" for status, count in counts.items() if count)
     verdict = manifest.get("result")
     verdict_label = {
@@ -265,11 +340,28 @@ def render(sha: str, sections: list[str], run_url: str | None, note: str | None,
     return "\n".join(lines) + "\n"
 
 
+class GitHubQuota(RuntimeError):
+    """GitHub refused a call for quota: the app installation's 5,000/h or a secondary limit."""
+
+
+# 2026-11-24 run 45302736252: head_moved's `gh api pulls/52904` hit "API rate limit exceeded for installation" and
+# the whole media workflow went red on feat-cmux-next, though the tour comment is advisory. Quota refusals skip the
+# comment with a warning; every other error still fails the job.
+QUOTA_MARKERS = ("rate limit exceeded", "secondary rate limit", "abuse detection", "HTTP 429")
+
+
 def gh(args: list[str], stdin: str | None = None) -> str:
     done = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True)
     if done.returncode != 0:
-        raise RuntimeError(f"gh {' '.join(args[:3])}: {done.stderr.strip()}")
+        message = f"gh {' '.join(args[:3])}: {done.stderr.strip()}"
+        if any(m.lower() in done.stderr.lower() for m in QUOTA_MARKERS):
+            raise GitHubQuota(message)
+        raise RuntimeError(message)
     return done.stdout
+
+
+def is_quota(error: BaseException) -> bool:
+    return isinstance(error, GitHubQuota) or any(m.lower() in str(error).lower() for m in QUOTA_MARKERS)
 
 
 def upsert_comment(repo: str, pr: int, body: str) -> None:
@@ -279,6 +371,16 @@ def upsert_comment(repo: str, pr: int, body: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return post(argv)
+    except Exception as error:  # noqa: BLE001 - only quota refusals are swallowed; the rest re-raise
+        if not is_quota(error):
+            raise
+        print(f"::warning::GitHub quota refused the tour media post; no comment this run: {str(error)[:300]}")
+        return 0
+
+
+def post(argv: list[str] | None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--media", type=Path, required=True)
     parser.add_argument("--pr", type=int, required=True)

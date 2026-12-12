@@ -8,8 +8,8 @@ public struct CmuxMobileTypography: Sendable {
     public var screenTitle = Font.headline
     public var sidebarTitle = Font.title2.weight(.semibold)
     public var heroTitle = Font.title.weight(.bold)
-    /// The welcome headline: a quiet serif display line (SPEC 5.2).
-    public var welcomeTitle = Font.system(.title, design: .serif)
+    /// The welcome and first-run headline (SPEC 5.2): SF Pro, never a serif (Aziz 2026-11-18).
+    public var welcomeTitle = Font.title.weight(.semibold)
     /// The "cmux" wordmark beside the chevron at the top of the welcome.
     public var welcomeWordmark = Font.title2.weight(.semibold)
     public var sheetTitle = Font.title3.weight(.semibold)
@@ -205,12 +205,24 @@ public struct CmuxMobileTheme: Sendable {
 
     public var palette: CmuxMobilePalette { CmuxMobilePalette(colors: colors) }
 
+    /// The app's tint (`cmuxMobileTint()`), set at its root (`ShellTabs`), and on a still drawn
+    /// outside it (`StillDrawing`).
+    public var tint: Color { colors.label.color }
+
     public init() {}
 
     public static let standard = CmuxMobileTheme()
 }
 
 extension View {
+    /// The app's tint: `label`, a neutral accent, never the system blue. The app's tabs set it on
+    /// everything under them; a view drawn outside them (a tab's card drawn into a still or lifted
+    /// into a long-press preview) sets it itself, so its controls draw as the page's do (a chat's
+    /// share glyph drew blue in every card picture, Aziz, 2026-12-04).
+    public func cmuxMobileTint() -> some View {
+        tint(CmuxMobileTheme.standard.tint)
+    }
+
     /// Plays `feedback` on `trigger` changes only while haptics are enabled.
     public func cmuxMobileSensoryFeedback<T: Equatable>(_ feedback: SensoryFeedback, trigger: T) -> some View {
         sensoryFeedback(trigger: trigger) { _, _ in

@@ -12,18 +12,18 @@
 use anyhow::{Context as _, Result};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::{BufRead as _, Read as _};
+use std::io::{BufRead as _, Read as _, Write};
 use std::path::{Path, PathBuf};
 
 pub(super) type Key = (String, String);
 pub(super) type Writer = fn(&Path, &[u8]) -> Result<()>;
 
 /// An id longer than this is not kept: its hex name must fit a file name (255 bytes) with the
-/// temporary suffix `config::write_atomic` gives it, `.tmp-<u32 pid>-<u64 counter>` (36 bytes).
+/// temporary suffix `config::write_atomic` gives it, `.tmp-<u32 pid>` (15 bytes).
 const ID_BYTES: usize = 100;
 /// The longest temporary suffix `config::write_atomic` puts in place of `.json`.
 #[cfg(test)]
-const TMP_SUFFIX_BYTES: usize = ".tmp-".len() + 10 + "-".len() + 20;
+const TMP_SUFFIX_BYTES: usize = ".tmp-".len() + 10;
 const EXT: &str = "json";
 
 #[derive(Default, Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
@@ -38,13 +38,42 @@ pub(super) struct Head {
     pub last_seq: u64,
     /// The highest seq the peer was seen at for this copy (its pages' `lastSeq`, its records).
     pub host_last_seq: u64,
+    /// The seq from which the copy saw every record: a copy started past a gap starts it
+    /// again; a bound that cuts the oldest records does not (`open_delivery.rs` `whole`).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub since: u64,
     pub captured_at: u64,
     pub from_start: bool,
     pub summary: Value,
+    /// The prompt before the retained run. Optional so older files still open unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_opener: Option<Value>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 pub(super) fn record_bytes(v: &Value) -> u64 {
-    serde_json::to_vec(v).map_or(0, |b| b.len() as u64 + 1)
+    struct Counter(u64);
+    impl Write for Counter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(buf.len() as u64);
+            Ok(buf.len())
+        }
+
+        fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+            self.0 = self.0.saturating_add(buf.len() as u64);
+            Ok(())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, v).map_or(0, |_| counter.0.saturating_add(1))
 }
 
 /// A record's seq: from 1, and below 2^53 (what a client's number holds exactly), so no bound's
@@ -68,8 +97,10 @@ fn unhex(s: &str) -> Option<String> {
     if s.is_empty() || !s.len().is_multiple_of(2) || !s.bytes().all(lower) {
         return None;
     }
-    let bytes: Option<Vec<u8>> =
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect();
+    let bytes: Option<Vec<u8>> = (0..s.len())
+        .step_by(2)
+        .map(|i| s.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok()))
+        .collect();
     String::from_utf8(bytes?).ok().filter(|id| id.len() <= ID_BYTES)
 }
 
@@ -93,17 +124,59 @@ pub(super) fn head_fits(len: u64) -> bool {
     len < super::HEAD_BYTES
 }
 
+/// Each record's line (with its newline) as a copy's last write encoded it, by seq. A record
+/// that did not serialize has an empty line: left out, as before, and not tried again.
+pub(super) type Lines = BTreeMap<u64, Box<[u8]>>;
+
 /// A copy as written: its head line, then its records.
+#[cfg(test)]
 pub(super) fn encode(head: &Head, records: &BTreeMap<u64, Value>) -> Vec<u8> {
+    encode_with(head, records, &mut Lines::new())
+}
+
+/// [`encode`], serializing only the records `lines` does not hold yet. A copy is written whole
+/// every [`super::FLUSH_AFTER`] while its session runs, and up to [`super::SESSION_EVENTS`]
+/// records long: serializing every record again on each write was 16% of the hub's CPU with
+/// 2,000 sessions (cmux-ci job af351a0fd73574da6179a98b). `lines` comes back holding exactly
+/// the seqs of `records`; the caller drops a seq's line whenever its record changes.
+pub(super) fn encode_with(
+    head: &Head,
+    records: &BTreeMap<u64, Value>,
+    lines: &mut Lines,
+) -> Vec<u8> {
     let mut out = serde_json::to_vec(head).unwrap_or_default();
     out.push(b'\n');
-    for r in records.values() {
-        if let Ok(line) = serde_json::to_vec(r) {
-            out.extend_from_slice(&line);
-            out.push(b'\n');
-        }
+    let mut old = std::mem::take(lines);
+    for (seq, r) in records {
+        let line = old.remove(seq).unwrap_or_else(|| {
+            let mut line = Vec::new();
+            // One that does not serialize is left out, as it was before.
+            if serde_json::to_writer(&mut line, r).is_ok() {
+                line.push(b'\n');
+            } else {
+                line.clear();
+            }
+            line.into_boxed_slice()
+        });
+        out.extend_from_slice(&line);
+        lines.insert(*seq, line);
     }
     out
+}
+
+/// What a copy's file `bytes` (its `encode` of `head`) holds apart from `capturedAt`: a write
+/// whose content matches the one on disk but for when it was captured touches nothing
+/// (`Store::write_one`). A capture time alone never rewrites a file: the live copy keeps it in
+/// memory (what readers are answered from), and on disk it stays the time the content last
+/// changed, which is all a restart uses it for (its least-recently-used order).
+pub(super) fn content_hash(head: &Head, bytes: &[u8]) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let records = bytes.iter().position(|b| *b == b'\n').map_or(&[][..], |h| &bytes[h..]);
+    let head = Head { captured_at: 0, ..head.clone() };
+    let mut hasher = std::hash::DefaultHasher::new();
+    serde_json::to_vec(&head).unwrap_or_default().hash(&mut hasher);
+    records.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn open(path: &Path) -> Result<Option<std::fs::File>> {
@@ -120,8 +193,15 @@ fn open(path: &Path) -> Result<Option<std::fs::File>> {
 }
 
 fn head_of(line: &str, key: &Key) -> Result<Head> {
-    let head: Head = serde_json::from_str(line).context("the head line does not parse")?;
+    let mut head: Head = serde_json::from_str(line).context("the head line does not parse")?;
     anyhow::ensure!(head.peer == key.0 && head.session_id == key.1, "another session's copy");
+    // A row an older run kept whole costs a copy here what it does not use.
+    super::trim_row(&mut head.summary);
+    head.turn_opener = head.turn_opener.filter(|r| {
+        super::starts_turn(r)
+            && super::of_session(r, key)
+            && seq_of(r).is_some_and(|s| s < head.first_seq)
+    });
     Ok(head)
 }
 
@@ -225,8 +305,11 @@ pub(super) fn remove(path: &Path) -> std::io::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
-    let gone =
-        if meta.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+    let gone = if meta.is_dir() {
+        crate::home_fs::remove_dir_all(path)
+    } else {
+        crate::home_fs::remove_file(path)
+    };
     match gone {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         other => other,
@@ -235,4 +318,4 @@ pub(super) fn remove(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 #[path = "disk_tests.rs"]
-mod tests;
+pub(super) mod tests;

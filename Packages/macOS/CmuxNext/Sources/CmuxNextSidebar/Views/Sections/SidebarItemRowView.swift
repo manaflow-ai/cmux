@@ -1,5 +1,6 @@
 import AppKit
 import CmuxAgentBrands
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextIcons
 import Observation
@@ -22,46 +23,81 @@ class SidebarItemRowView: NSView {
         case icon
         /// Glyph and label side by side on one line (inline), no fill at rest.
         case chip
-        /// A large glyph in a rounded well over a short centered label
-        /// (the tiles arrangement), no fill at rest.
+        /// A large glyph in a rounded well over a short centered label (the tiles arrangement), no fill at rest.
         case favorite
 
         var isIconOnly: Bool { self == .tile || self == .icon }
     }
 
-    /// A window rail button: a larger, brighter glyph on a rounder tile,
-    /// and unread items as a dot on the glyph (the Codex rail).
+    /// A window rail button: a larger, brighter glyph on a rounder tile, and unread items as a dot on the glyph (the Codex rail).
     var isRailButton = false
     var onPress: (() -> Void)?
-    /// Modifier-aware activation for controls whose action has a one-shot
-    /// Option override. Plain activations continue through `onPress`.
+    /// Modifier-aware activation for controls whose action has a one-shot Option override. Plain activations continue through `onPress`.
     var onPressWithModifiers: ((NSEvent.ModifierFlags) -> Void)?
     var onContextMenu: ((NSEvent, NSView) -> Void)?
     /// True: the item acts on mouse-down, as workspace rows do (every item but a new-tab
     /// launcher: `LayoutItemRef.activatesOnPress`); false: on release.
     var activatesOnPress = false
+    /// Whether a press on the item may drag it (`LayoutItem.isMovable`, set from the item's data): false for Home,
+    /// whose press-and-drag is a plain press (no lift, no drag, no drop).
+    var isMovable = true
     /// The current press already ran the action on mouse-down; its release does not run it again.
     private var activatedOnPress = false
-    /// The sidebar's edit mode (`SidebarItemRowView+Editing`): the item wiggles and shows its ✕
-    /// (`onRemove`), and a press only drags it.
+    /// The sidebar's edit mode (`SidebarItemRowView+Editing`): the item wiggles and shows its ✕ (`onRemove`), and a press only drags it.
     var isEditing = false { didSet { if isEditing != oldValue { editingChanged() } } }
     var onRemove: (() -> Void)?
     var removeButton: SidebarIconButton?
-    /// A workspace tile's hover controls (`SidebarItemRowView+HoverActions`): its menu and its close.
-    var onMore: (() -> Void)?
+    /// A workspace tile's hover controls (`SidebarItemRowView+HoverActions`), a workspace row's: its close ✕
+    /// (`onClose`, Close Workspace) and its menu (`onMore`, the workspace's own menu).
     var onClose: (() -> Void)?
-    var hoverMore: OverflowButton?
     var hoverClose: SidebarIconButton?
+    var onMore: (() -> Void)?
+    var hoverMore: OverflowButton?
+    /// A pinned workspace tile's hover Unpin, left of its more button (David Beyer 2026-11-20: pinning by drag is
+    /// awkward): `isPinned` reads the workspace's pin when the controls show, nil when the App offers no pin;
+    /// `onUnpin` runs Pin/Unpin Workspace (`SidebarModel.workspacePin`).
+    var isPinned: (() -> Bool?)?
+    var onUnpin: (() -> Void)?
+    var hoverUnpin: SidebarIconButton?
+    var pinToggle: SidebarPinToggle? // the leading pin's own Unpin (`SidebarItemRowView+PinToggle`)
+    /// A double-click on a pinned workspace's row renames it in place (`SidebarItemRowView+Rename`).
+    var onRename: (() -> Void)?
+    /// The inline rename's editor draws over the title, which stays hidden until it ends.
+    var isRenaming = false
     var wiggleSize: CGSize = .zero
 
     private(set) var info = SidebarItemInfo(title: "", symbol: "circle")
     private(set) var style = Style.builtIn
+    var lastBusyUnreadMark = SidebarBusyUnreadMark.blueDot
     /// The row's fill (internal so tests can read its frame and radius).
     let pill = CALayer()
     let chip = CALayer()
     let icon = DecorativeImageView() // the row's label names the item
-    private let pin = DecorativeImageView() // a pinned row's leading pin; Pinned's header names it
+    /// The item's favicon as the sidebar's favicon style draws it (the one favicon path, `SidebarFaviconRenditions`).
+    private let faviconRenditions = SidebarFaviconRenditions()
+    /// What ``icon`` shows now: a layout that would make the same glyph keeps the image it has (REOPEN-F7: a new image
+    /// on every pass laid the icon view out and drew it again).
+    private var shownGlyph: ShownGlyph?
+
+    private struct ShownGlyph: Equatable {
+        let key: String
+        /// A text-only item's initial comes from its caption or title (``glyphKey`` leaves them out).
+        let initial: String
+        let side: CGFloat
+        let favicon: CGImage?
+
+        static func == (lhs: ShownGlyph, rhs: ShownGlyph) -> Bool {
+            lhs.key == rhs.key && lhs.initial == rhs.initial && lhs.side == rhs.side && lhs.favicon === rhs.favicon
+        }
+    }
+    let pin = DecorativeImageView() // a pinned row's leading pin; Pinned's header names it
+    /// The leading icon column's box of the row's first glyph (the pin on a pinned row, else its own icon), in row
+    /// coordinates; `.zero` for a text-only row or a look without a leading column (tests).
+    private(set) var leadingColumnFrame: CGRect = .zero
     let title = ChromeLabel(labelWithString: "")
+    /// Draws ``title`` as a workspace row draws its name: a clipped end fades, and a hover scrolls the rest into view
+    /// (`SidebarMarqueeTitle`); ``title`` stays the layout's source. A tile's centered caption keeps ``title``.
+    let titleMarquee = SidebarMarqueeTitle()
     let badge = UnreadBadgeView()
     /// The blue unread dot of a workspace row (`info.unreadDot`, Home's unread): a row draws it on
     /// the trailing column, as a workspace row does; an icon look dots its glyph with `badge`.
@@ -80,20 +116,27 @@ class SidebarItemRowView: NSView {
             guard isHovered != oldValue else { return }
             if !isHovered { isPressed = false }
             pointerChanged()
-            // A workspace tile's more and close show on hover.
-            if info.workspace != nil { needsLayout = true }
+            // A workspace tile's close and more button show on hover, and a clipped title scrolls: both in `layout()`.
+            // Not for rows passing under a still pointer in a scroll, as a workspace row's title.
+            let list = enclosingSidebarList
+            let scrolling = list?.hoverFollowsScroll == true || list?.suppressHoverEffects == true
+            titleMarquee.hoverChanged(isHovered && !isRenaming && !scrolling)
+            needsLayout = true
         }
     }
-    private var pointerHover: PointerHover?
-    private var isPressed = false { didSet { if isPressed != oldValue { pointerChanged() } } }
-    /// The profile control's menu is open over it: the pill holds the
-    /// selected step (between hover and pressed) until the menu closes.
+    private(set) var pointerHover: PointerHover?
+    private(set) var isPressed = false { didSet { if isPressed != oldValue { pointerChanged() } } }
+    /// A menu opened from this row is open. The profile control's (the whole pill is that control): the pill holds
+    /// the selected step (between hover and pressed) until the menu closes. A workspace tile's hover more button's: the
+    /// hover controls stay shown and only that button lights, never the pill (Leo 2026-10-27: "why are you giving it
+    /// the entire row when it's only this small little section?").
     var showsMenu = false {
         didSet {
             guard showsMenu != oldValue else { return }
             // The menu's tracking takes the release: no mouseUp ends the press.
             isPressed = false
             pointerChanged()
+            needsLayout = true
         }
     }
     /// The next fill change came from the pointer, so it fades.
@@ -108,10 +151,13 @@ class SidebarItemRowView: NSView {
             decoration.cornerCurve = .continuous
             layer?.addSublayer(decoration)
         }
-        icon.imageScaling = .scaleProportionallyDown
+        // Leading glyphs draw at the rows' one optical size, up or down (`SidebarOpticalGlyph`).
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        pin.imageScaling = .scaleProportionallyUpOrDown
         title.lineBreakMode = .byTruncatingTail
         title.maximumNumberOfLines = 1
         [pin, icon, title, badge, rowBadge, avatarView, activity].forEach(addSubview)
+        titleMarquee.install(over: title, in: self)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         // Keyboard focus is the fill's next tonal step (`fill`), never the system's blue ring.
@@ -126,42 +172,55 @@ class SidebarItemRowView: NSView {
     nonisolated override var wantsUpdateLayer: Bool { true }
     /// A drag from a press (window points): true once the region drags.
     var onDragged: ((NSPoint, NSEvent) -> Bool)?
-    var onDragEnded: (() -> Void)?
+    var onDragEnded: ((_ windowPoint: NSPoint) -> Void)? // the release, which decides the drop
     /// Every press, before it acts: a drag an earlier press left held ends (its release went elsewhere).
     var onPressBegan: (() -> Void)?
+    /// The menu this row's press opened (the profile control's) follows the rest of the press: the row holds the
+    /// mouse, so it hands the press's drags and its release to the menu, as an `NSMenu` tracks its button's press.
+    var pressTracker: ((NSEvent) -> Void)?
     private var pressLocation: NSPoint?
     private var didDrag = false
     /// The press's modifiers, which the release acts with (Option opens a workspace).
     private var pressModifiers: NSEvent.ModifierFlags = []
-    /// One observation of the Notifications glyph look is registered at a time.
-    private var observesNotificationIcon = false
+    /// The one registration of the Notifications glyph look: armed again by the layout after it fired, cancelled when the
+    /// row is released.
+    private var notificationIconTracking: CancellableTracking.Held?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// The row's glyphs, title, badges and status only draw: a press on any of them is the row's, so it reaches the
+    /// row's `mouseDown` and the row's first-click answer (cmux#65795: a press on the Chief row's title or house icon
+    /// went to a view that refused the first mouse, and only made the window key). Hover and edit buttons keep theirs.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard let hit, hit !== self else { return hit }
+        let drawn: [NSView] = [pin, icon, title, badge, rowBadge, avatarView, activity]
+        return drawn.contains(where: { hit.isDescendant(of: $0) }) ? self : hit
+    }
+
     func configure(_ info: SidebarItemInfo, style: Style) {
-        guard info != self.info || style != self.style else { return }
+        let busyUnread = SidebarBusyUnreadMark.tunable.value
+        guard info != self.info || style != self.style || busyUnread != lastBusyUnreadMark else { return }
+        lastBusyUnreadMark = busyUnread
         // A selection change paints at once (SIDEBAR-SELECTION-NO-TRAVEL-ANIMATION).
-        if info.isActive != self.info.isActive { fadesNextFill = false }
+        if info.isActive != self.info.isActive || info.isSecondarySelected != self.info.isSecondarySelected { fadesNextFill = false }
         self.info = info
         self.style = style
         title.stringValue = style == .favorite ? info.caption ?? info.title : info.title
-        title.isHidden = style.isIconOnly
-        pin.image = info.leadingPin ? NSImage.icon(.statePinned, size: Metrics.smallIconSize) : nil
+        title.isHidden = style.isIconOnly || isRenaming
+        pin.image = info.leadingPin ? NSImage.icon(.statePinned, size: SidebarStyle.pinGlyphSide, style: .solid) : nil
         title.alignment = style == .favorite ? .center : .natural
-        let trailingDot = info.unreadDot && !style.isIconOnly && style != .favorite
-        rowBadge.configure(trailingDot ? [.success] : [], look: .plain)
-        badge.notificationDot = info.unreadDot
-        badge.configure(trailingDot ? .none : unreadState)
-        activity.configure(info.activity, style: info.activityStyle)
+        SidebarBusyUnreadMark.applyBandItem(info, style: style, unreadState: unreadState,
+                                            rowBadge: rowBadge, badge: badge, activity: activity, mark: busyUnread)
         // VoiceOver hears the count even where no badge draws (icons).
-        setAccessibilityValue(info.unreadDot ? Strings.unreadDot : info.badge.map { String($0) })
-        // An icon names itself (and its shortcut) in its tooltip; a tile's
-        // caption can truncate, so it keeps the full title.
-        // The profile control draws no name, so its tooltip says who it is: the email.
-        themedToolTip = info.avatar?.toolTip ?? (style.isIconOnly ? info.toolTip : style == .favorite ? info.title : nil)
+        let unread = info.unreadDot ? Strings.unreadDot : info.badge.map { String($0) }
+        setAccessibilityValue(unread)
+        // An icon names itself (and its shortcut) in its tooltip; an item that shows its title has none (a1315's
+        // cut 2). The profile control draws no name, so its tooltip says who it is: the email.
+        themedToolTip = info.avatar?.toolTip ?? info.tooltip ?? (style.isIconOnly ? info.toolTip : nil)
         setAccessibilityLabel(info.accessibilityTitle ?? info.title)
         applyAvatar()
-        setAccessibilitySelected(info.isActive)
+        setAccessibilitySelected(info.isActive || info.isSecondarySelected)
         alphaValue = info.isMissing ? 0.5 : 1
         needsLayout = true
         needsDisplay = true
@@ -182,15 +241,32 @@ class SidebarItemRowView: NSView {
             // A favicon draws in its own colors: on the resting well, not the workspace color.
             chip.backgroundColor = showsSwatchDot ? info.color.map(SidebarStyle.color)?.cgColor
                 : wells ? ((info.favicon == nil ? info.color.map(SidebarStyle.color) : nil) ?? rest).cgColor : nil
-            title.textColor = Palette.textPrimary
+            title.textColor = SidebarStyle.titleInk
+            titleMarquee.syncInk(from: title)
+            icon.alphaValue = SidebarStyle.glyphOpacity
+            pinToggle?.markRestAlpha = SidebarStyle.glyphOpacity
+            pin.alphaValue = pinToggle?.markAlpha ?? SidebarStyle.glyphOpacity
             // An icon is secondary at rest and full strength under the pointer
             // or keyboard focus (the footer's avatar and gear).
             let strong = (style == .icon || showsAvatar) && (isHovered || isPressed || showsMenu || showsKeyFocus)
             avatarView.isStrong = strong
             pin.contentTintColor = Palette.textSecondary
-            icon.contentTintColor = wells && info.color != nil ? Palette.textOnPrimary
+            let fallbackAgentTint = info.agentColor.flatMap { color in
+                guard let brand = info.brand else { return SidebarStyle.color(color) }
+                return AgentBrandCatalog.templateImage(brand: brand, size: SidebarStyle.kindGlyphSize) == nil
+                    ? SidebarStyle.color(color) : nil
+            }
+            icon.contentTintColor = fallbackAgentTint
+                ?? (wells && info.color != nil ? Palette.textOnPrimary
                 : style == .favorite ? Palette.textPrimary
-                : info.isActive || isRailButton || strong ? Palette.textPrimary : Palette.textSecondary
+                : info.isActive || isRailButton || strong ? Palette.textPrimary : Palette.textSecondary)
+            // A theme change can change a favicon's drawing (a mono icon tints on dark, not on light); a tinted one
+            // takes the label colour.
+            if let favicon = info.favicon, let side = shownGlyph?.side {
+                let image = faviconImage(favicon, side: side)
+                if icon.image !== image { icon.image = image }
+                if image.isTemplate { icon.contentTintColor = Palette.textPrimary }
+            }
         }
     }
 
@@ -201,14 +277,42 @@ class SidebarItemRowView: NSView {
     /// step past hover: `selectionFill`, or `pressedFill` over a fill that is
     /// already that (cx-wqn5).
     var fill: NSColor? {
-        let state = ChromeHover.State(hovering: isHovered, pressed: isPressed, selected: info.isActive || showsMenu)
+        // A menu from the hover more button lights that button alone (`layoutHoverActions`), not the pill.
+        let state = ChromeHover.State(hovering: isHovered, pressed: isPressed, selected: info.isActive || (showsMenu && !showsHoverActions))
         return performWithTheme {
             if showsKeyFocus, !isPressed {
                 return info.isActive || style == .tile ? Palette.pressedFill : Palette.selectionFill
             }
+            // In the multi-selection (Shift- or Cmd-click), as a selected list row draws.
+            if let fill = !isPressed && info.isSecondarySelected ? Palette.secondarySelectionFill : renameFill { return fill }
             guard style == .tile else { return ChromeHover.fillColor(state) }
             return ChromeHover.fillColor(state, rest: Palette.hoverFill)
         }
+    }
+
+    /// Runs `body` (a drag card's picture) with no pointer on the row: no hover or press fill and no hover buttons, as a
+    /// lifted workspace row's card (`SidebarListLift.rowView`). The card stands on its own glass, so a fill from the
+    /// pointer drew a second shape in it. The selection fill stays. The pointer's state comes back after.
+    func atRest<T>(_ body: () -> T) -> T {
+        let (hovered, pressed) = (isHovered, isPressed)
+        guard hovered || pressed else { return body() }
+        Motion.withoutAnimation {
+            isHovered = false
+            isPressed = false
+            fadesNextFill = false // the picture takes the rest fill now, not a fade's start
+            layoutSubtreeIfNeeded()
+            displayIfNeeded()
+        }
+        defer {
+            Motion.withoutAnimation {
+                isHovered = hovered
+                isPressed = pressed
+                fadesNextFill = false
+                layoutSubtreeIfNeeded()
+                displayIfNeeded()
+            }
+        }
+        return body()
     }
 
     private func pointerChanged() {
@@ -222,8 +326,11 @@ class SidebarItemRowView: NSView {
 
     override func layout() {
         super.layout()
+        activity.dotDiameter = SidebarStyle.statusDotSize // one diameter for every status dot (Lawrence msg 19696)
         let b = bounds
         layoutEditing()
+        // Runs last of all, after the hover controls and the activity mark took their room from the title.
+        defer { titleMarquee.sync(to: title, fadeStart: titleFadeStart, enabled: style != .favorite) }
         if style == .favorite { return layoutFavorite(b) }
         // Runs after the activity mark (defers run last first): the controls take the trailing end.
         defer { layoutHoverActions(in: b) }
@@ -234,53 +341,97 @@ class SidebarItemRowView: NSView {
         let side = isRailButton ? SidebarStyle.railIconBox : SidebarStyle.iconBox
         // A text-only workspace item beside its title draws no glyph (WORKSPACE-ROWS-NO-DEFAULT-ICON).
         let bare = info.textOnly && !style.isIconOnly
-        // One leading inset for every row (Lawrence 2026-10-28, "home and pinned are not aligned"): the first ink
-        // (a band row's glyph, a pinned row's pin) starts where a workspace row's text starts (its inset plus the
-        // pill inset), and a title after that glyph starts at the one text column (`SidebarStyle.leadingTextX`).
-        // A pinned row's own icon or color dot, when it has one, takes the text column after the pin.
-        let rowLead = inset * 2 + CGFloat(info.indent) * Metrics.space3
-        let pinFrame = info.leadingPin ? pinGlyphFrame(side: Metrics.smallIconSize, leading: rowLead, height: b.height) : .zero
-        let lead = style == .chip ? Metrics.space2 : info.leadingPin ? SidebarStyle.leadingTextX(leading: rowLead) : rowLead
+        // One icon column for every row (Lawrence 2026-10-28, "home and pinned are not aligned"; #38061): a band row's
+        // glyph and a pinned row's pin start their ink on the icon column's leading edge, the row inset (its inset plus
+        // the pill inset) where text-only titles start (Lawrence 2026-11-09), and a title after that glyph starts at the
+        // one text column (`SidebarStyle.leadingTextX`). Every pinned row draws its pin in that column, and its own icon or color
+        // dot, when it has one, in the next column (`SidebarPinnedRowLeading.pinThenIcon`, #42431, #63247). The Debug
+        // `ownIcon` look draws that icon in the pin's place instead.
+        let columns = bandColumns(in: b)
+        // A missing workspace (its fallback glyph, dimmed) keeps its pin: the glyph is not the workspace's own icon.
+        let showsPin = info.leadingPin && (bare && !showsSwatchDot || info.isMissing || !SidebarStyle.pinnedRowLeadsWithOwnIcon)
+        // The pin's image follows `pinGlyphSide`, which moves with the density and type scale while `configure`
+        // (which sets it) can skip an unchanged row: a stale, smaller image would draw off center in its frame.
+        if showsPin, pin.image?.size.width != SidebarStyle.pinGlyphSide {
+            pin.image = NSImage.icon(.statePinned, size: SidebarStyle.pinGlyphSide, style: .solid)
+        }
+        let pinFrame = showsPin ? pinGlyphFrame(side: SidebarStyle.pinGlyphSide, leading: columns.lead, height: b.height) : .zero
+        // After a pin, the row's own icon, color dot and title move one icon column in.
+        let inner = showsPin ? bandColumns(in: b, after: columns.text - columns.lead) : columns
+        let lead = style == .chip ? Metrics.space2 : inner.lead
+        // A list row's icon frame is the grid's icon column box (16 compact, 20 comfortable); its glyph and well keep
+        // their own `side`, centered in it, so the title is one 8 pt gap after the frame at both densities.
+        let columnSide = style == .chip ? side : Swift.max(side, inner.iconBox)
         let iconFrame = style.isIconOnly
             ? NSRect(x: (b.width - side) / 2, y: (b.height - side) / 2, width: side, height: side)
-            : NSRect(x: lead, y: (b.height - side) / 2, width: side, height: side)
-        pin.isHidden = !info.leadingPin
+            : NSRect(x: lead, y: (b.height - columnSide) / 2, width: columnSide, height: columnSide)
+        // A list look's well is its glyph's ink: it starts on the icon column's leading edge as a workspace row's icon
+        // ink does (`SidebarStyle.iconColumnGlyphX`, Lawrence msg 19643).
+        let wellFrame = style.isIconOnly ? NSRect(x: iconFrame.midX - side / 2, y: iconFrame.midY - side / 2, width: side, height: side)
+            : NSRect(x: SidebarStyle.iconColumnGlyphX(leading: iconFrame.minX, ink: CGRect(x: 0, y: 0, width: side, height: side)),
+                     y: iconFrame.midY - side / 2, width: side, height: side)
+        let hasLeadingColumn = (style == .list || style == .builtIn) && !isRailButton
+        leadingColumnFrame = !hasLeadingColumn ? .zero
+            : info.leadingPin ? NSRect(x: columns.lead, y: (b.height - columns.iconBox) / 2, width: columns.iconBox, height: columns.iconBox)
+            : bare && !showsSwatchDot ? .zero : iconFrame
+        pin.isHidden = !showsPin
         pin.frame = pinFrame
+        layoutPinToggle(over: pinFrame, shows: showsPin && !isRenaming)
         // Icon-only items keep their pill around the glyph (a full-width fill reads
         // as a selected row); the profile avatar's pill and click fill its square.
         let pillFrame = style.isIconOnly ? (showsAvatar ? b : iconFrame)
             : style == .chip ? b
-            : NSRect(x: inset, y: 0, width: max(0, b.width - inset * 2), height: b.height)
+            : Self.fillFrame(of: b, insets: true) // a drag card and its slots take this frame (`fillFrame`)
         pill.frame = pillFrame
         pill.cornerRadius = isRailButton ? SidebarStyle.railTileCornerRadius : SidebarStyle.rowCornerRadius
-        // A text-only workspace with a color draws it as its list row does: a dot before the title.
-        let dot = SidebarStyle.dotSize
-        chip.frame = showsSwatchDot ? NSRect(x: lead, y: (b.height - dot) / 2, width: dot, height: dot)
-            : style == .list && !bare ? iconFrame : .zero
+        pill.cornerCurve = isRailButton ? .continuous : Metrics.tabCornerCurve // one curve with the tabs
+        // A text-only workspace with a color draws it as its list row does: a dot before the title. A pinned row's dot
+        // centers in the rows' one optical glyph square of its column, as a favicon or emoji there does: the column after
+        // the pin by default, the pin's own in the Debug `ownIcon` look (`SidebarOpticalGlyph`, #42431).
+        let dot = SidebarStyle.dotSize, dotInk = CGRect(x: 0, y: 0, width: dot, height: dot)
+        let dotScale = max(1, window?.backingScaleFactor ?? 2)
+        chip.frame = showsSwatchDot
+            ? NSRect(x: info.leadingPin
+                        ? ((iconFrame.minX + (SidebarStyle.rowGlyphOpticalSide - dot) / 2) * dotScale).rounded() / dotScale
+                        : SidebarStyle.iconColumnGlyphX(leading: iconFrame.minX, ink: dotInk),
+                     y: (b.height - dot) / 2, width: dot, height: dot)
+            : style == .list && !bare ? wellFrame : .zero
         chip.cornerRadius = showsSwatchDot ? dot / 2 : Metrics.space1 + 1
         CATransaction.commit()
 
         if layoutAvatar(in: b) { return }
         // Row size beside a title, like a workspace row's type glyph; inside a list well, the well's
-        // glyph size; a rail button's own glyph size.
-        let glyphSide = isRailButton ? SidebarStyle.railGlyphSize : style == .list ? SidebarStyle.wellGlyphSize : SidebarStyle.kindGlyphSize
+        // glyph size; a rail button's own glyph size. A pinned workspace's icon is the size its list row draws
+        // (`SidebarStyle.rowGlyphOpticalSide`), so it grows with the density as that row's does (Lawrence 2026-11-03:
+        // "make sure size of the pinned summary thing reflect size of ui compactness i chose"); compact is unchanged.
+        let baseSide = isRailButton ? SidebarStyle.railGlyphSize : style == .list ? SidebarStyle.wellGlyphSize
+            : info.workspace != nil ? SidebarStyle.rowGlyphOpticalSide : SidebarStyle.kindGlyphSize
+        // A bare glyph beside a title is fitted to the one optical size (`rowGlyphOptics`): it is drawn at 4/3 of it, as
+        // a favicon's bitmap is, so the fit only scales it down (Lucas 2026-11-13: drawn at the title's size and scaled
+        // up, Home's house looked uneven at Spacious).
+        let glyphSide = style == .builtIn && !isRailButton && info.workspace == nil
+            ? (SidebarStyle.rowGlyphOpticalSide * 4 / 3).rounded(.up) : baseSide
         if bare {
             icon.image = nil
+            shownGlyph = nil
             icon.frame = .zero
         } else if style == .icon, !isRailButton, info.favicon == nil, !info.textOnly,
                   let (image, frame) = inkSizedGlyph(centeredIn: b) {
             icon.image = image
+            shownGlyph = nil
             icon.frame = frame
         } else {
-            icon.image = glyphImage(side: glyphSide)
-            // A bare glyph beside a title (Home, the band's rows) starts its ink at the row's leading inset, as the pin
-            // does; a glyph in a well or a tile centers in it.
-            icon.frame = style == .builtIn && !isRailButton ? inkLeadingGlyphFrame(side: glyphSide, leading: iconFrame.minX, centeredIn: iconFrame)
-                : alignedGlyphFrame(side: glyphSide, centeredIn: iconFrame)
+            showGlyph(side: glyphSide)
+            // A bare glyph beside a title (Home, the band's rows, a pinned workspace's own icon after its pin) centers its
+            // ink in the rows' one optical glyph square of its column (`SidebarOpticalGlyph`, #42431). A glyph in a well
+            // centers its square in the well, a tile's in its tile.
+            icon.frame = style == .builtIn && !isRailButton
+                ? inkColumnGlyphFrame(side: glyphSide, column: iconFrame)
+                : alignedGlyphFrame(side: glyphSide, centeredIn: style == .list ? wellFrame : iconFrame)
         }
         title.font = SidebarStyle.titleFont
         if style.isIconOnly {
-            let dot = SidebarStyle.dotSize
+            let dot = SidebarStyle.statusDotSize
             badge.frame = NSRect(x: iconFrame.maxX - dot / 2, y: iconFrame.minY - dot / 2, width: dot, height: dot)
             title.frame = .zero
             return
@@ -290,20 +441,34 @@ class SidebarItemRowView: NSView {
         let badgeWidth = badge.isHidden ? 0 : badge.preferredWidth
         var badgeX = style == .chip
             ? (badge.isHidden ? trailing : trailing - Metrics.space2 - badgeWidth)
-            : b.width - inset * 2 - badgeWidth
+            : SidebarStyle.trailingColumnFrame(rowWidth: b.width - inset, centerY: b.midY, side: badgeWidth).minX
         if let columnStart = layoutColumnMark(in: b) {
             // A count beside the column's mark (a Chief's) sits left of the column.
             badgeX = badge.isHidden || style == .chip ? columnStart : columnStart - Metrics.space2 - badgeWidth
         }
         // A dot is round: as tall as it is wide, centered on the row.
         let badgeHeight = badge.state == .dot ? badgeWidth : bh
+        if style != .chip, !badge.isHidden {
+            let index = !rowBadge.isHidden || activityOnColumn ? 1 : 0
+            badgeX = columns.trailingCenter(index: index) - badgeWidth / 2
+        }
         badge.frame = NSRect(x: badgeX, y: (b.height - badgeHeight) / 2, width: badgeWidth, height: badgeHeight)
         let th = ceil(title.intrinsicContentSize.height)
-        let textX = showsSwatchDot ? chip.frame.maxX + Metrics.space3
-            : bare ? iconFrame.minX
-            : style == .builtIn && !isRailButton ? SidebarStyle.titleTextX(leading: iconFrame.minX, iconSide: iconFrame.width)
-            : iconFrame.maxX + (style == .chip ? Metrics.space2 : Metrics.space3)
-        title.frame = NSRect(x: textX, y: (b.height - th) / 2, width: max(0, activityLeading(before: badgeX) - Metrics.space2 - textX), height: th)
+        let textX = (style == .chip ? iconFrame.maxX + Metrics.space2
+            // `slotted`: a text-only row keeps the empty icon slot; a pinned one has its pin there already.
+            : inner.text(hasLeadingMark: !bare || showsSwatchDot || (SidebarStyle.textOnlyKeepsIconSlot && !showsPin)))
+            - SidebarStyle.labelCellPadding
+        // Beside a bare glyph (Home's house, a band row's or a pin's), the title drops 0.04 em: the capitals center on the
+        // row, so a word that is mostly lowercase read higher than the glyph, whose mass sits low (Lucas 2026-11-13:
+        // "Home is still a bit too high up" at Spacious). On the pixel grid; a flipped view, so down is +y.
+        let scale = window?.backingScaleFactor ?? 2
+        // A browser density places every title on Chromium's baseline (`SidebarStyle.lineBoxBaseline`), as Helium does,
+        // with no drop.
+        let opticalDrop = style == .builtIn && !bare && !isRailButton && SidebarStyle.capCenteredBaseline(title.font ?? SidebarStyle.titleFont, centerY: 0) == nil
+            ? (SidebarStyle.titleFont.pointSize * 0.04 * scale).rounded() / scale : 0
+        let textEnd = activityLeading(before: badgeX)
+        title.frame = NSRect(x: textX, y: SidebarStyle.textY(title, centerY: b.midY) + opticalDrop,
+                             width: max(0, textEnd - Metrics.space2 - textX), height: th)
     }
 
     /// Places the row's trailing mark as a workspace row places its own: the blue unread dot, else
@@ -314,20 +479,30 @@ class SidebarItemRowView: NSView {
     /// column is measured from the fill's end. Lawrence msg 11914: the status drew after the title,
     /// 3.5 pt right of the column every other dot and spinner shares.
     private func layoutColumnMark(in b: NSRect) -> CGFloat? {
-        let rowWidth = b.width - SidebarStyle.horizontalInset
-        let column = SidebarStyle.trailingColumnCenterX(rowWidth: rowWidth)
+        let columns = bandColumns(in: b)
+        let column = columns.trailingCenter()
         if !rowBadge.isHidden {
             let side = rowBadge.cellSide, width = rowBadge.preferredWidth
-            let x = style == .chip ? b.width - Metrics.space2 - width : column - width + side / 2
-            rowBadge.frame = NSRect(x: x.rounded(.down), y: ((b.height - side) / 2).rounded(), width: width, height: side)
+            let x = style == .chip ? b.width - Metrics.space2 - width : column - width + side / 2, scale = window?.backingScaleFactor ?? 2
+            rowBadge.frame = NSRect(x: SidebarStyle.pixelSnapped(x, scale: scale), y: SidebarStyle.pixelSnapped((b.height - side) / 2, scale: scale),
+                                    width: width, height: side)
             guard style != .chip else { return rowBadge.frame.minX }
-            return min(rowBadge.frame.minX, SidebarStyle.trailingColumnStart(rowWidth: rowWidth))
+            return min(rowBadge.frame.minX, column - SidebarStyle.trailingSlotSide / 2)
         }
         guard activityOnColumn else { return nil }
         let side = SidebarStyle.indicatorSize, scale = window?.backingScaleFactor ?? 2
         func snapped(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
         activity.frame = NSRect(x: snapped(column - side / 2), y: snapped((b.height - side) / 2), width: side, height: side)
-        return min(activity.frame.minX, SidebarStyle.trailingColumnStart(rowWidth: rowWidth))
+        return min(activity.frame.minX, column - SidebarStyle.trailingSlotSide / 2)
+    }
+
+    /// The shared sidebar columns in this row's coordinates. A band row's bounds include the outer inset on
+    /// both sides (its pill runs from `horizontalInset` to `width - horizontalInset`), so the columns are the list
+    /// rows' measured from the pill: lead `horizontalInset` inside it, the trailing line `trailingCenterInset` before its end.
+    /// `after` moves lead and text right (a pinned row's icon and title, one icon column after the pin).
+    func bandColumns(in b: NSRect, after: CGFloat = 0) -> SidebarColumns {
+        let inset = SidebarStyle.horizontalInset
+        return SidebarStyle.columns(rowWidth: b.width - inset, depth: info.indent, leadingOffset: inset + after)
     }
 
     /// A large tile: the glyph well centered over a one-line caption, the
@@ -345,42 +520,57 @@ class SidebarItemRowView: NSView {
         chip.frame = wellFrame
         chip.cornerRadius = SidebarStyle.railTileCornerRadius
         CATransaction.commit()
-        icon.image = glyphImage(side: SidebarStyle.railGlyphSize)
-        icon.frame = alignedGlyphFrame(side: SidebarStyle.railGlyphSize, centeredIn: wellFrame)
+        showGlyph(side: SidebarStyle.favoriteGlyphSize)
+        icon.frame = alignedGlyphFrame(side: SidebarStyle.favoriteGlyphSize, centeredIn: wellFrame)
         // The caption takes the tile's full width: a tile is narrow, and the
         // tiles' gap already separates neighboring captions.
         title.frame = NSRect(x: 0, y: wellFrame.maxY + Metrics.space1, width: b.width, height: th)
-        let dot = SidebarStyle.dotSize
+        let dot = SidebarStyle.statusDotSize
         badge.frame = NSRect(x: wellFrame.maxX - dot / 2 - 1, y: wellFrame.minY - dot / 2 + 1, width: dot, height: dot)
         layoutActivity(onGlyph: wellFrame)
     }
 
     /// The cache key of the pin's ink (`SidebarGlyphInk`).
-    static let pinGlyph = "pin|\(IconName.statePinned.rawValue)"
+    static let pinGlyph = "pin|\(IconName.statePinned.rawValue)|solid"
 
-    /// The leading pin's frame: its drawn ink, not its square, starts at `leading` (where an unpinned workspace
-    /// row's icon or title starts) and centers on the row, on the device pixel grid. The pin's square leaves a
-    /// margin on each side of its ink, so the square at the rows' inset drew the pin in from them (Leo 2026-10-21).
+    /// The leading pin's frame: its drawn ink, not its square, centers in the rows' one optical glyph square starting at
+    /// `leading` (`SidebarOpticalGlyph`), the line Home's glyph centers on (#42431), centered on the row, on the device
+    /// pixel grid. The pin's ink is much narrower than its
+    /// square and than Home's house (Leo 2026-10-21), so the ink, not the square, is what aligns.
     private func pinGlyphFrame(side: CGFloat, leading: CGFloat, height: CGFloat) -> NSRect {
         let scale = window?.backingScaleFactor ?? 2
         let snap = { (value: CGFloat) in (value * scale).rounded() / scale }
-        guard let image = pin.image, let ink = SidebarGlyphInk.shared.box(of: image, glyph: Self.pinGlyph) else {
-            return NSRect(x: leading, y: snap((height - side) / 2), width: side, height: side)
+        if let image = pin.image, let ink = SidebarGlyphInk.shared.box(of: image, glyph: Self.pinGlyph),
+           let frame = SidebarStyle.rowGlyphOptics.frame(imageSize: image.size, ink: ink, leading: leading, centerY: height / 2,
+                                                         flipped: isFlipped, scale: scale) {
+            return frame
         }
-        return NSRect(x: snap(leading - ink.minX), y: snap(height / 2 - ink.midY), width: side, height: side)
+        guard let image = pin.image, let ink = SidebarGlyphInk.shared.box(of: image, glyph: Self.pinGlyph) else {
+            let square = CGRect(x: 0, y: 0, width: side, height: side)
+            return NSRect(x: snap(SidebarStyle.bandGlyphX(leading: leading, ink: square)), y: snap((height - side) / 2), width: side, height: side)
+        }
+        return NSRect(x: snap(SidebarStyle.bandGlyphX(leading: leading, ink: ink)), y: snap(height / 2 - ink.midY), width: side, height: side)
     }
 
-    /// The pin's drawn ink in the row's coordinates; nil without a pin (tests).
-    var pinInkFrame: CGRect? {
-        guard !pin.isHidden, let image = pin.image, let ink = SidebarGlyphInk.shared.box(of: image, glyph: Self.pinGlyph) else { return nil }
-        return ink.offsetBy(dx: pin.frame.minX, dy: pin.frame.minY)
+    /// The ink in the row's leading icon column (tests): the pin, else a color dot, else the item's glyph (Home's, a
+    /// band row's, or, in the Debug `SidebarPinnedRowLeading.ownIcon` look, a pinned workspace's own icon in the pin's place).
+    var leadingInkFrame: CGRect? {
+        if let pin = pinInkFrame { return pin }
+        return ownIconInkFrame
+    }
+
+    /// The row's own mark in the row's coordinates (tests): its color dot, else its glyph's ink (an emoji, a symbol, a
+    /// favicon); nil for a text-only row. On a pinned row it sits after the pin (`SidebarPinnedRowLeading.pinThenIcon`).
+    var ownIconInkFrame: CGRect? {
+        if showsSwatchDot { return chip.frame }
+        return glyphInkFrame
     }
 
     /// The drawn ink of the item's glyph in the row's coordinates; nil when no glyph draws (tests).
     var glyphInkFrame: CGRect? {
         guard !icon.isHidden, let image = icon.image, icon.frame.width > 0,
               let ink = SidebarGlyphInk.shared.box(of: image, glyph: glyphKey) else { return nil }
-        return ink.offsetBy(dx: icon.frame.minX, dy: icon.frame.minY)
+        return Self.drawnInk(ink, image: image, in: icon.frame)
     }
 
     /// The cache key of the item's glyph ink (`SidebarGlyphInk`): what draws it, not its size.
@@ -389,9 +579,34 @@ class SidebarItemRowView: NSView {
         return "\(info.emoji ?? "")|\(info.brand.map { "\($0)" } ?? "")|\(iconKey)|\(info.symbol)|\(info.favicon == nil ? "" : info.title)"
     }
 
+    /// Shows the item's glyph at `side` points, unless ``icon`` shows that glyph already.
+    private func showGlyph(side: CGFloat) {
+        let glyph = ShownGlyph(key: glyphKey, initial: info.textOnly ? info.caption ?? info.title : "", side: side,
+                               favicon: info.favicon?.image)
+        // A favicon asks the favicon path each time (a kept bitmap): the theme or the favicon style can change its drawing.
+        guard glyph != shownGlyph || icon.image == nil || info.favicon != nil else { return }
+        let image = glyphImage(side: side)
+        if icon.image !== image { icon.image = image }
+        shownGlyph = glyph
+    }
+
+    /// `favicon` as the sidebar's favicon style draws it at `side` points on this item's ground (a tile's raised well, else
+    /// the sidebar), in this row's theme (Lawrence msg 19869). Its bitmap is made once per image, style and size.
+    private func faviconImage(_ favicon: SidebarFavicon, side: CGFloat) -> NSImage {
+        faviconRenditions.onStyleChange = { [weak self] in
+            self?.needsLayout = true
+            self?.needsDisplay = true
+        }
+        return performWithTheme {
+            let ground = style == .favorite ? Palette.elevatedBackground : SidebarStyle.ground
+            return faviconRenditions.drawing(favicon, side: side, scale: window?.backingScaleFactor ?? 2,
+                                             ground: SidebarFaviconRenditions.groundLuminance(ground)).image
+        }
+    }
+
     /// The item's registry icon at `side` points; without one, its SF Symbol at the matching text size.
     private func glyphImage(side: CGFloat) -> NSImage? {
-        if let favicon = info.favicon { return NSImage(cgImage: favicon.image, size: NSSize(width: side, height: side)) }
+        if let favicon = info.favicon { return faviconImage(favicon, side: side) }
         if let emoji = info.emoji { return Self.emojiImage(emoji, side: side) }
         // An empty title has no initial: the item's neutral symbol keeps an icon-only look visible.
         if info.textOnly, let initial = Self.initialImage(info.caption ?? info.title, side: side) { return initial }
@@ -411,16 +626,14 @@ class SidebarItemRowView: NSView {
     /// Reads the Notifications glyph look and lays the row out again once
     /// when Debug Settings changes it (no polling).
     private func observedNotificationIcon() -> NotificationIconLook {
-        guard !observesNotificationIcon else { return NotificationIconLook.tunable.value }
-        observesNotificationIcon = true
-        return withObservationTracking {
+        if let notificationIconTracking, !notificationIconTracking.registration.isEnded { return NotificationIconLook.tunable.value }
+        let (look, registration) = CancellableTracking.track {
             NotificationIconLook.tunable.value
         } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.observesNotificationIcon = false
-                self?.needsLayout = true
-            }
+            Task { @MainActor [weak self] in self?.needsLayout = true }
         }
+        notificationIconTracking = registration.held
+        return look
     }
 
     /// An icon-only item's glyph (the footer's avatar and gear): drawn so its
@@ -451,22 +664,6 @@ class SidebarItemRowView: NSView {
         return NSRect(x: snap(box.midX - side / 2), y: snap(box.midY - side / 2), width: side, height: side)
     }
 
-    /// A `side` square whose drawn ink, not its square, starts at `leading`, centered on `box` vertically, on the device
-    /// pixel grid. Falls back to centering in `box` when the glyph draws nothing measurable.
-    private func inkLeadingGlyphFrame(side: CGFloat, leading: CGFloat, centeredIn box: NSRect) -> NSRect {
-        let centered = alignedGlyphFrame(side: side, centeredIn: box)
-        guard let image = icon.image, let ink = SidebarGlyphInk.shared.box(of: image, glyph: glyphKey) else { return centered }
-        let scale = window?.backingScaleFactor ?? 2
-        return NSRect(x: ((leading - ink.minX) * scale).rounded() / scale, y: centered.minY, width: side, height: side)
-    }
-
-    /// The glyph drawn now (tests).
-    var glyphImage: NSImage? { icon.image }
-    /// The caption's frame (tests).
-    var titleFrame: CGRect { title.isHidden ? .zero : title.frame }
-    /// The drawn title or caption (tests).
-    var titleText: String { title.stringValue }
-
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
@@ -474,13 +671,19 @@ class SidebarItemRowView: NSView {
 
     // MARK: Pointer
 
-
     /// Activates on press, as the sidebar's rows do; the pressed fill shows
     /// until release.
     override func mouseDown(with event: NSEvent) {
         onPressBegan?()
         let point = convert(event.locationInWindow, from: nil)
         guard pill.frame.contains(point) else { return super.mouseDown(with: event) }
+        // The second click of a double-click renames: no press, so no second switch, lift or drag (its first click
+        // switched, as a list row's does).
+        if pressRenames(event) {
+            endPress()
+            onRename?()
+            return
+        }
         isPressed = true
         pressLocation = event.locationInWindow
         pressModifiers = event.modifierFlags
@@ -493,9 +696,10 @@ class SidebarItemRowView: NSView {
         if NSEvent.pressedMouseButtons & 1 == 0 { isPressed = false }
     }
 
-    /// Past the drag threshold the region reorders in place (R77).
+    /// Past the drag threshold the region reorders in place (R77). An item that cannot move drags nothing.
     override func mouseDragged(with event: NSEvent) {
-        guard let pressLocation, onDragged?(pressLocation, event) == true else { return super.mouseDragged(with: event) }
+        if let pressTracker, pressLocation != nil { return pressTracker(event) }
+        guard isMovable, let pressLocation, onDragged?(pressLocation, event) == true else { return super.mouseDragged(with: event) }
         didDrag = true
         isPressed = false
     }
@@ -504,9 +708,13 @@ class SidebarItemRowView: NSView {
     /// button: a press that became a drag (or left the item first) never runs it. Acting
     /// on the press made a tab under a launcher the user only meant to move.
     override func mouseUp(with event: NSEvent) {
+        if let tracker = pressTracker, pressLocation != nil {
+            endPress()
+            return tracker(event)
+        }
         let dragged = didDrag
         let activated = activatedOnPress
-        if dragged { onDragEnded?() }
+        if dragged { onDragEnded?(event.locationInWindow) }
         pressLocation = nil
         didDrag = false
         activatedOnPress = false
@@ -514,6 +722,26 @@ class SidebarItemRowView: NSView {
         isPressed = false
         guard !dragged, !activated, !isEditing, pill.frame.contains(convert(event.locationInWindow, from: nil)) else { return }
         activate(with: pressModifiers)
+    }
+
+    /// Whether a press on the item is still held (its release has not come).
+    var holdsPress: Bool { pressLocation != nil }
+
+    /// Ends the item's press without acting: the gesture that owned it ended elsewhere (the list's one gesture end,
+    /// `SidebarListView.endPointerGesture`), so its release never comes here. The pressed fill clears, and a later
+    /// drag or release of that press does nothing.
+    func endPress() {
+        pressTracker = nil
+        pressLocation = nil
+        didDrag = false
+        activatedOnPress = false
+        isPressed = false
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        // Off its window no release reaches the item: its press ends with its look.
+        if newWindow == nil { endPress() }
     }
 
     private func activate(with modifiers: NSEvent.ModifierFlags) {

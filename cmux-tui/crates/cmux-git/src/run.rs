@@ -8,12 +8,18 @@
 
 use std::cell::Cell;
 use std::ffi::OsStr;
-use std::io::{ErrorKind, Read};
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 use std::thread;
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
 use wait_timeout::ChildExt;
 
 /// The git every run starts, found on `PATH`. The diff sidecar starts the
@@ -28,6 +34,28 @@ pub struct GitOutput {
     pub stdout: Vec<u8>,
     /// Output past the caller's limit was read and dropped.
     pub truncated: bool,
+    /// Present only for a window read: identity and size of the entire stdout,
+    /// including bytes outside the retained window.
+    pub window: Option<GitWindow>,
+}
+
+#[derive(Clone)]
+pub struct GitWindow {
+    pub total_bytes: u64,
+    pub sha256: String,
+    snapshot: Arc<Mutex<File>>,
+}
+
+impl GitWindow {
+    /// Reads only the requested range of the original, immutable capture.
+    pub fn read(&self, offset: u64, limit: usize) -> std::io::Result<Vec<u8>> {
+        let mut file =
+            self.snapshot.lock().map_err(|_| std::io::Error::other("patch capture lock failed"))?;
+        file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = Vec::new();
+        (&mut *file).take(limit as u64).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
 }
 
 #[derive(Debug)]
@@ -79,7 +107,20 @@ pub fn run_git_within(
     max_stdout: usize,
     deadline: Duration,
 ) -> Result<GitOutput, GitFailure> {
-    run(directory, overrides, arguments, max_stdout, deadline, None, &[])
+    run(directory, overrides, arguments, max_stdout, deadline, None, &[], None, None)
+}
+
+/// Captures stdout once on an anonymous private file, retaining only `limit`
+/// bytes at `offset` in memory. Further windows read that immutable file.
+pub fn run_git_window_within(
+    directory: &Path,
+    overrides: &[Override],
+    arguments: &[&str],
+    offset: u64,
+    limit: usize,
+    deadline: Duration,
+) -> Result<GitOutput, GitFailure> {
+    run(directory, overrides, arguments, limit, deadline, None, &[], None, Some(offset))
 }
 
 /// [`run_git_within`] whose new objects go to `scratch`, an empty folder the
@@ -98,12 +139,31 @@ pub fn run_git_scratch_objects_within(
     objects: &Path,
     scratch: &Path,
 ) -> Result<GitOutput, GitFailure> {
+    run_git_scratch_objects_within_limited(
+        directory, overrides, arguments, max_stdout, deadline, objects, scratch, None,
+    )
+}
+
+/// [`run_git_scratch_objects_within`] with an optional memory limit for the
+/// child on Linux (`RLIMIT_DATA`: the writable memory it allocates). Other
+/// platforms keep the deadline without this limit.
+#[allow(clippy::too_many_arguments)]
+pub fn run_git_scratch_objects_within_limited(
+    directory: &Path,
+    overrides: &[Override],
+    arguments: &[&str],
+    max_stdout: usize,
+    deadline: Duration,
+    objects: &Path,
+    scratch: &Path,
+    memory_limit: Option<u64>,
+) -> Result<GitOutput, GitFailure> {
     let alternate = alternate_entry(objects);
     let env = [
         ("GIT_OBJECT_DIRECTORY", scratch.as_os_str()),
         ("GIT_ALTERNATE_OBJECT_DIRECTORIES", alternate.as_os_str()),
     ];
-    run(directory, overrides, arguments, max_stdout, deadline, None, &env)
+    run(directory, overrides, arguments, max_stdout, deadline, None, &env, memory_limit, None)
 }
 
 /// `path` as one entry of `GIT_ALTERNATE_OBJECT_DIRECTORIES`, a
@@ -147,7 +207,7 @@ pub fn run_git_records_within(
     deadline: Duration,
     keep: fn(&[u8]) -> bool,
 ) -> Result<GitOutput, GitFailure> {
-    run(directory, overrides, arguments, max_kept, deadline, Some(keep), &[])
+    run(directory, overrides, arguments, max_kept, deadline, Some(keep), &[], None, None)
 }
 
 thread_local! {
@@ -180,37 +240,57 @@ pub fn in_background() -> bool {
     BACKGROUND.with(Cell::get)
 }
 
-/// Lowers `pid` (a process this thread just started) to background priority
-/// when this thread holds a [`background`] guard. Best effort: a process
-/// that has already exited only makes it fail.
-pub fn lower_if_background(pid: u32) {
+/// Makes `command` start at background priority when this thread holds a
+/// [`background`] guard. The child lowers itself between fork and exec, so
+/// git runs lowered from its first instruction and every process it starts
+/// (`pack-objects` under `bundle create`, `index-pack`) inherits it: a
+/// renice of git's pid after the spawn raced git's own forks and left a
+/// `pack-objects` at full priority beside the person at the machine. Nice
+/// 19 everywhere (inherited across fork on every unix) and, on macOS,
+/// `PRIO_DARWIN_BG` too (lowest CPU tier, throttled disk I/O).
+pub fn lower_command_if_background(command: &mut Command) {
     if in_background() {
-        lower(pid);
+        lower_command(command);
     }
 }
 
-#[cfg(target_os = "macos")]
-fn lower(pid: u32) {
-    // <sys/resource.h>: PRIO_DARWIN_PROCESS and PRIO_DARWIN_BG.
-    const PRIO_DARWIN_PROCESS: libc::c_int = 4;
-    const PRIO_DARWIN_BG: libc::c_int = 0x1000;
-    // SAFETY: setpriority(2) on a child this process started.
+#[cfg(unix)]
+fn lower_command(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: setpriority(2) on the child itself (pid 0) between fork and
+    // exec: a plain syscall, no allocation, no shared state. Failing to
+    // lower is not a reason to stop the run.
     unsafe {
-        libc::setpriority(PRIO_DARWIN_PROCESS, pid as libc::id_t, PRIO_DARWIN_BG);
-    }
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn lower(pid: u32) {
-    // SAFETY: setpriority(2) on a child this process started.
-    unsafe {
-        libc::setpriority(libc::PRIO_PROCESS as _, pid as libc::id_t, 19);
+        command.pre_exec(|| {
+            lower_self();
+            Ok(())
+        });
     }
 }
 
 #[cfg(not(unix))]
-fn lower(_pid: u32) {}
+fn lower_command(_command: &mut Command) {}
 
+/// Lowers the calling process. Async-signal-safe: only setpriority(2).
+#[cfg(unix)]
+fn lower_self() {
+    // SAFETY: setpriority(2) on this process; failure only leaves it as is.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS as _, 0, 19);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // <sys/resource.h>: PRIO_DARWIN_PROCESS and PRIO_DARWIN_BG.
+        const PRIO_DARWIN_PROCESS: libc::c_int = 4;
+        const PRIO_DARWIN_BG: libc::c_int = 0x1000;
+        // SAFETY: as above, on this process.
+        unsafe {
+            libc::setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run(
     directory: &Path,
     overrides: &[Override],
@@ -219,7 +299,11 @@ fn run(
     deadline: Duration,
     keep: Option<fn(&[u8]) -> bool>,
     env: &[(&str, &OsStr)],
+    memory_limit: Option<u64>,
+    window_offset: Option<u64>,
 ) -> Result<GitOutput, GitFailure> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = memory_limit;
     let deadline = deadline.min(DEADLINE);
     if deadline.is_zero() {
         return Err(GitFailure::TimedOut);
@@ -245,16 +329,53 @@ fn run(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    #[cfg(unix)]
+    bound_cpu(&mut command, deadline);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        if let Some(limit) = memory_limit {
+            // `RLIMIT_DATA`, not `RLIMIT_AS`: it counts the writable memory
+            // the child allocates, not address space it only reserves (a Go
+            // git wrapper's or helper's runtime, Git's read-only pack
+            // mappings). Under `RLIMIT_AS` such a child failed at random,
+            // by load, with almost nothing in use.
+            // SAFETY: this closure only changes the resource limit in the
+            // child, between fork and exec; it touches no shared state.
+            unsafe {
+                command.pre_exec(move || {
+                    let limit = limit as libc::rlim_t;
+                    let mut resource = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+                    if libc::getrlimit(libc::RLIMIT_DATA as _, &mut resource) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    resource.rlim_cur = resource.rlim_cur.min(limit as _);
+                    resource.rlim_max = resource.rlim_max.min(limit as _);
+                    if libc::setrlimit(libc::RLIMIT_DATA as _, &resource) == 0 {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::last_os_error())
+                    }
+                });
+            }
+        }
+    }
+    lower_command_if_background(&mut command);
     let mut child = command.spawn().map_err(|error| GitFailure::Unavailable(error.to_string()))?;
-    lower_if_background(child.id());
     // Both are piped above; a missing one is a spawn failure, not a panic.
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         stop(&mut child);
         return Err(GitFailure::Unavailable("git output pipes are missing".to_string()));
     };
-    let stdout = thread::spawn(move || match keep {
-        Some(keep) => drain_records(stdout, max_stdout, keep),
-        None => drain(stdout, max_stdout),
+    let stdout = thread::spawn(move || match window_offset {
+        Some(offset) => drain_window(stdout, offset, max_stdout),
+        None => {
+            let (bytes, truncated) = match keep {
+                Some(keep) => drain_records(stdout, max_stdout, keep),
+                None => drain(stdout, max_stdout),
+            };
+            (bytes, truncated, None)
+        }
     });
     let stderr = thread::spawn(move || drain(stderr, MAX_STDERR_BYTES));
     let status = match child.wait_timeout(deadline) {
@@ -272,12 +393,80 @@ fn run(
             return Err(GitFailure::Unavailable(error.to_string()));
         }
     };
-    let (stdout, truncated) = stdout.join().unwrap_or_default();
+    let (stdout, truncated, window) = stdout.join().unwrap_or_default();
     let (stderr, _) = stderr.join().unwrap_or_default();
     if !status.success() {
+        if status.code() != Some(1) && memory_limit.is_some() {
+            return Err(GitFailure::Unavailable(format!("bounded git exited with {status}")));
+        }
         return Err(GitFailure::Exit(explained(String::from_utf8_lossy(&stderr).trim())));
     }
-    Ok(GitOutput { stdout, truncated })
+    Ok(GitOutput { stdout, truncated, window })
+}
+
+fn drain_window(
+    mut reader: impl Read,
+    offset: u64,
+    limit: usize,
+) -> (Vec<u8>, bool, Option<GitWindow>) {
+    let mut kept = Vec::new();
+    let mut total = 0_u64;
+    let Ok(mut snapshot) = snapshot_file() else { return (Vec::new(), true, None) };
+    let mut hash = Sha256::new();
+    let mut chunk = [0_u8; 16 * 1024];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                // `read` never exceeds the buffer, so a miss is a broken reader.
+                let Some(bytes) = chunk.get(..read) else { return (Vec::new(), true, None) };
+                if snapshot.write_all(bytes).is_err() {
+                    return (Vec::new(), true, None);
+                }
+                hash.update(bytes);
+                let before = usize::try_from(offset.saturating_sub(total)).unwrap_or(usize::MAX);
+                let rest = bytes.get(before.min(bytes.len())..).unwrap_or_default();
+                let take = rest.len().min(limit.saturating_sub(kept.len()));
+                kept.extend_from_slice(rest.get(..take).unwrap_or_default());
+                total = total.saturating_add(bytes.len() as u64);
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return (Vec::new(), true, None),
+        }
+    }
+    let sha256 = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    let truncated = offset.saturating_add(kept.len() as u64) < total;
+    (
+        kept,
+        truncated,
+        Some(GitWindow { total_bytes: total, sha256, snapshot: Arc::new(Mutex::new(snapshot)) }),
+    )
+}
+
+/// A unique mode-0600 file, immediately unlinked: only this file handle owns
+/// the captured bytes and dropping its last reader releases the disk space.
+#[cfg(unix)]
+fn snapshot_file() -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..32 {
+        let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("cmux-patch-{}-{serial}", std::process::id()));
+        match OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path) {
+            Ok(file) => {
+                std::fs::remove_file(path)?;
+                return Ok(file);
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::other("could not allocate a private patch capture"))
+}
+
+#[cfg(not(unix))]
+fn snapshot_file() -> std::io::Result<File> {
+    Err(std::io::Error::new(ErrorKind::Unsupported, "patch captures require Unix"))
 }
 
 /// Confines `command`, a git that only reads, so neither the caller's
@@ -348,6 +537,47 @@ fn explained(stderr: &str) -> String {
         )
     } else {
         stderr.to_string()
+    }
+}
+
+/// Threads' worth of the deadline a git may spend on CPU before the kernel
+/// stops it: `git status` preloads the index on several threads.
+const CPU_THREADS: u64 = 4;
+
+/// The CPU seconds a git run with `deadline` may use: the deadline (rounded
+/// up) on [`CPU_THREADS`] threads, plus one.
+pub fn cpu_seconds(deadline: Duration) -> u64 {
+    deadline.as_secs().saturating_add(1).saturating_mul(CPU_THREADS).saturating_add(1)
+}
+
+/// Caps the CPU time of the program `command` starts ([`cpu_seconds`]):
+/// SIGXCPU at the soft limit, SIGKILL five seconds later. The caller's
+/// deadline stops the child only while the caller lives; this bound is the
+/// kernel's, so a git whose app or daemon exited mid-run (an update swap, a
+/// crash) still stops instead of reparenting to launchd and running on. An
+/// orphaned `rev-list --count HEAD --not --remotes` from the worktree
+/// inventory was seen running 34 min past its 20 s deadline at 2.3 GB RSS.
+#[cfg(unix)]
+pub fn bound_cpu(command: &mut Command, deadline: Duration) {
+    use std::os::unix::process::CommandExt;
+    let soft = cpu_seconds(deadline) as libc::rlim_t;
+    // SAFETY: the closure only lowers a resource limit in the child, between
+    // fork and exec; getrlimit and setrlimit are async-signal-safe and it
+    // touches no shared state.
+    unsafe {
+        command.pre_exec(move || {
+            let mut resource = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            if libc::getrlimit(libc::RLIMIT_CPU as _, &mut resource) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            resource.rlim_cur = resource.rlim_cur.min(soft);
+            resource.rlim_max = resource.rlim_max.min(soft.saturating_add(5));
+            if libc::setrlimit(libc::RLIMIT_CPU as _, &resource) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
     }
 }
 
@@ -439,29 +669,5 @@ fn drain(mut reader: impl Read, limit: usize) -> (Vec<u8>, bool) {
 }
 
 #[cfg(test)]
-mod background_tests {
-    use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn an_alternate_with_a_colon_or_quote_is_c_quoted() {
-        assert_eq!(alternate_entry(Path::new("/r/.git/objects")), "/r/.git/objects");
-        assert_eq!(alternate_entry(Path::new("/r:copy/objects")), "\"/r:copy/objects\"");
-        assert_eq!(alternate_entry(Path::new("/a\"b\\c\nd")), "\"/a\\\"b\\\\c\\012d\"");
-    }
-
-    #[test]
-    fn background_holds_for_the_guard_and_this_thread_only() {
-        assert!(!in_background());
-        {
-            let _outer = background();
-            assert!(in_background());
-            {
-                let _inner = background();
-            }
-            assert!(in_background(), "an inner guard restores the outer one's state");
-            assert!(!thread::spawn(in_background).join().unwrap());
-        }
-        assert!(!in_background());
-    }
-}
+#[path = "run_background_tests.rs"]
+mod background_tests;

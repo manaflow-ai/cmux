@@ -9,11 +9,15 @@ public import Foundation
 /// document: every entry point checks the store first.
 @MainActor
 public struct SidebarDocMachines {
+    private let document: @MainActor () -> SidebarDocStore?
     private let stores: @MainActor () -> [DaemonStore]
     private let machine: @MainActor (String) -> DaemonStore?
 
-    /// `stores`: every machine's store, the local one first; `machine`: the store of a machine id.
-    public init(stores: @escaping @MainActor () -> [DaemonStore], machine: @escaping @MainActor (String) -> DaemonStore?) {
+    /// `document`: the app's own document store (nil before it starts); `stores`: every machine's store, the local one
+    /// first; `machine`: the store of a machine id.
+    public init(document: @escaping @MainActor () -> SidebarDocStore?, stores: @escaping @MainActor () -> [DaemonStore],
+                machine: @escaping @MainActor (String) -> DaemonStore?) {
+        self.document = document
         self.stores = stores
         self.machine = machine
     }
@@ -24,15 +28,17 @@ public struct SidebarDocMachines {
     }
 
     /// The workspace `id` and the store holding it (the local store first).
-    private func workspace(id: String) -> (WorkspaceModel, DaemonStore)? {
-        stores().lazy.compactMap { store in store.workspace(id: id).map { ($0, store) } }.first
+    private func workspace(id: String) -> (WorkspaceModel, DaemonStore)? { Self.workspace(id: id, in: stores()) }
+    private static func workspace(id: String, in stores: [DaemonStore]) -> (WorkspaceModel, DaemonStore)? {
+        stores.lazy.compactMap { store in store.workspace(id: id).map { ($0, store) } }.first
     }
 
     /// The confirmed document item that places sidebar workspace `id`. A workspace only a pending change places (its
     /// adopt still on the way) has none: a later change names it by its adopt again (`adoptRef`), so it does not depend
     /// on the earlier change reaching the daemon first (a pin, an archive, a drag or a reorder right after Cmd-N).
-    public func item(workspace id: String) -> String? {
-        guard let store = SidebarDocStore.current, let (workspace, daemon) = workspace(id: id),
+    public func item(workspace id: String) -> String? { item(workspace: id, in: stores()) }
+    private func item(workspace id: String, in stores: [DaemonStore]) -> String? {
+        guard let store = document(), let (workspace, daemon) = Self.workspace(id: id, in: stores),
               let ref = SidebarDocSections.ref(of: workspace, session: daemon.registryID),
               let item = store.shown?.items[ref], store.records.items[item] != nil else { return nil }
         return item
@@ -40,10 +46,13 @@ public struct SidebarDocMachines {
 
     /// The drag half while the document is active.
     public func drag() -> SidebarDocDrag? {
-        guard let store = SidebarDocStore.current, store.isActive, store.shown != nil else { return nil }
-        return SidebarDocDrag(item: { key in
+        guard let store = document(), store.isActive, store.shown != nil else { return nil }
+        // The machines' stores once per drag half, not once per row: a pass asks every row's item (`markingDocMarks`),
+        // and each ask rebuilt every machine's list (40 of 356 main-thread samples on Leo's 649-machine NIGHTLY, 2026-11-29).
+        let stores = stores()
+        return SidebarDocDrag(document: store, item: { key in
             switch key {
-            case .workspace(let id): item(workspace: id.rawValue)
+            case .workspace(let id): item(workspace: id.rawValue, in: stores)
             case .group(let group): group.rawValue
             default: nil
             }
@@ -52,17 +61,34 @@ public struct SidebarDocMachines {
             case .pinned, .custom: SidebarDocStore.pinnedSection // SidebarDocDrag answers .custom itself
             case .machine(let machine): self.machine(machine.rawValue)?.registryID.flatMap { store.shown?.machineSections[$0] }
             }
-        }, begin: { store.acceptance(dragging: $0) }, drop: { store.move($0, to: $1, title: SidebarDocStore.moveTitle) }, adoptRef: { id in
-            guard let (workspace, daemon) = workspace(id: id.rawValue), let ref = SidebarDocSections.ref(of: workspace, session: daemon.registryID) else { return nil }
+        }, begin: { store.acceptance(dragging: $0) }, drop: { store.drop($0, to: $1, title: SidebarDocStore.moveTitle) }, adoptRef: { id in
+            guard let (workspace, daemon) = Self.workspace(id: id.rawValue, in: stores), let ref = SidebarDocSections.ref(of: workspace, session: daemon.registryID) else { return nil }
             return ["session_id": ref.sessionID, "workspace_id": ref.workspaceID, "workspace_key": workspace.key?.rawValue ?? workspace.id]
         })
     }
 
     /// Sends a move intent as one document move. False: not a move, or the
     /// document is not active (the older path handles it).
-    public func handle(_ intent: SidebarIntent, model: SidebarModel, pinTitle: String, unpinTitle: String, undoable: Bool = true) -> Bool {
-        guard let store = SidebarDocStore.current, let drag = drag() else { return false }
-        return store.handle(intent, model: model, drag: drag, pinTitle: pinTitle, unpinTitle: unpinTitle, undoable: undoable)
+    public func handle(_ intent: SidebarIntent, model: SidebarModel, pinTitle: String, unpinTitle: String, undoable: Bool = true,
+                       onShownPatched: (@MainActor () -> Void)? = nil) -> Bool {
+        guard let store = document(), let drag = drag() else { return false }
+        let before = store.shownChanges
+        let handled = store.handle(intent, model: model, drag: drag, pinTitle: pinTitle, unpinTitle: unpinTitle, undoable: undoable)
+        if handled, store.shownChanges != before { onShownPatched?() }
+        return handled
+    }
+
+    /// Places ids at the list position in the document in the same turn as their create.
+    /// False leaves the older reorder path in charge when the document is inactive.
+    public func place(_ ids: [WorkspaceID], at position: DropPosition, model: SidebarModel) -> Bool {
+        guard let store = document(), let drag = drag(),
+              store.handle(.reorder(ids, to: position), model: model, drag: drag,
+                           pinTitle: SidebarDocStore.moveTitle, unpinTitle: SidebarDocStore.moveTitle, undoable: false)
+        else { return false }
+        // The reducer mirror is updated synchronously, but the normal Observation stream redraws one actor hop later.
+        // Rebuild now so a just-adopted workspace cannot render in the document's unplaced tail first.
+        store.reshow(live: liveRefs())
+        return true
     }
 
     /// Keeps `store` current: it refreshes when the home daemon connects or starts serving the document, and it shows
@@ -72,32 +98,53 @@ public struct SidebarDocMachines {
                        connectedRemotes: @escaping @MainActor () -> Set<String>, shown: @escaping @MainActor (SidebarLayoutDocument?) -> Void) {
         // task-owner: the app's services (live for the app); event-driven (Observation)
         Task { for await _ in ObservationStream({ (connected(), serves()) }) { store.refresh() } }
-        // task-owner: the app's services; one view call per document or live-set change
+        // task-owner: the app's services; one view call per document or live-set change, made off the main actor
         Task {
             // A trigger: a document change (`version`) with the same live set still redraws the bands.
             for await live in ObservationStream({ () -> ObservationTrigger<[SidebarDocWorkspaceRef]> in
                 _ = (store.version, store.isActive)
                 return ObservationTrigger(liveRefs())
             }) {
-                store.show(live: live.value, connectedRemotes: connectedRemotes())
+                await store.showOffMain(live: live.value, connectedRemotes: connectedRemotes())
                 shown(store.shown?.layout)
             }
         }
     }
 
+    /// Draws the sidebar document the daemon's launch snapshot saved (`data`, `LaunchSnapshot.sidebarDoc`) now, in the
+    /// turn the first window's sidebar seeds, so the Pinned band is in its first frame rather than after the daemon's
+    /// `sidebar.get` (10.5 s after an update on a 41 GB registry, Lawrence 2026-10-29). `shown` gets its band layout.
+    /// The daemon's first load replaces it; a daemon that connects without the document (`serves` false) drops it.
+    public func showLaunchSnapshot(_ data: Data, in store: SidebarDocStore, connected: @escaping @MainActor () -> Bool,
+                                   serves: @escaping @MainActor () -> Bool, shown: @MainActor (SidebarLayoutDocument?) -> Void) {
+        guard store.loadProvisional(data) else { return }
+        store.show(live: liveRefs())
+        shown(store.shown?.layout)
+        // task-owner: the app's services; ends at the first connection (event-driven, Observation)
+        Task { [weak store] in
+            for await isConnected in ObservationStream({ connected() }) where isConnected {
+                if !serves() { store?.dropProvisional() }
+                return
+            }
+        }
+    }
+
     /// Link rows draw the favicon at their item's icon address. An open tab's favicon address can change while its image
-    /// is cached already (no favicon `revision`): this watches the addresses too (`byOrigin`, one origin -> favicon table
-    /// read once per change) and stores them on the link items; `faviconKey` is a page's origin key.
+    /// is cached already (no favicon `revision`): this watches the addresses too (`byOrigin`, one origin -> favicon table:
+    /// ``OpenTabFavicons/byOrigin``, a cell its per-workspace observations write only when it changed, never a walk of the
+    /// tabs) and stores them on the link items; `faviconKey` is a page's origin key. Rows are told to draw again
+    /// (`itemFaviconsChanged`) only when an image, the document or an address changed.
     public static func followFavicons(_ store: SidebarDocStore, revision: @escaping @MainActor () -> Int?,
                                       byOrigin: @escaping @MainActor () -> [String: String], faviconKey: @escaping (URL) -> String?) {
         // task-owner: the app's services (live for the app); event-driven (Observation)
         Task {
-            var last: [String: String]?
-            var lastVersion: UInt64?
-            for await (_, version, origins) in ObservationStream({ (revision(), store.version, byOrigin()) }) {
+            var last: (images: Int?, version: UInt64, origins: [String: String])?
+            for await (images, version, origins) in ObservationStream({ (revision(), store.version, byOrigin()) }) {
+                guard last.map({ $0.images != images || $0.version != version || $0.origins != origins }) ?? true else { continue }
+                let moved = last.map { $0.origins != origins || $0.version != version } ?? true
+                last = (images, version, origins)
                 NotificationCenter.default.post(name: SidebarModel.itemFaviconsChanged, object: nil)
-                guard origins != last || version != lastVersion else { continue } // a tab change that moves no favicon address
-                (last, lastVersion) = (origins, version)
+                guard moved else { continue } // a new image only: the stored addresses stay
                 store.storeIconURLs { page in URL(string: page).flatMap(faviconKey).flatMap { origins[$0] } }
             }
         }
@@ -108,7 +155,7 @@ extension SidebarDocSections {
     /// Every workspace of `store` in the document's order (window membership order), whatever its room; nil off the
     /// document path.
     public func orderedIDs(of store: DaemonStore, unplacedOrder: ([WorkspaceModel]) -> [WorkspaceModel] = { $0 }) -> [String]? {
-        guard let doc = SidebarDocStore.current, doc.isActive, let shown = doc.shown, let session = store.registryID else { return nil }
+        guard let doc = document(), doc.isActive, let shown = doc.shown, let session = store.registryID else { return nil }
         let listed = sections(shown, session: session, workspaces: store.workspaces, unplacedOrder: unplacedOrder).flatMap(\.workspaces).map(\.id)
         let seen = Set(listed)
         return listed + store.workspaces.map(\.id).filter { !seen.contains($0) }

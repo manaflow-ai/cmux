@@ -98,10 +98,13 @@ function shows(part: Element, forms: Forms): boolean {
   return (part.getAttribute("data-fit-forms") ?? "").split(/\s+/).includes(forms[unit]);
 }
 
-/** Whether `part` is in the row now (the CSS lays a part of another form out of it). */
+/** Whether `part` takes room in the row now (the CSS lays a part of another form out of it). Layout
+ *  alone decides: `position` and `display` never transition, while `visibility` can hold its old value
+ *  for a frame (Reduce Motion's 0.01ms clamp, shared/desktop.css), which read a part as out of the row
+ *  while it still took its room, so the fit chose a step from a row that was not there and flipped. */
 function inRow(part: Element): boolean {
   const style = getComputedStyle(part);
-  return style.position !== "absolute" && style.visibility !== "hidden" && style.display !== "none";
+  return style.position !== "absolute" && style.display !== "none";
 }
 
 /** The flex items of `container`, looking through `display: contents` wrappers. */
@@ -117,6 +120,10 @@ function items(container: Element): HTMLElement[] {
 /** The width `element` takes at `then`, from the width it takes now. */
 function widthAt(element: HTMLElement, then: Forms): number {
   if (element.classList.contains("acpmux-chips")) return row(element, then);
+  // A hidden item that may shrink (a footer item at rest) gives its
+  // box up before a label goes: it counts at its min width, not the room it holds while there is some.
+  const own = getComputedStyle(element);
+  if (own.visibility === "hidden" && px(own.flexShrink) > 0) return px(own.minWidth);
   let width = element.getBoundingClientRect().width;
   for (const part of element.querySelectorAll("[data-fit-part]")) {
     const before = inRow(part);
@@ -124,6 +131,14 @@ function widthAt(element: HTMLElement, then: Forms): number {
     const parent = part.parentElement;
     const taken = part.getBoundingClientRect().width + (parent ? px(getComputedStyle(parent).columnGap) : 0);
     width += before ? -taken : taken;
+  }
+  // The mode chip hugs its label but the row keeps room for its longest mode (`.acpmux-mode-room`,
+  // AccessMenu), so a mode pick never changes the row's forms (cmux#53226) and no blank gap sits
+  // between the label and its chevron (cmux#68790).
+  for (const room of element.querySelectorAll<HTMLElement>(".acpmux-mode-room")) {
+    const label = room.closest<HTMLElement>("[data-fit-part]");
+    if (!label || !shows(label, then)) continue;
+    width += Math.max(0, room.getBoundingClientRect().width - label.getBoundingClientRect().width);
   }
   return width;
 }
@@ -156,12 +171,13 @@ export function fitStep(
 /** The width the row's steps follow: the composer's content box (the CSS's `composer` container,
  *  #20548), so a split pane, the New Tab card and the quick surface step down alike. */
 function paneWidth(bar: HTMLElement): number {
-  // The quiet row fits on its measured room alone (above): no composer width takes a step there. It
-  // is the plain look, not the element: ComposerFoot draws the same row in both looks and marks only
-  // the plain one, so with the plain footer off the row takes the width steps as the one row always
-  // did (composerLocation.css keys its own guards on the same attribute).
-  if (bar.dataset.footerLook === "plain") return Number.POSITIVE_INFINITY;
-  const composer = bar.closest<HTMLElement>(".acpmux-composer, .nt-composer");
+  // The plain quiet row fits on its measured room alone (above): no composer width takes a step
+  // there. ComposerFoot draws the same row in both footer looks and marks only the plain one, so with
+  // the plain footer off the row takes the width steps as the one row always did. New Tab's row takes
+  // them in either look (composerLocation.css keys its own guards on the same element and attribute).
+  if (bar.classList.contains("acpmux-composer-foot") && bar.dataset.footerLook === "plain")
+    return Number.POSITIVE_INFINITY;
+  const composer = bar.closest<HTMLElement>(".acpmux-composer, .nt-composer, .acpmux-newtab");
   if (!composer) return bar.ownerDocument.documentElement.clientWidth;
   const style = getComputedStyle(composer);
   return composer.clientWidth - px(style.paddingLeft) - px(style.paddingRight);

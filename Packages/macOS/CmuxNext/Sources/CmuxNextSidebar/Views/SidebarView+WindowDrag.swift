@@ -14,9 +14,9 @@ public struct SidebarDragHandoff {
     /// Pointer offset from the row frame's origin (screen space, y up).
     public var grabOffset: CGPoint
     public var screenPoint: CGPoint
-    /// Snapshot of the lifted row, for the drag ghost.
+    /// The lifted card's content (its rows, none of its surface: `DragLiftView.picture`), for the drag ghost.
     public var image: CGImage?
-    /// The lifted row stands on glass (`DragLiftView.isGlass`), which a snapshot does not draw: the
+    /// The lifted row stands on glass (`DragLiftView.isGlass`), which `image` leaves out: the
     /// ghost puts its own glass under `image`.
     public var imageOnGlass = false
 }
@@ -40,8 +40,10 @@ extension SidebarListViewComponents {
         let sidebarFrame = scroll.convert(scroll.bounds, to: nil)
         let slack = Metrics.space6
         guard windowPoint.x > sidebarFrame.maxX + slack || windowPoint.x < sidebarFrame.minX - slack else { return false }
+        // A group's one row leaves the sidebar as its workspace, as its member row did (a group goes to a window only).
+        let payload = drag.standingWorkspace.map { DragPayload.workspaces([$0]) } ?? drag.payload
         let members: [WorkspaceID]
-        switch drag.payload {
+        switch payload {
         case let .workspaces(ids): members = ids
         case let .group(group): members = model.group(group)?.workspaces.map(\.id) ?? []
         case .item: members = [] // a link row stays in the sidebar
@@ -54,9 +56,9 @@ extension SidebarListViewComponents {
         // past the sidebar's edge, outside the row (dogfood nxdog13).
         let grabbed = CGPoint(x: lift.minX + drag.grabOffsetX, y: lift.minY + drag.grabOffsetY)
         let offer = SidebarDragHandoff(
-            payload: drag.payload, workspaceIDs: members, rowScreenFrame: rowFrame,
+            payload: payload, workspaceIDs: members, rowScreenFrame: rowFrame,
             grabOffset: DragGrabPoint.screenOffset(of: grabbed, in: lift, flipped: isFlipped),
-            screenPoint: screenPoint, image: drag.lift.snapshotImage(), imageOnGlass: drag.lift.isGlass
+            screenPoint: screenPoint, image: drag.lift.picture(), imageOnGlass: drag.lift.isGlass
         )
         guard handoff(offer) else { return false }
         abandonDrag(drag)
@@ -72,24 +74,5 @@ extension SidebarListViewComponents {
         suppressed.subtract(drag.hiddenKeys)
         for key in drag.hiddenKeys { rowViews[key]?.alphaValue = 1 }
         reload(animated: true)
-    }
-}
-
-extension NSView {
-    /// The view's layer tree rendered at its backing scale.
-    func snapshotImage() -> CGImage? {
-        guard let layer, bounds.width > 0, bounds.height > 0 else { return nil }
-        let scale = window?.backingScaleFactor ?? 2
-        let width = Int(bounds.width * scale), height = Int(bounds.height * scale)
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.scaleBy(x: scale, y: scale)
-        if layer.contentsAreFlipped() {
-            context.translateBy(x: 0, y: bounds.height)
-            context.scaleBy(x: 1, y: -1)
-        }
-        layer.render(in: context)
-        return context.makeImage()
     }
 }

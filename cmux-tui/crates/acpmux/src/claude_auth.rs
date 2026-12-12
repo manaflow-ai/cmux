@@ -3,8 +3,8 @@
 //! `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, Bedrock / Vertex /
 //! Foundry switches, `ANTHROPIC_BASE_URL`), the managed and user
 //! `settings.json` (`env`, `apiKeyHelper`, AWS credential helpers), the
-//! Claude home's `.credentials.json`. Never the macOS keychain item Claude
-//! Code keeps (`Claude Code-credentials`): acpmux never asks the login
+//! `claudeAiOauth` in the Claude home's `.credentials.json`. Never the macOS
+//! keychain item Claude Code keeps (`Claude Code-credentials`): acpmux never asks the login
 //! keychain on its own (cx-hh0vu). A `security` call from a tagged, DEV or
 //! ad hoc signed acpmux left keychain dialogs on GUI test hosts, and a
 //! locked keychain asks to unlock even for attributes. A sign-in kept only
@@ -32,9 +32,175 @@ const PROVIDER_KEYS: [(&str, &str); 3] = [
     ("CLAUDE_CODE_USE_VERTEX", "Google Vertex AI (CLAUDE_CODE_USE_VERTEX)"),
     ("CLAUDE_CODE_USE_FOUNDRY", "Microsoft Foundry (CLAUDE_CODE_USE_FOUNDRY)"),
 ];
+/// All credential/provider env key names checked against a harness profile (`session_status.rs`).
+pub(crate) const CREDENTIAL_KEY_NAMES: [&str; 6] = [
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    ino: u64,
+}
+
+impl FileStamp {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        let ino = std::os::unix::fs::MetadataExt::ino(meta);
+        #[cfg(not(unix))]
+        let ino = 0;
+        Self { modified: meta.modified().ok(), len: meta.len(), ino }
+    }
+}
+
+#[derive(Clone)]
+struct CachedSettingsFile {
+    complete: bool,
+    keys: Vec<&'static str>,
+    endpoint: Option<String>,
+    helpers: Vec<&'static str>,
+}
+
+#[derive(Clone, Copy)]
+struct CachedClaudeConfig {
+    parse_ok: bool,
+    is_object: bool,
+    has_primary_api_key: bool,
+}
+
+const SETTINGS_CACHE_CAP: usize = 64;
+const CLAUDE_CONFIG_CACHE_CAP: usize = 16;
+
+static SETTINGS_CACHE: std::sync::LazyLock<
+    Mutex<HashMap<PathBuf, (FileStamp, CachedSettingsFile)>>,
+> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+static CLAUDE_CONFIG_CACHE: std::sync::LazyLock<
+    Mutex<HashMap<PathBuf, (FileStamp, CachedClaudeConfig)>>,
+> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn read_settings_file_cached(file: &Path) -> Result<CachedSettingsFile, std::io::ErrorKind> {
+    let meta = std::fs::metadata(file).map_err(|e| e.kind())?;
+    let stamp = FileStamp::of(&meta);
+    if let Some(hit) = SETTINGS_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(file)
+        .filter(|(s, _)| *s == stamp)
+        .map(|(_, v)| v.clone())
+    {
+        return Ok(hit);
+    }
+    let bytes = std::fs::read(file).map_err(|e| e.kind())?;
+    let parsed = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(json) => {
+            let mut complete = true;
+            if !json.is_object() || json.get("env").is_some_and(|value| !value.is_object()) {
+                complete = false;
+            }
+            let mut keys = Vec::new();
+            let mut endpoint = None;
+            if let Some(senv) = json.get("env").and_then(|e| e.as_object()) {
+                let has = |k: &str| {
+                    senv.get(k).is_some_and(|v| {
+                        // Provider switches select a credential source only when enabled,
+                        // with the same semantics as the process environment above.
+                        if PROVIDER_KEYS.iter().any(|(key, _)| *key == k) {
+                            return match v {
+                                serde_json::Value::String(value) => truthy(Some(value)),
+                                serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+                                    truthy(Some(&v.to_string()))
+                                }
+                                _ => false,
+                            };
+                        }
+                        v.as_str().is_some_and(|s| !s.is_empty()) || v.is_boolean() || v.is_number()
+                    })
+                };
+                for (key, _) in PROVIDER_KEYS.iter().chain(TOKEN_KEYS.iter()) {
+                    if has(key) {
+                        keys.push(*key);
+                    }
+                }
+                if let Some(url) =
+                    senv.get(BASE_URL).and_then(|v| v.as_str()).filter(|v| !v.is_empty())
+                {
+                    endpoint = Some(endpoint_host(url));
+                }
+            }
+            let mut helpers = Vec::new();
+            for helper in ["apiKeyHelper", "awsCredentialExport", "awsAuthRefresh"] {
+                if json.get(helper).and_then(|v| v.as_str()).is_some_and(|v| !v.is_empty()) {
+                    helpers.push(helper);
+                }
+            }
+            CachedSettingsFile { complete, keys, endpoint, helpers }
+        }
+        Err(_) => CachedSettingsFile {
+            complete: false,
+            keys: Vec::new(),
+            endpoint: None,
+            helpers: Vec::new(),
+        },
+    };
+    let mut cache = SETTINGS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= SETTINGS_CACHE_CAP && !cache.contains_key(file) {
+        cache.clear();
+    }
+    cache.insert(file.to_path_buf(), (stamp, parsed.clone()));
+    Ok(parsed)
+}
+
+fn read_claude_config_cached(config: &Path) -> Result<CachedClaudeConfig, std::io::ErrorKind> {
+    let meta = std::fs::metadata(config).map_err(|e| e.kind())?;
+    let stamp = FileStamp::of(&meta);
+    if let Some(hit) = CLAUDE_CONFIG_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(config)
+        .filter(|(s, _)| *s == stamp)
+        .map(|(_, v)| *v)
+    {
+        return Ok(hit);
+    }
+    let bytes = std::fs::read(config).map_err(|e| e.kind())?;
+    let parsed = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(json) => CachedClaudeConfig {
+            parse_ok: true,
+            is_object: json.is_object(),
+            has_primary_api_key: json
+                .get("primaryApiKey")
+                .and_then(|key| key.as_str())
+                .is_some_and(|key| !key.is_empty()),
+        },
+        Err(_) => {
+            CachedClaudeConfig { parse_ok: false, is_object: false, has_primary_api_key: false }
+        }
+    };
+    let mut cache = CLAUDE_CONFIG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= CLAUDE_CONFIG_CACHE_CAP && !cache.contains_key(config) {
+        cache.clear();
+    }
+    cache.insert(config.to_path_buf(), (stamp, parsed));
+    Ok(parsed)
+}
 const BASE_URL: &str = "ANTHROPIC_BASE_URL";
 /// The spawn-env keys remembered per agent (values of token keys are not).
-const REMEMBERED: [&str; 4] = ["CLAUDE_CONFIG_DIR", "HOME", BASE_URL, "SHELL"];
+/// Claude's custom headers, where a joined launch carries the machine credential's placeholder.
+const JOINED_HEADERS: &str = "ANTHROPIC_CUSTOM_HEADERS";
+
+const REMEMBERED: [&str; 5] = [
+    "CLAUDE_CONFIG_DIR",
+    "HOME",
+    BASE_URL,
+    "SHELL",
+    crate::harness_limits::CLAUDE_AUTOCOMPACT_WINDOW_ENV,
+];
 
 /// What one environment gives Claude Code.
 #[derive(Debug, Clone, Default)]
@@ -49,6 +215,11 @@ pub struct Found {
     pub endpoint: Option<String>,
     /// Credential keys that came from the environment (not a file).
     pub env_keys: Vec<String>,
+    /// The sole file login is positively expired and cannot refresh. Never set on macOS,
+    /// where an uninspected keychain login can still work, or with another credential source.
+    pub expired_file_login: bool,
+    /// Project context was supplied and all candidate files could be inspected.
+    pub credential_sources_complete: bool,
 }
 
 impl Found {
@@ -61,7 +232,7 @@ fn truthy(v: Option<&str>) -> bool {
     v.is_some_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
 }
 
-fn tilde(path: &Path) -> String {
+pub(crate) fn tilde(path: &Path) -> String {
     if let Some(home) = dirs::home_dir()
         && let Ok(rest) = path.strip_prefix(&home)
     {
@@ -78,7 +249,7 @@ fn endpoint_host(url: &str) -> String {
 
 /// The settings files Claude Code reads env and helpers from, outside a
 /// project: managed settings, then the Claude home's `settings.json`.
-fn settings_files(home: &Path) -> Vec<PathBuf> {
+pub(crate) fn settings_files(home: &Path) -> Vec<PathBuf> {
     let managed = if cfg!(target_os = "macos") {
         "/Library/Application Support/ClaudeCode/managed-settings.json"
     } else {
@@ -90,6 +261,22 @@ fn settings_files(home: &Path) -> Vec<PathBuf> {
 /// The sign-in sources `env` gives Claude Code, from the environment and
 /// files only (never the keychain).
 pub fn find(env: &BTreeMap<String, String>) -> Found {
+    find_sources(env, None)
+}
+
+/// Include project settings when evaluating a session's own credential sources. Helpers are
+/// only recognized, never executed. Ancestor settings conservatively count as alternatives.
+pub fn find_in(env: &BTreeMap<String, String>, cwd: &Path) -> Found {
+    find_sources(env, Some(cwd))
+}
+
+fn find_sources(env: &BTreeMap<String, String>, cwd: Option<&Path>) -> Found {
+    // Claude runs in the resolved directory: lexical ancestors of a symlink can miss its
+    // actual project's settings. Failure to resolve context is never proof of missing auth.
+    let project = cwd
+        .filter(|path| path.is_absolute())
+        .and_then(|path| std::fs::canonicalize(path).ok())
+        .filter(|path| path.is_dir());
     let user_home = env
         .get("HOME")
         .filter(|h| !h.is_empty())
@@ -98,7 +285,12 @@ pub fn find(env: &BTreeMap<String, String>) -> Found {
         .unwrap_or_default();
     let custom = env.get("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty());
     let home = custom.map(PathBuf::from).unwrap_or_else(|| user_home.join(".claude"));
-    let mut found = Found { home: home.clone(), custom_home: custom.is_some(), ..Found::default() };
+    let mut found = Found {
+        home: home.clone(),
+        custom_home: custom.is_some(),
+        credential_sources_complete: project.is_some(),
+        ..Found::default()
+    };
     for (key, words) in PROVIDER_KEYS {
         if truthy(env.get(key).map(String::as_str)) {
             found.sources.push(words.to_owned());
@@ -114,43 +306,39 @@ pub fn find(env: &BTreeMap<String, String>) -> Found {
     if let Some(url) = env.get(BASE_URL).filter(|v| !v.is_empty()) {
         found.endpoint = Some(endpoint_host(url));
     }
-    for file in settings_files(&home) {
-        let Ok(bytes) = std::fs::read(&file) else { continue };
-        let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else { continue };
-        let at = tilde(&file);
-        if let Some(senv) = json.get("env").and_then(|e| e.as_object()) {
-            let has = |k: &str| {
-                senv.get(k).is_some_and(|v| {
-                    // Provider switches select a credential source only when enabled,
-                    // with the same semantics as the process environment above.
-                    if PROVIDER_KEYS.iter().any(|(key, _)| *key == k) {
-                        return match v {
-                            serde_json::Value::String(value) => truthy(Some(value)),
-                            serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
-                                truthy(Some(&v.to_string()))
-                            }
-                            _ => false,
-                        };
-                    }
-                    v.as_str().is_some_and(|s| !s.is_empty()) || v.is_boolean() || v.is_number()
-                })
-            };
-            for (key, _) in PROVIDER_KEYS.iter().chain(TOKEN_KEYS.iter()) {
-                if has(key) && !found.env_keys.iter().any(|k| k == key) {
-                    found.sources.push(format!("{key} in {at}"));
+    let mut settings = settings_files(&home);
+    if let Some(cwd) = project.as_deref() {
+        for dir in cwd.ancestors() {
+            settings.push(dir.join(".claude/settings.json"));
+            settings.push(dir.join(".claude/settings.local.json"));
+        }
+    }
+    for file in settings {
+        let parsed = match read_settings_file_cached(&file) {
+            Ok(parsed) => parsed,
+            Err(kind) => {
+                if kind != std::io::ErrorKind::NotFound {
+                    found.credential_sources_complete = false;
                 }
+                continue;
             }
-            if found.endpoint.is_none()
-                && let Some(url) =
-                    senv.get(BASE_URL).and_then(|v| v.as_str()).filter(|v| !v.is_empty())
-            {
-                found.endpoint = Some(endpoint_host(url));
+        };
+        if !parsed.complete {
+            found.credential_sources_complete = false;
+        }
+        let at = tilde(&file);
+        for key in parsed.keys {
+            if !found.env_keys.iter().any(|k| k == key) {
+                found.sources.push(format!("{key} in {at}"));
             }
         }
-        for helper in ["apiKeyHelper", "awsCredentialExport", "awsAuthRefresh"] {
-            if json.get(helper).and_then(|v| v.as_str()).is_some_and(|v| !v.is_empty()) {
-                found.sources.push(format!("{helper} in {at}"));
-            }
+        if found.endpoint.is_none()
+            && let Some(endpoint) = parsed.endpoint
+        {
+            found.endpoint = Some(endpoint);
+        }
+        for helper in parsed.helpers {
+            found.sources.push(format!("{helper} in {at}"));
         }
     }
     // An API key `/login` saved: `<CLAUDE_CONFIG_DIR>/.claude.json`, else ~/.claude.json.
@@ -158,20 +346,83 @@ pub fn find(env: &BTreeMap<String, String>) -> Found {
         Some(dir) => PathBuf::from(dir).join(".claude.json"),
         None => user_home.join(".claude.json"),
     };
-    if std::fs::read(&config)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .and_then(|v| v.get("primaryApiKey").and_then(|k| k.as_str()).map(|k| !k.is_empty()))
-        == Some(true)
-    {
-        found.sources.push(format!("the API key saved in {}", tilde(&config)));
+    match read_claude_config_cached(&config) {
+        Ok(parsed) => {
+            if !parsed.parse_ok {
+                found.credential_sources_complete = false;
+            } else {
+                if parsed.has_primary_api_key {
+                    found.sources.push(format!("the API key saved in {}", tilde(&config)));
+                }
+                if !parsed.is_object {
+                    found.credential_sources_complete = false;
+                }
+            }
+        }
+        Err(kind) if kind != std::io::ErrorKind::NotFound => {
+            found.credential_sources_complete = false;
+        }
+        Err(_) => {}
     }
-    if home.join(".credentials.json").is_file() {
-        found
-            .sources
-            .push(format!("the sign-in saved in {}", tilde(&home.join(".credentials.json"))));
+    let credentials = home.join(".credentials.json");
+    match std::fs::read(&credentials) {
+        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(json) => {
+                if let Some(oauth) = file_oauth(&json) {
+                    found.expired_file_login = !cfg!(target_os = "macos")
+                        && found.sources.is_empty()
+                        && unrefreshable_file_expiry(oauth);
+                    found.sources.push(format!("the sign-in saved in {}", tilde(&credentials)));
+                }
+            }
+            // A file that does not parse is kept as before, by its presence: Claude rewrites it on
+            // a token refresh, and a read in between must not drop a real sign-in.
+            Err(_) => {
+                found.credential_sources_complete = false;
+                found.sources.push(format!("the sign-in saved in {}", tilde(&credentials)));
+            }
+        },
+        // A file that exists but does not read now (EMFILE, EIO) is kept by its presence, as
+        // before: a passing error must not drop a real sign-in.
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            found.credential_sources_complete = false;
+            if credentials.is_file() {
+                found.sources.push(format!("the sign-in saved in {}", tilde(&credentials)));
+            }
+        }
+        Err(_) => {}
     }
     found
+}
+
+/// Claude's own sign-in in `.credentials.json`: a non-empty `claudeAiOauth` object. Claude
+/// Code keeps MCP servers' tokens in the same file (`mcpOAuth`), so the file alone is no
+/// sign-in: on macOS its sign-in is in the keychain and the file often holds only those
+/// (2026-12-03: an `mcpOAuth`-only file was named as the agent's and the terminal's sign-in).
+fn file_oauth(json: &serde_json::Value) -> Option<&serde_json::Map<String, serde_json::Value>> {
+    json.get("claudeAiOauth")
+        .and_then(serde_json::Value::as_object)
+        .filter(|oauth| !oauth.is_empty())
+}
+
+/// Only a known OAuth expiry with no usable refresh token proves failure. Unknown fields,
+/// missing timestamps and malformed token shapes retain the existing presence-only evidence.
+fn unrefreshable_file_expiry(oauth: &serde_json::Map<String, serde_json::Value>) -> bool {
+    let has_access = oauth
+        .get("accessToken")
+        .and_then(|v| v.as_str())
+        .is_some_and(|token| !token.trim().is_empty());
+    let no_refresh = match oauth.get("refreshToken") {
+        None | Some(serde_json::Value::Null) => true,
+        Some(serde_json::Value::String(token)) => token.trim().is_empty(),
+        _ => false,
+    };
+    let expired = oauth.get("expiresAt").and_then(|v| v.as_u64()).is_some_and(|expiry| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .is_ok_and(|now| u128::from(expiry) <= now.as_millis())
+    });
+    has_access && no_refresh && expired
 }
 
 /// The person's terminal: the daemon's environment with the login shell's
@@ -200,27 +451,68 @@ pub fn direct_sign_in() -> bool {
     find(&env).signed_in()
 }
 
-static SPAWNED: Mutex<Option<HashMap<String, BTreeMap<String, String>>>> = Mutex::new(None);
+#[derive(Clone)]
+pub(crate) struct Spawned {
+    pub env: BTreeMap<String, String>,
+    pub routed: bool,
+    /// The bound route's name, when a route supplied the environment (`hub/route_switch.rs`).
+    pub route: Option<String>,
+    /// Plain Claude Code (family `claude`): its sign-in failures are explained ([`explain`]).
+    /// A launcher family (`claude-sr2`) brings its own sign-in; it is kept for `/status` only.
+    pub explains: bool,
+    /// The launch carried the joined machine's credential placeholder
+    /// ([`crate::joined_model_plane::routes`]), read from the raw spawn env: the header that
+    /// carries it is not among the keys kept in `env`.
+    pub joined: bool,
+}
+
+static SPAWNED: Mutex<Option<HashMap<String, Spawned>>> = Mutex::new(None);
 
 /// Remember a Claude agent's spawn environment for its session: the
 /// Claude home, HOME, the endpoint and shell as they are, and only the
-/// presence of credential keys (their values are replaced). Logs a warning
+/// presence of credential keys (their values are replaced), plus whether a route supplied
+/// the environment and its name. Logs a warning
 /// when it has no sign-in at all.
-pub fn remember(session_id: &str, env: &[(String, String)]) {
+pub fn remember(
+    session_id: &str,
+    env: &[(String, String)],
+    routed: bool,
+    route: Option<String>,
+    explains: bool,
+) {
     let mut kept = BTreeMap::new();
     for (k, v) in env {
         if REMEMBERED.contains(&k.as_str()) || PROVIDER_KEYS.iter().any(|(p, _)| p == k) {
             kept.insert(k.clone(), v.clone());
         } else if TOKEN_KEYS.iter().any(|(t, _)| t == k) && !v.is_empty() {
             kept.insert(k.clone(), "set".to_owned());
+        } else if k == JOINED_HEADERS
+            && crate::joined_model_plane::routes(&BTreeMap::from([(k.clone(), v.clone())]))
+        {
+            // Only that the launch holds the machine credential's placeholder ([`joined_route`]),
+            // never the headers' values: other custom headers may carry a secret.
+            kept.insert(k.clone(), crate::joined_model_plane::header_value());
         }
     }
+    let joined = crate::joined_model_plane::routes(&env.iter().cloned().collect());
     let found = find(&kept);
-    if !found.signed_in() {
+    if explains && !found.signed_in() {
         tracing::info!(session = session_id, home = %found.home.display(), "Claude agent starts with no sign-in in its env, settings or credentials file (a keychain sign-in is not checked)");
     }
     let mut map = SPAWNED.lock().unwrap_or_else(|e| e.into_inner());
-    map.get_or_insert_with(HashMap::new).insert(session_id.to_owned(), kept);
+    map.get_or_insert_with(HashMap::new)
+        .insert(session_id.to_owned(), Spawned { env: kept, routed, route, explains, joined });
+}
+
+/// What [`remember`] kept for `session_id`'s agent.
+pub(crate) fn spawned(session_id: &str) -> Option<Spawned> {
+    SPAWNED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(session_id).cloned()
+}
+
+/// Whether `session_id`'s Claude reaches its model through the hub on this joined machine
+/// ([`crate::joined_model_plane::routes`]).
+pub(crate) fn joined_route(session_id: &str) -> bool {
+    spawned(session_id).is_some_and(|s| s.joined)
 }
 
 /// The session now runs another harness: its Claude spawn env no longer applies.
@@ -230,30 +522,50 @@ pub fn forget(session_id: &str) {
     }
 }
 
-/// Claude's own words for "no usable sign-in".
+/// Claude's own words for "no usable sign-in": a missing login, an expired credential or OAuth
+/// session, and the API's refusal of the credential it sent ("Failed to authenticate. API Error:
+/// 401 … authentication_error", "Failed to authenticate: OAuth session expired and could not be
+/// refreshed"); and the cmux gateway's 401 for an agent with no team or owner key ("cmux: sign in
+/// required (agent.sign_in_required)", hq#11225), whichever agent shows it.
 pub fn is_sign_in_failure(message: &str) -> bool {
     let m = message.to_lowercase();
-    m.contains("not logged in")
+    m.contains(crate::recovery::SIGN_IN_REQUIRED)
+        || m.contains("not logged in")
         || m.contains("please run /login")
         || m.contains("invalid api key")
         || m.contains("oauth token has expired")
         || m.contains("authentication_failed")
+        || m.contains("authentication_error")
+        || m.contains("failed to authenticate. api error")
+        || (m.contains("failed to authenticate:") && !is_revoked_token(message))
+        || is_expired_credential(message)
 }
 
-/// Whether `message` says a credential expired: "OAuth token has expired", "the token is
-/// expired", "credential expired", "expired API key". One matcher for every place that tells an
-/// expired sign-in from a missing one (a failed auth check, a failed turn), so the two never
-/// drift. Only a statement that one expired counts: "invalid token expiry", "the credential
-/// expires in 30 days" and a bare "session expired" do not.
+/// Whether `message` says a credential expired: "OAuth token has expired", "OAuth session
+/// expired", "the token is expired", "credential expired", "expired API key". One matcher for
+/// every place that tells an expired sign-in from a missing one (a failed auth check, a failed
+/// turn), so the two never drift. Only a statement that one expired counts: "invalid token
+/// expiry", "the credential expires in 30 days" and a bare "session expired" do not.
 pub fn is_expired_credential(message: &str) -> bool {
     // A constant pattern; the unit test proves it compiles.
     static EXPIRED: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
-            r"(?i)\b(?:tokens?|credentials?|api keys?|logins?|sign-ins?)(?:\s+(?:has|have|is|are|was|were))?\s+expired\b|\bexpired\s+(?:(?:oauth|access|refresh|auth|authentication|session)\s+)?(?:tokens?|credentials?|api keys?|logins?|sign-ins?)\b",
+            r"(?i)\b(?:tokens?|credentials?|api keys?|logins?|sign-ins?|(?:oauth|auth|authentication|login|sign-in)\s+sessions?)(?:\s+(?:has|have|is|are|was|were))?\s+expired\b|\bexpired\s+(?:(?:oauth|access|refresh|auth|authentication|session)\s+)?(?:tokens?|credentials?|api keys?|logins?|sign-ins?)\b|\bexpired\s+(?:oauth|auth|authentication|login|sign-in)\s+sessions?\b",
         )
         .ok()
     });
     EXPIRED.as_ref().is_some_and(|re| re.is_match(message))
+}
+
+/// Whether `message` says Claude's OAuth token was revoked ("Failed to authenticate: OAuth token
+/// revoked", "OAuth token has been revoked"), and not that the provider was unreachable. A
+/// fresh Cloud VM's first `claude -p` failed once this way and the same call 2 s later ran
+/// (cmux#28111): the chat's first send is retried once on it (`hub/auto_resume/first_send.rs`).
+/// An expired or missing sign-in is not this.
+pub fn is_revoked_token(message: &str) -> bool {
+    let m = message.to_lowercase();
+    (m.contains("oauth token revoked") || m.contains("token has been revoked"))
+        && !crate::turn_errors::says_unreachable(message)
 }
 
 /// Whether [`explain`] rewrites `original`: a sign-in failure it has not explained yet, and not
@@ -261,25 +573,88 @@ pub fn is_expired_credential(message: &str) -> bool {
 /// stays as the agent said it, so its turn is retried and typed as the outage it is.
 fn explains(original: &str) -> bool {
     is_sign_in_failure(original)
-        && !crate::hub::turn_errors::says_unreachable(original)
+        && !crate::turn_errors::says_unreachable(original)
         && !original.starts_with("Claude is not signed in here")
+}
+
+/// Whether [`explain`] would explain `original` for `session_id`'s agent: a sign-in failure of a
+/// plain Claude Code agent acpmux started. A caller asks it before work only such a failure
+/// needs (`hub/turns.rs` asks the Cloud image whether cmux's gateway serves Claude).
+pub fn would_explain(session_id: &str, original: &str) -> bool {
+    explains(original) && spawned(session_id).is_some_and(|s| s.explains)
+}
+
+/// The words that say the sign-in card also offers cmux's gateway ([`compose_cloud`] with
+/// `gateway`): the web's `offersGateway` (cloudAgentLogin.ts) reads them, so the third choice
+/// shows only when the machine's team has the gateway.
+pub const GATEWAY_OFFER: &str = "Use cmux's gateway";
+
+/// The words that say acpmux moved the chat's agent onto cmux's gateway by itself
+/// ([`gateway_fallback_text`]); its first send goes again on them (`first_send.rs`).
+pub const GATEWAY_FALLBACK: &str = "now uses cmux's gateway";
+
+/// The failure of a chat whose Claude had no credential and that acpmux moved onto cmux's gateway
+/// without asking (the gateway fallback, `agent_login::GATEWAY_FALLBACK_ENV`). `original` is
+/// Claude's own text, kept at the end.
+pub fn gateway_fallback_text(original: &str) -> String {
+    format!(
+        "Claude is not signed in here, so this chat {GATEWAY_FALLBACK} (your team's account); the message goes again there. (Claude said: {})",
+        original.trim()
+    )
+}
+
+/// Whether `error` is a failure the gateway fallback answered ([`gateway_fallback_text`]).
+pub fn is_gateway_fallback(error: &str) -> bool {
+    error.starts_with("Claude is not signed in here") && error.contains(GATEWAY_FALLBACK)
+}
+
+/// The words that say the chat's agent had started before this Cloud machine's model route
+/// resolved, and restarts on it now ([`route_arrived_text`]); its first send goes again on them
+/// (`first_send.rs`), so no Sign in shows for a route that was only late.
+pub const ROUTE_ARRIVED: &str = "model route is ready now";
+
+/// The failure of a chat whose Claude started on a Cloud machine before its model route resolved
+/// (`cloud_model_plane::route_arrives`), and whose agent restarts on the route. `original` is
+/// Claude's own text, kept at the end.
+pub fn route_arrived_text(original: &str) -> String {
+    format!(
+        "Claude is not signed in here yet: this Cloud machine's {ROUTE_ARRIVED}, so the agent restarts on it and the message goes again. (Claude said: {})",
+        original.trim()
+    )
+}
+
+/// Whether `error` is a failure the late model route answered ([`route_arrived_text`]).
+pub fn is_route_arrived(error: &str) -> bool {
+    error.starts_with("Claude is not signed in here") && error.contains(ROUTE_ARRIVED)
 }
 
 /// The explanation for a Claude agent's sign-in failure, or None when this
 /// session is not a Claude agent acpmux started (or the text says another
-/// thing). `original` is Claude's own text, kept at the end.
-pub fn explain(session_id: &str, original: &str) -> Option<String> {
+/// thing). `original` is Claude's own text, kept at the end. `cloud`: this
+/// machine is a cmux Cloud VM (`cloud_host.rs`), signed in from the Mac: the
+/// text says only that ([`compose_cloud`]), never a terminal's sign-in.
+/// `gateway`: the Cloud image says cmux's gateway serves Claude for this machine's team, so
+/// the text names that choice too ([`GATEWAY_OFFER`]).
+pub fn explain(session_id: &str, original: &str, cloud: bool, gateway: bool) -> Option<String> {
     if !explains(original) {
         return None;
     }
-    let agent_env =
-        SPAWNED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(session_id)?.clone();
+    let spawned = spawned(session_id).filter(|s| s.explains)?;
     // File reads block: off a multi-thread runtime's workers.
     let work = || {
-        let agent = find(&agent_env);
+        let agent = find(&spawned.env);
+        if cloud {
+            return compose_cloud(&agent, original, gateway);
+        }
         let terminal_env = terminal_env();
         let terminal = find(&terminal_env);
-        compose(&agent, &terminal, terminal_env.get("SHELL").map(String::as_str), original)
+        compose(
+            &agent,
+            &terminal,
+            terminal_env.get("SHELL").map(String::as_str),
+            original,
+            spawned.routed,
+        )
     };
     let multi_thread = tokio::runtime::Handle::try_current()
         .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
@@ -302,7 +677,52 @@ fn rc_file(shell: Option<&str>) -> &'static str {
     }
 }
 
-fn compose(agent: &Found, terminal: &Found, shell: Option<&str>, original: &str) -> String {
+/// A Cloud chat's sign-in failure when the owner's Mac had given it a launch credential that this
+/// machine's acpmux no longer holds (memory only, `agent_credentials.rs`): a restart while the
+/// chat's agent slept lost it (cmux#57418). The real cause, where the generic text sent the person
+/// to set up an account they already have. The Mac sends it again on its next link to the machine.
+pub fn lost_credential_text(original: &str) -> String {
+    format!(
+        "Claude is not signed in here: this Cloud machine lost the Claude sign-in your Mac sent for this chat (its acpmux restarted while the chat was idle). Keep the cmux app open on your Mac: it sends the sign-in again when it reconnects to this machine. Then send the message again. (Claude said: {})",
+        original.trim()
+    )
+}
+
+/// A Cloud machine's sign-in failure. The machine never holds a Claude login: its Claude reaches
+/// models only through the Cloud service's model route (the machine's coderouter edge), which holds
+/// the sign-in on the team's or the person's behalf. So the fix is never on this machine, never a
+/// terminal or a copy from the Mac: it is the route's account or the person's model gateway.
+/// `gateway`: the machine's team has cmux's gateway, so the text names that choice too.
+fn compose_cloud(agent: &Found, original: &str, gateway: bool) -> String {
+    let mut out = String::from("Claude is not signed in here.");
+    if agent.endpoint.is_none() {
+        out.push_str(&format!(
+            " This Cloud machine's Claude has no model route (Claude home {}): your account has no Claude account or model gateway for Cloud yet. Click Sign in to Claude (Claude's own sign-in, on this machine), then send the message again.",
+            tilde(&agent.home)
+        ));
+    } else {
+        out.push_str(
+            " This Cloud machine reaches Claude through the Cloud service, which has no Claude account or model gateway for you.",
+        );
+        out.push_str(" Set one up with `cmux inference setup`, then send the message again.");
+    }
+    if gateway {
+        // The card's way onto the team's own account (`server/agent_login.rs` `use_gateway`).
+        out.push_str(&format!(
+            " Or click {GATEWAY_OFFER}: this machine's team has an account there."
+        ));
+    }
+    out.push_str(&format!(" (Claude said: {})", original.trim()));
+    out
+}
+
+fn compose(
+    agent: &Found,
+    terminal: &Found,
+    shell: Option<&str>,
+    original: &str,
+    routed: bool,
+) -> String {
     let mut out = String::from("Claude is not signed in here.");
     let with_endpoint = |f: &Found| match &f.endpoint {
         Some(host) => format!(" through a custom API endpoint ({host}, ANTHROPIC_BASE_URL)"),
@@ -326,15 +746,36 @@ fn compose(agent: &Found, terminal: &Found, shell: Option<&str>, original: &str)
             list(&terminal.sources),
             with_endpoint(terminal)
         ));
+    } else if cfg!(target_os = "macos") {
+        out.push_str(
+            " Your terminal's Claude sign-in may be in the macOS Keychain, which acpmux does not read.",
+        );
     } else {
         out.push_str(" Your terminal has no Claude sign-in either.");
     }
-    let fix = if agent.signed_in() {
-        "Run `claude /login` in a terminal, or check that key, then send the message again."
+    let api_key = agent.env_keys.iter().any(|k| k == "ANTHROPIC_API_KEY");
+    // Each fix names `claude auth login`, never `claude /login`: the REPL asks to trust the
+    // folder before it signs in, and on a fresh home that dialog stops a scripted sign-in.
+    // A sign-in fix leads with the click: every app chat shows Sign in beside this text (the
+    // Chief's card, the agent chat's Sign in again), which runs that command in a terminal tab, so
+    // a person who never used a terminal is not sent to one (P0 walk 2026-11-26, defect 2).
+    let fix = if routed && api_key {
+        "Replace the credential in the selected model route, or select another route, then start a new chat."
+            .to_owned()
+    } else if agent.endpoint.is_none() && api_key {
+        // Claude Code prefers ANTHROPIC_API_KEY over a `claude auth login` sign-in, so logging in
+        // again does not help while a rejected key is set. Not with an endpoint: a route or a
+        // proxy set that key (routes.rs), and removing it would break the route.
+        format!(
+            "Claude uses ANTHROPIC_API_KEY before your `claude auth login` sign-in. To use your Claude sign-in, remove ANTHROPIC_API_KEY from {} or this agent's profile and open a new terminal; or replace the key. Then send the message again.",
+            rc_file(shell)
+        )
+    } else if agent.signed_in() {
+        "Click Sign in (or run `claude auth login` in a terminal), or check that key, then send the message again."
             .to_owned()
     } else if terminal.signed_in() && agent.home != terminal.home {
         format!(
-            "This agent uses the Claude home {}, your terminal uses {}. Remove CLAUDE_CONFIG_DIR from this agent's profile, or sign in for that home with `CLAUDE_CONFIG_DIR={} claude /login`, then send the message again.",
+            "This agent uses the Claude home {}, your terminal uses {}. Remove CLAUDE_CONFIG_DIR from this agent's profile, or sign in for that home with `CLAUDE_CONFIG_DIR={} claude auth login`, then send the message again.",
             tilde(&agent.home),
             tilde(&terminal.home),
             agent.home.display()
@@ -356,7 +797,7 @@ fn compose(agent: &Found, terminal: &Found, shell: Option<&str>, original: &str)
         )
     } else {
         format!(
-            "Run `claude /login` in a terminal, or set ANTHROPIC_API_KEY (or ANTHROPIC_BASE_URL with ANTHROPIC_AUTH_TOKEN) in {} and open a new terminal, then send the message again.",
+            "Click Sign in (or run `claude auth login` in a terminal), or set ANTHROPIC_API_KEY (or ANTHROPIC_BASE_URL with ANTHROPIC_AUTH_TOKEN) in {} and open a new terminal, then send the message again.",
             rc_file(shell)
         )
     };
@@ -366,15 +807,6 @@ fn compose(agent: &Found, terminal: &Found, shell: Option<&str>, original: &str)
     out
 }
 
-#[cfg(test)]
-mod tests {
-    /// A sign-in failure is explained; one that says the provider was unreachable is not.
-    #[test]
-    fn an_outage_that_names_a_token_is_not_explained_as_a_sign_in() {
-        assert!(super::explains("Not logged in · Please run /login"));
-        assert!(super::explains("API Error: 401 OAuth token has expired"));
-        assert!(!super::explains("HTTP 503: OAuth token has expired"));
-        assert!(!super::explains("connection error: Not logged in"));
-        assert!(!super::explains("Claude is not signed in here. Not logged in"));
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "claude_auth_tests.rs"]
+mod tests;

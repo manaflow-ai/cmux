@@ -1,8 +1,10 @@
 #if os(iOS)
 import AVKit
 import CmuxMobileDesign
+import CmuxSpinner
 import PDFKit
 import QuickLook
+import CmuxTelemetryUplink
 import SwiftUI
 import WebKit
 
@@ -22,6 +24,9 @@ public struct ArtifactPreview: View {
     @State private var shareItem: URL?
     /// A downward drag on an image at its fitted size (closes a full-screen preview).
     @State private var dismissDrag: CGFloat = 0
+    /// A loaded image, decoded once off the main thread (a dismiss drag re-renders the body
+    /// every frame; decoding there also handed the zoom view a new image each frame).
+    @State private var decodedImage: UIImage?
     @Environment(\.openURL) private var openURL
     /// Shown as a Close button when the preview is full screen (a file tapped in a
     /// chat or composer), not pushed in a browser.
@@ -38,7 +43,10 @@ public struct ArtifactPreview: View {
         self.onClose = onClose
     }
 
-    private var rendersAsWeb: Bool { artifact.kind == .html || artifact.kind == .markdown }
+    private var rendersAsWeb: Bool {
+        guard case .success(.text) = content else { return false }
+        return artifact.kind == .html || artifact.kind == .markdown
+    }
 
     /// Accessibility identifier of the view shown when the Mac refuses the
     /// file (or it can't be read): the E2E rig's non-blank end state.
@@ -59,16 +67,18 @@ public struct ArtifactPreview: View {
     /// The loaded content wants the whole screen (images and videos, P4).
     private var wantsLargeSheet: Bool {
         switch content {
-        case .success(.image), .success(.file), .success(.quickLook): true
+        case .success(.image), .success(.file), .success(.quickLook), .success(.ownedFile): true
         default: false
         }
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.files) }
+
+    @ViewBuilder private var screenBody: some View {
         Group {
             switch content {
             case nil:
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("artifact.loading")
             case .failure(let error):
                 // Never a blank page: what the Mac said, and a way to try again.
@@ -76,11 +86,19 @@ public struct ArtifactPreview: View {
                     headline: artifact.kind == .directory ? "Can't open this folder" : "Can't open this file",
                     systemImage: "exclamationmark.triangle", name: artifact.name, message: error.localizedDescription
                 ) {
-                    Button("Try Again") {
+                    RetryButton("Try Again") {
                         content = nil
                         attempt += 1
                     }
                     .accessibilityIdentifier("artifact.retry")
+                    if let storage = error as? PreviewInsufficientSpace {
+                        // The file stays on the Mac: share its reference, never
+                        // pretend that a failed download produced a local file.
+                        ShareLink(item: storage.path) {
+                            Label("Share File Path", systemImage: "square.and.arrow.up")
+                        }
+                        .accessibilityIdentifier("artifact.shareRemotePath")
+                    }
                 }
                 .accessibilityIdentifier(Self.refusedIdentifier)
             case .success(let loaded) where loaded.isEmptyFile:
@@ -120,57 +138,84 @@ public struct ArtifactPreview: View {
                         .accessibilityIdentifier("artifact.close")
                 }
             }
-            if rendersAsWeb, !isDeadEnd {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Picker("View", selection: $showSource) {
-                        Image(systemName: "eye").tag(false).accessibilityLabel("Preview")
-                        Image(systemName: "chevron.left.forwardslash.chevron.right").tag(true).accessibilityLabel("Source")
+            // One trailing group on one shared glass background: Preview and Source are bar items
+            // like More, not a segmented Picker, which draws its own glass capsule inside the
+            // group's (glass on glass; Aziz, 2026-12-04). The system draws the selected one.
+            // Nothing to put in it while a file loads: no group, not an empty one.
+            if content != nil || artifact.kind == .link {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if rendersAsWeb, !isDeadEnd {
+                        Toggle(isOn: showing(source: false)) { Label("Preview", systemImage: "eye") }
+                            .accessibilityIdentifier("artifact.mode.preview")
+                        Toggle(isOn: showing(source: true)) {
+                            Label("Source", systemImage: "chevron.left.forwardslash.chevron.right")
+                        }
+                        .accessibilityIdentifier("artifact.mode.source")
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 110)
-                    .accessibilityIdentifier("artifact.sourceToggle")
-                }
-            }
-            if artifact.kind == .link, let url = URL(string: artifact.reference) {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Open in Safari", systemImage: "safari") { openURL(url) }
-                }
-            }
-            if content != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        if !isDeadEnd, let shareItem {
-                            // Save to Files, Save Image, AirDrop and Open In live in the share sheet.
-                            ShareLink(item: shareItem, preview: SharePreview(artifact.name)) {
-                                Label("Share or Save", systemImage: "square.and.arrow.up")
-                            }
-                        }
-                        if !artifact.reference.hasPrefix(LocalFileArtifactSource.scheme) {
-                            Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
-                        }
-                        if !isDeadEnd, case .success(.text(let text)) = content {
-                            Button("Copy Contents", systemImage: "text.document") { UIPasteboard.general.string = text }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
+                    if artifact.kind == .link, let url = URL(string: artifact.reference) {
+                        Button("Open in Safari", systemImage: "safari") { openURL(url) }
                     }
-                    .accessibilityLabel("More")
+                    if content != nil {
+                        moreMenu
+                    }
                 }
             }
         }
         .task(id: ArtifactLoad(artifact: artifact, attempt: attempt)) {
+            // A load replaced by another (a new artifact, a retry) is cancelled: after each
+            // wait it writes nothing, so it never overwrites the newer preview.
             do {
                 let loaded = try await source.load(artifact)
+                guard !Task.isCancelled else { return }
+                if case .image(let data) = loaded {
+                    let image = await Task.detached(priority: .userInitiated) {
+                        UIImage(data: data).map { $0.preparingForDisplay() ?? $0 }
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    decodedImage = image
+                } else {
+                    decodedImage = nil
+                }
                 content = .success(loaded)
                 // The share copy (up to the preview limit) is written off the main actor.
                 let artifact = artifact
-                shareItem = await Task.detached(priority: .utility) { Self.shareItem(for: loaded, artifact: artifact) }.value
+                let item = await Task.detached(priority: .utility) { Self.shareItem(for: loaded, artifact: artifact) }.value
+                guard !Task.isCancelled else { return }
+                shareItem = item
             } catch {
+                guard !Task.isCancelled else { return }
                 content = .failure(error)
                 shareItem = nil
             }
         }
         .offset(y: dismissDrag)
+    }
+
+    /// On while the page shows the rendered file (`source` false) or its source (`source` true).
+    /// Turning one on picks it; turning the shown one off does nothing: one of them is always on.
+    private func showing(source: Bool) -> Binding<Bool> {
+        Binding(get: { showSource == source }, set: { if $0 { showSource = source } })
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            if !isDeadEnd, let shareItem {
+                // Save to Files, Save Image, AirDrop and Open In live in the share sheet.
+                ShareLink(item: shareItem, preview: SharePreview(artifact.name)) {
+                    Label("Share or Save", systemImage: "square.and.arrow.up")
+                }
+            }
+            if !artifact.reference.hasPrefix(LocalFileArtifactSource.scheme) {
+                Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
+            }
+            if !isDeadEnd, case .success(.text(let text)) = content {
+                Button("Copy Contents", systemImage: "text.document") { UIPasteboard.general.string = text }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("artifact.more")
     }
 
     @ViewBuilder
@@ -179,17 +224,19 @@ public struct ArtifactPreview: View {
         case .text(let text):
             if artifact.kind == .html, !showSource {
                 WebPreview(mode: .html(artifact.fileExtension == "svg" ? TerminalArtifact.fittedSVG(text) : text))
+                    .ignoresSafeArea(.container, edges: .top)
             } else if artifact.kind == .markdown, !showSource {
                 WebPreview(mode: .html(MarkdownHTML.render(text)))
+                    .ignoresSafeArea(.container, edges: .top)
             } else {
                 CodeView(text: text, language: artifact.kind == .html ? "html" : artifact.kind == .markdown ? "md" : artifact.fileExtension,
                          highlightLine: artifact.line)
             }
-        case .image(let data):
-            ZoomableImage(image: UIImage(data: data), label: "Image, \(artifact.name)", onDismissDrag: onClose.map { close in
+        case .image:
+            ZoomableImage(image: decodedImage, label: "Image, \(artifact.name)", onDismissDrag: onClose.map { close in
                 { translation, ended in
                     if ended {
-                        if translation > 120 { close() } else { withAnimation(.cmuxMobileSnap) { dismissDrag = 0 } }
+                        if translation > 120 { close() } else { withAnimation(.cmuxMobileSnap.unlessReduceMotion) { dismissDrag = 0 } }
                     } else {
                         dismissDrag = max(0, translation)
                     }
@@ -198,24 +245,16 @@ public struct ArtifactPreview: View {
         case .file(let url):
             AutoplayVideo(url: url)
         case .quickLook(let url):
-            if QuickLookPreview.canPreview(url) {
-                QuickLookPreview(url: url)
-                    .ignoresSafeArea(edges: .bottom)
-                    .accessibilityIdentifier("artifact.quickLook")
+            quickLook(url: url)
+        case .ownedFile(let file, let isVideo):
+            if isVideo {
+                AutoplayVideo(url: file.url, owner: file)
             } else {
-                // Nothing on the phone shows this type: hand it to another app.
-                ArtifactDeadEnd(headline: "No preview for this file", systemImage: artifact.systemImage, name: artifact.name,
-                                message: Self.sizeLine(url)) {
-                    ShareLink(item: url, preview: SharePreview(artifact.name)) {
-                        Label("Share or Open In…", systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("artifact.share")
-                }
-                .accessibilityIdentifier("artifact.unpreviewable")
+                quickLook(url: file.url, owner: file)
             }
         case .web(let url):
             WebPreview(mode: .url(url))
+                .ignoresSafeArea(.container, edges: .top)
         case .pdf(let data):
             PDFPreview(data: data)
         case .directory(let children):
@@ -236,11 +275,32 @@ public struct ArtifactPreview: View {
         }
     }
 
+    @ViewBuilder
+    private func quickLook(url: URL, owner: ManagedPreviewFile? = nil) -> some View {
+        if QuickLookPreview.canPreview(url) {
+            QuickLookPreview(url: url, owner: owner)
+                .ignoresSafeArea(edges: .bottom)
+                .accessibilityIdentifier("artifact.quickLook")
+        } else {
+            // Nothing on the phone shows this type: hand it to another app.
+            ArtifactDeadEnd(headline: "No preview for this file", systemImage: artifact.systemImage, name: artifact.name,
+                            message: Self.sizeLine(url)) {
+                ShareLink(item: url, preview: SharePreview(artifact.name)) {
+                    Label("Share or Open In…", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("artifact.share")
+            }
+            .accessibilityIdentifier("artifact.unpreviewable")
+        }
+    }
+
     /// What Share hands over: the loaded file under its own name (images, PDFs and
     /// text get a local copy), the page for a link; nothing for folders.
     nonisolated static func shareItem(for content: ArtifactContent, artifact: TerminalArtifact) -> URL? {
         switch content {
         case .file(let url), .quickLook(let url): return url
+        case .ownedFile(let file, _): return file.url
         case .web(let url): return url
         case .image(let data), .pdf(let data): return try? ArtifactLocalCopy.write(data, for: artifact)
         case .text(let text): return try? ArtifactLocalCopy.write(Data(text.utf8), for: artifact)
@@ -258,6 +318,7 @@ public struct ArtifactPreview: View {
 /// anything else Quick Look renders), embedded in the preview page.
 struct QuickLookPreview: UIViewControllerRepresentable {
     let url: URL
+    var owner: ManagedPreviewFile? = nil
 
     static func canPreview(_ url: URL) -> Bool { QLPreviewController.canPreview(url as NSURL) }
 
@@ -270,14 +331,20 @@ struct QuickLookPreview: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: QLPreviewController, context: Context) {
         guard context.coordinator.url != url else { return }
         context.coordinator.url = url
+        context.coordinator.owner = owner
         controller.reloadData()
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+    func makeCoordinator() -> Coordinator { Coordinator(url: url, owner: owner) }
 
     final class Coordinator: NSObject, QLPreviewControllerDataSource {
         var url: URL
-        init(url: URL) { self.url = url }
+        // QL may still request the file while its SwiftUI view is being removed.
+        var owner: ManagedPreviewFile?
+        init(url: URL, owner: ManagedPreviewFile?) {
+            self.url = url
+            self.owner = owner
+        }
 
         func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem { url as NSURL }
@@ -351,6 +418,7 @@ private struct ArtifactLoad: Hashable {
 /// A video that starts playing when it opens (system controls on tap).
 struct AutoplayVideo: View {
     let url: URL
+    var owner: ManagedPreviewFile? = nil
     @State private var player: AVPlayer?
 
     var body: some View {
@@ -382,6 +450,12 @@ struct PDFPreview: UIViewRepresentable {
 }
 
 /// WKWebView for HTML artifacts (JavaScript off) and links.
+///
+/// Laid out under the navigation bar (its callers ignore the top safe area) with its content inset
+/// below the bar, and registered as its controller's content scroll view for the top edge, so the
+/// page scrolls under the bar into the system's scroll edge effect, as Safari's does. Inside the
+/// safe area the page stopped at the bar's bottom with a hard cut and no edge (Aziz, 2026-12-04:
+/// "ensure that all tabs that have a scroll have a scroll edge effect at the top toolbar").
 public struct WebPreview: UIViewRepresentable {
     public enum Mode: Equatable { case html(String), url(URL) }
     let mode: Mode
@@ -393,7 +467,7 @@ public struct WebPreview: UIViewRepresentable {
         if case .html = mode {
             configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         }
-        let web = WKWebView(frame: .zero, configuration: configuration)
+        let web = TopEdgeWebView(frame: .zero, configuration: configuration)
         web.isOpaque = false
         web.backgroundColor = .systemBackground
         web.scrollView.contentInsetAdjustmentBehavior = .automatic
@@ -417,6 +491,19 @@ public struct WebPreview: UIViewRepresentable {
         case .html(let html): web.loadHTMLString(html, baseURL: nil)
         case .url(let url): web.load(URLRequest(url: url))
         }
+    }
+}
+
+/// A web view that names its scroll view as its view controller's content scroll view for the
+/// top edge (`setContentScrollView(_:for:)`), so the navigation bar over it draws the scroll edge
+/// effect for the page.
+final class TopEdgeWebView: WKWebView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        var responder: UIResponder? = next
+        while let current = responder, !(current is UIViewController) { responder = current.next }
+        (responder as? UIViewController)?.setContentScrollView(scrollView, for: .top)
     }
 }
 
@@ -621,28 +708,49 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate, UIGestur
     }
 }
 
-/// Code with a line-number gutter and syntax colors (SPEC 11.4 CodeView).
+/// Code with a line-number gutter and syntax colors (SPEC 11.4 CodeView). The text is split
+/// and highlighted once, off the main thread; rows only draw their prepared line.
 struct CodeView: View {
     let text: String
     let language: String
     var highlightLine: Int?
     @State private var wrap = false
+    @State private var prepared = PreparedLines()
+    // Code and its line-number gutter grow with Dynamic Type.
+    @ScaledMetric(relativeTo: .footnote) private var codeSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .footnote) private var gutterWidth: CGFloat = 40
+
+    struct Source: Hashable {
+        let text: String
+        let language: String
+    }
+
+    /// Highlighted lines and the source they were made from: a view reused for another
+    /// artifact shows nothing (not the previous file) until its own lines are ready.
+    struct PreparedLines {
+        var source: Source?
+        var lines: [AttributedString] = []
+
+        func lines(for current: Source) -> [AttributedString] {
+            source == current ? lines : []
+        }
+    }
 
     var body: some View {
-        let lines = text.components(separatedBy: "\n")
+        let lines = prepared.lines(for: Source(text: text, language: language))
         ScrollViewReader { proxy in
             ScrollView(wrap ? .vertical : [.vertical, .horizontal]) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                    ForEach(lines.indices, id: \.self) { index in
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
                             Text("\(index + 1)")
                                 .foregroundStyle(.tertiary)
-                                .frame(width: 40, alignment: .trailing)
+                                .frame(width: gutterWidth, alignment: .trailing)
                                 .padding(.trailing, 12)
-                            Text(SyntaxHighlighter.highlight(line, language: language))
+                            Text(lines[index])
                                 .fixedSize(horizontal: !wrap, vertical: true)
                         }
-                        .font(.system(size: 13, design: .monospaced))
+                        .font(.system(size: codeSize, design: .monospaced))
                         .padding(.vertical, 1)
                         .background(index + 1 == highlightLine ? Color.yellow.opacity(0.15) : .clear)
                         .id(index + 1)
@@ -653,7 +761,20 @@ struct CodeView: View {
                 .textSelection(.enabled)
             }
             .defaultScrollAnchor(.topLeading)
-            .onAppear { if let highlightLine { proxy.scrollTo(highlightLine, anchor: .center) } }
+            .task(id: Source(text: text, language: language)) {
+                let text = text
+                let language = language
+                let highlighted = await Task.detached(priority: .userInitiated) {
+                    SyntaxHighlighter.highlightLines(text, language: language)
+                }.value
+                guard !Task.isCancelled else { return }
+                prepared = PreparedLines(source: Source(text: text, language: language), lines: highlighted)
+                if let highlightLine, highlightLine <= highlighted.count {
+                    // The rows exist now: center the referenced line.
+                    await Task.yield()
+                    proxy.scrollTo(highlightLine, anchor: .center)
+                }
+            }
         }
         .background(Color(uiColor: .secondarySystemBackground))
         .toolbar {
@@ -661,114 +782,6 @@ struct CodeView: View {
                 Toggle(isOn: $wrap) { Label("Wrap lines", systemImage: "text.word.spacing") }
             }
         }
-    }
-}
-
-/// A small tokenizer: comments, strings, numbers, keywords, types, HTML tags.
-struct SyntaxHighlighter {
-    static let keywordColor = Color(red: 0.99, green: 0.37, blue: 0.64)
-    static let stringColor = Color(red: 0.99, green: 0.42, blue: 0.36)
-    static let commentColor = Color(red: 0.42, green: 0.47, blue: 0.53)
-    static let numberColor = Color(red: 0.82, green: 0.75, blue: 0.43)
-    static let typeColor = Color(red: 0.36, green: 0.85, blue: 0.95)
-    static let tagColor = Color(red: 0.36, green: 0.85, blue: 0.95)
-
-    static let keywords: Set<String> = [
-        "func", "let", "var", "if", "else", "for", "while", "return", "import", "struct", "class", "enum", "case",
-        "switch", "match", "fn", "pub", "use", "impl", "mut", "self", "Self", "static", "public", "private", "true",
-        "false", "nil", "None", "Some", "async", "await", "try", "guard", "in", "where", "const", "type", "def",
-        "from", "export", "function", "new", "package", "name", "version", "edition", "mod", "crate", "as",
-    ]
-
-    static func highlight(_ line: String, language: String) -> AttributedString {
-        var result = AttributedString(line)
-        guard !line.isEmpty else { return result }
-        let commentPrefix = ["py", "sh", "toml", "yml", "yaml", "rb"].contains(language) ? "#" : "//"
-        if language == "html" || language == "md" {
-            return highlightMarkup(line, language: language)
-        }
-        let characters = Array(line)
-        var index = 0
-        func color(_ start: Int, _ end: Int, _ color: Color) {
-            let lower = result.index(result.startIndex, offsetByCharacters: start)
-            let upper = result.index(result.startIndex, offsetByCharacters: end)
-            result[lower..<upper].foregroundColor = color
-        }
-        while index < characters.count {
-            let rest = String(characters[index...])
-            if rest.hasPrefix(commentPrefix) || rest.hasPrefix("///") {
-                color(index, characters.count, commentColor)
-                break
-            }
-            let character = characters[index]
-            if character == "\"" || character == "'" && language != "rs" {
-                var end = index + 1
-                while end < characters.count, characters[end] != character {
-                    end += characters[end] == "\\" ? 2 : 1
-                }
-                end = min(end + 1, characters.count)
-                color(index, end, stringColor)
-                index = end
-            } else if character.isNumber {
-                var end = index
-                while end < characters.count, characters[end].isNumber || characters[end] == "." || characters[end] == "_" { end += 1 }
-                color(index, end, numberColor)
-                index = end
-            } else if character.isLetter || character == "_" || character == "#" || character == "@" {
-                var end = index + 1
-                while end < characters.count, characters[end].isLetter || characters[end].isNumber || characters[end] == "_" { end += 1 }
-                let word = String(characters[index..<end])
-                if keywords.contains(word) || word.hasPrefix("#") || word.hasPrefix("@") {
-                    color(index, end, keywordColor)
-                } else if let first = word.first, first.isUppercase {
-                    color(index, end, typeColor)
-                }
-                index = end
-            } else {
-                index += 1
-            }
-        }
-        return result
-    }
-
-    private static func highlightMarkup(_ line: String, language: String) -> AttributedString {
-        var result = AttributedString(line)
-        if language == "md" {
-            if line.hasPrefix("#") { result.foregroundColor = keywordColor }
-            else if line.hasPrefix("```") || line.hasPrefix("    ") { result.foregroundColor = stringColor }
-            else if line.hasPrefix(">") { result.foregroundColor = commentColor }
-            return result
-        }
-        let characters = Array(line)
-        var index = 0
-        while index < characters.count {
-            if characters[index] == "<" {
-                var end = index
-                while end < characters.count, characters[end] != ">" { end += 1 }
-                end = min(end + 1, characters.count)
-                let lower = result.index(result.startIndex, offsetByCharacters: index)
-                let upper = result.index(result.startIndex, offsetByCharacters: end)
-                result[lower..<upper].foregroundColor = tagColor
-                // Attribute values inside the tag.
-                var quote = index
-                while quote < end {
-                    if characters[quote] == "\"" {
-                        var close = quote + 1
-                        while close < end, characters[close] != "\"" { close += 1 }
-                        let qLower = result.index(result.startIndex, offsetByCharacters: quote)
-                        let qUpper = result.index(result.startIndex, offsetByCharacters: min(close + 1, end))
-                        result[qLower..<qUpper].foregroundColor = stringColor
-                        quote = close + 1
-                    } else {
-                        quote += 1
-                    }
-                }
-                index = end
-            } else {
-                index += 1
-            }
-        }
-        return result
     }
 }
 

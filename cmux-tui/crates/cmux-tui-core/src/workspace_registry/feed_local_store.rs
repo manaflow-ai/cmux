@@ -114,14 +114,22 @@ pub(crate) fn record_feed_local_folded(
 
 /// Drop folded rows that no ledger window can name again: the notification
 /// was cleared, or its `notification.create` receipt is gone.
-fn trim_feed_local_folded(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+/// Drop folded entries whose notification was cleared or whose receipt is
+/// gone. The kept list comes from `resource_effect_receipts_notification_ids`
+/// alone: SQLite's planner picks the operation index for it, which reads
+/// every notification receipt's row (0.40 s cold on a 41.6 GB registry), so
+/// the index is named. Only a committed receipt has an outcome (a CHECK on
+/// the table), so `state = 'committed'` keeps the same rows.
+pub(super) fn trim_feed_local_folded(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute(
         "DELETE FROM feed_local_folded
          WHERE notification_id IN (SELECT notification_id FROM resource_notification_clears)
             OR notification_id NOT IN (
               SELECT json_extract(outcome_json, '$.value.id')
               FROM resource_effect_receipts
+                INDEXED BY resource_effect_receipts_notification_ids
               WHERE operation = 'notification.create'
+                AND state = 'committed'
                 AND json_extract(outcome_json, '$.value.id') IS NOT NULL)",
         [],
     )?;
@@ -373,10 +381,18 @@ impl WorkspaceRegistry {
         Ok(())
     }
 
-    /// Durably acknowledge notifications, then drop acknowledgements of
-    /// notifications no longer retained by committed receipts. `extra` runs
-    /// in the same transaction (the local feed reads of the same tab).
-    /// Returns how many ids were newly acknowledged.
+    /// Durably acknowledge notifications. `extra` runs in the same
+    /// transaction (the local feed reads of the same tab). Returns how many
+    /// ids were newly acknowledged.
+    ///
+    /// It reads no notification receipt. It used to end with a delete of the
+    /// acknowledgements whose receipt was gone, which read the outcome of
+    /// every `notification.create` receipt the registry holds, and those are
+    /// never compacted (`effect_store/receipt_retention.rs`): each tab ack
+    /// held the registry lock for a scan that grew with the life of the
+    /// session (150 ms at the median, 2 s at most, on a 5.4 GB registry).
+    /// The open drops the stale acknowledgements instead
+    /// (`public_projection_store::prune_stale_notification_acks_at_open`).
     pub fn ack_notifications_durable(
         &mut self,
         notification_ids: &[String],
@@ -401,15 +417,6 @@ impl WorkspaceRegistry {
                 params![id, i64::try_from(acked_at_ms)?],
             )?;
         }
-        tx.execute(
-            "DELETE FROM notification_acks WHERE notification_id NOT IN (
-               SELECT json_extract(outcome_json, '$.value.id')
-               FROM resource_effect_receipts
-               WHERE operation = 'notification.create' AND state = 'committed'
-                 AND json_extract(outcome_json, '$.value.id') IS NOT NULL
-             )",
-            [],
-        )?;
         if added > 0 {
             presentation_store::append_presentation_record(
                 &tx,

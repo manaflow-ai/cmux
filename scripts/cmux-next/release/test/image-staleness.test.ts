@@ -27,6 +27,10 @@ pub(super) fn advertised_capabilities(bounded: bool) -> Vec<&'static str> {
         TABS_CAPABILITY,
         "attach-identity-v1",
         crate::state::folder::CAPABILITY,
+        #[cfg(unix)]
+        UNIX_ELEMENT_CAPABILITY,
+        #[cfg(any(windows, target_os = "macos"))]
+        WINDOWS_ELEMENT_CAPABILITY,
 ${extra.map((e) => `        ${e},`).join("\n")}
     ];
     if bounded {
@@ -42,7 +46,7 @@ ${extra.map((e) => `        ${e},`).join("\n")}
 `
 
 const SOURCES: Record<string, string> = {
-  "cmux-tui/crates/cmux-tui-core/src/server.rs": `pub const TABS_CAPABILITY: &str = "frontend-browser-tabs-v1";\npub const CLEAR_KEY_CAPABILITY: &str =\n    "clear-history-key-v1";\npub const WINDOWS_ONLY_CAPABILITY: &str = "windows-only-v1";\npub const PALETTE_CAPABILITY: &str = "palette-usage-v1";\n`,
+  "cmux-tui/crates/cmux-tui-core/src/server.rs": `pub const TABS_CAPABILITY: &str = "frontend-browser-tabs-v1";\npub const CLEAR_KEY_CAPABILITY: &str =\n    "clear-history-key-v1";\npub const WINDOWS_ONLY_CAPABILITY: &str = "windows-only-v1";\npub const PALETTE_CAPABILITY: &str = "palette-usage-v1";\npub const UNIX_ELEMENT_CAPABILITY: &str = "unix-element-v1";\npub const WINDOWS_ELEMENT_CAPABILITY: &str = "windows-element-v1";\n`,
   "cmux-tui/crates/cmux-tui-core/src/server/activity.rs": `pub const CAPABILITY: &str = "vm-activity-v1";\n`,
   "cmux-tui/crates/cmux-tui-core/src/server/cloud_conversations.rs": `pub(super) use crate::cloud_conversations::CLOUD_CONVERSATIONS_CAPABILITY as CAPABILITY;\n`,
   "cmux-tui/crates/cmux-tui-cloud-conversations/src/lib.rs": `pub const CLOUD_CONVERSATIONS_CAPABILITY: &str = "cloud-conversations-v1";\n`,
@@ -51,7 +55,7 @@ const SOURCES: Record<string, string> = {
   "cmux-tui/crates/cmux-tui-core/src/apps.rs": `pub const CAPABILITY: &str = "apps-v1";\n`,
   "cmux-tui/crates/cmux-tui-core/src/server/daemon_env_tests.rs": `const CAPABILITY: &str = "test-only-v1";\n`,
 }
-const TIP_ALWAYS = ["agent-folder-v1", "attach-identity-v1", "clear-history-key-v1", "frontend-browser-tabs-v1", "image-paste-v1", "vm-activity-v1"]
+const TIP_ALWAYS = ["agent-folder-v1", "attach-identity-v1", "clear-history-key-v1", "frontend-browser-tabs-v1", "image-paste-v1", "unix-element-v1", "vm-activity-v1"]
 
 const WRANGLER = (dev: Record<string, string>) =>
   `{\n  "env": {\n    "development": {\n      "vars": { "ENVIRONMENT": "development"${Object.entries(dev).map(([k, v]) => `, "${k}": "${v}"`).join("")}, "X": "1" }\n    },\n    "staging": {\n      "vars": { "ENVIRONMENT": "staging", "X": "1" }\n    },\n    "production": {\n      "vars": { "ENVIRONMENT": "production", "X": "1" }\n    }\n  }\n}\n`
@@ -117,6 +121,17 @@ describe("image staleness guard", () => {
     const tip = tipCapabilities(treeReader(repo({ files, extraSource: ["agent_inventory::watch::CAPABILITY"] })))
     expect(tip.always).toContain("agent-inventory-watch-v1")
     expect(tip.always).not.toContain("agent-inventory-v1")
+  })
+
+  it("follows a constant whose value is another constant's path (`const DIFF_COMMENTS_CAPABILITY: &str = diff_comments::CAPABILITY;`)", () => {
+    const files = {
+      "cmux-tui/crates/cmux-tui-core/src/git_ops.rs": `mod diff_comments;\npub(crate) const DIFF_COMMENTS_CAPABILITY: &str = diff_comments::CAPABILITY;\n`,
+      "cmux-tui/crates/cmux-tui-core/src/git_ops/diff_comments.rs": `pub(crate) const CAPABILITY: &str = "diff-comments-v1";\n`,
+      "cmux-tui/crates/cmux-tui-core/src/other.rs": `pub(crate) const CAPABILITY: &str = "other-v1";\n`,
+    }
+    const tip = tipCapabilities(treeReader(repo({ files, extraSource: ["crate::git_ops::DIFF_COMMENTS_CAPABILITY"] })))
+    expect(tip.always).toContain("diff-comments-v1")
+    expect(tip.always).not.toContain("other-v1")
   })
 
   it("reads a relative re-export with no such child module from the crate root, never a same-named constant elsewhere", () => {

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextPalette
 import Foundation
@@ -17,9 +18,8 @@ final class DaemonPaletteUsageStore: PaletteUsageStore {
 
     private weak var services: AppServices?
     private let local: LocalPaletteUsageStore
-    private let preferences: URL
-    /// The connection whose former histories were imported this launch.
-    private var importedOn: ObjectIdentifier?
+    /// The connection whose history the mirror holds.
+    private var fetchedFrom: ObjectIdentifier?
     /// The revision of the mirror; an older snapshot never replaces it.
     private var revision: UInt64 = 0
     private var fetching: Task<Void, Never>?
@@ -38,11 +38,9 @@ final class DaemonPaletteUsageStore: PaletteUsageStore {
     private(set) var history: FrecencyStore
     var onChange: (@MainActor () -> Void)?
 
-    init(services: AppServices, local: LocalPaletteUsageStore = LocalPaletteUsageStore(persistence: UserDefaultsFrecencyPersistence()),
-         preferences: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")) {
+    init(services: AppServices, local: LocalPaletteUsageStore = LocalPaletteUsageStore(persistence: UserDefaultsFrecencyPersistence())) {
         self.services = services
         self.local = local
-        self.preferences = preferences
         history = local.history
     }
 
@@ -68,12 +66,31 @@ final class DaemonPaletteUsageStore: PaletteUsageStore {
 
     func prepare() {
         guard case .daemon(_, let id) = owner else { return }
-        if importedOn != id || revision == 0 { fetch() }
+        if fetchedFrom != id || revision == 0 { fetch() }
     }
 
-    /// Rereads the history (one fetch at a time; a request during one runs
-    /// one more after it). The first fetch on a connection imports the former
-    /// per-build histories the daemon has not seen, each on its own.
+    /// A consented Classic import includes the former per-build defaults histories.
+    func importClassicHistory() async throws {
+        guard case .daemon(let client, _) = owner else { throw DaemonError.notConnected }
+        let override = ProcessInfo.processInfo.environment[BuildStatePaths.classicImportDirectoryKey]
+        let home = override.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+            ?? BuildStatePaths.current.classicImportDirectory ?? FileManager.default.homeDirectoryForCurrentUser
+        let preferences = home.appending(path: "Library/Preferences")
+        let snapshot = try await Self.snapshot(try await client.get())
+        var firstFailure: (any Error)?
+        for former in await PaletteUsageLegacyHistory.read(preferences: preferences, excluding: snapshot.imported) {
+            do {
+                _ = try await client.importHistory(source: former.source, entries: former.rows,
+                                                   idempotencyKey: "palette-usage-import:\(former.source)")
+            } catch {
+                firstFailure = firstFailure ?? error
+            }
+        }
+        fetch()
+        if let firstFailure { throw firstFailure }
+    }
+
+    /// Rereads the daemon history. A request during a fetch runs one more after it.
     private func fetch() {
         guard fetching == nil else {
             fetchAgain = true
@@ -93,22 +110,8 @@ final class DaemonPaletteUsageStore: PaletteUsageStore {
     private func fetchOnce() async {
         guard case .daemon(let client, let id) = owner else { return }
         do {
-            var snapshot = try PaletteUsageWire.history(try await client.get())
-            if importedOn != id {
-                var importedAny = false
-                for former in await PaletteUsageLegacyHistory.read(preferences: preferences)
-                where !snapshot.imported.contains(former.source) && !Task.isCancelled {
-                    do {
-                        _ = try await client.importHistory(source: former.source, entries: former.rows,
-                                                           idempotencyKey: "palette-usage-import:\(former.source)")
-                        importedAny = true
-                    } catch {
-                        Self.logger.error("palette usage import of one former history failed: \(String(describing: error), privacy: .public)")
-                    }
-                }
-                importedOn = id
-                if importedAny { snapshot = try PaletteUsageWire.history(try await client.get()) }
-            }
+            let snapshot = try await Self.snapshot(try await client.get())
+            fetchedFrom = id
             guard snapshot.revision >= revision else { return }
             revision = snapshot.revision
             history = snapshot.history
@@ -118,37 +121,39 @@ final class DaemonPaletteUsageStore: PaletteUsageStore {
         }
     }
 
+    /// The daemon's history value as the mirror, re-encoded and decoded off the main actor: it holds one row per
+    /// palette entry ever run, so its size is not bounded here.
+    @concurrent nonisolated private static func snapshot(_ value: CmuxNextDaemon.JSONValue) async throws
+        -> (history: FrecencyStore, revision: UInt64, imported: Set<String>) {
+        try PaletteUsageWire.history(JSONEncoder().encode(value))
+    }
+
     func recordUse(key: String, query: String, at now: Date) {
+        change("a run", local: { $0.recordUse(key: key, query: query, at: now) }, daemon: [.record(key: key, query: query)])
+    }
+
+    var canHideRows: Bool { if case .daemon = owner { true } else { false } }
+
+    func setHidden(key: String, hidden: Bool) { if case .daemon = owner { enqueue(.hide(key: key, hidden: hidden)) } }
+
+    func forget(key: String) { change("Reset Ranking", local: { $0.forget(key: key) }, daemon: [.forget(key: key)]) }
+
+    /// Clear Search History: the mirror empties now (hidden rows stay); the daemon forgets each row it held.
+    func clearHistory() {
+        change("Clear Search History", local: { $0.clearHistory() }, daemon: history.rowKeys.sorted().map { .forget(key: $0) }) { self.history.clear() }
+    }
+
+    /// One write: to the local history, or (dropped while the daemon is away) to the daemon after `mirror`.
+    private func change(_ what: String, local apply: (LocalPaletteUsageStore) -> Void, daemon writes: [Write], mirror: (() -> Void)? = nil) {
         switch owner {
         case .local:
-            local.recordUse(key: key, query: query, at: now)
+            apply(local)
             history = local.history
-        case .away:
-            Self.logger.info("palette usage: daemon away, one run not recorded")
+        case .away: Self.logger.info("palette usage: daemon away, \(what, privacy: .public) not sent")
         case .daemon:
-            enqueue(.record(key: key, query: query))
-        }
-    }
-
-    var canHideRows: Bool {
-        if case .daemon = owner { return true }
-        return false
-    }
-
-    func setHidden(key: String, hidden: Bool) {
-        guard case .daemon = owner else { return }
-        enqueue(.hide(key: key, hidden: hidden))
-    }
-
-    func forget(key: String) {
-        switch owner {
-        case .local:
-            local.forget(key: key)
-            history = local.history
-        case .away:
-            Self.logger.info("palette usage: daemon away, Reset Ranking not sent")
-        case .daemon:
-            enqueue(.forget(key: key))
+            mirror?()
+            if mirror != nil { onChange?() }
+            writes.forEach(enqueue)
         }
     }
 

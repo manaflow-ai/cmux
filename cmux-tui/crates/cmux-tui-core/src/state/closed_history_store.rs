@@ -24,6 +24,7 @@ use super::closed_history_query::public_item;
 use super::store::{state_delete, state_upsert};
 use crate::workspace_registry::resource_store::{ResourceChange, ResourcePatch};
 use crate::workspace_registry::{new_uuid_v4, unix_epoch_ms};
+use cmux_json::JsonSet as _;
 
 pub(crate) fn create_closed_history_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
@@ -230,7 +231,7 @@ pub(crate) fn drain_pending_changes(
                     super::placement_shift::merge(&mut shift, marker);
                     continue;
                 }
-                change["sequence"] = json!(array.len());
+                change.set("sequence", json!(array.len()));
                 array.push(change);
             }
         }
@@ -288,9 +289,9 @@ fn tab_record(connection: &Connection, tab_id: &str) -> anyhow::Result<Option<Va
         // works after the terminal's row is gone.
         let relaunch =
             crate::workspace_registry::relaunch_store::closed_fields(connection, &content_id)?;
-        record["cwd"] = relaunch.as_ref().map_or(Value::Null, |fields| fields["cwd"].clone());
-        record["relaunch"] = relaunch.unwrap_or(Value::Null);
-        record["terminal_id"] = json!(content_id);
+        record.set("cwd", relaunch.as_ref().map_or(Value::Null, |fields| fields["cwd"].clone()));
+        record.set("relaunch", relaunch.unwrap_or(Value::Null));
+        record.set("terminal_id", json!(content_id));
     } else {
         let url = connection
             .query_row(
@@ -314,33 +315,38 @@ fn tab_record(connection: &Connection, tab_id: &str) -> anyhow::Result<Option<Va
             .optional()?;
         match frontend {
             Some((url, profile, engine)) => {
-                record["url"] = json!(privacy::strip_url(&url));
-                record["browser_profile_id"] = json!(profile);
-                record["engine"] = json!(engine);
+                record.set("url", json!(privacy::strip_url(&url)));
+                record.set("browser_profile_id", json!(profile));
+                record.set("engine", json!(engine));
                 // Back/forward entries and scroll come back on reopen
                 // (cx-d0d.11); `closed.list` never shows them.
-                record["browser_history"] = connection
-                    .query_row(
-                        "SELECT history FROM frontend_browser_history WHERE browser_id = ?1",
-                        [&content_id],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?
-                    .map_or(Value::Null, |history| privacy::strip_history(&history));
+                record.set(
+                    "browser_history",
+                    connection
+                        .query_row(
+                            "SELECT history FROM frontend_browser_history WHERE browser_id = ?1",
+                            [&content_id],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .optional()?
+                        .map_or(Value::Null, |history| privacy::strip_history(&history)),
+                );
             }
-            None => record["url"] = json!(url.map(|url| privacy::strip_url(&url))),
+            None => {
+                record.set("url", json!(url.map(|url| privacy::strip_url(&url))));
+            }
         }
         // A conversation tab reopens as one, from this record.
         if let Some(conversation) =
             super::conversation_tabs_store::tab_conversation_wire(connection, tab_id)?
         {
-            record["conversation"] = conversation;
+            record.set("conversation", conversation);
         }
         // A remote-terminal tab reopens as one (`remote-terminal-tabs-v1`).
         if let Some(remote) =
             super::remote_terminal_tabs_store::tab_remote_wire(connection, tab_id)?
         {
-            record["remote"] = remote;
+            record.set("remote", remote);
         }
     }
     Ok(Some(record))
@@ -388,43 +394,15 @@ fn screen_tabs(
     Ok((records, panes))
 }
 
-/// A closing screen: its name and tab records (`tabs`, the flat list older
-/// readers take), and its layout (`layout`, the split tree of pane ids;
-/// `panes`, each pane's tabs and selected tab; `active_pane`;
-/// `zoomed_pane`), so a reopen rebuilds the splits it had.
+/// A closing screen: its name, tabs, split tree and viewport columns (when
+/// active), so a reopen rebuilds the splits and viewport columns it had.
 fn screen_record(
     connection: &Connection,
     screen_id: &str,
     skip: &HashSet<String>,
 ) -> anyhow::Result<Value> {
-    let row = connection
-        .query_row(
-            "SELECT name, layout_json, active_pane_id, zoomed_pane_id
-             FROM resource_screens WHERE public_id = ?1",
-            [screen_id],
-            |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                ))
-            },
-        )
-        .optional()?;
     let (tabs, panes) = screen_tabs(connection, screen_id, skip)?;
-    let Some((name, layout, active_pane, zoomed_pane)) = row else {
-        return Ok(json!({"name": null, "tabs": tabs}));
-    };
-    let layout = serde_json::from_str::<Value>(&layout).unwrap_or(Value::Null);
-    Ok(json!({
-        "name": name,
-        "tabs": tabs,
-        "layout": layout,
-        "panes": panes,
-        "active_pane": active_pane,
-        "zoomed_pane": zoomed_pane,
-    }))
+    super::closed_screen_layout::screen_record(connection, screen_id, tabs, panes)
 }
 
 /// Store one group of `members` (top-most closed objects, in restore order)
@@ -472,13 +450,16 @@ fn insert_record(
         // workspace-level group: reopening it restores the space. An
         // ungrouped tab or screen group stays a tab- or screen-level one.
         if record["members"].as_array().is_some_and(Vec::is_empty) {
-            record["kind"] = json!(if record.get("tab_group").is_some() {
-                "tab"
-            } else if record.get("screen_group").is_some() {
-                "screen"
-            } else {
-                "workspace"
-            });
+            record.set(
+                "kind",
+                json!(if record.get("tab_group").is_some() {
+                    "tab"
+                } else if record.get("screen_group").is_some() {
+                    "screen"
+                } else {
+                    "workspace"
+                }),
+            );
         }
     }
     let kind = record["kind"].as_str().unwrap_or("tab").to_string();
@@ -666,6 +647,9 @@ fn window_of_workspace(
     connection: &Connection,
     workspace_id: &str,
 ) -> anyhow::Result<Option<String>> {
+    if let Some(window) = super::window_record_parts::window_listing(connection, workspace_id)? {
+        return Ok(Some(window)); // a record in parts lists its workspaces as rows
+    }
     Ok(connection
         .query_row(
             "SELECT r.install_id || '/' || r.window_id
@@ -913,7 +897,7 @@ pub(crate) fn tab_member(
         && let Some(split) =
             super::closed_pane_split::pane_placement(transaction, &screen_id, &pane_id)?
     {
-        member["split"] = split;
+        member.set("split", split);
     }
     Ok(Some(member))
 }
@@ -972,10 +956,13 @@ fn capture_workspace(
     // `workspace_key`: reopen moves the closed workspace's personal row
     // (group, place, theme) to the new workspace. `presentation`: its
     // shared color, icon, title and pin, which reopen sets again.
+    // `closed_workspace_id`: its `ws_` id, so `closed.reopen {workspace}`
+    // (a `cmux://workspace/` link to it) finds it.
     capture.members.push(json!({
         "kind": "workspace",
         "name": name,
         "workspace_key": workspace_key,
+        "closed_workspace_id": workspace_id,
         "workspace_id": null,
         "pane_id": null,
         "index": position.unwrap_or(0),

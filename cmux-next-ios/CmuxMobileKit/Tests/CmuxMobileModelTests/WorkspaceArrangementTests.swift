@@ -60,6 +60,129 @@ import Testing
         #expect(byID["a"]?.isPinned == false && byID["c"]?.isPinned == false)
     }
 
+    /// A Mac with the sidebar document: Pinned is the document's section in `order`,
+    /// every workspace item is known by its ref, and other kinds are skipped.
+    @Test func parsesTheSidebarDocument() throws {
+        let reply: [String: Any] = ["ok": true, "result": ["revision": "12", "sections": [], "items": [
+            ["id": "itm_w_reg_ws_b", "section": "sec_pinned", "order": "a",
+             "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_b"]]],
+            ["id": "itm_w_reg_ws_a", "section": "sec_pinned", "order": "W",
+             "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_a"]]],
+            ["id": "itm_w_reg_ws_c", "section": "sec_m_reg", "order": "a",
+             "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_c"]]],
+            ["id": "itm_home", "section": "sec_top", "order": "a", "body": ["type": "app", "ref": ["app": "cmux/home"]]],
+        ]]]
+        let doc = try #require(SidebarArrangement.document(reply))
+        // "W" sorts before "a" (byte order), as the Mac draws them.
+        #expect(doc.pins == [.init(itemID: "itm_w_reg_ws_a", value: "reg:ws_a"), .init(itemID: "itm_w_reg_ws_b", value: "reg:ws_b")])
+        #expect(doc.items == ["reg:ws_a": "itm_w_reg_ws_a", "reg:ws_b": "itm_w_reg_ws_b", "reg:ws_c": "itm_w_reg_ws_c"])
+        // Not a document: an older Mac's refusal or an empty answer.
+        #expect(SidebarArrangement.document(["ok": true, "result": [:]]) == nil)
+    }
+
+    /// The document's machine section is the Workspaces order: top-level rows by `order`, a
+    /// group's members (by their own `order`) at the group's place, `itm_g_` dropped from its id.
+    @Test func ordersWorkspacesByTheDocumentsMachineSection() throws {
+        let item = { (id: String, order: String, ws: String, parent: String?) -> [String: Any] in
+            var row: [String: Any] = ["id": id, "section": "sec_m_reg", "order": order,
+                                      "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": ws]]]
+            if let parent { row["parent"] = parent }
+            return row
+        }
+        let reply: [String: Any] = ["result": ["revision": 3, "items": [
+            item("itm_w_reg_ws_a", "c", "ws_a", nil),
+            item("itm_w_reg_ws_b", "a", "ws_b", nil),
+            ["id": "itm_g_grp_1", "section": "sec_m_reg", "order": "b", "body": ["type": "group", "name": "G"]],
+            item("itm_w_reg_ws_d", "2", "ws_d", "itm_g_grp_1"),
+            item("itm_w_reg_ws_c", "1", "ws_c", "itm_g_grp_1"),
+        ]]]
+        let doc = try #require(SidebarArrangement.document(reply))
+        #expect(doc.rows["reg"] == [.init(value: "reg:ws_b"), .init(value: "reg:ws_c", group: "grp_1"),
+                                    .init(value: "reg:ws_d", group: "grp_1"), .init(value: "reg:ws_a")])
+        // Applied: the document's order, not the stale personal one.
+        var list = workspaces(["a", "b", "c", "d"])
+        let arrangement = SidebarArrangement(
+            rows: [.init(session: "reg", key: "a", index: 0), .init(session: "reg", key: "b", index: 1)],
+            pins: [], documentItems: doc.items, documentRows: doc.rows)
+        arrangement.apply(to: &list, registryID: "reg", legacyPinned: [])
+        let byID = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.sidebarIndex) })
+        #expect(byID["b"] == 0 && byID["c"] == 1 && byID["d"] == 2 && byID["a"] == 3)
+    }
+
+    /// A document with groups, as a live Mac answers it: groups at their own place in the machine
+    /// section (one with `itm_g_` before its id), with the look the Mac draws.
+    /// Computed: a stored `[String: Any]` static is not concurrency-safe under Swift 6.
+    private static var groupedDocument: [String: Any] { ["ok": true, "result": ["revision": 9, "items": [
+        ["id": "itm_w_reg_ws_a", "section": "sec_m_reg", "order": "a",
+         "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_a"]]],
+        ["id": "grp_1", "section": "sec_m_reg", "order": "b",
+         "body": ["type": "group", "name": "Cloud", "color": "blue", "collapsed": true, "profile": "default"]],
+        ["id": "itm_w_reg_ws_c", "section": "sec_m_reg", "order": "a", "parent": "grp_1",
+         "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_c"]]],
+        ["id": "itm_w_reg_ws_b", "section": "sec_m_reg", "order": "c",
+         "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_b"]]],
+        ["id": "itm_g_grp_2", "section": "sec_m_reg", "order": "d", "body": ["type": "group", "name": "PRs"]],
+        ["id": "itm_w_reg_ws_d", "section": "sec_m_reg", "order": "a", "parent": "itm_g_grp_2",
+         "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_d"]]],
+        ["id": "itm_w_reg_ws_e", "section": "sec_m_reg", "order": "e",
+         "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": "ws_e"]]],
+    ]]] }
+
+    @Test func parsesTheDocumentsGroups() throws {
+        let doc = try #require(SidebarArrangement.document(Self.groupedDocument))
+        #expect(doc.groups == [
+            "grp_1": .init(name: "Cloud", color: "blue", isCollapsed: true, room: "default"),
+            "grp_2": .init(name: "PRs"),
+        ])
+        #expect(doc.rows["reg"] == [.init(value: "reg:ws_a"), .init(value: "reg:ws_c", group: "grp_1"), .init(value: "reg:ws_b"),
+                                    .init(value: "reg:ws_d", group: "grp_2"), .init(value: "reg:ws_e")])
+    }
+
+    /// The personal store's `top_index` is only an approximation of where the document puts a
+    /// group (sidebar_doc_sync's write-back); on a live Mac it pointed past every row, so the
+    /// phone drew every group at the bottom while the Mac drew it in place. With the document,
+    /// each group's slot is its first member's row, its rank the document's, and its look the
+    /// document's; a group only the document has is added.
+    @Test func theDocumentPlacesItsGroups() throws {
+        let doc = try #require(SidebarArrangement.document(Self.groupedDocument))
+        let rows = SidebarArrangement.rows(document: doc.rows["reg"] ?? [], registryID: "reg",
+                                           workspaces: workspaces(["a", "b", "c", "d", "e"]))
+        let personal = [MacWorkspaceGroup(id: "grp_1", name: "Old", color: "red", isCollapsed: false, index: 3, topIndex: 740)]
+        let placed = SidebarArrangement.documentPlaced(personal, rows: rows, documentGroups: doc.groups)
+        let byID = Dictionary(uniqueKeysWithValues: placed.map { ($0.id, $0) })
+        #expect(byID["grp_1"] == MacWorkspaceGroup(id: "grp_1", name: "Cloud", color: "blue", isCollapsed: true, index: 0,
+                                                    topIndex: 1, room: "default"))
+        #expect(byID["grp_2"]?.index == 1 && byID["grp_2"]?.topIndex == 3 && byID["grp_2"]?.name == "PRs")
+    }
+
+    /// The whole rule (`apply` and `applyGroups`): with the document, the Workspaces order is the
+    /// Mac's sidebar row for row, groups in place, even when the personal store's slots are stale.
+    @Test func groupedWorkspacesFollowTheDocumentsOrder() throws {
+        let doc = try #require(SidebarArrangement.document(Self.groupedDocument))
+        var list = workspaces(["a", "b", "c", "d", "e"])
+        let arrangement = SidebarArrangement(
+            rows: [], pins: [],
+            groups: [.init(id: "grp_1", name: "Cloud", index: 0, topIndex: 740), .init(id: "grp_2", name: "PRs", index: 1, topIndex: 888)],
+            documentItems: doc.items, documentRows: doc.rows, documentGroups: doc.groups)
+        arrangement.apply(to: &list, registryID: "reg", legacyPinned: [])
+        #expect(list.allSatisfy { $0.sidebarIndex != nil })
+        let ordered = list.sorted { ($0.sidebarIndex ?? .max) < ($1.sidebarIndex ?? .max) }
+        #expect(ordered.map { (ws: Workspace) in ws.id } == ["a", "c", "b", "d", "e"])
+        #expect(ordered.map { (ws: Workspace) -> String? in ws.group?.id } == [nil, "grp_1", nil, "grp_2", nil])
+        #expect(ordered[1].group?.isCollapsed == true)
+    }
+
+    /// With the document, a stale legacy flag (the Mac's unpin no longer clears it) pins nothing.
+    @Test func theDocumentIgnoresTheLegacyFlag() {
+        var list = workspaces(["a", "b", "c"])
+        let arrangement = SidebarArrangement(
+            pins: [.init(itemID: "itm_w_reg_ws_c", value: "reg:ws_c")],
+            documentItems: ["reg:ws_a": "itm_w_reg_ws_a", "reg:ws_c": "itm_w_reg_ws_c"])
+        arrangement.apply(to: &list, registryID: "reg", legacyPinned: ["a", "b"])
+        #expect(list.map(\.isPinned) == [false, false, true])
+        #expect(list[2].pinIndex == 0 && list[2].pinItemID == "itm_w_reg_ws_c")
+    }
+
     /// An older Mac: the daemon's order and its pin flags.
     @Test func olderMacUsesTheDaemonOrderAndFlags() {
         var list = workspaces(["a", "b", "c"], resource: false)
@@ -95,6 +218,75 @@ import Testing
         #expect(WorkspaceBulkClose.below.title == "Close Workspaces Below")
         #expect(WorkspaceBulkClose.question(1) == "Close 1 workspace?")
         #expect(WorkspaceBulkClose.question(3) == "Close 3 workspaces?")
+    }
+
+    /// Close Other Workspaces in Group and Close All Workspaces; Home never closes.
+    @Test func groupAndAllCloseTargets() {
+        var order = workspaces(["home", "a", "b", "c"])
+        order[0].isHome = true
+        let group = MacWorkspaceGroup(id: "g", name: "G")
+        order[1].group = group
+        order[2].group = group
+        #expect(WorkspaceBulkClose.othersInGroup.targets(of: order[1], in: order).map(\.id) == ["b"])
+        #expect(WorkspaceBulkClose.othersInGroup.targets(of: order[3], in: order).isEmpty)
+        #expect(WorkspaceBulkClose.all.targets(of: order[2], in: order).map(\.id) == ["a", "b", "c"])
+        #expect(WorkspaceBulkClose.all.targets(of: order[0], in: order).map(\.id) == ["a", "b", "c"])
+        #expect(WorkspaceBulkClose.others.targets(of: order[1], in: order).map(\.id) == ["b", "c"])
+        // Home's own row keeps Close Other Workspaces and Below; Home itself never closes.
+        #expect(WorkspaceBulkClose.others.targets(of: order[0], in: order).map(\.id) == ["a", "b", "c"])
+        #expect(WorkspaceBulkClose.below.targets(of: order[0], in: order).map(\.id) == ["a", "b", "c"])
+        #expect(WorkspaceBulkClose.above.targets(of: order[2], in: order).map(\.id) == ["a"])
+        #expect(WorkspaceBulkClose.othersInGroup.title == "Close Other Workspaces in Group")
+        #expect(WorkspaceBulkClose.all.title == "Close All Workspaces")
+    }
+
+    /// Move Workspace to Top / to Bottom and Sort: the index right before or after the anchor
+    /// in the person's order without the moved workspace.
+    @Test func personalIndexNextToAnAnchor() {
+        let arrangement = SidebarArrangement(rows: [
+            .init(session: "reg", key: "a", index: 0), .init(session: "x", key: "z", index: 1),
+            .init(session: "reg", key: "b", index: 2), .init(session: "reg", key: "c", index: 3),
+        ])
+        let list = workspaces(["a", "b", "c"])
+        // c before a: 0; a after c: without a, c is at 2 → 3; b before a: 0.
+        #expect(arrangement.personalIndex(placing: list[2], next: list[0], after: false, registryID: "reg") == 0)
+        #expect(arrangement.personalIndex(placing: list[0], next: list[2], after: true, registryID: "reg") == 3)
+        #expect(arrangement.personalIndex(placing: list[1], next: list[0], after: false, registryID: "reg") == 0)
+        #expect(arrangement.personalIndex(placing: list[1], next: list[1], after: false, registryID: "reg") == nil)
+        // A workspace with no personal row yet still goes next to an anchor that has one.
+        var fresh = list[0]
+        fresh = Workspace(id: "n", macID: "m", title: "n", directory: "~", tabs: [], lastActivityAt: fresh.lastActivityAt)
+        #expect(arrangement.personalIndex(placing: fresh, next: list[0], after: false, registryID: "reg") == 0)
+        #expect(SidebarArrangement().personalIndex(placing: list[1], next: list[0], after: false, registryID: "reg") == nil)
+    }
+
+    @Test func edgesOfTheContainer() {
+        let order = workspaces(["a", "b", "c"])
+        #expect(WorkspaceEdge.top.anchor(of: order[2], in: order).map { "\($0.anchor.id) \($0.after)" } == "a false")
+        #expect(WorkspaceEdge.bottom.anchor(of: order[0], in: order).map { "\($0.anchor.id) \($0.after)" } == "c true")
+        #expect(WorkspaceEdge.top.anchor(of: order[0], in: order) == nil)
+        #expect(WorkspaceEdge.bottom.anchor(of: order[2], in: order) == nil)
+        #expect(WorkspaceEdge.top.title(grouped: false) == "Move Workspace to Top")
+        #expect(WorkspaceEdge.bottom.title(grouped: true) == "Move to Bottom of Group")
+    }
+
+    /// The Mac's `WorkspaceSortKey`: Finder name order, folder then name, most recent first.
+    @Test func sortKeysOrderAsTheMac() {
+        var list = workspaces(["b10", "a", "b2", "c"])
+        list[0].directory = "~/z"; list[1].directory = "~/y"; list[2].directory = "~/y"; list[3].directory = ""
+        list[0].focusOrder = 1; list[1].focusOrder = 4; list[2].focusOrder = 9; list[3].focusOrder = 2
+        #expect(WorkspaceSortKey.name.sorted(list).map(\.id) == ["a", "b2", "b10", "c"])
+        #expect(WorkspaceSortKey.directory.sorted(list).map(\.id) == ["a", "b2", "b10", "c"])
+        #expect(WorkspaceSortKey.lastUsed.sorted(list).map(\.id) == ["b2", "a", "c", "b10"])
+        #expect(WorkspaceSortKey.allCases.map(\.title) == ["Sort Workspaces by Name", "Sort Workspaces by Last Used", "Sort Workspaces by Directory"])
+    }
+
+    /// One row at a time: the first before the container's first row, each next after the one before.
+    @Test func sortStepsMoveOnlyWhatIsOutOfPlace() {
+        let list = workspaces(["c", "a", "b"])
+        let steps = WorkspaceSortKey.steps(from: list, to: WorkspaceSortKey.name.sorted(list))
+        #expect(steps.map { "\($0.workspace.id) \($0.after ? "after" : "before") \($0.anchor.id)" } == ["a before c", "b after a"])
+        #expect(WorkspaceSortKey.steps(from: list, to: list).isEmpty)
     }
 
     @Test func colorsAreTheMacPalette() {
@@ -158,6 +350,9 @@ import Testing
         func setUnread(_ workspace: Workspace, _ unread: Bool) async throws { try record("unread \(workspace.id) \(unread)") }
         func setIcon(_ workspace: Workspace, _ icon: String?) async throws { try record("icon \(workspace.id) \(icon ?? "nil")") }
         func clearName(_ workspace: Workspace) async throws { try record("clearName \(workspace.id)") }
+        func place(_ workspace: Workspace, next anchor: Workspace, after: Bool) async throws {
+            try record("place \(workspace.id) \(after ? "after" : "before") \(anchor.id)")
+        }
     }
 
     private func setup() -> (AppStore, WorkspaceCreator, Recorder) {
@@ -231,13 +426,83 @@ import Testing
         #expect(recorder.calls == ["icon a hammer", "icon a nil", "clearName c"])
     }
 
-    @Test func aPinnedWorkspaceDoesNotMove() async {
+    @Test func moveToTopAndBottomOfTheLooseRows() async {
         let (store, creator, recorder) = setup()
-        store.updateWorkspace("b") { $0.isPinned = true }
-        let order = store.workspaces
-        creator.move(order[1], by: -1, among: order)
+        creator.move(store.workspaces[2], to: .top)
+        #expect(store.workspaces.sorted { $0.sidebarIndex! < $1.sidebarIndex! }.map(\.id) == ["c", "a", "b"])
         await creator.settle()
-        #expect(recorder.calls.isEmpty)
+        creator.move(store.workspaces.first { $0.id == "a" }!, to: .bottom)
+        await creator.settle()
+        #expect(recorder.calls == ["place c before a", "place a after b"])
+        #expect(store.workspaces.sorted { $0.sidebarIndex! < $1.sidebarIndex! }.map(\.id) == ["c", "b", "a"])
+        // A refusal puts every row back.
+        recorder.fail = "busy"
+        creator.move(store.workspaces.first { $0.id == "a" }!, to: .top)
+        await creator.settle()
+        #expect(store.workspaces.sorted { $0.sidebarIndex! < $1.sidebarIndex! }.map(\.id) == ["c", "b", "a"])
+    }
+
+    @Test func sortEachContainerOnTheMac() async {
+        let (store, creator, recorder) = setup()
+        let mac = store.workspaces[0].macID
+        store.updateWorkspace("a") { $0.title = "Zed" }
+        creator.sortWorkspaces(on: mac, by: .name)
+        #expect(store.workspaces.sorted { $0.sidebarIndex! < $1.sidebarIndex! }.map(\.id) == ["b", "c", "a"])
+        await creator.settle()
+        #expect(recorder.calls == ["place b before a", "place c after b"])
+        // Already sorted: nothing to send.
+        creator.sortWorkspaces(on: mac, by: .name)
+        await creator.settle()
+        #expect(recorder.calls.count == 2)
+    }
+
+    @Test func removeAllColorsOnOneMac() async {
+        let (store, creator, recorder) = setup()
+        let mac = store.workspaces[0].macID
+        store.updateWorkspace("a") { $0.colorHex = "red" }
+        store.updateWorkspace("c") { $0.colorHex = "blue" }
+        #expect(creator.hasColors(on: mac))
+        creator.removeAllColors(on: mac)
+        #expect(!creator.hasColors(on: mac))
+        await creator.settle()
+        #expect(recorder.calls == ["color a nil", "color c nil"])
+    }
+
+    /// A pinned workspace moves among its Mac's pinned tiles (T45, Aziz: "Everything should be
+    /// allowed by default."): Up / Down, to Top / Bottom and Above… / Below… each go next to a
+    /// tile, shown at once in the Pinned order and put back when the Mac refuses.
+    @Test func aPinnedWorkspaceMovesAmongThePinnedTiles() async {
+        let (store, creator, recorder) = setup()
+        for (id, pin) in [("a", 0), ("b", 1), ("c", 2)] { store.updateWorkspace(id) { ($0.isPinned, $0.pinIndex) = (true, pin) } }
+        func pins() -> [String] { creator.container(of: store.workspaces[0]).map(\.id) }
+        #expect(pins() == ["a", "b", "c"])
+        creator.move(store.workspaces[1], by: -1, among: creator.container(of: store.workspaces[1]))
+        #expect(pins() == ["b", "a", "c"])
+        await creator.settle()
+        #expect(recorder.calls == ["place b before a"])
+        creator.move(store.workspaces[1], to: .bottom)
+        #expect(pins() == ["a", "c", "b"])
+        await creator.settle()
+        creator.move(store.workspaces[0], .below, store.workspaces[2])
+        #expect(pins() == ["c", "a", "b"])
+        await creator.settle()
+        #expect(recorder.calls == ["place b before a", "place b after c", "place a after c"])
+        // Pinned tiles never mix with the unpinned rows' places.
+        #expect(store.workspaces.map(\.sidebarIndex) == [0, 1, 2])
+        recorder.fail = "busy"
+        creator.move(store.workspaces[2], to: .bottom)
+        await creator.settle()
+        #expect(pins() == ["c", "a", "b"])
+    }
+
+    /// New Workspace Above / Below a pinned row: offered, and the new workspace is pinned there.
+    @Test func aNewWorkspaceBesideAPinnedRowIsPinnedThere() async {
+        let (store, creator, recorder) = setup()
+        store.updateWorkspace("b") { ($0.isPinned, $0.pinIndex) = (true, 0) }
+        let pinned = store.workspaces[1]
+        #expect(creator.newWorkspacePlacements(beside: pinned) == [.above("b"), .below("b"), .top, .bottom])
+        await creator.place(store.workspaces[2], .below("b"))
+        #expect(recorder.calls == ["pin c true", "place c after b"])
     }
 
     @Test func bulkCloseClosesEach() async {

@@ -24,9 +24,16 @@
 //! a phone page tab streams ([`SurfaceTabs`]); the app checks the tab again
 //! before it starts a source. The phone's frames pass [`filter_frame`]: rd
 //! datagrams (input, feedback, clock probes), `stop`, and only the rb
-//! messages a surface viewer sends. The phone's input reaches the simulator
-//! only as touches at 0...1 of its screen, text, a short list of keys and the
-//! Home and Lock buttons ([`input_line`]).
+//! messages a surface viewer sends. A phone's input reaches the simulator as touches at 0...1 of
+//! its screen, text, any key with its modifiers, any button and the wheel (T45); a machine
+//! peer's keeps the rules a phone had before T45: text, a short list of keys and the Home and
+//! Lock buttons ([`crate::surface_input`]).
+//!
+//! A Cloud desktop tab (`c~<machine_id>~<team_id>`, [`cloud_desktop_of`]) streams the
+//! owner's own cmux Cloud machine screen through the same host, view only. hostd
+//! serves it only when the app's current Cloud links list exactly one owned link
+//! for that machine and team, and the machine is running ([`cloud_desktop_access`]);
+//! its host forwards no phone input to the source and offers the phone no input cap.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -46,7 +53,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::browser::{BrowserConfig, FrameVerdict, HostGuard, LaunchRequest, Launcher, RunningHost};
-use crate::services::{Peer, Refusal};
+use crate::control::{CloudLink, request_cloud_links};
+use crate::services::{Peer, Refusal, owned_cloud_link, valid_cloud_id};
+use crate::surface_input::{FULL_INPUT, MAX_HELD_KEYS, input_line};
 
 /// rb messages a surface viewer may send. A surface has no page: no
 /// navigation, history, menus, dialogs or find.
@@ -59,14 +68,6 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(3);
 const SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The largest `sf/1` frame either side sends (one 4K IDR fits easily).
 pub const MAX_SOURCE_FRAME: usize = 8 * 1024 * 1024;
-/// The longest text one input event types.
-const MAX_TEXT_BYTES: usize = 4096;
-/// Keys a phone may press on a simulator (DOM `code` names; the app maps
-/// them to HID usages). Letters and symbols arrive as text.
-const KEYS: &[&str] =
-    &["Backspace", "Enter", "Tab", "Escape", "Delete", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
-/// Hardware buttons a phone may press on a simulator.
-const BUTTONS: &[&str] = &["home", "lock"];
 
 /// The `surface` service's configuration: its hosts (one per tab, at most
 /// `max_tabs`) live in a [`BrowserConfig`] of their own, so a surface and a
@@ -74,18 +75,33 @@ const BUTTONS: &[&str] = &["home", "lock"];
 #[derive(Clone, Debug, Default)]
 pub struct SurfaceConfig {
     hosts: BrowserConfig,
+    /// Whether the app's source streams simulator phone tabs too (SimulatorKit loads); without
+    /// it the source serves only Cloud desktops.
+    no_simulators: bool,
 }
 
 impl SurfaceConfig {
     /// `source` starts the app's frame source for a tab (supervised: the
     /// app answers `need_surface`); None refuses every open.
     pub fn new(source: Option<Launcher>, max_tabs: usize) -> Self {
-        Self { hosts: BrowserConfig::new(source.map(host_launcher), max_tabs) }
+        Self { hosts: BrowserConfig::new(source.map(host_launcher), max_tabs), no_simulators: false }
+    }
+
+    /// The same source, but one that streams no simulator tabs (`CMUX_MOBILE_SURFACE_SIMULATORS=0`:
+    /// SimulatorKit does not load); it still streams Cloud desktops.
+    pub fn without_simulators(mut self) -> Self {
+        self.no_simulators = true;
+        self
+    }
+
+    /// Whether the app has a surface source at all (Cloud desktops, `cloud-desktop-v1`).
+    pub fn available(&self) -> bool {
+        self.hosts.available()
     }
 
     /// Whether this Mac streams simulator surfaces (`surface-stream-v1`).
-    pub fn available(&self) -> bool {
-        self.hosts.available()
+    pub fn streams_simulators(&self) -> bool {
+        self.available() && !self.no_simulators
     }
 
     /// Tabs with a running host (tests and diagnostics).
@@ -108,6 +124,24 @@ pub fn surface_of(tab: &str) -> Option<u64> {
         return None;
     }
     digits.parse().ok()
+}
+
+/// The Cloud machine and team of a Cloud desktop tab key `c~<machine_id>~<team_id>`.
+/// Each id passes the `cloud-acpmux` id rules, which never allow `~`.
+pub fn cloud_desktop_of(tab: &str) -> Option<(&str, &str)> {
+    let (machine, team) = tab.strip_prefix("c~")?.split_once('~')?;
+    (valid_cloud_id(machine) && valid_cloud_id(team)).then_some((machine, team))
+}
+
+/// Whether the phone may watch Cloud machine `machine_id` of `team_id` now: the
+/// app lists exactly one owned link for it (else `forbidden`), and it is running
+/// (else `asleep`).
+pub fn cloud_desktop_access(links: Vec<CloudLink>, machine_id: &str, team_id: &str) -> Result<(), Refusal> {
+    let link = owned_cloud_link(links, machine_id, team_id)?;
+    if link.status != "running" {
+        return Err(Refusal::new("asleep", "the Cloud machine is not running"));
+    }
+    Ok(())
 }
 
 /// Whether a `list-workspaces` reply lists daemon surface `surface` as a phone
@@ -162,19 +196,30 @@ pub async fn serve(
     config: &SurfaceConfig,
     tabs: &dyn SurfaceTabs,
     peer: &Peer,
+    machine: bool,
     args: &Value,
     sender: &ChannelSender,
     receiver: ChannelReceiver,
 ) -> Result<(), Refusal> {
-    if !config.available() {
-        return Err(Refusal::new("no_surface_host", "this Mac does not stream simulator tabs"));
-    }
     let tab = args.get("tab").and_then(Value::as_str).unwrap_or_default();
-    let Some(surface) = surface_of(tab) else {
+    if let Some(surface) = surface_of(tab) {
+        if !config.streams_simulators() {
+            return Err(Refusal::new("no_surface_host", "this Mac does not stream simulator tabs"));
+        }
+        if !tabs.is_phone_tab(surface).await {
+            return Err(Refusal::new("forbidden", "that tab is not a phone tab on this Mac"));
+        }
+    } else if let Some((machine_id, team_id)) = cloud_desktop_of(tab) {
+        if !config.available() {
+            return Err(Refusal::new("no_surface_host", "this Mac does not stream Cloud desktops"));
+        }
+        let snapshot = request_cloud_links().await.map_err(|message| Refusal::new("unavailable", message))?;
+        if !snapshot.desktops {
+            return Err(Refusal::new("forbidden", "this Mac does not show Cloud desktops on phones"));
+        }
+        cloud_desktop_access(snapshot.links, machine_id, team_id)?;
+    } else {
         return Err(Refusal::new("bad_request", "invalid tab"));
-    };
-    if !tabs.is_phone_tab(surface).await {
-        return Err(Refusal::new("forbidden", "that tab is not a phone tab on this Mac"));
     }
     let claim = config.hosts.claim(tab, "").await?;
     let viewer = claim.viewer;
@@ -183,9 +228,21 @@ pub async fn serve(
         .flatten()
         .filter(|video| !video.is_closed());
     let video_tag = args.get("video_tag").and_then(Value::as_u64).and_then(|tag| u32::try_from(tag).ok());
-    let track = track.map(|video| (video, video_tag));
-    let result = crate::browser::splice(claim, None, filter_frame, None, peer, sender, receiver, track).await;
-    config.hosts.release(tab, viewer).await;
+    let video_kind = if cloud_desktop_of(tab).is_some() {
+        crate::traffic::Kind::DesktopVideo
+    } else {
+        crate::traffic::Kind::SimulatorVideo
+    };
+    let track = track.map(|video| (video, video_tag, video_kind));
+    // A phone's input is the Mac's own (T45); a machine peer's keeps the short lists.
+    let checks = (filter_frame as crate::browser::FrameFilter, (!machine).then_some(FULL_INPUT));
+    let result = crate::browser::splice(claim, None, checks, None, peer, sender, receiver, track).await;
+    if cloud_desktop_of(tab).is_some() {
+        // A Cloud desktop's source holds a VNC session to the machine: it ends with its viewer.
+        config.hosts.release_and_stop(tab, viewer).await;
+    } else {
+        config.hosts.release(tab, viewer).await;
+    }
     result
 }
 
@@ -286,52 +343,6 @@ impl SourceDeframer {
     }
 }
 
-/// The app line for one phone input event (the JSON of an rd `service`
-/// input), or None for an event a surface does not take. `touching` is
-/// whether a finger is down (a mouse-style `move` with no button is no touch).
-pub fn input_line(event: &Value, touching: &mut bool) -> Option<Value> {
-    let unit = |v: Option<f64>| v.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
-    match event.get("e").and_then(Value::as_str)? {
-        "pointer" => {
-            let x = unit(event.get("x").and_then(Value::as_f64))?;
-            let y = unit(event.get("y").and_then(Value::as_f64))?;
-            let phase = match event.get("kind").and_then(Value::as_str)? {
-                "down" => {
-                    *touching = true;
-                    "began"
-                }
-                "move" if *touching => "moved",
-                "up" if *touching => {
-                    *touching = false;
-                    "ended"
-                }
-                _ => return None,
-            };
-            Some(json!({"t": "touch", "phase": phase, "x": x, "y": y}))
-        }
-        "ime_commit" => {
-            let text = event.get("text").and_then(Value::as_str)?;
-            if text.is_empty()
-                || text.len() > MAX_TEXT_BYTES
-                || text.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
-            {
-                return None;
-            }
-            Some(json!({"t": "text", "text": text}))
-        }
-        "key" => {
-            let code = event.get("code").and_then(Value::as_str)?;
-            let down = event.get("down").and_then(Value::as_bool)?;
-            KEYS.contains(&code).then(|| json!({"t": "key", "key": code, "down": down}))
-        }
-        "button" => {
-            let button = event.get("button").and_then(Value::as_str)?;
-            BUTTONS.contains(&button).then(|| json!({"t": "button", "button": button}))
-        }
-        _ => None,
-    }
-}
-
 // MARK: the in-hostd host
 
 /// Wraps the app's source launcher: each tab's host is an rd host task on
@@ -347,13 +358,15 @@ fn host_launcher(source: Launcher) -> Launcher {
             let secret = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
             let (source_addr, source_secret, host_secret) = (app.addr, app.secret.clone(), secret.clone());
             let tab = request.tab;
+            // A Cloud desktop is view only: its viewers' input never reaches the source.
+            let view_only = cloud_desktop_of(&tab).is_some();
             let task = tokio::spawn(async move {
                 while let Ok((stream, _)) = listener.accept().await {
                     let (host_secret, source_secret, tab) =
                         (host_secret.clone(), source_secret.clone(), tab.clone());
                     tokio::spawn(async move {
                         if let Err(reason) =
-                            host_session(stream, &host_secret, source_addr, &source_secret).await
+                            host_session(stream, &host_secret, source_addr, &source_secret, view_only).await
                         {
                             tracing::info!(tab, reason, "surface: session ended");
                         }
@@ -400,11 +413,13 @@ fn rb(body: Value, out: &mut Vec<u8>) {
 
 /// One viewer of a surface: the rd hello (with this host's secret), a fresh
 /// connection to the app's source, then the media engine between them.
+/// `view_only` (a Cloud desktop): no input cap, and no input reaches the source.
 pub async fn host_session(
     mut stream: TcpStream,
     secret: &str,
     source: SocketAddr,
     source_secret: &str,
+    view_only: bool,
 ) -> Result<(), String> {
     let _ = stream.set_nodelay(true);
     let mut deframer = StreamDeframer::default();
@@ -465,7 +480,8 @@ pub async fn host_session(
             Err(reason) => return Err(reason.into()),
         }
     };
-    let input_caps: Vec<String> = caps.into_iter().filter(|c| c == "input.service").collect();
+    let full_input = caps.iter().any(|c| c == FULL_INPUT);
+    let input_caps: Vec<String> = caps.into_iter().filter(|c| !view_only && c == "input.service").collect();
     let mut out = Vec::new();
     rd_control(
         &Control::Welcome {
@@ -486,7 +502,8 @@ pub async fn host_session(
         EngineConfig { width, height, max_fps: MAX_FPS, max_datagram, ..EngineConfig::default() },
         surface_clock_us(),
     );
-    let mut flow = Flow { pending: engine.start(surface_clock_us()), ..Flow::default() };
+    let mut flow =
+        Flow { pending: engine.start(surface_clock_us()), view_only, full_input, ..Flow::default() };
     let (mut phone_read, mut phone_write) = stream.into_split();
     let (mut app_read, mut app_write) = app.into_split();
     let result = loop {
@@ -580,7 +597,7 @@ pub async fn host_session(
                                     continue;
                                 }
                                 let Some((request, _)) = flow.in_flight.take() else { continue };
-                                let encoded = Encoded { access_unit: annex_b, idr, t_capture_us: capture_us };
+                                let encoded = Encoded { access_unit: annex_b, idr, t_capture_us: capture_us, ltr_token: None };
                                 match engine.encoded(&request, Some(encoded), surface_clock_us()) {
                                     Ok(output) => flow.take(output, &mut to_phone, &mut to_app),
                                     Err(error) => tracing::warn!(?error, "surface: a frame did not packetize"),
@@ -672,6 +689,10 @@ struct Flow {
     force_idr: bool,
     /// Keys the phone holds down on the simulator (released with a finger).
     held_keys: Vec<String>,
+    /// A view-only source (a Cloud desktop): the phone's input is dropped.
+    view_only: bool,
+    /// A phone's viewer: any key, button, text and the wheel ([`input_line`]).
+    full_input: bool,
 }
 
 impl Flow {
@@ -702,10 +723,12 @@ impl Flow {
 
     /// One engine output: datagrams to the phone, input to the source, the next request.
     fn take(&mut self, output: Output, to_phone: &mut Vec<u8>, to_app: &mut Vec<u8>) {
-        for event in &output.inject {
+        // A view-only source (a Cloud desktop) takes none of the phone's input.
+        let inject = if self.view_only { &[][..] } else { &output.inject[..] };
+        for event in inject {
             if let InputEvent::Service { bytes, .. } = event
                 && let Ok(event) = serde_json::from_slice::<Value>(&bytes[..])
-                && let Some(line) = input_line(&event, &mut self.touching)
+                && let Some(line) = input_line(&event, &mut self.touching, self.full_input)
             {
                 if line["t"] == "touch" {
                     self.last_touch = (line["x"].as_f64().unwrap_or(0.5), line["y"].as_f64().unwrap_or(0.5));
@@ -714,7 +737,7 @@ impl Flow {
                     && let Some(key) = line["key"].as_str()
                 {
                     self.held_keys.retain(|held| held != key);
-                    if line["down"] == true {
+                    if line["down"] == true && self.held_keys.len() < MAX_HELD_KEYS {
                         self.held_keys.push(key.to_owned());
                     }
                 }
@@ -793,6 +816,107 @@ mod tests {
     }
 
     #[test]
+    fn cloud_desktop_keys_name_a_machine_and_its_team() {
+        assert_eq!(cloud_desktop_of("c~m1~t1"), Some(("m1", "t1")));
+        assert_eq!(cloud_desktop_of("c~vm.a-b_c~team.9"), Some(("vm.a-b_c", "team.9")));
+        let malformed = ["", "c", "c~", "c~m1", "c~m1~", "c~~t1", "c~m1~t1~x", "c.m1.t1", "C~m1~t1", "s12"];
+        let bad_ids = ["c~m 1~t1", "c~m1~t/1", "c~ m1~t1"];
+        for bad in malformed.into_iter().chain(bad_ids) {
+            assert_eq!(cloud_desktop_of(bad), None, "{bad}");
+        }
+        assert_eq!(cloud_desktop_of(&format!("c~{}~t", "m".repeat(161))), None);
+        // A Cloud key is never a simulator surface, and the reverse.
+        assert_eq!(surface_of("c~m1~t1"), None);
+    }
+
+    #[test]
+    fn a_cloud_desktop_streams_only_the_owners_one_running_machine() {
+        let link = |owner: bool, status: &str| CloudLink {
+            machine_id: "m".into(),
+            team_id: "t".into(),
+            name: "Dev box".into(),
+            socket: None,
+            owner,
+            status: status.into(),
+            ran: true,
+        };
+        assert!(cloud_desktop_access(vec![link(true, "running")], "m", "t").is_ok());
+        let code = |links, machine, team| cloud_desktop_access(links, machine, team).unwrap_err().code;
+        // Not owned, ambiguous, or not listed: forbidden, whatever its state.
+        assert_eq!(code(vec![link(false, "running")], "m", "t"), "forbidden");
+        assert_eq!(code(vec![link(true, "running"), link(true, "running")], "m", "t"), "forbidden");
+        assert_eq!(code(vec![link(true, "running")], "m", "other"), "forbidden");
+        assert_eq!(code(vec![], "m", "t"), "forbidden");
+        assert_eq!(code(vec![link(false, "paused")], "m", "t"), "forbidden");
+        // Owned but not running: asleep.
+        for status in ["paused", "pausing", "starting", "provisioning", "failed", "unknown"] {
+            assert_eq!(code(vec![link(true, status)], "m", "t"), "asleep", "{status}");
+        }
+    }
+
+    #[test]
+    fn a_view_only_source_gets_no_phone_input() {
+        let service = |event: Value| InputEvent::Service {
+            must_deliver: true,
+            bytes: serde_json::to_vec(&event).unwrap(),
+        };
+        let input = || Output {
+            inject: vec![
+                service(json!({"e": "pointer", "kind": "down", "x": 0.5, "y": 0.5})),
+                service(json!({"e": "ime_commit", "text": "rm -rf ~"})),
+                service(json!({"e": "key", "code": "Enter", "down": true})),
+                service(json!({"e": "button", "button": "home"})),
+            ],
+            release_all: true,
+            ..Output::default()
+        };
+        let mut view_only = Flow { view_only: true, ..Flow::default() };
+        let mut to_app = Vec::new();
+        view_only.take(input(), &mut Vec::new(), &mut to_app);
+        assert!(to_app.is_empty(), "no input line reaches a Cloud desktop");
+        assert!(!view_only.touching && view_only.held_keys.is_empty());
+        // The same input reaches a simulator.
+        let mut simulator = Flow::default();
+        simulator.take(input(), &mut Vec::new(), &mut to_app);
+        let mut lines = SourceDeframer::default();
+        lines.extend(&to_app);
+        let mut kinds = Vec::new();
+        while let Ok(Some(SourceFrame::Json(line))) = lines.next_frame() {
+            kinds.push(line["t"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(kinds[..4], ["touch", "text", "key", "button"]);
+    }
+
+    /// T45: a phone's viewer (hostd's `input.full` cap) presses any key and button; a machine
+    /// peer's keeps the short lists; held keys stay bounded.
+    #[test]
+    fn t45_a_phones_viewer_takes_any_key_and_button() {
+        let service = |event: Value| InputEvent::Service {
+            must_deliver: true,
+            bytes: serde_json::to_vec(&event).unwrap(),
+        };
+        let mut keys: Vec<_> = (0..MAX_HELD_KEYS + 8)
+            .map(|i| service(json!({"e": "key", "code": format!("Key{i}"), "down": true})))
+            .collect();
+        keys.push(service(json!({"e": "button", "button": "siri"})));
+        let sent = |flow: &mut Flow| {
+            let mut to_app = Vec::new();
+            flow.take(Output { inject: keys.clone(), ..Output::default() }, &mut Vec::new(), &mut to_app);
+            let mut lines = SourceDeframer::default();
+            lines.extend(&to_app);
+            std::iter::from_fn(|| match lines.next_frame() {
+                Ok(Some(SourceFrame::Json(line))) => Some(line),
+                _ => None,
+            })
+            .count()
+        };
+        let mut phone = Flow { full_input: true, ..Flow::default() };
+        assert_eq!(sent(&mut phone), MAX_HELD_KEYS + 9);
+        assert_eq!(phone.held_keys.len(), MAX_HELD_KEYS);
+        assert_eq!(sent(&mut Flow::default()), 0);
+    }
+
+    #[test]
     fn only_phone_page_tabs_stream() {
         let reply = json!({"ok": true, "data": {"workspaces": [{"screens": [{"panes": [{"tabs": [
             {"surface": 9, "kind": "browser", "url": "https://x/"},
@@ -804,41 +928,6 @@ mod tests {
         assert!(!phone_tab_in(&reply, 13));
         assert!(!phone_tab_in(&reply, 14));
         assert!(!phone_tab_in(&json!({"ok": false}), 12));
-    }
-
-    #[test]
-    fn phone_input_becomes_touches_text_keys_and_buttons_only() {
-        let mut touching = false;
-        let pointer = |kind: &str, x: f64, y: f64| json!({"e": "pointer", "kind": kind, "x": x, "y": y});
-        // A hover move before any touch is nothing.
-        assert_eq!(input_line(&pointer("move", 0.5, 0.5), &mut touching), None);
-        assert_eq!(
-            input_line(&pointer("down", 0.25, 0.75), &mut touching),
-            Some(json!({"t": "touch", "phase": "began", "x": 0.25, "y": 0.75}))
-        );
-        // Points outside the screen are clamped to its edge.
-        assert_eq!(
-            input_line(&pointer("move", 1.5, -2.0), &mut touching),
-            Some(json!({"t": "touch", "phase": "moved", "x": 1.0, "y": 0.0}))
-        );
-        assert_eq!(input_line(&pointer("up", 0.3, 0.3), &mut touching).unwrap()["phase"], "ended");
-        assert!(!touching);
-        assert_eq!(
-            input_line(&json!({"e": "ime_commit", "text": "héllo"}), &mut touching),
-            Some(json!({"t": "text", "text": "héllo"}))
-        );
-        assert_eq!(input_line(&json!({"e": "ime_commit", "text": "a\u{1b}b"}), &mut touching), None);
-        assert_eq!(
-            input_line(&json!({"e": "key", "code": "Backspace", "down": true}), &mut touching),
-            Some(json!({"t": "key", "key": "Backspace", "down": true}))
-        );
-        assert_eq!(input_line(&json!({"e": "key", "code": "MetaLeft", "down": true}), &mut touching), None);
-        assert_eq!(
-            input_line(&json!({"e": "button", "button": "home"}), &mut touching),
-            Some(json!({"t": "button", "button": "home"}))
-        );
-        assert_eq!(input_line(&json!({"e": "button", "button": "siri"}), &mut touching), None);
-        assert_eq!(input_line(&json!({"e": "wheel", "x": 0.1, "y": 0.1}), &mut touching), None);
     }
 
     #[test]

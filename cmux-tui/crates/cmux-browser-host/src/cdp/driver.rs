@@ -12,6 +12,7 @@ use super::dispatch::Dispatch;
 use super::state::{AGENT_WORLD, FollowUp, State, TabState};
 use crate::driver::{Driver, EventSink};
 use crate::protocol::{DriverError, ErrorCode, timeout_of};
+use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak, mpsc};
 use std::time::{Duration, Instant};
@@ -257,7 +258,7 @@ impl CdpDriver {
     ) -> Result<String, DriverError> {
         let mut params = json!({"proxyServer": server});
         if let Some(bypass) = bypass {
-            params["proxyBypassList"] = json!(bypass);
+            params.set("proxyBypassList", json!(bypass));
         }
         super::cookies::new_context(&self.inner, params)
     }
@@ -763,7 +764,7 @@ impl Inner {
                     "windowId": 1,
                 });
                 if let Some(opener) = &tab.opener {
-                    entry["openerTargetId"] = json!(opener);
+                    entry.set("openerTargetId", json!(opener));
                 }
                 entry
             })
@@ -785,7 +786,7 @@ impl Inner {
         let background = params.get("background").and_then(Value::as_bool).unwrap_or(false);
         let mut create = json!({"url": "about:blank", "background": true});
         if let Some(context) = context {
-            create["browserContextId"] = json!(context);
+            create.set("browserContextId", json!(context));
         }
         let created = self.conn.call(None, "Target.createTarget", create, INTERNAL_TIMEOUT)?;
         let target_id = created
@@ -886,7 +887,7 @@ impl Inner {
         let accept = params.get("accept").and_then(Value::as_bool).unwrap_or(false);
         let mut args = json!({"accept": accept});
         if let Some(text) = params.get("promptText").and_then(Value::as_str) {
-            args["promptText"] = json!(text);
+            args.set("promptText", json!(text));
         }
         let deadline = Instant::now() + timeout_of(params);
         self.send_on(&session_id, "Page.handleJavaScriptDialog", args, deadline)?;
@@ -980,50 +981,5 @@ pub(super) fn playwright_cookie(cookie: &Value) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn raw_cdp_allows_inspection_domains_only() {
-        assert!(raw_cdp_allowed("DOM.getDocument"));
-        assert!(raw_cdp_allowed("Runtime.evaluate"));
-        for refused in [
-            "Page.navigate",
-            "Network.getAllCookies",
-            "Fetch.disable",
-            "Storage.getCookies",
-            "Target.closeTarget",
-            "Browser.close",
-            "Runtime.disable",
-            "IO.read",
-            "Page.setDownloadBehavior",
-            "DOM",
-        ] {
-            assert!(!raw_cdp_allowed(refused), "{refused}");
-        }
-    }
-
-    #[test]
-    fn cookies_match_host_only_domains_paths_and_secure() {
-        let url = url::Url::parse("https://app.example.com/account/settings").unwrap();
-        let cookie = |domain: &str, path: &str, secure: bool| json!({"domain": domain, "path": path, "secure": secure});
-        assert!(cookie_matches(&cookie(".example.com", "/", true), &url));
-        assert!(cookie_matches(&cookie("app.example.com", "/account", false), &url));
-        assert!(
-            !cookie_matches(&cookie("example.com", "/", false), &url),
-            "host-only cookies do not match subdomains"
-        );
-        assert!(!cookie_matches(&cookie("app.example.com", "/acc", false), &url));
-        let plain = url::Url::parse("http://app.example.com/").unwrap();
-        assert!(!cookie_matches(&cookie("app.example.com", "/", true), &plain));
-    }
-
-    #[test]
-    fn cookies_convert_to_the_playwright_shape() {
-        let cdp = json!({"name": "a", "value": "b", "domain": "x.test", "path": "/", "expires": -1, "size": 2, "httpOnly": true, "secure": false, "session": true, "priority": "Medium"});
-        assert_eq!(
-            playwright_cookie(&cdp),
-            json!({"name": "a", "value": "b", "domain": "x.test", "path": "/", "expires": -1, "httpOnly": true, "secure": false, "sameSite": "Lax"})
-        );
-    }
-}
+#[path = "driver_tests.rs"]
+mod tests;

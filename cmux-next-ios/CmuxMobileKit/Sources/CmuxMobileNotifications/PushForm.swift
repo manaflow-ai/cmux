@@ -51,8 +51,8 @@ public struct PushForm: Sendable, Equatable {
                 }
             }
         case .permission:
-            // The Feed's options (`PushPayload.phoneOptions`).
-            return payload.phoneOptions.compactMap { option in
+            // Every answer the agent offers, as the Feed.
+            return payload.options.compactMap { option in
                 if option.isAllow { return Row(id: option.id, question: 0, label: option.label, detail: nil, style: .allow) }
                 if option.isReject { return Row(id: option.id, question: 0, label: option.label, detail: nil, style: .deny) }
                 return nil
@@ -119,8 +119,9 @@ public struct PushForm: Sendable, Equatable {
     public var hasComposer: Bool {
         switch payload.kind {
         case .permission: false
-        case .question: payload.questions.count <= 1 && (payload.questions.first?.allowsOther ?? true)
-        case .completed, .failed, .chief: true
+        case .question: !payload.fromTerminalAgent && payload.questions.count <= 1 && (payload.questions.first?.allowsOther ?? true)
+        case .completed, .failed: !payload.fromTerminalAgent
+        case .chief: true
         // Text into a terminal from a notification waits for the #13742 decision (PR B).
         case .terminal: false
         }

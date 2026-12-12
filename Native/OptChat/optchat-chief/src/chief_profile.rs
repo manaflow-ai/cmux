@@ -18,7 +18,7 @@
 //! only phrases the answers.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine as _;
@@ -82,6 +82,11 @@ pub struct Profile {
     pub instructions: String,
     pub tools: Vec<String>,
     pub harnesses: Vec<String>,
+    /// The Chief's daemon-selected engine. These are optional because the
+    /// daemon's defaults are represented by an absent engine field.
+    pub harness: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub self_edit: Vec<String>,
     pub is_default: bool,
     pub rev: u64,
@@ -106,6 +111,12 @@ impl Profile {
                 })
                 .unwrap_or_default()
         };
+        let engine_text = |k: &str| {
+            v.get("engine")
+                .and_then(|engine| engine.get(k))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
         let id = text("id");
         (!id.is_empty()).then(|| Profile {
             id,
@@ -115,6 +126,9 @@ impl Profile {
             instructions: text("instructions"),
             tools: list("tools"),
             harnesses: list("harnesses"),
+            harness: engine_text("harness"),
+            model: engine_text("model"),
+            effort: engine_text("effort"),
             self_edit: list("self_edit"),
             is_default: v
                 .get("is_default")
@@ -175,7 +189,7 @@ impl Grant {
     /// Whether the model tool `tool` is granted (zoom, date and version always are).
     pub fn allows(&self, tool: &str) -> bool {
         match &self.tools {
-            _ if matches!(tool, "zoom" | "date" | "version") => true,
+            _ if matches!(tool, "zoom" | "date" | "recall" | "version" | "mcp") => true,
             // No record: no profile and no chiefs (both need the registry).
             None => !matches!(tool, "profile" | "chiefs"),
             Some(set) => set.contains(tool),
@@ -238,6 +252,9 @@ pub struct ChiefTools {
     client: Option<ProfileClient>,
     /// This host's turn key ([`TURN_KEY_ENV`]).
     turn_key: String,
+    /// `chiefs` create_channel: the app's `home.createChannel` (None: this
+    /// host runs outside the app).
+    channels: Option<crate::chief_channel::ChannelMaker>,
 }
 
 #[derive(Clone, Debug)]
@@ -259,6 +276,7 @@ impl ChiefTools {
             }),
             client: None,
             turn_key: new_turn_key(),
+            channels: None,
         }
     }
 
@@ -271,7 +289,33 @@ impl ChiefTools {
             }),
             client: Some(client),
             turn_key: new_turn_key(),
+            channels: None,
         }
+    }
+
+    /// The same tools, making channels with `channels` (`chiefs`
+    /// create_channel).
+    pub fn with_channels(
+        mut self,
+        channels: Option<crate::chief_channel::ChannelMaker>,
+    ) -> ChiefTools {
+        self.channels = channels;
+        self
+    }
+
+    /// A Chief granted `tools` with no record client (the tests' Chief).
+    #[cfg(test)]
+    fn granted(tools: &[&str]) -> ChiefTools {
+        let mut chief = ChiefTools::none();
+        chief.state = std::sync::RwLock::new(Loaded {
+            profile: None,
+            grant: Grant {
+                tools: Some(tools.iter().map(|t| (*t).to_owned()).collect()),
+                harnesses: BTreeSet::new(),
+            },
+            pending: false,
+        });
+        chief
     }
 
     /// Reads the record with `client` (None: the cloud source, no registry).
@@ -324,6 +368,7 @@ impl ChiefTools {
                     }),
                     client: Some(client),
                     turn_key: new_turn_key(),
+                    channels: None,
                 })
             }
             Err(e) => Err(format!("reading this Chief's record: {e}")),
@@ -440,6 +485,15 @@ impl ChiefTools {
     pub fn chiefs_call(&self, args: &Value) -> Result<String, String> {
         if !self.grant().allows("chiefs") {
             return Err(Grant::refusal("chiefs"));
+        }
+        match args.get("action").and_then(Value::as_str).unwrap_or("list") {
+            "create_channel" => {
+                let channels = self.channels.as_ref().ok_or(crate::chief_channel::NO_APP)?;
+                let args = args.as_object().cloned().unwrap_or_default();
+                return channels.create(&args, &self.turn_key);
+            }
+            "list" | "get" | "create" | "clone" | "update" | "history" | "undo" => {}
+            other => return Err(no_action(other)),
         }
         let client = self
             .client
@@ -738,6 +792,13 @@ prompt when your brain next starts.",
     }
 }
 
+/// The refusal of an action `chiefs` does not have.
+fn no_action(action: &str) -> String {
+    format!(
+        "chiefs: no action {action}; one of list, get, create, clone, update, history, undo, create_channel"
+    )
+}
+
 /// The fields `chiefs` create and update pass to the daemon.
 const MANAGE_FIELDS: [&str; 10] = [
     "display_name",
@@ -752,6 +813,122 @@ const MANAGE_FIELDS: [&str; 10] = [
     "effort",
 ];
 
+/// The brain home calculation is shared with `cmux-tui-core`'s supervisor.
+/// Keep this tiny copy local so the OptChat crate does not depend on the TUI
+/// crate just to import a cloned Chief's memory.
+fn clone_brain_home(home: &Path, chief: &str) -> PathBuf {
+    let tail = chief.get(chief.len().saturating_sub(8)..).unwrap_or(chief);
+    home.join("c").join(tail.to_ascii_lowercase())
+}
+
+/// The profile fields a clone copies. `display_name` is always supplied by
+/// the caller, while a source's engine fields are flattened for create.
+fn clone_fields(source: &Value, display_name: &str) -> Result<Map<String, Value>, String> {
+    let mut fields = Map::new();
+    fields.insert("display_name".into(), json!(display_name));
+    for key in [
+        "role",
+        "personality",
+        "instructions",
+        "tools",
+        "harnesses",
+        "self_edit",
+    ] {
+        let value = source
+            .get(key)
+            .cloned()
+            .ok_or_else(|| format!("chiefs: source record is missing `{key}`"))?;
+        fields.insert(key.to_owned(), value);
+    }
+    if let Some(engine) = source.get("engine").and_then(Value::as_object) {
+        for key in ["harness", "model", "effort"] {
+            if let Some(value) = engine.get(key).filter(|value| !value.is_null()) {
+                fields.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    Ok(fields)
+}
+
+/// The source avatar returned by `chief.profile.avatar.get`, preserving its
+/// media type and encoded bytes for the target's avatar write.
+fn clone_avatar(value: &Value) -> Result<Option<(String, String)>, String> {
+    let Some(avatar) = value.get("avatar") else {
+        return Ok(None);
+    };
+    if avatar.is_null() {
+        return Ok(None);
+    }
+    let media_type = avatar
+        .get("media_type")
+        .and_then(Value::as_str)
+        .ok_or("chiefs: source avatar has no media type")?;
+    let data = avatar
+        .get("data")
+        .and_then(Value::as_str)
+        .ok_or("chiefs: source avatar has no data")?;
+    Ok(Some((media_type.to_owned(), data.to_owned())))
+}
+
+/// Import a source Chief's memory into a newly created brain. This reuses the
+/// normal importer so secrets are dropped, duplicate keys are skipped, and a
+/// database backup and import ledger entry are written before the host resumes.
+fn import_clone_memory(
+    source_id: &str,
+    source_home: &Path,
+    target_home: &Path,
+) -> Result<String, String> {
+    let source_paths = crate::paths::Paths::new(source_home);
+    let target_paths = crate::paths::Paths::new(target_home);
+    target_paths
+        .create()
+        .map_err(|e| format!("creating target brain home {}: {e}", target_home.display()))?;
+    let items = if source_paths.memory_db.exists() {
+        let user_home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        crate::memory_sync::read_source("chief", &user_home, &source_paths.memory_db, None)?
+    } else {
+        Vec::new()
+    };
+    let known = crate::memory_sync::local_known(&target_paths)?;
+    let source = format!("chief:{source_id}");
+    let (plan, fresh) = crate::memory_sync::make_plan(&source, items, &known);
+    let (before, written, backup) =
+        crate::memory_sync_state::with_host_stopped(&target_paths, true, || {
+            let before = crate::claude_import::existing_messages(
+                &target_paths.chat,
+                &target_paths.memory_db,
+            )?;
+            let (written, backup) = crate::memory_sync::write_local(&target_paths, &fresh)?;
+            Ok((before, written, backup))
+        })?;
+    if written > 0 {
+        crate::memory_sync_state::record(
+            &target_paths,
+            &crate::memory_sync_state::Run {
+                batch: format!(
+                    "clone-{}-{}",
+                    source_id,
+                    chrono::Utc::now().timestamp_millis()
+                ),
+                to: "local".into(),
+                source: source.clone(),
+                written,
+                messages_before: before,
+                backup: backup.clone(),
+                chief: Some(source_id.to_owned()),
+                keys: fresh.iter().map(|item| item.key.clone()).collect(),
+            },
+        )?;
+    }
+    Ok(format!(
+        "Memory cloned from {source_id}: {} source items, {written} imported, {} skipped.",
+        plan.total,
+        plan.duplicate + plan.secrets,
+    ))
+}
+
 impl ProfileClient {
     /// The `chiefs` tool's work (schemas/chief-profile/chiefs-tool.json).
     pub fn manage(&self, args: &Value) -> Result<String, String> {
@@ -760,7 +937,7 @@ impl ProfileClient {
             !MANAGE_FIELDS.contains(&k.as_str())
                 && !matches!(
                     k.as_str(),
-                    "action" | "chief" | "avatar_path" | "clear_avatar" | "to_rev"
+                    "action" | "chief" | "source" | "avatar_path" | "clear_avatar" | "to_rev"
                 )
         }) {
             return Err(format!("chiefs: no field {unknown}"));
@@ -846,6 +1023,143 @@ impl ProfileClient {
                     .map_err(manage_denied)?;
                 Ok(pretty(&v.get("value").cloned().unwrap_or(v)))
             }
+            "clone" => {
+                let picture = match path {
+                    Some(p) => Some(read_picture(p)?),
+                    None => None,
+                };
+                let display_name = args
+                    .get("display_name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .ok_or("chiefs: clone needs display_name")?;
+                let source_wanted = args
+                    .get("source")
+                    .or_else(|| args.get("chief"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|source| !source.is_empty());
+                let source_id = match source_wanted {
+                    None => self.chief.clone(),
+                    Some(wanted) => {
+                        let records = listed()?;
+                        let field = |record: &Value, key: &str| {
+                            record
+                                .get(key)
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned()
+                        };
+                        if records.iter().any(|record| field(record, "id") == wanted) {
+                            wanted.to_owned()
+                        } else {
+                            let named: Vec<String> = records
+                                .iter()
+                                .filter(|record| field(record, "display_name") == wanted)
+                                .filter_map(|record| {
+                                    record.get("id").and_then(Value::as_str).map(str::to_owned)
+                                })
+                                .collect();
+                            match named.as_slice() {
+                                [one] => one.clone(),
+                                [] => return Err(format!("chiefs: no Chief is named {wanted}")),
+                                _ => {
+                                    return Err(format!(
+                                        "chiefs: more than one Chief is named {wanted}; use its id"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                };
+                let mut source_params = Map::new();
+                source_params.insert("chief".into(), json!(source_id));
+                let source_record = self
+                    .v2_raw("chief.profile.get", source_params, false, None)
+                    .map_err(manage_denied)?;
+                let mut fields_for_clone = clone_fields(&source_record, display_name)?;
+                // Supplied fields override the copied ones. chief.profile.create
+                // still refuses any tool, harness or self_edit the calling Chief
+                // does not hold, so an override never widens what a clone gets.
+                for (key, value) in &fields {
+                    if key != "display_name" {
+                        fields_for_clone.insert(key.clone(), value.clone());
+                    }
+                }
+                let inherited_avatar = if picture.is_none() && !clear {
+                    let mut avatar_params = Map::new();
+                    avatar_params.insert("chief".into(), json!(source_id));
+                    let avatar = self
+                        .v2_raw("chief.profile.avatar.get", avatar_params, false, None)
+                        .map_err(manage_denied)?;
+                    clone_avatar(&avatar)?
+                } else {
+                    None
+                };
+                let made = self
+                    .v2_raw("chief.profile.create", fields_for_clone, true, None)
+                    .map_err(manage_denied)?;
+                let mut record = made.get("value").cloned().unwrap_or(made);
+                let id = record
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                if id.is_empty() {
+                    return Err("chiefs: clone created a record without an id".to_owned());
+                }
+                let avatar = picture
+                    .map(|(media_type, bytes)| {
+                        (
+                            media_type.to_owned(),
+                            base64::engine::general_purpose::STANDARD.encode(bytes),
+                        )
+                    })
+                    .or(inherited_avatar);
+                if let Some((media_type, data)) = avatar {
+                    let mut p = Map::new();
+                    p.insert("chief".into(), json!(id));
+                    p.insert("media_type".into(), json!(media_type));
+                    p.insert("data".into(), json!(data));
+                    let set = self
+                        .v2_raw("chief.profile.avatar.set", p, true, None)
+                        .map_err(|e| {
+                            format!(
+                                "chiefs: clone created {id}, but copying its avatar failed: {}",
+                                manage_denied(e)
+                            )
+                        })?;
+                    let brain = record.get("brain").cloned();
+                    record = set.get("value").cloned().unwrap_or(set);
+                    if let (Some(brain), Some(fields)) = (brain, record.as_object_mut()) {
+                        fields.insert("brain".into(), brain);
+                    }
+                }
+                let chief_root = crate::cli::env("CMUX_CHIEF_HOME")
+                    .map(PathBuf::from)
+                    .ok_or_else(|| {
+                        format!(
+                            "chiefs: clone created {id}, but memory import needs CMUX_CHIEF_HOME"
+                        )
+                    })?;
+                let current_home = crate::paths::mux_home();
+                let source_home = if source_id == self.chief {
+                    current_home
+                } else {
+                    clone_brain_home(&chief_root, &source_id)
+                };
+                let target_home = clone_brain_home(&chief_root, &id);
+                let memory =
+                    import_clone_memory(&source_id, &source_home, &target_home).map_err(|e| {
+                        format!("chiefs: clone created {id}, but memory import failed: {e}")
+                    })?;
+                Ok(format!(
+                    "{}\n{memory}\n{}",
+                    pretty(&record),
+                    brain_note(&record)
+                ))
+            }
             "create" | "update" => {
                 let picture = match path {
                     Some(p) => Some(read_picture(p)?),
@@ -921,9 +1235,7 @@ system prompt when its brain next starts."
                 };
                 Ok(format!("{}\n{note}", pretty(&record)))
             }
-            other => Err(format!(
-                "chiefs: no action {other}; one of list, get, create, update, history, undo"
-            )),
+            other => Err(no_action(other)),
         }
     }
 }
@@ -998,6 +1310,39 @@ fn manage_denied(error: SdkError) -> String {
     format!("chiefs: {error}")
 }
 
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn wire_profile_retains_daemon_engine_fields() {
+        let profile = Profile::from_wire(&json!({
+            "id": "agent_clone",
+            "display_name": "Clone",
+            "engine": {
+                "harness": "claude",
+                "model": "claude-opus-5-5",
+                "effort": "max"
+            }
+        }))
+        .expect("a profile id makes a record");
+
+        assert_eq!(profile.harness.as_deref(), Some("claude"));
+        assert_eq!(profile.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(profile.effort.as_deref(), Some("max"));
+    }
+
+    #[test]
+    fn wire_profile_accepts_a_missing_engine_for_daemon_defaults() {
+        let profile = Profile::from_wire(&json!({"id": "agent_default"}))
+            .expect("a profile id makes a record");
+
+        assert_eq!(profile.harness, None);
+        assert_eq!(profile.model, None);
+        assert_eq!(profile.effort, None);
+    }
+}
+
 const BAD_IMAGE: &str = "The picture must be a PNG, JPEG, GIF or WebP file of at most 1 MiB.";
 
 /// The picture at `path`: its media type by its first bytes, and its bytes.
@@ -1059,4 +1404,239 @@ fn denied(error: SdkError) -> String {
         }
     }
     format!("profile: {error}")
+}
+
+#[cfg(test)]
+mod clone_tests {
+    use super::*;
+
+    #[test]
+    fn clone_brain_home_uses_the_lowercase_id_tail() {
+        let home = Path::new("/tmp/chiefs");
+        assert_eq!(
+            clone_brain_home(home, "agent_ABC12345"),
+            PathBuf::from("/tmp/chiefs/c/abc12345")
+        );
+        assert_eq!(
+            clone_brain_home(home, "short"),
+            PathBuf::from("/tmp/chiefs/c/short")
+        );
+    }
+
+    #[test]
+    fn clone_fields_flatten_profile_and_engine_values() {
+        let source = json!({
+            "role": "builder",
+            "personality": "direct",
+            "instructions": "ship it",
+            "tools": ["chiefs", "spawn"],
+            "harnesses": ["codex"],
+            "self_edit": ["instructions"],
+            "engine": {"harness": "codex", "model": "gpt-6.2-sol", "effort": "high"}
+        });
+        let fields = clone_fields(&source, "Chief Two").unwrap();
+        assert_eq!(fields.get("display_name"), Some(&json!("Chief Two")));
+        assert_eq!(fields.get("tools"), Some(&json!(["chiefs", "spawn"])));
+        assert_eq!(fields.get("harness"), Some(&json!("codex")));
+        assert_eq!(fields.get("model"), Some(&json!("gpt-6.2-sol")));
+        assert_eq!(fields.get("effort"), Some(&json!("high")));
+    }
+
+    #[test]
+    fn clone_avatar_requires_complete_media_payload() {
+        assert_eq!(clone_avatar(&json!({"avatar": null})).unwrap(), None);
+        assert_eq!(
+            clone_avatar(&json!({
+                "avatar": {"media_type": "image/png", "data": "aGVsbG8="}
+            }))
+            .unwrap(),
+            Some(("image/png".into(), "aGVsbG8=".into()))
+        );
+        assert!(clone_avatar(&json!({"avatar": {"data": "aGVsbG8="}})).is_err());
+    }
+
+    /// A clone's memory goes through the secret filter: a token in the source
+    /// Chief's memory never reaches the new Chief, while ordinary notes do.
+    #[test]
+    fn clone_memory_import_drops_source_secrets() {
+        let scratch = tempfile::tempdir().unwrap();
+        let source_home = scratch.path().join("source");
+        let target_home = scratch.path().join("target");
+        let source_paths = crate::paths::Paths::new(&source_home);
+        source_paths.create().unwrap();
+        let secret = format!("token ghp_{}", "a1".repeat(15));
+        let items = crate::memory_sync::items_from_text(
+            &format!("Likes short answers.\n\n{secret}\n"),
+            "muse",
+        )
+        .unwrap();
+        assert_eq!(items.len(), 2);
+        crate::memory_sync::write_local(&source_paths, &items).unwrap();
+        let in_source = crate::memory_sync::items_from_chief(&source_paths.memory_db).unwrap();
+        assert!(
+            in_source.iter().any(|item| item.text.contains("ghp_")),
+            "the source holds the secret"
+        );
+
+        let report = import_clone_memory("agent_source", &source_home, &target_home).unwrap();
+
+        let target_paths = crate::paths::Paths::new(&target_home);
+        let cloned = crate::memory_sync::items_from_chief(&target_paths.memory_db).unwrap();
+        assert!(
+            cloned.iter().all(|item| !item.text.contains("ghp_")),
+            "a secret reached the clone: {cloned:?}"
+        );
+        assert!(
+            cloned
+                .iter()
+                .any(|item| item.text.contains("Likes short answers.")),
+            "the ordinary note is missing: {cloned:?} ({report})"
+        );
+    }
+}
+
+/// `chiefs` create_channel (plans/cmux-next/chief-channels-DESIGN.md): this
+/// Mac's Chief makes a channel through the app's `home.createChannel`, the
+/// one path New Channel, `cmux chat channel create` and MCP take.
+#[cfg(test)]
+mod channel_tests {
+    use super::*;
+    use crate::chief_channel::ChannelMaker;
+    use crate::cloud_workspace::{AppActions, RunError};
+    use std::sync::{Arc, Mutex};
+
+    type Run = (String, Value, Option<String>);
+
+    struct FakeApp {
+        answer: Result<Value, RunError>,
+        runs: Mutex<Vec<Run>>,
+    }
+
+    impl AppActions for FakeApp {
+        fn run(
+            &self,
+            action: &str,
+            _target: Option<&str>,
+            args: Value,
+            key: Option<&str>,
+        ) -> Result<Value, RunError> {
+            self.runs
+                .lock()
+                .unwrap()
+                .push((action.to_owned(), args, key.map(str::to_owned)));
+            match &self.answer {
+                Ok(v) => Ok(v.clone()),
+                Err(RunError::Refused(e)) => Err(RunError::Refused(e.clone())),
+                Err(RunError::NoAnswer(e)) => Err(RunError::NoAnswer(e.clone())),
+            }
+        }
+    }
+
+    fn app(answer: Result<Value, RunError>) -> Arc<FakeApp> {
+        Arc::new(FakeApp {
+            answer,
+            runs: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn made() -> Value {
+        json!({"conversation": "conv_launch", "chief": "agent_launch", "chief_name": "Launch Chief",
+               "invited": [{"who": "ana@example.com", "ok": true, "code": ""}]})
+    }
+
+    fn tools(granted: &[&str], app: Option<Arc<FakeApp>>) -> ChiefTools {
+        ChiefTools::granted(granted)
+            .with_channels(app.map(|a| ChannelMaker::new(a as Arc<dyn AppActions>)))
+    }
+
+    fn create(title: &str) -> Value {
+        json!({"action": "create_channel", "title": title, "display_name": "Launch Chief",
+               "people": ["ana@example.com", "Leo"]})
+    }
+
+    #[test]
+    fn a_chief_with_chiefs_makes_a_channel_through_the_app() {
+        let app = app(Ok(made()));
+        let tools = tools(&["chiefs"], Some(app.clone()));
+        let answer = tools.chiefs_call(&create("Launch")).unwrap();
+        assert!(answer.contains("conv_launch"), "{answer}");
+        assert!(answer.contains("Launch Chief"), "{answer}");
+        let runs = app.runs.lock().unwrap().clone();
+        assert_eq!(runs.len(), 1);
+        let (action, args, key) = &runs[0];
+        assert_eq!(action, "home.createChannel");
+        assert_eq!(
+            args,
+            &json!({"title": "Launch", "members": "ana@example.com, Leo", "chief": "Launch Chief"})
+        );
+        assert!(
+            key.as_deref().unwrap().starts_with("chief-channel-"),
+            "{key:?}"
+        );
+    }
+
+    #[test]
+    fn the_same_create_resent_keeps_its_key_and_another_gets_its_own() {
+        let app = app(Ok(made()));
+        let tools = tools(&["chiefs"], Some(app.clone()));
+        tools.chiefs_call(&create("Launch")).unwrap();
+        tools.chiefs_call(&create("Launch")).unwrap();
+        tools.chiefs_call(&create("Design")).unwrap();
+        let keys: Vec<_> = app
+            .runs
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.2.clone())
+            .collect();
+        assert_eq!(keys[0], keys[1]);
+        assert_ne!(keys[0], keys[2]);
+    }
+
+    #[test]
+    fn without_the_chiefs_grant_nothing_runs() {
+        let app = app(Ok(made()));
+        let tools = tools(&["spawn"], Some(app.clone()));
+        let refused = tools.chiefs_call(&create("Launch")).unwrap_err();
+        assert!(refused.contains("chiefs"), "{refused}");
+        assert!(app.runs.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_bad_call_is_refused_before_the_app_runs() {
+        let app = app(Ok(made()));
+        let tools = tools(&["chiefs"], Some(app.clone()));
+        let no_title = tools
+            .chiefs_call(&json!({"action": "create_channel", "title": "  "}))
+            .unwrap_err();
+        assert!(no_title.contains("title"), "{no_title}");
+        let unknown = tools
+            .chiefs_call(
+                &json!({"action": "create_channel", "title": "Launch", "tools": ["spawn"]}),
+            )
+            .unwrap_err();
+        assert!(unknown.contains("no field tools"), "{unknown}");
+        assert!(app.runs.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_apps_refusal_and_its_absence_reach_the_model() {
+        let refusing = app(Err(RunError::Refused("not signed in".into())));
+        let refused = tools(&["chiefs"], Some(refusing))
+            .chiefs_call(&create("Launch"))
+            .unwrap_err();
+        assert!(refused.contains("not signed in"), "{refused}");
+        let away = tools(&["chiefs"], None)
+            .chiefs_call(&create("Launch"))
+            .unwrap_err();
+        assert!(away.contains("cmux app"), "{away}");
+    }
+
+    #[test]
+    fn an_unknown_action_names_clone_and_create_channel() {
+        let tools = tools(&["chiefs"], None);
+        let e = tools.chiefs_call(&json!({"action": "nope"})).unwrap_err();
+        assert!(e.contains("clone"), "{e}");
+        assert!(e.contains("create_channel"), "{e}");
+    }
 }

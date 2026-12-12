@@ -2,10 +2,11 @@
 // press, as the native sidebar rows and tabs do: a plain press opens the chat at once and the click
 // that follows does not open it again. A keyboard click (Enter, Space) still opens it, and a
 // Cmd- or Shift-click selects on the release without opening (the Finder rule).
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const saved: (readonly [string, boolean, unknown])[] = [];
@@ -58,12 +59,8 @@ afterEach(() => {
   root = undefined;
 });
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 type Mods = { metaKey?: boolean; shiftKey?: boolean };
@@ -184,4 +181,95 @@ test("a Recently Closed row reopens on the press, once", async () => {
   expect(reopened).toEqual(["closed-1"]);
   await release(row);
   expect(reopened).toEqual(["closed-1"]);
+});
+
+test("a failed history page asks again on its own, and Enter on a focused control keeps the selection shortcut out of the way", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { AllChatsList } = await import("../src/agent-session/acpmux/newtab/AllChatsList");
+  const pageRows = Array.from({ length: 8 }, (_, index) => ({
+    key: `page-${index}`,
+    harness: "claude",
+    title: `History ${index}`,
+    cwd: "/Users/me/src/cmux",
+    updatedAt: 10 - index,
+  }));
+  const requests: {
+    cursor?: string;
+    reject(error: unknown): void;
+    resolve(value: { chats: typeof pageRows; nextCursor?: string; ready?: boolean }): void;
+  }[] = [];
+  const load = (params: { cursor?: string }) =>
+    new Promise<{ chats: typeof pageRows; nextCursor?: string; ready?: boolean }>((resolve, reject) => {
+      requests.push({ cursor: params.cursor, resolve, reject });
+    });
+  const opened: string[] = [];
+  const brought: string[][] = [];
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <AllChatsList load={load} onOpen={(key) => opened.push(key)} onBring={(keys) => brought.push(keys)} />,
+    ),
+  );
+  await act(async () => requests[0]!.resolve({ chats: pageRows, nextCursor: "page-2", ready: true }));
+  await settle();
+  expect(requests).toHaveLength(2);
+  const { AUTO_RETRY_FIRST_MS } = await import("../src/agent-session/acpmux/autoRetry");
+  jest.useFakeTimers();
+  try {
+    await act(async () => requests[1]!.reject(new Error("daemon unavailable")));
+    await act(async () => void jest.advanceTimersByTime(0));
+
+    const row = allChatsRow("History 0");
+    await release(row, { metaKey: true });
+    // The failed page holds no button to focus: it is asked again on its own, at the same cursor.
+    expect(host.querySelector(".nt-chats-retry")).toBeNull();
+    const tab = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Projects")!;
+    tab.focus();
+    const enter = new window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" });
+    tab.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(false);
+    expect(brought).toEqual([]);
+    await act(async () => void jest.advanceTimersByTime(AUTO_RETRY_FIRST_MS));
+  } finally {
+    jest.useRealTimers();
+  }
+  expect(requests).toHaveLength(3);
+  expect(requests[2]!.cursor).toBe("page-2");
+  expect(opened).toEqual([]);
+});
+
+test("Enter and Escape still operate on a focused selected chat row", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { AllChatsList } = await import("../src/agent-session/acpmux/newtab/AllChatsList");
+  const brought: string[][] = [];
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <AllChatsList
+        load={async () => ({ chats, ready: true })}
+        onOpen={() => {}}
+        onBring={(keys) => brought.push(keys)}
+      />,
+    ),
+  );
+  await settle();
+  for (const title of ["Retry uploads", "Fix the sidebar"]) {
+    await press(allChatsRow(title), { metaKey: true });
+    await release(allChatsRow(title), { metaKey: true });
+  }
+  const row = allChatsRow("Fix the sidebar");
+  row.focus();
+  const enter = new window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" });
+  row.dispatchEvent(enter);
+  expect(enter.defaultPrevented).toBe(true);
+  expect(brought).toEqual([["a", "b"]]);
+
+  for (const title of ["Retry uploads", "Fix the sidebar"]) {
+    await press(allChatsRow(title), { metaKey: true });
+    await release(allChatsRow(title), { metaKey: true });
+  }
+  const escape = new window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape" });
+  await act(async () => allChatsRow("Retry uploads").dispatchEvent(escape));
+  expect(escape.defaultPrevented).toBe(true);
+  expect(host.querySelectorAll(".nt-all-row[data-selected]")).toHaveLength(0);
 });

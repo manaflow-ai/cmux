@@ -83,7 +83,7 @@ class AppCrateLicenseGate(unittest.TestCase):
         self.assertFalse(gate.license_allowed("MIT AND GPL-2.0"))
         self.assertFalse(gate.license_allowed(None))
 
-    def test_the_ten_first_party_gpl_crates_are_named_exactly(self):
+    def test_first_party_gpl_crates_are_named_exactly(self):
         self.assertEqual(
             sorted(gate.FIRST_PARTY_GPL),
             sorted(
@@ -96,9 +96,68 @@ class AppCrateLicenseGate(unittest.TestCase):
                     "cmux-layout-reducer-ffi",
                     # 83755ce18d22 (cmux-focus-core over the app FFI) named these three in the gate.
                     "cmux-focus-core",
+                    "cmux-imessage",
                     "cmux-tasks-core",
+                    # The bookmark reducer the app links for its optimistic view (V-11).
+                    "cmux-bookmarks-core",
+                    # The Cloud start's harness login decision (cmux-cloud-start-core).
+                    "cmux-cloud-start-core",
+                    # Which hidden browser tabs freeze, are discarded or are kept (cmux-tab-discard).
+                    "cmux-tab-discard",
+                    # The browser pane's link placement and window rules (cmux-browser-rules).
+                    "cmux-browser-rules",
+                    # The closed tabs feed rules (cmux-app-closed-tabs).
+                    "cmux-app-closed-tabs",
+                    # The new workspace rules (cmux-app-workspace-creation).
+                    "cmux-app-workspace-creation",
+                    # NEXT Cloud's configuration rules (cmux-cloud-config).
+                    "cmux-cloud-config",
+                    # The launch's Cloud environment read, through cmux-daemon-launch-core (CMUX-571).
+                    "cmux-cloud-environment",
+                    # The dev build space header rule, through cmux-cloud-environment.
+                    "cmux-build-space",
+                    # Which imported Chrome cookie domains changed (cmux-cookie-sync).
+                    "cmux-cookie-sync",
+                    # The key style and keyboard layout matcher (cmux-keymap, schemas/keymap).
+                    "cmux-keymap",
+                    # The control connection rules (cmux-daemon-conn-core).
+                    "cmux-daemon-conn-core",
+                    # The daemon launch rules and the install-key proof they use (cmux-daemon-launch-core).
+                    "cmux-daemon-launch-core",
+                    # The staged-update pre-warm record (cmux-update-prewarm-core).
+                    "cmux-update-prewarm-core",
+                    # The app health model (cmux-health-core).
+                    "cmux-health-core",
+                    # A bare launch's held message box: held sends, the draft hand-off, the quit save (cmux-launch-draft).
+                    "cmux-launch-draft",
+                    # Each window's last frame for the launch's first frame (cmux-launch-image).
+                    "cmux-launch-image",
+                    # When a hover card's live pane thumbnail is captured again (cmux-pane-pictures).
+                    "cmux-pane-pictures",
+                    # The design system's rules (cmux-design-core).
+                    "cmux-design-core",
+                    # The agent chat transcript's markdown parser (cmux-chat-markdown).
+                    "cmux-chat-markdown",
+                    # The remote chat wire (cmux-acpmux-remote-wire).
+                    "cmux-acpmux-remote-wire",
+                    # The screen stream's protocol and policy (cmux-screen-stream).
+                    "cmux-screen-stream",
+                    "cmux-local-auth",
                     "cmux-palette-ranker",
                     "cmux-remote-browser",
+                    # The Screenshots pane's rules (cmux-screenshots).
+                    "cmux-screenshots",
+                    # The app's daemon client: the cmux SDK and its C ABI.
+                    "cmux-sdk",
+                    "cmux-sdk-ffi",
+                    # The leftover Chromium code-sign clone sweep (cmux-sign-clone-sweep).
+                    "cmux-sign-clone-sweep",
+                    # Predictive local echo for remote terminals (cmux-terminal-prediction).
+                    "cmux-terminal-prediction",
+                    # The browser's address bar resolver, BrowserURLResolver step A (cmux-url-input, #57119).
+                    "cmux-url-input",
+                    # The window handlers' rules (cmux-window-rules).
+                    "cmux-window-rules",
                 ]
             ),
         )

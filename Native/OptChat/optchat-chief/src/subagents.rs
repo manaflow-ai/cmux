@@ -10,11 +10,14 @@
 //!   prompt is section 9's subagent prompt, VIEW_DOC and the user's
 //!   instructions (the subagent preset's system prompt on a Claude harness,
 //!   else the subagent directory's CLAUDE.md or AGENTS.md). It answers the
-//!   ids at once. Each subagent also gets a cmux workspace whose tab is its
-//!   chat (workspaces.rs), so the user can watch and join it, when this host
-//!   has somewhere to make one. The answer says, per subagent, which
-//!   workspace it got and where, or that it got none and why: the Chief
-//!   repeats it to the user, so it must never claim more than happened.
+//!   ids at once. Every subagent also gets a cmux workspace whose tab is its
+//!   chat (workspaces.rs), so the user can always find, watch and join it,
+//!   when this host has somewhere to make one: a `user` workspace in the
+//!   sidebar or a `chief` one in the collapsed "Chief's workspaces" group
+//!   (`spawn(sidebar)` under the user's rules, action_lifetime.rs; no subagent
+//!   is hidden). The answer says, per subagent, which workspace it got and
+//!   where, or that it got none and why: the Chief repeats it to the user, so
+//!   it must never claim more than happened.
 //! - `spawn` takes an optional working directory (`~` is this host's home).
 //!   A directory that does not exist here is reported and the default
 //!   subagent directory is used.
@@ -47,8 +50,44 @@ use crate::workspaces::Workspaces;
 /// subagent (`a<N>`).
 pub const SPAWN_TAG: &str = "optchat.spawn";
 pub const SUBAGENT_TAG: &str = "optchat.subagent";
-/// Most tasks one spawn starts.
-pub const MAX_TASKS: usize = 8;
+/// Most tasks one spawn starts (Leo, 2026-11-02: eight made a fan-out take
+/// a second call).
+pub const MAX_TASKS: usize = 24;
+/// How many of one spawn's subagents start at once (`in_order`).
+pub const START_WORKERS: usize = 4;
+
+/// `f` for each of `0..n` on up to `workers` threads, its results in index
+/// order; one at a time when there is one.
+pub fn in_order<T: Send>(n: usize, workers: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    if n <= 1 || workers <= 1 {
+        return (0..n).map(f).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let slots: Mutex<Vec<Option<T>>> = Mutex::new((0..n).map(|_| None).collect());
+    std::thread::scope(|scope| {
+        for _ in 0..workers.min(n) {
+            scope.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if k >= n {
+                        break;
+                    }
+                    let out = f(k);
+                    slots
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)[k] = Some(out);
+                }
+            });
+        }
+    });
+    slots
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .into_iter()
+        .map(|slot| slot.expect("every index ran"))
+        .collect()
+}
+
 /// The environment variable that caps how many subagents work at once
 /// (`live_limit`). Unset, empty or `0`: no cap.
 pub const MAX_LIVE_ENV: &str = "OPTCHAT_MAX_LIVE_SUBAGENTS";
@@ -72,13 +111,19 @@ pub enum LiveCap {
     Control(usize),
     /// Set by [`MAX_LIVE_ENV`] when the host started.
     Env(usize),
+    /// The machine's ceiling (machine_limits.rs: `max(2, min(2 x cores,
+    /// RAM GiB / 2))`, or `OPTCHAT_MACHINE_HELPERS=N`).
+    Machine(usize),
+    /// The machine is over budget (load or memory pressure): no new start
+    /// past the helpers at work (at least machine_limits::FLOOR).
+    Busy(usize),
 }
 
 impl LiveCap {
     /// How many subagents may work at once.
     pub fn n(self) -> usize {
         match self {
-            LiveCap::Control(n) | LiveCap::Env(n) => n,
+            LiveCap::Control(n) | LiveCap::Env(n) | LiveCap::Machine(n) | LiveCap::Busy(n) => n,
         }
     }
 
@@ -89,6 +134,14 @@ impl LiveCap {
         match self {
             LiveCap::Control(n) => format!("set with `control cap {n}`"),
             LiveCap::Env(n) => format!("set by {MAX_LIVE_ENV}={n}"),
+            LiveCap::Machine(n) => format!(
+                "this machine's limit of {n} from its cores and memory; {}=N sets it, 0 lifts it",
+                crate::machine_limits::ENV
+            ),
+            LiveCap::Busy(n) => format!(
+                "this machine is over budget (load or memory pressure), so it holds at {n} until it has room; {}=0 lifts it",
+                crate::machine_limits::ENV
+            ),
         }
     }
 }
@@ -164,6 +217,9 @@ pub struct SpawnPlan {
     pub ids: Vec<String>,
     /// The ids over the cap (`live_limit`): they wait for a free slot.
     pub queued: Vec<String>,
+    /// Helpers already queued before this spawn (from other spawns): the
+    /// first of `queued` is #queued_ahead+1 in line.
+    pub queued_ahead: usize,
     /// The cap in force, when there is one, with where it came from.
     pub limit: Option<LiveCap>,
     /// The engine of the turn that called spawn (engine.json); None before
@@ -177,6 +233,8 @@ pub struct SpawnPlan {
     /// Each subagent's own VM size (one VM per subagent), in `ids` order;
     /// None: a shared peer or this host.
     pub sizes: Vec<Option<String>>,
+    /// Why each id was placed here, on a paired machine or in Cloud.
+    pub placements: Vec<crate::place_route::Placement>,
 }
 
 /// The engine a spawn's subagents run on: the calling turn's harness and
@@ -192,12 +250,59 @@ pub struct SpawnEngine {
     pub other_family: Option<crate::acpmux::Family>,
 }
 
+/// Whether a spawn may route its subagents to another harness (Leo,
+/// 2026-11-01: "maybe toggle off-able but if you look into grokbot they auto
+/// route stuff all the time"): cmux.json `chief.autoRouteSubagents`, off
+/// unless the person set it true (Leo, 2026-11-01: "optional ofc we don't
+/// wanna change defaults or whatnot yet").
+pub fn auto_route_on(user: Option<&Value>) -> bool {
+    user.and_then(|d| crate::agent_memory::settings::value(d, "chief.autoRouteSubagents"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+/// Whether a spawn may name its subagents' harness or model: this Chief's
+/// engine.json `subagent_routing` (`chief engine set --subagent-routing`),
+/// else the user's cmux.json (`auto_route_on`), else off.
+pub fn routing_on(engine: &crate::engine::EngineChoice, user: Option<&Value>) -> bool {
+    match engine.subagent_routing.as_deref().map(str::trim) {
+        Some("auto") => true,
+        Some("off") => false,
+        _ => auto_route_on(user),
+    }
+}
+
+/// The line a spawn answer names an automatic pick by: `Routed to codex (code
+/// task)`, with the model when the pick chose one.
+fn route_line(p: &crate::spawn_route::Pick) -> String {
+    match &p.model {
+        Some(m) => format!("Routed to {} on {m} ({})", p.harness, p.kind.reason()),
+        None => format!("Routed to {} ({})", p.harness, p.kind.reason()),
+    }
+}
+
 /// The subagent preset of `family` beside the default one `preset`.
 pub fn family_preset(preset: &str, family: crate::acpmux::Family) -> Option<String> {
     match family {
         crate::acpmux::Family::Claude => Some(format!("{preset}-claude")),
         crate::acpmux::Family::Codex => Some(format!("{preset}-codex")),
-        crate::acpmux::Family::Other => None,
+        crate::acpmux::Family::Other => Some(format!("{preset}-other")),
+    }
+}
+
+/// The family whose subagent preset (`family_preset`) a spawn on `engine`
+/// takes beside the default subagent harness `default`; None: the default
+/// subagent preset.
+pub fn preset_family(
+    families: &BTreeMap<String, crate::acpmux::Family>,
+    default: &str,
+    engine: &SpawnEngine,
+) -> Option<crate::acpmux::Family> {
+    match (families.get(&engine.harness), families.get(default)) {
+        (Some(turn), Some(sub)) if turn == sub => None,
+        (Some(turn), Some(_)) => Some(*turn),
+        // Families unknown: the brain's answer stands.
+        _ => engine.other_family,
     }
 }
 
@@ -267,6 +372,10 @@ pub struct CloudPlacement {
     /// The subagent system text: local presets do not exist on the peer, so
     /// it goes in front of the first message.
     pub instructions: String,
+    /// Whether the first message tells the subagent how to wait on a fleet job
+    /// ([`crate::fleet_wait::NOTE`]): this host has the fleet client
+    /// ([`crate::fleet_wait::client_here`]).
+    pub fleet: bool,
 }
 
 /// The repo a `spawn(cwd)` folder on the Mac names, for its clone on the VM
@@ -312,31 +421,7 @@ fn mentions(task: &str, words: &[&str]) -> bool {
 /// a tagged build to launch, the simulator or a sign-in. Those subagents
 /// stay here; everything else may run in its own VM.
 pub fn needs_mac(task: &str) -> bool {
-    mentions(
-        task,
-        &[
-            "screenshot",
-            "screen recording",
-            "computer use",
-            "computer-use",
-            "cua ",
-            "reload.sh",
-            "--launch",
-            "tagged app",
-            "tagged build",
-            "simulator",
-            "xcode",
-            "testflight",
-            "sign in",
-            "sign-in",
-            "passkey",
-            "touch id",
-            "keychain",
-            "dogfood",
-            "click ",
-            "drive the app",
-        ],
-    )
+    crate::place_route::Need::of(task) == crate::place_route::Need::MacOnly
 }
 
 /// The VM size a task needs: `medium` for tests, type checks and installs
@@ -386,33 +471,51 @@ impl CloudPlacement {
             peer,
             dir: env("OPTCHAT_SUBAGENT_PEER_DIR")
                 .filter(|d| d.starts_with('/'))
-                .map_or_else(|| PathBuf::from("/home/agent/work"), PathBuf::from),
+                .map_or_else(PathBuf::new, PathBuf::from),
             harness: env("OPTCHAT_SUBAGENT_PEER_HARNESS")
                 .filter(|h| !h.trim().is_empty())
                 .unwrap_or_else(|| "claude".to_owned()),
             instructions,
+            fleet: crate::fleet_wait::client_here(),
         })
     }
 
     /// The first message's task on the peer: the subagent system text (no
     /// preset there), where it runs and how it gets its own worktree.
     ///
-    /// It opens with the task's own `Title:` and `Group:` lines: the workspace
-    /// name and sidebar group are read from this text (`workspaces::title`,
-    /// `topic_group`) and so is the peer session's title (acpmux `prompt_gist`).
-    /// With the instructions first, 31 workspaces read "You are a subagent of
-    /// Chief, an…" and all went into "Agents & routing" (Oct 22-25; since
-    /// 82a981959a4, Oct 19).
+    /// It opens with the task's own `Title:` line, and its `Group: Chief agents`
+    /// line when it has one (`workspaces::spawn_group`; no other group, #27712):
+    /// the workspace name and group are read from this text (`workspaces::title`)
+    /// and so is the peer session's title (acpmux `prompt_gist`). With the
+    /// instructions first, 31 workspaces read "You are a subagent of Chief, an…"
+    /// (Oct 22-25; since 82a981959a4, Oct 19).
     pub fn task(&self, id: &str, asked: Option<&str>, task: &str) -> String {
         let repo = cloud_repo(asked).unwrap_or_else(|| "cmux".to_owned());
+        // The daemon resolves an empty peer cwd inside its allowed webRoots.
+        let dir = if self.dir.as_os_str().is_empty() {
+            "\"$PWD\"".to_owned()
+        } else {
+            self.dir.display().to_string()
+        };
+        let land = if self.dir.as_os_str().is_empty() {
+            "git config cmux.land <branch>".to_owned()
+        } else {
+            format!("git -C {dir}/{id} config cmux.land <branch>")
+        };
         format!(
-            "Title: {title}\nGroup: {group}\n\n{}\n\n# Where you run\n\nYou run on the cloud VM `{peer}` (acpmux peer `{peer}`), not on the user's Mac. Paths in the view and the task that start with ~/fun or /Users are the Mac's: here the repo `{repo}` is a clone at ~/src/{repo}. Make your own worktree before you change anything: `git -C ~/src/{repo} fetch -q origin && git -C ~/src/{repo} worktree add {dir}/{id} origin/<branch>` and work in {dir}/{id}. Mac builds and tests go to the fleet (cmux-ci); this VM reaches the fleet controller and sr2 only. Your zoom and date tools are not here. This VM has no GitHub credential, never a token; do not ask for one. To land, commit everything, then run `git -C {dir}/{id} config cmux.land <branch>` (the branch it goes to, e.g. feat-cmux-next): when your final report pauses this VM, the Chief host rebases those commits on the newest origin branch and pushes them plain through the Mac. Say the worktree path, sha and branch in your report.\n\n{fleet}\n\n{task}",
+            "Title: {title}\n{group}\n{}\n\n# Where you run\n\nYou run on the cloud VM `{peer}` (acpmux peer `{peer}`), not on the user's Mac. Paths in the view and the task that start with ~/fun or /Users are the Mac's: here the repo `{repo}` is a clone at ~/src/{repo}. Make your own worktree before you change anything: `git -C ~/src/{repo} fetch -q origin && git -C ~/src/{repo} worktree add {dir}/{id} origin/<branch>` and work in {dir}/{id}. Your zoom and date tools are not here. This VM has no GitHub credential, never a token; do not ask for one. To land, commit everything, then run `{land}` (the branch it goes to, e.g. main): when your final report pauses this VM, the Chief host rebases those commits on the newest origin branch and pushes them plain through the Mac. Say the worktree path, sha and branch in your report.\n\n{fleet}{task}",
             self.instructions.trim_end(),
             title = crate::workspaces::title(task),
-            group = crate::workspaces::topic_group(task),
-            fleet = crate::fleet_wait::NOTE,
+            group = match crate::workspaces::spawn_group(task) {
+                "" => String::new(),
+                g => format!("Group: {g}\n"),
+            },
+            fleet = if self.fleet {
+                format!("{}\n\n", crate::fleet_wait::NOTE)
+            } else {
+                String::new()
+            },
             peer = self.peer,
-            dir = self.dir.display(),
         )
     }
 }
@@ -426,11 +529,47 @@ struct Waiting {
 }
 
 /// Serves `spawn` and `tell` (tools.rs `Orchestrator`).
+/// What `spawn` answers for its Direct tasks (action_lifetime.rs): not started, and why, so the
+/// Chief makes the change itself with its cmux workspace tools.
+fn direct_refusal(direct: &[String], why: impl Fn(&str) -> String) -> String {
+    let list = direct
+        .iter()
+        .map(|t| format!("\"{}\" ({})", crate::workspaces::title(t), why(t)))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let organize = direct.iter().any(|t| {
+        crate::action_lifetime::is_organize(&crate::sidebar_choice::body(t).to_lowercase())
+    });
+    let tools = if organize {
+        " with the cmux workspace tools (workspace_list, workspace_group_create with reuse, \
+         workspace_place, workspace_rename, workspace_move, workspace_group_update)"
+    } else {
+        " with your own tools"
+    };
+    format!("not started: {list}. Do it yourself now{tools}; no helper and no workspace.")
+}
+
+fn starting_status(plan: &SpawnPlan) -> String {
+    let queued = if plan.queued.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Queued {} (#{} in line) for a free slot.",
+            plan.queued.join(", "),
+            plan.queued_ahead + 1
+        )
+    };
+    format!(
+        "Starting {}.{queued} The host will report each subagent start or failure; the start lines (machine, directory) follow as a note. Each one's report reaches you as a message, \"[id] report\", when it finishes; never wait or poll for them.",
+        plan.ids.join(", ")
+    )
+}
+
 pub struct Spawner {
     chat: Arc<OptChat>,
     agents: Arc<dyn AgentPort>,
     settings: SubagentSettings,
-    tx: Mutex<Sender<Input>>,
+    tx: Arc<Mutex<Sender<Input>>>,
     trace: Trace,
     workspaces: Option<Arc<dyn Workspaces>>,
     /// Why there are no workspaces, said in each answer when `workspaces`
@@ -441,7 +580,7 @@ pub struct Spawner {
     pinned: bool,
     /// Queued subagents' launches, by id, kept until a slot frees (in memory:
     /// a restarted host reports them as not started).
-    waiting: Mutex<BTreeMap<String, Waiting>>,
+    waiting: Arc<Mutex<BTreeMap<String, Waiting>>>,
     log: crate::brain::Log,
     /// This Chief's grant (chief_profile.rs): the harnesses the person lets
     /// its subagents use (its record's `harnesses`; empty: every harness),
@@ -449,12 +588,15 @@ pub struct Spawner {
     grant: Option<std::sync::Arc<crate::chief_profile::ChiefTools>>,
     /// Queued ids of a spawn the grant refused, with the refusal: the queue
     /// starter fails them with it when the brain dequeues them.
-    refused: Mutex<BTreeMap<String, String>>,
+    refused: Arc<Mutex<BTreeMap<String, String>>>,
     /// Cloud placement: new subagents start on this acpmux peer.
     cloud: Option<CloudPlacement>,
     /// The subagent system text for a peer set at run time
     /// (`control cloud`) when the env set none.
     cloud_text: Option<String>,
+    /// Whether a peer set at run time gets the fleet note
+    /// ([`CloudPlacement::fleet`]): this host has the fleet client.
+    fleet: bool,
     /// The VMs behind cloud peers (B4): resumed before a subagent starts.
     cloud_vms: Option<Arc<dyn crate::cloud_vms::CloudVms>>,
     /// Issues each cloud subagent its own sandbox key (agent_keys.rs); None: off.
@@ -462,9 +604,63 @@ pub struct Spawner {
     /// The person profile `remember` writes (`optchat/person.md`); None: no
     /// profile on this host.
     person: Option<std::path::PathBuf>,
+    /// The memory files the memory tools read and write (memory_files.rs).
+    memory_files: Option<Arc<crate::memory_files::MemoryFiles>>,
     /// The app's Cloud actions `cloud_workspace` runs (cloud_workspace.rs);
     /// None: no cmux app behind this host.
     cloud_workspaces: Option<Arc<crate::cloud_workspace::CloudWorkspaces>>,
+    /// This Chief's engine.json, read at each spawn for `subagent_routing`
+    /// and `subagent_harness`; None: neither is set.
+    engine_file: Option<std::path::PathBuf>,
+    /// Every harness acpmux admitted and its family, what the automatic
+    /// picker (spawn_route.rs) chooses from; empty: it picks nothing.
+    families: BTreeMap<String, crate::acpmux::Family>,
+    /// The user's settings file read at each spawn for the sidebar rules
+    /// (sidebar_choice.rs); None: the one `agent_memory::settings` finds.
+    user_settings: Option<PathBuf>,
+    /// A Claude subagent here works under `/goal` until its task is done
+    /// (goal.rs), unless the person turned it off; off in a bare Spawner.
+    goal: bool,
+    /// `OPTCHAT_SPAWN_BACKGROUND=1` (Lucas's latency item 4, default off):
+    /// `spawn` answers once its ids are registered and starts the sessions
+    /// on a thread; the detailed start lines reach the turn as a note.
+    /// Off: `spawn` answers after the sessions start, with those lines.
+    background_start: bool,
+    /// Shared Claude gateway health with the Chief's turn loop.
+    gateway: Option<std::sync::Arc<crate::gateway::GatewayHealth>>,
+}
+
+impl Clone for Spawner {
+    fn clone(&self) -> Self {
+        Self {
+            chat: self.chat.clone(),
+            agents: self.agents.clone(),
+            settings: self.settings.clone(),
+            tx: self.tx.clone(),
+            trace: self.trace.clone(),
+            workspaces: self.workspaces.clone(),
+            no_workspace_reason: self.no_workspace_reason.clone(),
+            pinned: self.pinned,
+            waiting: self.waiting.clone(),
+            log: self.log.clone(),
+            grant: self.grant.clone(),
+            refused: self.refused.clone(),
+            cloud: self.cloud.clone(),
+            cloud_text: self.cloud_text.clone(),
+            fleet: self.fleet,
+            cloud_vms: self.cloud_vms.clone(),
+            agent_keys: self.agent_keys.clone(),
+            person: self.person.clone(),
+            memory_files: self.memory_files.clone(),
+            cloud_workspaces: self.cloud_workspaces.clone(),
+            engine_file: self.engine_file.clone(),
+            families: self.families.clone(),
+            user_settings: self.user_settings.clone(),
+            goal: self.goal,
+            background_start: self.background_start,
+            gateway: self.gateway.clone(),
+        }
+    }
 }
 
 impl Spawner {
@@ -479,22 +675,49 @@ impl Spawner {
             chat,
             agents,
             settings,
-            tx: Mutex::new(tx),
+            tx: Arc::new(Mutex::new(tx)),
             trace: Trace::off(),
             workspaces: None,
             no_workspace_reason: "this Chief host has nowhere to make cmux workspaces".to_owned(),
             pinned: false,
-            waiting: Mutex::new(BTreeMap::new()),
+            waiting: Arc::new(Mutex::new(BTreeMap::new())),
             log,
             grant: None,
-            refused: Mutex::new(BTreeMap::new()),
+            refused: Arc::new(Mutex::new(BTreeMap::new())),
             cloud: None,
             cloud_text: None,
+            fleet: crate::fleet_wait::client_here(),
             cloud_vms: None,
             agent_keys: None,
             person: None,
+            memory_files: None,
             cloud_workspaces: None,
+            engine_file: None,
+            families: BTreeMap::new(),
+            user_settings: None,
+            goal: false,
+            background_start: false,
+            gateway: None,
         }
+    }
+
+    /// `spawn` answers before its sessions start (see `background_start`).
+    pub fn with_background_start(mut self, on: bool) -> Spawner {
+        self.background_start = on;
+        self
+    }
+
+    /// Claude subagents here start under `/goal` (goal.rs) and on Opus 5.5
+    /// when nothing names their model.
+    pub fn with_goal(mut self, goal: bool) -> Spawner {
+        self.goal = goal;
+        self
+    }
+
+    /// Reads the sidebar rules from `path` instead of the user's cmux-next.json.
+    pub fn with_user_settings(mut self, path: Option<PathBuf>) -> Spawner {
+        self.user_settings = path;
+        self
     }
 
     /// `cloud_workspace` makes Cloud workspaces through `cloud` (None: off).
@@ -507,6 +730,12 @@ impl Spawner {
     }
 
     /// `remember` keeps preferences in the profile at `path`.
+    /// The memory files the memory tools use.
+    pub fn with_memory_files(mut self, files: Arc<crate::memory_files::MemoryFiles>) -> Spawner {
+        self.memory_files = Some(files);
+        self
+    }
+
     pub fn with_person(mut self, path: std::path::PathBuf) -> Spawner {
         self.person = Some(path);
         self
@@ -557,8 +786,15 @@ impl Spawner {
         self
     }
 
+    /// Whether a peer set at run time gets the fleet note (default: this
+    /// host has the fleet client, [`crate::fleet_wait::client_here`]).
+    pub fn with_fleet(mut self, fleet: bool) -> Spawner {
+        self.fleet = fleet;
+        self
+    }
+
     /// The placement on `peer`: the env's folder and harness when it set
-    /// one, else the defaults (`/home/agent/work`, `claude`).
+    /// one, else the defaults (daemon-selected scratch folder, `claude`).
     fn placement(&self, peer: &str) -> CloudPlacement {
         match &self.cloud {
             Some(c) => CloudPlacement {
@@ -567,9 +803,10 @@ impl Spawner {
             },
             None => CloudPlacement {
                 peer: peer.to_owned(),
-                dir: PathBuf::from("/home/agent/work"),
+                dir: PathBuf::new(),
                 harness: "claude".to_owned(),
                 instructions: self.cloud_text.clone().unwrap_or_default(),
+                fleet: self.fleet,
             },
         }
     }
@@ -612,6 +849,307 @@ impl Spawner {
         self
     }
 
+    /// This Chief's engine.json (`subagent_routing`, `subagent_harness`).
+    pub fn with_engine_file(mut self, file: Option<std::path::PathBuf>) -> Spawner {
+        self.engine_file = file;
+        self
+    }
+
+    /// The harnesses the automatic picker chooses from, with their families.
+    pub fn with_families(mut self, families: BTreeMap<String, crate::acpmux::Family>) -> Spawner {
+        self.families = families;
+        self
+    }
+
+    pub fn with_gateway(
+        mut self,
+        gateway: Option<std::sync::Arc<crate::gateway::GatewayHealth>>,
+    ) -> Spawner {
+        self.gateway = gateway;
+        self
+    }
+
+    /// Whether subagent routing is on now (`routing_on`: engine.json, then
+    /// cmux.json, else off).
+    fn routing_enabled(&self, choice: &crate::engine::EngineChoice) -> bool {
+        let user = std::env::var_os("HOME")
+            .and_then(|home| crate::agent_memory::settings::document(std::path::Path::new(&home)));
+        routing_on(choice, user.as_ref())
+    }
+
+    /// The automatic picker's choice for `task` over `default`, among the
+    /// harnesses acpmux admitted and the person's grant allows.
+    fn pick_for(&self, task: &str, default: &str) -> Option<crate::spawn_route::Pick> {
+        let grant = self.grant.as_ref().map(|g| g.grant());
+        let allowed = |h: &str| grant.as_ref().is_none_or(|g| g.allows_harness(h));
+        let offered = |h: &str| -> Vec<String> {
+            self.agents
+                .offered_models(h)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
+                .collect()
+        };
+        // Only the families the host made a subagent preset for (host.rs:
+        // the subagent harness's own, and the other family's).
+        let base = self
+            .families
+            .get(&self.settings.harness)
+            .copied()
+            .unwrap_or(crate::acpmux::Family::Claude);
+        let prepared = crate::spawn_route::prepared_families(base);
+        let families: BTreeMap<String, crate::acpmux::Family> = self
+            .families
+            .iter()
+            .filter(|(_, f)| prepared.contains(f))
+            .map(|(h, f)| (h.clone(), *f))
+            .collect();
+        crate::spawn_route::pick(task, default, &families, &allowed, &offered)
+    }
+
+    /// Read acpmux off the brain thread. A peer with unknown login/health
+    /// is kept for explicit placement, but never chosen automatically.
+    /// The subagent numbers whose session names (`<prefix>-a<N>`) acpmux
+    /// already holds: the brain skips them when it gives ids. A list it cannot
+    /// read is logged and skips none (the start then says the name is taken).
+    fn taken_ids(&self) -> Vec<u64> {
+        let names = match self.agents.session_names() {
+            Ok(names) => names,
+            Err(e) => {
+                (self.log)(&format!("spawn: listing acpmux sessions: {e}"));
+                return Vec::new();
+            }
+        };
+        let prefix = format!("{}-a", self.settings.prefix);
+        names
+            .iter()
+            .filter_map(|name| name.strip_prefix(&prefix)?.parse::<u64>().ok())
+            .collect()
+    }
+
+    fn machine_table(&self) -> Vec<crate::place_route::Machine> {
+        use crate::place_route::{Kind, PeerHarnesses, login_families, machine};
+        let status = self.agents.machine_status().unwrap_or_else(|e| {
+            (self.log)(&format!("machine placement: {e}"));
+            json!({"here": {"os": std::env::consts::OS, "pressure": {"ok": true}}})
+        });
+        let mut machines = vec![machine("here", Kind::ThisMac, &status["here"], Vec::new())];
+        // Read peers together: an old peer's bounded RPC deadline must not
+        // multiply by the number of paired machines. Join in listing order.
+        machines.extend(std::thread::scope(|scope| {
+            let reads: Vec<_> = status["peers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| Some((row, row["name"].as_str()?)))
+                .map(|(row, name)| {
+                    scope.spawn(move || {
+                        let connected = row["connected"].as_bool() == Some(true);
+                        let (logins, harnesses) = if connected
+                            && row.pointer("/health/pressure/ok").and_then(Value::as_bool)
+                                == Some(true)
+                        {
+                            match (
+                                self.agents.harness_catalog_on(Some(name)),
+                                self.agents.harness_health_on(Some(name)),
+                            ) {
+                                (Ok(catalog), Ok(health)) => (
+                                    login_families(&catalog, &health),
+                                    Some(PeerHarnesses { catalog, health }),
+                                ),
+                                _ => (Vec::new(), None),
+                            }
+                        } else {
+                            (Vec::new(), None)
+                        };
+                        let mut m = machine(name, Kind::Paired, &row["health"], logins);
+                        m.harnesses = harnesses;
+                        m.connected = connected;
+                        m
+                    })
+                })
+                .collect();
+            reads
+                .into_iter()
+                .filter_map(|read| read.join().ok())
+                .collect::<Vec<_>>()
+        }));
+        machines
+    }
+
+    fn machine_login(
+        &self,
+        mut launch: SubagentSettings,
+        default: &str,
+        peer: Option<&str>,
+    ) -> Result<(SubagentSettings, String), String> {
+        // Old peers may not support scoped catalogs at all. An actual
+        // catalog, including an empty one, must pass admission before launch.
+        let catalog = self
+            .agents
+            .harness_catalog_on(peer)
+            .ok()
+            .filter(|answer| answer["harnesses"].is_object());
+        let health = self.agents.harness_health_on(peer).unwrap_or_default();
+        let admit = |catalog: &Value, harness: &str| {
+            if peer.is_some() {
+                crate::harness_gate::admit_peer(catalog, harness)
+            } else {
+                crate::harness_gate::admit(catalog, harness)
+            }
+        };
+        // Peer auth is cached and may be stale. It can suggest another harness,
+        // but only session creation can establish a current login failure.
+        let unavailable = |harness: &str| -> Result<Option<&str>, String> {
+            let profile = match catalog.as_ref() {
+                Some(catalog) => admit(catalog, harness)?.profile,
+                None => harness.to_owned(),
+            };
+            Ok(health["harnesses"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["id"] == profile))
+                .and_then(|row| row["auth"].as_str())
+                .filter(|auth| matches!(*auth, "signedOut" | "expired"))
+                .map(|_| "its login is unavailable on this machine"))
+        };
+        let mut note = String::new();
+        if launch.harness != default
+            && let Some(why) = unavailable(&launch.harness)?
+        {
+            note = format!(
+                " ({} unavailable: {why}; using default {default})",
+                launch.harness
+            );
+            let family_of = |h: &str| {
+                self.families.get(h).copied().unwrap_or_else(|| {
+                    if self.families.is_empty() && h == self.settings.harness {
+                        crate::acpmux::Family::Claude
+                    } else {
+                        crate::acpmux::Family::from_name(h.split('-').next().unwrap_or(h))
+                    }
+                })
+            };
+            let old_family = family_of(&launch.harness);
+            launch.harness = default.into();
+            launch.model = None;
+            let family = family_of(default);
+            if family != old_family || family == crate::acpmux::Family::Other {
+                launch.effort = crate::effort::turn_effort(None, family);
+            }
+            if peer.is_none() {
+                let base = family_of(&self.settings.harness);
+                launch.preset = self.settings.preset.as_ref().and_then(|p| {
+                    if family == base {
+                        Some(p.clone())
+                    } else {
+                        family_preset(p, family)
+                            .filter(|name| self.agents.preset_installed(name) != Some(false))
+                    }
+                });
+            }
+        }
+        if self
+            .grant
+            .as_ref()
+            .is_some_and(|g| !g.grant().allows_harness(&launch.harness))
+        {
+            return Err(format!(
+                "the person has not given this Chief's subagents the {} harness",
+                launch.harness
+            ));
+        }
+        // Launch the exact remote profile whose login we checked. The grant
+        // above covers the requested route; a missing catalog keeps it intact.
+        if peer.is_some()
+            && let Some(catalog) = catalog.as_ref()
+        {
+            launch.harness = admit(catalog, &launch.harness)?.profile;
+        }
+        Ok((launch, note))
+    }
+
+    /// A spawn whose tasks the picker sent to more than one harness: one
+    /// spawn per harness, in the order of their first task, each answer under
+    /// a line naming its pick. A group with no pick spawns as before (its
+    /// tasks pick nothing again, so it does not split further).
+    fn spawn_groups(
+        &self,
+        groups: Vec<(Option<crate::spawn_route::Pick>, Vec<usize>)>,
+        tasks: &[String],
+        cwd: Option<String>,
+        effort: Option<String>,
+        place: Option<String>,
+        default: &str,
+    ) -> Result<String, String> {
+        let total = tasks.len();
+        let mut parts = Vec::new();
+        let mut any = false;
+        for (p, ks) in groups {
+            let which = ks
+                .iter()
+                .map(|k| (k + 1).to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let head = match &p {
+                Some(p) => format!("{} for task {which} of {total}:", route_line(p)),
+                None => format!("Stayed on {default} for task {which} of {total}:"),
+            };
+            let sub: Vec<String> = ks.iter().map(|k| tasks[*k].clone()).collect();
+            let (h, m) = match p {
+                Some(p) => (Some(p.harness), p.model),
+                None => (None, None),
+            };
+            match self.spawn_with_route(sub, cwd.clone(), effort.clone(), place.clone(), h, m) {
+                Ok(answer) => {
+                    any = true;
+                    parts.push(format!("{head}\n{answer}"));
+                }
+                Err(e) => parts.push(format!("{head}\nNo subagent started: {e}")),
+            }
+        }
+        let text = parts.join("\n\n");
+        if any { Ok(text) } else { Err(text) }
+    }
+
+    fn engine_choice(&self) -> crate::engine::EngineChoice {
+        self.engine_file
+            .as_deref()
+            .map(crate::engine::load)
+            .unwrap_or_default()
+    }
+
+    /// Whether a spawn may name its subagents' `what` (`harness` or
+    /// `model`): refused when routing is off (`routing_on`, read now; off by
+    /// default), and a harness also when OPTCHAT_SUBAGENT_HARNESS pins it (a
+    /// model on the pinned harness is fine, #31163).
+    fn check_route(
+        &self,
+        choice: &crate::engine::EngineChoice,
+        what: &str,
+        value: &str,
+    ) -> Result<(), String> {
+        if self.pinned && what == "harness" {
+            return Err(format!(
+                "spawn: this Chief's subagent harness is pinned (OPTCHAT_SUBAGENT_HARNESS), so it cannot route to {what} {value}; leave out {what}"
+            ));
+        }
+        if what == "harness"
+            && self.gateway.as_ref().is_some_and(|gateway| {
+                matches!(gateway.route(), crate::gateway::GatewayRoute::Harness(h) if h == value)
+            })
+        {
+            return Ok(());
+        }
+        let user = std::env::var_os("HOME")
+            .and_then(|home| crate::agent_memory::settings::document(std::path::Path::new(&home)));
+        if !routing_on(choice, user.as_ref()) {
+            return Err(format!(
+                "spawn: routing subagents is off (the default; the person turns it on with `chief engine set --subagent-routing auto` or cmux.json chief.autoRouteSubagents), so it cannot route to {what} {value}; leave out {what}"
+            ));
+        }
+        Ok(())
+    }
+
     /// The settings of one spawn's subagents: the calling turn's harness
     /// and model with its family's preset, unless the harness is pinned.
     /// A family without a subagent preset stays on the default, and says so.
@@ -622,11 +1160,18 @@ impl Spawner {
         };
         if e.harness == s.harness {
             s.model = s.model.or_else(|| e.model.clone());
+            s.effort = e.effort.clone().or(s.effort);
             return s;
         }
-        let preset = match e.other_family {
+        let other_family = preset_family(&self.families, &s.harness, e);
+        let preset = match other_family {
             None => s.preset.clone(),
-            Some(family) => match s.preset.as_deref().and_then(|p| family_preset(p, family)) {
+            Some(family) => match s
+                .preset
+                .as_deref()
+                .and_then(|p| family_preset(p, family))
+                .filter(|p| self.agents.preset_installed(p) != Some(false))
+            {
                 Some(preset) => Some(preset),
                 None => {
                     (self.log)(&format!(
@@ -637,13 +1182,20 @@ impl Spawner {
                 }
             },
         };
-        if e.other_family.is_some() {
+        if other_family.is_some() {
             // The family preset carries its own instructions (a Claude
-            // preset's system prompt, AGENTS.md for codex).
+            // preset's system prompt, AGENTS.md for codex and other harnesses).
             s.claude_md = None;
         }
         s.harness = e.harness.clone();
         s.model = e.model.clone();
+        s.effort = match e.other_family {
+            Some(family) => e
+                .effort
+                .clone()
+                .or_else(|| crate::effort::turn_effort(None, family)),
+            None => e.effort.clone().or(s.effort),
+        };
         s.preset = preset;
         s
     }
@@ -702,6 +1254,7 @@ impl Spawner {
                 })?
             }
         };
+        let admit_ms = began.elapsed().as_millis() as u64;
         // No mark of ours in a subagent's first message: Claude Code marks
         // its two system blocks and the last two messages of every later
         // request in the session (each tool step), and the API takes at
@@ -716,13 +1269,20 @@ impl Spawner {
             .map(|_| crate::workspaces::new_key());
         // Its workspace's name, also its name on an approval card it is in.
         let name = crate::workspaces::title(task);
+        // A Claude subagent under the goal runs on Opus 5.5 unless the spawn
+        // or the engine named a model (goal.rs); a Codex one keeps its own.
+        let goal = self.goal_for(admitted.family, peer.is_some());
+        let model = s.model.clone().or_else(|| {
+            (goal && admitted.family == crate::acpmux::Family::Claude)
+                .then(|| crate::goal::MODEL.to_owned())
+        });
         let spec = SessionSpec {
             name: format!("{}-{id}", s.prefix),
             cwd: s.cwd.clone(),
             harness: admitted.profile.clone(),
             // The spawn floor (`Brain::spawn_policy`) wins over the setting.
             policy: floor.unwrap_or(&s.policy).to_owned(),
-            model: s.model.clone(),
+            model,
             effort: s.effort.clone(),
             preset: s.preset.clone(),
             tags: {
@@ -744,11 +1304,15 @@ impl Spawner {
                 .collect(),
             fast: false,
             peer: peer.clone(),
+            // goal.rs: the goal comes with the session (a prompt Stop hook at every start of its
+            // Claude Code), so its first prompt is its work.
+            stop_condition: goal.then(|| crate::goal::CONDITION.to_owned()),
         };
         // The folder the host made for its subagents is trusted up front, so
         // the user's first message in a subagent's pane is never held behind
         // "trust this folder" (Lawrence 2026-10-09). A folder of the user's
         // (a spawn's cwd) is never trusted here: its pane asks as usual.
+        let trust_began = Instant::now();
         if peer.is_none()
             && s.cwd == self.settings.cwd
             && let Err(e) = self.agents.trust_folder(&s.cwd)
@@ -765,11 +1329,32 @@ impl Spawner {
         // a moment later starts. acpmux replaces a slow host once itself
         // (cx-7gs9r), but not a harness that exited. Up to three tries,
         // with a pause, before the subagent counts as failed.
+        let trust_ms = trust_began.elapsed().as_millis() as u64;
+        let session_began = Instant::now();
         let mut tries = 0;
         let session = loop {
             match self.agents.new_session(&spec) {
                 Err(e) if is_transient_start_failure(&e) && tries < START_RETRY_PAUSES.len() => {
-                    let pause = START_RETRY_PAUSES[tries];
+                    let pause = if s.harness.starts_with("claude") {
+                        self.gateway
+                            .as_ref()
+                            .map_or(START_RETRY_PAUSES[tries], |gateway| {
+                                let event = gateway.record_refusal(id, &e);
+                                if matches!(
+                                    event,
+                                    crate::gateway::GatewayEvent::EnteredFallback { .. }
+                                ) && let Some(text) = gateway.take_notice()
+                                {
+                                    let _ = self.to_brain(crate::brain::Input::Notice {
+                                        key: "gateway-wide".into(),
+                                        text,
+                                    });
+                                }
+                                gateway.retry_wait().max(START_RETRY_PAUSES[tries])
+                            })
+                    } else {
+                        START_RETRY_PAUSES[tries]
+                    };
                     tries += 1;
                     (self.log)(&format!(
                         "subagent {id}: {e}; starting it again in {} s (try {})",
@@ -783,6 +1368,15 @@ impl Spawner {
                 other => break other?,
             }
         };
+        if s.harness.starts_with("claude")
+            && self.gateway.as_ref().is_some_and(|gateway| {
+                matches!(gateway.route(), crate::gateway::GatewayRoute::Primary)
+            })
+            && let Some(gateway) = &self.gateway
+        {
+            gateway.mark_healthy();
+        }
+        let session_ms = session_began.elapsed().as_millis() as u64;
         let admitted = match &peer {
             Some(_) => admitted,
             None => crate::harness_gate::session_harness(&*self.agents, &session, &admitted)
@@ -805,26 +1399,67 @@ impl Spawner {
                 "subagent {id}: {e}; its cmux calls may be sandboxed"
             ));
         }
+        // Where its workspace opens, recorded before it counts as started: a
+        // `control show` can only come after it, never open a second one.
+        // The terminal beside the chat runs on this Mac: a peer session's
+        // folder is on the VM (/home/agent/work), and a PTY spawned in a
+        // folder missing here fails, so the subagent got no workspace (a511).
+        // Its kind (action_lifetime.rs): a `user` workspace in the sidebar, or a `chief` one in
+        // the collapsed "Chief's workspaces" group; nothing closes either on its own.
+        // One that runs with policy ask is always `user`: only its tab can allow its prompts.
+        let mut route = self.lifetime(task);
+        if spec.policy == crate::approval::ASK {
+            route = route.shown("it asks before it acts");
+        }
+        let made = crate::action_lifetime::Made::of(&route);
+        let slot_place = (
+            if made.in_chief_group() {
+                crate::action_lifetime::CHIEF_GROUP.to_owned()
+            } else {
+                crate::workspaces::spawn_group(task).to_owned()
+            },
+            match &peer {
+                Some(_) => self.settings.cwd.clone(),
+                None => s.cwd.clone(),
+            },
+        );
+        if let Some(key) = &key {
+            let _ = self.to_brain(Input::SubagentWorkspaceSlot {
+                id: id.to_owned(),
+                name: name.clone(),
+                slot: crate::state::WorkspaceSlot {
+                    key: key.clone(),
+                    group: slot_place.0.clone(),
+                    cwd: slot_place.1.clone(),
+                },
+            });
+        }
         // Registered before its prompt: its turn end can only follow.
         self.to_brain(Input::SubagentStarted {
             id: id.to_owned(),
             session_id: session.clone(),
             policy: Some(spec.policy.clone()),
+            harness: Some(s.harness.clone()),
+            made: Some(made.clone()),
+            goal,
         })?;
         let (tx, rx) = channel();
         let prompt_id = format!("{PROMPT_PREFIX}sub:{id}:{}", now_ms());
-        self.agents.start_prompt(
-            &session,
-            crate::prompt::subagent_blocks(view, task),
-            &prompt_id,
-            tx,
-        )?;
-        let _ = self.to_brain(Input::SubagentPrompted { id: id.to_owned() });
-        self.forward_answer(id, &session, &prompt_id, rx);
+        // One prompt, its view and task: the one the Chief follows (its end is
+        // the report). Under the goal (goal.rs) it also names the bar the
+        // session's Stop hook holds it to.
         self.trace.emit(
             "subagent.start",
-            json!({"id": id, "spawn": spawn, "session": session, "harness": s.harness, "harness_profile": admitted.profile, "harness_kind": admitted.kind, "harness_argv0": admitted.argv0, "ms": began.elapsed().as_millis() as u64}),
+            json!({"id": id, "spawn": spawn, "session": session, "peer": peer, "prompt_id": prompt_id, "harness": s.harness, "harness_profile": admitted.profile, "harness_kind": admitted.kind, "harness_argv0": admitted.argv0, "goal": goal, "ms": began.elapsed().as_millis() as u64,
+                "admit_ms": admit_ms, "trust_ms": trust_ms, "session_ms": session_ms, "tries": tries}),
         );
+        let mut blocks = crate::prompt::subagent_blocks(view, task);
+        if goal {
+            blocks.push(crate::goal::note_block());
+        }
+        self.agents.start_prompt(&session, blocks, &prompt_id, tx)?;
+        let _ = self.to_brain(Input::SubagentPrompted { id: id.to_owned() });
+        self.forward_answer(id, &session, &prompt_id, rx);
         // The chat replays its history when the tab attaches, so the
         // workspace can follow the prompt.
         let Some(workspaces) = &self.workspaces else {
@@ -834,28 +1469,26 @@ impl Spawner {
             );
             return Ok(format!("no cmux workspace ({})", self.no_workspace_reason));
         };
-        let group = crate::workspaces::topic_group(task);
+        let (group, term_cwd) = slot_place;
         let key = key.unwrap_or_else(crate::workspaces::new_key);
-        // The terminal beside the chat runs on this Mac: a peer session's
-        // folder is on the VM (/home/agent/work), and a PTY spawned in a
-        // folder missing here fails, so the subagent got no workspace (a511).
-        let term_cwd = match &peer {
-            Some(_) => &self.settings.cwd,
-            None => &s.cwd,
-        };
-        match workspaces.open(&key, &session, &name, &group, term_cwd) {
+        // Every subagent gets its workspace (Aziz, 2026-11-11: "no hidden workspaces at all").
+        // One that runs with policy ask (the spawn floor, or MUX_POLICY) is always `user`: only
+        // its tab can allow its prompts.
+        let ask = spec.policy == crate::approval::ASK;
+        let open_began = Instant::now();
+        match workspaces.open(&key, &session, &name, &group, &term_cwd) {
             Ok(key) => {
                 let place = workspaces.place();
                 // a313: the real ws_ id, so the CLI can list, move and pin it.
                 let located = workspaces.locate(&key);
                 self.trace.emit(
                     "subagent.workspace",
-                    json!({"id": id, "spawn": spawn, "workspace": key, "name": name, "group": group, "place": place,
+                    json!({"id": id, "spawn": spawn, "workspace": key, "name": name, "group": group, "place": place, "ms": open_began.elapsed().as_millis() as u64,
                         "ws": located.as_ref().map(|r| r.id.clone()), "session": located.as_ref().map(|r| r.session.clone())}),
                 );
                 // No link here: the posted reply links every mention (link_subagents), so
                 // the memory keeps the plain id, not a 70-character URL per mention.
-                let mut note = format!("workspace \"{name}\" in group \"{group}\" in {place}");
+                let mut note = format!("workspace \"{name}\" in {place}");
                 if let Some(r) = &located {
                     note.push_str(&format!(
                         " (id {}; `{}` moves it to the top)",
@@ -863,15 +1496,29 @@ impl Spawner {
                         r.move_to_top()
                     ));
                 }
+                note.push_str(&match (ask, made.in_chief_group()) {
+                    (true, _) => "; in the sidebar because it asks before it acts".to_owned(),
+                    (false, true) => format!(
+                        "; in the collapsed \"{}\" sidebar group because {}; the user finds it there or by search, and control(action: \"show\", id: \"{id}\") moves it to the top of the sidebar",
+                        crate::action_lifetime::CHIEF_GROUP,
+                        route.why
+                    ),
+                    (false, false) => format!("; in the sidebar because {}", route.why),
+                });
                 let _ = self.to_brain(Input::SubagentWorkspace {
                     id: id.to_owned(),
                     key,
                     name,
+                    ws: located.map(|r| r.id),
                 });
                 Ok(note)
             }
             Err(e) => {
                 (self.log)(&format!("subagent {id}: opening its workspace: {e}"));
+                let _ = self.to_brain(Input::SubagentWorkspaceFailed {
+                    id: id.to_owned(),
+                    key: key.clone(),
+                });
                 self.trace.emit(
                     "subagent.workspace",
                     json!({"id": id, "spawn": spawn, "error": self.trace.text(&e)}),
@@ -926,6 +1573,65 @@ impl Spawner {
         }
     }
 
+    /// The lifetime of `task` as it starts (action_lifetime.rs): the person's remembered
+    /// preferences (their profile's learned lines), its `Sidebar:` line (the Chief's choice)
+    /// and the person's rules, read now.
+    pub(crate) fn lifetime(&self, task: &str) -> crate::action_lifetime::Route {
+        let user = self.user_document();
+        let rules = crate::sidebar_choice::Rules::from_user(user.as_ref(), self.show_workspaces());
+        let learned = self
+            .person
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|t| crate::action_lifetime::learned_lines(&t))
+            .unwrap_or_default();
+        crate::action_lifetime::route(
+            task,
+            crate::sidebar_choice::Requested::of_task(task),
+            &learned,
+            &rules,
+        )
+    }
+
+    /// Whether a subagent of `family` starts under `/goal` (goal.rs): the
+    /// goal is on for this host and the person did not set
+    /// `chief.subagentGoal: false`; only Claude Code here runs the command.
+    fn goal_for(&self, family: crate::acpmux::Family, on_peer: bool) -> bool {
+        self.goal
+            && !on_peer
+            && matches!(
+                family,
+                crate::acpmux::Family::Claude | crate::acpmux::Family::Codex
+            )
+            && crate::goal::on(self.user_document().as_ref())
+    }
+
+    /// The person's settings document (cmux-next.json), read now.
+    fn user_document(&self) -> Option<serde_json::Value> {
+        match &self.user_settings {
+            Some(path) => std::fs::read_to_string(path)
+                .ok()
+                .and_then(|t| crate::agent_memory::settings::parse(&t).ok()),
+            None => std::env::var_os("HOME").and_then(|home| {
+                crate::agent_memory::settings::document(std::path::Path::new(&home))
+            }),
+        }
+    }
+
+    /// Whether the Chief setting `subagents.showWorkspaces` is on (every
+    /// subagent shows); off when the brain does not answer.
+    fn show_workspaces(&self) -> bool {
+        let (reply, answer) = channel();
+        if self.to_brain(Input::Settings { reply }).is_err() {
+            return false;
+        }
+        answer
+            .recv_timeout(Duration::from_secs(30))
+            .ok()
+            .and_then(|v| v["subagents"]["showWorkspaces"].as_bool())
+            .unwrap_or(false)
+    }
+
     /// `Some("ask")` under the spawn floor (`Brain::spawn_policy`); `ask`
     /// too when the brain does not answer (fail closed).
     fn spawn_floor(&self) -> Option<String> {
@@ -978,7 +1684,12 @@ impl Spawner {
                         }
                     }
                     TurnSignal::Streamed => {}
-                    TurnSignal::Done(answer) => {
+                    TurnSignal::Done(mut answer) => {
+                        if let Ok(value) = &mut answer
+                            && let Some(fields) = value.as_object_mut()
+                        {
+                            fields.insert("chief_prompt_id".into(), json!(prompt_id));
+                        }
                         let _ = tx.send(Input::SubagentAnswer { id, answer });
                         return;
                     }
@@ -1126,9 +1837,9 @@ impl Spawner {
             floor,
             launch: SubagentSettings {
                 cwd: dir,
-                effort: saved
-                    .effort
-                    .or_else(|| queued.engine.as_ref().and_then(|e| e.effort.clone())),
+                effort: saved.effort.or_else(|| run.effort.clone()),
+                // The model its spawn chose (#31164), else the engine's.
+                model: saved.model.or(run.model.clone()),
                 ..run
             },
         })
@@ -1141,11 +1852,20 @@ impl Spawner {
             id: id.to_owned(),
             reply,
         })?;
-        let session = answer
+        let (session, daemon) = answer
             .recv()
             .map_err(|_| "the Chief host is stopping".to_owned())?
             .ok_or_else(|| format!("no subagent {id} with a session"))?;
-        let events = self.agents.events(&session, 0)?;
+        // Made on another daemon of this Chief home: read there.
+        let here = self.agents.daemon();
+        let elsewhere = |d: &String| {
+            here.as_ref()
+                .is_some_and(|h| *h != *d && *h != crate::acpmux::same_daemon_key(d))
+        };
+        let events = match daemon.filter(elsewhere) {
+            Some(daemon) => self.agents.events_on(&daemon, &session, 0)?,
+            None => self.agents.events(&session, 0)?,
+        };
         let text = crate::agent_chat::render(&crate::agent_chat::entries(&events));
         Ok(crate::agent_chat::page(id, &text, at, page))
     }
@@ -1225,77 +1945,33 @@ fn private_folder(dir: &Path, home: &Path) -> Option<&'static str> {
         .then_some("a private folder")
 }
 
-impl Orchestrator for Spawner {
-    fn turn_gate(&self, tool: &str, input: &Value) -> Result<(), String> {
-        let (reply, answer) = channel();
-        self.to_brain(Input::TurnGate {
-            tool: tool.to_owned(),
-            input: input.clone(),
-            reply,
-        })?;
-        // No answer fails closed, like the spawn floor.
-        answer
-            .recv_timeout(Duration::from_secs(30))
-            .unwrap_or_else(|_| Err("the Chief host did not answer the turn's tool check".into()))
-    }
-
-    fn spawn(&self, tasks: Vec<String>, cwd: Option<String>) -> Result<String, String> {
-        self.spawn_with_effort(tasks, cwd, None)
-    }
-
-    fn spawn_with_effort(
+impl Spawner {
+    #[allow(clippy::too_many_arguments)]
+    fn finish_spawn(
         &self,
         tasks: Vec<String>,
         cwd: Option<String>,
         effort: Option<String>,
+        harness: Option<String>,
+        model: Option<String>,
+        routed_note: Option<String>,
+        default_harness: String,
+        plan: SpawnPlan,
+        began: Instant,
+        view: Option<String>,
     ) -> Result<String, String> {
-        self.spawn_placed(tasks, cwd, effort, None)
-    }
-
-    fn spawn_placed(
-        &self,
-        tasks: Vec<String>,
-        cwd: Option<String>,
-        effort: Option<String>,
-        place: Option<String>,
-    ) -> Result<String, String> {
-        if let Some(e) = effort.as_deref()
-            && !crate::tools::EFFORTS.contains(&e)
-        {
-            return Err(format!(
-                "no effort {e}; one of {}",
-                crate::tools::EFFORTS.join(", ")
-            ));
-        }
-        if tasks.len() > MAX_TASKS {
-            return Err(format!(
-                "spawn takes at most {MAX_TASKS} tasks; split the work"
-            ));
-        }
-        let began = Instant::now();
-        // Section 9: the view at spawn time, as the compaction view: the
-        // same tree merged coarser, 16-32 KB instead of the turn's 64-128 KB
-        // (acp-chief-issues.md #12: a subagent's first turn read ~108k
-        // tokens, ~40k of them the whole view; it zooms for detail). In a
-        // turn, at once (parity timing 2026-10-09: the settle waited about
-        // 7 s for the compactor to summarize the turn's spawn call); outside
-        // a turn, after settle (settle_view).
-        if self.turn_view().is_none() {
-            self.settle_view()?;
-        }
-        let view = self.chat.render_compact_view().text;
-        let (reply, answer) = channel();
-        self.to_brain(Input::SpawnRegister {
-            tasks: tasks.clone(),
-            peer: self.cloud.as_ref().map(|c| c.peer.clone()),
-            place,
-            reply,
-        })?;
-        let plan = answer
-            .recv()
-            .map_err(|_| "the Chief host is stopping".to_owned())??;
+        // The sync path settles the view before it registers ids, as before;
+        // the background worker settles it here, off the tool request thread.
+        let view = match view {
+            Some(view) => view,
+            None => self.spawn_view()?,
+        };
         let cloud = plan.peer.as_deref().map(|p| self.placement(p));
-        let run = self.engine_settings(plan.engine.as_ref());
+        let mut run = self.engine_settings(plan.engine.as_ref());
+        // `spawn(model)`: over the engine's (a cloud peer keeps its own).
+        if let Some(m) = &model {
+            run.model = Some(m.clone());
+        }
         // The person's grant: a harness outside it starts nothing.
         let grant = self.grant.as_ref().map(|g| g.grant());
         let refused = grant.filter(|g| !g.allows_harness(&run.harness)).map(|g| {
@@ -1310,10 +1986,12 @@ impl Orchestrator for Spawner {
             json!({
                 "spawn": plan.spawn,
                 "ids": plan.ids,
+                "peers": plan.peers,
                 "tasks": tasks.iter().map(|t| self.trace.text(t)).collect::<Vec<_>>(),
                 "settle_ms": began.elapsed().as_millis() as u64,
                 "view": {"bytes": view.len(), "hash": crate::trace::hash(&view)},
                 "harness": run.harness,
+                "placements": plan.ids.iter().zip(&plan.placements).map(|(id, p)| json!({"id": id, "place": match &p.target { crate::place_route::Target::Here => "here", crate::place_route::Target::CloudVm => "cloud", crate::place_route::Target::Peer(name) => name.as_str() }, "place_reason": p.reason})).collect::<Vec<_>>(),
             }),
         );
         // Subagents that run here (all of them, or with one VM per subagent
@@ -1336,9 +2014,7 @@ impl Orchestrator for Spawner {
         // How hard they think: as asked, else as hard as the calling turn.
         let mut launch = SubagentSettings {
             cwd: dir.clone(),
-            effort: effort
-                .or_else(|| plan.engine.as_ref().and_then(|e| e.effort.clone()))
-                .or_else(|| run.effort.clone()),
+            effort: effort.or_else(|| run.effort.clone()),
             ..run.clone()
         };
         // A subagent that runs here when others of the spawn run on peers.
@@ -1372,152 +2048,246 @@ impl Orchestrator for Spawner {
                 map.insert(id.clone(), e.clone());
             }
         }
-        for (k, (id, task)) in plan.ids.iter().zip(&tasks).enumerate() {
-            let sub_peer = plan.peers.get(k).cloned().flatten();
-            let sub_cloud = sub_peer.as_deref().map(|p| self.placement(p));
-            if let Some(e) = &refused {
-                (self.log)(&format!("subagent {id} did not start: {e}"));
-                lines.push(format!("- {id}: did not start ({e})"));
-                if plan.queued.contains(id) {
-                    continue;
-                }
-                let _ = self.to_brain(Input::SubagentFailed {
-                    id: id.clone(),
-                    error: e.clone(),
-                });
-                continue;
-            }
-            if plan.queued.contains(id) {
-                // Saved in its record too: a restarted host still starts it.
-                let _ = self.to_brain(Input::SubagentQueued {
-                    id: id.clone(),
-                    launch: crate::state::QueuedLaunch {
-                        task: task.clone(),
-                        cwd: Some(local_dir.display().to_string()),
-                        effort: launch.effort.clone(),
-                        floor: floor.clone(),
-                        harness: None,
-                    },
-                });
-                self.waiting
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(
-                        id.clone(),
-                        Waiting {
-                            spawn: plan.spawn.clone(),
-                            task: task.clone(),
-                            floor: floor.clone(),
-                            launch: launch.clone(),
-                        },
-                    );
-                let cap = plan.limit.map_or_else(
-                    || "a cap".to_owned(),
-                    |cap| {
-                        format!(
-                            "{} subagents are at work, the cap {}",
-                            cap.n(),
-                            cap.source()
-                        )
-                    },
+        // Each task starts on its own thread, a few at once: a session start (the
+        // harness process and its session/new, 1.7-2.8 s with Claude Code) was the
+        // spawn's longest stage, and one after another a two-task spawn took both.
+        // The answer keeps the tasks' order.
+        let start_task = |k: usize| {
+            let (id, task) = (&plan.ids[k], &tasks[k]);
+            let mut started = Vec::new();
+            let mut placed: Vec<(String, Option<String>)> = Vec::new();
+            let mut lines = Vec::new();
+            'task: {
+                let sub_peer = plan.peers.get(k).cloned().flatten();
+                let paired = matches!(
+                    plan.placements[k].target,
+                    crate::place_route::Target::Peer(_)
                 );
-                lines.push(format!(
-                    "- {id}: queued ({cap}; it starts when one finishes; there is no cap by default, `control cap 0` removes this one)"
-                ));
-                continue;
-            }
-            // A paused VM resumes first (B4); a no-op when it runs. A
-            // subagent's own VM is made now (one VM per subagent).
-            let resumed = match (&sub_peer, &self.cloud_vms) {
-                (Some(p), Some(vms)) => {
-                    let began = Instant::now();
-                    let r = if is_agent_peer(p) {
-                        let size = plan
-                            .sizes
-                            .get(k)
-                            .cloned()
-                            .flatten()
-                            .unwrap_or_else(|| size_for(task).to_owned());
-                        vms.provision(p, &size)
-                    } else {
-                        vms.resume(p)
-                    };
-                    (self.log)(&format!(
-                        "cloud: {p} up for {id} in {} ms",
-                        began.elapsed().as_millis()
-                    ));
-                    r
-                }
-                _ => Ok(()),
-            };
-            // Its own VM was not made (over the daily budget, provider
-            // down): it runs here rather than not at all.
-            let mut here_note = String::new();
-            let (sub_peer, sub_cloud, resumed) = match (&resumed, &sub_peer) {
-                (Err(e), Some(p)) if is_agent_peer(p) => {
-                    let _ = self.to_brain(Input::SubagentPlacedHere {
-                        id: id.clone(),
-                        why: e.clone(),
-                    });
-                    here_note = format!(" (on this Mac: its own cloud VM was not made: {e})");
-                    (None, None, Ok(()))
-                }
-                _ => (sub_peer, sub_cloud, resumed),
-            };
-            let task = match &sub_cloud {
-                Some(c) => c.task(id, cwd.as_deref(), task),
-                None => task.clone(),
-            };
-            // On a VM that is up: its own sandbox key, named in its task.
-            let key = match (&resumed, &sub_peer) {
-                (Ok(()), Some(p)) => self.agent_key(p, id),
-                _ => None,
-            };
-            let task = match &key {
-                Some((key_id, note)) => {
-                    let _ = self.to_brain(Input::SubagentAgentKey {
-                        id: id.clone(),
-                        key_id: key_id.clone(),
-                    });
-                    format!("{task}\n\n{note}")
-                }
-                None => task,
-            };
-            let started_one = resumed.and_then(|()| {
-                self.start_one(
-                    &plan.spawn,
-                    id,
-                    &task,
-                    &view,
-                    floor.as_deref(),
-                    if sub_peer.is_some() {
-                        &launch
-                    } else {
-                        &local_launch
-                    },
-                    sub_peer.as_deref(),
-                )
-            });
-            match started_one {
-                Ok(note) => {
-                    started.push(id.clone());
-                    placed.push((id.clone(), sub_peer.clone()));
-                    lines.push(format!("- {id}: {note}{here_note}"));
-                }
-                Err(e) => {
+                let sub_cloud = sub_peer
+                    .as_deref()
+                    .filter(|_| !paired)
+                    .map(|p| self.placement(p));
+                let place_note = format!(" ({})", plan.placements[k].line());
+                if let Some(e) = &refused {
                     (self.log)(&format!("subagent {id} did not start: {e}"));
+                    lines.push(format!("- {id}: did not start ({e}){place_note}"));
+                    if plan.queued.contains(id) {
+                        break 'task;
+                    }
                     let _ = self.to_brain(Input::SubagentFailed {
                         id: id.clone(),
                         error: e.clone(),
                     });
-                    lines.push(format!("- {id}: did not start ({e})"));
+                    break 'task;
+                }
+                if plan.queued.contains(id) {
+                    let (queued_launch, login_note) =
+                        match self.machine_login(local_launch.clone(), &default_harness, None) {
+                            Ok(launch) => launch,
+                            Err(error) => {
+                                let _ = self.to_brain(Input::SubagentFailed {
+                                    id: id.clone(),
+                                    error: error.clone(),
+                                });
+                                lines.push(format!("- {id}: did not start ({error}){place_note}"));
+                                break 'task;
+                            }
+                        };
+                    // Saved in its record too: a restarted host still starts it.
+                    let _ = self.to_brain(Input::SubagentQueued {
+                        id: id.clone(),
+                        launch: crate::state::QueuedLaunch {
+                            task: task.clone(),
+                            cwd: Some(local_dir.display().to_string()),
+                            effort: launch.effort.clone(),
+                            floor: floor.clone(),
+                            harness: Some(queued_launch.harness.clone()),
+                            model: queued_launch.model.clone(),
+                        },
+                    });
+                    self.waiting
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(
+                            id.clone(),
+                            Waiting {
+                                spawn: plan.spawn.clone(),
+                                task: task.clone(),
+                                floor: floor.clone(),
+                                launch: queued_launch,
+                            },
+                        );
+                    let cap = plan.limit.map_or_else(
+                        || "a cap".to_owned(),
+                        |cap| {
+                            format!(
+                                "{} subagents are at work, the cap {}",
+                                cap.n(),
+                                cap.source()
+                            )
+                        },
+                    );
+                    let line_no = plan.queued_ahead
+                        + plan.queued.iter().position(|q| q == id).unwrap_or(0)
+                        + 1;
+                    let how = match plan.limit {
+                        Some(LiveCap::Machine(_) | LiveCap::Busy(_)) => {
+                            "it starts when one finishes or the machine has room; `control cap 0` removes this limit"
+                        }
+                        _ => {
+                            "it starts when one finishes; there is no cap by default, `control cap 0` removes this one"
+                        }
+                    };
+                    lines.push(format!(
+                        "- {id}: queued, #{line_no} in line ({cap}; {how}){place_note}{login_note}"
+                    ));
+                    break 'task;
+                }
+                // A paused VM resumes first (B4); a no-op when it runs. A
+                // subagent's own VM is made now (one VM per subagent).
+                let resumed = match (sub_peer.as_ref().filter(|_| !paired), &self.cloud_vms) {
+                    (Some(p), Some(vms)) => {
+                        let began = Instant::now();
+                        let r = if is_agent_peer(p) {
+                            let size = plan
+                                .sizes
+                                .get(k)
+                                .cloned()
+                                .flatten()
+                                .unwrap_or_else(|| size_for(task).to_owned());
+                            vms.provision(p, &size)
+                        } else {
+                            vms.resume(p)
+                        };
+                        (self.log)(&format!(
+                            "cloud: {p} up for {id} in {} ms",
+                            began.elapsed().as_millis()
+                        ));
+                        r
+                    }
+                    _ => Ok(()),
+                };
+                // Its own VM was not made (over the daily budget, provider
+                // down): it runs here rather than not at all.
+                let mut here_note = place_note;
+                let (sub_peer, sub_cloud, resumed) = match (&resumed, &sub_peer) {
+                    (Err(e), Some(p)) if is_agent_peer(p) => {
+                        let _ = self.to_brain(Input::SubagentPlacedHere {
+                            id: id.clone(),
+                            why: e.clone(),
+                        });
+                        here_note = format!(" (on this Mac: its own cloud VM was not made: {e})");
+                        (None, None, Ok(()))
+                    }
+                    _ => (sub_peer, sub_cloud, resumed),
+                };
+                let task = match &sub_cloud {
+                    Some(c) => c.task(id, cwd.as_deref(), task),
+                    None if paired => {
+                        let instructions = self
+                            .cloud_text
+                            .as_deref()
+                            .or_else(|| self.cloud.as_ref().map(|c| c.instructions.as_str()))
+                            .or(self.settings.claude_md.as_deref())
+                            .unwrap_or(crate::prompt::SUBAGENT);
+                        let repo = cloud_repo(cwd.as_deref());
+                        let folder = match (cwd.as_deref(), repo) {
+                            (Some(asked), Some(repo)) => format!(
+                                "\n\n# Where you run\n\nThe requested folder `{asked}` names repo `{repo}` on the Chief's machine. You start in this paired machine's scratch folder; locate its checkout of that repo before working."
+                            ),
+                            _ => String::new(),
+                        };
+                        format!("{}{folder}\n\n{task}", instructions.trim_end())
+                    }
+                    None => task.clone(),
+                };
+                // On a VM that is up: its own sandbox key, named in its task.
+                let key = match (&resumed, &sub_peer) {
+                    (Ok(()), Some(p)) if !paired => self.agent_key(p, id),
+                    _ => None,
+                };
+                let task = match &key {
+                    Some((key_id, note)) => {
+                        let _ = self.to_brain(Input::SubagentAgentKey {
+                            id: id.clone(),
+                            key_id: key_id.clone(),
+                        });
+                        format!("{task}\n\n{note}")
+                    }
+                    None => task,
+                };
+                let mut sub_launch = if sub_peer.is_some() {
+                    launch.clone()
+                } else {
+                    local_launch.clone()
+                };
+                if paired && sub_peer.is_some() {
+                    // Null cwd asks the paired daemon for a native scratch folder.
+                    sub_launch.cwd = PathBuf::new();
+                    sub_launch.harness = run.harness.clone();
+                    sub_launch.preset = None;
+                    sub_launch.claude_md = None;
+                    sub_launch.model = run.model.clone();
+                } else if sub_peer.is_some() && harness.is_some() {
+                    sub_launch.harness = run.harness.clone();
+                    sub_launch.model = run.model.clone();
+                }
+                // Login status belongs to the chosen machine. A login command
+                // is not a sign-in; unknown catalogs cannot justify a switch.
+                let fallback = sub_cloud
+                    .as_ref()
+                    .filter(|_| !sub_peer.as_deref().is_some_and(is_agent_peer))
+                    .map_or(default_harness.as_str(), |c| c.harness.as_str());
+                let login = self.machine_login(sub_launch, fallback, sub_peer.as_deref());
+                let started_one = resumed.and_then(|()| {
+                    let (sub_launch, login_note) = login?;
+                    here_note.push_str(&login_note);
+                    self.start_one(
+                        &plan.spawn,
+                        id,
+                        &task,
+                        &view,
+                        floor.as_deref(),
+                        &sub_launch,
+                        sub_peer.as_deref(),
+                    )
+                });
+                match started_one {
+                    Ok(note) => {
+                        started.push(id.clone());
+                        placed.push((id.clone(), sub_peer.clone()));
+                        lines.push(format!("- {id}: {note}{here_note}"));
+                    }
+                    Err(e) => {
+                        (self.log)(&format!("subagent {id} did not start: {e}"));
+                        let _ = self.to_brain(Input::SubagentFailed {
+                            id: id.clone(),
+                            error: e.clone(),
+                        });
+                        lines.push(format!("- {id}: did not start ({e}){here_note}"));
+                    }
                 }
             }
+            (started, placed, lines)
+        };
+        for (s, p, l) in in_order(plan.ids.len().min(tasks.len()), START_WORKERS, start_task) {
+            started.extend(s);
+            placed.extend(p);
+            lines.extend(l);
         }
         let head = if started.is_empty() && (plan.queued.is_empty() || refused.is_some()) {
             "No subagent started.".to_owned()
         } else if started.is_empty() {
             format!("Queued {}.", plan.queued.join(", "))
+        } else if plan
+            .placements
+            .iter()
+            .any(|p| matches!(p.target, crate::place_route::Target::Peer(_)))
+        {
+            format!(
+                "Started {}. Each machine is named below.",
+                started.join(", ")
+            )
         } else if placed.iter().any(|(_, p)| p.is_some()) {
             let mut on: Vec<&str> = placed.iter().filter_map(|(_, p)| p.as_deref()).collect();
             on.sort_unstable();
@@ -1564,9 +2334,276 @@ impl Orchestrator for Spawner {
             .map(|n| format!("\nDirectory: {n}."))
             .unwrap_or_default();
         Ok(format!(
-            "{head}{dir_note}\n{}\nTell the user only what these lines say about workspaces. Name a subagent by its id (a1): the user's app shows each id as a link to its chat. Each one's report reaches you as a message, \"[id] report\", when it finishes; never wait or poll for them. tell(id, message) sends one more instructions.",
+            "{}{head}{dir_note}\n{}\nTell the user only what these lines say about workspaces. Write the user text this turn (your reply or send) that says in a line each what you started: Home shows each one only as a chip beside your words, and a spawn turn with no text gets a [no text] note. Name each one by its work (\"the Shift+Enter fix\"), not its id: its chip already links its chat. Each one's report reaches you as a message, \"[id] report\", when it finishes; never wait or poll for them. tell(id, message) sends one more instructions.",
+            routed_note.map(|n| format!("{n}\n")).unwrap_or_default(),
             lines.join("\n")
         ))
+    }
+
+    /// Section 9: the view at spawn time, as the compaction view: the
+    /// same tree merged coarser, 16-32 KB instead of the turn's 64-128 KB
+    /// (acp-chief-issues.md #12). In a turn, at once; outside a turn, after
+    /// settle (settle_view).
+    fn spawn_view(&self) -> Result<String, String> {
+        if self.turn_view().is_none() {
+            self.settle_view()?;
+        }
+        Ok(self.chat.render_compact_view().text)
+    }
+
+    fn fail_starting(&self, plan: &SpawnPlan, error: String) {
+        for id in &plan.ids {
+            let _ = self.to_brain(Input::SubagentFailed {
+                id: id.clone(),
+                error: error.clone(),
+            });
+        }
+    }
+}
+
+impl Orchestrator for Spawner {
+    fn turn_gate(&self, tool: &str, input: &Value) -> Result<(), String> {
+        let (reply, answer) = channel();
+        self.to_brain(Input::TurnGate {
+            tool: tool.to_owned(),
+            input: input.clone(),
+            reply,
+        })?;
+        // No answer fails closed, like the spawn floor.
+        answer
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap_or_else(|_| Err("the Chief host did not answer the turn's tool check".into()))
+    }
+
+    fn spawn(&self, tasks: Vec<String>, cwd: Option<String>) -> Result<String, String> {
+        self.spawn_with_effort(tasks, cwd, None)
+    }
+
+    fn spawn_with_effort(
+        &self,
+        tasks: Vec<String>,
+        cwd: Option<String>,
+        effort: Option<String>,
+    ) -> Result<String, String> {
+        self.spawn_placed(tasks, cwd, effort, None)
+    }
+
+    fn spawn_placed(
+        &self,
+        tasks: Vec<String>,
+        cwd: Option<String>,
+        effort: Option<String>,
+        place: Option<String>,
+    ) -> Result<String, String> {
+        self.spawn_routed(tasks, cwd, effort, place, None)
+    }
+
+    fn spawn_routed(
+        &self,
+        tasks: Vec<String>,
+        cwd: Option<String>,
+        effort: Option<String>,
+        place: Option<String>,
+        harness: Option<String>,
+    ) -> Result<String, String> {
+        self.spawn_with_route(tasks, cwd, effort, place, harness, None)
+    }
+
+    fn spawn_with_route(
+        &self,
+        tasks: Vec<String>,
+        cwd: Option<String>,
+        effort: Option<String>,
+        place: Option<String>,
+        harness: Option<String>,
+        model: Option<String>,
+    ) -> Result<String, String> {
+        // A Direct action (an organize request, or what the person told the Chief to do
+        // itself) never becomes a helper or a workspace (action_lifetime.rs): the Chief does it
+        // in its own turn, and the other tasks start.
+        let (direct, tasks): (Vec<_>, Vec<_>) = tasks
+            .into_iter()
+            .partition(|t| self.lifetime(t).lifetime == crate::action_lifetime::Lifetime::Direct);
+        if !direct.is_empty() {
+            let refused = direct_refusal(&direct, |t| self.lifetime(t).why);
+            self.trace.emit(
+                "subagent.direct",
+                json!({"tasks": direct.len(), "started": tasks.len()}),
+            );
+            if tasks.is_empty() {
+                return Err(refused);
+            }
+            return self
+                .spawn_with_route(tasks, cwd, effort, place, harness, model)
+                .map(|started| format!("{refused}\n{started}"));
+        }
+        let given = |v: Option<String>| v.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        let (mut harness, model) = (given(harness), given(model));
+        let choice = self.engine_choice();
+        let default_harness = choice
+            .subagent_harness
+            .clone()
+            .filter(|h| !self.pinned && !h.trim().is_empty())
+            .unwrap_or_else(|| self.settings.harness.clone());
+        if let Some(h) = harness.as_deref() {
+            self.check_route(&choice, "harness", h)?;
+        }
+        if let Some(m) = model.as_deref() {
+            self.check_route(&choice, "model", m)?;
+        }
+        // The cap holds for the whole spawn, before the picker splits it.
+        if tasks.len() > MAX_TASKS {
+            return Err(format!(
+                "spawn takes at most {MAX_TASKS} tasks; split the work"
+            ));
+        }
+        // The automatic picker (spawn_route.rs): routing on, and the spawn
+        // names no harness or model. A pinned harness never routes.
+        let mut routed_note = None;
+        if harness.is_none()
+            && model.is_none()
+            && !self.pinned
+            && let Some(gateway_harness) = self.gateway.as_ref().and_then(|gateway| {
+                gateway.refresh();
+                match gateway.route_for_subagent(self.families.contains_key("codex")) {
+                    crate::gateway::GatewayRoute::Harness(harness) => Some(harness),
+                    _ => None,
+                }
+            })
+        {
+            routed_note = Some(format!(
+                "Routed to {gateway_harness} (the Claude gateway is unavailable)."
+            ));
+            harness = Some(gateway_harness);
+        }
+        let (harness, model) = if harness.is_none()
+            && model.is_none()
+            && !self.pinned
+            && self.routing_enabled(&choice)
+        {
+            let default = choice
+                .subagent_harness
+                .clone()
+                .filter(|h| !h.trim().is_empty())
+                .unwrap_or_else(|| self.settings.harness.clone());
+            let mut groups: Vec<(Option<crate::spawn_route::Pick>, Vec<usize>)> = Vec::new();
+            for (k, task) in tasks.iter().enumerate() {
+                let p = self.pick_for(task, &default);
+                let key = |p: &Option<crate::spawn_route::Pick>| {
+                    p.as_ref().map(|p| (p.harness.clone(), p.model.clone()))
+                };
+                match groups.iter_mut().find(|(g, _)| key(g) == key(&p)) {
+                    Some((_, ks)) => ks.push(k),
+                    None => groups.push((p, vec![k])),
+                }
+            }
+            if groups.len() > 1 {
+                return self.spawn_groups(groups, &tasks, cwd, effort, place, &default);
+            }
+            match groups.pop().and_then(|(p, _)| p) {
+                Some(p) => {
+                    routed_note = Some(format!("{}.", route_line(&p)));
+                    (Some(p.harness), p.model)
+                }
+                None => (None, None),
+            }
+        } else {
+            (harness, model)
+        };
+        // The person's subagent harness (`--subagent-harness`) for a spawn
+        // that names none, routing on or off; a pinned harness wins.
+        let harness = harness.or_else(|| {
+            choice
+                .subagent_harness
+                .clone()
+                .filter(|h| !self.pinned && !h.trim().is_empty())
+        });
+        if let Some(e) = effort.as_deref()
+            && !crate::tools::EFFORTS.contains(&e)
+        {
+            return Err(format!(
+                "no effort {e}; one of {}",
+                crate::tools::EFFORTS.join(", ")
+            ));
+        }
+        let began = Instant::now();
+        // Off (the default): the view settles before the ids register, and
+        // the spawn answers with the start lines, as before. On: the ids
+        // register first and the worker below settles the view and reports
+        // each start or failure through SubagentStarted/SubagentFailed.
+        let view = if self.background_start {
+            None
+        } else {
+            Some(self.spawn_view()?)
+        };
+        let (reply, answer) = channel();
+        self.to_brain(Input::SpawnRegister {
+            tasks: tasks.clone(),
+            peer: self.cloud.as_ref().map(|c| c.peer.clone()),
+            place,
+            // The pinned subagent may use a different family from the Chief.
+            harness: harness
+                .clone()
+                .or_else(|| self.pinned.then(|| self.settings.harness.clone())),
+            machines: self.machine_table(),
+            taken: self.taken_ids(),
+            reply,
+        })?;
+        let plan = answer
+            .recv()
+            .map_err(|_| "the Chief host is stopping".to_owned())??;
+        if !self.background_start {
+            return self.finish_spawn(
+                tasks,
+                cwd,
+                effort,
+                harness,
+                model,
+                routed_note,
+                default_harness,
+                plan,
+                began,
+                view,
+            );
+        }
+        let status = starting_status(&plan);
+        let worker = self.clone();
+        let plan_for_failure = plan.clone();
+        let plan_on_thread_error = plan.clone();
+        let thread = std::thread::Builder::new()
+            .name(format!("chief-spawn-{}", plan.spawn))
+            .spawn(move || {
+                let result = worker.finish_spawn(
+                    tasks,
+                    cwd,
+                    effort,
+                    harness,
+                    model,
+                    routed_note,
+                    default_harness,
+                    plan,
+                    began,
+                    None,
+                );
+                match result {
+                    Ok(note) => {
+                        (worker.log)(&format!("spawn completed: {note}"));
+                        let _ = worker.to_brain(Input::SpawnStartNote {
+                            text: format!("[spawn {}] {note}", plan_for_failure.spawn),
+                        });
+                    }
+                    Err(error) => {
+                        (worker.log)(&format!("spawn worker failed: {error}"));
+                        worker.fail_starting(&plan_for_failure, error);
+                    }
+                }
+            });
+        if let Err(error) = thread {
+            let error = format!("could not start the spawn worker: {error}");
+            (self.log)(&error);
+            self.fail_starting(&plan_on_thread_error, error);
+        }
+        Ok(status)
     }
 
     fn agent_chat(&self, id: &str, at: u64) -> Result<String, String> {
@@ -1701,9 +2738,75 @@ impl Orchestrator for Spawner {
         Ok(answer)
     }
 
+    fn memory_file(&self, call: crate::tools::MemoryFileCall) -> Result<String, String> {
+        let Some(files) = &self.memory_files else {
+            return Err("this Chief host keeps no memory files".into());
+        };
+        let kind = match &call {
+            crate::tools::MemoryFileCall::Read { .. } => "read",
+            crate::tools::MemoryFileCall::Write { .. } => "write",
+            crate::tools::MemoryFileCall::Forget { .. } => "forget",
+        };
+        let path = match &call {
+            crate::tools::MemoryFileCall::Read { path }
+            | crate::tools::MemoryFileCall::Write { path, .. }
+            | crate::tools::MemoryFileCall::Forget { path } => path.clone(),
+        };
+        // The running turn's trust, asked of the brain without a check of
+        // its own (no refusal is logged or counted).
+        let (reply, owner) = channel();
+        self.to_brain(Input::TurnTrust { reply })?;
+        let trust = match owner.recv_timeout(Duration::from_secs(30)) {
+            Ok(true) => crate::memory_files::Trust::Person,
+            // Another person's turn, or no answer: fail closed.
+            _ => crate::memory_files::Trust::Outside,
+        };
+        let run = format!(
+            "turn:{}:{}",
+            trust.as_str(),
+            chrono::Local::now().format("%Y-%m-%dT%H:%M")
+        );
+        let answer = call.answer(files, &run, trust);
+        if kind != "read" {
+            (self.log)(&format!(
+                "memory_{kind} {path}: {}",
+                answer.as_deref().unwrap_or_else(|e| e)
+            ));
+        }
+        self.trace.emit(
+            "chief.memory_file",
+            serde_json::json!({"op": kind, "path": path, "ok": answer.is_ok()}),
+        );
+        answer
+    }
+
+    fn wake_tool(&self, call: crate::tools::WakeCall) -> Result<String, String> {
+        let (reply, answer) = channel();
+        self.to_brain(Input::WakeTool { call, reply })?;
+        answer
+            .recv()
+            .map_err(|_| "the Chief host is stopping".to_owned())?
+    }
+
     fn sleep(&self, call: crate::tools::SleepCall) -> Result<String, String> {
         let (reply, answer) = channel();
         self.to_brain(Input::Sleep { call, reply })?;
+        answer
+            .recv()
+            .map_err(|_| "the Chief host is stopping".to_owned())?
+    }
+
+    fn automation(&self, call: crate::automations::AutomationCall) -> Result<String, String> {
+        let (reply, answer) = channel();
+        self.to_brain(Input::Automation { call, reply })?;
+        answer
+            .recv()
+            .map_err(|_| "the Chief host is stopping".to_owned())?
+    }
+
+    fn watch(&self, call: crate::tools::WatchCall) -> Result<String, String> {
+        let (reply, answer) = channel();
+        self.to_brain(Input::Watch { call, reply })?;
         answer
             .recv()
             .map_err(|_| "the Chief host is stopping".to_owned())?
@@ -1773,6 +2876,15 @@ pub fn recover_launch(
                     return None;
                 }
                 let input: Value = serde_json::from_str(input).ok()?;
+                // Trimmed, and dropped when empty, as `Call::parse` does.
+                let named = |key: &str| {
+                    input
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                        .map(str::to_owned)
+                };
                 return Some(crate::state::QueuedLaunch {
                     task: input.get("tasks")?.get(k)?.as_str()?.to_owned(),
                     cwd: input.get("cwd").and_then(Value::as_str).map(str::to_owned),
@@ -1781,7 +2893,8 @@ pub fn recover_launch(
                         .and_then(Value::as_str)
                         .map(str::to_owned),
                     floor: None,
-                    harness: None,
+                    harness: named("harness"),
+                    model: named("model"),
                 });
             }
             _ => {}
@@ -1817,6 +2930,7 @@ pub fn answer_fields(answer: &Result<Value, String>) -> Value {
             "usage": crate::fold::answer_usage(v).map(|(u, _)| crate::trace::usage(&u)),
             "cost_usd": crate::turn::answer_cost(v),
             "stop": v.get("stopReason"),
+            "prompt_id": v.get("chief_prompt_id"),
         }),
         Err(e) => json!({"error": crate::trace::prefix(e)}),
     }
@@ -1832,6 +2946,80 @@ fn now_ms() -> u64 {
 mod tests {
     use super::*;
     use optchat_core::Kind;
+
+    /// 12-06: the turns' default harness is not the subagents' family, so
+    /// the brain called a claude-sr2 turn "another family" and the spawn
+    /// asked acpmux for `optchat-sub-<id>-claude`, a preset setup never
+    /// installs (it installs `optchat-sub-<id>` for the subagents' own
+    /// family and `-codex` for the other). The suffix is relative to the
+    /// subagents' default harness, not the turns'.
+    #[test]
+    fn spawn_preset_family_is_relative_to_the_subagent_harness() {
+        use crate::acpmux::Family;
+        let families = BTreeMap::from([
+            ("codex".to_owned(), Family::Codex),
+            ("claude-sr2".to_owned(), Family::Claude),
+            ("claude-sr2-pipe".to_owned(), Family::Claude),
+        ]);
+        let turn = SpawnEngine {
+            harness: "claude-sr2".into(),
+            model: None,
+            effort: None,
+            other_family: Some(Family::Claude),
+        };
+        assert_eq!(preset_family(&families, "claude-sr2-pipe", &turn), None);
+        let codex = SpawnEngine {
+            harness: "codex".into(),
+            other_family: None,
+            ..turn.clone()
+        };
+        assert_eq!(
+            preset_family(&families, "claude-sr2-pipe", &codex),
+            Some(Family::Codex)
+        );
+        let sub = "optchat-sub-6b68ac4a";
+        assert_eq!(
+            preset_family(&families, "claude-sr2-pipe", &codex)
+                .and_then(|f| family_preset(sub, f))
+                .as_deref(),
+            Some("optchat-sub-6b68ac4a-codex")
+        );
+        // Families unknown (a brain made without acpmux's metadata): the
+        // brain's answer stands.
+        assert_eq!(
+            preset_family(&BTreeMap::new(), "claude-sr2-pipe", &turn),
+            Some(Family::Claude)
+        );
+    }
+
+    #[test]
+    fn peer_directory_defaults_to_daemon_scratch_and_keeps_an_explicit_folder() {
+        for asked in [None, Some(""), Some("relative"), Some("/srv/projects")] {
+            let placement = CloudPlacement::from_env(
+                |key| match key {
+                    PEER_ENV => Some("cloud1".into()),
+                    "OPTCHAT_SUBAGENT_PEER_DIR" => asked.map(str::to_owned),
+                    _ => None,
+                },
+                "subagent instructions".into(),
+            )
+            .unwrap();
+            assert_eq!(
+                placement.dir,
+                PathBuf::from(asked.filter(|p| p.starts_with('/')).unwrap_or(""))
+            );
+            let task = placement.task("a7", Some("~/fun/cmux"), "build the web page");
+            if placement.dir.as_os_str().is_empty() {
+                assert!(task.contains("worktree add \"$PWD\"/a7"), "{task}");
+                assert!(
+                    task.contains("then run `git config cmux.land <branch>`"),
+                    "{task}"
+                );
+            } else {
+                assert!(task.contains("worktree add /srv/projects/a7"), "{task}");
+            }
+        }
+    }
 
     #[test]
     fn no_cap_unless_one_is_set() {
@@ -1876,5 +3064,28 @@ mod tests {
             (Kind::Tool, r#"Bash {"command":"ls"}"#.to_owned()),
         ];
         assert_eq!(recover_launch("a9", log.into_iter()), None);
+    }
+
+    #[test]
+    fn spawn_status_is_returned_before_start_events() {
+        let plan = SpawnPlan {
+            spawn: "s1".into(),
+            ids: vec!["a1".into(), "a2".into()],
+            queued: vec!["a2".into()],
+            queued_ahead: 0,
+            limit: None,
+            engine: None,
+            peer: None,
+            peers: vec![None, None],
+            sizes: vec![None, None],
+            placements: Vec::new(),
+        };
+        let started = starting_status(&plan);
+        assert!(
+            started.starts_with("Starting a1, a2. Queued a2 (#1 in line)"),
+            "{started}"
+        );
+        assert!(started.contains("never wait or poll"), "{started}");
+        assert!(!started.contains("Started"));
     }
 }

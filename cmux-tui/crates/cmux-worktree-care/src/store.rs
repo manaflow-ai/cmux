@@ -33,6 +33,9 @@ pub struct Manifest {
     /// Build output dropped with the folder (relative paths).
     pub dropped: Vec<String>,
     pub reason: String,
+    /// The linked checkout was moved intact under parked/<id>/checkout.
+    #[serde(default)]
+    pub parked: bool,
     /// Bytes the disk gained.
     pub freed: u64,
     /// Set once the worktree is back.
@@ -70,6 +73,11 @@ impl Store {
         self.dir.join(format!("{id}.bundle"))
     }
 
+    /// The bounded finished-answer memo shared by every daemon on this host.
+    pub fn finished_path(&self) -> PathBuf {
+        self.dir.join("finished-answers.json")
+    }
+
     pub fn save(&self, manifest: &Manifest) -> Result<(), String> {
         let path = self.manifest_path(&manifest.id);
         let temporary = self.dir.join(format!(".{}.json.tmp", manifest.id));
@@ -91,6 +99,10 @@ impl Store {
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            // The finished-answer memo shares this directory but is not a
+            // manifest. In particular, do not read it here: FinishedMemo
+            // owns its bounded, validated loader.
+            .filter(|path| path.file_name().is_none_or(|name| name != "finished-answers.json"))
             .filter_map(|path| std::fs::read(path).ok())
             .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
             .collect();
@@ -197,6 +209,7 @@ pub(crate) mod care_tests {
             submodules: vec![],
             dropped: vec![],
             reason: "test".into(),
+            parked: false,
             freed: 0,
             restored_ms: None,
         };
@@ -230,7 +243,8 @@ mod tests {
         // A live session registered with the linked cwd still holds the worktree git lists by
         // its real path, so a cleanup pass keeps it.
         std::fs::create_dir_all(&recorded).unwrap();
-        let session = [crate::procs::Process { pid: u32::MAX, cwd: cwd.join("src") }];
+        let session =
+            [crate::procs::Process { pid: u32::MAX, cwd: cwd.join("src"), session_id: None }];
         assert!(crate::procs::inside(&session, &recorded).is_some());
         assert!(crate::procs::inside(&session, &real.join("app/other")).is_none());
         let _ = std::fs::remove_dir_all(&dir);

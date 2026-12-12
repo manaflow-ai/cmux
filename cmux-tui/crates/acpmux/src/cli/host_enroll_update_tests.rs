@@ -3,7 +3,7 @@
 //! timer on a Linux host whose daemon was already running.
 
 use super::*;
-use crate::cli::hosts::RemoteOut;
+use crate::hosts::RemoteOut;
 use anyhow::Result;
 use std::cell::{Cell, RefCell};
 use std::path::Path;
@@ -45,7 +45,7 @@ impl Remote for Host {
         "leo@box.tail"
     }
     fn exec(&self, script: &str, _stdin: Option<&[u8]>) -> Result<RemoteOut> {
-        if let Some(inner) = crate::cli::hosts::unfence(script) {
+        if let Some(inner) = crate::hosts::unfence(script) {
             self.fenced.borrow_mut().push(inner.to_owned());
             assert_eq!(inner, guarded_install_script());
             self.installed.set(true);
@@ -295,8 +295,8 @@ fn an_enabled_timer_acpmux_did_not_write_is_not_counted_or_replaced() {
     let script = probe_script();
     assert!(
         script.contains("FragmentPath")
-            && script.contains(crate::cli::hosts::UPDATE_SERVICE)
-            && script.contains(crate::cli::hosts::UPDATE_TIMER),
+            && script.contains(crate::hosts::UPDATE_SERVICE)
+            && script.contains(crate::hosts::UPDATE_TIMER),
         "own units are told apart by where they load from and their text: {script}"
     );
 }
@@ -321,7 +321,9 @@ fn a_stopped_timer_is_said_and_started() {
     assert!(r.detail.contains("not running"), "{r:?}");
 }
 
-/// The real probe, run by `sh` against a fake `systemctl` in a scratch home.
+/// The real probe, run by `sh` against a fake `systemctl` in a scratch home (unix: modes,
+/// symlinks and a shell).
+#[cfg(unix)]
 mod probe_in_a_shell {
     use super::*;
     use std::fs;
@@ -506,8 +508,7 @@ mod probe_in_a_shell {
         let manager = root.join(u.manager_dir);
         if u.no_sed {
             for tool in ["sed", "tr"] {
-                fs::write(bin.join(tool), "#!/bin/sh\nexit 127\n").unwrap();
-                fs::set_permissions(bin.join(tool), fs::Permissions::from_mode(0o755)).unwrap();
+                crate::test_exec::write_executable(bin.join(tool), "#!/bin/sh\nexit 127\n");
             }
         }
         let loginctl = bin.join("loginctl");
@@ -516,9 +517,10 @@ mod probe_in_a_shell {
         } else {
             "echo yes;; enable-linger) exit 0"
         };
-        fs::write(&loginctl, format!("#!/bin/sh\ncase \"$1\" in show-user) {linger};; esac\n"))
-            .unwrap();
-        fs::set_permissions(&loginctl, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_exec::write_executable(
+            &loginctl,
+            format!("#!/bin/sh\ncase \"$1\" in show-user) {linger};; esac\n"),
+        );
         if let Some(name) = u.dangling {
             std::os::unix::fs::symlink(root.join("nowhere"), units.join(name)).unwrap();
         }
@@ -556,16 +558,16 @@ mod probe_in_a_shell {
         } else {
             format!("printf '%s\\n' '{}'", listed.replace('\n', "' '"))
         };
-        fs::write(&analyze, format!("#!/bin/sh\n{analyzed}\n")).unwrap();
-        fs::set_permissions(&analyze, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_exec::write_executable(&analyze, format!("#!/bin/sh\n{analyzed}\n"));
         let frag = if u.frag == "own" { units.display().to_string() } else { u.frag.into() };
         let fake = format!(
             r#"#!/bin/sh
 [ "$1" = --user ] || exit 2; shift
 case "$1" in
 show-environment) [ {no_manager} = 0 ] || exit 1; [ -z "{manager_xdg}" ] || echo "XDG_CONFIG_HOME={manager_xdg}"; exit 0 ;;
-is-enabled) echo "{enabled}" ;;
+is-enabled) echo "{enabled}"; [ "{enabled}" = enabled ] ;;
 is-active) exit {active} ;;
+daemon-reload | enable) exit 0 ;;
 show) [ "$2" = -p ] && [ "$3" = UnitPath ] && {{ [ "{unit_path}" = FAIL ] && exit 1; echo "{unit_path}"; exit 0; }}
   case "$4" in
   LoadState) echo {load} ;;
@@ -586,8 +588,7 @@ esac
             unit_path = unit_path,
         );
         let systemctl = bin.join("systemctl");
-        fs::write(&systemctl, fake).unwrap();
-        fs::set_permissions(&systemctl, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_exec::write_executable(&systemctl, fake);
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
         let mut sh = Command::new("sh");
         sh.arg("-c").arg(script).env("HOME", &home).env("PATH", path).env_remove("XDG_CONFIG_HOME");
@@ -797,6 +798,23 @@ esac
         fs::remove_dir_all(&dir).unwrap();
         assert!(found.cloud_unknown && !found.cloud, "{found:?}");
         assert!(probe_script().contains("[ -e /etc/cmux ] && [ ! -x /etc/cmux ]"));
+    }
+
+    /// The Cloud VM mark is read through `hosts::cloud_vm_check`, so a Cloud VM
+    /// with no acpmux.service of acpmux's own is `cloud` (cmux moves it) and
+    /// one whose daemon is that unit's gets the timer as any Linux host does
+    /// (a fleet lane host, 2026-10-30). The check itself: `host_update_tests.rs`.
+    #[test]
+    fn a_cloud_vm_is_said_through_the_shared_check() {
+        let dir = std::env::temp_dir().join(format!("acpmux-cloud-mark-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("vm-kind"), "team\n").unwrap();
+        let script = probe_script().replace("/etc/cmux", &dir.display().to_string());
+        let found = parse(&run(NONE, &script).0);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(found.cloud && !found.cloud_unknown, "{found:?}");
+        assert!(probe_script().contains(&hosts::cloud_vm_check()));
+        assert!(probe_script().contains("if [ -n \"$acpmux_cloud\" ]; then echo ACPMUX_AU=cloud"));
     }
 
     /// A unit that is not a regular file (a FIFO, which `cmp` would wait on

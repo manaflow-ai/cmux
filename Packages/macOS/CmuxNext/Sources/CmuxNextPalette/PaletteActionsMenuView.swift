@@ -2,23 +2,34 @@ import AppKit
 import CmuxNextDesign
 import QuartzCore
 
-/// The Cmd-K menu: every command of the selected item on a small glass
-/// popup (`PopupStyle`; the palette's own shadow covers it), filterable by typing. Rebuilt when it opens or its filter changes
-/// (a handful of rows), so it needs no reuse.
+/// The Cmd-K Actions panel, as Yab's (yab-palette-spec.md 7, Raycast's Action Panel): 350 pt wide, corner 18, over
+/// the foot's pill at the card's bottom right. The selected row's title on top (12, muted), then every command of the
+/// row, 36 pt each with its icon, title and keys (↩ on the first), a line where a destructive run starts or ends, and
+/// under a line the filter's row ("Search actions…"), which typing fills. Rebuilt when it opens or its filter
+/// changes (a handful of rows), so it needs no reuse.
 final class PaletteActionsMenuView: NSView {
     var onRun: ((Int) -> Void)?
     /// The pointer moved onto the row at this index: the selection follows it.
     var onHover: ((Int) -> Void)?
+    /// A press off the rows (the filter's row, the title): typing goes on into the filter.
+    var onFocusFilter: (() -> Void)?
 
     /// The panel's material: glass, or opaque under Reduce Transparency.
-    let glass = Glass.makeOverlayPanel(cornerRadius: PopupStyle.standard.cornerRadius)
+    let glass = Glass.makeMenuPanel(cornerRadius: PaletteLayout.actionsMenuCornerRadius)
     private let content = FlippedView()
-    private let title = PaletteText.label(Typography.header, tone: .secondary)
-    private let filter = PaletteText.label(Typography.body, tone: .tertiary)
+    private let title = PaletteText.label(PaletteLayout.headerFont, tone: .secondary)
+    private let filter = PaletteText.label(PaletteLayout.rowFont, tone: .tertiary)
     /// Shown in the one row a filter that matches nothing keeps, instead of a blank row.
-    private let empty = PaletteText.label(Typography.body, tone: .tertiary)
+    private let empty = PaletteText.label(PaletteLayout.rowFont, tone: .secondary)
     private let separator = NSView()
+    /// The filter's caret: the system's insertion point, so it blinks as a text field's does. It stands after the
+    /// typed text, or before the placeholder when nothing is typed. Typing reaches the filter through the palette's
+    /// keys (`PaletteKeyMap`), so the panel draws the caret the search field would.
+    private let caret = NSTextInsertionIndicator()
+    private var filterText = ""
     private var rowViews: [PaletteMenuRow] = []
+    /// The lines between a destructive run and the rows around it, each under the row index it follows.
+    private var groupLines: [(after: Int, view: NSView)] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -26,45 +37,75 @@ final class PaletteActionsMenuView: NSView {
         glass.translatesAutoresizingMaskIntoConstraints = true
         glass.contentView.addSubview(content)
         separator.wantsLayer = true
-        empty.stringValue = PaletteStrings.noResults
-        [title, separator, filter, empty].forEach(content.addSubview)
+        empty.stringValue = PaletteStrings.noActions
+        caret.displayMode = .automatic
+        [title, separator, filter, empty, caret].forEach(content.addSubview)
         addSubview(glass)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// The corner the menu grows from: its bottom trailing corner, above the
-    /// footer's "Actions ⇥" (layer coordinates, origin at the bottom left).
+    /// The corner the panel grows from: its bottom trailing corner, over the foot's pill
+    /// (layer coordinates, origin at the bottom left).
     var scalePivot: CGPoint { CGPoint(x: bounds.width, y: 0) }
 
-    /// The menu's contents scaled about `scalePivot`, for its layer's
+    /// The panel's contents scaled about `scalePivot`, for its layer's
     /// `sublayerTransform`.
     func scaled(_ scale: CGFloat) -> CATransform3D {
         guard let layer else { return CATransform3DIdentity }
         return Motion.scale(scale, about: scalePivot, in: layer)
     }
 
-    /// Height the menu wants for `state`.
-    static func height(for state: PaletteActionsMenuState) -> CGFloat {
-        let rows = CGFloat(max(1, state.visibleCommands.count))
-        return Metrics.space4 + PaletteLayout.headerRowHeight + rows * PaletteLayout.actionsMenuRowHeight
-            + Metrics.space2 + Metrics.dividerThickness + PaletteLayout.actionsMenuRowHeight
+    /// The row indexes after which a line divides a destructive run from the rows around it.
+    static func groupBreaks(_ commands: [PaletteCommand]) -> [Int] {
+        guard commands.count > 1 else { return [] }
+        return (0..<(commands.count - 1)).filter { commands[$0].isDestructive != commands[$0 + 1].isDestructive }
     }
 
-    func update(_ state: PaletteActionsMenuState, alternateID: String?) {
+    /// One group line's room: 4 above, the line, 4 below.
+    static var groupLineHeight: CGFloat { PaletteLayout.actionsMenuDividerPadding * 2 + Metrics.dividerThickness }
+
+    /// Height the panel wants for `state`.
+    static func height(for state: PaletteActionsMenuState) -> CGFloat {
+        let commands = state.visibleCommands
+        let rows = CGFloat(max(1, commands.count))
+        return PaletteLayout.actionsMenuSubjectHeight + rows * PaletteLayout.actionsMenuRowHeight
+            + CGFloat(groupBreaks(commands).count) * groupLineHeight
+            + PaletteLayout.actionsMenuDividerPadding + Metrics.dividerThickness + PaletteLayout.actionsMenuSearchHeight
+    }
+
+    /// `alternateID`: the row's Cmd-Return command, `closeID`: its Cmd-W command; each shows its keys.
+    func update(_ state: PaletteActionsMenuState, alternateID: String?, closeID: String? = nil) {
         title.stringValue = state.itemTitle
         filter.stringValue = state.filter.isEmpty ? PaletteStrings.searchActionsPlaceholder : state.filter
         filter.tone = state.filter.isEmpty ? .tertiary : .primary
+        filterText = state.filter
         rowViews.forEach { $0.removeFromSuperview() }
-        empty.isHidden = !state.visibleCommands.isEmpty
-        rowViews = state.visibleCommands.enumerated().map { index, command in
-            let keycaps: [String]? = index == 0 && state.filter.isEmpty ? ["↩"] : (command.id == alternateID ? ["⌘", "↩"] : nil)
+        groupLines.forEach { $0.view.removeFromSuperview() }
+        let commands = state.visibleCommands
+        empty.isHidden = !commands.isEmpty
+        rowViews = commands.enumerated().map { index, command in
+            let keycaps: [String]? = if index == 0 && state.filter.isEmpty {
+                ["↩"]
+            } else if command.id == alternateID {
+                ["⌘", "↩"]
+            } else if command.id == closeID {
+                ["⌘", "W"]
+            } else {
+                nil
+            }
             let row = PaletteMenuRow(command: command, keycaps: keycaps, isSelected: index == state.selectedIndex)
             row.onPress = { [weak self] event in self?.track(event) }
             row.onHover = { [weak self] in self?.onHover?(index) }
             content.addSubview(row)
             return row
+        }
+        groupLines = Self.groupBreaks(commands).map { index in
+            let line = NSView()
+            line.wantsLayer = true
+            content.addSubview(line)
+            return (after: index, view: line)
         }
         needsLayout = true
     }
@@ -72,28 +113,49 @@ final class PaletteActionsMenuView: NSView {
     override func layout() {
         super.layout()
         glass.frame = bounds
+        glass.cornerRadius = PaletteLayout.actionsMenuCornerRadius
         content.frame = CGRect(origin: .zero, size: glass.bounds.size)
-        let inset = Metrics.space2
+        // The list's side padding (8) and a row's own (8): text and icons 16 from the panel's edge.
+        let inset = PaletteLayout.listInset
         let padding = PaletteLayout.horizontalPadding
-        var y = Metrics.space4
+        let rowHeight = PaletteLayout.actionsMenuRowHeight
+        let titleInset = PaletteText.textInset(title)
         let titleHeight = PaletteText.height(title)
-        title.frame = content.pixelAligned(NSRect(x: padding, y: y, width: bounds.width - 2 * padding, height: titleHeight))
-        y = Metrics.space4 + PaletteLayout.headerRowHeight
+        title.frame = content.pixelAligned(NSRect(x: padding - titleInset, y: PaletteLayout.actionsMenuSubjectTop,
+                                                  width: bounds.width - 2 * padding + titleInset * 2, height: titleHeight))
+        var y = PaletteLayout.actionsMenuSubjectHeight
         let emptyHeight = PaletteText.height(empty)
-        empty.frame = content.pixelAligned(NSRect(x: padding, y: y + (PaletteLayout.actionsMenuRowHeight - emptyHeight) / 2,
-                                                  width: bounds.width - 2 * padding, height: emptyHeight))
-        if rowViews.isEmpty { y += PaletteLayout.actionsMenuRowHeight }
-        for row in rowViews {
-            row.frame = NSRect(x: inset, y: y, width: bounds.width - 2 * inset, height: PaletteLayout.actionsMenuRowHeight)
-            y += PaletteLayout.actionsMenuRowHeight
+        let emptyInset = PaletteText.textInset(empty)
+        empty.frame = content.pixelAligned(NSRect(x: padding - emptyInset, y: y + (rowHeight - emptyHeight) / 2,
+                                                  width: bounds.width - 2 * padding + emptyInset * 2, height: emptyHeight))
+        if rowViews.isEmpty { y += rowHeight }
+        let lineHeight = Self.groupLineHeight
+        for (index, row) in rowViews.enumerated() {
+            row.frame = NSRect(x: inset, y: y, width: bounds.width - 2 * inset, height: rowHeight)
+            y += rowHeight
+            if let line = groupLines.first(where: { $0.after == index })?.view {
+                line.frame = NSRect(x: inset, y: y + PaletteLayout.actionsMenuDividerPadding, width: bounds.width - 2 * inset,
+                                    height: Metrics.dividerThickness)
+                y += lineHeight
+            }
         }
-        y += Metrics.space2
+        y += PaletteLayout.actionsMenuDividerPadding
         separator.frame = NSRect(x: 0, y: y, width: bounds.width, height: Metrics.dividerThickness)
         applyColors()
         y += Metrics.dividerThickness
         let filterHeight = PaletteText.height(filter)
-        filter.frame = content.pixelAligned(NSRect(x: padding, y: y + (PaletteLayout.actionsMenuRowHeight - filterHeight) / 2,
-                                                   width: bounds.width - 2 * padding, height: filterHeight))
+        let filterInset = PaletteText.textInset(filter)
+        filter.frame = content.pixelAligned(NSRect(x: padding - filterInset, y: y + (PaletteLayout.actionsMenuSearchHeight - filterHeight) / 2,
+                                                   width: bounds.width - 2 * padding + filterInset * 2, height: filterHeight))
+        let font = filter.font ?? PaletteLayout.rowFont
+        let typed = filterText.isEmpty ? 0 : ceil((filterText as NSString).size(withAttributes: [.font: font]).width)
+        let caretHeight = ceil(font.ascender - font.descender)
+        caret.frame = content.pixelAligned(NSRect(x: padding + typed - 1, y: filter.frame.midY - caretHeight / 2,
+                                                  width: 2, height: caretHeight))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onFocusFilter?()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -115,29 +177,37 @@ final class PaletteActionsMenuView: NSView {
     private func applyColors() {
         performWithTheme {
             glass.applyTheme()
+            // Yab's seam (ink 0.08): the theme's separator.
             separator.layer?.backgroundColor = Palette.separator.cgColor
+            caret.color = Palette.caret
+            groupLines.forEach { $0.view.layer?.backgroundColor = Palette.separator.cgColor }
         }
     }
 }
 
-/// One command row in the Actions menu.
+/// One command row in the Actions panel: 36 pt, its icon (a 16 pt glyph in the ink) 8 in, its title 12 after it,
+/// its keys at the right end with at least 16 before them; the selected one on the selection fill, corner 10. A
+/// destructive command draws in the theme's danger red.
 final class PaletteMenuRow: NSView {
     var onPress: ((NSEvent) -> Void)?
     var onHover: (() -> Void)?
     private let icon = NSImageView()
-    private let label = PaletteText.label(Typography.body)
+    private let label = PaletteText.label(PaletteLayout.rowFont, tone: nil)
     private let keys = PaletteKeycapsView()
     private let isSelected: Bool
-    /// Whether the row's label is the quiet (destructive) tone; its icon takes the same ink.
-    private let isQuiet: Bool
+    private let isDestructive: Bool
+    private let cornerRadius: CGFloat?
 
-    init(command: PaletteCommand, keycaps: [String]?, isSelected: Bool) {
+    init(command: PaletteCommand, keycaps: [String]?, isSelected: Bool, cornerRadius: CGFloat? = nil) {
         self.isSelected = isSelected
-        isQuiet = command.isDestructive
+        isDestructive = command.isDestructive
+        self.cornerRadius = cornerRadius
         super.init(frame: .zero)
-        icon.image = PaletteText.symbol(command.symbol ?? "command", size: Metrics.smallIconSize)
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+        icon.image = PaletteText.symbol(command.symbol ?? "command", size: PaletteLayout.menuSymbolPointSize)
+        icon.imageScaling = .scaleProportionallyDown
         label.stringValue = command.title
-        label.tone = command.isDestructive ? .secondary : .primary
         keys.keycaps = keycaps ?? []
         keys.isHidden = keycaps == nil
         [icon, label, keys].forEach(addSubview)
@@ -167,13 +237,7 @@ final class PaletteMenuRow: NSView {
         onHover?()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard isSelected else { return }
-        performWithTheme {
-            Palette.selectionFill.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: PaletteLayout.rowCornerRadius, yRadius: PaletteLayout.rowCornerRadius).fill()
-        }
-    }
+    override func draw(_ dirtyRect: NSRect) {}
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -186,26 +250,33 @@ final class PaletteMenuRow: NSView {
     }
 
     private func applyColors() {
-        // The icon takes its label's ink, as a native menu row's does (user 2026-10-21: menu
-        // icons "should be whiter").
-        performWithTheme { icon.contentTintColor = isQuiet ? Palette.textSecondary : Palette.textPrimary }
+        // The icon takes its label's ink, as a native menu row's does.
+        performWithTheme {
+            let ink = isDestructive ? Palette.danger : Palette.textPrimary
+            icon.contentTintColor = ink
+            label.textColor = ink
+            layer?.backgroundColor = isSelected ? Palette.selectionFill.cgColor : nil
+        }
     }
 
     override func layout() {
         super.layout()
-        let padding = Metrics.space4
-        let box = PaletteLayout.iconBox
-        icon.frame = NSRect(x: padding, y: (bounds.height - box) / 2, width: box, height: box)
+        let maxRadius = min(bounds.width, bounds.height) / 2
+        layer?.cornerRadius = min(cornerRadius ?? PaletteLayout.actionsMenuRowCornerRadius, maxRadius)
+        let padding = PaletteLayout.listInset
+        let glyph = PaletteLayout.actionsMenuGlyph
+        icon.frame = pixelAligned(NSRect(x: padding, y: (bounds.height - glyph) / 2, width: glyph, height: glyph))
         var right = bounds.maxX - padding
         if !keys.isHidden {
             let size = keys.intrinsicContentSize
             right -= size.width
             keys.frame = pixelAligned(NSRect(x: right, y: (bounds.height - size.height) / 2, width: size.width, height: size.height))
-            right -= Metrics.space4
+            right -= PaletteLayout.actionsMenuSpacer
         }
-        let x = icon.frame.maxX + Metrics.space4
+        let inset = PaletteText.textInset(label)
+        let x = icon.frame.maxX + PaletteLayout.iconGap
         let height = PaletteText.height(label)
-        label.frame = pixelAligned(NSRect(x: x, y: (bounds.height - height) / 2, width: max(0, right - x), height: height))
+        label.frame = pixelAligned(NSRect(x: x - inset, y: (bounds.height - height) / 2, width: max(0, right - x + inset * 2), height: height))
     }
 }
 

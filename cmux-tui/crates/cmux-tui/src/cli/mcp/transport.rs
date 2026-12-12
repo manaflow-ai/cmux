@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use super::super::GlobalArgs;
 use super::super::command::{RequestPlan, ResponseView, WireOperation, random_prefixed};
 use super::super::{app, resolve, wire};
+use cmux_json::JsonSet as _;
 
 /// How a request that did not succeed ended: the owner rejected it, it
 /// never reached the owner, or it may have reached the owner and its
@@ -46,7 +47,7 @@ pub(in crate::cli) struct CallFailure {
 }
 
 impl CallFailure {
-    pub(super) fn local(kind: FailureKind, code: &str, message: impl Into<String>) -> Self {
+    pub(in crate::cli) fn local(kind: FailureKind, code: &str, message: impl Into<String>) -> Self {
         Self {
             kind,
             error: json!({
@@ -107,6 +108,15 @@ pub(super) fn resource(
         })?;
     let _ = stream.set_read_timeout(Some(wire::SERVER_PREFLIGHT_TIMEOUT));
     let mut reader = BufReader::new(stream);
+    super::super::tab_capabilities::negotiate(&mut reader).map_err(|failure| match failure {
+        // A local error in the resource shape (a server of another protocol) keeps its code.
+        resolve::Failure::Resource(error) | resolve::Failure::Local { error, .. } => {
+            CallFailure { kind: NotRun, error, idempotency_key: key.clone() }
+        }
+        resolve::Failure::Transport(message) => fail(NotRun, "transport.failed", message),
+        resolve::Failure::Refused => fail(NotRun, "session.busy", "session is busy".into()),
+        _ => fail(NotRun, "transport.failed", "client capability negotiation failed".into()),
+    })?;
     if !prefixes.is_empty() {
         let params = plan.params.as_object_mut().expect("validated params object");
         let route = ["machine", "session"]
@@ -133,6 +143,7 @@ pub(super) fn resource(
                 resolve::Failure::Resource(error) => {
                     CallFailure { kind: NotRun, error, idempotency_key: key.clone() }
                 }
+                resolve::Failure::Refused => fail(NotRun, "session.busy", "session is busy".into()),
                 _ => fail(NotRun, "transport.failed", "lookup failed".into()),
             })?;
             let id = unique_prefix(&prefix.field, &value, &records).map_err(|error| {
@@ -140,7 +151,7 @@ pub(super) fn resource(
             })?;
             params.insert(prefix.field.clone(), Value::String(id));
         }
-        request["params"] = plan.params.clone();
+        request.set("params", plan.params.clone());
     }
     // A browser tab in a session a cmux app owns is the app's to render
     // (frontend_browser.rs), as the CLI's `tab create browser` does.
@@ -154,6 +165,10 @@ pub(super) fn resource(
     ) {
         return opened.map_err(|failure| app_open_failure(failure, key.as_deref()));
     }
+    // A create from an agent session names it (`created_by_stamp.rs`); against an older
+    // daemon, only the `created_by` it takes, as `cmux workspace create` sends.
+    wire::stamp_created_by(&mut request);
+    wire::drop_unsupported_created_by(&mut reader, &socket, &mut request);
     super::super::launch_credential::attach(&mut reader, &socket, &mut request);
     let encoded = resolve::encode_request_bytes(&request)
         .map_err(|message| fail(NotRun, "validation.invalid", message))?;
@@ -161,9 +176,12 @@ pub(super) fn resource(
     // Once sent, a mutation's outcome is unknown until it answers; a read
     // changed nothing either way.
     let sent = if plan.operation.class() == OperationClass::Mutation { InProgress } else { NotRun };
-    resolve::send(&mut reader, &encoded)
-        .map_err(|message| fail(sent, "transport.failed", message))?;
-    match resolve::read_response(&mut reader, &request_id) {
+    resolve::send_request(&mut reader, &encoded).map_err(|failure| match failure {
+        resolve::Failure::Refused => fail(sent, "session.busy", "session is busy".into()),
+        resolve::Failure::Transport(message) => fail(sent, "transport.failed", message),
+        _ => fail(sent, "transport.failed", "request could not be sent".into()),
+    })?;
+    match resolve::read_response(&mut reader, &request_id).map_err(resolve::response_failure) {
         Ok(Ok(result)) => Ok(result),
         Ok(Err(error)) => {
             // A browser the cmux app draws: the app runs the verb
@@ -178,9 +196,23 @@ pub(super) fn resource(
                     idempotency_key: key.clone(),
                 });
             }
+            // An older daemon refuses an operation it does not know as a
+            // bare envelope error: name it and the upgrade, as the CLI does.
+            let error = match &plan.operation {
+                WireOperation::Typed(operation) => super::super::older_daemon::replace(
+                    &mut reader,
+                    &error,
+                    operation.wire_name(),
+                    Some(socket.as_path()),
+                )
+                .unwrap_or(error),
+                _ => error,
+            };
             Err(CallFailure { kind: Rejected, error, idempotency_key: key.clone() })
         }
-        Err(message) => Err(fail(sent, "transport.failed", message)),
+        Err(resolve::Failure::Refused) => Err(fail(sent, "session.busy", "session is busy".into())),
+        Err(resolve::Failure::Transport(message)) => Err(fail(sent, "transport.failed", message)),
+        Err(_) => Err(fail(sent, "transport.failed", "request failed".into())),
     }
 }
 
@@ -207,9 +239,10 @@ pub(super) fn session_events(
         stream: true,
         resolve: Vec::new(),
         view: ResponseView::Full,
+        filter: Default::default(),
     };
     if let Some(cursor) = cursor {
-        plan.params["cursor"] = cursor.clone();
+        plan.params.set("cursor", cursor.clone());
     }
     resolve::apply_global_route(global, &mut plan)
         .map_err(|error| local("usage.invalid", error.into()))?;
@@ -223,10 +256,31 @@ pub(super) fn session_events(
             let message = format!("cannot connect to session socket {}: {error}", socket.display());
             local("transport.unavailable", message)
         })?;
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Ok(());
+    }
+    let _ = stream.set_read_timeout(Some(left.min(wire::SERVER_PREFLIGHT_TIMEOUT)));
     let mut reader = BufReader::new(stream);
+    let negotiated = super::super::tab_capabilities::negotiate(&mut reader);
+    if Instant::now() >= deadline {
+        return Ok(());
+    }
+    negotiated.map_err(|failure| match failure {
+        resolve::Failure::Resource(error) | resolve::Failure::Local { error, .. } => {
+            CallFailure { kind: NotRun, error, idempotency_key: None }
+        }
+        resolve::Failure::Transport(message) => local("transport.failed", message),
+        resolve::Failure::Refused => local("session.busy", "session is busy".into()),
+        _ => local("transport.failed", "client capability negotiation failed".into()),
+    })?;
     let encoded = resolve::encode_request_bytes(&request)
         .map_err(|message| local("validation.invalid", message))?;
-    resolve::send(&mut reader, &encoded).map_err(|message| local("transport.failed", message))?;
+    resolve::send_request(&mut reader, &encoded).map_err(|failure| match failure {
+        resolve::Failure::Refused => local("session.busy", "session is busy".into()),
+        resolve::Failure::Transport(message) => local("transport.failed", message),
+        _ => local("transport.failed", "request could not be sent".into()),
+    })?;
     let mut opened = false;
     let mut line = Vec::new();
     loop {
@@ -295,6 +349,10 @@ fn app_open_failure(failure: resolve::Failure, key: Option<&str>) -> CallFailure
             InProgress,
             json!({"code": "transport.failed", "message": message, "details": {}, "retryable": true}),
         ),
+        resolve::Failure::Refused => (
+            NotRun,
+            json!({"code": "session.busy", "message": "session is busy", "details": {}, "retryable": true}),
+        ),
         resolve::Failure::AppAction { action, .. } => (
             NotRun,
             json!({"code": "app.unreachable", "message": format!("{action} is an app action"), "details": {}, "retryable": false}),
@@ -326,7 +384,8 @@ pub(super) fn app_method(
         None
     };
     let failure = |kind, error| CallFailure { kind, error, idempotency_key: key.clone() };
-    match app::request_with_retry(&mut stream, method, &params, timeout) {
+    // The tool call's own budget, not the 30 s a person's command waits: the MCP client times the call out.
+    match app::request_with_retry_within(&mut stream, method, &params, timeout) {
         Ok(Ok(result)) => Ok(result),
         Ok(Err(error)) => Err(failure(FailureKind::Rejected, error)),
         // Once sent, a change's outcome is unknown; a read changed nothing.
@@ -368,30 +427,77 @@ pub(super) fn watch_app_events(
     Ok(())
 }
 
-/// The browser host's listener (`cmux-browser-host`'s `default_socket_path`):
-/// `CMUX_BROWSER_HOST_SOCKET`, else `$XDG_RUNTIME_DIR/cmux/browser-host.sock`,
-/// else `$TMPDIR/cmux-<uid>/browser-host.sock`.
+/// The browser host this server's calls go to: one rule with every client
+/// (`cmux_tui_platform::browser_host_socket`): the host of the daemon this
+/// server belongs to (`CMUX_TUI_SOCKET`, a Chief's link followed), which the
+/// app's provider dials, so `engine: "cef"` sessions reach the app's tabs.
+/// A Chief's daemon link that is gone while its app runs (the app
+/// republishes it later) falls back to the host of this build's own app
+/// daemon, never to a host no app is connected to.
 pub(super) fn browser_host_socket() -> std::path::PathBuf {
-    let env = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    if let Some(path) = env("CMUX_BROWSER_HOST_SOCKET") {
-        return path.into();
+    use cmux_tui_platform::browser_host_socket as host;
+    let (socket, source) = host::resolve_current();
+    // Only a link (a Chief's): a plain daemon socket that is gone is that
+    // daemon's end, not an app to stand in for.
+    let link_gone = matches!(&source, host::Source::Daemon(daemon)
+        if std::fs::symlink_metadata(daemon).is_ok_and(|m| m.file_type().is_symlink())
+            && !host::daemon_target(daemon).exists());
+    if link_gone && let Some(own) = own_app_host().filter(|own| own.exists()) {
+        return own;
     }
-    let base = match env("XDG_RUNTIME_DIR") {
-        Some(dir) => std::path::PathBuf::from(dir).join("cmux"),
-        // SAFETY: getuid(2) has no failure modes or memory effects.
-        None => std::env::temp_dir().join(format!("cmux-{}", unsafe { libc::getuid() })),
-    };
-    base.join("browser-host.sock")
+    socket
 }
 
-/// `params` with the server's own terminal (`CMUX_TUI_TERMINAL_ID`) on the
-/// operations that can open a session, so the app draws the session's lease
-/// in that agent's presence colour. Display only; the agent cannot name it.
+/// The browser host of the app daemon of the build this `cmux` belongs to.
+fn own_app_host() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let exe = std::env::current_exe().ok();
+        let identity = crate::app_identity::AppIdentity::detect(
+            |key| std::env::var(key).ok(),
+            exe.as_deref(),
+        )?;
+        let daemon = crate::app_identity::app_daemon_socket(&identity)?;
+        Some(cmux_tui_platform::browser_host_socket::for_daemon(&daemon))
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+/// The host's `engine_unavailable` refusal, with where this call went and the
+/// background routes that do work. An agent that read only "the cmux app is
+/// not connected" switched the person's window to its workspace and drove it
+/// with Computer Use (2026-12-04, the Slack-zip session).
+pub(super) fn with_route_hint(mut error: Value, socket: &std::path::Path) -> Value {
+    let Some(message) = error.get("message").and_then(Value::as_str) else { return error };
+    if !message.starts_with("engine_unavailable") {
+        return error;
+    }
+    let hint = format!(
+        "{message}. This call reached the browser host at {}. The app's own tabs are driven in the \
+         background: `cmux browser <tab_id> snapshot|click|type|upload ...`, or this tool once the \
+         app's host answers. Never switch the person's window or use Computer Use on cmux to reach a \
+         cmux tab; report the error instead.",
+        socket.display()
+    );
+    if let Some(fields) = error.as_object_mut() {
+        fields.insert("message".to_owned(), Value::String(hint));
+    }
+    error
+}
+
+/// `params` with the server's own terminal (`CMUX_TUI_TERMINAL_ID`) and
+/// workspace (`CMUX_WORKSPACE_ID`) on the operations that can open a
+/// session, so the app draws the session's lease in that agent's presence
+/// colour and opens its tabs in the agent's own workspace, never the focused
+/// one. The agent cannot name either.
 fn with_caller_terminal(method: &str, mut params: Value) -> Value {
     let opens = matches!(method, "browser.repl.open" | "browser.repl.eval" | "browser.repl.reset");
-    let terminal = std::env::var("CMUX_TUI_TERMINAL_ID").ok().filter(|id| !id.is_empty());
-    if let (true, Some(terminal), Some(fields)) = (opens, terminal, params.as_object_mut()) {
-        fields.insert("terminal".into(), Value::String(terminal));
+    let Some(fields) = params.as_object_mut().filter(|_| opens) else { return params };
+    for (key, name) in [("terminal", "CMUX_TUI_TERMINAL_ID"), ("workspace", "CMUX_WORKSPACE_ID")] {
+        if let Some(value) = std::env::var(name).ok().filter(|id| !id.is_empty()) {
+            fields.insert(key.into(), Value::String(value));
+        }
     }
     params
 }
@@ -442,7 +548,7 @@ pub(super) fn browser_host(
         if let Some(error) = reply.get("error").filter(|error| !error.is_null()) {
             return Err(CallFailure {
                 kind: FailureKind::Rejected,
-                error: error.clone(),
+                error: with_route_hint(error.clone(), &socket),
                 idempotency_key: None,
             });
         }
@@ -488,32 +594,9 @@ fn unique_prefix(field: &str, prefix: &str, records: &Value) -> Result<String, V
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "transport_tests.rs"]
+mod tests;
 
-    #[test]
-    fn an_id_prefix_resolves_only_when_unique() {
-        let records = json!([
-            {"id": "ws_1a2b0000000000000000000000000000"},
-            {"id": "ws_1a2c0000000000000000000000000000"},
-            {"id": "ws_9f000000000000000000000000000000"},
-        ]);
-        assert_eq!(
-            unique_prefix("workspace", "ws_9", &records).ok().as_deref(),
-            Some("ws_9f000000000000000000000000000000")
-        );
-        let ambiguous = unique_prefix("workspace", "ws_1a", &records).unwrap_err();
-        assert_eq!(ambiguous["code"], "selector.ambiguous");
-        assert_eq!(ambiguous["details"]["candidates"].as_array().map(Vec::len), Some(2));
-        let missing = unique_prefix("workspace", "ws_77", &records).unwrap_err();
-        assert_eq!(missing["code"], "selector.not_found");
-    }
-
-    #[test]
-    fn a_partial_id_has_fewer_than_32_hex_digits() {
-        assert!(is_partial_id("ws_1a", "ws"));
-        assert!(!is_partial_id("ws_0123456789abcdef0123456789abcdef", "ws"));
-        assert!(!is_partial_id("ws_", "ws"));
-        assert!(!is_partial_id("ws_XY", "ws"));
-    }
-}
+#[cfg(all(test, unix))]
+#[path = "transport_capabilities_tests.rs"]
+mod capabilities_tests;

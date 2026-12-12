@@ -63,6 +63,27 @@ struct AgentPaneGitWorktreeTests {
         #expect(sent.calls.first?.1 == AcpmuxPathPolicy.canonical(folder))
     }
 
+    /// cmux#76281: the worktree New Worktree made on the click is a root of the pane, so the chat the page then starts
+    /// there passes the folder check with no second click (every harness was refused "outside the folders this pane
+    /// may use"). A worktree root the host does not make (gone, or the home folder) is never granted.
+    @Test func theMadeWorktreeIsARootOnTheSameClick() async throws {
+        let (model, _, folder) = try Self.rig()
+        let worktree = folder + "-worktrees/fix-login"
+        try FileManager.default.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: folder + "-worktrees") }
+        model.onGitWrite = { _, _ in Data(#"{"value":{"root":"\#(worktree)","branch":"cmux/fix-login"},"replayed":false}"#.utf8) }
+        model.transport.gestures.record()
+        let reply = await model.respond(to: Self.request(["cwd": folder, "idempotency_key": "k1"]))
+        #expect(reply["ok"] as? Bool == true, "\(reply)")
+        #expect(model.transport.addedRoots.contains(try #require(AcpmuxPathPolicy.canonical(worktree))))
+        // The home folder named as a worktree root is never granted.
+        let home = try #require(model.transport.homeFolder)
+        model.onGitWrite = { _, _ in Data(#"{"value":{"root":"\#(home)","branch":"b"},"replayed":false}"#.utf8) }
+        model.transport.gestures.record()
+        _ = await model.respond(to: Self.request(["cwd": folder, "idempotency_key": "k2"]))
+        #expect(!model.transport.addedRoots.contains(AcpmuxPathPolicy.canonical(home) ?? home))
+    }
+
     /// Page script alone makes no worktree.
     @Test func withoutAClickNothingRuns() async throws {
         let (model, sent, folder) = try Self.rig()
@@ -86,6 +107,32 @@ struct AgentPaneGitWorktreeTests {
         let remote = await model.respond(to: Self.request(["cwd": folder, "idempotency_key": "k1"]))
         #expect(remote["ok"] as? Bool == false)
         #expect(sent.calls.isEmpty)
+    }
+
+    /// A new Cloud or SSH chat (cmuxterm-hq#7856): New Worktree runs on that chat's machine,
+    /// through its daemon's link, in the folder as that machine names it. This Mac's disk is
+    /// never read (the folder exists only there), and a link that is this Mac's makes nothing.
+    @Test func aRemoteChatsWorktreeIsMadeOnItsMachine() async throws {
+        let (model, sent, _) = try Self.rig()
+        let vmFolder = "/home/cmux/work/app-\(UUID().uuidString)"
+        model.remoteChat = true
+        model.gitWritesHere = { true }
+        model.gitWritesOnChatMachine = { false }
+        model.transport.gestures.record()
+        let here = await model.respond(to: Self.request(["cwd": vmFolder, "idempotency_key": "k1"]))
+        #expect(here["ok"] as? Bool == false)
+        #expect(sent.calls.isEmpty)
+        model.gitWritesOnChatMachine = { true }
+        model.transport.gestures.record()
+        let reply = await model.respond(to: Self.request(["cwd": vmFolder, "idempotency_key": "k2"]))
+        #expect(reply["ok"] as? Bool == true, "\(reply)")
+        #expect(sent.calls.count == 1)
+        #expect(sent.calls.first?.0 == .worktree(cwd: vmFolder, name: nil, key: "k2"))
+        #expect(sent.calls.first?.1 == vmFolder)
+        // Page script alone makes none there either.
+        let unclicked = await model.respond(to: Self.request(["cwd": vmFolder, "idempotency_key": "k3"]))
+        #expect(unclicked["ok"] as? Bool == false)
+        #expect(sent.calls.count == 1)
     }
 
     /// The chat's session lives in a worktree of this Mac.

@@ -70,17 +70,41 @@ impl CloudError {
 impl fmt::Display for CloudError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Rejected { code, message, .. } if message.is_empty() || message == code => {
-                formatter.write_str(code)
+            Self::Rejected { code, message, retryable } => {
+                write!(formatter, "cmux Cloud conversation request failed ({code})")?;
+                if !message.is_empty() && message != code {
+                    write!(formatter, ": {message}")?;
+                }
+                if *retryable {
+                    formatter.write_str(
+                        "; the Cloud refused it for now (a rate limit or a brief outage); if it keeps failing, run `cmux cloud diagnostics`",
+                    )
+                } else {
+                    formatter.write_str("; run `cmux cloud diagnostics`")
+                }
             }
-            Self::Rejected { code, message, .. } => write!(formatter, "{code}: {message}"),
-            Self::SignedOut => formatter.write_str("not signed in to cmux Cloud"),
-            Self::SessionExpired => formatter.write_str("the cmux Cloud session expired"),
-            Self::Unauthenticated => formatter.write_str("cmux Cloud refused the session"),
-            Self::Unavailable(detail) => write!(formatter, "cmux Cloud is unavailable: {detail}"),
-            Self::BadRequest(detail) => write!(formatter, "bad request: {detail}"),
+            Self::SignedOut => formatter.write_str(
+                "cmux Cloud conversation request failed: not signed in; run `cmux login`",
+            ),
+            Self::SessionExpired => formatter.write_str(
+                "cmux Cloud conversation request failed: the session expired; run `cmux login`",
+            ),
+            Self::Unauthenticated => formatter.write_str(
+                "cmux Cloud conversation request failed: the session was refused; run `cmux login`",
+            ),
+            Self::Unavailable(detail) => write!(
+                formatter,
+                "cmux Cloud conversation request failed: {detail}; a change may have gone through, so check the conversation before resending; if it keeps failing, run `cmux cloud diagnostics`",
+            ),
+            Self::BadRequest(detail) => {
+                write!(formatter, "bad request: {detail}; check the arguments with `cmux --help`",)
+            }
         }
     }
 }
 
 impl std::error::Error for CloudError {}
+
+#[cfg(test)]
+#[path = "error_tests.rs"]
+mod tests;

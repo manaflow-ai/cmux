@@ -13,12 +13,16 @@ public nonisolated final class ScriptedTerminalIO: TerminalIO {
 
     public let events: AsyncStream<TerminalIOEvent>
     public let answersTerminalQueries: Bool
+    public let predictsEcho: Bool
     private let continuation: AsyncStream<TerminalIOEvent>.Continuation
     private let recordedWrites = Mutex<[Data]>([])
     private let recordedResizes = Mutex<[Resize]>([])
+    private let recordedResyncs = Mutex<[TerminalResyncReason]>([])
 
-    public init(answersTerminalQueries: Bool = true) {
+    /// `predictsEcho`: the scripted shell stands for one on another machine (``TerminalIO/predictsEcho``).
+    public init(answersTerminalQueries: Bool = true, predictsEcho: Bool = false) {
         self.answersTerminalQueries = answersTerminalQueries
+        self.predictsEcho = predictsEcho
         // concurrency-allow: scripted demo IO; finite script
         (events, continuation) = AsyncStream<TerminalIOEvent>.makeStream(bufferingPolicy: .unbounded)
     }
@@ -39,6 +43,12 @@ public nonisolated final class ScriptedTerminalIO: TerminalIO {
         recordedResizes.withLock { $0.append(Resize(columns: cols, rows: rows, pixelWidth: pixelWidth, pixelHeight: pixelHeight)) }
     }
 
+    public func resyncRequested(reason: TerminalResyncReason) async {
+        recordedResyncs.withLock { $0.append(reason) }
+    }
+
+    /// Snapshot requests received so far, in order.
+    public var resyncs: [TerminalResyncReason] { recordedResyncs.withLock { $0 } }
     /// Input bytes received so far, in order.
     public var writes: [Data] { recordedWrites.withLock { $0 } }
     /// Grid reports received so far, in order.

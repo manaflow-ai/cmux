@@ -46,6 +46,29 @@ pub fn folded(chat: &OptChat, session: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// [`HostState::kept_turn`]: the brain's kept turn (`brain::turns::KeptTurn`) on disk.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptTurnState {
+    /// The acpmux session id; the same as [`HostState::kept_session`].
+    pub session: String,
+    /// The last event seq the kept turn folded.
+    pub after: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_total: Option<u64>,
+    /// The session's shape (`keep_sig`).
+    pub sig: u64,
+    /// The frozen view's parts at the kept turn's end: (level, index, built).
+    #[serde(default)]
+    pub view_identity: Vec<(u32, u64, bool)>,
+    /// The log length the session has read.
+    pub seen_end: u64,
+    pub tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct HostState {
     /// The Chief conversation (from conversation-create).
@@ -63,13 +86,22 @@ pub struct HostState {
     #[serde(default)]
     pub turn: Option<PendingTurn>,
     /// The turn session kept for the next turn (`Settings::keep_turn_session`):
-    /// a host that restarts ends it (it knows nothing of its history).
+    /// a host that restarts with no [`HostState::kept_turn`] for it ends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_session: Option<String>,
+    /// What the kept session has read and its shape, so a host that restarts (an app
+    /// update's handoff, every half hour or so on NIGHTLY) prompts the same session
+    /// again instead of starting a new one: a `session/new` per update cost a whole
+    /// uncached view and, on a saturated host, the Chief's reply (Leo, 2026-12-09).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_turn: Option<KeptTurnState>,
     /// E22: what the last turn answered (message ids): a spawn made after
     /// that turn's end still belongs to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub last_answers: Vec<String>,
+    /// The (conversation, run) of those answers, for reports of a late spawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<(String, String)>,
     /// E22: what a turn stopped for a newer message answered: the next turn
     /// answers it too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -80,10 +112,25 @@ pub struct HostState {
     /// a reply posts, the owner stops its turn, or the failure note posts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub awaiting: Vec<Awaiting>,
+    /// Messages closed by the most recent owner Stop, until another message
+    /// or turn. Explicit Continue alone reopens them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_reply: Option<StoppedReply>,
     /// The outcome ledger (brain/outcome_ledger.rs): finished subagents whose
     /// outcome no Chief post has told the person yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub untold: Vec<Untold>,
+    /// The loop guard refuses the Chief's messages in its conversation
+    /// (`agent_budget`, brain/budget_hold.rs): set by a refusal, cleared by
+    /// the person's next message or a Chief message the owner takes. While
+    /// set, `stop`/`sleep` are not refused for untold work and the
+    /// `[untold]`/`[no text]` notes wait for the person's next turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub budget_hold: bool,
+    /// Subagents a turn started with no words while the guard held: the
+    /// person's next turn names them (brain/budget_hold.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_spawns: Vec<String>,
     /// E22: ids a posted reply named in `answers_pending`: the turn that
     /// ends their work answers them even when it says nothing (a done
     /// marker), so a waiting `cmux chief -p` ends.
@@ -124,6 +171,9 @@ pub struct HostState {
     /// cleared when its note is logged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resumes: Vec<Resume>,
+    /// Completed report projections whose owner append was interrupted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_reports: Vec<PendingReport>,
     /// The view up to and including the last turn's marked block, by size
     /// and hash (`optchat_core::mark_piece`): saved with that turn's
     /// messages, so the first turn after a restart still marks within the
@@ -154,6 +204,62 @@ pub struct HostState {
     /// first. At most [`WAKES_KEPT`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wakes: Vec<Wake>,
+    /// The automations the person asked for (automations.rs), oldest
+    /// first. At most [`crate::automations::AUTOMATIONS_MAX`].
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::automations::deserialize_kept"
+    )]
+    pub automations: Vec<crate::automations::Automation>,
+    /// The number of the next automation id (`au<N>`), unique for this home.
+    #[serde(default)]
+    pub next_automation: u64,
+    /// Watches the Chief started with `watch` (brain/watches.rs), oldest
+    /// first. At most `WATCHES_KEPT`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watches: Vec<Watch>,
+    /// The number of the last watch started (`w<N>`); ids never repeat.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub last_watch: u64,
+    /// The cloud peers whose VMs this Chief paused (B4,
+    /// cloud-subagents-DESIGN.md). Saved, so a Chief that restarts or moves to
+    /// another Mac resumes such a VM before it tells a subagent there.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub cloud_paused: std::collections::BTreeSet<String>,
+}
+
+/// How many completed subagent spawn records stay in the live host state.
+/// Their reports remain in the conversation log; this is only the routing and
+/// workspace metadata needed for recent replies and `agents`.
+pub const SPAWNS_KEPT: usize = 256;
+
+/// One watch the Chief started with `watch`: the host runs `command` off
+/// the turn until a line of its output matches `until` (or, without
+/// `until`, it exits), or `deadline_ms` passes, then a note wakes the Chief.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Watch {
+    /// `w<N>`.
+    pub id: String,
+    /// The shell command (`sh -c`).
+    pub command: String,
+    /// A regex on its output lines; None: fire when the command exits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    /// The Chief's own words, shown in the note.
+    #[serde(default)]
+    pub note: String,
+    /// When the Chief started it (ms since the epoch).
+    pub asked_ms: u64,
+    /// When it fires as timed out (ms since the epoch).
+    pub deadline_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PendingReport {
+    pub conversation: String,
+    pub run: Value,
+    pub steps: Vec<Value>,
 }
 
 /// How many pending wakes `HostState::wakes` keeps.
@@ -174,6 +280,15 @@ pub struct Wake {
     /// first drops this wake.
     #[serde(default)]
     pub until_event: bool,
+    /// A `follow_up` (check_in.rs): its id (`fu_...`); None for a sleep wake.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The loops/<task>.md the follow-up belongs to.
+    #[serde(default)]
+    pub loop_path: Option<String>,
+    /// The person asked for this exact time: quiet hours never move it.
+    #[serde(default)]
+    pub for_person: bool,
 }
 
 /// How many thread roots `HostState::message_roots` keeps.
@@ -259,6 +374,13 @@ pub struct SpawnRecord {
     /// The turn that spawned it (its reply key), for the trace.
     #[serde(default)]
     pub turn: Option<String>,
+    /// A turn an automation's note started made it: its subagents never
+    /// fire an `agent_done` automation (automations.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_automation: bool,
+    /// The originating conversation; reports must not follow the Chief into another chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
     /// E22: the messages that turn answered; each turn its reports cause
     /// answers them too, and says while a subagent of it still works.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -271,14 +393,29 @@ impl SubRecord {
     pub fn at_work(&self) -> bool {
         matches!(self.status, SubStatus::Starting | SubStatus::Running) && !self.cancelled
     }
+
+    /// Its task goes on: it runs, or has a report that starts a turn, or it
+    /// waits on its own background work.
+    fn still_works(&self) -> bool {
+        self.waiting()
+            || (self.status != SubStatus::Reported
+                && !(self.status == SubStatus::Done && self.stopped))
+    }
+
+    /// Its last run ended only to wait on its own background work: its task
+    /// goes on (the Chief's "at work" line names it) and its quiet report is
+    /// no outcome. It holds no live slot while it waits.
+    pub fn waiting(&self) -> bool {
+        self.waiting_ms > 0
+            && matches!(self.status, SubStatus::Done | SubStatus::Reported)
+            && !self.cancelled
+    }
 }
 
 impl SpawnRecord {
     /// A subagent still works or has a report waiting that starts a turn.
     pub fn working(&self) -> bool {
-        self.subs
-            .iter()
-            .any(|s| s.status != SubStatus::Reported && !(s.status == SubStatus::Done && s.stopped))
+        self.subs.iter().any(|s| s.still_works())
     }
 
     /// A subagent still works for user message `id`: its own `answers` (a
@@ -290,7 +427,7 @@ impl SpawnRecord {
             } else {
                 s.answers.iter().any(|a| a == id)
             };
-            for_it && s.status != SubStatus::Reported && !(s.status == SubStatus::Done && s.stopped)
+            for_it && s.still_works()
         })
     }
 }
@@ -312,6 +449,19 @@ pub enum SubStatus {
     Reported,
 }
 
+/// What opens a subagent's workspace later (`control show`): the key it
+/// opens under, its sidebar group and its terminal's folder on this machine.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceSlot {
+    /// The key it opens under: at first the one its session carries as
+    /// CMUX_WORKSPACE_ID; a fresh one after `control hide` closed it (the
+    /// daemon replays a mutation id it has seen, so a closed key never
+    /// opens again).
+    pub key: String,
+    pub group: String,
+    pub cwd: std::path::PathBuf,
+}
+
 /// One subagent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubRecord {
@@ -320,13 +470,34 @@ pub struct SubRecord {
     /// Its acpmux session, once created.
     #[serde(default)]
     pub session_id: Option<String>,
+    /// The harness its session runs on (`subagent.start`'s), kept so its
+    /// spend is still attributed after a host restart (usage.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
     /// Its cmux workspace, once created.
     #[serde(default)]
     pub workspace: Option<String>,
+    /// Where `control show` opens its workspace while it has none (hidden,
+    /// as the Chief chose, sidebar_choice.rs, or closed by `control hide`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_slot: Option<WorkspaceSlot>,
+    /// That workspace's public id (`ws_…`), when its place can name it: its
+    /// report's work is shown there (show.rs `block_in`).
+    #[serde(
+        default,
+        alias = "workspace_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ws_id: Option<String>,
     /// The acpmux peer (a cloud VM) it runs on; None: this machine. Only
     /// local subagents count against the live cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<String>,
+    /// The acpmux daemon (its socket) its session was made on
+    /// (`AgentPort::daemon`): a host that later runs on another daemon of the
+    /// same Chief home does not find it there, and must not call it gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daemon: Option<String>,
     /// Its own sandbox key's public id (`vmk_...`, agent_keys.rs) until it is
     /// revoked; the key itself is never stored here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -385,6 +556,16 @@ pub struct SubRecord {
     /// not ended a run with a real report since: it is not moved again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub moved: bool,
+    /// The acpmux machine a Chief move handed it to (`acpmux session move`,
+    /// migrate_subagents.rs); None: where the Chief's own daemon runs. Its
+    /// `session_id` stays the same across the move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// Raised by every Chief move that changes its `place` (one write with it),
+    /// so Home re-attaches an open tab where the session went
+    /// (home-agent-pills-DESIGN.md, "Identity").
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub epoch: u64,
     /// Messages the Chief sent it that it has not got yet (queued or
     /// starting, or held while paused), oldest first. Saved, so a restart
     /// never drops one.
@@ -411,16 +592,25 @@ pub struct SubRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<PendingPermission>,
     /// The user messages the turn that last told it answered (`tell` during
-    /// a turn): its next report answers them, and goes into their thread.
-    /// Empty: the spawn's own (`SpawnRecord::answers`).
+    /// a turn): its report answers them, and goes into their thread. This is
+    /// retained after Home projection consumes the report so reply/send on
+    /// the report line still targets the assignment's thread.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<String>,
+    /// The (conversation, run) assigning the current work, captured at spawn or tell.
+    /// Cleared when its report is consumed. None means no known Home projection route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_run: Option<(String, String)>,
     /// When its session last changed (ms since the epoch): stuck detection.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub active_ms: u64,
     /// The stuck note of this run was sent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stuck_noted: bool,
+    /// Who made it, its lifetime and its expiry (action_lifetime.rs): what the one reaper
+    /// reads. None on a record from before lifetimes, which the reaper leaves alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<crate::action_lifetime::Made>,
     /// Its task as spawned (the start, for `control status`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub task: String,
@@ -434,6 +624,48 @@ pub struct SubRecord {
     /// yet: tells wait in the inbox so they never arrive before the task.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaiting_task: bool,
+    /// Idle with its goal still going on (Codex runs its next turns itself,
+    /// goal.rs): the tick reads it again until it reports.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goal_held: bool,
+    /// It works under the goal (goal.rs): its session's stop condition lets
+    /// it end a turn only when its task is done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goal: bool,
+    /// This run began on its own after its last run ended (its session went
+    /// busy with no tell or spawn from the Chief: an acpmux notice, or the
+    /// person in its chat). Cleared when the run ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reopened: bool,
+    /// This run's session closed under it and the host sent the prompt that
+    /// resumes it (`resume_closed`): a second close ends the run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed_resumed: bool,
+    /// When its last run ended only to wait on its own background work (ms
+    /// since the epoch; 0: its last report was not a wait): that report went
+    /// to the Chief quietly, and the run the work's notice starts reports as
+    /// usual (brain/spawns.rs `finish_sub`, tests/subagent_waiting.rs).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub waiting_ms: u64,
+    /// When the tick last read a held subagent's background work.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub waiting_checked_ms: u64,
+    /// Its background work still pending at its last run end: acpmux
+    /// process ids (`process_update` running) and daemon task ids
+    /// (`bg-…` from `bg_start`, until their notice).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<String>,
+    /// Its last report's first words, kept after the report is logged, for
+    /// `<open-items>`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_report: String,
+    /// When its last report came (ms since the epoch), for `<open-items>`.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub reported_ms: u64,
+    /// When a Chief post last named it (ms since the epoch): its last report
+    /// was told when this is not before `reported_ms`.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub told_ms: u64,
 }
 
 /// How many tell keys a subagent keeps for dedupe.
@@ -453,6 +685,17 @@ pub struct InboxMessage {
 pub struct PendingPermission {
     pub id: String,
     pub request: Value,
+    /// The conversation owner acknowledged this request's Home card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_message: Option<String>,
+    /// A disabled rollout retired this card; the same request must not reopen it.
+    #[serde(default)]
+    pub home_closed: bool,
+    /// The asking subagent's task as it read when the request came (its
+    /// title): the Home card says who asked. Kept with the request, so a
+    /// later rename never changes the card the owner acknowledged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -482,6 +725,18 @@ pub struct QueuedLaunch {
     /// account hit a usage limit); None: the engine of now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<String>,
+    /// The model its spawn chose (`spawn(model)`); None: the engine's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// Files awaiting a streamed upload. The manifest survives a Chief restart;
+/// the bytes remain on disk instead of entering the outbox JSON.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingMedia {
+    pub path: std::path::PathBuf,
+    pub mime_type: String,
+    pub image_syntax: Option<std::ops::Range<usize>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -511,6 +766,8 @@ pub struct OutboxEntry {
     /// new key (a reply is never dropped).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plain_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_media: Vec<PendingMedia>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -619,6 +876,10 @@ pub struct Item {
     /// that is cut again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cut: Vec<String>,
+    /// A host note (a watch that fired, a wake, another Chief's message): a
+    /// turn it woke and a restart cut runs again, as for a human message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note: bool,
 }
 
 /// A cut turn to run again (`HostState::resumes`).
@@ -676,11 +937,40 @@ impl HostState {
                 {
                     sub.status = SubStatus::Reported;
                     sub.report = None;
+                    sub.report_run = None;
                     sub.stopped = false;
-                    sub.floor = *floor;
+                    sub.floor = sub.floor.max(*floor);
                 }
             }
         }
+        self.prune_spawns();
+    }
+
+    /// Drops the oldest finished spawn metadata while retaining active work
+    /// and a bounded recent window for report-thread routing.
+    pub fn prune_spawns(&mut self) -> usize {
+        let excess = self.spawns.len().saturating_sub(SPAWNS_KEPT);
+        if excess == 0 {
+            return 0;
+        }
+        let mut finished: Vec<(String, u64)> = self
+            .spawns
+            .iter()
+            .filter(|(_, record)| {
+                record.subs.iter().all(|sub| {
+                    sub.cancelled
+                        || sub.status == SubStatus::Reported
+                        || (sub.status == SubStatus::Done && sub.stopped)
+                })
+            })
+            .map(|(id, record)| (id.clone(), record.started_ms))
+            .collect();
+        finished.sort_by(|left, right| left.1.cmp(&right.1).then_with(|| left.0.cmp(&right.0)));
+        let remove = excess.min(finished.len());
+        for (id, _) in finished.into_iter().take(remove) {
+            self.spawns.remove(&id);
+        }
+        remove
     }
 
     /// Subagents whose automatic continue (auto_resume.rs) was planned but
@@ -806,6 +1096,13 @@ impl StateFile {
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .join("attachments")
+    }
+
+    /// The Chief's home (`$MUX_HOME`): the state is `<home>/optchat/host.json`
+    /// (paths.rs), so its folder's parent.
+    pub fn mux_home(&self) -> PathBuf {
+        let optchat = self.path.parent().unwrap_or_else(|| Path::new("."));
+        optchat.parent().unwrap_or(optchat).to_path_buf()
     }
 
     pub fn new(path: &Path) -> StateFile {
@@ -1116,6 +1413,61 @@ mod auto_resume_tests {
 }
 
 #[cfg(test)]
+mod spawn_retention_tests {
+    use super::{HostState, SpawnRecord, SpawnRef, SubRecord, SubStatus};
+    const EXPECTED_SPAWNS: usize = 256;
+
+    fn finished(id: &str, started_ms: u64) -> (String, SpawnRecord) {
+        (
+            id.to_owned(),
+            SpawnRecord {
+                started_ms,
+                delivered: true,
+                subs: vec![SubRecord {
+                    id: id.to_owned(),
+                    status: SubStatus::Reported,
+                    ..SubRecord::default()
+                }],
+                ..SpawnRecord::default()
+            },
+        )
+    }
+
+    #[test]
+    fn logging_a_report_bounds_finished_spawn_metadata_but_keeps_active_work() {
+        let mut state = HostState::default();
+        for n in 0..(EXPECTED_SPAWNS as u64 + 2) {
+            let (id, record) = finished(&format!("s{n}"), n);
+            state.spawns.insert(id, record);
+        }
+        state.spawns.insert(
+            "active".to_owned(),
+            SpawnRecord {
+                subs: vec![SubRecord {
+                    id: "a-active".to_owned(),
+                    status: SubStatus::Running,
+                    ..SubRecord::default()
+                }],
+                ..SpawnRecord::default()
+            },
+        );
+        let newest = format!("s{}", EXPECTED_SPAWNS as u64 + 1);
+
+        state.spawn_logged(&SpawnRef {
+            spawn: newest.clone(),
+            subs: vec![("s256".to_owned(), 1)],
+            requires_approval: false,
+            quiet: false,
+        });
+
+        assert_eq!(state.spawns.len(), EXPECTED_SPAWNS);
+        assert!(!state.spawns.contains_key("s0"));
+        assert!(state.spawns.contains_key(&newest));
+        assert!(state.spawns.contains_key("active"));
+    }
+}
+
+#[cfg(test)]
 mod security_tests {
     use super::{Item, PendingTurn, Resume, SpawnRef};
 
@@ -1181,6 +1533,15 @@ pub struct Untold {
     /// that saw its report has ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_ms: Option<u64>,
+    /// The host post waiting for the conversation owner to take it. Keeping
+    /// the key prevents a reconnect from posting the same report twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posted_key: Option<String>,
+    /// This report needs Chief judgment instead of a host-only post. This is
+    /// true for ask-floor work, failures, and reports that leave an open
+    /// question or decision.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requires_chief: bool,
 }
 
 /// A person message of the Chief conversation that waits for a reply
@@ -1206,4 +1567,11 @@ pub struct Awaiting {
     /// error, a refused post), for the retry note and the failure note.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+}
+
+/// The stopped reply batch retains the original turn's permission floor.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StoppedReply {
+    pub messages: Vec<Awaiting>,
+    pub requires_approval: bool,
 }

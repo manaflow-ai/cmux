@@ -70,6 +70,16 @@ public nonisolated struct OmnibarState: Equatable, Sendable {
 
     public enum EditKind: Equatable, Sendable { case insert, delete, paste }
 
+    /// How a keyword session started (Chromium `keyword_mode_entry_method_`).
+    public enum KeywordEntry: Equatable, Sendable {
+        /// The keyword and a typed space.
+        case space
+        /// Tab after the exact keyword.
+        case tab
+        /// A shortcut with no keyword typed (Opt-Cmd-F, Search the Web).
+        case shortcut
+    }
+
     /// The mouse press the field is tracking (Chromium `OmniboxViewViews`
     /// `is_mouse_pressed_` and `select_all_on_mouse_release_`).
     public struct Mouse: Equatable, Sendable {
@@ -96,8 +106,15 @@ public nonisolated struct OmnibarState: Equatable, Sendable {
     /// The extension keyword session in progress (`OmnibarKeyword`): the
     /// field holds only the text after the keyword.
     public var keyword: OmnibarKeyword?
+    /// How the keyword session started: what leaving it puts back in the
+    /// field (Chromium `OmniboxEditModel::ClearKeyword`).
+    public var keywordEntry: KeywordEntry = .space
     public var pageURL: URL?
     public var retainedText: String?
+    /// The selection in `retainedText` when focus left (Chromium
+    /// `saved_selection_for_focus_change_`): a focus that is neither a click
+    /// nor Cmd-L (Tab into the field, a return to the tab) puts it back.
+    public var savedSelection: NSRange?
     public var edit = Edit()
     public var popup = Popup()
     /// Bumped by every suggestion query; results carry it back.
@@ -143,7 +160,11 @@ public nonisolated struct OmnibarState: Equatable, Sendable {
     /// The steady-state page URL (Chromium `display_text_`).
     public var displayText: String { steadyText(for: pageURL) }
 
-    /// The text the bar shows for `url` at rest: compact, or the full URL.
+    /// The text the bar shows for `url` at rest: Chrome's compact URL (``BrowserURLDisplay/displayText(for:home:)``: the
+    /// host, then the path, query and fragment, no `https://` or `www.`), or the full URL. Not the host alone: a person
+    /// reads which page a tab is on from the bar, and `github.com` for every pull request read as a wrong link
+    /// (https://github.com/manaflow-ai/cmux/issues/50986). Focus by a click shows it too, selected; Cmd-L, a caret move
+    /// or an edit shows the full URL.
     func steadyText(for url: URL?) -> String {
         showsFullURLs ? BrowserURLDisplay.editingText(for: url) : BrowserURLDisplay.displayText(for: url)
     }
@@ -151,14 +172,29 @@ public nonisolated struct OmnibarState: Equatable, Sendable {
     /// True when focusing may show the elided URL: it differs from the full one.
     var canElide: Bool { !permanentText.isEmpty && displayText != permanentText }
 
+    /// True when the bar has focus with no typed query yet (showing zero-prefix suggestions rather than typed matches).
+    public var isZeroPrefix: Bool {
+        switch phase {
+        case .focused: true
+        case .editing: edit.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .idle, .committing: false
+        }
+    }
+
     /// Exactly what the field must contain.
     public var fieldText: String {
         switch phase {
         case .idle: retainedText ?? displayText
         case .committing(let display): steadyText(for: display)
-        case .focused: elided ? displayText : permanentText
+        case .focused:
+            if let selected = popup.selected, popup.rows.indices.contains(selected) {
+                OmnibarRules.fillText(for: popup.rows[selected])
+            } else {
+                elided ? displayText : permanentText
+            }
         case .editing:
-            if let selected = popup.selected, selected > 0, popup.rows.indices.contains(selected) {
+            if let selected = popup.selected, popup.rows.indices.contains(selected),
+               selected > 0 || isZeroPrefix {
                 OmnibarRules.fillText(for: popup.rows[selected])
             } else {
                 edit.userText + edit.inlineCompletion
@@ -172,5 +208,5 @@ public nonisolated struct OmnibarState: Equatable, Sendable {
     }
 
     /// True when the suggestion panel is on screen.
-    public var isPopupOpen: Bool { phase == .editing && !popup.rows.isEmpty }
+    public var isPopupOpen: Bool { hasFocus && !popup.rows.isEmpty }
 }

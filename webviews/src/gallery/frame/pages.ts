@@ -3,21 +3,22 @@
 // ops from the state's data. The config carries the look the app sends: the Ghostty theme pair
 // and the code font (`appearance`), and for markdown the `markdown` settings (font family, size).
 import { HostError, installMockHost, type HostOp } from "../../../test/latency/mock-host";
+import type { DiffCommentRecord } from "../../comments/types";
 import type { PageClient } from "../../pages/shared/pageClient";
 import { AppsOps, OPEN_ACTION } from "../../pages/apps/types";
 import { sampleApps, MockAppsProvider } from "../../pages/apps/mockProvider";
+import { NewTabOps } from "../../pages/apps/UseAsNewTab";
+import type { PortForward } from "../../pages/cloud/ops";
 import { CloudOps, ACTION_RUN as CLOUD_ACTION_RUN, PAGE_COMMAND as CLOUD_PAGE_COMMAND } from "../../pages/cloud/ops";
 import { MockCloudProvider } from "../../pages/cloud/mockProvider";
-import { CodeRouterOps } from "../../pages/coderouter/types";
-import { MockCodeRouterProvider } from "../../pages/coderouter/mockProvider";
 import { ACTION_RUN as CHANGELOG_ACTION_RUN, ChangelogOps } from "../../pages/changelog/types";
 import { MockChangelogProvider } from "../../pages/changelog/mockProvider";
+import { PAINT_AFTER_NAME } from "../../pages/shared/paintGate";
 import { diffViewerLabelsFor, diffViewerLanguage, loadDiffViewerLabels } from "../../labels";
 import type {
   AppsPageVariant,
   ChangelogPageVariant,
   CloudPageVariant,
-  CodeRouterPageVariant,
   DiffFixtureFile,
   DiffPageVariant,
   EditorPageVariant,
@@ -93,8 +94,10 @@ export async function mountMarkdownPage(state: MarkdownPageVariant, context: Sta
   const dir = state.path.replace(/[^/]*$/, "");
   const host = installMockHost(
     {
-      "cmux.markdown.config": () =>
-        state.text === null ? { pick: true, appearance: context.appearance } : config(state.path),
+      "cmux.markdown.config": () => {
+        if (state.disconnected) throw new HostError("cmux.protocol.closed", "the markdown owner is unavailable");
+        return state.text === null ? { pick: true, appearance: context.appearance } : config(state.path);
+      },
       "cmux.markdown.open": (params: { path: string }) => config(params.path),
       "cmux.markdown.read": () => {
         const file = files.get(state.path);
@@ -104,6 +107,28 @@ export async function mountMarkdownPage(state: MarkdownPageVariant, context: Sta
         const next = { text: params.text, hash: hash(params.text) };
         files.set(params.path, next);
         return { hash: next.hash };
+      },
+      "cmux.markdown.rename": (params: { path: string; name: string }) => {
+        const trimmed = params.name.trim();
+        if (!trimmed || trimmed.includes("/") || trimmed === "." || trimmed === "..") {
+          throw new HostError("cmux.markdown.rename_failed", "invalid file name");
+        }
+        const slash = params.path.lastIndexOf("/");
+        const folder = slash >= 0 ? params.path.slice(0, slash + 1) : "";
+        const oldName = slash >= 0 ? params.path.slice(slash + 1) : params.path;
+        const ext = oldName.includes(".") ? oldName.slice(oldName.lastIndexOf(".")) : ".md";
+        const finalName = trimmed.includes(".") ? trimmed : `${trimmed}${ext}`;
+        const nextPath = `${folder}${finalName}`;
+        if (nextPath !== params.path) {
+          if (files.has(nextPath)) throw new HostError("cmux.markdown.rename_exists", finalName);
+          const entry = files.get(params.path);
+          if (entry) {
+            files.delete(params.path);
+            files.set(nextPath, entry);
+          }
+          state.path = nextPath;
+        }
+        return { path: nextPath };
       },
       "cmux.markdown.resolveLinks": (params: { paths: string[] }) => ({
         links: Object.fromEntries(
@@ -116,6 +141,9 @@ export async function mountMarkdownPage(state: MarkdownPageVariant, context: Sta
       "cmux.markdown.listFiles": () => ({ entries: [...files.keys()].map((path) => path.slice(dir.length)) }),
       "cmux.markdown.loadRemoteImages": () => ({ remoteImageBase: "/__gallery/none/" }),
       "cmux.markdown.openLink": () => null,
+      // A Run button or Run all opens a terminal or a chat in the app; the gallery opens nothing.
+      "cmux.markdown.runBlock": () => ({}),
+      "cmux.markdown.runAll": () => ({}),
       "cmux.markdown.setTableWidths": (params: { path: string; value: unknown }) => {
         try {
           if (params.value) sessionStorage.setItem(widthsKey(params.path), JSON.stringify(params.value));
@@ -139,6 +167,17 @@ export async function mountMarkdownPage(state: MarkdownPageVariant, context: Sta
   root.dataset.cmuxPage = "markdown";
   root.dataset.cmuxWebviewKind = "markdown";
   await import("../../pages/markdown/main");
+  // Cmd-F as the app sends it, once the editor has drawn the document.
+  const query = state.find;
+  if (query) {
+    const started = Date.now();
+    const openFind = () => {
+      if (document.querySelector(".md-doc [contenteditable]") || Date.now() - started > 4_000)
+        host.emit("cmux.page.command", { command: "find", text: query });
+      else requestAnimationFrame(openFind);
+    };
+    requestAnimationFrame(openFind);
+  }
 }
 
 function filePatch(file: DiffFixtureFile): string {
@@ -182,6 +221,7 @@ export function diffPatch(state: DiffPageVariant): string {
 
 export async function mountDiffPage(state: DiffPageVariant, context: StageContext): Promise<void> {
   await import("../../styles.css");
+  if (state.experiments) globalThis.cmuxExperiments = { ...globalThis.cmuxExperiments, ...state.experiments };
   const repo = state.repoRoot ?? "/Users/you/src/app";
   const token = "gallery";
   const patch = diffPatch(state);
@@ -209,6 +249,16 @@ export async function mountDiffPage(state: DiffPageVariant, context: StageContex
     : undefined;
   const source = { kind: "branch", repoRoot: repo, baseRef: state.baseRef ?? "main" };
   const prefs: Record<string, unknown> = {};
+  let comments: DiffCommentRecord[] = [...(state.comments ?? [])];
+  const sessionOpened = () => ({
+    type: "sessionOpened",
+    value: {
+      sessionId: "gallery",
+      patch: { id: patchPath, mediaType: "text/x-diff", byteLength: patch.length, revision: 1 },
+      source,
+      generatedPaths: [],
+    },
+  });
   const host = installMockHost(
     {
       "cmux.diff.config": () => ({
@@ -219,37 +269,82 @@ export async function mountDiffPage(state: DiffPageVariant, context: StageContex
           sessionSource: source,
           repoRoot: repo,
           branchBaseRef: source.baseRef,
+          sourceOptions: state.sourceOptions,
           layout: state.layout ?? "split",
           layoutSource: "default",
           appearance: context.appearance,
           labels,
+          commentsSend: state.commentsSend,
         },
-        ops: ["cmux.diff.comments"],
+        ops: [
+          "cmux.diff.comments",
+          ...(state.fingerprintError ? ["cmux.diff.git.fingerprint"] : []),
+          ...(state.summaries ? ["cmux.diff.summary", "cmux.diff.summaryCheck"] : []),
+        ],
       }),
       "cmux.diff.protocolHandshake": () => ({
         type: "handshake",
         value: { protocolVersion: 1, capabilities: ["sessions", "branches"] },
       }),
-      "cmux.diff.sessionOpen": () => ({
-        type: "sessionOpened",
-        value: {
-          sessionId: "gallery",
-          patch: { id: patchPath, mediaType: "text/x-diff", byteLength: patch.length, revision: 1 },
-          source,
-          generatedPaths: [],
-        },
-      }),
+      "cmux.diff.sessionOpen": async () => {
+        if (state.mode === "loading") return await new Promise<never>(() => {});
+        if (state.mode === "error")
+          throw new HostError(
+            state.openError?.code ?? "cmux.diff.open_failed",
+            state.openError?.message ?? "git diff failed: not a git repository.",
+          );
+        return sessionOpened();
+      },
+      "cmux.diff.git.fingerprint": () => {
+        if (state.fingerprintError) throw new HostError(state.fingerprintError.code, state.fingerprintError.message);
+        return { fingerprint: hash(patch) };
+      },
+      "cmux.diff.summaryCheck": () =>
+        state.summaries && "refused" in state.summaries
+          ? { ready: false, reason: state.summaries.refused }
+          : { ready: true, harness: "claude" },
+      "cmux.diff.summary": async (params: unknown) => {
+        const summaries = state.summaries;
+        if (!summaries || "refused" in summaries) throw new Error("no summaries");
+        const patch = String((params as { patch?: unknown } | null)?.patch ?? "");
+        const hit = Object.entries(summaries.sentences).find(([needle]) => patch.includes(needle));
+        await new Promise((resolve) => setTimeout(resolve, summaries.delayMs ?? 0));
+        if (!hit) throw new Error("no sentence");
+        return { text: hit[1], key: "gallery", cached: false };
+      },
       "cmux.diff.sessionClose": () => ({ type: "sessionClosed" }),
       "cmux.diff.branchList": () => ({
         type: "branches",
         value: {
-          groups: [{ id: "suggested", label: "Suggested", rows: [{ ref: "main", label: "main", current: true }] }],
+          groups: state.branchGroups ?? [
+            { id: "suggested", label: "Suggested", rows: [{ ref: "main", label: "main", current: true }] },
+          ],
         },
       }),
       "cmux.diff.comments": (params: { method: string; params: Record<string, unknown> }) => {
         if (params.method === "viewedFiles.list") return { files: [] };
         if (params.method === "viewerPrefs.get") return { preferences: prefs };
-        if (params.method === "comments.list") return { comments: [] };
+        if (params.method === "comments.list")
+          return state.commentsReview ? { comments, review: state.commentsReview } : { comments };
+        if (params.method === "comments.save") {
+          const input = params.params.comment as DiffCommentRecord;
+          const now = new Date(0).toISOString();
+          const saved = { ...input, id: input.id ?? `gallery-${comments.length + 1}`, createdAt: now, updatedAt: now };
+          comments = [...comments.filter((entry) => entry.id !== saved.id), saved];
+          return { comment: saved };
+        }
+        if (params.method === "comments.delete") comments = comments.filter((entry) => entry.id !== params.params.id);
+        if (params.method === "comments.send") {
+          const ids = new Set(params.params.ids as string[]);
+          comments = comments.filter((entry) => !ids.has(entry.id));
+        }
+        // Post to GitHub, answered as the host passes the daemon's answer on (`in_body`).
+        if (params.method === "comments.post") {
+          const ids = params.params.ids as string[];
+          comments = comments.filter((entry) => !ids.includes(entry.id));
+          const url = `${state.commentsReview?.url ?? "https://github.com/acme/net/pull/1"}#pullrequestreview-1`;
+          return { url, posted: ids.length, in_body: 0, cleared: ids };
+        }
         return {};
       },
     },
@@ -300,11 +395,22 @@ export async function mountAppsPage(state: AppsPageVariant, _context: StageConte
     provider.failNext(AppsOps.catalogGet, new HostError(state.detailError.code, state.detailError.message));
   }
   const host = installMockHost(
-    pageOps(provider, [...Object.values(AppsOps), OPEN_ACTION.op, "cmux.page.connection", "cmux.page.command"], {
-      mode: state.mode === "normal" ? undefined : state.mode,
-      firstOperation: AppsOps.catalogList,
-      error: state.error,
-    }),
+    pageOps(
+      provider,
+      [
+        ...Object.values(AppsOps),
+        OPEN_ACTION.op,
+        NewTabOps.get,
+        NewTabOps.set,
+        "cmux.page.connection",
+        "cmux.page.command",
+      ],
+      {
+        mode: state.mode === "normal" ? undefined : state.mode,
+        firstOperation: AppsOps.catalogList,
+        error: state.error,
+      },
+    ),
     [AppsOps.watch, "cmux.page.connection", "cmux.page.command"],
   );
   host.delayMs = 0;
@@ -319,41 +425,96 @@ export async function mountCloudPage(state: CloudPageVariant, _context: StageCon
   const provider = new MockCloudProvider({ signedIn: state.signedIn ?? true, unsupported: [] });
   provider.machines = JSON.parse(JSON.stringify(state.machines));
   provider.snapshots = JSON.parse(JSON.stringify(state.snapshots));
+  if (state.ports) provider.edge.forwards = JSON.parse(JSON.stringify(state.ports)) as PortForward[];
   if (state.maxActive !== undefined) provider.account.plan.max_active = state.maxActive;
-  const host = installMockHost(
-    pageOps(provider, [...Object.values(CloudOps), CLOUD_ACTION_RUN, CLOUD_PAGE_COMMAND], {
-      mode: state.mode === "normal" ? undefined : state.mode,
-      firstOperation: CloudOps.authStatus,
-      error: state.error,
-    }),
-    [CloudOps.machineWatch, CloudOps.fileTransferChanged, "cmux.page.connection", CLOUD_PAGE_COMMAND],
-  );
+  // The list stays down: the sheet reads it again on its own, so a one-time failure would heal at once.
+  if (state.snapshotsFail) provider.failAlways = CloudOps.snapshotList;
+  if (state.retention) provider.retention = JSON.parse(JSON.stringify(state.retention));
+  if (state.machinesCap !== undefined) provider.machinesCap = state.machinesCap;
+  if (state.freeUp) provider.freeUp = state.freeUp;
+  if (state.idle) provider.idle = [...state.idle];
+  if (state.retentionForbidden) provider.retentionForbidden = true;
+  if (state.spendCap) provider.spendCap = { ...state.spendCap };
+  if (state.memberBudget) provider.memberBudget = { ...state.memberBudget };
+  // The page reads auth again on its own after a failure: an error frame keeps failing, or it heals at once.
+  if (state.mode === "error") provider.failAlways = CloudOps.authStatus;
+  if (state.pool) provider.pool = { ...state.pool };
+  if (state.spendLimitForbidden) provider.spendLimitForbidden = true;
+  if (state.surge) provider.surge = JSON.parse(JSON.stringify(state.surge));
+  if (state.paymentPastDue !== undefined) provider.paymentPastDue = state.paymentPastDue;
+  if (state.planId) provider.account.plan.plan_id = state.planId;
+  if (state.usage !== undefined)
+    provider.usage = typeof state.usage === "string" ? state.usage : structuredClone(state.usage);
+  const operations = pageOps(provider, [...Object.values(CloudOps), CLOUD_ACTION_RUN, CLOUD_PAGE_COMMAND], {
+    mode: state.mode === "normal" || state.mode === "error" ? undefined : state.mode,
+    firstOperation: CloudOps.authStatus,
+    error: state.error,
+  });
+  if (state.pendingAction) {
+    const pendingOp =
+      state.pendingAction === "forward"
+        ? CloudOps.portForward
+        : state.pendingAction === "close"
+          ? CloudOps.portClose
+          : CLOUD_ACTION_RUN;
+    const pending = operations[pendingOp];
+    operations[pendingOp] = async (params, context) => {
+      if (state.pendingAction === "browser" && (params as { action?: string }).action !== "browser.tab.open")
+        return pending(params, context);
+      return await new Promise<never>(() => undefined);
+    };
+  }
+  const host = installMockHost(operations, [
+    CloudOps.machineWatch,
+    CloudOps.fileTransferChanged,
+    CloudOps.authWatch,
+    "cmux.page.connection",
+    CLOUD_PAGE_COMMAND,
+  ]);
   host.delayMs = 0;
   document.documentElement.dataset.cmuxPage = "cloud";
   document.documentElement.dataset.cmuxWebviewKind = "cloud";
   document.documentElement.dataset.cloudMachinesLayout = state.layout ?? "rows";
+  document.documentElement.dataset.cloudSpendLimit = state.pool || state.spendLimitSwitch ? "on" : "off";
   if (state.hash) location.hash = state.hash;
   await import("../../pages/cloud/main");
   if (state.action === "select-machine") clickLater(".cloud-machine");
   if (state.action === "create") clickLater(".cloud-create-button");
   if (state.action === "get") clickLater(".cloud-store-get");
-}
-
-export async function mountCodeRouterPage(state: CodeRouterPageVariant, _context: StageContext): Promise<void> {
-  const provider = new MockCodeRouterProvider({ signedIn: state.signedIn ?? true });
-  provider.providers = JSON.parse(JSON.stringify(state.providers));
-  const host = installMockHost(
-    pageOps(provider, [...Object.values(CodeRouterOps), "cmux.page.connection", "cmux.page.command"], {
-      mode: state.mode === "normal" ? undefined : state.mode,
-      firstOperation: CodeRouterOps.status,
-      error: state.error,
-    }),
-    ["cmux.page.connection", "cmux.page.command"],
-  );
-  host.delayMs = 0;
-  document.documentElement.dataset.cmuxPage = "coderouter";
-  document.documentElement.dataset.cmuxWebviewKind = "coderouter";
-  await import("../../pages/coderouter/main");
+  if (state.action === "create-at-cap") {
+    clickLater(".cloud-create-button");
+    setTimeout(() => document.querySelector<HTMLElement>(".cloud-create-submit")?.click(), 320);
+  }
+  if (state.action === "cleanup-team") {
+    setTimeout(() => {
+      const team = document.querySelector<HTMLDetailsElement>(".cloud-cleanup-team");
+      if (team) team.open = true;
+    }, 240);
+  }
+  // The first row's Resume (a paused machine): a start the spending cap or the member's budget refuses.
+  if (state.action === "resume") clickLater(".cloud-machine-toggle");
+  if (state.action === "ports-pending") {
+    clickLater(".cloud-machine");
+    setTimeout(() => {
+      const input = document.querySelector<HTMLInputElement>(".cloud-forward-port");
+      if (input && state.pendingAction === "forward") {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(input, "3000");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        document.querySelector<HTMLElement>(".cloud-forward-add")?.click();
+      } else {
+        document
+          .querySelector<HTMLElement>(
+            state.pendingAction === "browser" ? ".cloud-forward-browser" : ".cloud-forward-close",
+          )
+          ?.click();
+      }
+    }, 320);
+  }
+  if (state.action === "ports-shared") {
+    clickLater(".cloud-machine");
+    setTimeout(() => document.querySelector<HTMLElement>(".cloud-forward-share")?.click(), 320);
+  }
 }
 
 export async function mountChangelogPage(state: ChangelogPageVariant, _context: StageContext): Promise<void> {
@@ -371,7 +532,29 @@ export async function mountChangelogPage(state: ChangelogPageVariant, _context: 
   if (state.route) history.replaceState(null, "", state.route);
   document.documentElement.dataset.cmuxPage = "changelog";
   document.documentElement.dataset.cmuxWebviewKind = "changelog";
-  await import("../../pages/changelog/main");
+  await showAfterPaintHold(() => import("../../pages/changelog/main"));
+}
+
+/**
+ * Mounts a page that holds its first frame (pages/shared/paintGate.ts `holdFirstPaint`) and shows
+ * it once that hold settles, as the app's host does (PagePaintProbe, PanePaintHold): the reader's
+ * first frame is the page with its first screen's data in. Without it the stage painted the
+ * loading placeholders whenever the mock host's replies (a timer each) came after the first
+ * frame, and the days under them moved as the notes arrived: pages.changelog#sheet scored 0 in one
+ * render and 0.248 in the next. Hidden with `display: none` (no boxes, so nothing it lays out
+ * meanwhile counts as a shift; a section sizes nothing, so each day near the viewport, and those
+ * under it, load their notes at once); the page's own 400 ms bound still shows a late page.
+ */
+async function showAfterPaintHold(mount: () => Promise<unknown>): Promise<void> {
+  const root = document.getElementById("root");
+  const display = root?.style.display ?? "";
+  if (root) root.style.display = "none";
+  try {
+    await mount();
+    await (window as unknown as Record<string, unknown>)[PAINT_AFTER_NAME];
+  } finally {
+    if (root) root.style.display = display;
+  }
 }
 
 const never = (): Promise<never> => new Promise(() => undefined);

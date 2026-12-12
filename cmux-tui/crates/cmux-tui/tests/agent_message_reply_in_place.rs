@@ -9,8 +9,7 @@
 //! `Reply with` line, `--reply-to` answers it, its sender unsends it and it is in the inbox
 //! history.
 
-#[path = "agent_message_policy/harness.rs"]
-mod harness;
+use crate::harness;
 
 /// One module, so `cargo test agent_message_reply_in_place` selects it.
 mod agent_message_reply_in_place {
@@ -68,6 +67,9 @@ mod agent_message_reply_in_place {
         .unwrap();
         cfg.store.mode = StoreMode::Memory;
         let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+        // The cmux-tui binary installs acpmux's build id at start (main.rs); so
+        // does this in-process hub, or it reports `unstamped`.
+        acpmux::hub::install_build(acpmux_build_id::build());
         let hub = Hub::new(cfg, store);
         let mut local = Client::open_as(&hub, Origin::Local);
         let sender = local.new_session().await;

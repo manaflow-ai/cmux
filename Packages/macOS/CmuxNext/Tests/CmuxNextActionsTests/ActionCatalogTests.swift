@@ -40,12 +40,10 @@ import Testing
         "browserBack", "browserForward", "browserReload", "browserHardReload", "focusBrowserAddressBar",
         "browserZoomIn", "browserZoomOut", "browserZoomReset", "markdownZoomIn", "markdownZoomOut", "markdownZoomReset",
         "toggleBrowserDeveloperTools", "showBrowserJavaScriptConsole", "toggleBrowserFocusMode",
-        "toggleBrowserDesignMode", "toggleReactGrab", "splitBrowserRight", "splitBrowserDown",
+        "toggleBrowserDesignMode", "splitBrowserRight", "splitBrowserDown",
         "saveFilePreview", "toggleFileEditorWordWrap", "openDiffViewer",
         // Sidebar
-        "toggleSidebar", "toggleRightSidebar", "focusRightSidebar",
-        "switchRightSidebarToFiles", "switchRightSidebarToFind", "switchRightSidebarToSessions",
-        "switchRightSidebarToFeed", "switchRightSidebarToDock", "switchRightSidebarToMachines",
+        "toggleSidebar",
         "fileExplorerOpenSelection", "fileExplorerOpenSelectionFinderAlias",
         // Notifications
         "showNotifications", "jumpToUnread", "toggleUnread", "markOldestUnreadAndJumpNext",
@@ -134,7 +132,7 @@ import Testing
             }
             for (index, word) in words.enumerated() {
                 guard let first = word.first, first.isLowercase else { continue }
-                if word.hasPrefix("cmux") || word.contains(".") { continue }
+                if word.hasPrefix("cmux") || word == "acpmux" || word.contains(".") { continue }
                 #expect(index > 0 && minor.contains(word), "\(descriptor.id): \"\(descriptor.title)\"")
             }
         }
@@ -144,7 +142,10 @@ import Testing
         let ssh = try #require(ActionCatalog.all.first { $0.id == "cloudSSH" })
         #expect(ssh.startsTerminal)
         #expect(ssh.cliName == "cloud ssh")
-        #expect(ssh.surfacePlan.contextMenus.map(\.context) == [.cloudMachine])
+        // The Menu Redesign (#76346, a6787f360cb) trims it from the machine menu; the palette and CLI keep it.
+        #expect(ssh.surfacePlan.contextMenus.isEmpty)
+        #expect(ssh.surfacePlan.contextMenuExemption == .pointerMenuTrim)
+        #expect(ssh.surfacePlan.palette.isOffered)
 
         let exec = try #require(ActionCatalog.all.first { $0.id == "cloudExec" })
         #expect(exec.startsTerminal)
@@ -157,19 +158,12 @@ import Testing
         #expect(registry.shortcutConflicts().isEmpty, "\(registry.shortcutConflicts())")
     }
 
-    @Test func browserHistoryOwnsCmdYAndRightSidebarHasNoDigitDefaults() throws {
+    @Test func browserHistoryOwnsCmdY() throws {
         let byID = Dictionary(uniqueKeysWithValues: ActionCatalog.all.map { ($0.id, $0) })
         let browserHistory = try #require(byID["browserShowHistory"])
         #expect(browserHistory.defaultShortcut == Shortcut("y", modifiers: [.command]))
         #expect(browserHistory.requires.contains(.browserFocused))
         #expect(byID["newCloudMachine"]?.defaultShortcut != Shortcut("y", modifiers: [.command]))
-
-        for id: ActionID in [
-            "switchRightSidebarToFiles", "switchRightSidebarToFind", "switchRightSidebarToSessions",
-            "switchRightSidebarToFeed", "switchRightSidebarToDock", "switchRightSidebarToMachines",
-        ] {
-            #expect(byID[id]?.defaultShortcut == nil, "\(id) must not claim a default shortcut")
-        }
     }
 
     @Test func legacyAliasesPointAtCatalogIDs() {
@@ -179,11 +173,48 @@ import Testing
         }
     }
 
+    @Test func minimapKeywordBelongsToEditorAndTranscriptSurfaces() throws {
+        let byID = Dictionary(uniqueKeysWithValues: ActionCatalog.all.map { ($0.id, $0) })
+        let stripScrollbar = try #require(byID["layout.toggleStripScrollbar"])
+        #expect(!stripScrollbar.keywords.contains("minimap"))
+        #expect(stripScrollbar.keywords.contains("column"))
+        #expect(stripScrollbar.keywords.contains("strip"))
+        #expect(stripScrollbar.keywords.contains("scrollbar"))
+        #expect(stripScrollbar.keywords.contains("visible range"))
+        #expect(stripScrollbar.keywords.contains("overview"))
+
+        let transcriptActions = ["agentPane.previousTurn", "agentPane.nextTurn"].compactMap { byID[$0] }
+        #expect(transcriptActions.count == 2)
+        #expect(transcriptActions.allSatisfy { $0.keywords.contains("minimap") })
+    }
+
+    /// Leo, 2026-10-25: "minimap? i dont see any command for the vscode minimap".
+    @Test func editorMinimapToggleIsAPaletteCommand() throws {
+        let toggle = try #require(ActionCatalog.all.first { $0.id == "toggleFileEditorMinimap" })
+        #expect(toggle.isPaletteVisible)
+        #expect(toggle.requires.contains(.codeEditorFocused))
+        #expect(toggle.keywords.contains("minimap"))
+        #expect(toggle.keywords.contains("vscode"))
+    }
+
     @Test func completeConversationCopyIsReachableFromThePalette() throws {
         let copy = try #require(ActionCatalog.all.first { $0.id == "agentChat.copyConversation" })
         #expect(copy.surfaces.contains(.palette))
         #expect(copy.requires.contains(.agentPaneFocused))
         #expect(copy.keywords.contains("conversation"))
         #expect(copy.keywords.contains("markdown"))
+    }
+
+    @Test func sessionFileCopiesAreReachableFromThePalette() throws {
+        let byID = Dictionary(uniqueKeysWithValues: ActionCatalog.all.map { ($0.id, $0) })
+        let ids: [ActionID] = ["agentChat.copySessionFilePaths", "agentChat.copyTranscriptFile", "agentChat.copyHarnessConfigFile",
+                               "agentChat.copyHarnessSettingsFile", "agentChat.copyAcpmuxSessionFile"]
+        for id in ids {
+            let action = try #require(byID[id])
+            #expect(action.surfaces.contains(.palette))
+            #expect(action.requires.contains(.agentPaneFocused))
+        }
+        #expect(byID["agentChat.copyHarnessConfigFile"]?.keywords.contains("claude.json") == true)
+        #expect(byID["agentChat.copyTranscriptFile"]?.keywords.contains("jsonl") == true)
     }
 }

@@ -3,45 +3,31 @@
 //! surfaces and view leases) and the daemon handoff reservation. Attach and
 //! view-lease methods are in `client_registry_views`.
 
+mod facts;
+mod info;
 #[cfg(unix)]
 pub(super) mod machine_catalog;
+mod port;
 mod record;
+pub(super) use facts::ClientFacts;
 pub(super) use record::ClientRecord;
 
-use super::CREATION_ATTEMPT_KEYS_CAPABILITY;
-use super::CREATION_RECEIPTS_CAPABILITY;
-use super::CREATION_SELECTOR_FALLBACKS_CAPABILITY;
 use super::ClientIdentityWire;
+use super::EVENT_SUBSCRIPTIONS_PER_CLIENT_CAPACITY;
+use super::EVENT_SUBSCRIPTIONS_SERVER_CAPACITY;
 use super::GUARDED_BROWSER_POINTER_CAPABILITY;
-use super::HOST_GRID_VIEW_CAPABILITY;
-use super::LOOPBACK_FORWARD_CAPABILITY;
 use super::MessageWriter;
 use super::OPEN_DEVICE_KINDS_CAPABILITY;
 use super::OutboundStream;
-use super::RESOURCE_STREAMS_PER_CLIENT_CAPACITY;
-use super::RESOURCE_STREAMS_SERVER_CAPACITY;
-use super::RESOURCE_WAITS_PER_CLIENT_CAPACITY;
-use super::RESOURCE_WAITS_SERVER_CAPACITY;
 use super::ResourceWorkerAdmission;
-use super::ResourceWorkerAdmissionError;
 use super::ResourceWorkerPermit;
 use super::SHARED_SIZING_CAPABILITY;
-use super::SIZING_VIEW_DETACH_CAPABILITY;
-use super::TERMINAL_COLOR_OVERRIDES_CAPABILITY;
-use super::TERMINAL_FRONTEND_SHELL_INTEGRATION_CAPABILITY;
-use super::TERMINAL_PENDING_SEQUENCE_CAPABILITY;
-use super::VIEW_ATTACHMENT_DETACH_CAPABILITY;
-use super::VIEW_ATTACHMENT_LEASE_CAPABILITY;
 #[cfg(unix)]
 use super::agent_session_attach;
 use super::sanitize_window_title;
 use super::size_state_event_json;
-use super::{
-    app_trust, clipboard_read, conversation_tabs_wire, loopback_forward, terminal_snapshot,
-    url_open,
-};
+use super::{app_trust, clipboard_read, loopback_forward, terminal_snapshot, url_open};
 use crate::browser::BrowserPointerOwner;
-use crate::mux::ClientSizingIdentity;
 use crate::mux::ResourceWaitWake;
 use crate::resource::RequestId as ResourceRequestId;
 use crate::resource::ResourceError;
@@ -66,8 +52,9 @@ use std::time::Instant;
 
 /// First-attach announcement payload: (transport, name, kind).
 pub(super) type ClientAnnouncement = (String, Option<String>, Option<String>);
-/// Size-report update payload: (changed, name, kind, previous size).
-pub(crate) type ClientSizeUpdate = (bool, Option<String>, Option<String>, Option<(u16, u16)>);
+// The size-report payload lives with the sizing state below `server`, so `Mux` names no server
+// type for it.
+pub(crate) use crate::mux::ClientSizeUpdate;
 pub(super) const RETIRED_VIEW_LEASE_CAPACITY: usize = 1024;
 
 #[derive(Clone, Copy)]
@@ -101,6 +88,22 @@ pub(super) struct AttachedSurface {
     pub(super) geometry_lease: Option<String>,
     /// Leases of `terminal.attach read_only` views: they watch and never size.
     pub(super) read_only_leases: HashSet<String>,
+    /// The terminal this client's keys go to, kept from its first key (`cmd_terminal_io::input_surface`): no session
+    /// lock on the typing path. Kept with the route generation of its id at the lookup (`route_table`): a respawn,
+    /// close, move or other change of that id's route makes the next key look it up again. Goes with this record at
+    /// the last detach and at disconnect.
+    pub(super) input: (Weak<crate::Surface>, u64),
+}
+
+impl AttachedSurface {
+    /// Whether this client can type into the surface: an attach that may own the keyboard (the app's terminal view,
+    /// a legacy attach with no lease, or any view that is not read-only). A client attached only through read-only
+    /// views (`terminal.attach read_only`) watches; its keys are automation's, never the person's
+    /// (server/input_qos.rs).
+    pub(super) fn can_type(&self) -> bool {
+        self.view_sizes.is_empty()
+            || self.view_sizes.keys().any(|lease| !self.read_only_leases.contains(lease))
+    }
 }
 
 pub(super) struct DetachedSurface {
@@ -250,34 +253,12 @@ pub(super) enum ResourceWaitCancel {
 pub(super) enum ResourceStreamInstallError {
     UnknownClient,
     Duplicate,
-    ClientCapacity,
-    ServerCapacity,
-}
-
-impl From<ResourceWorkerAdmissionError> for ResourceStreamInstallError {
-    fn from(error: ResourceWorkerAdmissionError) -> Self {
-        match error {
-            ResourceWorkerAdmissionError::ClientCapacity => Self::ClientCapacity,
-            ResourceWorkerAdmissionError::ServerCapacity => Self::ServerCapacity,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ResourceWaitInstallError {
     UnknownClient,
     Duplicate,
-    ClientCapacity,
-    ServerCapacity,
-}
-
-impl From<ResourceWorkerAdmissionError> for ResourceWaitInstallError {
-    fn from(error: ResourceWorkerAdmissionError) -> Self {
-        match error {
-            ResourceWorkerAdmissionError::ClientCapacity => Self::ClientCapacity,
-            ResourceWorkerAdmissionError::ServerCapacity => Self::ServerCapacity,
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -308,15 +289,28 @@ pub(super) struct ClientRegistryState {
     /// Shares the registry lock with registration so accepting a handoff and
     /// admitting a new owner cannot pass each other.
     pub(super) daemon_handoff: Option<DaemonHandoffReservation>,
+    /// The handoff requester's `restart` (a replacement follows, or the
+    /// session stops); `None` when it did not say. Cleared with the
+    /// reservation.
+    pub(super) daemon_handoff_restart: Option<bool>,
 }
 
 pub(crate) struct ClientRegistry {
     /// Called when a surface loses its last attached client (the idle-close
     /// reaper starts that terminal's unattached period).
     pub(super) detach_waker: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
-    /// Called after any client connects or leaves (orphan_shutdown.rs).
-    pub(super) client_presence_observer: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    /// Called after any client connects or leaves (orphan_shutdown.rs): the
+    /// DEV orphan exit, the lost-paths exit and the keepers watch each add
+    /// one. Also called once a connection's role-main hello makes it the
+    /// app's frontend.
+    pub(super) client_presence_observers: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
+    /// A role-main `client-hello` (the app's frontend) came since this owner
+    /// started: from then on nothing but its keepers holds an app session's
+    /// owner (owner_keepers.rs).
+    pub(super) frontend_seen: AtomicBool,
     pub(super) url_opens: url_open::URLRequests,
+    /// Who typed into each terminal last (`offer-link-to-phone`, phone_link.rs).
+    pub(super) last_inputs: super::phone_link::LastInputs,
     pub(crate) clipboard_reads: clipboard_read::ClipboardReads,
     /// Connection-scoped loopback streams (`loopback-forward-v1`).
     pub(super) loopback: loopback_forward::LoopbackForwarder,
@@ -329,29 +323,30 @@ pub(crate) struct ClientRegistry {
     #[cfg(unix)]
     pub(super) agent_sessions: agent_session_attach::AgentSessions,
     pub(crate) snapshot_viewers: terminal_snapshot::SnapshotViewers,
-    pub(super) apps: crate::apps::AppsSlot,
-    /// Script sessions by connection (`script-*`, crate::scripts).
-    pub(crate) scripts: crate::scripts::ScriptsSlot,
+    /// The mux's app supervisor slot (`Mux::apps`), shared so a leaving connection's app calls end with it.
+    pub(super) apps: Arc<crate::apps::AppsSlot>,
+    /// The mux's script sessions (`Mux::scripts`), shared so a leaving connection's scripts end with it.
+    pub(super) scripts: Arc<crate::scripts::ScriptsSlot>,
     pub(super) origin_clock: crate::request_origin::OriginClock,
-    pub(crate) browser_host: crate::browser_host::BrowserHostSupervisor,
     pub(super) app_trust: app_trust::AppTrust,
     /// The binary's page listener opener (`ws-listen-v1`).
     pub(super) page_listener: Mutex<Option<super::PageListenerOpener>>,
     pub(super) next_id: AtomicU64,
     pub(super) resource_stream_admission: Arc<ResourceWorkerAdmission>,
     pub(super) resource_wait_admission: Arc<ResourceWorkerAdmission>,
-    pub(super) state: Mutex<ClientRegistryState>,
-}
-
-/// `browser-runtime-v1` is negotiable only where the daemon has runtimes.
-#[cfg(unix)]
-fn browser_runtime_capability(capability: &str) -> bool {
-    capability == super::BROWSER_RUNTIME_CAPABILITY
-}
-
-#[cfg(not(unix))]
-fn browser_runtime_capability(_capability: &str) -> bool {
-    false
+    /// Where the git requests of every connection wait and run (server/git_lane.rs).
+    pub(super) git_lane: super::git_lane::GitLane,
+    /// One permit per open v1 `subscribe` stream, held by its thread.
+    pub(super) event_subscription_admission: Arc<ResourceWorkerAdmission>,
+    /// Every connection's record. A change publishes the [`ClientFacts`] projection, which a connection's
+    /// own line and key paths read without this lock (R-DAEMON-STATE stage S1).
+    pub(super) state: crate::published::Published<ClientRegistryState, ClientFacts>,
+    /// R-DAEMON-STATE stage S1 (`CMUX_TUI_RDS_INPUT`): the line and key paths read [`ClientFacts`] and the
+    /// session's published routes instead of taking the registry and session locks.
+    /// The mux's switch (`Mux::input_lane`), shared.
+    pub(super) input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
+    /// Who created each live incognito workspace (incognito_orphans.rs).
+    pub(super) incognito_creators: super::incognito_orphans::IncognitoCreators,
 }
 
 pub(super) fn clamp_client_label(value: String) -> String {
@@ -379,44 +374,64 @@ fn validate_resource_client_label(
 }
 
 impl ClientRegistry {
-    pub(crate) fn new() -> Self {
+    /// `input_lane` is the mux's stage S1 switch (R-DAEMON-STATE): on, the registry publishes [`ClientFacts`].
+    /// `apps` and `scripts` are the mux's slots: a connection that leaves ends its calls and scripts in them.
+    pub(crate) fn new(
+        input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
+        apps: Arc<crate::apps::AppsSlot>,
+        scripts: Arc<crate::scripts::ScriptsSlot>,
+    ) -> Self {
+        let publishing = input_lane.on();
         Self {
             detach_waker: Mutex::new(None),
-            client_presence_observer: Mutex::new(None),
+            client_presence_observers: Mutex::new(Vec::new()),
+            frontend_seen: AtomicBool::new(false),
             next_id: AtomicU64::new(1),
             url_opens: url_open::URLRequests::default(),
+            last_inputs: Default::default(),
             clipboard_reads: Default::default(),
             loopback: loopback_forward::LoopbackForwarder::default(),
             #[cfg(unix)]
             browser_runtimes: Default::default(),
             size_leases: Default::default(),
             #[cfg(unix)]
-            agent_sessions: Default::default(),
+            agent_sessions: agent_session_attach::AgentSessions::new(publishing),
             snapshot_viewers: Default::default(),
-            apps: crate::apps::AppsSlot::default(),
-            scripts: crate::scripts::ScriptsSlot::default(),
+            apps,
+            scripts,
             origin_clock: Default::default(),
-            browser_host: Default::default(),
             app_trust: app_trust::AppTrust::default(),
             page_listener: Mutex::new(None),
-            resource_stream_admission: ResourceWorkerAdmission::new(
-                RESOURCE_STREAMS_PER_CLIENT_CAPACITY,
-                RESOURCE_STREAMS_SERVER_CAPACITY,
+            resource_stream_admission: ResourceWorkerAdmission::counting(),
+            resource_wait_admission: ResourceWorkerAdmission::counting(),
+            git_lane: Default::default(),
+            event_subscription_admission: ResourceWorkerAdmission::new(
+                EVENT_SUBSCRIPTIONS_PER_CLIENT_CAPACITY,
+                EVENT_SUBSCRIPTIONS_SERVER_CAPACITY,
             ),
-            resource_wait_admission: ResourceWorkerAdmission::new(
-                RESOURCE_WAITS_PER_CLIENT_CAPACITY,
-                RESOURCE_WAITS_SERVER_CAPACITY,
+            state: crate::published::Published::new(
+                ClientRegistryState::default(),
+                ClientFacts::of,
+                publishing,
             ),
-            state: Mutex::new(ClientRegistryState::default()),
+            input_lane,
+            incognito_creators: Default::default(),
         }
     }
 
-    /// The daemon's app supervisor slot (`app-screens-v1` checks installs).
-    pub(crate) fn apps(&self) -> &crate::apps::AppsSlot {
-        &self.apps
+    pub(super) fn register(&self, transport: ClientTransport, writer: MessageWriter) -> u64 {
+        self.register_classified(transport, writer, false)
     }
 
-    pub(super) fn register(&self, transport: ClientTransport, writer: MessageWriter) -> u64 {
+    /// `register`, with `owner_plugin` true for a connection from the owner's
+    /// own journal plugin (orphan_shutdown.rs), fixed before the presence
+    /// observer hears of it.
+    pub(super) fn register_classified(
+        &self,
+        transport: ClientTransport,
+        writer: MessageWriter,
+        owner_plugin: bool,
+    ) -> u64 {
         let client = self.next_id.fetch_add(1, Ordering::Relaxed);
         let mut state = self.state.lock().recover_poison();
         if state.daemon_handoff.is_some() {
@@ -428,11 +443,14 @@ impl ClientRegistry {
             client,
             ClientRecord {
                 transport,
+                native_vm_kind: None,
+                owner_phone: None,
                 connected_at: Instant::now(),
                 name: None,
                 kind: None,
                 identity: ClientIdentityWire::default(),
                 remote_device: false,
+                phone_lane: None,
                 capabilities: HashSet::new(),
                 browser_pointer_owner: None,
                 attached: BTreeMap::new(),
@@ -447,10 +465,18 @@ impl ClientRegistry {
                 writer,
                 origin: Default::default(),
                 person: false,
+                owner_plugin,
                 #[cfg(unix)]
                 machine_catalog: None,
+                #[cfg(unix)]
+                started_tabs: HashSet::new(),
             },
         );
+        // Opt-in usage patterns: connections by transport, and the most open at once.
+        if cmux_usage_patterns::enabled() {
+            cmux_usage_patterns::count("connection", transport.as_str());
+            cmux_usage_patterns::peak("connections.open", state.clients.len() as u64);
+        }
         drop(state);
         self.notify_client_presence();
         client
@@ -465,11 +491,28 @@ impl ClientRegistry {
         self.state.lock().recover_poison().daemon_handoff.is_some()
     }
 
+    /// Turns stage S1 on or off for this registry (tests): the switch, and the publications it reads (the facts, the
+    /// proxy authors). Only part of the stage: tests call `Mux::set_input_lane_for_test`, which also publishes the
+    /// session's routes and the link peers and switches the admission budget.
+    #[cfg(test)]
+    pub(crate) fn set_input_lane_for_test(&self, on: bool) {
+        self.state.set_publishing_for_test(on);
+        #[cfg(unix)]
+        self.agent_sessions.set_publishing_for_test(on);
+        self.input_lane.set_for_test(on);
+    }
+
     pub(crate) fn daemon_handoff_in_progress(&self) -> bool {
+        if self.input_lane.on() {
+            return self.state.load().recover_poison().handoff.is_some();
+        }
         self.state.lock().recover_poison().daemon_handoff.is_some()
     }
 
     pub(crate) fn daemon_handoff_committed(&self) -> bool {
+        if self.input_lane.on() {
+            return self.state.load().recover_poison().handoff == Some(true);
+        }
         matches!(
             self.state.lock().recover_poison().daemon_handoff,
             Some(DaemonHandoffReservation::Committed(_))
@@ -488,7 +531,7 @@ impl ClientRegistry {
         if record.resource_streams.contains_key(stream_id.as_str()) {
             return Err(ResourceStreamInstallError::Duplicate);
         }
-        let worker_permit = self.resource_stream_admission.try_reserve(client)?;
+        let worker_permit = self.resource_stream_admission.reserve(client);
         let canceled = Arc::new(AtomicBool::new(false));
         record.resource_streams.insert(
             stream_id.to_string(),
@@ -544,7 +587,7 @@ impl ClientRegistry {
         if record.resource_waits.contains_key(request_id) {
             return Err(ResourceWaitInstallError::Duplicate);
         }
-        let worker_permit = self.resource_wait_admission.try_reserve(client)?;
+        let worker_permit = self.resource_wait_admission.reserve(client);
         let canceled = Arc::new(ResourceWaitCancellation::default());
         record.resource_waits.insert(
             request_id.clone(),
@@ -621,119 +664,6 @@ impl ClientRegistry {
                 ResourceWaitCancel::Canceled(canceled)
             }
         }
-    }
-
-    pub(super) fn set_info(
-        &self,
-        client: u64,
-        name: Option<String>,
-        kind: Option<String>,
-        capabilities: Option<Vec<String>>,
-    ) -> anyhow::Result<(Option<String>, Option<String>)> {
-        let mut state = self.state.lock().recover_poison();
-        if kind.as_deref() == Some("native-browser") && state.daemon_handoff.is_some() {
-            anyhow::bail!("daemon handoff is already in progress");
-        }
-        let record = state
-            .clients
-            .get_mut(&client)
-            .ok_or_else(|| anyhow::anyhow!("unknown client {client}"))?;
-        if let Some(name) = name {
-            record.name = Some(clamp_client_label(name));
-        }
-        if let Some(kind) = kind {
-            record.kind = Some(clamp_client_label(kind));
-        }
-        if let Some(capabilities) = capabilities {
-            record.capabilities.extend(capabilities.into_iter().filter(|capability| {
-                capability == GUARDED_BROWSER_POINTER_CAPABILITY
-                    || capability == VIEW_ATTACHMENT_LEASE_CAPABILITY
-                    || capability == VIEW_ATTACHMENT_DETACH_CAPABILITY
-                    || capability == SHARED_SIZING_CAPABILITY
-                    || capability == SIZING_VIEW_DETACH_CAPABILITY
-                    || capability == super::SIZE_LEASE_CAPABILITY
-                    || capability == HOST_GRID_VIEW_CAPABILITY
-                    || capability == OPEN_DEVICE_KINDS_CAPABILITY
-                    || capability == TERMINAL_COLOR_OVERRIDES_CAPABILITY
-                    || capability == TERMINAL_PENDING_SEQUENCE_CAPABILITY
-                    || capability == CREATION_RECEIPTS_CAPABILITY
-                    || capability == CREATION_ATTEMPT_KEYS_CAPABILITY
-                    || capability == CREATION_SELECTOR_FALLBACKS_CAPABILITY
-                    || capability == LOOPBACK_FORWARD_CAPABILITY
-                    || browser_runtime_capability(capability)
-                    || capability == TERMINAL_FRONTEND_SHELL_INTEGRATION_CAPABILITY
-                    || conversation_tabs_wire::negotiable(capability)
-                    || capability == super::conversations::CONVERSATION_DRAFT_EVENTS_CAPABILITY
-                    || capability == super::FRONTEND_BROWSER_TABS_CAPABILITY
-                    || capability == super::conversation_runs::CONVERSATION_RUNS_CAPABILITY
-                    || capability == super::conversation_live::CHIEF_LIVE_CAPABILITY
-                    || capability == super::cloud_conversations::CLOUD_TYPING_CAPABILITY
-                    || capability == super::cloud_conversations::CLOUD_PRESENCE_CAPABILITY
-                    || agent_session_presence(capability)
-                    // No placement restatement on `session.events`
-                    // (state/placement_shift.rs).
-                    || capability == crate::state::placement_shift::CAPABILITY
-                    || capability == crate::state::sidebar_doc_store::CAPABILITY
-                    || capability == super::participant_avatars::PARTICIPANT_AVATARS_CAPABILITY
-                    || capability == super::chief_registry_resource::CHIEF_EVENTS_CAPABILITY
-            }));
-            record.writer.negotiate_conversation_tabs(record.capabilities.iter());
-        }
-        Ok((record.name.clone(), record.kind.clone()))
-    }
-
-    /// The client's declared API revision (server/api_revision_wire.rs).
-    pub(super) fn set_api_revision(&self, client: u64, revision: u32) -> anyhow::Result<()> {
-        let state = self.state.lock().recover_poison();
-        let record =
-            state.clients.get(&client).ok_or_else(|| anyhow::anyhow!("unknown client {client}"))?;
-        record.writer.api_revision.declare(revision)
-    }
-
-    /// Merge identity fields: absent fields keep their previous value.
-    pub(super) fn set_sizing_identity(&self, client: u64, identity: ClientIdentityWire) {
-        let mut state = self.state.lock().recover_poison();
-        let Some(record) = state.clients.get_mut(&client) else { return };
-        let current = &mut record.identity;
-        if identity.user_id.is_some() {
-            current.user_id = identity.user_id;
-        }
-        if identity.display_name.is_some() {
-            current.display_name = identity.display_name;
-        }
-        if identity.device_kind.is_some() {
-            current.device_kind = identity.device_kind;
-        }
-        if identity.device_name.is_some() {
-            current.device_name = identity.device_name;
-        }
-        if identity.device_id.is_some() {
-            current.device_id = identity.device_id;
-        }
-    }
-
-    /// Marks the connection as a remote device's lane (`host-size-policy-v1`).
-    pub(super) fn mark_remote_device(&self, client: u64) {
-        let mut state = self.state.lock().recover_poison();
-        if let Some(record) = state.clients.get_mut(&client) {
-            record.remote_device = true;
-        }
-    }
-
-    /// The connection's identity for shared sizing. Without explicit
-    /// fields it falls back to `name` and a device kind parsed from `kind`.
-    pub(crate) fn sizing_identity(&self, client: u64) -> Option<ClientSizingIdentity> {
-        let state = self.state.lock().recover_poison();
-        let record = state.clients.get(&client)?;
-        let mut identity = record.identity.clone();
-        if identity.display_name.is_none() {
-            identity.display_name.clone_from(&record.name);
-        }
-        if identity.device_kind.is_none() {
-            identity.device_kind.clone_from(&record.kind);
-        }
-        let remote = record.remote_device;
-        Some(ClientSizingIdentity { remote, ..identity.into_identity() })
     }
 
     /// Deliver a `size-state` event on every attach stream of `surface`.
@@ -898,6 +828,25 @@ impl ClientRegistry {
         })
     }
 
+    /// Records that `client`'s own `agent-session-start` bound a chat to `surface`.
+    #[cfg(unix)]
+    pub(super) fn remember_started_tab(&self, client: u64, surface: SurfaceId) {
+        if let Some(record) = self.state.lock().recover_poison().clients.get_mut(&client) {
+            record.started_tabs.insert(surface);
+        }
+    }
+
+    /// Whether `client`'s own `agent-session-start` bound a chat to `surface`.
+    #[cfg(unix)]
+    pub(super) fn started_tab(&self, client: u64, surface: SurfaceId) -> bool {
+        self.state
+            .lock()
+            .recover_poison()
+            .clients
+            .get(&client)
+            .is_some_and(|record| record.started_tabs.contains(&surface))
+    }
+
     pub(crate) fn supports_capability(&self, client: u64, capability: &str) -> bool {
         self.state
             .lock()
@@ -945,6 +894,28 @@ impl ClientRegistry {
         Ok(owner)
     }
 
+    /// Every connected client except `requesting_client` and this owner's
+    /// own journal plugin (the bundled screen detector, which connects back
+    /// at start and stays: no person uses the daemon through it, as
+    /// [`Self::user_client_count`] counts), oldest first (`shutdown-daemon`
+    /// with `if_idle`, stop_if_idle.rs).
+    pub(super) fn other_clients(
+        &self,
+        requesting_client: u64,
+    ) -> Vec<super::stop_if_idle::BusyClient> {
+        let state = self.state.lock().recover_poison();
+        state
+            .clients
+            .iter()
+            .filter(|(client, record)| **client != requesting_client && !record.owner_plugin)
+            .map(|(client, record)| super::stop_if_idle::BusyClient {
+                client: *client,
+                name: record.name.clone(),
+                kind: record.kind.clone(),
+            })
+            .collect()
+    }
+
     pub(crate) fn begin_daemon_handoff(
         &self,
         requesting_client: u64,
@@ -969,6 +940,8 @@ impl ClientRegistry {
             anyhow::bail!("daemon handoff is already in progress");
         }
         state.daemon_handoff = Some(DaemonHandoffReservation::Pending(requesting_client));
+        // A new reservation starts with no `restart`; only its own request sets one.
+        state.daemon_handoff_restart = None;
         Ok(())
     }
 
@@ -990,11 +963,46 @@ impl ClientRegistry {
         }
     }
 
-    pub(crate) fn cancel_daemon_handoff(&self, requesting_client: u64) {
+    /// Releases `requesting_client`'s pending reservation. True when it held one.
+    pub(crate) fn cancel_daemon_handoff(&self, requesting_client: u64) -> bool {
         let mut state = self.state.lock().recover_poison();
         if state.daemon_handoff == Some(DaemonHandoffReservation::Pending(requesting_client)) {
             state.daemon_handoff = None;
+            state.daemon_handoff_restart = None;
+            return true;
         }
+        false
+    }
+
+    /// Whether `client` holds the pending daemon handoff reservation.
+    pub(crate) fn daemon_handoff_pending_for(&self, client: u64) -> bool {
+        self.state.lock().recover_poison().daemon_handoff
+            == Some(DaemonHandoffReservation::Pending(client))
+    }
+
+    /// Whether `client` holds the daemon handoff reservation, pending or
+    /// committed.
+    pub(crate) fn daemon_handoff_held_by(&self, client: u64) -> bool {
+        matches!(
+            self.state.lock().recover_poison().daemon_handoff,
+            Some(DaemonHandoffReservation::Pending(c) | DaemonHandoffReservation::Committed(c))
+                if c == client
+        )
+    }
+
+    /// Records whether a replacement follows the handoff `requesting_client`
+    /// reserved. Ignored when that client holds no reservation.
+    pub(crate) fn set_daemon_handoff_restart(&self, requesting_client: u64, restart: Option<bool>) {
+        let mut state = self.state.lock().recover_poison();
+        if state.daemon_handoff == Some(DaemonHandoffReservation::Pending(requesting_client)) {
+            state.daemon_handoff_restart = restart;
+        }
+    }
+
+    /// The `restart` of the reserved handoff, for the shutdown notice.
+    pub(crate) fn daemon_handoff_restart(&self) -> Option<bool> {
+        let state = self.state.lock().recover_poison();
+        state.daemon_handoff.and(state.daemon_handoff_restart)
     }
 
     pub(crate) fn list_json(&self, requesting_client: u64) -> Value {
@@ -1004,6 +1012,10 @@ impl ClientRegistry {
                 .clients
                 .iter()
                 .map(|(client, record)| {
+                    // What it declared in `set-client-info` and the daemon kept, sorted:
+                    // e.g. whether a phone opted into `agent-cli-hybrid-v1`/`-v2`.
+                    let mut capabilities = record.capabilities.iter().collect::<Vec<_>>();
+                    capabilities.sort();
                     json!({
                         "client": client,
                         "transport": record.transport.as_str(),
@@ -1031,23 +1043,10 @@ impl ClientRegistry {
                             })
                         }).collect::<Vec<_>>(),
                         "self": *client == requesting_client,
+                        "capabilities": capabilities,
                     })
                 })
                 .collect::<Vec<_>>()
         )
-    }
-}
-
-/// An attached agent session's presence (`agent-session-presence`), which only a unix host serves,
-/// as it alone attaches agent sessions.
-fn agent_session_presence(capability: &str) -> bool {
-    #[cfg(unix)]
-    {
-        capability == agent_session_attach::AGENT_SESSION_PRESENCE_CAPABILITY
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = capability;
-        false
     }
 }

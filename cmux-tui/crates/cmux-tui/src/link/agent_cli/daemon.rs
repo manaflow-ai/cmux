@@ -8,6 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
+use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
 /// Most calls; the daemon gives acpmux 15 s.
@@ -66,20 +67,32 @@ impl Daemon {
     pub(super) fn call(
         &mut self,
         cmd: &str,
-        mut params: Value,
+        params: Value,
         timeout: Duration,
     ) -> Result<Value, CallError> {
-        let lost = |e: std::io::Error| CallError::Lost(format!("{cmd}: {e}"));
+        self.call_with_send_guard(cmd, params, timeout, ())
+    }
+
+    /// Hold a local guard through the write and release it before waiting for the reply.
+    pub(super) fn call_with_send_guard(
+        &mut self,
+        cmd: &str,
+        mut params: Value,
+        timeout: Duration,
+        send_guard: impl Sized,
+    ) -> Result<Value, CallError> {
+        let lost = |e: std::io::Error| lost_to(cmd, &e, timeout);
         let id = self.next_id;
         self.next_id += 1;
-        params["id"] = json!(id);
-        params["cmd"] = json!(cmd);
+        params.set("id", json!(id));
+        params.set("cmd", json!(cmd));
         let mut line = params.to_string();
         line.push('\n');
         let stream = self.reader.get_mut();
         stream.set_read_timeout(Some(timeout)).map_err(lost)?;
         stream.set_write_timeout(Some(timeout)).map_err(lost)?;
         stream.write_all(line.as_bytes()).map_err(lost)?;
+        drop(send_guard);
         loop {
             let mut answer = String::new();
             if self.reader.read_line(&mut answer).map_err(lost)? == 0 {
@@ -104,6 +117,16 @@ impl Daemon {
     }
 }
 
+/// A call that got no answer: a socket timeout says how long the daemon was silent (2026-11-26
+/// kill-mid-move drills, power-off of the target: "agent-transfer-write: Resource temporarily
+/// unavailable (os error 11)" was the 45 s call bound), any other error as the system words it.
+pub(super) fn lost_to(cmd: &str, error: &std::io::Error, timeout: Duration) -> CallError {
+    if crate::link::socket_timed_out(error) {
+        return CallError::Lost(format!("{cmd}: no answer in {timeout:?}"));
+    }
+    CallError::Lost(format!("{cmd}: {error}"))
+}
+
 /// Calls `cmd` once on a new connection to `socket`.
 pub(super) fn call_once(
     socket: &Path,
@@ -113,3 +136,7 @@ pub(super) fn call_once(
 ) -> Result<Value, CallError> {
     Daemon::connect(socket)?.call(cmd, params, timeout)
 }
+
+#[cfg(test)]
+#[path = "daemon_tests.rs"]
+mod tests;

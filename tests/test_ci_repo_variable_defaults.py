@@ -18,6 +18,12 @@ known-good sites:
    the repository's own value written next to it as a literal. The table below
    is the one hand-maintained part, and it names three variables, not the
    dozens of sites that read them.
+3. A variable compared with the string '0' must be read through
+   `format('{0}', vars.X)` (or given a literal with `||`). An unset variable is
+   null, and Actions compares null with '0' as numbers, 0 == 0, so a bare
+   `vars.X != '0'` is false when nobody set X: the switch documented as "on
+   unless set to 0" is off. #55354's PR scoping (vars.CI_FAST_TIER_PR_SCOPE) was
+   off on every pull request this way, with no repository variable set.
 """
 
 from __future__ import annotations
@@ -29,6 +35,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
+sys.path.insert(0, str(ROOT / "tests"))
+from runs_on_labels import unwrap_fork_pool_reads  # noqa: E402
 
 # variable -> the literal the repository sets, which an unset read must use.
 # Each is cheap: the compile-only suite over the full macOS suite, and the
@@ -41,6 +49,9 @@ CHEAP_DEFAULTS = {
 
 VARS_REFERENCE = re.compile(r"vars\.([A-Z0-9_]+)")
 RUNS_ON = re.compile(r"^\s*runs-on:\s*(.+?)\s*$")
+POOL_TERMINAL_FALLBACK = re.compile(
+    r"\|\|\s*fromJSON\(vars\.RUNNER_POOLS\)\.[A-Za-z0-9_]+\s*\}\}"
+)
 
 # The repository-side switch for metered macOS capacity. Unset is the cheap
 # reading, so a fork pull request and a repository with no admin action both
@@ -48,7 +59,7 @@ RUNS_ON = re.compile(r"^\s*runs-on:\s*(.+?)\s*$")
 PAID_OVERFLOW_GATE = "CI_PAID_MACOS_OVERFLOW"
 
 # Runner variables whose purpose is the paid overflow path, and the free label
-# each must fall back to (the "Intended steady state" in docs/ci-runners.md).
+# each must fall back to (the "Fallback baked into the workflow" in docs/ci-runners.md).
 # Each selects a lane that runs on every push to main or in the merge queue,
 # where nobody is watching a check name closely enough to notice the pool
 # changed under it. The fallback is pinned because a gate with the wrong
@@ -64,8 +75,25 @@ PAID_OVERFLOW_GATE = "CI_PAID_MACOS_OVERFLOW"
 PAID_CAPABLE_RUNNER_VARS = {
     "MACOS_RUNNER_15": "blacksmith-6vcpu-macos-15",
     "MACOS_RUNNER_DISPLAY": "blacksmith-6vcpu-macos-15",
-    "MACOS_RUNNER_DUAL_XCODE": "blacksmith-6vcpu-macos-15",
+    # swift-package-tests needs a macOS 15 image for its SDK 15 helper; #68244 retired the Blacksmith labels and #69303
+    # gave it GitHub's hosted macos-15, a fresh VM a job, free for this public repository.
+    "MACOS_RUNNER_DUAL_XCODE": "macos-15",
     "MACOS_RUNNER_26_LARGE": "blacksmith-12vcpu-macos-26",
+}
+
+# Pool reads are the declared fallback for the same free Blacksmith sizes.
+# They intentionally have no scalar label to fall back to: the pool
+# reconciler may move the live member without a workflow edit.
+# The macOS 26 pool behind the Blacksmith macOS off switch (docs/ci/cmux-next-workflow-notes.md note-350): the owned
+# side lane while the switch is off. #67486 moved the jobs that need no SDK 15 (macos-compile-admission and
+# remote-daemon) from the macOS 15 pool to the macOS 26 one, and #70115 put the switch in front of that read.
+MACOS_26_BEHIND_OFF_SWITCH = ("(vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || "
+                              "fromJSON(vars.RUNNER_POOLS).macos_26)")
+PAID_CAPABLE_POOL_DEFAULTS = {
+    "MACOS_RUNNER_15": ("fromJSON(vars.RUNNER_POOLS).macos_15", MACOS_26_BEHIND_OFF_SWITCH),
+    "MACOS_RUNNER_DISPLAY": ("fromJSON(vars.RUNNER_POOLS).macos_15",),
+    "MACOS_RUNNER_DUAL_XCODE": ("fromJSON(vars.RUNNER_POOLS).macos_15",),
+    "MACOS_RUNNER_26_LARGE": ("fromJSON(vars.RUNNER_POOLS).macos_26_large",),
 }
 
 # The gate as it must appear immediately before the read. The lookbehind keeps
@@ -87,10 +115,6 @@ PAID_OVERFLOW_GATE_PREFIX = re.compile(
 GATE_EXEMPT_REPORTING_READS = {
     ("ci-health-report.yml", "CMUX_CI_RUNNER_VARIABLES"):
         "reports each runner variable's value; gating would report empty",
-    ("ci-repo-variables.yml", "CMUX_CI_RUNNER_VARIABLES"):
-        "validates each runner variable's value; gating would validate empty",
-    ("ci-cloud-overflow-probe.yml", "CMUX_CI_RUNNER_VARIABLES"):
-        "the overflow switch records each value to put back; gating would record empty",
 }
 
 
@@ -132,12 +156,21 @@ def is_comparison(text: str, end: int) -> bool:
 
 
 def default_chain_reaches_literal(text: str, end: int) -> bool:
-    """True when a chain of `|| vars.Y || 'literal'` ends in a literal."""
+    """True when a chain ends in a literal, a literal label list or a declared runner pool.
+
+    A literal list (`fromJSON('["cmux-mac","xcode-27.2"]')`) is a constant non-empty runs-on, as a quoted label
+    is, and so is a list read that falls back to one inside fromJSON (`fromJSON(needs.X.outputs.fallback != '' &&
+    needs.X.outputs.fallback || '["cmux-mac","xcode-27.2"]')`, ios-internal-nightly's archive fallback).
+    """
     rest = text[end:]
     while True:
         chained = re.match(r"\s*\|\|\s*vars\.[A-Z0-9_]+", rest)
         if chained is None:
-            return re.match(r"\s*\|\|\s*'[^']+'", rest) is not None
+            return re.match(
+                r"\s*\|\|\s*(?:'[^']+'|fromJSON\('\[\s*\"[^']+\]'\)|fromJSON\(vars\.RUNNER_POOLS\)\.[A-Za-z0-9_]+"
+                r"|fromJSON\([^()]*?\|\|\s*'\[\s*\"[^']+\]'\))",
+                rest,
+            ) is not None
         rest = rest[chained.end():]
 
 
@@ -194,7 +227,31 @@ def top_level_conjuncts(condition: str) -> list[str]:
         current += char
         index += 1
     parts.append(current.strip())
-    return parts
+    # `a && (b && (c || d))` requires b and (c || d) too: a conjunct that is one parenthesized
+    # conjunction contributes its own conjuncts (#48747's tip test-compile gate is written so).
+    flat = []
+    for part in parts:
+        flat.append(part)
+        if part.startswith("(") and part.endswith(")") and wrapped_whole(part):
+            inner = top_level_conjuncts(part[1:-1])
+            if len(inner) > 1:
+                flat.extend(inner)
+    return flat
+
+
+def wrapped_whole(text: str) -> bool:
+    """`(a) && (b)` starts and ends with a parenthesis but is not one parenthesized group."""
+    depth, quoted = 0, False
+    for index, char in enumerate(text):
+        if char == "'":
+            quoted = not quoted
+        elif not quoted and char == "(":
+            depth += 1
+        elif not quoted and char == ")":
+            depth -= 1
+            if depth == 0 and index != len(text) - 1:
+                return False
+    return True
 
 
 def gated_on_every_read(condition: str, reads: list[re.Match], expression: str = "") -> bool:
@@ -225,15 +282,84 @@ def gated_on_every_read(condition: str, reads: list[re.Match], expression: str =
     return False
 
 
+# The one routing source (scripts/ci/runner_pools.py on main): RUNNER_POOLS has no literal fallback on purpose.
+# Leo, 2026-10-28: "I hate pins." An unset RUNNER_POOLS makes fromJSON() fail the run at once (a red run,
+# not a job queued on a label nobody serves). A fork pull request, which gets no repository variables,
+# never reaches the read: the fork pull request branch in front of it names its own label. Same rule as main's.
+FORK_PULL_REQUEST_BRANCH = re.compile(
+    r"github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name"
+    r" != github\.repository(?: && !contains\(fromJSON\([\w.]+\), github\.event\.pull_request\.head\.repo\.full_name\))?"
+    r" && '[^']+' \|\| "
+)
+
+
+# The owned-mini member a Blacksmith backlog switches on (2026-11-01): unset, the chain goes on to the
+# RUNNER_POOLS read right after it, so it needs no literal of its own.
+POOL_MEMBER_BEFORE_POOL = re.compile(r"CI_LINUX_GATE_OWNED_RUNNER \|\| fromJSON\(vars\.RUNNER_POOLS\)\.")
+
+
+def pool_read_after_fork_branch(expression: str, read: re.Match) -> bool:
+    """`fromJSON(vars.RUNNER_POOLS).<pool>` with the fork pull request branch before it, or the owned-mini
+    member read directly before that pool read."""
+    if read.group(1) == "CI_LINUX_GATE_OWNED_RUNNER" and POOL_MEMBER_BEFORE_POOL.match(expression, read.start(1)):
+        return FORK_PULL_REQUEST_BRANCH.search(expression[: read.start()]) is not None
+    if read.group(1) != "RUNNER_POOLS" or not expression[: read.start()].endswith("fromJSON("):
+        return False
+    return FORK_PULL_REQUEST_BRANCH.search(expression[: read.start()]) is not None
+
+
+# `(<fork pull request> && '<label>' || fromJSON(vars.RUNNER_POOLS).<pool>)`: the label, for a fork's run.
+FORK_WRAP = re.compile(
+    r"\(github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name"
+    r" != github\.repository && ('[^']+') \|\| fromJSON\(vars\.RUNNER_POOLS\)\.[a-z0-9_]+\)")
+
+
+# The side lane's capability array read (tests/test_ci_side_lane_capability_labels.py). With its array unset it is
+# vars.CI_SIDE_LANE_RUNNER, so for an unset variable it falls back exactly as that one read does.
+SIDE_LANE_LABELS_READ = ("(vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || "
+                         "vars.CI_SIDE_LANE_RUNNER)")
+# An env value restating that read (CMUX_PRODUCT_RUNNER) names the array's first label, the side pool label.
+SIDE_LANE_FIRST_LABEL_READ = SIDE_LANE_LABELS_READ.replace("fromJSON(vars.CI_SIDE_LANE_LABELS)",
+                                                           "fromJSON(vars.CI_SIDE_LANE_LABELS)[0]")
+
+
+def side_lane_view(text: str) -> str:
+    """Each side lane array read as the one label read it falls back to."""
+    for read in (SIDE_LANE_LABELS_READ, SIDE_LANE_FIRST_LABEL_READ):
+        text = text.replace(read, "vars.CI_SIDE_LANE_RUNNER")
+    return text
+
+
+def fork_view(text: str) -> str:
+    return FORK_WRAP.sub(r"\1", side_lane_view(text))
+
+
 def check_runs_on(path: Path, errors: list[str]) -> None:
     lines = path.read_text(encoding="utf-8").splitlines()
     for number, line in enumerate(lines, start=1):
         matched = RUNS_ON.match(line)
         if matched is None:
             continue
-        expression = matched.group(1)
-        reads = list(VARS_REFERENCE.finditer(expression))
+        # A fork pull request takes each fork-wrapped pool read's label (runs_on_labels.FORK_WRAPPED_POOL_READ).
+        expression = fork_view(matched.group(1))
+        line = fork_view(line)
+        # A terminal declared-pool read is the route's fallback. It replaces
+        # the old scalar literal even when intermediate selectors (overflow,
+        # retry and admission variables) sit between the first read and the
+        # final pool member.
+        if POOL_TERMINAL_FALLBACK.search(expression):
+            continue
+        # RUNNER_POOLS is the declarative route source. Its member read is a
+        # valid terminal fallback; unlike scalar vars it must not be replaced
+        # with a literal label.
+        # A compared read (`vars.X == 'on' && ...`) is a switch: its value is a boolean, never the label,
+        # so an unset one cannot empty the runs-on (billing's Blacksmith retry, the channel heal's skip).
+        reads = [read for read in VARS_REFERENCE.finditer(expression)
+                 if read.group(1) != "RUNNER_POOLS"
+                 and not re.match(r"\s*(?:==|!=)", expression[read.end():])]
         if not reads:
+            continue
+        if all(pool_read_after_fork_branch(expression, read) for read in reads):
             continue
         if any(default_chain_reaches_literal(expression, read.end()) for read in reads):
             continue
@@ -242,6 +368,10 @@ def check_runs_on(path: Path, errors: list[str]) -> None:
         # A last top-level `|| 'label'` is the fallback of the whole expression
         # (build-nightly-app: trusted tuple || hosted 'macos-26').
         if re.search(r"\|\|\s*'[^']+'\s*\}\}\s*(#.*)?$", line):
+            continue
+        # A last top-level `|| fromJSON('["label", ...]')` is a literal label set, the same fallback
+        # (ios-internal-nightly's archive: cmux-mac AND xcode-27.2 when no picker output applies).
+        if re.search(r"\|\|\s*fromJSON\('\[\s*\"[^\"']+\"(?:\s*,\s*\"[^\"']+\")*\s*\]'\)\s*\}\}\s*(#.*)?$", line):
             continue
         errors.append(
             f"{path.name}:{number}: runs-on reads "
@@ -297,6 +427,9 @@ def check_paid_overflow_gate(path: Path, errors: list[str]) -> None:
     for number, line in enumerate(lines, start=1):
         if line.lstrip().startswith("#"):
             continue
+        # The fallback a run that is not a fork's takes: each fork-wrapped pool read is its read, and each side
+        # lane array read the one label read it falls back to.
+        line = unwrap_fork_pool_reads(side_lane_view(line))
         for name, free_label in PAID_CAPABLE_RUNNER_VARS.items():
             for read in re.finditer(rf"vars\.{name}\b", line):
                 if not PAID_OVERFLOW_GATE_PREFIX.search(line[: read.start()]):
@@ -310,13 +443,16 @@ def check_paid_overflow_gate(path: Path, errors: list[str]) -> None:
                         f"vars.{name} || '{free_label}'`"
                     )
                     continue
-                fallback = re.match(r"\s*\|\|\s*'([^']+)'", line[read.end():])
-                if fallback is None or fallback.group(1) != free_label:
-                    actual = fallback.group(1) if fallback else "nothing"
-                    errors.append(
-                        f"{path.name}:{number}: gated vars.{name} falls back to "
-                        f"{actual!r}, but its free steady state is {free_label!r}"
-                    )
+                rest = line[read.end():]
+                accepted = (f"'{free_label}'", *PAID_CAPABLE_POOL_DEFAULTS[name])
+                if any(re.match(rf"\s*\|\|\s*{re.escape(free)}(?!\w)", rest) for free in accepted):
+                    continue
+                fallback = re.match(r"\s*\|\|\s*(?:'([^']+)'|(fromJSON\(vars\.RUNNER_POOLS\)\.[A-Za-z0-9_]+))", rest)
+                actual = (fallback.group(1) or fallback.group(2)) if fallback else "nothing"
+                errors.append(
+                    f"{path.name}:{number}: gated vars.{name} falls back to "
+                    f"{actual!r}, but its free steady state is {' or '.join(accepted)}"
+                )
 
 
 def self_test_gate_matcher(errors: list[str]) -> None:
@@ -398,6 +534,59 @@ def self_test_runs_on_gate(errors: list[str]) -> None:
                 )
 
 
+def self_test_pool_reads(errors: list[str]) -> None:
+    fork = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
+            "github.repository && 'blacksmith-4vcpu-ubuntu-2404' || ")
+    good = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + fork + "fromJSON(vars.RUNNER_POOLS).linux }}"
+    bad = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS).linux }}"
+    for text, expected in ((good, True), (bad, False)):
+        reads = list(VARS_REFERENCE.finditer(text))
+        if all(pool_read_after_fork_branch(text, read) for read in reads) != expected:
+            errors.append(f"self-test: pool read {'accepted' if not expected else 'refused'} wrongly: {text}")
+
+
+# `vars.X != '0'` / `vars.X == '0'` with no format() around the read (rule 3).
+BARE_ZERO_COMPARE = re.compile(r"(?<![(,]\s)(?<![(,])vars\.([A-Z0-9_]+)\s*[!=]=\s*'0'")
+
+# Sites that read a bare `vars.X != '0'` on feat-cmux-next when rule 3 landed.
+# Each is off today while unset (rule 3); turning one on is its owner's call,
+# so they are named here rather than flipped. Drop a name once its sites read
+# `format('{0}', vars.X)`. Do not add names: fix the new site instead.
+UNSET_READS_AS_ZERO_KNOWN = {
+    "CI_FAST_TIER_CARGO_BOT_READ",
+    "CI_REACT_SHARD_RECEIPT",
+    "CI_IOS_FAST_VERDICT",
+    "CMUX_NEXT_LANGUAGE_PACKS",
+    "CMUX_NEXT_TOOL_PACKS",
+    "FIXIT_HANDOFF",
+    "IOS_BASE_BISECT",
+}
+
+
+def check_unset_zero_reads(path: Path, errors: list[str]) -> None:
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        for match in BARE_ZERO_COMPARE.finditer(line):
+            if match.group(1) not in UNSET_READS_AS_ZERO_KNOWN:
+                errors.append(
+                    f"{path.relative_to(ROOT)}:{number}: vars.{match.group(1)} compared with '0' reads an "
+                    f"unset variable as '0' (null and '0' both coerce to 0); write "
+                    f"format('{{0}}', vars.{match.group(1)})"
+                )
+
+
+def self_test_unset_zero_reads(errors: list[str]) -> None:
+    for text, expected in (
+        ("vars.CI_X != '0'", True),
+        ("vars.CI_X == '0'", True),
+        ("format('{0}', vars.CI_X) != '0'", False),
+        ("(vars.CI_X || '1') != '0'", False),
+    ):
+        if bool(BARE_ZERO_COMPARE.search(text)) != expected:
+            errors.append(f"self-test: unset-as-zero read {'missed' if expected else 'flagged'}: {text}")
+
+
 def main() -> int:
     errors: list[str] = []
     files = workflow_files()
@@ -406,10 +595,13 @@ def main() -> int:
         return 1
     self_test_gate_matcher(errors)
     self_test_runs_on_gate(errors)
+    self_test_pool_reads(errors)
+    self_test_unset_zero_reads(errors)
     for path in files:
         check_runs_on(path, errors)
         check_cheap_defaults(path, errors)
         check_paid_overflow_gate(path, errors)
+        check_unset_zero_reads(path, errors)
 
     if errors:
         print("Repository variables that an unset value makes expensive:", file=sys.stderr)

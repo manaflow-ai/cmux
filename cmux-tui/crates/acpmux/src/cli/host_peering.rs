@@ -6,10 +6,11 @@
 //! [`Io`], so the tests need no host.
 
 use crate::cli::host_steps::{Step, StepResult, StepState};
-use crate::cli::hosts::{checked_host, ssh_argv};
 use crate::client::Client;
+use crate::hosts::{checked_host, ssh_argv};
 use crate::tailnet::{self, Tailnet};
 use anyhow::{Result, anyhow};
+use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::net::IpAddr;
 use std::process::{Command, Stdio};
@@ -165,7 +166,7 @@ pub(crate) fn checked_name(name: &str) -> Result<&str, &'static str> {
 fn add_params(name: &str, url: &str, lend: bool) -> Value {
     let mut p = json!({"name": name, "url": url, "wait": true});
     if lend {
-        p["githubBroker"] = json!(true);
+        p.set("githubBroker", json!(true));
     }
     p
 }
@@ -190,7 +191,7 @@ pub(crate) async fn peer_step(
     if let Err(e) = checked_host(t.host) {
         return fail(e.to_string()).with_fix("Give the host as [user@]name, without a port.");
     }
-    let (name, url) = (t.name, crate::cli::hosts::ssh_peer_url(t.host, t.port));
+    let (name, url) = (t.name, crate::hosts::ssh_peer_url(t.host, t.port));
     let peers = match io.rpc("_acpmux/peers", json!({})).await {
         Ok(reply) => list(&reply),
         Err(e) => {
@@ -200,6 +201,22 @@ pub(crate) async fn peer_step(
     };
     let settle = |reply: Result<Value>| match reply {
         Err(e) => fail(format!("the local daemon refused {name} at {url}: {e}")),
+        // The peer stopped (it was removed, or never started) before its attempt settled.
+        Ok(reply) if reply.pointer("/wait/stopped") == Some(&Value::Bool(true)) => fail(format!(
+            "{name} at {url} stopped before it connected{}",
+            last_error(reply.pointer("/wait/peer").unwrap_or(&Value::Null))
+        ))
+        .with_fix("`acpmux machine ls` shows whether it is still configured; add it again if not."),
+        // The daemon's wait ran out before the attempt settled (`Hub::wait_for_peer`): say how
+        // far it got, not "does not connect" with no reason.
+        Ok(reply) if reply.pointer("/wait/settled") == Some(&Value::Bool(false)) => {
+            let p = reply.pointer("/wait/peer").unwrap_or(&Value::Null);
+            let handshaking = p.get("handshaking") == Some(&Value::Bool(true));
+            let step = if handshaking { "in its handshake" } else { "connecting" };
+            let secs = reply["wait"]["waitedMs"].as_u64().unwrap_or(0) / 1000;
+            fail(format!("{name} at {url} is still {step} after {secs}s{}", last_error(p)))
+                .with_fix("Check again in a minute; `acpmux machine ls` shows when it connects.")
+        }
         Ok(reply) => match named(&list(&reply), name) {
             Some(p) if connected(p) => {
                 result(Step::Peer, StepState::Fixed, format!("{name} at {url}, connected"))
@@ -212,7 +229,7 @@ pub(crate) async fn peer_step(
     match named(&peers, name) {
         Some(p) if !same_ssh_url(text(p, "url"), &url) => {
             fail(format!("{name} is already the peer at {}", text(p, "url"))).with_fix(format!(
-                "Pick another name for this machine, or remove that peer first (`acpmux host rm {name}`)."
+                "Pick another name for this machine, or remove that peer first (`acpmux machine rm {name}`)."
             ))
         }
         Some(p) if connected(p) && (!fix || !lend || lends_github(p)) => {
@@ -452,7 +469,7 @@ pub(crate) async fn peer_back_with(io: &impl Io, t: &PeerTarget<'_>, fix: bool) 
     {
         return fail(format!("{host} already has a peer named {local} at {}", text(p, "url")))
             .with_fix(format!(
-                "Pick another name for this machine, or remove that peer on {host} (`acpmux host rm {local}` there)."
+                "Pick another name for this machine, or remove that peer on {host} (`acpmux machine rm {local}` there)."
             ));
     }
     // Listed under another name still counts: a second peer would be a duplicate.
@@ -525,6 +542,6 @@ pub(crate) async fn peer_back_with(io: &impl Io, t: &PeerTarget<'_>, fix: bool) 
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_peering_tests.rs"]
 mod tests;
