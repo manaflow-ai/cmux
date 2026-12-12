@@ -36,6 +36,94 @@ final class ChatSelectTextUITests: XCTestCase {
         }
     }
 
+    /// `chat.rowText=picture` (a row's text drawn off the main thread and shown as a picture) keeps what
+    /// the label gives a person: a hold selects in place, a tap on a link opens it, and every row reads
+    /// the same to VoiceOver. The same steps run in `label` and in `picture`, and their answers must match.
+    @MainActor
+    func testPictureRowsSelectOpenLinksAndReadAsLabels() {
+        var read: [String: [String]] = [:]
+        var link: [String: String] = [:]
+        for rowText in ["label", "picture"] {
+            run(name: "rowtext-\(rowText)", mode: "light", arguments: ["-devswitch.chat.rowText", rowText]) { app, paragraph in
+                // What VoiceOver reads: every element with a label, in order, with its size.
+                read[rowText] = self.reading(app)
+                let text = XCTAttachment(string: (read[rowText] ?? []).joined(separator: "\n"))
+                text.name = "rowtext-\(rowText)-reading"
+                text.lifetime = .keepAlways
+                self.add(text)
+
+                let selection = app.textViews["chat.inPlaceSelection"]
+                paragraph.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).press(forDuration: 1.0)
+                XCTAssertTrue(self.selected(selection, in: app), "\(rowText): a hold on the answer selects in place\n\(app.debugDescription)")
+                XCTAssertFalse(selection.label.isEmpty, "\(rowText): a word is selected, as a range")
+                self.attach(app, "rowtext-\(rowText)-hold-answer")
+                self.dismiss(selection, in: app)
+
+                // The answer's link, "the report", on the first line of its last paragraph.
+                let writeUp = app.descendants(matching: .any)
+                    .matching(NSPredicate(format: "label BEGINSWITH %@", "The full write-up is in")).firstMatch
+                let window = app.windows.firstMatch
+                for _ in 0..<4 where !(writeUp.exists && writeUp.frame.minY < window.frame.maxY - 160) {
+                    let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+                    start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)))
+                }
+                XCTAssertTrue(writeUp.exists, "\(rowText): the paragraph with the link is in the transcript\n\(app.debugDescription)")
+                func state() -> String {
+                    "bars=" + app.navigationBars.allElementsBoundByIndex.map { $0.identifier }.joined(separator: ",")
+                        + " sheets=\(app.sheets.count) paragraph=\(writeUp.exists && writeUp.isHittable)"
+                }
+                let before = state()
+                var outcome = "nothing opened"
+                for x in [200.0, 170.0, 230.0, 140.0] {
+                    writeUp.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: 11)).tap()
+                    let deadline = Date().addingTimeInterval(2.5)
+                    while Date() < deadline, state() == before { Thread.sleep(forTimeInterval: 0.25) }
+                    if state() != before {
+                        // Settled: what the tap opened, not a frame of its way there.
+                        Thread.sleep(forTimeInterval: 1.5)
+                        outcome = "x=\(Int(x)): \(state())"
+                        break
+                    }
+                }
+                link[rowText] = outcome
+                self.attach(app, "rowtext-\(rowText)-link-tapped")
+            }
+        }
+        // Each element by its label: its kind (text, link, button) and size. The two launches can rest a
+        // row apart, so only what both show is compared, and both must show the answer's rows.
+        func byLabel(_ lines: [String]) -> [String: String] {
+            Dictionary(lines.map { line in (String(line.split(separator: "\t")[1]), line) }, uniquingKeysWith: { first, _ in first })
+        }
+        let label = byLabel(read["label"] ?? []), picture = byLabel(read["picture"] ?? [])
+        let both = Set(label.keys).intersection(picture.keys).sorted()
+        let outcome = XCTAttachment(string: "elements in both: \(both.count) of label \(label.count), picture \(picture.count)\n"
+            + "link tap, label rows: \(link["label"] ?? "-")\nlink tap, picture rows: \(link["picture"] ?? "-")")
+        outcome.name = "rowtext-outcome"
+        print("ROWTEXT both=\(both.count) label=\(label.count) picture=\(picture.count) same=\(both.map { picture[$0] ?? "" } == both.map { label[$0] ?? "" })"
+            + " linkLabel=[\(link["label"] ?? "-")] linkPicture=[\(link["picture"] ?? "-")]")
+        outcome.lifetime = .keepAlways
+        add(outcome)
+        XCTAssertGreaterThanOrEqual(both.count, 8, "both launches show the same answer")
+        XCTAssertTrue(both.contains { $0.hasPrefix("The transport switch holds up") }, "the answer's paragraph is read in both")
+        XCTAssertEqual(both.map { picture[$0] ?? "" }, both.map { label[$0] ?? "" }, "picture rows read to VoiceOver as label rows do")
+        XCTAssertEqual(link["picture"], link["label"], "a tap on a link in a picture row does what it does in a label row")
+    }
+
+    /// Every labelled element on screen, in order: its kind, the start of its label and its size.
+    @MainActor
+    private func reading(_ app: XCUIApplication) -> [String] {
+        guard let root = try? app.snapshot() else { return [] }
+        var lines: [String] = []
+        func walk(_ node: any XCUIElementSnapshot) {
+            if !node.label.isEmpty {
+                lines.append("\(node.elementType.rawValue)\t\(node.label.prefix(80))\t\(Int(node.frame.width.rounded()))x\(Int(node.frame.height.rounded()))")
+            }
+            node.children.forEach(walk)
+        }
+        walk(root)
+        return lines
+    }
+
     /// A code block (the rich turn's bash card): a hold selects its code; its Copy button morphs to
     /// a checkmark and back.
     @MainActor

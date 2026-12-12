@@ -19,7 +19,13 @@ public struct TabsView<Source: TabsDataSource>: View {
     /// UIKit's room for the window's top-leading corner (`onLeadingCornerRoomChange`); nil until read.
     @State private var cornerRoom: CGFloat?
     /// The window's own top inset, read for a host bar (`TabsKitTheme.Metrics.hostBar`); nil until read.
-    @State private var windowTop: CGFloat?
+    /// With `devswitch.tabs.pageInsets` at `settled` it starts as the key window's.
+    @State private var windowTop: CGFloat? = TabsKitDevSwitch.settlesPageInsets ? WindowTopInsetProbe.keyWindowTop() : nil
+    /// `settled` only: the stand-in drawn before the view is in its window said it is in one now. A
+    /// screen whose safe area is zero inside its window (a host that ignores it) is built then.
+    @State private var placed = false
+    /// The host's bottom bar is on its way out (`tabsKitBottomBarLeaves`).
+    @Environment(\.tabsKitBottomBarLeaves) private var bottomBarLeaves
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
@@ -46,10 +52,26 @@ public struct TabsView<Source: TabsDataSource>: View {
                     // Under a host bar the safe area's top is the bar's bottom; the kit's row is in
                     // the bar's row, so it lays out against the window's own top (the status bar).
                     let hostBarTop = theme.metrics.hostBar && theme.metrics.barEdge == .top ? windowTop : nil
+                    #if DEBUG
+                    let _ = TabsKitBodyProbe.inputs("tabs outerTop\(Int(outer.safeAreaInsets.top)) outerBottom\(Int(outer.safeAreaInsets.bottom)) kb\(Int(kb)) windowTop\(windowTop.map { String(Int($0)) } ?? "nil") h\(Int(full.size.height))")
+                    #endif
+                    // `settled`: no screen is built for a size of zero. `placed`: nor before the view is
+                    // in its window, where it has no safe area yet though the window has one (the open
+                    // bench, 2026-12-11: a page built at a top of 78 pt, then again at its own 120 pt).
+                    // `placed`: while the host's bottom bar is on its way out, the bottom the pages rest at
+                    // once it is gone (the window's own), read now: this closure runs again when the
+                    // safe area changes.
+                    let restingBottom = TabsKitDevSwitch.waitsForWindow && bottomBarLeaves ? WindowTopInsetProbe.keyWindowBottom() : nil
+                    let unplaced = TabsKitDevSwitch.settlesPageInsets && (full.size.height <= 0 || full.size.width <= 0
+                        || (TabsKitDevSwitch.waitsForWindow && !placed && (windowTop ?? 0) > 0
+                            && outer.safeAreaInsets.top <= 0 && outer.safeAreaInsets.bottom <= 0))
+                    if unplaced {
+                        Color.clear.onWindowTopInsetChange { _ in placed = true }
+                    } else {
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, isRequestingCloseAll: isRequestingCloseAll, size: full.size,
                                safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
                                hostBarBottom: hostBarTop == nil ? 0 : outer.safeAreaInsets.top,
-                               safeBottom: outer.safeAreaInsets.bottom,
+                               safeBottom: restingBottom.map { min($0, outer.safeAreaInsets.bottom) } ?? outer.safeAreaInsets.bottom,
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
                         // The window controls' corner on iPad (an iPhone app in a window): the top
@@ -59,6 +81,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                                      theme.metrics.cornerToClear(full.containerCornerInsets.topLeading, room: cornerRoom))
                         .onLeadingCornerRoomChange { cornerRoom = $0 }
                         .onWindowTopInsetChange { top in if theme.metrics.hostBar { windowTop = top } }
+                    }
                 }
                 .ignoresSafeArea()
             }
@@ -98,6 +121,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     let keyboard: CGFloat
 
     @State private var chrome = ChromeState()
+    /// What a page's context calls, as this screen's newest body made them (`PageActions`).
+    @State private var pageActions = PageActions()
     /// Bumped when the strip must go back to the active chip by itself (a New Tab that failed).
     @State private var stripRestToken = 0
     /// Bumped to open the active chip's drawer as a tap on it does: the page menu's ≡ when the
@@ -117,6 +142,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var quickSlide = QuickSlideState()
     /// The dock's frozen previews of the active pane's tabs, kept warm (`QuickSlidePreviewStore`).
     @State private var quickPreviews = QuickSlidePreviewStore()
+    /// Developer switch `devswitch.tabs.stillsOnOpen`: when the dock's stills are drawn after the page opens.
+    @AppStorage(TabsKitDevSwitch.stillsOnOpenKey) private var stillsOnOpen = TabsKitDevSwitch.stillsNow
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.displayScale) private var displayScale
@@ -258,6 +285,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = TabsKitBodyProbe.note("TabsScreen")
+        #endif
         let layout = toolbarLayout
         ZStack(alignment: .topLeading) {
             overview
@@ -716,6 +746,25 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let barInset = ToolbarLayout.barInset(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom)
         let top = theme.metrics.barEdge == .top
         let chrome = chrome, theme = theme, strip = showsStrip
+        var onScroll: @MainActor (CGFloat) -> Void = { dy in
+            // The strip's bar stays: Conductor's toolbar never collapses into a pill.
+            if !strip { chrome.pageDragged(dy, theme) }
+        }
+        var onBeginAddressEditing: @MainActor () -> Void = { self.beginEditing() }
+        var onOpenPageMenu: @MainActor (CGRect) -> Void = { anchor in self.openPageMenu(from: anchor) }
+        if TabsKitDevSwitch.settlesPageInsets {
+            // A host that runs a page's body only when the context's values change (`tabs.pageInsets`
+            // `settled` and `placed`) keeps an older context, and with it that run's closures: its
+            // copy of the theme, and of this screen with its sizes and insets. They call the newest
+            // run's instead, whichever context they came with.
+            let live = pageActions
+            live.scroll = onScroll
+            live.beginAddressEditing = onBeginAddressEditing
+            live.openPageMenu = onOpenPageMenu
+            onScroll = { live.scroll($0) }
+            onBeginAddressEditing = { live.beginAddressEditing() }
+            onOpenPageMenu = { live.openPageMenu($0) }
+        }
         var context = TabsKitContentContext(
             pageSize: size,
             safeAreaInsets: EdgeInsets(top: top ? barInset : safeTop, leading: safeLeading, bottom: top ? safeBottom : barInset,
@@ -725,15 +774,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
             isInteractive: zoomState.pageInteractive && (!chrome.swiping || chrome.contentPaging) && !chrome.editing && !chrome.menuOpen,
             isZoomGestureActive: zoomPinchActive,
             isToolbarCollapsed: chrome.bar == .collapsed,
-            onScroll: { dy in
-                // The strip's bar stays: Conductor's toolbar never collapses into a pill.
-                if !strip { chrome.pageDragged(dy, theme) }
-            })
+            onScroll: onScroll)
         context.showsTabStrip = strip
         context.isPageMenuOpen = chrome.menuOpen
         context.isQuickSliding = quickSlide.phase != .idle && quickSlide.phase != .railing
-        context.onBeginAddressEditing = { self.beginEditing() }
-        context.onOpenPageMenu = { anchor in self.openPageMenu(from: anchor) }
+        context.onBeginAddressEditing = onBeginAddressEditing
+        context.onOpenPageMenu = onOpenPageMenu
         return context
     }
 
@@ -1411,6 +1457,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         var tabs: [TabsKitTab]
         var active: TabsKitTab.ID?
         var layout: QuickSlidePreviewStore.Layout
+        /// `devswitch.tabs.stillsOnOpen` is `settled` (`QuickSlidePreviewStore.paced`).
+        var paced = false
     }
 
     private var quickPreviewPlan: QuickPreviewPlan {
@@ -1420,7 +1468,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let scale = QuickSlidePreviewBudget.scale(count: tabs.count, card: still, display: displayScale)
         return QuickPreviewPlan(tabs: tabs, active: activeID,
                                 layout: .init(page: size, card: still, scale: scale, dark: colorScheme == .dark,
-                                              typeSize: dynamicTypeSize))
+                                              typeSize: dynamicTypeSize),
+                                paced: stillsOnOpen == TabsKitDevSwitch.stillsSettled)
     }
 
     /// No still is drawn while a quick slide, a swipe or a zoom runs, or off the page.
@@ -1433,6 +1482,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let scheme = colorScheme, typeSize = dynamicTypeSize, theme = theme
         let source = source
         quickSlide.previews = quickPreviews
+        quickPreviews.paced = plan.paced
         quickPreviews.sync(plan.tabs, active: plan.active, layout: plan.layout,
                            capturable: { source.capturesLivePage(for: $0) }) { tab in
             // The page at its full size, as the swipe's neighbours draw it; the still scales it into

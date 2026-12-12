@@ -57,6 +57,8 @@ struct ChatComposer: View {
     /// An attachment tapped before sending: previewed full screen.
     @State private var preview: FilePreviewRequest?
     @State private var sendCount = 0
+    /// A prompt was sent and its turn does not run yet (`chat.sendSwap` at `direct`).
+    @State private var awaitsRun = false
     /// A prompt went to the agent: the transcript brings the reader to it, as the Mac's send does.
     @Environment(\.chatPromptSent) private var promptSent
     /// Where the draft is drawn, read as it is sent: the message flies from there (`ChatSendMotion`).
@@ -88,8 +90,14 @@ struct ChatComposer: View {
     private var collapsed: Bool { shownCollapsed ?? collapsedTarget }
     /// `collapsible` as last placed: it flips when the chat's first turns come.
     @State private var placedCollapsible: Bool?
+    /// `chat.openLand=resting`: the composer is collapsed for a chat with no turns, its history on its way.
+    @State private var restedForLoad = false
 
     var body: some View {
+        let _ = ChatOpenTrace.count("body.composer")
+        #if DEBUG
+        let _ = ChatPerfSignal.count("chat.composer.body")
+        #endif
         // The list over the card, sized from the height the composer is offered (the bottom
         // stack's room less what shows over the composer, `BottomStackColumn`) and the card's
         // height alone (`ComposerSuggestionsLayout`). "@" is plain text: no list.
@@ -170,6 +178,7 @@ struct ChatComposer: View {
         #endif
         // A returned prompt the Mac turned out to have run: out of the composer again,
         // unless the person already changed it.
+        .onChange(of: store.isRunningSteady) { _, running in if running, awaitsRun { awaitsRun = false } }
         .onChange(of: store.withdrawnDraft) { _, draft in
             guard let draft else { return }
             store.withdrawnDraft = nil
@@ -188,6 +197,11 @@ struct ChatComposer: View {
         #if DEBUG
         // The chat scroll bench counts the send button's changes while turns run (the Stop blink).
         .onChange(of: primaryState, initial: true) { _, state in ChatPerfSignal.event("chat.composerPrimary", "\(state)") }
+        // The scroll bench's `sendturn` pass: a draft put in the field, then sent as the send button sends it.
+        .onReceive(NotificationCenter.default.publisher(for: ChatScrollBench.composeNotification)) { note in
+            guard ChatScrollBench.isRequested else { return }
+            if let draft = note.userInfo?["text"] as? String { text = draft } else { send(steer: true) }
+        }
         #endif
         // The flip is placed even when the target stays (focused or drafting as the history
         // came), so a later collapse by the person is not taken for the chat opening.
@@ -196,10 +210,14 @@ struct ChatComposer: View {
             // A chat opening on its history (a replayed batch brought its first turns)
             // shows the collapsed composer at once, not the empty chat's composer collapsing.
             let opened = store.lastChangeWasReplay && placedCollapsible == false && collapsible
+            // It rested collapsed while the history loaded and the chat has no turns after all: the empty chat's
+            // composer is drawn in place, as it would have been, not sprung open (`chat.openLand=resting`).
+            let emptied = restedForLoad && !target && !store.hasTurns && !focus.wrappedValue
+            restedForLoad = target && !store.hasTurns
             placedCollapsible = collapsible
             guard shownCollapsed != target else { return }
-            if shownCollapsed == nil || opened {
-                if opened { store.placeBottomStackInstantly = true }
+            if shownCollapsed == nil || opened || emptied {
+                if opened || emptied { store.placeBottomStackInstantly = true }
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { shownCollapsed = target }
@@ -700,8 +718,24 @@ struct ChatComposer: View {
     private var primaryState: PrimaryState {
         // Held through the gap between back-to-back turns: Stop does not come and go with each.
         if store.isRunningSteady { return hasContent ? .queue : .stop }
+        // `chat.sendSwap` at `direct`: Send becomes Stop in the frame of the tap.
+        if awaitsRun, !hasContent { return .stop }
         return hasContent ? .send : .empty
     }
+
+    /// `devswitch.chat.sendSwap` at `direct`: a prompt sent while no turn runs shows Stop at once and
+    /// keeps it until its turn runs. Today (`now`) the button leaves with the text (the field is
+    /// empty and no turn runs yet) and comes back as Stop one to three frames later: two changes
+    /// of the composer's row, each its own SwiftUI update. Developer builds only, read once a
+    /// launch; `CMUX_MOBILE_CHAT_SEND_SWAP` says it for one launch.
+    private static let swapsDirect: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_SEND_SWAP"] { return asked == "direct" }
+        return UserDefaults.standard.string(forKey: "devswitch.chat.sendSwap") == "direct"
+        #else
+        return false
+        #endif
+    }()
 
     /// Voice mode on this chat: the agent's words read aloud, the user's
     /// speech sent as prompts. On while it runs here; a tap ends it.
@@ -801,6 +835,14 @@ struct ChatComposer: View {
         let hadAttachments = !attachments.isEmpty
         let sentBefore = store.lastSent?.serial
         store.send(prompt: text, attachments: attachments, steer: steer, denyingPermission: denyingPermission)
+        if Self.swapsDirect, !store.isRunningSteady {
+            awaitsRun = true
+            // A prompt no turn takes (refused, or held for a Mac that is away) gets its button back.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                awaitsRun = false
+            }
+        }
         text = ""
         attachments = []
         sendCount += 1

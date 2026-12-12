@@ -11,6 +11,8 @@ library only (3.9 or later), no network access of its own.
     GET  /                  the dashboard
     GET  /phone             a page to open on the iPhone: links that set the app's switches to this Mac
     POST /ingest            {"v":1,"device":{...},"samples":[...]} from the app
+                            (a sample's "ledger", "holds", "causes", "roots", "stalls" and "screen" are
+                            kept in the JSONL file; the page charts the rest)
     GET  /samples?since=N   samples with seq > N, as JSON (the page polls it once a second)
     GET  /export.json       the session in memory
     GET  /export.csv        the same, one row per sample
@@ -43,6 +45,7 @@ from urllib.parse import parse_qs, urlparse
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 KEEP = 7200  # samples in memory: two hours at one a second
+SEEN = 2 * KEEP  # seconds remembered so that one sent twice is kept once
 MAX_BODY = 2 * 1024 * 1024
 NAME = re.compile(r"^[A-Za-z0-9._:/ -]{1,64}$")
 SCENARIO = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -57,6 +60,12 @@ GROUPS = {
 }
 SCALARS = ("t", "dt", "thermal", "battery")
 FLAGS = ("active", "lowPower", "charging")
+# What the main thread did between frames and each time it was held (PerfFrameLedger, PerfStallSampler).
+# These are kept as the app sent them, within the bounds below. The page does not chart them: they
+# are read from the JSONL files.
+NUMBER_GROUPS = ("ledger", "holds")
+SCREEN = re.compile(r"^[a-z]{1,16}$")
+CAUSE, STACK = 160, 2400
 
 
 def number(value):
@@ -65,6 +74,40 @@ def number(value):
     if value != value or value in (float("inf"), float("-inf")):
         return None
     return value
+
+
+def clean_parts(raw, limit, with_stack=False, with_count=False):
+    """A hold's causes: [{"c": a function's name, "ms": its share}], each with its stack or count when asked."""
+    kept = []
+    for part in raw[:limit] if isinstance(raw, list) else []:
+        if not isinstance(part, dict) or not isinstance(part.get("c"), str) or number(part.get("ms")) is None:
+            continue
+        item = {"c": part["c"][:CAUSE], "ms": part["ms"]}
+        if with_stack and isinstance(part.get("stack"), str):
+            item["stack"] = part["stack"][:STACK]
+        if with_count and number(part.get("n")) is not None:
+            item["n"] = part["n"]
+        if with_count and number(part.get("cpu")) is not None:
+            item["cpu"] = part["cpu"]
+        kept.append(item)
+    return kept
+
+
+def clean_stalls(raw):
+    """The second's longest holds of the main thread, each with what it was running."""
+    kept = []
+    for stall in raw[:8] if isinstance(raw, list) else []:
+        if not isinstance(stall, dict) or number(stall.get("ms")) is None:
+            continue
+        item = {key: stall[key] for key in ("t", "ms", "cpuMs", "stacks", "gapMs") if number(stall.get(key)) is not None}
+        if isinstance(stall.get("tracking"), bool):
+            item["tracking"] = stall["tracking"]
+        if isinstance(stall.get("screen"), str) and SCREEN.match(stall["screen"]):
+            item["screen"] = stall["screen"]
+        item["parts"] = clean_parts(stall.get("parts"), 4, with_stack=True)
+        item["roots"] = clean_parts(stall.get("roots"), 4)
+        kept.append(item)
+    return kept
 
 
 def clean_sample(raw):
@@ -82,7 +125,7 @@ def clean_sample(raw):
     for group, keys in GROUPS.items():
         source = raw.get(group) if isinstance(raw.get(group), dict) else {}
         out[group] = {k: number(source.get(k)) or 0 for k in keys}
-    for group in ("gauges", "counts"):
+    for group in ("gauges", "counts") + NUMBER_GROUPS:
         source = raw.get(group)
         if isinstance(source, dict):
             named = {}
@@ -91,6 +134,12 @@ def clean_sample(raw):
                     named[name] = value
             if named:
                 out[group] = named
+    if isinstance(raw.get("screen"), str) and SCREEN.match(raw["screen"]):
+        out["screen"] = raw["screen"]
+    for key, parts in (("causes", clean_parts(raw.get("causes"), 12, with_count=True)), ("roots", clean_parts(raw.get("roots"), 6)),
+                       ("stalls", clean_stalls(raw.get("stalls")))):
+        if parts:
+            out[key] = parts
     events = raw.get("events")
     if isinstance(events, list):
         kept = []
@@ -125,11 +174,25 @@ class Store:
         self.device = {}
         self.last_rt = 0.0
         self.total = 0
+        # The seconds already kept, newest last: a post the app gave up on (3 s) may still have arrived, and
+        # its next try sends the same seconds again (2026-12-11: one in five rows of a run through a forwarded
+        # port was a second kept before; four phone seconds were kept five times each).
+        self.seen = collections.OrderedDict()
         os.makedirs(directory, exist_ok=True)
         self._reload()
 
     def _path(self, when=None):
         return os.path.join(self.directory, time.strftime("samples-%Y%m%d.jsonl", time.localtime(when)))
+
+    def _first(self, device, sample):
+        """Whether this second of this session is new here (call with the lock held)."""
+        key = ((device or {}).get("session"), sample.get("t"))
+        if key in self.seen:
+            return False
+        self.seen[key] = True
+        if len(self.seen) > SEEN:
+            self.seen.popitem(last=False)
+        return True
 
     def _reload(self):
         """A restart keeps the last two hours: read them back from today's file."""
@@ -147,6 +210,8 @@ class Store:
                         continue
                     sample = clean_sample(row.get("sample")) if isinstance(row, dict) else None
                     if sample is None or number(row.get("rt")) is None or row["rt"] < horizon:
+                        continue
+                    if not self._first(clean_device(row.get("device")), sample):
                         continue
                     self.seq += 1
                     sample["seq"], sample["rt"] = self.seq, row["rt"]
@@ -166,7 +231,7 @@ class Store:
         with self.lock:
             for item in raw[:600]:
                 sample = clean_sample(item)
-                if sample is None:
+                if sample is None or not self._first(device, sample):
                     continue
                 lines.append(json.dumps({"rt": round(now, 3), "device": device, "sample": sample}, separators=(",", ":")))
                 self.seq += 1

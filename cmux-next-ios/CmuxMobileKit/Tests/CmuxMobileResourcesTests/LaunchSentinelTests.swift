@@ -114,6 +114,58 @@ import Testing
         #expect(third.runtimeS == 30)
     }
 
+    // `resources.sentinelWrite=away`: the beats of an app on screen are written away from the main thread.
+
+    /// A real file store in a directory of its own, as the app's (`FileResourceStateStore`).
+    private func fileStore() -> FileResourceStateStore {
+        FileResourceStateStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("sentinel-" + UUID().uuidString, isDirectory: true))
+    }
+
+    @Test func aBeatWrittenAwayNeverUndoesTheCleanEnd() throws {
+        let store = fileStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let first = LaunchSentinel(store: store, writesAway: true)
+        _ = first.begin(identity: Fixtures.identity, now: launch, foreground: true)
+        // Many beats on their way to the file when the end comes: the end is the file's last word.
+        for second in 1...200 { first.beat(now: launch + Double(second), foreground: true) }
+        first.willTerminate(now: launch + 300, foreground: true)
+        let previous = try #require(LaunchSentinel(store: store, writesAway: true).begin(identity: Fixtures.identity, now: launch + 900, foreground: true))
+        #expect(previous.reason == .clean)
+        #expect(previous.wasForeground)
+        #expect(previous.runtimeS == 300)
+    }
+
+    @Test func aMoveToTheBackgroundIsInTheFileWhenItReturns() throws {
+        let store = fileStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let first = LaunchSentinel(store: store, writesAway: true)
+        _ = first.begin(identity: Fixtures.identity, now: launch, foreground: true)
+        for second in 1...50 { first.beat(now: launch + Double(second), foreground: true) }
+        first.beat(now: launch + 60, foreground: false)
+        // Read at once, as the next launch would after a kill right behind the move.
+        let state = try #require(store.load(SentinelState.self, key: LaunchSentinel.storeKey))
+        #expect(state.foreground == false)
+        #expect(state.lastBeat == launch + 60)
+        #expect(state.terminated == false)
+    }
+
+    @Test func aBeatWrittenAwayReachesTheFile() throws {
+        let store = fileStore()
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let first = LaunchSentinel(store: store, writesAway: true)
+        _ = first.begin(identity: Fixtures.identity, now: launch, foreground: true)
+        first.beat(now: launch + 30, foreground: true)
+        // The next write that waits (the app leaving the screen) comes after it; the one before is in the file by then.
+        first.beat(now: launch + 30, foreground: true)
+        first.beat(now: launch + 31, foreground: false)
+        first.beat(now: launch + 61, foreground: true)
+        first.beat(now: launch + 62, foreground: false)
+        let previous = try #require(LaunchSentinel(store: store, writesAway: false).begin(identity: Fixtures.identity, now: launch + 500, foreground: true))
+        #expect(previous.reason == .unknownUnclean)
+        #expect(previous.wasForeground == false)
+        #expect(previous.runtimeS == 62)
+    }
+
     @Test func theRecordCarriesTheCatalogFields() {
         let previous = PreviousRun(reason: .unknownUnclean, wasForeground: true, runtimeS: 61, build: "450", version: "1.2.0")
         let record = previous.record(at: launch)

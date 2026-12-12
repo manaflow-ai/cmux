@@ -811,6 +811,6 @@ public enum WorkspaceComposeDemo: Sendable {
 struct WorkspaceComposeHost: View {
     let host: WorkspacesList
 
-    var body: some View { host.composeButton() }
+    var body: some View { host.frozen("compose") { host.composeButton() } }
 }
 #endif

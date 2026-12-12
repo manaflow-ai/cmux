@@ -38,8 +38,9 @@ public enum StressMockPlan {
     static let titles = ["api-server", "dialer", "sidebar", "uploader", "frame-codec", "settings", "list-perf",
                          "auth", "ci-speed", "tab-strip", "diff-view", "billing"]
 
-    /// `count` workspaces over `groups` groups (1...8) and both mock Macs.
-    public static func workspaces(count: Int, groups: Int = 6, seed: UInt64 = 1, now: Date = Date()) -> [Workspace] {
+    /// `count` workspaces over `groups` groups (1...8) and both mock Macs, each with `tabsEach`
+    /// Codex tabs (the first is the one the lists show and the ticks move).
+    public static func workspaces(count: Int, groups: Int = 6, seed: UInt64 = 1, now: Date = Date(), tabsEach: Int = 1) -> [Workspace] {
         let count = min(max(count, 0), maxCount)
         let groupCount = min(max(groups, 1), groupNames.count)
         var rng = StressRandom(seed: seed)
@@ -52,9 +53,14 @@ public enum StressMockPlan {
                 id: "\(tabPrefix)\(index)", kind: .agent, title: "Codex", subtitle: prompts[rng.below(prompts.count)],
                 harness: harness, agentStatus: working ? .working : (waiting ? .waiting : nil),
                 waitingFor: waiting ? .permission : nil)
+            // More tabs take no random draw, so the first tab of a seed is the same with any `tabsEach`.
+            let more = (1..<max(tabsEach, 1)).map { extra in
+                WorkspaceTab(id: "\(tabPrefix)\(count * extra + index)", kind: .agent, title: "Codex",
+                             subtitle: prompts[(index + extra) % prompts.count], harness: harness, agentStatus: nil, waitingFor: nil)
+            }
             var workspace = Workspace(
                 id: "\(prefix)\(index)", macID: mac, title: "\(title) #\(String(format: "%03d", index))",
-                directory: "~/Development/\(title)", branch: "\(branches[index % branches.count])/\(title)-\(index)", tabs: [tab],
+                directory: "~/Development/\(title)", branch: "\(branches[index % branches.count])/\(title)-\(index)", tabs: [tab] + more,
                 lastActivityAt: now.addingTimeInterval(-Double(rng.below(86_400))),
                 needsAttention: waiting, isWorking: working, hasUnread: rng.chance(30))
             if index % looseEvery != looseEvery - 1 {

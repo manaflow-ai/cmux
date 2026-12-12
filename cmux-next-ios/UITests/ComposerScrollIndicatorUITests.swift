@@ -201,6 +201,9 @@ final class ComposerScrollIndicatorUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        // The probe reads the thumb UIKit draws: the agent chat shows the system's (`pages`), not
+        // the one cmux draws (`ChatIndicatorMode.app`), which runs on the same insets.
+        app.launchEnvironment["CMUX_MOBILE_CHAT_INDICATOR"] = "pages"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
                                 "-cmux-mobile-demo", demo, "-cmux-mobile-kbd-pin-trace",
                                 "-cmux-mobile-scroll-indicator-probe"] + extra

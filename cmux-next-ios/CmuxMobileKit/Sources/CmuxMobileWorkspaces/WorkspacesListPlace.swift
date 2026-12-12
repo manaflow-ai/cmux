@@ -3,67 +3,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import UIKit
 
-/// Where the Workspaces list is among all its rows: numbers only.
-///
-/// The list holds a window of pages (`WorkspacesListPages`). The place in the whole list comes
-/// from three counts the list has anyway (the rows before the pages, in them and after them) and
-/// the mean height of the rows held, which stands for the rows that are not. No row is read or
-/// measured for it.
-struct WorkspacesListGeometry: Equatable {
-    /// Rows before the pages held, in them, and after them.
-    var before = 0
-    var held = 0
-    var after = 0
-    /// The length of the rows held (the list's content), of what shows of them between the bars,
-    /// and of the stretch of the screen a scroll indicator moves in.
-    var content: CGFloat = 0
-    var visible: CGFloat = 0
-    var track: CGFloat = 0
-    /// How far the list is scrolled into the rows held (0 at their top).
-    var scrolled: CGFloat = 0
-
-    /// The system indicator's least length, and what it keeps clear at each end of its track,
-    /// read off its frame (iOS 27).
-    static let shortest: CGFloat = 36
-    static let pad: CGFloat = 3
-    /// Its least length while the list is pulled past an end.
-    static let squeezed: CGFloat = 8
-
-    /// A row's mean height, headers and gaps shared out over the rows.
-    var row: CGFloat { held > 0 ? content / CGFloat(held) : 0 }
-    /// The length of the whole list, and how far it scrolls.
-    var all: CGFloat { content + row * CGFloat(before + after) }
-    var range: CGFloat { all - visible }
-    /// There is something to scroll, and room to show where.
-    var scrolls: Bool { visible > 0 && range > 0.5 && track > Self.shortest + Self.pad * 2 }
-
-    /// The place in the whole list: 0 at its top, 1 at its end, past either while pulled past it.
-    var place: CGFloat { range > 0 ? (row * CGFloat(before) + scrolled) / range : 0 }
-
-    /// An indicator over the whole list: its length at rest, and how far its top can travel.
-    var length: CGFloat { all > 0 ? max(Self.shortest, (track - Self.pad * 2) * visible / all) : Self.shortest }
-    var travel: CGFloat { max(0, track - Self.pad * 2 - length) }
-
-    /// That indicator, from the track's start. Pulled past an end it shortens against that end,
-    /// as the system's does.
-    var bar: (top: CGFloat, length: CGFloat) {
-        let place = self.place
-        let over = place < 0 ? -place * range : place > 1 ? (place - 1) * range : 0
-        guard over > 0 else { return (Self.pad + place * travel, length) }
-        let short = max(Self.squeezed, length - over)
-        return (place < 0 ? Self.pad : track - Self.pad - short, short)
-    }
-
-    /// The place that puts that indicator's top at `top` (a finger holds it there).
-    func place(barTop top: CGFloat) -> CGFloat {
-        travel > 0 ? min(max((top - Self.pad) / travel, 0), 1) : 0
-    }
-
-    /// At `place`: the row of the whole list at the top of the screen, and how far into the rows
-    /// held the list is scrolled then (outside them: before 0, or past their end).
-    func rowAtTop(_ place: CGFloat) -> CGFloat { row > 0 ? place * range / row : 0 }
-    func scrolled(at place: CGFloat) -> CGFloat { place * range - row * CGFloat(before) }
-}
+typealias WorkspacesListGeometry = ListPlaceGeometry
 
 /// Where the Workspaces list is among all its rows (`geometry`), and, for an indicator that is
 /// not the list's own (`WorkspacesScrollKnob`, `WorkspacesIndicatorProxy`), sending the list to a

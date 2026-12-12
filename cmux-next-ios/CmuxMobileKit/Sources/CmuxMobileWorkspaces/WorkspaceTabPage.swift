@@ -24,6 +24,8 @@ struct WorkspaceTabPage: View {
 
     var body: some View {
         let _ = chatToggleOn
+        let _ = ChatOpenTrace.count("body.tabPage")
+        let _ = Self.traceInputs(context)
         // The tab's own entry, not the workspace: a Mac publish re-runs the
         // page only when this tab changed.
         if tabID == WorkspaceTabsSource.screenSharingTabID {
@@ -46,6 +48,26 @@ struct WorkspaceTabPage: View {
                     source.remember(insets, pageSize: context.pageSize)
                 }
         }
+    }
+
+    /// `devswitch.tabs.pageInsets` `settled`, read once a launch (`CMUX_MOBILE_TABS_PAGE_INSETS` says
+    /// it for one DEBUG launch, as for the tabs kit's half, `TabsKitDevSwitch.settlesPageInsets`).
+    static let runsOnChange: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_TABS_PAGE_INSETS"] { return asked == "settled" || asked == "placed" }
+        #endif
+        let value = DevSwitch.tabsPageInsets.current()
+        return value == "settled" || value == "placed"
+    }()
+
+    /// The open bench: which of the page's inputs each run of its body saw (DEBUG and Demo builds).
+    private static func traceInputs(_ context: TabsKitContentContext) {
+        #if DEBUG
+        guard ChatOpenTrace.isOn else { return }
+        let insets = context.safeAreaInsets
+        ChatOpenTrace.count("tabPage.in top\(Int(insets.top)) bottom\(Int(insets.bottom)) h\(Int(context.pageSize.height)) active\(context.isActivePage ? 1 : 0) inter\(context.isInteractive ? 1 : 0)")
+        ChatOpenTrace.note("page top\(Int(insets.top)) bottom\(Int(insets.bottom)) h\(Int(context.pageSize.height)) active\(context.isActivePage ? 1 : 0) inter\(context.isInteractive ? 1 : 0)")
+        #endif
     }
 
     @ViewBuilder
@@ -165,6 +187,80 @@ struct WorkspaceTabPage: View {
         terminal.isCovered = source.coversTerminal(tab, in: workspace) || context.isQuickSliding
         terminal.isNeighbour = !context.isActivePage
         return terminal
+    }
+}
+
+/// `devswitch.tabs.pageInsets` `settled`: a tab's page whose body runs when what it is laid out from
+/// changes (its tab and the context's values), not each time the tabs screen's own body runs.
+/// Every stored value of the context is compared (`Inputs`: the page size, the insets and its
+/// eight flags). Its three closures cannot be: under this switch the tabs kit makes them call the
+/// tabs screen's newest ones (`PageActions`), so the context this page keeps from an older run does
+/// what a new one would (the page itself calls only `reportScroll`; the address field and the
+/// page menu are opened from the tab's accessory, which is never held back).
+/// What the page reads from the source and the store still runs it again (Observation).
+struct SettledTabPage: View, Equatable {
+    let source: WorkspaceTabsSource
+    let tabID: String
+    let context: TabsKitContentContext
+    let inputs: Inputs
+
+    struct Inputs: Equatable, Sendable {
+        let pageSize: CGSize
+        let insets: EdgeInsets
+        let flags: [Bool]
+
+        @MainActor init(_ context: TabsKitContentContext) {
+            pageSize = context.pageSize
+            insets = context.safeAreaInsets
+            flags = [context.isInteractive, context.isActivePage, context.isOffScreen, context.isQuickSliding,
+                     context.isZoomGestureActive, context.isToolbarCollapsed, context.showsTabStrip, context.isPageMenuOpen]
+        }
+    }
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.source === b.source && a.tabID == b.tabID && a.inputs == b.inputs
+    }
+
+    /// `devswitch.tabs.pageBuild` `next`, read once a launch (`with`, today's, by default).
+    static let buildsNextFrame = DevSwitch.tabsPageBuild.current() == "next"
+    /// The page's own views are built: from this view's first frame, or under `next` from the one
+    /// after it. The frame that starts a push then builds the tabs screen's bars and the composer,
+    /// and the next one the page (a chat's list and rows), instead of one frame for both.
+    @State private var built = !SettledTabPage.buildsNextFrame
+
+    var body: some View {
+        if built {
+            WorkspaceTabPage(source: source, tabID: tabID, context: context)
+        } else {
+            // The page's background shows through for the one frame.
+            Color.clear.onAppear { NextFrame.run { built = true } }
+        }
+    }
+}
+
+/// Runs an action once, at the next display frame.
+@MainActor
+private final class NextFrame: NSObject {
+    private var link: CADisplayLink?
+    private var action: (() -> Void)?
+    private static var waiting: Set<NextFrame> = []
+
+    static func run(_ action: @escaping () -> Void) {
+        let frame = NextFrame()
+        frame.action = action
+        let link = CADisplayLink(target: frame, selector: #selector(step))
+        link.add(to: .main, forMode: .common)
+        frame.link = link
+        waiting.insert(frame)
+    }
+
+    @objc private func step() {
+        link?.invalidate()
+        link = nil
+        Self.waiting.remove(self)
+        let action = action
+        self.action = nil
+        action?()
     }
 }
 #endif

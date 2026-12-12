@@ -1,4 +1,5 @@
 #if os(iOS)
+import Darwin
 import SwiftUI
 
 /// The dock's frozen previews: one still per tab of the active pane, drawn ahead of time from the
@@ -91,10 +92,106 @@ import SwiftUI
     @ObservationIgnored private(set) var blankDraws = 0
     static let blankTries = 4
 
+    /// `devswitch.tabs.stillsOnOpen` is `settled`: the tab on screen whose page the dock copies
+    /// gets no still while it is on screen (not even its first), and two stills are never drawn in
+    /// frames next to each other (`spacing`).
+    @ObservationIgnored var paced = false {
+        didSet {
+            guard paced != oldValue else { return }
+            watchKeyboard(paced)
+            wake()
+        }
+    }
+    /// With `paced`: a keyboard is up. No still is drawn until it is down again and `openHold` has
+    /// passed: a still under its rise, or between two letters typed, is a stall the person feels,
+    /// and the stills there are stay as they were until then.
+    @ObservationIgnored private var keyboardUp = false
+    @ObservationIgnored private var keyboardWatch: [any NSObjectProtocol] = []
+
+    private func watchKeyboard(_ on: Bool) {
+        let center = NotificationCenter.default
+        for token in keyboardWatch { center.removeObserver(token) }
+        keyboardWatch = []
+        keyboardUp = false
+        guard on else { return }
+        keyboardWatch = [
+            center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keyboardUp = true }
+            },
+            center.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.keyboardUp = false
+                    self.notBefore = max(self.notBefore, CACurrentMediaTime() + Self.openHold)
+                    self.wake()
+                }
+            },
+        ]
+    }
+
+    isolated deinit {
+        for token in keyboardWatch { NotificationCenter.default.removeObserver(token) }
+    }
+    /// With `paced`: from the page appearing or changing size, or a card changing what it shows,
+    /// until the next still. The push, then the pages beside it (`StripNeighbourWake`), are done by
+    /// then, and so is a keyboard's rise or fall (the cards follow the page's insets). The cards
+    /// change too when the page closes (the root tab bar comes back): that page is gone before the
+    /// hold ends, and draws nothing under its own pop.
+    nonisolated static let openHold: CFTimeInterval = 0.9
+    /// With `paced`: the least time between two stills, so the page answers a touch between them.
+    nonisolated static let spacing: CFTimeInterval = 0.15
+    @ObservationIgnored private var lastDraw: CFTimeInterval = 0
+    @ObservationIgnored private var notBefore: CFTimeInterval = 0
+
     /// A quick slide, a swipe or a zoom runs: no still is drawn in their frames.
     @ObservationIgnored var held = false {
-        didSet { if held { stopLink() } else { wake() } }
+        didSet {
+            if held {
+                stopLink()
+            } else {
+                // The tabs were just used (a slide, a swipe, a zoom, or the app came back): stills
+                // that waited out a rest are due now, as before `holdsAtRest`.
+                if Self.holdsAtRest { for id in stale where intervals[id] == Self.restInterval { intervals[id] = nil } }
+                if Self.holdsRetitled { for id in stale where intervals[id] == Self.retitleHold { intervals[id] = nil } }
+                wake()
+            }
+        }
     }
+
+    /// `devswitch.tabs.stillsAtRest` at `hold` (read once a launch; a DEBUG launch forces it with
+    /// `CMUX_MOBILE_REST_FIX=stills` or `all`): the still of a tab that is not on screen, once
+    /// drawn, is drawn again for a change of its card at most every `restInterval`, and when the
+    /// tabs are next used. Today a card that keeps changing (a working agent's chat, a terminal
+    /// printing, a page loading) has its still drawn again every `maxInterval` (8 s) for as long
+    /// as the workspace is open: each drawing lays the whole card out and renders it on the main
+    /// thread (110 to 130 ms on a busy simulator, 2026-12-11), under a page nobody touches, for a
+    /// picture only the dock shows.
+    nonisolated static let holdsAtRest: Bool = {
+        #if DEBUG
+        let forced = (ProcessInfo.processInfo.environment["CMUX_MOBILE_REST_FIX"] ?? "").split(separator: ",")
+        if forced.contains("stills") || forced.contains("all") { return true }
+        #endif
+        return UserDefaults.standard.string(forKey: "devswitch.tabs.stillsAtRest") == "hold"
+    }()
+    nonisolated static let restInterval: CFTimeInterval = 60
+
+    /// `devswitch.tabs.stillsOnRetitle` at `hold` (read once a launch; `CMUX_MOBILE_TABS_STILLS_RETITLE`
+    /// says it for one DEBUG launch): a tab that is retitled, or whose address or loading state changes,
+    /// keeps the still it has for `restInterval`, or until the tabs are next used. Today each such change
+    /// lets the still's wait go (`sync`), so the still is drawn again half a second after its last
+    /// drawing: the whole card laid out and rendered on the main thread (105 to 135 ms a title change
+    /// on a simulator, 2026-12-11), under a page nobody touches, for a picture that shows the tab's
+    /// page and not its title. A terminal whose program retitles it every few seconds, or a second
+    /// agent naming its chat, did that for as long as the workspace was open.
+    /// With `holdsRetitled`: the wait of a still whose tab's words changed. No timer ends it in a session:
+    /// the tabs' next use does (`held`), or the card's own change, or another size or look.
+    nonisolated static let retitleHold: CFTimeInterval = 86_400
+    nonisolated static let holdsRetitled: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_TABS_STILLS_RETITLE"] { return asked == "hold" }
+        #endif
+        return UserDefaults.standard.string(forKey: "devswitch.tabs.stillsOnRetitle") == "hold"
+    }()
 
     /// The pane's tabs as they are now (empty: the dock is off, every still goes). `make` builds a
     /// tab's card for a still, laid out at the page's size (`Layout.page`) with the screen's
@@ -110,13 +207,24 @@ import SwiftUI
             watches.removeAll()
             blanks.removeAll()
             stale = Set(list.map(\.id))
+            if Self.holdsRetitled { for (id, wait) in intervals where wait == Self.retitleHold { intervals[id] = nil } }
+            if paced { notBefore = CACurrentMediaTime() + Self.openHold }
         }
         let ids = Set(list.map(\.id))
         for id in Array(tabs.keys) where !ids.contains(id) { drop(id) }
         for tab in list where tabs[tab.id] != tab {
             // New, or its title, kind or page changed: its card is built again.
-            let known = tabs[tab.id] != nil
+            let was = tabs[tab.id]
+            let known = was != nil
             tabs[tab.id] = tab
+            if Self.holdsRetitled, let was, was.id == tab.id, was.kind == tab.kind, was.viewID == tab.viewID, stills[tab.id] != nil {
+                // The tab's own words changed (its title, its address, its loading state), not the page its
+                // card is built from: the still it has stays until the tabs are next used (`held` ending) or
+                // its card changes (its watch, kept, sets the wait then). A still already waiting keeps its wait.
+                if !stale.contains(tab.id) { intervals[tab.id] = Self.retitleHold }
+                stale.insert(tab.id)
+                continue
+            }
             watches[tab.id] = nil
             // A change like its card's own (`draw`'s watch): a tab that keeps changing waits longer
             // each time. Letting the wait go here drew a streaming chat's still every 0.5 s for as
@@ -148,7 +256,7 @@ import SwiftUI
 
     /// Whether `id`'s still waits for the dock or for the tab to be left, not for its card's changes.
     private func followsScreen(_ id: TabsKitTab.ID) -> Bool {
-        id == active && stills[id] != nil && capturable?(id) == true
+        id == active && (stills[id] != nil || paced) && capturable?(id) == true
     }
 
     /// The dock opens over the tab on screen: where its page can be copied, its still becomes a
@@ -288,6 +396,13 @@ import SwiftUI
             if !held, stale.contains(where: { !followsScreen($0) }) { wakeLater() }
             return false
         }
+        // Paced, a keyboard up: nothing until it is down (its hide wakes the link).
+        if paced, keyboardUp {
+            stopLink()
+            return false
+        }
+        // Paced: this frame is left to the page; the still is drawn on a later one.
+        if paced, now < notBefore || now - lastDraw < Self.spacing { return true }
         draw(next)
         return true
     }
@@ -310,6 +425,17 @@ import SwiftUI
         stale.remove(id)
         guard let tab = tabs[id], let make, let layout else { return }
         let start = CACurrentMediaTime()
+        #if DEBUG
+        // For the developer performance dashboard and the chat open bench (the `cmux.perf.count`
+        // notifications the chat's counters use): stills drawn, and the main thread's own time in them.
+        let cpuStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        defer {
+            let cpu = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuStart) / 1e6
+            let name = Notification.Name("cmux.perf.count")
+            NotificationCenter.default.post(name: name, object: nil, userInfo: ["name": "tabs.stills", "by": 1.0])
+            NotificationCenter.default.post(name: name, object: nil, userInfo: ["name": "tabs.stillCpuMs", "by": cpu])
+        }
+        #endif
         let card = make(tab)
         let watch: TabsKitStillWatch
         if let kept = watches[id] {
@@ -332,6 +458,17 @@ import SwiftUI
                 // Not the tab on screen whose page the dock copies: its card changes with every token
                 // of a streaming answer, and each drawing would stall the page the reader scrolls.
                 guard !self.followsScreen(id) else { return }
+                // Paced: whatever changed the card (the page's insets with a keyboard or the root
+                // tab bar, a turn landing) is likely still moving the page.
+                if self.paced { self.notBefore = max(self.notBefore, CACurrentMediaTime() + Self.openHold) }
+                if Self.holdsAtRest, self.stills[id] != nil {
+                    // A still that exists waits `restInterval` for its next drawing, or for the
+                    // tabs to be used (`held` ending), whichever is first.
+                    self.intervals[id] = Self.restInterval
+                    self.stale.insert(id)
+                    self.wake()
+                    return
+                }
                 let sinceDrawn = CACurrentMediaTime() - (self.drawnAt[id] ?? 0)
                 self.intervals[id] = Self.interval(after: sinceDrawn, current: self.intervals[id] ?? Self.minInterval)
                 self.stale.insert(id)
@@ -343,8 +480,12 @@ import SwiftUI
         let image = TabsKitStill.image(card, layout: layout.page, output: layout.card, scale: layout.scale,
                                        style: layout.dark ? .dark : .light)
         let end = CACurrentMediaTime()
+        #if DEBUG
+        TabsKitBodyProbe.note("still")
+        #endif
         renders += 1
         drawnAt[id] = end
+        lastDraw = end
         slowestDraw = max(slowestDraw, end - start)
         guard let image else { return }
         if Self.isFlat(image) {
