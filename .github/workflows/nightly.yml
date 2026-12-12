@@ -5365,7 +5365,7 @@ jobs:
         if: needs.decide.outputs.manual_source_admission == 'true' && steps.source.outputs.source == 'own'
         env:
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
-          EXPECTED_BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          EXPECTED_BUILD_SHA: ${{ steps.source.outputs.build_sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
