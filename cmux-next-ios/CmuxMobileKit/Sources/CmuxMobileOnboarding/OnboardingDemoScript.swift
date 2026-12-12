@@ -36,14 +36,14 @@ enum OnboardingDemoScript {
         }
         try? await Task.sleep(for: .seconds(2.6))
         await step(.onboardingOpenEmail, then: 1.6)
-        await step(.onboardingTypeEmail("aziz@cmux.dev"), then: 1.6)
+        await step(.onboardingTypeEmail("you@example.com"), then: 1.6)
         await step(.onboardingSendCode, then: 1.8)
         await step(.onboardingTypeCode("424242"), then: 3.0)
         if restarts {
             await step(.setupSignOut, then: 1.8)
             await step(.setupConfirmSignOut, then: 5.5)
             await step(.onboardingOpenEmail, then: 1.6)
-            await step(.onboardingTypeEmail("other@cmux.dev"), then: 1.6)
+            await step(.onboardingTypeEmail("other@example.com"), then: 1.6)
             await step(.onboardingSendCode, then: 1.8)
             await step(.onboardingTypeCode("424242"), then: 3.0)
         }
