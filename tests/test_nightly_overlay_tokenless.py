@@ -70,7 +70,8 @@ class OverlayTokenless(unittest.TestCase):
             script = overlay_step()["run"].replace(PUBLIC, f"file://{pub}")
             env = {**os.environ, "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp / "rt"),
                    "GITHUB_ENV": str(env_file), "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_JOB": "t",
-                   "CI_INFRA_PIN": "", "GIT_ALLOW_PROTOCOL": "file"}
+                   "CI_INFRA_PIN": "", "GIT_ALLOW_PROTOCOL": "file",
+                   "RUNNER_TOOL_CACHE": str(tmp / "tool-cache")}
             out = subprocess.run(["bash", "-c", script], cwd=ws, env=env, capture_output=True, text=True)
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
             self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "print('infra')\n")

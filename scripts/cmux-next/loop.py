@@ -1072,21 +1072,69 @@ def checkout_sha(p, sha: str) -> None:
     sync_submodules(p)
 
 
+SUBMODULES = ("ghostty", "ghostty-next", "homebrew-cmux")
+
+
+def submodule_pins(p) -> dict[str, str]:
+    """The commit HEAD pins for each submodule it has (an older commit may lack ghostty-next)."""
+    pins = {}
+    for name in SUBMODULES:
+        pin = git(p, "rev-parse", "--verify", "--quiet", f"HEAD:{name}", check=False)
+        if re.fullmatch(r"[0-9a-f]{40}", pin):
+            pins[name] = pin
+    return pins
+
+
+def stale_submodules(p) -> list[str]:
+    """Submodules whose checkout is not the commit HEAD pins: not checked out, or left at an older commit."""
+    stale = []
+    for name, pin in submodule_pins(p).items():
+        sub = p["checkout"] / name
+        # No .git of its own: rev-parse would answer for the superproject.
+        have = ""
+        if (sub / ".git").exists():
+            have = run(["git", "-C", str(sub), "rev-parse", "HEAD"], check=False).stdout.strip()
+        if have != pin:
+            stale.append(name)
+    return stale
+
+
+def has_commit(repo: Path, sha: str) -> bool:
+    return run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"], check=False).returncode == 0
+
+
 def sync_submodules(p) -> None:
+    """Check out the submodules at HEAD's pins, from the host's fleet mirror when it has the pin.
+
+    A mirror that lacks the pin is fetched from upstream first: a slot host outside the build fleet keeps a mirror
+    nobody refreshes (one's ghostty-next.git stopped at 2026-12-05), the update failed quietly, ghostty-next stayed
+    at the old commit, libghostty-vt came from the cache under the old tree's key, and every push failed with
+    error[E0425] GHOSTTY_TERMINAL_OPT_RESIZE_ANCHORS_FRAME_BOTTOM (2026-12-10). A submodule still off its pin after the
+    update is an error naming it, never a build against the wrong source."""
     co = p["checkout"]
-    for name in ("ghostty", "ghostty-next", "homebrew-cmux"):
+    for name, pin in submodule_pins(p).items():
         mirror = Path(FLEET_SUBMODULES) / f"{name}.git"
-        if mirror.is_dir():
+        upstream = git(p, "config", "-f", ".gitmodules", f"submodule.{name}.url", check=False)
+        if mirror.is_dir() and not has_commit(mirror, pin) and upstream:
+            run(["git", "-C", str(mirror), "fetch", "--quiet", "--no-tags", upstream, pin], check=False, timeout=1200)
+            if has_commit(mirror, pin):
+                run(["git", "-C", str(mirror), "update-ref", f"refs/pins/{pin}", pin], check=False)
+        if mirror.is_dir() and has_commit(mirror, pin):
             git(p, "config", f"submodule.{name}.url", str(mirror), check=False)
-    done = run(["git", "-C", str(co), "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--quiet"],
-               check=False, timeout=1200)
-    if done.returncode != 0:
+        elif upstream:
+            git(p, "config", f"submodule.{name}.url", upstream, check=False)
+    res = run(["git", "-C", str(co), "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--quiet"],
+              check=False, timeout=1200)
+    if res.returncode != 0:
         # A Mac's fleet submodule mirror can lag the pinned commit ("not our ref"): the slot's ghostty-next stayed
         # empty and its cargo build failed on a missing build.zig. Fall back to the URLs in .gitmodules.
-        log(f"submodules from the fleet mirror failed ({(done.stderr or '').strip()[-160:]}); from .gitmodules' URLs")
+        log(f"submodules from the fleet mirror failed ({(res.stderr or '').strip()[-160:]}); from .gitmodules' URLs")
         git(p, "submodule", "sync", "--quiet", check=False)
-        run(["git", "-C", str(co), "-c", "http.version=HTTP/1.1", "submodule", "update", "--init", "--quiet"],
-            check=False, timeout=1800)
+        res = run(["git", "-C", str(co), "-c", "http.version=HTTP/1.1", "submodule", "update", "--init", "--quiet"],
+                  check=False, timeout=1800)
+    if stale := stale_submodules(p):
+        tail = ((res.stderr or "") + (res.stdout or ""))[-1500:]
+        raise RuntimeError(f"submodule(s) {', '.join(stale)} not at the commit HEAD pins after the update: {tail}")
 
 
 def changed_files(p, old: str, new: str) -> list[tuple[str, str]]:
@@ -2006,9 +2054,10 @@ def remote_apply(args) -> int:
                 log(f"slot-{args.slot}: {', '.join(project_files[:3])} changed: rebuilding incrementally")
             if args.background:
                 os.environ["LOOP_BACKGROUND"] = "1"
-            old_pins = git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False)
+            old_pins = git(p, "ls-tree", "HEAD", *SUBMODULES, check=False)
             git(p, "checkout", "--force", "--quiet", "--detach", sha)
-            if git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False) != old_pins:
+            # Also when the pins are unchanged but a checkout is off them (an earlier sync that failed).
+            if git(p, "ls-tree", "HEAD", *SUBMODULES, check=False) != old_pins or stale_submodules(p):
                 sync_submodules(p)
             state.update(sha=sha, branch=args.branch or state.get("branch"))
             out["sha"] = sha

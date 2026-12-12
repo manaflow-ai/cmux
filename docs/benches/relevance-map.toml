@@ -4080,6 +4080,11 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-git-cache", "ca
 dependents = ["cmux-host"]
 
 [[unit]]
+name = "rust:cmux-github-refs"
+paths = ["cmux-tui/crates/cmux-github-refs/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-github-refs"]
+
+[[unit]]
 name = "rust:cmux-health-core"
 paths = ["cmux-tui/crates/cmux-health-core/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-health-core", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
@@ -6066,6 +6071,10 @@ paths = ["scripts/mobile-bench/**"]
 [[unit]]
 name = "scripts:models"
 paths = ["scripts/models/**"]
+
+[[unit]]
+name = "scripts:nightly-sim"
+paths = ["scripts/nightly-sim/**"]
 
 [[unit]]
 name = "scripts:perf"

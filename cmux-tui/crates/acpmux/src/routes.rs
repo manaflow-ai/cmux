@@ -1630,6 +1630,27 @@ pub fn set_binding(home: &Path, scope: &str, route: Option<&str>) -> Result<Bind
     })
 }
 
+/// Copy an explicitly selected chat route to a newly created child chat.
+///
+/// The read and write happen under the same bindings lock so a concurrent account
+/// switch cannot be lost between the parent lookup and child insertion.
+pub(crate) fn copy_chat_binding(home: &Path, parent: &str, child: &str) -> Result<(), RouteError> {
+    update_bindings(home, |b| {
+        if let Some(route) = b.chats.get(parent).cloned() {
+            b.chats.insert(child.to_owned(), route);
+        }
+    })
+    .map(|_| ())
+}
+
+/// Remove a chat route binding after a child chat is refused before it can start.
+pub(crate) fn remove_chat_binding(home: &Path, chat: &str) -> Result<(), RouteError> {
+    update_bindings(home, |b| {
+        b.chats.remove(chat);
+    })
+    .map(|_| ())
+}
+
 pub(crate) fn set_default_binding(
     config: &crate::config::Config,
     scope: &str,

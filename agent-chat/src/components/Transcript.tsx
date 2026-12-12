@@ -1,5 +1,5 @@
 import { Popover } from "@base-ui-components/react/popover";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Block, ChangedFile, SessionActions } from "../session";
 import { fileDiffCacheKey } from "../session";
 import { agentChatText } from "../i18n";
@@ -982,7 +982,7 @@ function PreviousMessagesDisclosure({ count, expanded, onToggle }: { count: numb
   );
 }
 
-export function Blocks({
+export const Blocks = memo(function Blocks({
   blocks,
   status,
   actions,
@@ -1072,4 +1072,4 @@ export function Blocks({
       {activity.show ? <ActivityIndicatorBlock key={activityKey} label={activity.label} startedAt={activityStartedAt} /> : null}
     </div>
   );
-}
+});

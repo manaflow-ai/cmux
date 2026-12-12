@@ -395,7 +395,8 @@ class Scenario:
             self.row.setdefault("notes", []).append(f"{what} {thread}: {stubs[thread]}")
             print(f"CMM {self.harness}/{self.name} note: {what} {thread}: {stubs[thread]}", flush=True)
 
-    def move(self, to: str, *flags: str, expect_ok: bool = True, label: str = "") -> dict:
+    def move(self, to: str, *flags: str, expect_ok: bool = True, expect_error: str | None = None,
+             label: str = "") -> dict:
         t0 = time.monotonic()
         # Cloud v2 has no machine argument: `--to cloud` and `--to here` run the bridge's move, which times each stage.
         code, ans, text = self.cli(["--json", "move", self.session, "--to", "here" if to == "here" else "cloud", "--timings", *flags],
@@ -408,16 +409,21 @@ class Scenario:
                  if isinstance(st, dict) and isinstance(st.get("step"), str) and isinstance(st.get("ms"), int)}
         ok = code == 0 and bool(moves)
         name = label or ("move to cloud" if to != "here" else "bring back")
-        self.step(name, ok == expect_ok, ms, app_steps_ms=steps, bridge_ms=timed.get("bridge_ms"),
-                  status=(first.get("answer") or {}).get("status") if isinstance(first.get("answer"), dict) else None,
-                  path=first.get("path"),
-                  **({"why": why(ans, text)} if not ok else {}), **({"expected_refusal": True} if not expect_ok else {}))
-        thread = (first.get("answer") or {}).get("threadId") if isinstance(first.get("answer"), dict) else None
+        answer = first["answer"] if isinstance(first.get("answer"), dict) else {}
+        error = ans.get("error") if isinstance(ans.get("error"), dict) else error_of(text)
+        error_code = error.get("code") if code != 0 else None
+        matched = error_code == expect_error if expect_error is not None else ok == expect_ok
+        self.step(name, matched, ms, app_steps_ms=steps, bridge_ms=timed.get("bridge_ms"),
+                  status=answer.get("status"), path=first.get("path"),
+                  **({"why": why(ans, text), "error_code": error_code} if not ok else {}),
+                  **({"expected_refusal": True} if not expect_ok or expect_error is not None else {}))
+        thread = answer.get("threadId")
         if ok and to != "here" and isinstance(thread, str) and thread:
             self.stub_claude_on_cloud(thread)
         if not ok and UNAVAILABLE in text:
             self.probe_acpmux(to if to != "here" else (self.where() or self.machine))
-        return {"ok": ok, "machine": first.get("machine_id"), "thread": thread, "ms": ms, "text": text}
+        return {"ok": ok, "machine": first.get("machine_id"), "thread": thread, "ms": ms, "text": text,
+                "error_code": error_code, "backup_ref": answer.get("backupRef")}
 
     def wait_for_cloud_thread_idle_pause(self, thread: str | None) -> str | None:
         t0 = time.monotonic()
@@ -757,13 +763,31 @@ def sc_both_edit(s):
     if not s.send_on_cloud_thread(went["thread"], "Append the line `cloud side` to README.md, then reply with exactly: ok",
                                   label="the Cloud agent edits README.md"):
         return
-    with open(s.folder / "README.md", "a") as fh:
-        fh.write("mac side\n")
-    back = s.move("here", label="bring back with edits on both sides")
-    readme = (s.folder / "README.md").read_text()
-    s.step("what README.md holds after", True, has_cloud="cloud side" in readme, has_mac="mac side" in readme,
-           conflict_files=sorted(p.name for p in s.folder.glob("*.orig")) or None,
-           why="" if back["ok"] else back["text"][-300:])
+    readme = s.folder / "README.md"
+    original = readme.read_text()
+    mac_edit = original + "mac side\n"
+    readme.write_text(mac_edit)
+    refused = s.move("here", expect_error="conflict", label="bring back refuses to overwrite the Mac edit")
+    if refused["error_code"] != "conflict":
+        return
+    if not s.step("conflict leaves the Mac edit in place", readme.read_text() == mac_edit):
+        return
+
+    # The fixture owns this folder and explicitly opts in to replacing its edit.
+    back = s.move("here", "--force", label="bring back with the Mac edit backed up")
+    if not back["ok"]:
+        return
+    s.step("the returned README.md holds the Cloud edit", readme.read_text() == original + "cloud side\n")
+
+    backup_ref = back["backup_ref"]
+    backup_matches = False
+    if isinstance(backup_ref, str) and backup_ref.startswith("refs/cmux/move/before/"):
+        try:
+            backup_matches = git(s.folder, "show", f"{backup_ref}:README.md") == mac_edit.strip()
+        except subprocess.CalledProcessError:
+            pass
+    s.step("the returned backup holds the Mac edit", backup_matches, backup_ref=backup_ref,
+           why="" if backup_matches else "the move did not return a readable backup of the Mac edit")
 
 
 def sc_mac_off(s):

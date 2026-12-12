@@ -885,6 +885,8 @@ concurrency:
 # Why: note-553
 jobs:
   ci-infra-overlay:
+    # Why: 2026-12-11-overlay-inline.md
+    if: ${{ github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next
@@ -1150,11 +1152,42 @@ jobs:
           [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: needs.ci-infra-overlay.result != 'skipped'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # Why: 2026-12-11-overlay-inline.md
+      - name: Lay ci-infra/stable scripts/ci here (pull request)
+        id: ovl
+        if: needs.ci-infra-overlay.result == 'skipped'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          PIN: ${{ vars.CI_INFRA_PIN }}
+          GIT_TERMINAL_PROMPT: "0"
+          GIT_CONFIG_COUNT: "0"
+        run: |
+          ref=ci-infra/stable; [[ "${PIN:-}" =~ ^[0-9a-f]{40}$ ]] && ref=$PIN
+          d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
+          git init -q && git remote add origin https://github.com/manaflow-ai/cmux.git && git sparse-checkout set --no-cone /scripts/ci/
+          for t in 1 2 3; do
+            if timeout 50 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
+              mkdir -p "$GITHUB_WORKSPACE/scripts/ci" && cp -R scripts/ci/. "$GITHUB_WORKSPACE/scripts/ci/" && echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT" && echo "laid ci-infra/stable $(git rev-parse --short=12 FETCH_HEAD)"; exit 0
+            fi; sleep $((t * 3))
+          done
+          echo "::warning::ci-infra/stable fetch failed: this commit's own scripts/ci runs (RFD 0284)"
+      - name: Upload it for this run's jobs
+        if: steps.ovl.outputs.ref != ''
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-infra-overlay-cmux-next
+          path: ${{ runner.temp }}/ci-infra/scripts/ci
+          retention-days: 1  # retention-class: handoff
+          include-hidden-files: true
       - name: Widen the sparse checkout with a parallel blob fetch
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1524,13 +1557,13 @@ jobs:
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-macos-placement-mint-the-cmux-bot-read-token-2.md
         id: route-token-bot
-        if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.CMUX_BOT_APP_ID != '') && vars.CMUX_BOT_APP_ID != ''
+        if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '') && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: &mint-the-cmux-bot-read-token-with
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -1653,8 +1686,7 @@ jobs:
           FAST_LABEL: ${{ vars.CI_FAST_LANE_RUNNER }}
           # Why: note-121
           SESSION_LANE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || '' }}
-          # The side runner is the packed overmac route when owned GUI/session labels are full. A fork's pull
-          # request (or a fork's own copy) gets hosted macos-26, which is never an online owned runner, so no overmac.
+          # Why: 2026-12-11-moved-comment-6.md
           OVERMAC_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_OVERMAC_RUNNER || vars.CI_SIDE_LANE_RUNNER }}
           # Why: note-23
           FRESH_LABEL: ${{ vars.CI_DEV_COMPILE_RUNNER || 'mac-dev' }}
@@ -1840,8 +1872,7 @@ jobs:
         env:
           EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
         run: bash -e scripts/ci/cmux-next-steps/checks-ui-text-says-only-what-you-can-act-on.sh
-      # Every call has a deadline and an answer. A new acpmux call that can block forever (a Command's
-      # .output()/.status()/.wait() or a socket connect with no timeout in reach) fails; the ratchet holds today's.
+      # Why: 2026-12-11-moved-comment-5.md
       - name: No new unbounded calls in acpmux
         id: unbounded-calls
         continue-on-error: true
@@ -2531,8 +2562,7 @@ jobs:
           path: ${{ steps.compiler-cache.outputs.dir }}
           key: ${{ steps.compiler-cache.outputs.key }}
 
-      # Saved from feat-cmux-next pushes only: its readers (ci-web.yml, cmux-next-base-autofix.yml) run on
-      # the base, and this run's Mac jobs get the bundles by artifact, so a pull request's entry went unread.
+      # Why: 2026-12-11-moved-comment-4.md
       - name: Cache the web bundles under this source key
         if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -3309,8 +3339,7 @@ jobs:
       GHOSTTY_ZIG_SOURCE: ghostty-next
       CMUX_GHOSTTY_SRC: ""
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
-      # The R2 target is restored across hosts and incremental state is stripped before save. Keep Cargo's
-      # compiler inputs deterministic and let the fleet wrapper or R2 target provide the reusable outputs.
+      # Why: 2026-12-11-moved-comment-3.md
       CARGO_INCREMENTAL: "0"
       # Why: 2026-11-26-fast-tier-cargo-reuse.md
       CMUX_GHOSTTY_VT_ZIG_CPU: baseline
@@ -4917,10 +4946,7 @@ jobs:
           echo "ACPMUX_HOME=$RUNNER_TEMP/acpmux-home" >> "$GITHUB_ENV"
           echo "ACPMUX_SOCKET=" >> "$GITHUB_ENV"
       - name: Install checkout tools
-        # Each update is bounded at 80 s and each install at 150 s. `timeout` kills apt-get but not the dpkg it
-        # started, so a cut install leaves dpkg running with the lock: on 2026-12-06 tries 2 and 3 failed at once with
-        # "Could not get lock /var/lib/dpkg/lock. It is held by process 184 (dpkg)" and base went red on
-        # "cmux-next generated files". DPkg::Lock::Timeout makes the next try wait for that dpkg to finish.
+        # Why: 2026-12-11-apt-dpkg-lock.md
         timeout-minutes: 12
         run: dpkg -s git python3 curl ca-certificates >/dev/null 2>&1 || for try in 1 2 3; do timeout 80 sudo -n apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 150 sudo -n apt-get install -y -qq --no-install-recommends -o DPkg::Lock::Timeout=60 -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync, or the 80 s bound cut dpkg mid-unpack?), finishing dpkg and updating again"; timeout 120 sudo -n dpkg --configure -a || true; sleep 15; done
       - name: Checkout
@@ -5988,13 +6014,13 @@ jobs:
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-dev-daily-place-mint-the-cmux-bot-read-token.md
         id: route-token-bot
-        if: (vars.CMUX_BOT_APP_ID != '') && vars.CMUX_BOT_APP_ID != ''
+        if: (vars.GLAEDA_ROUTE_APP_ID != '') && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: &mint-the-cmux-bot-read-token-with-3
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
           permission-actions: read
@@ -6304,9 +6330,7 @@ jobs:
         if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
         env:
           CMUX_NEXT_ACPMUX_ARCHS: arm64
-          # acpmux-tree-cache.sh restores through the public URL. No save credentials: they are secrets of the
-          # next-cache-writer environment, which this job does not enter, so they were always empty here and
-          # tests/test_ci_pull_request_caches_are_read_only.py refuses a job naming them outside it.
+          # Why: 2026-12-11-acpmux-tree-cache-read-only.md
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           CI_CACHE_R2_BUCKET: cmux-ci-cache-next
         run: bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-build-in-tree-acpmux-for-the-app-bundle.sh
@@ -6374,9 +6398,7 @@ jobs:
           echo "::error::web-bundles were delivered but could not be installed; refusing to compile without them"
           exit 1
 
-      # Bun even when the web bundles were restored: build-cloud-v2-bridge.sh compiles the app's
-      # bin/cmux-cloud-v2-bridge with it, and the DEV app of run 47986334872 shipped with no Cloud
-      # ("warning: no bun on PATH") because these steps were skipped (cloud-chat-proof run 48127109428).
+      # Why: 2026-12-11-moved-comment-2.md
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
         shell: bash
@@ -6936,9 +6958,7 @@ jobs:
         if: steps.dev-product.outputs.hit != 'true'
         env:
           CMUX_NEXT_ACPMUX_ARCHS: arm64
-          # acpmux-tree-cache.sh restores through the public URL. No save credentials: they are secrets of the
-          # next-cache-writer environment, which this job does not enter, so they were always empty here and
-          # tests/test_ci_pull_request_caches_are_read_only.py refuses a job naming them outside it.
+          # Why: 2026-12-11-acpmux-tree-cache-read-only.md
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           CI_CACHE_R2_BUCKET: cmux-ci-cache-next
         run: bash -e scripts/ci/cmux-next-steps/dev-landing-compile-build-in-tree-acpmux-for-the-app-bundle.sh
@@ -7204,8 +7224,7 @@ jobs:
       own_checks_green: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
 
   pr-red-checks-compile:
-    # The fleet Release compile is a marked check (TRACKED in scripts/ci/pr_red_checks_comment.py), not a required
-    # one; its red lands on the status comment's checks line. Green on a first attempt starts no runner.
+    # Why: 2026-12-11-moved-comment-1.md
     needs: [compile-status]
     if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && needs.compile-status.result != 'skipped' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     permissions:

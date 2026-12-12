@@ -194,7 +194,9 @@ jobs:
             /scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail'"
+        id: ci_scripts
+        if: ${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' }}
+        continue-on-error: true
         timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -202,7 +204,7 @@ jobs:
           merge-multiple: true
           path: "scripts/ci"
       - name: Mint the CI pool's tokens for the no-verdict cancel
-        if: ${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' }}
+        if: ${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' && steps.ci_scripts.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 1
         env:

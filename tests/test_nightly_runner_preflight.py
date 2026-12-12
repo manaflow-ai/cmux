@@ -391,7 +391,7 @@ class Wiring(unittest.TestCase):
     def test_preflight_runs_on_an_owned_route(self) -> None:
         job = self.JOBS["runner-preflight"]
         decide = self.JOBS["decide"]
-        self.assertFalse(job.get("needs"))
+        self.assertEqual(job.get("needs"), "nightly-handoff-gate")
         self.assertEqual(job["if"], decide["if"])
         runs_on = workflow_jobs.single_runs_on(job)
         if decide.get("needs") == "runner-preflight":

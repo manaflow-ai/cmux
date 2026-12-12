@@ -63,10 +63,19 @@ def workflow() -> dict:
 
 
 def run_body(step: dict) -> str:
-    """A step's run text; a `bash scripts/ci/nightly-steps/X.sh` step (#79079 moved inline bodies there) reads X.sh."""
+    """Return a moved nightly step's script body when its checkout prefix is used."""
     run = str(step.get("run") or "")
-    m = re.fullmatch(r"\s*bash (scripts/ci/nightly-steps/[\w.-]+\.sh)\s*", run)
-    return (ROOT / m.group(1)).read_text(encoding="utf-8") if m else run
+    m = re.fullmatch(
+        r'\s*bash\s+(?:"\$PUBLISH_TOOLING/ci/nightly-steps/(?P<tooling>[\w.-]+\.sh)"|'
+        r'\.nightly-next-deltas/\.publish-tooling/scripts/ci/nightly-steps/(?P<deltas>[\w.-]+\.sh)|'
+        r'\.publish-tooling/scripts/ci/nightly-steps/(?P<mirror>[\w.-]+\.sh)|'
+        r'scripts/ci/nightly-steps/(?P<plain>[\w.-]+\.sh))\s*',
+        run,
+    )
+    if not m:
+        return run
+    name = m.group("tooling") or m.group("deltas") or m.group("mirror") or m.group("plain")
+    return (ROOT / "scripts/ci/nightly-steps" / name).read_text(encoding="utf-8")
 
 
 def one_line(value) -> str:
@@ -217,6 +226,11 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(notarize["env"]["CMUX_STAPLE_APP_IN_DMG"], "true")
         verify = next(s for s in self.job["steps"] if s.get("name") == "Verify final DMG artifact")
         self.assertEqual(verify["env"]["CMUX_STAPLE_APP_IN_DMG"], notarize["env"]["CMUX_STAPLE_APP_IN_DMG"])
+        split_notarize = next(
+            s for s in self.jobs["build-sign-notarize-nightly"]["steps"]
+            if s.get("name") == "Notarize app ticket through final DMG"
+        )
+        self.assertIn("'false' || 'true'", split_notarize["env"]["CMUX_STAPLE_APP_IN_DMG"])
         # A slow notarization fails the job (the loop retries it) instead of handing an artifact to a later run.
         self.assertEqual(notarize["env"]["CMUX_NOTARY_PENDING_ON_TIMEOUT"], "false")
 

@@ -13,6 +13,7 @@
 #                        NIGHTLY_NEXT_DELTAS_AFTER_FEED=true it gives an unfinished prebuild a bounded grace
 #                        (NIGHTLY_NEXT_PREBUILD_GRACE_SECONDS, 150) so the feed's first item carries its deltas,
 #                        then stops it; the post-feed delta step then does its work itself
+#   one-job.sh size-budget-join   after the feed: waits for the size budget started beside the smoke; red fails it
 #   one-job.sh final-dmg the final DMG where verify-final-dmg.sh, the launch smoke and the size budget read it
 #   one-job.sh final-dmg-verify-start   the final DMG, attached once (final-dmg-mount.sh) for every check
 #                        after it, and verify-final-dmg.sh in the background beside the matrix hand-off upload
@@ -22,6 +23,7 @@
 #   one-job.sh wipe      last: this job's temp files and copies, and its hold on the kept tree; the workspace
 #                        stays for the next warm build
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 case "${1:-}" in
   paths)
     # One thin variant per job: arm64, or x86_64 for the Intel NIGHTLY NEXT that follows it (Leo, 2026-12-10:
@@ -85,7 +87,9 @@ case "${1:-}" in
     ;;
   deltas-join)
     state="$RUNNER_TEMP/nightly-helper-builds"
-    for name in nearest-bases nearest-deltas notes-span size-budget; do
+    # The size budget is not joined here: it reads its own clone of the final DMG (verify-final-dmg-bundle-size-
+    # budget.sh), so the feed never waits on it; `size-budget-join` reads it after the feed.
+    for name in nearest-bases nearest-deltas notes-span; do
       [ -f "$state/$name.pid" ] || continue
       if [ "$name" = nearest-deltas ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ] && [ ! -f "$state/$name.status" ]; then
         # A bounded grace, so the pushed build carries its nearest deltas (ask-1f1e9b8ec5): stopped at once, the
@@ -100,23 +104,30 @@ case "${1:-}" in
         echo "::group::$name so far"; tail -n 60 "$state/$name.log" 2>/dev/null | sed 's/^::/: :/' || true; echo "::endgroup::"
         continue
       fi
-      if [ "$name" = size-budget ]; then
-        # Started beside the smoke; a red budget is reported after the feed, never before it.
-        if ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" "$name" --timeout 300; then
-          python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" "$name"
-          echo "BUDGET_RESULT=failed" >> "$GITHUB_ENV"
-          echo "::warning title=Bundle size budget::red; the run fails after the feed is published"
-        fi
-        continue
-      fi
       if ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" "$name" --timeout "${DELTAS_JOIN_SECONDS:-900}"; then
         python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" "$name"
         echo "::warning title=nightly-next $name::the background $name did not finish; the step that did it before does it"
       fi
     done
-    # The size budget was the last reader of the final DMG's one mount (final-dmg-verify-start); the keyed appcast
-    # step attaches the DMG itself, so the mount goes before it.
+    # The keyed appcast step attaches the final DMG itself, so the one mount (final-dmg-verify-start) goes before it.
+    # The size budget, still running, reads its own clone at its own mountpoint.
     bash "$(dirname "$0")/final-dmg-mount.sh" detach
+    ;;
+  size-budget-join)
+    # After the feed ("Bundle size budget"): the size budget started beside the smoke. A red or late one fails this
+    # step, never the feed. An older workflow's deltas join may have read it already (BUDGET_RESULT).
+    state="$RUNNER_TEMP/nightly-helper-builds"
+    if [ -f "$state/size-budget.pid" ]; then
+      if ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" size-budget \
+          --timeout "${SIZE_BUDGET_JOIN_SECONDS:-240}"; then
+        python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" size-budget
+        echo "::error::the bundle size budget failed or did not finish (its log is above)"
+        exit 1
+      fi
+    elif [ "${BUDGET_RESULT:-}" = failed ]; then
+      echo "::error::the bundle size budget failed (its log is in the delta wait step)"
+      exit 1
+    fi
     ;;
   final-dmg)
     mkdir -p final-dmg

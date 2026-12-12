@@ -1,0 +1,86 @@
+name: cmux-tui tree loop
+# The warm cmux-tui tree builder (Leo, 2026-12-10: "it should always be building and always be incremetnal and always
+# cached. and we should have these be in front of the queue the just fast as possible and NOW."; and "shouldnt it be
+# recurringly running per commit or whatever, one keeps running and then builds the next as it finishes").
+#
+# One loop at a time (the concurrency group below, never cancelled): each pass reads the newest feat-cmux-next tip,
+# and when its tree key is not published it dispatches cmux-tui-artifacts.yml at feat-cmux-next with tree_loop=true
+# and waits for that run. With tree_loop the run's fat build legs take the warm route (vars.CMUX_TUI_TREE_LOOP_RUNNER,
+# default Blacksmith 32 vCPU: its sticky disk keeps each leg's cargo target, 6-7 min builds, 2026-12-09 finding), so
+# every build is incremental. Next: a reserved owned VM slot with a kept cargo disk (cmux-ci owned runners), then
+# the variable points here. The publish job and its attestations are the workflow's own, unchanged.
+# Every push to feat-cmux-next queues one pass: GitHub keeps one pending run in the group and replaces it with the
+# newer one, so commits merged during a build are skipped and the next pass builds the newest tip. The per-push
+# cmux-tui artifacts runs stay as the fallback. A NIGHTLY on a skipped commit takes the newest published tree
+# (pin-cmux-tui.sh resolve-newest-published, RFD 0021).
+# Off: repository variable CMUX_TUI_TREE_LOOP=off.
+run-name: cmux-tui tree loop ${{ github.event_name }} ${{ github.sha }}
+
+on:
+  push:
+    branches: [feat-cmux-next]
+  workflow_dispatch:
+
+concurrency:
+  group: cmux-tui-tree-loop
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  pass:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
+    runs-on: cmux-need-xl
+    timeout-minutes: 90
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          ref: feat-cmux-next
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/ci
+            scripts/cmux-next
+            cmux-tui
+          persist-credentials: false
+      - name: Build the newest tip's tree unless it is published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-recurse-submodules -q --no-tags --depth=200 origin feat-cmux-next
+          tip="$(git rev-parse FETCH_HEAD)"
+          git checkout -q --detach "$tip"
+          key="$(python3 scripts/ci/cmux_tui_tree_key.py "$tip")"
+          base=https://files.cmux.com/cmux-tui/tree/$key
+          if curl -fsS -o /dev/null --max-time 15 "$base/source.json?loop=$GITHUB_RUN_ID"; then
+            echo "tip ${tip:0:12}: tree $key is published; nothing to build"
+            echo "### tree loop: ${tip:0:12} tree \`$key\` already published" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run cmux-tui-artifacts.yml -R "$REPO" --ref feat-cmux-next \
+            -f tree_loop=true -f daemon_tests=false
+          run=""
+          for _ in $(seq 1 30); do
+            sleep 4
+            run="$(gh api "repos/$REPO/actions/workflows/cmux-tui-artifacts.yml/runs?event=workflow_dispatch&branch=feat-cmux-next&created=%3E%3D$since&per_page=5" \
+              --jq '[.workflow_runs[] | select(.actor.login == "github-actions[bot]")] | sort_by(.id) | .[0].id // empty')"
+            [[ -n "$run" ]] && break
+          done
+          [[ -n "$run" ]] || { echo "::error::the dispatched cmux-tui artifacts run did not appear"; exit 1; }
+          echo "tip ${tip:0:12}: tree $key building in https://github.com/$REPO/actions/runs/$run"
+          echo "### tree loop: ${tip:0:12} tree \`$key\` in run $run" >> "$GITHUB_STEP_SUMMARY"
+          start=$(date +%s)
+          while :; do
+            sleep 20
+            curl -fsS -o /dev/null --max-time 15 "$base/source.json?loop=$GITHUB_RUN_ID-$(date +%s)" && {
+              echo "tree $key published $(( $(date +%s) - start )) s after dispatch"; break; }
+            st="$(gh api "repos/$REPO/actions/runs/$run" --jq .status 2>/dev/null || echo unknown)"
+            [[ "$st" == completed ]] && { echo "::warning::run $run ended without publishing tree $key"; break; }
+            (( $(date +%s) - start < 80 * 60 )) || { echo "::warning::tree $key not published in 80 min"; break; }
+          done
