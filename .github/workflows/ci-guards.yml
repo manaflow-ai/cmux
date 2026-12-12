@@ -896,7 +896,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_reload_relink_keeps_output.py
 
-      - name: Validate Linux-listed Swift packages import outside their #if gates
+      - name: "Validate Linux-listed Swift packages import outside their #if gates"
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_swift_linux_gated_imports.py
 
