@@ -384,6 +384,31 @@ struct RemoteLayerPaneSessionTests {
         window.close()
     }
 
+    /// A crashed helper is reaped, and cmux closes its socket then; that close is reported on a later turn, after the
+    /// pid is 0. It once read as an attached helper's clean disconnect and replaced the crash with the "quit" card.
+    @Test func aCrashReapedBeforeItsSocketClosesStaysACrash() async throws {
+        let launcher = StandInLauncher(pid: 999_999)
+        let (session, helper, window) = try await Self.running(launcher)
+        launcher.exit(.signaled(SIGABRT))
+        try await Self.until { if case .ended = session.phase { true } else { false } }
+        helper.close()  // the helper's end goes as well
+        try await Task.sleep(for: .milliseconds(200)) // test: proves no late close rewrites the end
+        #expect(session.phase == .ended(reason: RemoteLayerHelperExit.signaled(SIGABRT).description, crashed: true))
+        #expect(session.view.statusState == "crashed")
+        #expect(session.exits == [RemoteLayerHelperExit.signaled(SIGABRT).description])
+        window.close()
+    }
+
+    @Test func anAttachedHelperThatClosesItsSocketQuit() async throws {
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher)
+        helper.close()
+        try await Self.until { if case .ended = session.phase { true } else { false } }
+        #expect(session.phase == .ended(reason: RemoteLayerHelperExit.disconnected.description, crashed: false))
+        #expect(session.exits == [RemoteLayerHelperExit.disconnected.description])
+        window.close()
+    }
+
     @Test func aReportedErrorDoesNotMakeACleanQuitACrash() async throws {
         let launcher = StandInLauncher(pid: 999_999)
         let (session, helper, window) = try await Self.running(launcher)
