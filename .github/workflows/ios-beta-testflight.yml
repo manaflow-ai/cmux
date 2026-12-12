@@ -165,6 +165,7 @@ jobs:
     environment: release
     permissions:
       contents: read
+      actions: read  # the newest processed build's source in its archive job name
     outputs:
       marketing: ${{ steps.stamp.outputs.marketing }}
       build_number: ${{ steps.stamp.outputs.build_number }}
@@ -189,6 +190,7 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-contents: read
           permission-metadata: read  # the collaborator role
+          permission-actions: read  # the previous build's archive job name
 
       # A re-run of this job alone skips the guard: check who started this attempt before a release secret is read.
       - name: The people who started this attempt
@@ -202,6 +204,8 @@ jobs:
       - name: Stamp
         id: stamp
         env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
           ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
@@ -218,7 +222,8 @@ jobs:
             --version "$VERSION" --rc "$RC" --app-id "$APP_ID"
 
   archive:
-    name: Archive Beta configuration (unsigned, no secrets)
+    # Keep the resolved app source in job metadata, where the next notes run can find it by build number.
+    name: Archive Beta configuration (unsigned, no secrets) | source ${{ needs.stamp.outputs.build_number }} ${{ needs.guard.outputs.sha }}
     needs: [guard, pick-archive-runner, stamp]
     if: "!cancelled() && needs.guard.result == 'success' && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(needs.pick-archive-runner.outputs.fallback != '' && needs.pick-archive-runner.outputs.fallback || '["cmux-mac","xcode-27.2"]') }}
@@ -642,14 +647,14 @@ jobs:
           name: cnx-ios-internal-notes-${{ github.run_id }}
           path: ${{ runner.temp }}/notes
 
-      # The note's first line alone when the notes job failed: the build still says which RC and commit it is.
+      # A tester-facing fallback when note generation failed; release details stay in the run's summary.
       - name: What to Test
         run: |
           set -euo pipefail
           note="$RUNNER_TEMP/notes/what-to-test.txt"
           if [ ! -s "$note" ]; then
             mkdir -p "$RUNNER_TEMP/notes"
-            printf 'cmux β %s RC %s, feat-cmux-next %s.\n' "$VERSION" "$RC" "${SHA:0:12}" > "$note"
+            printf 'Thank you for testing cmux β. Please share feedback through TestFlight.\n' > "$note"
           fi
           cp "$note" "$RUNNER_TEMP/what-to-test.txt"
           cat "$RUNNER_TEMP/what-to-test.txt"
