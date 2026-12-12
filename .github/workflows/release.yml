@@ -64,7 +64,9 @@ jobs:
       contents: read
     uses: ./.github/workflows/ios-screenshots.yml
     with:
-      ref: ${{ github.ref }}
+      # A branch can advance while the reusable workflow is queued. Keep its
+      # captures on the same immutable source commit as this release.
+      ref: ${{ github.sha }}
       languages: "en-US,de-DE,fr-FR,ar-SA,es-ES,zh-Hant,zh-Hans,ko,ja"
       upload: false
 
@@ -94,6 +96,8 @@ jobs:
         with:
           # Shallow: the helper only needs ghostty's HEAD. A full fetch of every
           # cmux branch and tag ran past this job's 20 min on two Macs (run 48110395355).
+          # Pin the helper source to the release event, even for a branch dispatch.
+          ref: ${{ github.sha }}
           submodules: recursive
 
       - name: Install zig
@@ -160,6 +164,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # Keep the resolver's tree key and RELEASE_SHA on the same commit.
+          ref: ${{ github.sha }}
           submodules: false
 
       - name: Resolve this commit's cmux-tui client
@@ -308,6 +314,8 @@ jobs:
           # The job token can write release assets. Steps that need it get it as
           # GH_TOKEN; it is not left in .git/config for the build and runtime checks.
           persist-credentials: false
+          # A queued release must build the event commit, not a later branch tip.
+          ref: ${{ github.sha }}
           submodules: recursive
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
