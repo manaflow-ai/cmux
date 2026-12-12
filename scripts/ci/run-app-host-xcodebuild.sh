@@ -179,6 +179,46 @@ if [ -n "$app_host_home_input" ]; then
 fi
 
 app_host_xcodebuild_arguments=("$@")
+
+# Xcode's test-without-building inserts the test host's
+# Contents/Frameworks/libXCTestBundleInject.dylib (DYLD_INSERT_LIBRARIES). A
+# fresh build-for-testing copies it there from the platform, but an exact
+# compiled product restored from another run can arrive without it: E2E runs
+# 46305085960, 46377956443 and 46449787447 crashed before connecting with
+# "inserted dylib ... libXCTestBundleInject.dylib could not be loaded", while
+# the last green (46003290259) compiled fresh and logged Xcode's copy. Stage
+# it from the Xcode this script runs, signed ad hoc as Xcode signs it.
+app_host_stage_bundle_inject() {
+  local xctestrun="" previous="" argument
+  for argument in "${app_host_xcodebuild_arguments[@]}"; do
+    if [ "$previous" = "-xctestrun" ]; then
+      xctestrun="$argument"
+    fi
+    previous="$argument"
+  done
+  [ -n "$xctestrun" ] && [ -f "$xctestrun" ] || return 0
+  local developer_dir inject_source app frameworks
+  # The xcodebuild this script runs (the console-session hop can resolve a
+  # different Xcode than the job's DEVELOPER_DIR, as in run 46377956443).
+  developer_dir="$(xcrun --find xcodebuild 2>/dev/null || true)"
+  developer_dir="${developer_dir%/usr/bin/xcodebuild}"
+  [ -n "$developer_dir" ] || developer_dir="${DEVELOPER_DIR:-$(xcode-select -p 2>/dev/null || true)}"
+  inject_source="$developer_dir/Platforms/MacOSX.platform/Developer/usr/lib/libXCTestBundleInject.dylib"
+  if [ ! -f "$inject_source" ]; then
+    echo "app-host: no libXCTestBundleInject.dylib in $developer_dir; leaving test hosts as built" >&2
+    return 0
+  fi
+  for app in "$(dirname "$xctestrun")"/*/*.app; do
+    [ -d "$app/Contents/MacOS" ] || continue
+    frameworks="$app/Contents/Frameworks"
+    [ -f "$frameworks/libXCTestBundleInject.dylib" ] && continue
+    mkdir -p "$frameworks"
+    cp "$inject_source" "$frameworks/libXCTestBundleInject.dylib"
+    codesign --force --sign - --timestamp=none "$frameworks/libXCTestBundleInject.dylib" >/dev/null
+    echo "app-host: staged libXCTestBundleInject.dylib into $app (the restored product lacked it)"
+  done
+}
+app_host_stage_bundle_inject
 caller_has_result_bundle=0
 caller_result_bundle_path=""
 caller_result_bundle_path_normalized=""
