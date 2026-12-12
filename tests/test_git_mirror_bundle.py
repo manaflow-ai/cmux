@@ -89,7 +89,8 @@ class Contract(unittest.TestCase):
         self.assertEqual(DOC["concurrency"]["group"], "git-mirror-bundle-${{ github.ref }}")
         self.assertFalse(DOC["concurrency"]["cancel-in-progress"])
         # Besides ci-infra-overlay (RFD 0284), which lays scripts/ci for the job.
-        self.assertEqual([n for n in JOB["needs"] if n != "ci-infra-overlay"], ["probe"])
+        needs = JOB["needs"]
+        self.assertEqual([n for n in ([needs] if isinstance(needs, str) else needs) if n != "ci-infra-overlay"], ["probe"])
         self.assertTrue(runs_on_text(JOB, "bundle").endswith("'cmux-linux' }}"))
 
     def test_cheap_probe_is_separate_from_the_bundle_writer(self) -> None:

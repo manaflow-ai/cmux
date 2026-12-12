@@ -86,6 +86,7 @@ tests/test_ci_cache_restore_receipt.py
 tests/test_ci_canonical_build_root.py
 tests/test_ci_cargo_delta_matched_entry.py
 tests/test_ci_changed_test_router_candidates.py
+tests/test_ci_changed_tests_lay_copied_tests.py
 tests/test_ci_chat_probe_args.py
 tests/test_ci_check_test_struct_literals.py
 tests/test_ci_checkout_network_diagnostics.py
@@ -144,6 +145,7 @@ tests/test_ci_hot_verify_gallery_read_capped.py
 tests/test_ci_hot_verify_mirror_seed.py
 tests/test_ci_hot_verify_posts_proof_record.py
 tests/test_ci_hot_verify_record_post_token.py
+tests/test_ci_infra_overlay_steps.py
 tests/test_ci_init_submodule.sh
 tests/test_ci_ios_base_bisect.py
 tests/test_ci_ios_bot_rerun_route.py
@@ -310,6 +312,7 @@ tests/test_ci_single_host_fallbacks.py
 tests/test_ci_source_cache_cargo_scope.py
 tests/test_ci_sparse_checkout_own_path.py
 tests/test_ci_stable_next_ui_journey_viewers.py
+tests/test_ci_stable_overlay_steps.py
 tests/test_ci_step_shadow_keys.py
 tests/test_ci_tailnet_oidc_identity_scope.py
 tests/test_ci_tailscale_action_keeps_host_identity.py

@@ -72,7 +72,8 @@ class RealImportGateTests(unittest.TestCase):
     def test_real_import_waits_for_the_plan(self) -> None:
         job = workflow()["jobs"]["real-import"]
         # Besides ci-infra-overlay (RFD 0284), which lays scripts/ci for the job.
-        self.assertEqual([n for n in job["needs"] if n != "ci-infra-overlay"], ["real-import-plan"])
+        needs = job["needs"]
+        self.assertEqual([n for n in ([needs] if isinstance(needs, str) else needs) if n != "ci-infra-overlay"], ["real-import-plan"])
         # The land tier (tests/test_head_tier.py) and the label guard may follow the plan's verdict.
         self.assertTrue(job["if"].endswith("(needs.real-import-plan.outputs.run == 'true') }}") or job["if"] == "${{ needs.real-import-plan.outputs.run == 'true' }}"
                         or "&& (needs.real-import-plan.outputs.run == 'true') && " in job["if"], job["if"])

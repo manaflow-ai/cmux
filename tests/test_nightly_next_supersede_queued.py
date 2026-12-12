@@ -154,5 +154,47 @@ class GhRetry(unittest.TestCase):
         self.assertIn("HTTP 502 bad gateway", str(caught.exception))
 
 
+class ReadToken(unittest.TestCase):
+    """Run 48981756705: the job token's budget was spent, so reads go on the pool token and the cancel stays on the job's."""
+
+    def test_reads_use_the_read_token_and_the_cancel_the_job_token(self):
+        calls = []
+
+        def call(args, token=None):
+            calls.append((args[0], token))
+            return {"id": 1}
+
+        api = sq.Api("o/r", call=call, read_token="pool")
+        api.run(1)
+        api.cancel(1)
+        self.assertEqual(calls, [("repos/o/r/actions/runs/1", "pool"), ("-X", None)])
+
+    def test_a_refused_read_token_falls_back_to_the_job_token(self):
+        calls = []
+
+        def call(args, token=None):
+            calls.append(token)
+            if token:
+                raise sq.GhError("gh api exited 1: HTTP 401")
+            return {"id": 1}
+
+        self.assertEqual(sq.Api("o/r", call=call, read_token="pool").run(1), {"id": 1})
+        self.assertEqual(calls, ["pool", None])
+        calls.clear()
+        sq.Api("o/r", call=call).run(1)
+        self.assertEqual(calls, [None])
+
+    def test_gh_sets_gh_token_only_when_given(self):
+        import types
+        envs = []
+
+        def run(cmd, **kw):
+            envs.append(kw["env"].get("GH_TOKEN"))
+            return types.SimpleNamespace(stdout="{}")
+
+        sq.gh(["x"], token="pool", run=run)
+        self.assertEqual(envs[-1], "pool")
+
+
 if __name__ == "__main__":
     unittest.main()

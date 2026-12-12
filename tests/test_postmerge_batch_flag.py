@@ -64,8 +64,9 @@ class Gate(unittest.TestCase):
     def test_machine_channel_gate_feeds_plan(self) -> None:
         j = self.check_gate("cmux-machine-channel.yml", "cmux-machine-channel-postmerge-batch")
         plan = j["plan"]
-        # Besides the gate, plan waits only on the ci-stable overlay fetch (RFD 0284, #78543), which builds nothing.
-        self.assertEqual(sorted(plan["needs"]), ["ci-infra-overlay", "postmerge-batch"])
+        needs = plan["needs"]
+        expected = ["ci-infra-overlay", "postmerge-batch"] if "ci-infra-overlay" in j else ["postmerge-batch"]
+        self.assertEqual(sorted([needs] if isinstance(needs, str) else needs), expected)
         self.assertTrue(plan["if"].startswith("${{ !cancelled() && needs.postmerge-batch.outputs.run != 'false' && "),
                         plan["if"])
         # Every other root job of the channel hangs off plan, so a skipped plan builds nothing.

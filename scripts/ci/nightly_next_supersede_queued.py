@@ -52,13 +52,13 @@ class GhError(RuntimeError):
     pass
 
 
-def gh(args, *, run=subprocess.run, sleep=time.sleep):
+def gh(args, *, token=None, run=subprocess.run, sleep=time.sleep):
+    env = {**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"}
+    if token:
+        env["GH_TOKEN"] = token
     for attempt in range(TRIES):
         try:
-            result = run(
-                ["gh", "api", *args], check=True, capture_output=True, text=True, timeout=30,
-                env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
-            )
+            result = run(["gh", "api", *args], check=True, capture_output=True, text=True, timeout=30, env=env)
             return json.loads(result.stdout) if result.stdout.strip() else None
         except subprocess.CalledProcessError as error:
             said = " ".join(str(error.stderr or error.stdout or "").split())[:200]
@@ -70,9 +70,22 @@ def gh(args, *, run=subprocess.run, sleep=time.sleep):
     raise failure
 
 
+# Nightly-next run 48981756705 (2026-12-12): every read here 403'd because the job's github.token draws on the
+# repository's one 5000/h installation budget, which the other workflows had spent (0 left 13:50-14:04Z). The reads
+# (runs, jobs, compare) now go on SUPERSEDE_READ_TOKEN, a CI pool token the workflow picks with headroom, and fall back to
+# the job token when it is unset or refused. The cancel stays on the job token, the one with actions: write.
+# Detector: test_nightly_next_supersede_queued.ReadToken.
 class Api:
-    def __init__(self, repo, call=gh):
-        self.repo, self.call = repo, call
+    def __init__(self, repo, call=gh, read_token=None):
+        self.repo, self._call, self.read_token = repo, call, read_token
+
+    def call(self, args):
+        if self.read_token:
+            try:
+                return self._call(args, token=self.read_token)
+            except GhError:
+                pass
+        return self._call(args)
 
     def open_runs(self):
         runs = {}
@@ -98,7 +111,7 @@ class Api:
         return isinstance(data, dict) and data.get("status") in ("ahead", "identical") and data.get("behind_by") == 0
 
     def cancel(self, run_id):
-        self.call(["-X", "POST", f"repos/{self.repo}/actions/runs/{run_id}/cancel"])
+        self._call(["-X", "POST", f"repos/{self.repo}/actions/runs/{run_id}/cancel"])
 
 
 def started(job):
@@ -189,7 +202,7 @@ def main() -> int:
     if not (re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and run_id.isdigit()):
         print("::warning::supersede: no repository or run id; nothing cancelled")
         return 0
-    api = Api(repo)
+    api = Api(repo, read_token=os.environ.get("SUPERSEDE_READ_TOKEN") or None)
     try:
         me = api.run(int(run_id))
     except Exception as error:  # noqa: BLE001
