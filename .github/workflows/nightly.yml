@@ -6413,6 +6413,7 @@ jobs:
             scripts/ci/nightly-steps/publish-lease.sh
             scripts/ci/nightly-next-guard.py
             scripts/ci/r2_cas.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/upload-r2-object.py
             scripts/ci/signing-runner-claim.sh
             scripts/ci/lib/signing-runtime-guard.sh
@@ -6532,6 +6533,7 @@ jobs:
             scripts/ci/publish-release-assets.py
             scripts/ci/gh_budget_wait.sh
             scripts/ci/publish-nightly-next-r2.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/nightly_next_delta_check.py
             scripts/ci/deadline_http.py
             scripts/ci/upload-r2-object.py
@@ -7063,6 +7065,23 @@ jobs:
           IN_SLOT: 1
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/resolve-leave-build-slot.sh"
+      - name: Pack the one-job build source for the shelf
+        id: one-source-pack
+        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        timeout-minutes: 5
+        run: bash scripts/ci/nightly-source.sh pack "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
+      - name: Upload the one-job build source for the shelf
+        id: one-source-upload
+        if: steps.one-source-pack.outcome == 'success' && !env.LEFT_SLOT
+        timeout-minutes: 5
+        uses: *a-upload
+        with:
+          name: nightly-source-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          path: ${{ runner.temp }}/nightly-source
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+          compression-level: 0
       - &one-paths
         name: Point the signing steps at the build products
         if: ${{ !env.LEFT_SLOT }}
@@ -8901,6 +8920,7 @@ jobs:
             scripts/ci/nightly-steps/publish-lease.sh
             scripts/ci/nightly-next-guard.py
             scripts/ci/r2_cas.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/upload-r2-object.py
             scripts/ci/signing-runner-claim.sh
             scripts/ci/download-run-artifact.py
@@ -8921,6 +8941,7 @@ jobs:
             scripts/ci/nightly-steps/publish-lease.sh
             scripts/ci/nightly-next-guard.py
             scripts/ci/r2_cas.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/upload-r2-object.py
             scripts/ci/signing-runner-claim.sh
             scripts/ci/download-run-artifact.py
