@@ -740,6 +740,25 @@ def referrer_role(path: str) -> Optional[str]:
     return None
 
 
+def cmux_tui_source_areas(path: str) -> Optional[ChangeAreas]:
+    """The areas a cmux-tui Rust source selects as a change of its own, or None for any other file.
+
+    cmux-tui/ is the standalone Rust project its own workflow gates; ci.yml routes a change to one of
+    its sources by is_macos_change() and is_web_change() (cmux-tui/crates/cmux-git/ feeds ci-web.yml),
+    as _classify_paths() does. A helper such a file names runs in those jobs at most.
+    """
+    if not (path.startswith("cmux-tui/") and path.endswith(".rs")):
+        return None
+    macos = is_macos_change(path, None)
+    return ChangeAreas(
+        macos=macos,
+        web=is_web_change(path),
+        agent_session_web=is_agent_session_web_change(path),
+        swift_packages=False,
+        release_build=macos and not is_release_build_neutral(path),
+    )
+
+
 def is_unowned_ci_helper(path: str) -> bool:
     return (
         path.startswith("scripts/ci/")
@@ -1452,6 +1471,14 @@ def ci_helper_areas(
                     return every_area(f"could not read {referrer}")
                 if not _names(_without_slash_comments(text), token):
                     continue
+            tui_areas = cmux_tui_source_areas(referrer) if role is None else None
+            if tui_areas is not None:
+                # A cmux-tui Rust source runs only where a change to it is tested: its own workflow (outside
+                # ci.yml's call tree) and the areas _classify_paths() gives the file itself. live_auto/tests.rs
+                # names scripts/cmux-next/live_apply.py in a classify test's strings, and that made
+                # live_apply.py, and every helper it reaches, every area (cmux#81253, 2026-12-12).
+                selected = selected | tui_areas
+                continue
             if role == "action":
                 # An action runs in whatever job uses it; its directory is
                 # the token those jobs name.

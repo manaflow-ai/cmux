@@ -57,6 +57,9 @@
    "changed": "its outputs feed later jobs; a skipped run leaves them empty",
    "report": "reads pull request metadata or the base (github.event.action, github.event.label, github.event.pull_request.base.ref), not only the tree"
   },
+  "ci-infra-lay-smoke.yml": {
+   "smoke": "publish, release, deploy, live or cloud work (by its name)"
+  },
   "ci-pr-superseded-cancel.yml": {
    "cancel": "reads secrets"
   },
@@ -236,6 +239,10 @@
    "ci-infra-overlay": "calls a reusable workflow: no step here can record its pass",
    "measure-fleet": "its outputs feed later jobs; a skipped run leaves them empty",
    "report": "writes to GitHub (a write permission): a side effect, not a verdict on the tree"
+  },
+  "cmux-next-swift-typecheck.yml": {
+   "ci-infra-overlay": "calls a reusable workflow: no step here can record its pass",
+   "swift-typecheck-fleet": "writes to GitHub (a write permission): a side effect, not a verdict on the tree"
   },
   "cmux-next.yml": {
    "ci-infra-overlay": "calls a reusable workflow: no step here can record its pass",
@@ -474,10 +481,6 @@
   "nightly-next-update-e2e.yml": {
    "update": "checks out ${{ env.TOOLING_REF }}, not the run's commit"
   },
-  "nightly-sim.yml": {
-   "ci-infra-overlay": "calls a reusable workflow: no step here can record its pass",
-   "simulate": "publish, release, deploy, live or cloud work (by its name)"
-  },
   "pause-ab.yml": {
    "ab": "reads secrets"
   },
@@ -520,6 +523,7 @@
    "ios-link-ffi-linux": "calls a reusable workflow: no step here can record its pass",
    "cmux-rd-windows": "calls a reusable workflow: no step here can record its pass",
    "ios-source-scanners-linux": "calls a reusable workflow: no step here can record its pass",
+   "nightly-sim": "calls a reusable workflow: no step here can record its pass",
    "compile-preflight": "calls a reusable workflow: no step here can record its pass",
    "fast-gates": "calls a reusable workflow: no step here can record its pass",
    "pipeline": "calls a reusable workflow: no step here can record its pass",

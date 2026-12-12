@@ -223,6 +223,8 @@ class Merger:
         if tree.returncode:
             raise RuntimeError(f"git merge-tree: {tree.stderr.strip()[:300]}")
         env = {**os.environ, "GIT_AUTHOR_DATE": "1700000000 +0000", "GIT_COMMITTER_DATE": "1700000000 +0000"}
+        for key in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+            env.pop(key, None)
         made = self.git("commit-tree", tree.stdout.split()[0], "-p", tip, "-p", head, "-m",
                         f"merge check: #{number} head {head[:12]} on {base} {tip[:12]}", env=env)
         commit = made.stdout.strip()

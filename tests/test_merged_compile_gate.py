@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/merged_compile_gate.py"
@@ -361,7 +362,13 @@ class RealMerger(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             origin, work, tip, head = self.fixture(pathlib.Path(d), tip_b=None)
             merger = mcg.Merger(str(work))
-            made = merger.make(7, "feat-cmux-next", tip, head)
+            with mock.patch.dict(os.environ, {
+                "GIT_AUTHOR_NAME": "cmux merge check",
+                "GIT_AUTHOR_EMAIL": "merge-check@cmux.invalid",
+                "GIT_COMMITTER_NAME": "cmux merge check",
+                "GIT_COMMITTER_EMAIL": "merge-check@cmux.invalid",
+            }):
+                made = merger.make(7, "feat-cmux-next", tip, head)
             self.assertEqual(self.git("rev-list", "--parents", "-n1", made, cwd=work).split()[1:], [tip, head])
             self.assertEqual(self.git("show", f"{made}:a.swift", cwd=work), "let a = 2")
             self.assertEqual(self.git("show", f"{made}:b.swift", cwd=work), "let b = 1\nlet c = 1")
