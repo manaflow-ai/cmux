@@ -77,7 +77,7 @@ extension TerminalChatHandler {
         // Set before the read: a second Toggle during it shows this terminal and types nothing.
         tabs.terminalHandOffs[key] = WindowRules.HandOff(deadline: Date().timeIntervalSince1970 + handOffSeconds, tab: held, machine: its.machine)
         return (open, {
-            let info = await its.connection.readProcessInfo(its.surface, timeout: .seconds(1))
+            let info = await its.connection.readProcessInfo(its.surface, timeout: .seconds(1)) // timeout: process liveness probe must yield during hand-over
             if TerminalProcessInfoRequest.atShell(info), let shell = info?.foregroundExecutable {
                 // Ctrl-U first: nothing half typed at the prompt joins the line. The daemon writes only while the
                 // shell it read is still the foreground program.

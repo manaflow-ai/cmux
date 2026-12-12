@@ -3,6 +3,8 @@
 tests/test_scripts_ci_moved_to_cmux_infra.py would at land (cmux#77535, cmux#77192: bots edited the copy)."""
 from __future__ import annotations
 
+import os
+import sys
 import importlib.util
 import subprocess
 import tempfile
@@ -10,9 +12,12 @@ import unittest
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / "scripts" / "cmux-next" / "prepush-gate.py"
-spec = importlib.util.spec_from_file_location("prepush_gate_infra_copy", GATE)
-gate = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(gate)
+gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+if gate is None:
+    spec = importlib.util.spec_from_file_location('prepush_gate', GATE)
+    gate = importlib.util.module_from_spec(spec)
+    sys.modules['prepush_gate'] = gate
+    spec.loader.exec_module(gate)
 
 
 def git(repo, *args):
@@ -28,7 +33,6 @@ class InfraCopyDrift(unittest.TestCase):
         (self.repo / ".github").mkdir()
         (self.repo / "scripts" / "ci").mkdir(parents=True)
         (self.repo / ".github" / "ci-infra.manifest").write_text("abc  scripts/ci/listed.sh\n")
-        (self.repo / ".github" / "ci-infra.pin").write_text("0" * 40 + "\n")
         (self.repo / "scripts" / "ci" / "listed.sh").write_text("a\n")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "base")
@@ -55,8 +59,9 @@ class InfraCopyDrift(unittest.TestCase):
         self.commit(("scripts/ci/new.sh", "x\n"))
         self.assertEqual(len(self.drift()), 1)
 
-    def test_the_pin_bump_itself_passes(self):
-        self.commit(("scripts/ci/listed.sh", "b\n"), (".github/ci-infra.pin", "1" * 40 + "\n"))
+    def test_the_sync_itself_passes(self):
+        # cmux-infra's sync rewrites the copy and its manifest together (RFD 0284: no pin file).
+        self.commit(("scripts/ci/listed.sh", "b\n"), (".github/ci-infra.manifest", "def  scripts/ci/listed.sh\n"))
         self.assertEqual(self.drift(), [])
 
     def test_an_unrelated_change_passes(self):

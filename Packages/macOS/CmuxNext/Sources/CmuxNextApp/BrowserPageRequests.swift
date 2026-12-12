@@ -252,13 +252,13 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// method so each half stays inside the type-check budget (cmux#74058).
     private func route(_ intent: BrowserTabIntent, from page: any BrowserTab, key: String, opener openerTab: TabModel,
                        pane: PaneModel, services: AppServices) {
-        // A page an agent drives passes that on to the pages it makes (an
-        // OAuth popup must not get a saved password filled either).
+        // A page an agent drives passes that on to the pages it makes (an OAuth popup must not get a saved password
+        // filled either), and they open behind it: never a new workspace, a panel or a selection (fromAgentDrivenPage).
+        var intent = intent
         if services.cache.agentDrivenTabs.contains(key) {
-            switch intent {
-            case .adoptTab(let child, _), .openPopup(let child, _): child.takeOpenersAgentMark()
-            default: break
-            }
+            if case .adoptTab(let child, _) = intent { child.takeOpenersAgentMark() } else if case .openPopup(let child, _) = intent { child.takeOpenersAgentMark() }
+            guard let behind = intent.fromAgentDrivenPage else { return }
+            intent = behind
         }
         if case .adoptTab(let child, _) = intent { siteEngines.keepsOpener(child) } // `window.opener` lives in one engine
         // Chromium's password manager asked for as a new tab (an omnibar

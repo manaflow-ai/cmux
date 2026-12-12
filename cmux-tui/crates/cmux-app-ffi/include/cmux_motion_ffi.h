@@ -316,6 +316,35 @@ typedef struct {
 } CmuxLightField;
 
 /*
+ A picture's legibility stats (cmux-design-core `wallpaper::legibility::PictureStats`): its 2nd-percentile and
+ darkest straight sRGB colors after a 3 by 3 blur, and its busyness, 0 to 1.
+ */
+typedef struct {
+    double reference[3];
+    double darkest[3];
+    double busyness;
+} CmuxPictureLegibility;
+
+/*
+ A light theme's surface and inks, straight sRGB 0..=1.
+ */
+typedef struct {
+    double surface[3];
+    double primary[3];
+    double secondary[3];
+    double tertiary[3];
+} CmuxLegibilityInks;
+
+/*
+ The automatic veil (cmux-design-core `wallpaper::legibility::Veil`): the window's wash over the picture and a
+ card's lift over the window, both alphas of the theme background.
+ */
+typedef struct {
+    double wash;
+    double card_lift;
+} CmuxLegibilityVeil;
+
+/*
  cmux-motion `LightRim`: a rectangle's radial rim gradient toward the key
  light, in the rectangle's unit space, and its peak opacity.
  */
@@ -712,6 +741,35 @@ bool cmux_motion_light_field(const uint8_t *pixels,
                              uint32_t height,
                              uint32_t bytes_per_row,
                              CmuxLightField *out);
+
+/*
+ The legibility stats of a small RGBA8 picture with premultiplied alpha (rows top first, `bytes_per_row` apart,
+ `len` bytes in all), read once when the picture loads or rotates in. False for a null pointer, an empty, too
+ large (over 128 by 128) or fully transparent picture, or a buffer shorter than its size.
+
+ # Safety
+ `pixels` is null or points to `len` readable bytes; `out` is null or points to a writable
+ `CmuxPictureLegibility`.
+ */
+bool cmux_motion_picture_legibility(const uint8_t *pixels,
+                                    size_t len,
+                                    uint32_t width,
+                                    uint32_t height,
+                                    uint32_t bytes_per_row,
+                                    CmuxPictureLegibility *out);
+
+/*
+ The automatic veil for a light theme's `inks` over a picture with `stats`; `fixed_wash` is the theme's own
+ wash (`ThemeTokens.wallpaperTintOpacity`), the most the automatic wash gives. False for a null pointer.
+
+ # Safety
+ `inks` and `stats` are null or point to readable values; `out` is null or points to a writable
+ `CmuxLegibilityVeil`.
+ */
+bool cmux_motion_legibility_veil(const CmuxLegibilityInks *inks,
+                                 const CmuxPictureLegibility *stats,
+                                 double fixed_wash,
+                                 CmuxLegibilityVeil *out);
 
 /*
  Where `field`'s key light falls on a `width` by `height` container that a

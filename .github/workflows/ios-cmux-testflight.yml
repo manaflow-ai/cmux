@@ -112,6 +112,9 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci
+            # The next step runs this local action again; this checkout replaces the copy brought above.
+            .github/actions/mirror-checkout/action.yml
+            /.gitmodules
           sparse-checkout-cone-mode: false
       # The built commit's project.yml, read as data: its AppStore MARKETING_VERSION is the version floor.
       - name: Check out the built commit's project.yml (host git mirror)
@@ -134,6 +137,9 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             cmux-next-ios/project.yml
+            /.gitmodules
+            scripts/ci/deadline_http.py
+            scripts/ci/ios_cmux_testflight.py
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -163,8 +169,7 @@ jobs:
     name: Archive AppStore configuration (unsigned, no secrets)
     needs: [stamp]
     if: "!cancelled() && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
-    # It reads the Sentry upload token, so it names an environment (tests/test_supplychain_security.py): release, as stamp and upload do.
-    environment: release
+    # It holds no secret (the signer stamps the Sentry DSN and uploads the dSYMs), so it names no environment.
     # cmux INTERNAL's archive runs-on, verbatim (see that job's notes).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
     timeout-minutes: 90
@@ -302,12 +307,8 @@ jobs:
           CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && '0' || '1' }}
           MARKETING: ${{ needs.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ needs.stamp.outputs.build_number }}
-          # Sentry (cmux-next-ios/docs/OBSERVABILITY.md, "Sentry"): the iPhone project's DSN into the build and the
-          # dSYM upload. Unset secrets are empty: the app then builds with Sentry off and no dSYMs are uploaded.
-          CMUX_SENTRY_DSN: ${{ secrets.CMUX_IOS_SENTRY_DSN }}
-          SENTRY_AUTH_TOKEN: ${{ secrets.CMUX_IOS_SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: ${{ vars.CMUX_IOS_SENTRY_ORG }}
-          SENTRY_PROJECT: ${{ vars.CMUX_IOS_SENTRY_PROJECT }}
+          # No Sentry secret here: this job builds a dispatched sha's code on a shared Mac with no environment. The
+          # signer (upload, the release environment) stamps the DSN into the bundle and uploads the dSYMs.
         run: |
           set -euo pipefail
           cd "$SRC"
@@ -336,7 +337,7 @@ jobs:
         with:
           name: cmux-mobile-internal-archive-${{ github.run_id }}
           path: ${{ runner.temp }}/handoff/
-          retention-days: 3  # retention-class: report
+          retention-days: 2  # retention-class: rerun
           if-no-files-found: error
           compression-level: 0
 
@@ -608,6 +609,13 @@ jobs:
         id: upload
         env:
           CMUX_MOBILE_CI_ASC: "1"
+          # Sentry (cmux-next-ios/docs/OBSERVABILITY.md, "Sentry"): testflight-build.sh --from-archive stamps the
+          # iPhone project's DSN into the unsigned bundle before it signs, and uploads the archive's dSYMs. Unset
+          # secrets are empty: the app then ships with Sentry off and no dSYMs are uploaded.
+          CMUX_SENTRY_DSN: ${{ secrets.CMUX_IOS_SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.CMUX_IOS_SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.CMUX_IOS_SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.CMUX_IOS_SENTRY_PROJECT }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/archive"

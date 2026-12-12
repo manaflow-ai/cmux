@@ -179,38 +179,39 @@ def published(calls):
     return [c[2]["source_run_id"] for c in calls if c[0] == "dispatch" and c[1] == "cmux-next-dev-daily.yml"]
 
 
-if not shutil.which("node"):
-    sys.exit("FAIL: node is required")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if not shutil.which("node"):
+        sys.exit("FAIL: node is required")
 
-# The 2026-10-14 case: the newest finished run failed before its app compile;
-# the older one built the app. The older one is published.
-calls = run([dev_run(2, "b" * 40, "failure"), dev_run(1, "a" * 40, "success")],
-            {2: app_job("skipped"), 1: app_job("success")})
-check(published(calls) == ["1"], f"the newest run with an app must be published, got {published(calls)}")
+    # The 2026-10-14 case: the newest finished run failed before its app compile;
+    # the older one built the app. The older one is published.
+    calls = run([dev_run(2, "b" * 40, "failure"), dev_run(1, "a" * 40, "success")],
+                {2: app_job("skipped"), 1: app_job("success")})
+    check(published(calls) == ["1"], f"the newest run with an app must be published, got {published(calls)}")
 
-# A run whose app compile passed but whose other checks are red still ships.
-calls = run([dev_run(3, "c" * 40, "failure")], {3: app_job("success")})
-check(published(calls) == ["3"], f"an unrelated red must not hold back a built app, got {published(calls)}")
+    # A run whose app compile passed but whose other checks are red still ships.
+    calls = run([dev_run(3, "c" * 40, "failure")], {3: app_job("success")})
+    check(published(calls) == ["3"], f"an unrelated red must not hold back a built app, got {published(calls)}")
 
-# Once the newest app is handed over, an older one is never published after it.
-calls = run([dev_run(5, "e" * 40, "success"), dev_run(4, "d" * 40, "success")],
-            {5: app_job("success"), 4: app_job("success")},
-            [{"name": "x", "display_title": "cmux NEXT DEV daily · publish 5", "status": "completed", "conclusion": "success"}])
-check(published(calls) == [], f"a handled newest app must stop the search, got {published(calls)}")
+    # Once the newest app is handed over, an older one is never published after it.
+    calls = run([dev_run(5, "e" * 40, "success"), dev_run(4, "d" * 40, "success")],
+                {5: app_job("success"), 4: app_job("success")},
+                [{"name": "x", "display_title": "cmux NEXT DEV daily · publish 5", "status": "completed", "conclusion": "success"}])
+    check(published(calls) == [], f"a handled newest app must stop the search, got {published(calls)}")
 
-# A skipped publisher workflow_run is not a handoff receipt. Retry publication
-# rather than treating the skipped run as already handled.
-calls = run([dev_run(8, "8" * 40, "success")], {8: app_job("success")},
-            [{"name": "x", "display_title": "cmux NEXT DEV daily · publish 8",
-              "status": "completed", "conclusion": "skipped"}])
-check(published(calls) == ["8"], f"a skipped publisher must be retried, got {published(calls)}")
+    # A skipped publisher workflow_run is not a handoff receipt. Retry publication
+    # rather than treating the skipped run as already handled.
+    calls = run([dev_run(8, "8" * 40, "success")], {8: app_job("success")},
+                [{"name": "x", "display_title": "cmux NEXT DEV daily · publish 8",
+                  "status": "completed", "conclusion": "skipped"}])
+    check(published(calls) == ["8"], f"a skipped publisher must be retried, got {published(calls)}")
 
-# No finished run has an app: nothing is published.
-calls = run([dev_run(7, "7" * 40, "failure"), dev_run(6, "6" * 40, "failure")],
-            {7: app_job("failure"), 6: app_job("skipped")})
-check(published(calls) == [], f"runs without an app must not be published, got {published(calls)}")
+    # No finished run has an app: nothing is published.
+    calls = run([dev_run(7, "7" * 40, "failure"), dev_run(6, "6" * 40, "failure")],
+                {7: app_job("failure"), 6: app_job("skipped")})
+    check(published(calls) == [], f"runs without an app must not be published, got {published(calls)}")
 
-if failures:
-    print("FAIL: cmux NEXT DEV daily dispatcher\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: cmux NEXT DEV daily dispatcher hands over the newest run with an app")
+    if failures:
+        print("FAIL: cmux NEXT DEV daily dispatcher\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: cmux NEXT DEV daily dispatcher hands over the newest run with an app")

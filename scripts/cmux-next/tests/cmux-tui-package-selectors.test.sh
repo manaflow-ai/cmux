@@ -56,8 +56,8 @@ for candidate in /opt/homebrew/bin/bash /usr/local/bin/bash; do
   fi
 done
 output=$(PATH="$tmp/bin:$PATH" "$test_bash" "$tmp/harness.sh" "$tmp") || fail "filter block refused fixture workspace"
-grep -qxF acpmux <<<"$output" || fail "existing package was dropped: $output"
-! grep -qxF acpmux-sandbox <<<"$output" || fail "stale package selector survived: $output"
+grep -qxF acpmux < <(printf '%s\n' "$output") || fail "existing package was dropped: $output"
+! grep -qxF acpmux-sandbox < <(printf '%s\n' "$output") || fail "stale package selector survived: $output"
 grep -q 'acpmux-sandbox' "$tmp/summary" || fail "omitted package was not reported"
 
 echo "cmux-tui package selector regression: PASS"

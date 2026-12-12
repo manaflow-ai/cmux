@@ -738,3 +738,27 @@ class TreeStore(unittest.TestCase):
             os.environ.pop("CMUX_TUI_TREE_STORE", None)
             env = loop.build_env(p, {"slot": "a", "cores": 4})
         self.assertEqual(env["CMUX_TUI_TREE_STORE"], str(loop.TREE_STORE))
+
+
+class DaemonsByTree(OntoBaseLanePushes):
+    def test_same_cmux_tui_tree_keeps_the_daemons_without_asking(self):
+        Path(self.co, "cmux-tui").mkdir()
+        self.commit("cmux-tui/lib.rs", "fn a() {}")
+        a = self.git("rev-parse", "HEAD")
+        self.commit("swift.txt", "x")
+        b = self.git("rev-parse", "HEAD")
+        self.assertEqual(loop.tui_tree(self.p, a), loop.tui_tree(self.p, b))
+        state = {"daemons": "artifact", "daemons_tree": loop.tui_tree(self.p, a)}
+        with mock.patch.object(loop, "_resolve_daemons", side_effect=AssertionError("asked")):
+            self.assertEqual(loop.resolve_daemons(self.p, state), "artifact")
+        self.commit("cmux-tui/lib.rs", "fn b() {}")
+        with mock.patch.object(loop, "_resolve_daemons", return_value="local") as asked:
+            self.assertEqual(loop.resolve_daemons(self.p, state), "local")
+        asked.assert_called_once()
+        self.assertEqual(state["daemons_tree"], loop.tui_tree(self.p, self.git("rev-parse", "HEAD")))
+
+
+class KeepWarmFollowsTip(unittest.TestCase):
+    def test_defaults(self):
+        self.assertLessEqual(loop.KEEP_WARM_GAP_S, 600)
+        self.assertEqual(loop.KEEP_WARM_TRACK, "tip")

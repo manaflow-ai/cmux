@@ -224,3 +224,41 @@ fn commits_that_only_reach_a_new_wal_are_seen() {
     // SAFETY: the live handle, freed once.
     unsafe { cmux_cookie_sync_free(sync) };
 }
+
+#[test]
+fn held_newer_answers_over_the_c_abi() {
+    use cmux_cookie_sync::ffi::cmux_cookie_sync_held_newer;
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("Cookies");
+    let conn = create(&target, MODERN);
+    common::insert_at(&conn, "github.com", "user_session", b"v10cmux", "", 20);
+    drop(conn);
+    let path = target.to_str().unwrap();
+    let json = br#"[{"host":"github.com","name":"user_session","path":"/","created":10},
+                    {"host":"github.com","name":"user_session","path":"/","created":30}]"#;
+    let mut held = [9u8; 2];
+    let count = unsafe {
+        cmux_cookie_sync_held_newer(
+            path.as_ptr(),
+            path.len(),
+            json.as_ptr(),
+            json.len(),
+            held.as_mut_ptr(),
+            held.len(),
+        )
+    };
+    assert_eq!(count, 2);
+    assert_eq!(held, [1, 0]);
+    let mut short = [0u8; 1];
+    let refused = unsafe {
+        cmux_cookie_sync_held_newer(
+            path.as_ptr(),
+            path.len(),
+            json.as_ptr(),
+            json.len(),
+            short.as_mut_ptr(),
+            short.len(),
+        )
+    };
+    assert_eq!(refused, -1);
+}
