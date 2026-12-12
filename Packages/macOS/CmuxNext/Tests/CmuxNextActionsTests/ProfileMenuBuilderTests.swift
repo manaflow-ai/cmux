@@ -70,20 +70,47 @@ struct ProfileMenuBuilderTests {
 
     /// Cloud and Usage sit alongside Settings… when available, and drop out when unavailable.
     /// Redundant Extensions and History rows stay out of the default bottom-left menu.
+    /// Usage runs `usage.open` (Usage & Billing, every build).
     @Test func cloudAndUsageShowWhenAvailableAndRedundantRowsStayOut() throws {
         let registry = ActionRegistry.standard()
         for id: ActionID in ["openSettings", "chief.openUsage", "palette.checkForUpdates", "palette.openCloudPane",
                              "browser.extensions.manage", "history.show"] { registry.bind(id) {} }
+        Self.registerUsage(registry)
         let menu = ProfileMenuBuilder(registry: registry).make(profile: ProfileMenuProfile(name: "Default"))
         let ids = menu.items.compactMap { $0.identifier?.rawValue }
         let settings = try #require(ids.firstIndex(of: "cmux.action.openSettings"))
         #expect(ids[settings + 1] == "cmux.action.palette.openCloudPane")
-        #expect(ids[settings + 2] == "cmux.action.chief.openUsage")
+        #expect(ids[settings + 2] == "cmux.action.usage.open")
+        #expect(menu.items[settings + 2].title == "Usage")
+        #expect(!ids.contains("cmux.action.chief.openUsage"))
         #expect(!menu.items.contains { ["Extensions", "History"].contains($0.title) })
 
+        // No local Chief (Release): the Chief's action is unavailable, and Usage & Billing still shows.
+        registry.bindUnavailable("chief.openUsage", reason: "No local Chief")
+        let release = ProfileMenuBuilder(registry: registry).make(profile: ProfileMenuProfile(name: "Default"))
+        #expect(release.items.contains { $0.identifier?.rawValue == "cmux.action.usage.open" })
+    }
+
+    /// An app whose pinned action catalog has no `usage.open` yet keeps the row on the Chief's action, which
+    /// opens the same page; with no local Chief either, the row is left out as before.
+    @Test func usageFallsBackToTheChiefsActionUntilTheCatalogHasUsageOpen() throws {
+        // A catalog without `usage.open` (an app pinned before it): built so, the fallback always runs.
+        let registry = ActionRegistry(catalog: ActionCatalog.all.filter { $0.id != "usage.open" },
+                                      aliases: ActionCatalog.legacyAliases)
+        #expect(registry.action(for: "usage.open") == nil)
+        for id: ActionID in ["openSettings", "chief.openUsage", "palette.openCloudPane"] { registry.bind(id) {} }
+        let menu = ProfileMenuBuilder(registry: registry).make(profile: ProfileMenuProfile(name: "Default"))
+        let usage = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.chief.openUsage" })
+        #expect(usage.title == "Usage")
         registry.bindUnavailable("chief.openUsage", reason: "No local Chief")
         let without = ProfileMenuBuilder(registry: registry).make(profile: ProfileMenuProfile(name: "Default"))
         #expect(!without.items.contains { $0.identifier?.rawValue == "cmux.action.chief.openUsage" })
+    }
+
+    /// Binds `usage.open` whether or not the pinned catalog has it yet (the app binds it in ChiefUsagePageTab).
+    static func registerUsage(_ registry: ActionRegistry) {
+        if registry.bind("usage.open", invoke: { _ in }) { return }
+        registry.register(Action(id: "usage.open", title: "Usage & Billing") {})
     }
 
     /// The signed-in menu stays concise: person row (opens Settings > Accounts), New Workspace (⌘N) and
@@ -200,6 +227,7 @@ struct ProfileMenuBuilderTests {
                                "browser.extensions.webStore", "browser.extensions.loadUnpacked", "history.show",
                                "recentlyClosed", "history.reopen", "history.clear"]
         for id in ids { registry.bind(id) {} }
+        registerUsage(registry)
         registry.argumentSuggestions = { source in
             guard source == ActionSuggestions.cloudTeams else { return [] }
             return [ActionEnumCase(value: "cmux", title: "cmux", subtitle: "Team", symbol: "person.2"),

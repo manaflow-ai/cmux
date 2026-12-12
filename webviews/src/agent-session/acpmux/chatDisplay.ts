@@ -112,8 +112,7 @@ export interface ChatDisplay {
   /// False when the code family is a font pack's own face (first family in the faces map): code then
   /// draws without ligatures so `=>` and `===` read as typed. An installed font keeps its ligatures.
   codeLigatures: boolean;
-  /// Where open Session Info goes (session-info/SessionInfo.tsx): `overlay` (default) floats in the
-  /// right gutter so it never reflows the chat (Leo, 2026-10-20), pushing the chat aside only when the
+  /// Where open Session Info goes (session-info/SessionInfo.tsx): `overlay` (default) floats in the right gutter so it never reflows the chat (Leo, 2026-10-20), pushing the chat aside only when the
   /// gutter lacks room, never lying over text (Leo, 2026-10-21); `push` always moves the chat aside;
   /// `inline` is a band atop the transcript (sessionInfoModel.ts). Not a look: Reset leaves it.
   sessionInfo: SessionInfoPlacement;
@@ -820,7 +819,9 @@ function showChatDisplay(values: Values): void {
   railControlOn = railControl;
   unreadBanner = banner;
   threadMinimapArm = threadMinimap;
+  const detailChanged = detail !== chatDetail;
   chatDetail = detail;
+  if (first || detailChanged) for (const listener of detailListeners) listener(detail);
   featureTipsOn = tips;
   autoCloudLab = lab;
   setAutoCloudLab(lab);
@@ -955,6 +956,13 @@ const transcriptViewSnapshot = () => transcriptViewOfDetail(chatDetail);
 const presentationSnapshot = () => presentationOfDetail(chatDetail);
 /// The Chat Detail setting: the level of a chat without its own (conversation/chatDetailChoice.ts).
 export const defaultChatDetail = (): ChatDetail => chatDetail;
+const detailListeners = new Set<(detail: ChatDetail) => void>();
+/// Calls `listener` with the Chat Detail setting the host sends first and with each change of it,
+/// before the page's display listeners redraw (chatDetailChoice.ts drops the picks it supersedes).
+export function onDefaultChatDetail(listener: (detail: ChatDetail) => void): () => void {
+  detailListeners.add(listener);
+  return () => void detailListeners.delete(listener);
+}
 export const useDefaultChatDetail = (): ChatDetail =>
   useSyncExternalStore(subscribe, chatDetailSnapshot, chatDetailSnapshot);
 /// The default level as the old Transcript View the disclosure reads.

@@ -175,15 +175,25 @@ public nonisolated enum SidebarEdits {
         }
     }
 
+    /// Whether a drag's look may show rows in a group of `section`: a machine's groups, and a document section's (a
+    /// pinned group is a group of the Pinned section, a custom section lists its own). Favorites lists no group. The
+    /// look refused every group outside a machine, so a row held in a pinned group, or over one, opened no gap
+    /// there: the rows stayed where they were and the card covered the row under it, while the drop landed.
+    static func looksIntoGroups(of section: SidebarSection) -> Bool {
+        section.machine != nil || section.isDocSection
+    }
+
     // MARK: Edits
 
     /// A drag's in-place result (`SidebarListView.displayLayout`, each layout pass of a drag): `ids` moved to
     /// `position`. It stays here, not a call to the shared rules, because it runs per layout pass; it follows
-    /// `sidebar_edits::reorder` (whose tests hold the cases). `prunes` false keeps a group the move empties (an
-    /// emptied group is still a drop target); the committed edit goes through ``apply(_:to:)``.
+    /// `sidebar_edits::reorder` (whose tests hold the cases), and takes a group of a document section too
+    /// (``looksIntoGroups(of:)``): the document's own acceptance decided that drop before the look was asked. `prunes`
+    /// false keeps a group the move empties (an emptied group is still a drop target); the committed edit goes
+    /// through ``apply(_:to:)``.
     static func reorder(_ ids: [WorkspaceID], to position: DropPosition, in sections: inout [SidebarSection], prunes: Bool = true) -> Bool {
         guard let s = sections.firstIndex(where: { $0.id == position.section }) else { return false }
-        if position.group != nil, sections[s].machine == nil { return false }
+        if position.group != nil, !looksIntoGroups(of: sections[s]) { return false }
         let ordered = treeOrder(ids, in: sections)
         guard !ordered.isEmpty else { return false }
         let moving = ordered.compactMap { workspace($0, in: sections) }

@@ -51,8 +51,6 @@ export async function renderPage(
     path?: string;
     locale?: string;
     setup?: (provider: MockSettingsProvider) => void;
-    /** Leave every card's More Options closed (the default opens them, so a test reaches every row). */
-    closedMore?: boolean;
     /** Draw the page while the store still starts, as the app does: a read the mock holds stays pending. */
     drawBeforeStart?: boolean;
     /** Wraps the page (a React Profiler that counts its commits). */
@@ -82,7 +80,6 @@ export async function renderPage(
     root.render(options.wrap ? options.wrap(settings) : settings);
   });
   await settle();
-  if (!options.closedMore) await openMoreOptions(container);
   return {
     provider: mock.provider,
     store,
@@ -133,14 +130,6 @@ export async function renderCard(
       mock.close();
     },
   };
-}
-
-/** Opens every closed More Options on the page (a page a test renders, or one it navigated to). */
-export async function openMoreOptions(container: ParentNode): Promise<void> {
-  const closed = [...container.querySelectorAll<HTMLElement>('.more-options[aria-expanded="false"]')];
-  if (closed.length === 0) return;
-  await act(async () => closed.forEach((toggle) => toggle.click()));
-  await settle();
 }
 
 export function rowElement(container: ParentNode, key: string): HTMLElement {

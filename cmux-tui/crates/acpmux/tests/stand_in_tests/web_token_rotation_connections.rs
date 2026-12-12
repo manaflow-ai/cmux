@@ -28,7 +28,10 @@ struct Daemon {
 
 impl Daemon {
     fn start() -> Self {
-        let home = std::env::temp_dir().join(format!("awc-{}", std::process::id()));
+        // One home per daemon: this file's tests run side by side in one process.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let home = std::env::temp_dir().join(format!("awc-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
@@ -164,6 +167,56 @@ fn attached(home: &Path, id: &str) -> u64 {
     unix_call(home, "_acpmux/info", json!({"sessionId": id}))["attached"].as_u64().unwrap()
 }
 
+/// The chat's attach count once the connection that made it has let go. `session/new` attaches
+/// its caller (`view.rs`), and that attachment ends in the connection's cleanup, after its reply
+/// was read: a count read right after the reply may still hold it, then drop under the test.
+async fn baseline(home: &Path, id: &str) -> u64 {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let n = attached(home, id);
+        if n == 0 {
+            return n;
+        }
+        assert!(std::time::Instant::now() < deadline, "the maker's attachment never ended: {n}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// `session/new` over a unix connection held open until `hold` has passed.
+fn new_chat_held(home: &Path, hold: Duration) -> (String, std::thread::JoinHandle<()>) {
+    let mut s = std::os::unix::net::UnixStream::connect(home.join("s.sock")).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let cwd = home.display().to_string();
+    let line = json!({"jsonrpc": "2.0", "id": 1, "method": "session/new",
+        "params": {"cwd": cwd, "mcpServers": []}});
+    writeln!(s, "{line}").unwrap();
+    let mut reader = BufReader::new(s.try_clone().unwrap());
+    let id = loop {
+        let mut reply = String::new();
+        reader.read_line(&mut reply).unwrap();
+        let v: Value = serde_json::from_str(&reply).unwrap();
+        if v.get("id") == Some(&json!(1)) {
+            break v["result"]["sessionId"].as_str().unwrap().to_owned();
+        }
+    };
+    let closer = std::thread::spawn(move || {
+        std::thread::sleep(hold);
+        drop(reader);
+        drop(s);
+    });
+    (id, closer)
+}
+
+/// The baseline waits out the maker's attachment: read while the connection that made the chat
+/// still holds it, a count of 1 dropped to 0 once it closed (CI: `before + 3` read 3, not 4).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_baseline_waits_for_the_makers_attachment_to_end() {
+    let d = Daemon::start();
+    let (id, closer) = new_chat_held(&d.home, Duration::from_millis(500));
+    assert_eq!(baseline(&d.home, &id).await, 0);
+    closer.join().unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rotation_closes_web_and_peer_through_their_cleanup_and_keeps_local_app() {
     let d = Daemon::start();
@@ -175,7 +228,7 @@ async fn a_rotation_closes_web_and_peer_through_their_cleanup_and_keeps_local_ap
     .await
     .unwrap();
     let id = made["sessionId"].as_str().unwrap().to_owned();
-    let before = attached(&d.home, &id);
+    let before = baseline(&d.home, &id).await;
 
     let local_token = d.file("run/localapp.token");
     let peer_token = d.file("run/peer.token");

@@ -59,7 +59,7 @@ final class MacFolderAccessUITests: XCTestCase {
 
         element(app, "folders.open").tap()
         let page = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.new-'")).firstMatch
-        XCTAssertTrue(page.waitForExistence(timeout: 20), "\(look): Open in New Workspace pushes the new workspace\n\(app.debugDescription)")
+        XCTAssertTrue(page.waitForExistence(timeout: 20), "\(look): New Terminal pushes the new workspace\n\(app.debugDescription)")
         XCTAssertFalse(element(app, "folders.sheet").exists, "\(look): the browser closed")
         attach(app, "6-new-workspace-\(look)")
         app.terminate()
@@ -207,8 +207,9 @@ final class MacFolderAccessUITests: XCTestCase {
     @MainActor
     private func openMenu(_ app: XCUIApplication) {
         let new = element(app, "workspaces.new")
-        XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace button\n\(app.debugDescription)")
-        new.press(forDuration: 1.0)
+        XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace compose button\n\(app.debugDescription)")
+        // The compose button's tap opens its panel of ways to start (Slack's compose button).
+        new.tap()
     }
 
     @MainActor

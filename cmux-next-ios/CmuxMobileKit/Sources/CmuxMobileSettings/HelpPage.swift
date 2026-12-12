@@ -39,7 +39,7 @@ struct HelpPage: View {
     var body: some View {
         List {
             Section {
-                LinkRow("Help center", symbol: "questionmark.circle", url: "https://cmux.com/docs")
+                LinkRow("Help center", symbol: "questionmark.circle", url: "https://cmux.com/next/docs")
                 // The Mac's Help links (menu bar and Help menu).
                 LinkRow("Troubleshooting and Support", symbol: "lifepreserver", url: "https://cmux.com/support")
                 // The new-issue page, not the Mac's prefilled bug report form: that form requires a macOS

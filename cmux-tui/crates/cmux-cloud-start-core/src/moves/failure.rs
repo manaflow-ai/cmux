@@ -231,6 +231,7 @@ pub fn classify(request: &Request) -> Verdict {
             step,
             step_label: label.clone(),
             detail: detail.clone(),
+            // retry-prompt-ok: Retry re-runs the cloud move, which moves the chat and its files between machines: the person picks when, it never re-runs by itself
             message: format_with_step(&lead, &label, detail.as_deref(), "Retry to open it."),
             retry: request.retry_target.clone(),
             retry_label: request.retry_target.as_ref().map(|_| "Retry".to_owned()),
@@ -245,12 +246,14 @@ pub fn classify(request: &Request) -> Verdict {
             let (retry, retry_label, tail) = if request.asked_first {
                 (
                     request.retry_target.clone(),
+                    // retry-prompt-ok: Retry re-runs the cloud move, which moves the chat and its files between machines: the person picks when, it never re-runs by itself
                     request.retry_target.as_ref().map(|_| "Retry".to_owned()),
                     "Set the chat to ask first, then Retry.",
                 )
             } else {
                 let next = retry_with_ask_first(request.retry_target.clone());
                 let lbl = next.as_ref().map(|_| "Ask first, then bring back".to_owned());
+                // retry-prompt-ok: Retry re-runs the cloud move, which moves the chat and its files between machines: the person picks when, it never re-runs by itself
                 (next, lbl, "Use \"Ask first, then bring back\" to narrow it and retry.")
             };
             let lead = format!(
@@ -271,12 +274,14 @@ pub fn classify(request: &Request) -> Verdict {
             let (retry, retry_label, tail) = if request.asked_first {
                 (
                     request.retry_target.clone(),
+                    // retry-prompt-ok: Retry re-runs the cloud move, which moves the chat and its files between machines: the person picks when, it never re-runs by itself
                     request.retry_target.as_ref().map(|_| "Retry".to_owned()),
                     "Pick an asking mode in the chat, then Retry.",
                 )
             } else {
                 let next = retry_with_ask_first(request.retry_target.clone());
                 let lbl = next.as_ref().map(|_| "Ask first, then bring back".to_owned());
+                // retry-prompt-ok: Retry re-runs the cloud move, which moves the chat and its files between machines: the person picks when, it never re-runs by itself
                 (next, lbl, "Use \"Ask first, then bring back\" to narrow it and retry.")
             };
             let lead = format!(
@@ -381,6 +386,7 @@ pub fn classify(request: &Request) -> Verdict {
             step,
             step_label: label.clone(),
             detail: detail.clone(),
+            // retry-prompt-ok: Retry re-runs the cloud move, which moves the chat and its files between machines: the person picks when, it never re-runs by itself
             message: format_with_step(&lead, &label, detail.as_deref(), "Settle them, then Retry."),
             retry: request.retry_target.clone(),
             retry_label: request.retry_target.as_ref().map(|_| "Retry".to_owned()),
@@ -402,6 +408,7 @@ pub fn classify(request: &Request) -> Verdict {
             step,
             step_label: label.clone(),
             detail: detail.clone(),
+            // retry-prompt-ok: Retry re-runs the cloud move, which moves the chat and its files between machines: the person picks when, it never re-runs by itself
             message: format_with_step(lead, &label, detail.as_deref(), "Retry to finish it."),
             retry: request.retry_target.clone(),
             retry_label: request.retry_target.as_ref().map(|_| "Retry".to_owned()),
@@ -424,6 +431,7 @@ pub fn classify(request: &Request) -> Verdict {
             step,
             step_label: label.clone(),
             detail: detail.clone(),
+            // retry-prompt-ok: Retry re-runs the cloud move, which moves the chat and its files between machines: the person picks when, it never re-runs by itself
             message: format_with_step(&lead, &label, detail.as_deref(), "Retry in a moment."),
             retry: request.retry_target.clone(),
             retry_label: request.retry_target.as_ref().map(|_| "Retry".to_owned()),
@@ -441,6 +449,7 @@ pub fn classify(request: &Request) -> Verdict {
             step,
             step_label: label.clone(),
             detail: detail.clone(),
+            // retry-prompt-ok: Retry re-runs the cloud move, which moves the chat and its files between machines: the person picks when, it never re-runs by itself
             message: format_with_step(&lead, &label, detail.as_deref(), "Retry to move it."),
             retry: request.retry_target.clone(),
             retry_label: request.retry_target.as_ref().map(|_| "Retry".to_owned()),
@@ -455,6 +464,7 @@ pub fn classify(request: &Request) -> Verdict {
         step,
         step_label: label.clone(),
         detail: detail.clone(),
+        // retry-prompt-ok: Retry re-runs the cloud move, which moves the chat and its files between machines: the person picks when, it never re-runs by itself
         message: format_with_step(&lead, &label, detail.as_deref(), "Retry to try again."),
         retry: request.retry_target.clone(),
         retry_label: request.retry_target.as_ref().map(|_| "Retry".to_owned()),

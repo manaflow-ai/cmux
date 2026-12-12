@@ -12,7 +12,7 @@ fn ended(script: &str) -> std::process::ExitStatus {
 #[test]
 fn a_keepalive_launchd_job_exits_after_readiness_without_starting_a_successor() {
     let label = "com.cmux.acpmux.daemon.077f602dcb3c3936";
-    for domain in ["system", "gui/501"] {
+    for domain in ["system", "gui/501", "user/501"] {
         let restart = launchd_restart_plan(label, 501, 420, |job| {
             (job == format!("{domain}/{label}"))
                 .then(|| "state = running\npid = 420\nproperties = keepalive | runatload\n".into())
@@ -69,6 +69,25 @@ fn a_launchagent_with_unusable_gui_output_uses_its_stable_label() {
             "kickstart".into(),
             "-k".into(),
             format!("gui/501/{label}"),
+        ])
+    );
+}
+
+/// A Background-domain job (user/501) with no parseable pid is kickstarted there, not in gui/501, where launchd
+/// has no such service (exit 113).
+#[test]
+fn a_launchagent_in_the_background_domain_is_kickstarted_there() {
+    let label = "com.acpmux.daemon";
+    let command = launchd_restart_plan(label, 501, 420, |job| {
+        (job == format!("user/501/{label}")).then(|| "state = waiting\n".into())
+    });
+    assert_eq!(
+        command,
+        ServiceRestart::Command(vec![
+            "launchctl".into(),
+            "kickstart".into(),
+            "-k".into(),
+            format!("user/501/{label}"),
         ])
     );
 }
@@ -254,6 +273,35 @@ async fn a_swap_holds_for_a_calm_host_up_to_its_bound() {
         "a host that never calms held it forever"
     );
     assert!(began.elapsed() >= LOAD_HOLD && began.elapsed() < LOAD_HOLD + look);
+}
+
+/// The owner app leaving ends the overload hold: an update quits the app before it replaces this
+/// daemon, so a swap made while it is gone cuts no pane, and one held on landed under the
+/// relaunched app's panes (Leo's NIGHTLY 2026-12-08, one drop per nightly update). Gone already at
+/// the start ends it at once; gone later ends it then; an app that stays keeps the hold's bound.
+#[tokio::test(start_paused = true)]
+async fn the_owner_app_leaving_ends_the_overload_hold() {
+    let look = Duration::from_secs(5);
+
+    let (tx, rx) = tokio::sync::watch::channel(true);
+    let began = tokio::time::Instant::now();
+    assert!(until_owner_gone(rx, hold_for_calm(|| true, LOAD_HOLD, look)).await);
+    assert_eq!(began.elapsed(), Duration::ZERO, "a gone app still held the swap");
+
+    tx.send_replace(false);
+    let rx = tx.subscribe();
+    let began = tokio::time::Instant::now();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(7)).await;
+        tx.send_replace(true);
+    });
+    assert!(until_owner_gone(rx, hold_for_calm(|| true, LOAD_HOLD, look)).await);
+    assert_eq!(began.elapsed(), Duration::from_secs(7), "the app left but the hold went on");
+
+    let (_tx, rx) = tokio::sync::watch::channel(false);
+    let began = tokio::time::Instant::now();
+    assert!(!until_owner_gone(rx, hold_for_calm(|| true, LOAD_HOLD, look)).await);
+    assert!(began.elapsed() >= LOAD_HOLD, "a running app lost the overload hold");
 }
 
 /// A client's swap request (`request_swap`, the app's `_acpmux/shutdown` with `swapIfReplaced`) cuts

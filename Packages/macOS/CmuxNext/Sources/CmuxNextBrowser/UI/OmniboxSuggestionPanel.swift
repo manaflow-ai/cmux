@@ -37,7 +37,7 @@ final class OmniboxSuggestionPanel {
     private(set) var rowViewsMade = 0
 
     /// Site icons for page rows (`AddressBarView.rowFavicon`).
-    var faviconSource: ((URL) async -> NSImage?)? {
+    var faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? {
         didSet { rows.forEach { $0.faviconSource = faviconSource } }
     }
 
@@ -74,7 +74,15 @@ final class OmniboxSuggestionPanel {
             rows[index].isHighlighted = index == highlighted
         }
         if rows.count != count { content.setAccessibilityRows(rows) }
+        overlay?.startTakingMouse() // a kept card (`keep`) is the bar's own again
         place(at: anchor, upward: upward, pane: pane, in: window)
+    }
+
+    /// Leaves the card where it is for a bar that keeps it over its tab's close (`OmnibarKeptCard`): its rows are the
+    /// closed tab's, so none is highlighted and none takes a click until the bar's next rows show (`show`).
+    func keep() {
+        highlight(nil)
+        overlay?.stopTakingMouse()
     }
 
     /// Whether `point` (screen coordinates) is on the card.

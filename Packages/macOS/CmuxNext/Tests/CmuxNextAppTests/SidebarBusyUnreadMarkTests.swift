@@ -144,8 +144,32 @@ import Testing
         }
     }
 
+    @Test func defaultReplacesSpinnerWithBlueDot() throws {
+        #expect(SidebarBusyUnreadMark.tunable.defaultValue == .blueDot)
+        TunableStore.shared.activate(file: nil)
+        TunableStore.shared.register(SidebarTunables.all)
+        let key = SidebarBusyUnreadMark.tunable.key
+        let saved = TunableStore.shared.override(key)
+        _ = TunableStore.shared.set(key, nil)
+        SidebarTunablesWatch.shared.changed()
+        defer {
+            _ = TunableStore.shared.set(key, saved)
+            SidebarTunablesWatch.shared.changed()
+        }
+        let sidebar = Self.makeSidebar()
+        #expect(try Self.badge(sidebar, Self.programBusyUnread).states == [.success])
+        #expect(try Self.badge(sidebar, Self.programBusyUnread).unreadOverlay == .none)
+        #expect(try Self.groupIndicator(sidebar, Self.collapsedGroup).state == .success)
+        #expect(try Self.groupIndicator(sidebar, Self.collapsedGroup).unreadOverlay == .none)
+        #expect(try Self.pinnedRow(sidebar).rowBadge.states == [.success])
+        #expect(try Self.pinnedRow(sidebar).rowBadge.unreadOverlay == .none)
+        #expect(try Self.pinnedRow(sidebar).activity.state == .idle)
+    }
+
     @Test func liveTunableToggleUpdatesRenderedRowsGroupsAndPinnedItems() throws {
-        try Self.withMark(.dotInSpinner) {
+        // The closure says that it throws: each `try` in it is an argument of an expectation macro, and a closure's
+        // effects are worked out before a macro expands, so without the signature it is taken as one that cannot throw.
+        try Self.withMark(.dotInSpinner) { () throws -> Void in
             let sidebar = Self.makeSidebar()
             #expect(try Self.badge(sidebar, Self.programBusyUnread).unreadOverlay == .centerDot)
             #expect(try Self.groupIndicator(sidebar, Self.collapsedGroup).unreadOverlay == .centerDot)
@@ -167,7 +191,7 @@ import Testing
     }
 
     @Test func pausedUnreadPinnedRowDrawsOneDotNeverTwo() {
-        let pair = SidebarMapping.bandMark(unread: true, activity: .paused)
+        let pair = SidebarMapping.bandMark(unread: true, activity: .paused(progress: nil))
         #expect(pair.dot == true && pair.activity == .idle)
     }
 

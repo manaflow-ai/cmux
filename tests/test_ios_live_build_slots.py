@@ -733,6 +733,25 @@ class IosLiveDiskCap(unittest.TestCase):
         self.assertIn("slot 2: removed test-dd", out)
         self.assertNotIn("recent", out.replace(str(recent), ""))  # under 2 h old: not even looked at
 
+    def test_trim_empties_a_slot_the_cap_has_held_a_day(self) -> None:
+        # 2026-12-08: slots the cap held for days kept their checkouts and DerivedData.
+        free = self.tmp / "free"
+        free.write_text("50\n")
+        day = int(time.time()) - 25 * 3600
+        self.hold(3, "ios-live-disk-cap", since=day)  # parked: held over a day
+        self.hold(4, "ios-live-disk-cap")  # held just now: its checkout stays
+        self.hold(2, "agent-b", since=day)  # an agent's: never the trim's
+        for n in (2, 3, 4):
+            for rel in ("dd/Build", "test-src/cmux-next-ios", "src/cmux-next-ios"):
+                (self.slot(n) / rel).mkdir(parents=True)
+        out = self.trim(free)
+        for rel in ("dd", "test-src", "src"):
+            self.assertFalse((self.slot(3) / rel).exists(), f"parked slot 3 kept {rel}:\n{out}")
+            self.assertTrue((self.slot(2) / rel).exists(), f"agent slot 2 lost {rel}:\n{out}")
+        self.assertTrue((self.slot(4) / "src").exists(), out)
+        self.assertTrue((self.slot(4) / "test-src").exists(), out)
+        self.assertIn("slot 3: removed src (parked 25 h)", out)
+
     def test_trim_stops_once_back_over_the_mark(self) -> None:
         # The fake df answers from a file the fake rm can't change, so the stop is shown by the volume being over the
         # mark from the start: nothing goes, not even an old finished run.

@@ -255,7 +255,7 @@ fn redact(error: &str) -> String {
 }
 
 fn classify(result: &Value, error: &str) -> Option<StuckReason> {
-    use crate::hub::turn_errors;
+    use crate::turn_errors;
     use StuckReason::*;
     let m = error.to_lowercase();
     // A gateway's 503 mentioning authentication is still an unavailable harness.

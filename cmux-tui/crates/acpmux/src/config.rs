@@ -2,51 +2,15 @@
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 static HOME_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-pub const V2_SURFACES: [&str; 5] = ["books", "list", "chat", "peers", "start"];
-
-/// The opt-in v2 surfaces. Unknown names are intentionally ignored so a newer
-/// config remains readable by an older daemon.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(transparent)]
-pub struct V2Surfaces(pub Vec<String>);
-
-impl V2Surfaces {
-    pub fn enabled(&self) -> BTreeSet<&str> {
-        let mut known = BTreeSet::new();
-        for name in &self.0 {
-            if V2_SURFACES.contains(&name.as_str()) {
-                known.insert(name.as_str());
-            } else {
-                log_unknown_surface(name);
-            }
-        }
-        if known.contains("chat") || known.contains("start") {
-            known.insert("books");
-        }
-        known
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-fn log_unknown_surface(name: &str) {
-    static SEEN: std::sync::OnceLock<std::sync::Mutex<HashSet<String>>> =
-        std::sync::OnceLock::new();
-    let seen = SEEN.get_or_init(|| std::sync::Mutex::new(HashSet::new()));
-    if let Ok(mut names) = seen.lock()
-        && names.insert(name.to_owned())
-    {
-        tracing::warn!(surface = name, "ignoring unknown acpmux.v2 surface");
-    }
-}
+// The opt-in `acpmux.v2` surfaces (`config/v2_surfaces.rs`).
+mod v2_surfaces;
+pub use v2_surfaces::{V2_SURFACES, V2Surfaces};
 
 /// Set the state directory for this process, below `ACPMUX_HOME` in
 /// precedence. A host binary uses it to keep a tagged build's daemon apart
@@ -1066,6 +1030,13 @@ pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
     if let Some(f) = &profile.family {
         return f.clone();
     }
+    // A registry profile without an explicit family would otherwise be
+    // grouped with GitHub CLI accounts by its first word.
+    if name == "github-copilot-cli"
+        && crate::registry::copilot_login_argv(name, &profile.argv).is_some()
+    {
+        return name.to_owned();
+    }
     program_agent(profile).map(str::to_owned).unwrap_or_else(|| name_agent(name))
 }
 
@@ -1295,6 +1266,20 @@ impl Default for TuiConfig {
     }
 }
 
+/// The `artifacts` and `meshRelay` keys of config.json, read on their own (the server loads no
+/// profiles to answer `tools/list`).
+pub fn artifacts_settings_from(
+    text: &str,
+) -> (ArtifactsConfig, Option<crate::mesh_http::MeshRelayConfig>) {
+    let value: serde_json::Value = serde_json::from_str(text).unwrap_or(serde_json::Value::Null);
+    let artifacts = value
+        .get("artifacts")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let relay = value.get("meshRelay").and_then(|v| serde_json::from_value(v.clone()).ok());
+    (artifacts, relay)
+}
+
 /// `artifacts` in the config: the agent artifact tools (`acpmux_mcp_artifacts.rs`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -1415,7 +1400,7 @@ pub struct TransportConfig {
     pub wireguard: bool,
     /// Static Labs mesh interface; ignored while wireguard is disabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wireguard_static: Option<crate::wireguard::StaticConfig>,
+    pub wireguard_static: Option<crate::wireguard_config::StaticConfig>,
 }
 
 impl TitlesConfig {
@@ -1845,32 +1830,29 @@ pub struct Config {
     /// `laneGhCarrier`: the machines (names in the hub's address book, in order of preference)
     /// whose lane-gh broker this lane machine reaches over the held carrier link instead of the
     /// broker's `ssh -R` forward (RFD 0060 Weft move 3). Set, the daemon holds the forward
-    /// `acpmux machine broker-forward` runs, at [`crate::cli::host_broker_forward::held_socket_path`]
+    /// `acpmux machine broker-forward` runs, at [`crate::host_broker_forward::held_socket_path`]
     /// (`~/.cache/lane-gh/carrier.sock`), and an agent session it starts gets `LANE_GH_SOCKET` set
     /// to it while one owner's broker answered its last progress check; with none answering, a new
     /// session keeps `lane-gh`'s default (the `ssh -R` socket). Unset (the default): nothing
     /// changes. Set with `acpmux config --set lane_gh_carrier=OWNER[,OWNER...]`; a restart applies it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_gh_carrier: Option<Vec<String>>,
-    /// `directPort`: the TCP port of this machine's direct carrier path (Weft move 2,
-    /// `hub_carrier_direct.rs`). Set, the carrier also listens on it and dials the person's other
-    /// machines on it first when their name resolves to a private address (one GCP region's VPC),
-    /// with the relay as the fallback. The same Noise XX and node keys as a relay circuit admit a
-    /// connection, so it lets in no one the relay would not. Unset (the default): no dial by name,
-    /// but the carrier listens on a port of its own and punches a direct path to a machine on
-    /// another network (`hub_carrier_punch.rs`), the relay meanwhile and when no punch connects;
-    /// 0: relay only (so does `ACPMUX_DIRECT_PUNCH=0`).
+    /// `laneGhFallback`: on a lane-gh broker client (`~/.cache/lane-gh/` exists), the daemon
+    /// serves `~/.cache/lane-gh/broker.sock` over the carrier once it has had no listener for two
+    /// reads 30 s apart, and yields it when the broker's `ssh -R` forward rebinds it
+    /// (`cli/host_broker_forward.rs`, `fallback`). Owners: `laneGhCarrier`, else the peers whose
+    /// ticket advertises the broker service. Unset: on there; `false` turns it off. Set with
+    /// `acpmux config --set lane_gh_fallback=true|false|none`; a restart applies it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_gh_fallback: Option<bool>,
+    /// `directPort`: the carrier's direct TCP path. Set, peers on a private network use it before
+    /// the relay and the carrier also punches toward peers on other networks. Unset enables
+    /// punching only; `0` disables direct paths. See `hub_carrier_direct.rs`.
     /// Set with `acpmux config --set direct_port=PORT`; the carrier takes it at its start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_port: Option<u16>,
-    /// `irohDirect`: the hub carrier's iroh path (`hub_carrier_iroh.rs`), for two machines with
-    /// no private network between them. On, the carrier binds one iroh endpoint (both ends dial
-    /// out over QUIC, hole punched where the NATs let it), and a machine's dials upgrade to it
-    /// once its kept circuit there is open, with the relay as the first dial's path and the
-    /// fallback. The same Noise XX and node keys as a relay circuit admit it. Unset: on where
-    /// `directPort` names a port (a machine that already opted into direct links, as every
-    /// lane VM has), else off; `false` turns it off there too ([`Self::iroh_on`]). Set with
-    /// `acpmux config --set iroh_direct=true|false|none`; the carrier takes it at its start.
+    /// `irohDirect`: the carrier's QUIC path for peers without a private route. Unset follows
+    /// `directPort`; `false` disables it. See `hub_carrier_iroh.rs` and [`Self::iroh_on`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iroh_direct: Option<bool>,
     /// `hubByName`: a saved peer with no hub `daemonId` in its config (a plain `ssh://`

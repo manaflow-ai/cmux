@@ -13,34 +13,24 @@ import CmuxNextSidebarActions
 // CLI keep making a space directly.
 extension SidebarBridge {
     func beginSpaceComposer() {
-        let context = AppActionContext(services: services)
-        guard let state, (try? context.requireRooms()) != nil else {
-            return SidebarIntentActions(registry: services.registry, remoteRuns: services.cmuxRemote.started).handle(.newProfile, sections: model.sections)
-        }
+        let context = AppActionContext(services: services), sidebar = container.sidebarView
+        let fallback = { sidebar.cancelPendingSpaceCreate(); SidebarIntentActions(registry: self.services.registry, remoteRuns: self.services.cmuxRemote.started).handle(.newProfile, sections: self.model.sections) }
+        guard let state, (try? context.requireRooms()) != nil else { return fallback() }
         // A page already up keeps its space: New Space again goes back to its name field.
-        if let composer = spaceComposer {
-            composer.view.focusName()
-            return
-        }
+        if let composer = spaceComposer { sidebar.cancelPendingSpaceCreate(); return composer.view.focusName() }
+        guard sidebar.claimPendingSpaceCreate() else { return }
         let previous = state.profileID, windowID = state.id, windows = services.windows
         do {
-            try RoomHandlers.create(invocation: ActionInvocation(origin: .user), context) { [weak self] id, entered in
-                windows.switchProfile(id, in: entered, opensNewTabPage: true)
-                // A switch the window refused (an incognito window, another instance's space) shows no page.
-                guard let self, entered.id == windowID, entered.profileID == id else { return }
-                self.showSpaceComposer(for: id, previous: previous)
-            }
-        } catch {
-            SidebarIntentActions(registry: services.registry, remoteRuns: services.cmuxRemote.started).handle(.newProfile, sections: model.sections)
-        }
-    }
-
-    private func showSpaceComposer(for space: ProfileID, previous: ProfileID) {
-        let composer = SpaceComposerController(space: space, previous: previous, services: services, bridge: self)
-        spaceComposer = composer
-        container.sidebarView.spaceComposer = composer.view
-        container.sidebarView.layoutSubtreeIfNeeded()
-        composer.view.focusName()
+            try RoomHandlers.create(invocation: ActionInvocation(origin: .user), context, enter: { [weak self] id, entered in
+                guard let self else { return }
+                self.container.sidebarView.finishSpaceComposerCreate(shouldPrepare: entered.id == windowID, performSwitch: {
+                    windows.switchProfile(id, in: entered, opensNewTabPage: true); return entered.id == windowID && entered.profileID == id
+                }, makePage: {
+                    let composer = SpaceComposerController(space: id, previous: previous, services: self.services, bridge: self); self.spaceComposer = composer; return composer.view
+                })
+                self.spaceComposer?.view.focusName()
+            }, onCancel: { [weak sidebar] in sidebar?.cancelPendingSpaceCreate() })
+        } catch { fallback() }
     }
 }
 
@@ -80,24 +70,15 @@ final class SpaceComposerController {
         view.onPickIcon = { [weak self] slot in self?.pickIcon(at: slot) }
         view.onPickTheme = { [weak self] _ in self?.pickTheme() }
         view.browserProfileMenu = { [weak self] in self?.browserProfileMenu() }
+        view.onPickBackground = { [weak self] _ in self?.pickBackground() }
     }
 
     // MARK: State
 
-    private struct Shown: Equatable, Sendable {
-        var exists: Bool
-        var shownSpace: ProfileID?
-        var workspace: String?
-        var icon: String?
-        var theme: String?
-        var browserProfile: String?
-        var profileIDs: [String]
-    }
-
-    private func shown() -> Shown {
+    private func shown() -> SpaceComposerShown {
         let room = room
-        return Shown(exists: room != nil, shownSpace: bridge?.state?.profileID, workspace: bridge?.state?.workspaceID, icon: room?.icon,
-                     theme: room?.theme, browserProfile: room?.browserProfileID?.rawValue,
+        return SpaceComposerShown(exists: room != nil, shownSpace: bridge?.state?.profileID.rawValue, workspace: bridge?.state?.workspaceID, icon: room?.icon,
+                     theme: room?.theme, browserProfile: room?.browserProfileID?.rawValue, background: services.themes.ownValue(.background, of: .window(space)),
                      profileIDs: services.browserProfiles.ordered.map(\.id))
     }
 
@@ -112,12 +93,13 @@ final class SpaceComposerController {
         }
     }
 
-    private func apply(_ state: Shown, created: Bool) {
+    private func apply(_ state: SpaceComposerShown, created: Bool) {
         // The space went (deleted elsewhere), or the window moved to another space (a swipe): the page goes, the
         // space stays as it is.
-        if created, !state.exists || state.shownSpace != space { return dismiss() }
+        if created, !state.exists || state.shownSpace != space.rawValue { return dismiss() }
         view.icon = SpaceComposerView.iconImage(state.icon)
         view.themeTitle = state.theme
+        view.backgroundTitle = SpaceComposerBackgroundStep.title(state.background)
         view.browserProfileTitle = services.browserProfiles.displayName(state.browserProfile)
         // The new space's first page takes the keyboard when it opens; the name field takes it back once.
         if !sawFirst {
@@ -159,6 +141,13 @@ final class SpaceComposerController {
         return profileMenu.menu(services.browserProfiles.ordered.map { record in
             SpaceComposerProfileMenu.Profile(id: record.id, name: record.name, isCurrent: current.map { $0 == record.id } ?? record.isDefault)
         })
+    }
+
+    /// Set Space Background: the space's own window background, previewed live on its window.
+    private func pickBackground() {
+        let space = space, themes = services.themes, window = services.windows.controllers.first { $0.state.profileID == space }
+        services.palette.show(page: SpaceComposerBackgroundStep.page(catalog: services.backdropCatalog.catalog.choices, current: themes.ownValue(.background, of: .window(space)),
+            choose: { themes.setOwnValue($0, .background, of: .window(space)) }, preview: { [weak window] in if let window { themes.applyWindowBackground(window, preview: $0) } }), relativeTo: window?.window)
     }
 
     private lazy var profileMenu = SpaceComposerProfileMenu(

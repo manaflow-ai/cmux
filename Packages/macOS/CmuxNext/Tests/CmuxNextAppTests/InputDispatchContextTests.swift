@@ -91,4 +91,25 @@ struct InputDispatchContextTests {
         context.dispatching(try Self.event(.leftMouseDown, at: 2)) {}
         #expect(!context.scrollUnderWay && !context.inputUnderWay)
     }
+
+    /// `debug.input_dispatch`: the events that reached the context, by kind, counted as each dispatch ends. A bench
+    /// reads the counts around the input it synthesizes; input that skipped the context leaves them as they were.
+    @Test func theDebugCountsSayWhichInputReachedTheContext() throws {
+        let context = InputDispatchContext()
+        #expect(context.debugCounts == .init())
+        context.dispatching(try Self.scroll()) {}
+        context.dispatching(try Self.scroll(phase: .began)) {
+            #expect(context.debugCounts.scrolls == 1, "an event counted before its dispatch ended")
+            context.noteLayoutTookScroll()
+        }
+        context.dispatching(try Self.event(.keyDown, at: 1)) {}
+        context.dispatching(try Self.event(.leftMouseDown, at: 2)) {}
+        context.dispatching(try Self.event(.leftMouseUp, at: 3)) {}
+        var counts = InputDispatchContext.DebugCounts()
+        (counts.scrolls, counts.scrollsLayoutTook, counts.keyDowns, counts.clicks, counts.others) = (2, 1, 1, 1, 1)
+        #expect(context.debugCounts == counts)
+        let dispatched = try #require(context.debugReport["dispatched"] as? [String: Int])
+        #expect(dispatched == ["scrolls": 2, "scrolls_layout_took": 1, "key_downs": 1, "clicks": 1, "others": 1])
+        #expect(context.debugReport["in_dispatch"] as? Bool == false)
+    }
 }

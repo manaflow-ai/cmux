@@ -7,7 +7,6 @@
 //! The marker is shown (`cmuxVm`). Each hub reads the marker under its own
 //! folder (`Hub::set_vm_marker_root`).
 
-use crate::daemon_env;
 // No agent starts here.
 
 use acpmux::config::{Config, StoreMode};

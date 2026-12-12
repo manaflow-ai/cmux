@@ -313,6 +313,8 @@ select_packages() {
     GlassHost
     CmuxLiveCode
     CmuxAgentCursorKit
+    CmuxTelemetryUplink
+    CmuxSurfaceLatency
   )
 
   changed="$work/changed-files.txt"

@@ -237,6 +237,8 @@ import Testing
         /// The last tabs of `user`, in this fixture's own database.
         let memory: WorkspaceMemoryDatabase
         func tabs(_ user: String) -> TabMemory { TabMemory(database: memory, account: { user }) }
+        /// The group folds, in the same database.
+        func folds() -> WorkspaceGroupFolds { WorkspaceGroupFolds(database: memory) }
     }
 
     static func item(_ id: String) -> FeedItem {
@@ -248,7 +250,7 @@ import Testing
                  keptChats: @escaping @MainActor () -> Void = {}) -> AccountSignOut {
         AccountSignOut(snapshots: f.snapshots, feedStore: f.feed, feedArchive: f.archive, readMarks: f.marks,
                        preferences: AccountPreferences(defaults: f.defaults), tabMemory: f.tabs("nobody"),
-                       discardChiefTranscripts: chief, discardKeptChats: keptChats)
+                       groupFolds: f.folds(), discardChiefTranscripts: chief, discardKeptChats: keptChats)
     }
 
     /// The Home rows, Agent Chats lists and agent chat messages kept to show at once leave
@@ -342,6 +344,20 @@ import Testing
         signOut(f).signedOut(userID: "user-a", session: session)
         #expect(f.tabs("user-a").load().isEmpty, "a deleted account's last tabs stayed on the phone")
         #expect(f.tabs("user-b").load() == ["ws-1": "t-zsh"])
+    }
+
+    /// The group folds stay through a sign-out (they are this phone's view of its Macs) and go with
+    /// a deleted account.
+    @Test func groupFoldsStayThroughASignOutAndGoWithADeletedAccount() {
+        let f = Fixture()
+        f.folds().set(macID: "mac-1", groupID: "grp_r", collapsed: true)
+        signOut(f).signedOut(userID: "user-a", session: Session())
+        #expect(f.folds().isCollapsed(macID: "mac-1", groupID: "grp_r") == true)
+
+        let session = Session()
+        session.accountDeleted = true
+        signOut(f).signedOut(userID: "user-a", session: session)
+        #expect(f.folds().isCollapsed(macID: "mac-1", groupID: "grp_r") == nil, "a deleted account's group folds stayed on the phone")
     }
 
     @Test func feedReadMarksAreKeptPerAccount() {

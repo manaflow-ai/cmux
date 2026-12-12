@@ -1284,9 +1284,59 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   grid-column: 1;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   min-width: 0;
   padding: 4px 0 2px;
+}
+/* Media-only queued follow-up (image or file attachments with no text): draw thumbnails/chips
+   directly on row 1 with hover actions centered beside them instead of leaving a blank text line. */
+.acpmux-queued[data-media-only] > .acpmux-queued-text,
+.acpmux-queued[data-media-only] > .acpmux-queued-menu > .acpmux-queued-text {
+  min-height: 0;
+  line-height: 0;
+  pointer-events: none;
+}
+.acpmux-queued[data-media-only] > .acpmux-queued-images,
+.acpmux-queued[data-media-only] > .acpmux-queued-menu > .acpmux-queued-images {
+  grid-row: 1;
+  padding: 2px 0;
+}
+.acpmux-queued[data-media-only] > .acpmux-queued-actions,
+.acpmux-queued[data-media-only] > .acpmux-queued-menu > .acpmux-queued-actions {
+  align-self: center;
+}
+.acpmux-queued-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.acpmux-queued-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  height: 22px;
+  padding: 0 7px 0 6px;
+  border-radius: 6px;
+  background: var(--acpmux-pill-fill);
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--acpmux-composer-edge);
+  color: var(--agent-text);
+  font-size: var(--text-detail);
+  line-height: 18px;
+  letter-spacing: var(--text-detail--letter-spacing);
+}
+.acpmux-queued-file > .acpmux-icon,
+.acpmux-queued-file > svg {
+  flex: none;
+  color: var(--acpmux-composer-dim);
+}
+.acpmux-queued-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .acpmux-queued-image-slot {
   position: relative;

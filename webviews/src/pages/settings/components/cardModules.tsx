@@ -1,5 +1,5 @@
-// Every Settings card loads with its section, not with the page. A card's code (and its art: the
-// Chief Pet card's characters, the model catalog the Models card lists) is its own chunk, read the
+// Every Settings card loads with its section, not with the page. A card's code (and its data: the
+// model catalog the Models card lists) is its own chunk, read the
 // first time a section that draws it is ensured (sectionQueries.ts `ensureSection`: the route's
 // loader, the hover or focus preload, and the paint gate of the section the page opens on). So the
 // page's startup script holds only the frame, the schema rows and the sidebar, and the opening
@@ -67,8 +67,6 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
     import("./MobileCard").then(({ MobileCard }) => () => <MobileCard />),
   devices: () =>
     import("./DevicesCard").then(({ DevicesCard }) => (focus) => <DevicesCard focus={focus} />),
-  chiefPet: () =>
-    import("./ChiefPetCard").then(({ ChiefPetCard }) => (focus) => <ChiefPetCard focus={focus} />),
   density: () =>
     import("./DensityCard").then(({ DensityCard }) => (focus) => <DensityCard focus={focus} />),
   textSize: () =>
@@ -87,8 +85,6 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
     )),
   webUpdates: () =>
     import("./WebUpdatesCard").then(({ WebUpdatesCard }) => () => <WebUpdatesCard />),
-  voiceInput: () =>
-    import("./VoiceInputCard").then(({ VoiceInputCard }) => () => <VoiceInputCard />),
   notices: () =>
     import("./NoticesCard").then(({ NoticesCard }) => () => <NoticesCard />),
   server: () =>

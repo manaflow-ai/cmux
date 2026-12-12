@@ -10,7 +10,7 @@ args=()
 for arg in "$@"; do
   case "$arg" in
     build=*|artifact=*|app-zip=*|sha256=*|source=*|pairs=*|rows=*|timeout=*|workspace-fill=*|registry-fill=*|streaming=*) args+=("--$arg") ;;
-    relaunch|cold-peer) args+=("--$arg") ;;
+    relaunch|cold-peer|native-frame) args+=("--$arg") ;;
     *) printf 'Unknown argument %s\n' "$arg" >&2; exit 2 ;;
   esac
 done

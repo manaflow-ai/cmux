@@ -149,7 +149,7 @@ fn a_guest_new_is_the_apps_message_and_never_the_owners_terminal_send() {
         };
         assert_eq!(new.from.as_deref(), Some(label));
     }
-    let mut prompt = crate::cli::output::PromptId::new(None);
+    let mut prompt = crate::output::PromptId::new(None);
     prompt.from_agent = Some("Claude desktop".to_owned());
     let params = prompt.params("s1", "fix it", false, None);
     assert_eq!(params.pointer("/_meta/acpmux/fromAgent"), Some(&json!("Claude desktop")));

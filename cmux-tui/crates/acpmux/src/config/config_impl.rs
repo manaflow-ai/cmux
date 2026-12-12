@@ -97,6 +97,18 @@ impl Config {
         }
         if matches!(
             key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
+            "lane_gh_fallback" | "lanegh_fallback" | "laneghfallback"
+        ) {
+            self.lane_gh_fallback = match value.trim().to_ascii_lowercase().as_str() {
+                "true" | "on" | "1" => Some(true),
+                "false" | "off" | "0" => Some(false),
+                "" | "none" | "unset" => None,
+                _ => anyhow::bail!("lane_gh_fallback must be true, false or none"),
+            };
+            return Ok(());
+        }
+        if matches!(
+            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
             "iroh_direct" | "irohdirect"
         ) {
             self.iroh_direct = match value.trim().to_ascii_lowercase().as_str() {
@@ -374,19 +386,17 @@ impl Config {
     /// `load_from` with explicit profile file sources.
     pub fn load_from_with(path: &Path, sources: &ProfileSources) -> Result<Self> {
         let path = path.to_owned();
-        let mut cfg = match std::fs::symlink_metadata(&path) {
-            Ok(_) => {
-                let mut text = String::new();
-                private_state_file(&path)?
-                    .read_to_string(&mut text)
-                    .with_context(|| format!("read {}", path.display()))?;
-                serde_json::from_str::<Config>(&text)
-                    .with_context(|| format!("parse {}", path.display()))?
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        let mut cfg = match crate::state_read_cache::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<Config>(&bytes)
+                .with_context(|| format!("parse {}", path.display()))?,
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
                 Config { file_missing: true, ..Config::default() }
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
         };
         cfg.join_profiles(profiles::load(sources));
         // A capture fixture (`harness_fixture.rs`) stands in for PATH,

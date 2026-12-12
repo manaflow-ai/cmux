@@ -230,7 +230,7 @@ async fn a_summary_counts_held_messages_so_pending_fetches_only_their_rows() {
     let extra: Value = serde_json::from_str(row.extra.get()).unwrap();
     // None held: no count, and `pending` leaves the row unfetched.
     assert!(extra.get(HELD_COUNT).is_none(), "{extra}");
-    assert!(!crate::cli::list_read::held(&row));
+    assert!(!crate::list_read::held(&row));
     session.held_messages.lock().unwrap().extend([
         serde_json::json!({"from": "a", "text": "x".repeat(10_000)}),
         serde_json::json!({"from": "b"}),
@@ -240,5 +240,5 @@ async fn a_summary_counts_held_messages_so_pending_fetches_only_their_rows() {
     let extra: Value = serde_json::from_str(row.extra.get()).unwrap();
     assert_eq!(extra[HELD_COUNT], 2, "{extra}");
     assert!(extra.get("heldMessages").is_none(), "the summary carries the count, not the messages");
-    assert!(crate::cli::list_read::held(&row));
+    assert!(crate::list_read::held(&row));
 }

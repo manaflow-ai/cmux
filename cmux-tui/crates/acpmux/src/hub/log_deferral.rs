@@ -51,6 +51,15 @@ impl Hub {
             self.store_late(session, again.before);
             keep.stored = again.stored;
         }
+        // Past its call's increment budget an update goes in without its increment
+        // (`Deferral::trim_delta`); a copy goes in as copied.
+        if at.is_none() && dir == "in" {
+            keep.stored = session
+                .log_deferral
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .trim_delta(kind, &msg, keep.stored.take());
+        }
         let kept = keep.stored.map_or(Kept::Sent, Kept::Stub);
         let (record, stored) = self.append_record_locked(
             session,

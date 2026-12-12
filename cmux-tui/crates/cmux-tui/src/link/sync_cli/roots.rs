@@ -15,6 +15,18 @@
 //! machine folder: a hash, never a path. A root not registered again for 90
 //! days expires; every push registers it again. A failure never fails the
 //! push: it is named once on stderr and the next push tries again.
+//!
+//! A pair whose source on this Mac is gone never pushes again, so its root
+//! would expire with the only copy of the work in it. While its folder is a
+//! promotion candidate or promoted (RFD 0206 option 3), [`keep_alive`]
+//! registers the same tree again from what this Mac kept, with no push: the
+//! coordinator, 12-06, "Yes to keeping data past 90 days, but only while a
+//! promoted or candidate folder points at it. Count it in per-person
+//! storage, and free it when the folder is deleted." It is the same root
+//! under the same person, so the store counts it as it counts every root.
+//! Nothing deletes it early: once no candidate or promoted folder points at
+//! the pair (the folder deleted, `--undo`, or brought back whole), nothing
+//! registers it again and it expires on the usual 90-day clock.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
@@ -151,6 +163,104 @@ pub(super) fn register_after_push(
             serde_json::json!({"store_root": {"registered": false, "error": format!("{error:#}")}})
         );
     }
+}
+
+/// How often [`keep_alive`] asks the store again for one pair: once a day is
+/// far inside the 90 days, and a caller that runs often (every refused push)
+/// costs one round trip a day.
+pub(super) const KEEP_ALIVE_EVERY: u64 = 24 * 60 * 60;
+
+/// What [`keep_alive`] did with a pair's root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::link) enum KeptAlive {
+    /// Registered again: its 90 days start over.
+    Registered,
+    /// Registered less than [`KEEP_ALIVE_EVERY`] ago; not asked again.
+    Fresh,
+    /// No store is configured.
+    NoStore,
+    /// No push sent the pair through the store (or no base is kept for it),
+    /// so the store holds nothing of it.
+    NotInStore,
+    /// The store did not take it (named once on stderr); the next call tries again.
+    Failed,
+}
+
+impl KeptAlive {
+    /// The word the CLI's line names it by.
+    pub(in crate::link) fn name(self) -> &'static str {
+        match self {
+            Self::Registered => "registered",
+            Self::Fresh => "fresh",
+            Self::NoStore => "no_store",
+            Self::NotInStore => "not_in_store",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// [`keep_alive`]'s rule, on what it read: whether a store is configured,
+/// whether a push sent the pair through it, whether a base is kept, and when
+/// (seconds since 1970) it last registered the pair. None: register now.
+pub(super) fn keep_alive_plan(
+    configured: bool,
+    used: bool,
+    has_base: bool,
+    last: Option<u64>,
+    now: u64,
+) -> Option<KeptAlive> {
+    if !configured {
+        return Some(KeptAlive::NoStore);
+    }
+    if !used || !has_base {
+        return Some(KeptAlive::NotInStore);
+    }
+    // A stamp from the future (a clock that went back) is not fresh.
+    if last.is_some_and(|at| at <= now && now - at < KEEP_ALIVE_EVERY) {
+        return Some(KeptAlive::Fresh);
+    }
+    None
+}
+
+/// Registers the root of `local` synced to `remote_root` again from what
+/// this Mac kept for it (its base, kept history and pieces record), with no
+/// push (module docs). Only callers that found the folder a promotion
+/// candidate or promoted call it. At most once per [`KEEP_ALIVE_EVERY`];
+/// `now` is seconds since 1970. Never fails its caller.
+pub(in crate::link) fn keep_alive(local: &Path, remote_root: &str, now: u64) -> KeptAlive {
+    let configured = store::is_configured();
+    let used = chunks_path(local, remote_root).is_ok_and(|path| path.exists());
+    let kept =
+        if configured && used { base::load(local, remote_root).ok().flatten() } else { None };
+    let stamp = stamp_path(local, remote_root).ok();
+    let last = stamp
+        .as_ref()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| text.trim().parse().ok());
+    if let Some(skipped) = keep_alive_plan(configured, used, kept.is_some(), last, now) {
+        return skipped;
+    }
+    let Some(kept) = kept else { return KeptAlive::NotInStore };
+    match register(local, remote_root, &kept, &Chunks::new()) {
+        Ok(()) => {
+            if let Some(stamp) = stamp {
+                let _ = std::fs::write(stamp, format!("{now}\n"));
+            }
+            KeptAlive::Registered
+        }
+        Err(error) => {
+            eprintln!(
+                "{}",
+                serde_json::json!({"store_root": {"kept_alive": false, "error": format!("{error:#}")}})
+            );
+            KeptAlive::Failed
+        }
+    }
+}
+
+/// When [`keep_alive`] last registered the pair: next to the pieces record.
+fn stamp_path(local: &Path, remote_root: &str) -> anyhow::Result<PathBuf> {
+    Ok(base::packs_dir(local, remote_root)?.with_extension("root-kept"))
 }
 
 fn register(local: &Path, remote_root: &str, next: &Manifest, sent: &Chunks) -> anyhow::Result<()> {

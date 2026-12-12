@@ -98,8 +98,10 @@ struct SidebarResponsiveScrollTests {
         slow.scrollWheel(with: event(dx: 0, dy: -2, phase: .began))
         slow.scrollWheel(with: event(dx: 0, dy: -2, phase: .changed))
         #expect(slow.contentView.bounds.minY == 0, "undecided: nothing scrolled yet")
-        slow.scrollWheel(with: event(dx: 0, dy: -2, phase: .changed)) // 6 points: vertical
-        #expect(slow.contentView.bounds.minY >= 4, "the 4 held points scrolled; got \(slow.contentView.bounds.minY)")
+        slow.scrollWheel(with: event(dx: 0, dy: -2, phase: .changed)) // 6 points: not past the decide travel (`Swipe::DECIDE`)
+        #expect(slow.contentView.bounds.minY == 0, "6 points are still undecided; got \(slow.contentView.bounds.minY)")
+        slow.scrollWheel(with: event(dx: 0, dy: -2, phase: .changed)) // 8 points: vertical
+        #expect(slow.contentView.bounds.minY >= 6, "the 6 held points scrolled; got \(slow.contentView.bounds.minY)")
     }
 
     /// At the bottom of a list with a bottom inset (the Needs You tray's room), a short gesture's

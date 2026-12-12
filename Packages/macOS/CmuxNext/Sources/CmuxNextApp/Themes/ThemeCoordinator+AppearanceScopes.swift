@@ -97,12 +97,12 @@ extension ThemeCoordinator {
         setTheme(of: pane.view.paneScope, to: own(.theme))
     }
 
-    /// A window's own background and glass tint over its room scope (a workspace's own still wins
-    /// while it shows).
-    func applyWindowBackground(_ controller: WindowController) {
+    /// A window's own background and glass tint over its room scope (a workspace's own still wins while it shows);
+    /// `preview` (a picker's highlighted row, `.some(nil)`: Same as App) shows in place of the saved background.
+    func applyWindowBackground(_ controller: WindowController, preview: String?? = nil) {
         let window = AppearanceTarget.window(controller.state.profileID)
         guard let key = scopeKey(window) else { return }
-        let background = appearanceScopes.background(for: "\(key)|background")
+        let background = preview ?? appearanceScopes.background(for: "\(key)|background")
         controller.themeScope.pinBackdrop(WorkspaceBackgroundStore.pin(background, now: Date()))
         controller.themeScope.pinBackdropTint(appearanceScopes.background(for: "\(key)|opacity").flatMap(Double.init))
     }

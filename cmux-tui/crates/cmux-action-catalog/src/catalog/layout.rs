@@ -568,12 +568,17 @@ pub static ACTIONS: &[Action] = &[
         id: "window.toggleDockRight",
         group: GROUP,
         title: t("LayoutActions", "action.window.toggleDockRight", "Toggle Right Dock"),
-        keywords: &["window", "dock", "workspace", "right", "show", "hide", "frame"],
+        keywords: &["window", "dock", "workspace", "right", "show", "hide", "frame", "sidebar", "right sidebar", "dock.json", "controls"],
+        // cmux#74660: classic's Toggle Right Sidebar key (Cmd-Opt-B), the right sidebar that holds only the Dock,
+        // seeded from dock.json or restored from classic cmux (plans/cmux-next/docked-workspace-DESIGN.md, "The Dock sidebar").
+        default_shortcut: Some(Shortcut { key: "b", modifiers: OPT | CMD }),
         category: "window",
         symbol: "sidebar.right",
+        surfaces: PALETTE | KEYBOARD | MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
         targets: &["window"],
         cli_name: "window toggle-dock-right",
+        main_menu: Some("view"),
         ..Action::DEFAULT
     },
     Action {

@@ -292,7 +292,7 @@ pub(super) async fn mint(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
             if ask.machine.is_some() {
                 return Err(refused("keys_remote_denied", "a key is minted on one machine only"));
             }
-            if crate::cli::cloud_join::require_joined_consent("control").is_err() {
+            if crate::cloud_join::require_joined_consent("control").is_err() {
                 return Err(refused(
                     "keys_consent_required",
                     "this machine needs its person's control consent before another machine may mint keys here",

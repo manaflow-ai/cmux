@@ -5,11 +5,18 @@
 // Undo. Every write goes through `service` (chiefEditing.ts). Creating a Chief and the gesture
 // fields need the person's click, which the host relays: without a host they show read-only with
 // "Do this in the cmux app". Instructions are added after cmux's base rules; they never replace them.
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+  type TextareaHTMLAttributes,
+} from "react";
 import type { Strings } from "../shared/i18n";
 import { Avatar } from "./Avatar";
 import { ChiefBackendPicker, type BackendCheck } from "./ChiefBackendPicker";
-import { ChiefHistory } from "./ChiefHistory";
 import { describeError, engineChange, type ChiefEditorService } from "./chiefEditing";
 import {
   CENTERED,
@@ -20,9 +27,11 @@ import {
   type PreparedPicture,
 } from "./picture";
 import { PictureCrop } from "./PictureCrop";
-import { Switch } from "../../ui/Switch";
+import { Button } from "../../ui/Button";
+import { Input } from "../../ui/Input";
+import { HomeIcon } from "./icons";
 import {
-  CHIEF_HARNESSES,
+  chiefBackend,
   CHIEF_TOOLS,
   DEFAULT_CHIEF_TOOLS,
   type HomeChief,
@@ -44,6 +53,10 @@ export interface ChiefPageProps {
   chiefName?: (id: string) => string | undefined;
   /** Whether the `chiefs` (create/manage Chiefs) tool checkbox is shown. */
   allowChiefsTool?: boolean;
+  /** Embedded directly on Settings > Chief (no Edit Chief header/back button, Cancel resets edits). */
+  embedded?: boolean;
+  /** Trailing action in Backend dropdown to open Settings > Models. */
+  onConnectModels?: () => void;
 }
 
 const profileOf = (chief?: HomeChief): HomeChiefProfile => ({
@@ -61,31 +74,28 @@ const engineOf = (chief?: HomeChief): HomeChiefEngine => ({
 // no harness named means every harness, so every harness shows checked.
 const grantOf = (chief?: HomeChief): HomeChiefGrant => ({
   tools: chief ? chief.tools : [...DEFAULT_CHIEF_TOOLS],
-  harnesses: chief && chief.harnesses.length > 0 ? chief.harnesses : [...CHIEF_HARNESSES],
+  harnesses: chief ? chief.harnesses : [],
 });
 const same = (a: readonly string[], b: readonly string[]) => [...a].sort().join() === [...b].sort().join();
 
 export function ChiefPage({
   service,
   strings,
-  chief: given,
+  chief,
   picture,
-  chiefName,
   allowChiefsTool = true,
+  embedded = false,
+  onConnectModels,
 }: ChiefPageProps) {
   const { t, format } = strings;
   const titleId = useId();
-  const lockId = useId();
-  // The record the editor started from; an Undo or Restore replaces it (and the fields).
-  const [base, setBase] = useState<HomeChief | undefined>(given);
-  const chief = base;
-  const [profile, setProfile] = useState<HomeChiefProfile>(() => profileOf(given));
-  const [grant, setGrant] = useState<HomeChiefGrant>(() => grantOf(given));
-  const [engine, setEngine] = useState<HomeChiefEngine>(() => engineOf(given));
-  const [locked, setLocked] = useState(given?.locked === true);
+  const personalityId = useId();
+  const instructionsId = useId();
+  const [profile, setProfile] = useState<HomeChiefProfile>(() => profileOf(chief));
+  const [grant, setGrant] = useState<HomeChiefGrant>(() => grantOf(chief));
+  const [engine, setEngine] = useState<HomeChiefEngine>(() => engineOf(chief));
   // The backend check of the harness the person picked (a real hello turn before it is saved).
   const [check, setCheck] = useState<BackendCheck>({ state: "idle" });
-  const [historyStamp, setHistoryStamp] = useState(0);
   // A GIF ready to send, null to go back to the default picture, undefined for no change.
   const [image, setImage] = useState<(PreparedPicture & { url: string }) | null | undefined>();
   // A still being placed in the circle; it is drawn at its crop when the page saves.
@@ -93,35 +103,73 @@ export function ChiefPage({
     { file: File; url: string; size: { width: number; height: number } } | undefined
   >();
   const [crop, setCrop] = useState<Crop>(CENTERED);
+  const [draggingPicture, setDraggingPicture] = useState(false);
   const [imageError, setImageError] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const first = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
-    first.current?.focus({ preventScroll: true });
-  }, []);
+    if (!embedded) first.current?.focus({ preventScroll: true });
+  }, [embedded]);
 
   const grants = service.grants;
   const readOnly = !grants;
+  const startProfile = profileOf(chief);
   const startGrant = grantOf(chief);
-  // A Chief needs at least one harness to think: none checked is not a choice.
-  const noHarness = grant.harnesses.length === 0;
-  // Only the fields the person changed are sent; never an empty harness list.
+  // Only the fields the person changed are sent.
   const grantChange: HomeChiefGrantChange = {
     ...(same(grant.tools, startGrant.tools) ? {} : { tools: grant.tools }),
-    ...(same(grant.harnesses, startGrant.harnesses) ? {} : { harnesses: grant.harnesses }),
   };
   const engineChanged = engineChange(chief, engine);
-  // A new harness is saved only after its check passed.
-  const harnessWaits = engineChanged.harness !== undefined && engine.harness !== "" && check.state !== "passed";
-  const ready = profile.name.trim() !== "" && !busy && (grants || chief !== undefined) && !noHarness && !harnessWaits;
+  const profileChanged =
+    profile.name !== startProfile.name ||
+    profile.role !== startProfile.role ||
+    profile.personality !== startProfile.personality ||
+    profile.instructions !== startProfile.instructions;
+  const profileDirty = profileChanged || image !== undefined || placing !== undefined;
+  const startHarness = chiefBackend(chief?.engine?.harness);
+  // A new harness is saved only after its check passed (switching model/effort on the current harness needs no check).
+  const harnessWaits =
+    !embedded && engine.harness !== "" && engine.harness !== startHarness && check.state !== "passed";
+  const ready =
+    profile.name.trim() !== "" &&
+    !busy &&
+    (grants || chief !== undefined) &&
+    !harnessWaits &&
+    (!embedded || profileDirty);
+  const lastRev = useRef(chief?.rev);
+  const toolsSeq = useRef(0);
+  const engineSeq = useRef(0);
+  const pendingTools = useRef(0);
+  const pendingEngine = useRef(0);
+  useEffect(() => {
+    if (!embedded || !chief || chief.rev === lastRev.current) return;
+    lastRev.current = chief.rev;
+    if (pendingTools.current === 0) setGrant(grantOf(chief));
+    if (pendingEngine.current === 0) setEngine(engineOf(chief));
+    if (!profileDirty) setProfile(profileOf(chief));
+  }, [embedded, chief, profileDirty]);
   const field = (key: keyof HomeChiefProfile) => (value: string) => setProfile((p) => ({ ...p, [key]: value }));
-  const toggle = (key: keyof HomeChiefGrant, name: string) =>
-    setGrant((g) => ({
-      ...g,
-      [key]: g[key].includes(name) ? g[key].filter((item) => item !== name) : [...g[key], name],
-    }));
+  const toggle = (key: keyof HomeChiefGrant, name: string) => {
+    const before = grant;
+    const nextList = before[key].includes(name) ? before[key].filter((item) => item !== name) : [...before[key], name];
+    const nextGrant = { ...before, [key]: nextList };
+    setGrant(nextGrant);
+    if (embedded && chief && grants && key === "tools") {
+      const seq = ++toolsSeq.current;
+      pendingTools.current += 1;
+      setError(undefined);
+      void service
+        .update(chief, { profile: profileOf(chief), grant: { tools: nextList }, picture: undefined })
+        .then((ok) => {
+          if (!ok && seq === toolsSeq.current) setGrant(before);
+        })
+        .finally(() => {
+          pendingTools.current -= 1;
+        });
+    }
+  };
   const refuse = (kind: "type" | "size" | "tooBig" | "pixels" | "unreadable") =>
     setImageError(
       t(
@@ -159,7 +207,7 @@ export function ChiefPage({
   };
   // The person picked a harness: check it now (a real hello turn), so Save stays in their click.
   const runCheck = (harness: string) => {
-    if (!harness || harness === (chief?.engine?.harness ?? "")) return setCheck({ state: "idle" });
+    if (!harness || harness === startHarness) return setCheck({ state: "idle" });
     setCheck({ state: "checking", harness });
     service.checkBackend(harness, chief?.id).then(
       (result) =>
@@ -178,9 +226,27 @@ export function ChiefPage({
         ),
     );
   };
-  const pickEngine = (next: HomeChiefEngine) => {
-    if (next.harness !== engine.harness) runCheck(next.harness);
+  const pickEngine = (next: HomeChiefEngine, commit = true) => {
+    const before = engine;
     setEngine(next);
+    if (embedded && chief && grants) {
+      if (!commit) return;
+      const patch = engineChange(chief, next);
+      if (Object.keys(patch).length === 0) return;
+      const seq = ++engineSeq.current;
+      pendingEngine.current += 1;
+      setError(undefined);
+      void service
+        .update(chief, { profile: profileOf(chief), engine: patch, picture: undefined })
+        .then((ok) => {
+          if (!ok && seq === engineSeq.current) setEngine(before);
+        })
+        .finally(() => {
+          pendingEngine.current -= 1;
+        });
+      return;
+    }
+    if (next.harness !== before.harness) runCheck(next.harness);
   };
   // A backend the person brought passed its check: pick it (Save then writes it).
   const brought = (harness: string, model: string) => {
@@ -208,37 +274,24 @@ export function ChiefPage({
       }
       sent = drawn;
     }
-    const save = {
-      profile,
-      ...(grants && Object.keys(grantChange).length > 0 ? { grant: grantChange } : {}),
-      ...(grants && Object.keys(engineChanged).length > 0 ? { engine: engineChanged } : {}),
-      ...(grants && locked !== (chief?.locked === true) ? { locked } : {}),
-      picture: sent,
-    };
+    const save = embedded
+      ? { profile, picture: sent }
+      : {
+          profile,
+          ...(grants && Object.keys(grantChange).length > 0 ? { grant: grantChange } : {}),
+          ...(grants && Object.keys(engineChanged).length > 0 ? { engine: engineChanged } : {}),
+          picture: sent,
+        };
     const done = chief ? service.update(chief, save) : service.create(save);
-    void done.finally(() => setBusy(false));
-  };
-  const reset = (record: HomeChief) => {
-    setBase(record);
-    setProfile(profileOf(record));
-    setGrant(grantOf(record));
-    setEngine(engineOf(record));
-    setLocked(record.locked === true);
-    setCheck({ state: "idle" });
-    setImage(undefined);
-    setPlacing(undefined);
-    setHistoryStamp((n) => n + 1);
-  };
-  const undo = async (toRev?: number) => {
-    if (!chief) return;
-    setError(undefined);
-    try {
-      const record = await service.undo(chief, toRev);
-      if (record) reset(record);
-      else setHistoryStamp((n) => n + 1);
-    } catch (failure) {
-      setError(describeError(failure));
-    }
+    void done
+      .then((ok) => {
+        if (ok && embedded) {
+          setProfile((p) => ({ ...p, name: p.name.trim(), role: p.role.trim() }));
+          setImage(undefined);
+          setPlacing(undefined);
+        }
+      })
+      .finally(() => setBusy(false));
   };
   const shownPicture = image === null ? undefined : (image?.url ?? picture);
   const lead =
@@ -246,100 +299,128 @@ export function ChiefPage({
       ? `${t("sheet.newChief.lead")} ${t("chief.appOnly")}`
       : t(chief ? "sheet.editChief.lead" : "sheet.newChief.lead");
   return (
-    <section className="chief-editor" aria-labelledby={titleId} data-chief-page={chief ? "edit" : "new"}>
+    <section
+      className="chief-editor"
+      aria-labelledby={embedded ? undefined : titleId}
+      aria-label={embedded ? chief?.name || t("chief.badge") : undefined}
+      data-chief-page={chief ? "edit" : "new"}
+    >
       <form className="ce-form" onSubmit={(event) => void submit(event)} aria-busy={busy || undefined}>
-        <header className="ce-head">
-          <button
-            type="button"
-            className="ce-icon-button"
-            aria-label={t("chief.page.back")}
-            onClick={() => service.close()}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              focusable="false"
+        {!embedded && (
+          <header className="ce-head">
+            <Button
+              variant="ghost"
+              icon
+              size="sm"
+              className="ce-back"
+              aria-label={t("chief.page.back")}
+              onClick={() => service.close()}
             >
-              <path d="M12.5 4.5 7 10l5.5 5.5" />
-            </svg>
-          </button>
-          <div className="ce-head-text">
-            <h1 id={titleId} className="ce-title">
-              {chief ? format("sheet.editChief.title", chief.name) : t("sheet.newChief.title")}
-            </h1>
-            <p className="ce-lead">{lead}</p>
-          </div>
-        </header>
-        <div className="ce-body">
-          <div className="ce-identity lg-chief-identity">
-            <span className="ce-picture">
-              {shownPicture ? (
-                <img src={shownPicture} alt={t("chief.field.picture")} />
-              ) : (
-                <Avatar participant={{ id: "", kind: "agent", name: profile.name || "?", chief: true }} size={56} />
-              )}
-            </span>
-            <div className="ce-names">
-              <label className="ce-field">
-                <span className="ce-label">{t("chief.field.name")}</span>
-                <input
-                  ref={first}
-                  className="ce-input"
-                  aria-label={t("chief.field.name")}
-                  value={profile.name}
-                  maxLength={100}
-                  required
-                  disabled={!chief && readOnly}
-                  placeholder={t("chief.field.namePlaceholder")}
-                  onChange={(event) => field("name")(event.target.value)}
-                />
-              </label>
-              <label className="ce-field">
-                <span className="ce-label">{t("chief.field.role")}</span>
-                <input
-                  className="ce-input"
-                  aria-label={t("chief.field.role")}
-                  value={profile.role}
-                  maxLength={200}
-                  disabled={!chief && readOnly}
-                  placeholder={t("chief.field.rolePlaceholder")}
-                  onChange={(event) => field("role")(event.target.value)}
-                />
-              </label>
+              <HomeIcon name="chevronLeft" size={16} />
+            </Button>
+            <div className="ce-head-text">
+              <h1 id={titleId} className="ce-title">
+                {chief ? format("sheet.editChief.title", chief.name) : t("sheet.newChief.title")}
+              </h1>
+              <p className="ce-lead">{lead}</p>
             </div>
-          </div>
-          <div className="ce-field">
-            <span className="ce-label">{t("chief.field.picture")}</span>
-            <span className="ce-row">
-              <button
-                type="button"
-                className="ce-button"
-                disabled={!chief && readOnly}
-                onClick={() => fileInput.current?.click()}
-              >
-                {t(shownPicture || placing ? "chief.picture.change" : "chief.picture.choose")}
-              </button>
-              {(shownPicture || placing) && (
-                <button
-                  type="button"
-                  className="ce-button"
-                  disabled={!chief && readOnly}
-                  onClick={() => {
-                    setPlacing(undefined);
-                    setImageError(undefined);
-                    setImage(chief?.avatar ? null : undefined);
-                  }}
-                >
-                  {t("chief.picture.useDefault")}
-                </button>
-              )}
+          </header>
+        )}
+        <div className="ce-body">
+          <div className="ce-card">
+            <div className="ce-card-row">
+              <div className="ce-identity lg-chief-identity">
+                <div className="ce-avatar-col">
+                  <button
+                    type="button"
+                    className="ce-picture"
+                    data-dragging={draggingPicture || undefined}
+                    aria-label={t("chief.field.picture")}
+                    disabled={!chief && readOnly}
+                    onClick={() => fileInput.current?.click()}
+                    onDragOver={(event) => {
+                      if (!chief && readOnly) return;
+                      event.preventDefault();
+                      if (!draggingPicture) setDraggingPicture(true);
+                    }}
+                    onDragLeave={() => setDraggingPicture(false)}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      setDraggingPicture(false);
+                      if (!chief && readOnly) return;
+                      void choose(event.dataTransfer.files?.[0]);
+                    }}
+                  >
+                    {shownPicture ? (
+                      <img src={shownPicture} alt={t("chief.field.picture")} />
+                    ) : (
+                      <Avatar
+                        participant={{ id: "", kind: "agent", name: profile.name.trim() || "Chief", chief: true }}
+                        size={56}
+                      />
+                    )}
+                    <span className="ce-picture-overlay" aria-hidden="true">
+                      <HomeIcon name="camera" size={20} />
+                    </span>
+                  </button>
+                  <span className="ce-picture-actions">
+                    <Button
+                      variant="subtle"
+                      size="sm"
+                      className="ce-picture-btn"
+                      disabled={!chief && readOnly}
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      {t(shownPicture || placing ? "chief.picture.change" : "chief.picture.choose")}
+                    </Button>
+                    {(shownPicture || placing) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="ce-picture-btn ce-picture-reset"
+                        disabled={!chief && readOnly}
+                        onClick={() => {
+                          setPlacing(undefined);
+                          setImageError(undefined);
+                          setImage(chief?.avatar ? null : undefined);
+                        }}
+                      >
+                        {t("chief.picture.useDefault")}
+                      </Button>
+                    )}
+                  </span>
+                </div>
+                <div className="ce-names">
+                  <label className="ce-field">
+                    <span className="ce-label">{t("chief.field.name")}</span>
+                    <Input
+                      ref={first}
+                      variant="filled"
+                      className="field ce-input"
+                      aria-label={t("chief.field.name")}
+                      value={profile.name}
+                      maxLength={100}
+                      required
+                      disabled={!chief && readOnly}
+                      placeholder={t("chief.field.namePlaceholder")}
+                      onChange={(event) => field("name")(event.target.value)}
+                    />
+                  </label>
+                  <label className="ce-field">
+                    <span className="ce-label">{t("chief.field.role")}</span>
+                    <Input
+                      variant="filled"
+                      className="field ce-input"
+                      aria-label={t("chief.field.role")}
+                      value={profile.role}
+                      maxLength={200}
+                      disabled={!chief && readOnly}
+                      placeholder={t("chief.field.rolePlaceholder")}
+                      onChange={(event) => field("role")(event.target.value)}
+                    />
+                  </label>
+                </div>
+              </div>
               <input
                 ref={fileInput}
                 className="ce-hidden"
@@ -349,134 +430,216 @@ export function ChiefPage({
                 onChange={(event) => void choose(event.target.files?.[0])}
               />
               {imageError && <span className="ce-error">{imageError}</span>}
-            </span>
-            {placing && (
-              <PictureCrop
-                url={placing.url}
-                size={placing.size}
-                crop={crop}
-                onChange={setCrop}
-                labels={{ zoom: t("chief.picture.zoom"), hint: t("chief.picture.cropHint") }}
-              />
-            )}
+              {placing && (
+                <PictureCrop
+                  url={placing.url}
+                  size={placing.size}
+                  crop={crop}
+                  onChange={setCrop}
+                  labels={{ zoom: t("chief.picture.zoom"), hint: t("chief.picture.cropHint") }}
+                />
+              )}
+            </div>
+            <div className="ce-card-row">
+              <div className="ce-field">
+                <label className="ce-label" htmlFor={personalityId}>
+                  {t("chief.field.personality")}
+                </label>
+                <ResizableTextarea
+                  id={personalityId}
+                  className="ce-textarea"
+                  aria-label={t("chief.field.personality")}
+                  rows={2}
+                  maxLength={4000}
+                  disabled={readOnly}
+                  value={profile.personality}
+                  placeholder={t("chief.field.personalityPlaceholder")}
+                  onChange={(event) => field("personality")(event.target.value)}
+                />
+              </div>
+              <div className="ce-field">
+                <label className="ce-label" htmlFor={instructionsId}>
+                  {t("chief.field.instructions")}
+                </label>
+                <ResizableTextarea
+                  id={instructionsId}
+                  className="ce-textarea ce-textarea-tall"
+                  aria-label={t("chief.field.instructions")}
+                  rows={4}
+                  maxLength={32000}
+                  disabled={readOnly}
+                  value={profile.instructions}
+                  onChange={(event) => field("instructions")(event.target.value)}
+                />
+                {readOnly && <span className="ce-note">{t("chief.appOnly")}</span>}
+              </div>
+            </div>
           </div>
-          <label className="ce-field">
-            <span className="ce-label">{t("chief.field.personality")}</span>
-            <textarea
-              className="ce-input ce-text"
-              aria-label={t("chief.field.personality")}
-              rows={2}
-              maxLength={4000}
-              disabled={readOnly}
-              value={profile.personality}
-              placeholder={t("chief.field.personalityPlaceholder")}
-              onChange={(event) => field("personality")(event.target.value)}
-            />
-          </label>
-          <label className="ce-field">
-            <span className="ce-label">{t("chief.field.instructions")}</span>
-            <textarea
-              className="ce-input ce-text"
-              aria-label={t("chief.field.instructions")}
-              rows={5}
-              maxLength={32000}
-              disabled={readOnly}
-              value={profile.instructions}
-              onChange={(event) => field("instructions")(event.target.value)}
-            />
-            <span className="ce-note">
-              {t("chief.field.instructionsNote")}
-              {readOnly ? ` ${t("chief.appOnly")}` : ""}
-            </span>
-          </label>
-          <ChiefBackendPicker
-            service={service}
-            strings={strings}
-            engine={engine}
-            disabled={readOnly}
-            check={check}
-            onChange={pickEngine}
-            onRecheck={() => runCheck(engine.harness)}
-            onBrought={brought}
-          />
-          <fieldset className="ce-field ce-grant lg-grant" disabled={readOnly}>
-            <legend className="ce-label">{t("chief.field.tools")}</legend>
-            <span className="ce-grant-items">
-              {(allowChiefsTool ? CHIEF_TOOLS : CHIEF_TOOLS.filter((tool) => tool !== "chiefs")).map((tool) => (
-                <label key={tool} className="ce-grant-item">
-                  <input
-                    type="checkbox"
-                    aria-label={t(`chief.tool.${tool}`)}
-                    checked={grant.tools.includes(tool)}
-                    onChange={() => toggle("tools", tool)}
-                  />
-                  <span>{t(`chief.tool.${tool}`)}</span>
-                </label>
-              ))}
-            </span>
-          </fieldset>
-          <fieldset className="ce-field ce-grant lg-grant" disabled={readOnly}>
-            <legend className="ce-label">{t("chief.field.harnesses")}</legend>
-            <span className="ce-grant-items">
-              {CHIEF_HARNESSES.map((harness) => (
-                <label key={harness} className="ce-grant-item">
-                  <input
-                    type="checkbox"
-                    aria-label={harness}
-                    checked={grant.harnesses.includes(harness)}
-                    onChange={() => toggle("harnesses", harness)}
-                  />
-                  <span>{harness}</span>
-                </label>
-              ))}
-            </span>
-            <span className={noHarness ? "ce-error" : "ce-note"}>
-              {readOnly ? t("chief.appOnly") : noHarness ? t("chief.harnesses.pick") : ""}
-            </span>
-          </fieldset>
-          <label className="ce-switch-row" htmlFor={lockId}>
-            <span className="ce-switch-text">
-              <span className="ce-switch-title">{t("chief.lock.title")}</span>
-              <span className="ce-note">{t("chief.lock.note")}</span>
-            </span>
-            <Switch
-              id={lockId}
-              className="ce-switch"
-              data-chief-lock=""
-              aria-label={t("chief.lock.title")}
-              checked={locked}
-              disabled={readOnly}
-              onCheckedChange={setLocked}
-            />
-          </label>
-          {chief && (
-            <ChiefHistory
-              key={historyStamp}
+          {embedded && profileDirty && (
+            <div className="ce-actions ce-profile-actions lg-form-actions" data-chief-profile-actions="">
+              <Button
+                variant="subtle"
+                disabled={busy}
+                onClick={() => {
+                  setProfile(profileOf(chief));
+                  setImage(undefined);
+                  setPlacing(undefined);
+                  setImageError(undefined);
+                  setError(undefined);
+                }}
+              >
+                {t("edit.cancel")}
+              </Button>
+              <Button type="submit" variant="solid" className="primary" disabled={!ready}>
+                {t("chief.save")}
+              </Button>
+            </div>
+          )}
+          <div className="ce-card">
+            <ChiefBackendPicker
               service={service}
               strings={strings}
-              chief={chief}
+              engine={engine}
               disabled={readOnly}
-              chiefName={(id) => (id === chief.id ? chief.name : chiefName?.(id))}
-              onUndo={(toRev) => void undo(toRev)}
+              check={check}
+              onConnectModels={onConnectModels}
+              onChange={pickEngine}
+              onRecheck={() => runCheck(engine.harness)}
+              onBrought={brought}
             />
-          )}
+          </div>
+          <div className="ce-card">
+            <div className="ce-card-row">
+              <fieldset className="ce-field ce-grant lg-grant" disabled={readOnly}>
+                <legend className="ce-label">{t("chief.field.tools")}</legend>
+                <span className="ce-note ce-grant-note">Choose which workspace actions the Chief can run.</span>
+                <span className="ce-grant-items">
+                  {(allowChiefsTool ? CHIEF_TOOLS : CHIEF_TOOLS.filter((tool) => tool !== "chiefs")).map((tool) => {
+                    const checked = grant.tools.includes(tool);
+                    return (
+                      <label key={tool} className="ce-chip" data-checked={checked ? "" : undefined}>
+                        <input
+                          type="checkbox"
+                          className="ce-chip-input"
+                          aria-label={t(`chief.tool.${tool}`)}
+                          checked={checked}
+                          onChange={() => toggle("tools", tool)}
+                        />
+                        <span className="ce-chip-mark" aria-hidden="true">
+                          {checked && <HomeIcon name="check" size={11} />}
+                        </span>
+                        <span className="ce-chip-label">{t(`chief.tool.${tool}`)}</span>
+                      </label>
+                    );
+                  })}
+                </span>
+              </fieldset>
+            </div>
+          </div>
           {error && (
             <output className="ce-error selectable" role="alert">
               {error}
             </output>
           )}
         </div>
-        <footer className="ce-actions lg-form-actions">
-          {harnessWaits && check.state !== "failed" && <span className="ce-note">{t("chief.backend.needsCheck")}</span>}
-          <button type="button" className="ce-button" onClick={() => service.close()}>
-            {t("edit.cancel")}
-          </button>
-          <button type="submit" className="ce-button primary" disabled={!ready}>
-            {t(chief ? "chief.save" : "chief.create")}
-          </button>
-        </footer>
+        {!embedded && (
+          <footer className="ce-actions lg-form-actions">
+            {harnessWaits && check.state !== "failed" && (
+              <span className="ce-note">{t("chief.backend.needsCheck")}</span>
+            )}
+            <Button variant="subtle" onClick={() => service.close()}>
+              {t("edit.cancel")}
+            </Button>
+            <Button type="submit" variant="solid" className="primary" disabled={!ready}>
+              {t(chief ? "chief.save" : "chief.create")}
+            </Button>
+          </footer>
+        )}
       </form>
     </section>
+  );
+}
+
+/** Vertical textarea resizer with explicit `ns-resize` cursor (macOS Chromium keeps I-beam on native resizer). */
+function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const dragRef = useRef<{ pointerId: number; startY: number; startHeight: number; minHeight: number } | null>(null);
+  const [resizing, setResizing] = useState(false);
+
+  useEffect(
+    () => () => {
+      if (dragRef.current) {
+        document.documentElement.style.cursor = "";
+        dragRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLSpanElement>) => {
+    if (disabled || event.button !== 0) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const minHeight = Number.parseFloat(getComputedStyle(el).minHeight) || 56;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startHeight: el.getBoundingClientRect().height,
+      minHeight,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    document.documentElement.style.cursor = "ns-resize";
+    setResizing(true);
+  };
+
+  const onPointerMove = (event: ReactPointerEvent<HTMLSpanElement>) => {
+    const drag = dragRef.current;
+    const el = textareaRef.current;
+    if (!drag || !el || drag.pointerId !== event.pointerId) return;
+    const next = Math.min(600, Math.max(drag.minHeight, drag.startHeight + (event.clientY - drag.startY)));
+    el.style.height = `${Math.round(next)}px`;
+  };
+
+  const endResize = (event: ReactPointerEvent<HTMLSpanElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    document.documentElement.style.cursor = "";
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setResizing(false);
+  };
+
+  return (
+    <div className="ce-textarea-wrap">
+      <textarea ref={textareaRef} disabled={disabled} {...props} />
+      {!disabled && (
+        <span
+          className="ce-textarea-resizer"
+          data-resizing={resizing ? "" : undefined}
+          aria-hidden="true"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+        >
+          <svg
+            width="10"
+            height="10"
+            viewBox="0 0 10 10"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.25"
+            strokeLinecap="round"
+          >
+            <path d="M8.5 2.5 2.5 8.5M8.5 6 6 8.5" />
+          </svg>
+        </span>
+      )}
+    </div>
   );
 }
 

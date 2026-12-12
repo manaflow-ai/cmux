@@ -10,6 +10,18 @@ extension Strings {
     static var spaceComposerIcon: String { String(localized: "sidebar.spaceComposer.icon", defaultValue: "Choose Icon", bundle: .localizedModule) }
     static var spaceComposerBrowserProfile: String { String(localized: "sidebar.spaceComposer.browserProfile", defaultValue: "Profile", bundle: .localizedModule) }
     static var spaceComposerTheme: String { String(localized: "sidebar.spaceComposer.theme", defaultValue: "Theme", bundle: .localizedModule) }
+    static var spaceComposerBackground: String {
+        String(localized: "sidebar.spaceComposer.background", defaultValue: "Background", bundle: .localizedModule)
+    }
+    static var spaceComposerBackgroundNone: String {
+        String(localized: "sidebar.spaceComposer.background.none", defaultValue: "None", bundle: .localizedModule)
+    }
+    static var spaceComposerSetBackground: String {
+        String(localized: "sidebar.spaceComposer.background.set", defaultValue: "Set Space Background", bundle: .localizedModule)
+    }
+    static var spaceComposerChooseBackground: String {
+        String(localized: "sidebar.spaceComposer.background.choose", defaultValue: "Choose Background…", bundle: .localizedModule)
+    }
     static var spaceComposerCreate: String { String(localized: "sidebar.spaceComposer.create", defaultValue: "Create Space", bundle: .localizedModule) }
     static var spaceComposerSameAsApp: String {
         String(localized: "sidebar.spaceComposer.theme.sameAsApp", defaultValue: "Same as App", bundle: .localizedModule)

@@ -255,15 +255,19 @@ def escape_neighbours(lines: list[str], touched: set[int]) -> set[int]:
     """0-based lines whose escape_window() can hold a TOUCHED (1-based) line: the line itself, the line below
     it, and further down while every line from the touched one on is a comment or attribute line (the block
     above the code line it escapes). crash_ratchet.allow_lines() (the line and the one above) is inside."""
-    out = set()
+    out, walked, n = set(), set(), len(lines)
     for number in touched:
         i = number - 1
-        out.update((i, i + 1))
+        out.add(i)
+        out.add(i + 1)
         k = i
-        while 0 <= k < len(lines) and (COMMENT_LINE.match(lines[k]) or ATTRIBUTE_LINE.match(lines[k])):
+        # A block another touched line already walked from k down is in OUT: stop there, so a push that touches
+        # every line of a long comment block walks it once, not once per line.
+        while 0 <= k < n and k not in walked and swift_scope.comment_or_attribute(lines[k]):
+            walked.add(k)
             out.add(k + 1)
             k += 1
-    return {i for i in out if 0 <= i < len(lines)}
+    return {i for i in out if 0 <= i < n}
 
 
 def is_debt(version: Version, index: int, matcher: Matcher) -> tuple[bool, list[int]]:
@@ -281,6 +285,10 @@ def rejudged(version: Version, matcher: Matcher) -> set[int]:
     `final class` around an old static, a view renamed to `...Row` around an old store reference, an edit or a
     deletion inside a generic class's body."""
     lines = version.lines
+    # Only an unchanged line is rejudged, so a version whose every line the push changed (a new file) has none: skip
+    # the walk over its escape windows (an 8,600-line new file walked every line once per rule and side).
+    if all(i + 1 in version.changed for i in range(len(lines) - (1 if lines and lines[-1] == "" else 0))):
+        return set()
 
     def matches(index: int) -> bool:
         return (index + 1 not in version.changed and matcher.pattern.search(lines[index]) is not None
@@ -326,10 +334,10 @@ def file_debt(change: FileChange, matcher: Matcher) -> tuple[list[Added], list[A
     each side's candidates on that side alone counted old debt as new when only the head reached the edit.
     """
     head, base = change.head, change.base
-    head_debt = [a for a in change.added if matcher.pattern.search(matcher.code(a.text))
-                 and is_debt(head, a.number - 1, matcher)[0]]
-    base_debt = [r for r in change.removed if matcher.pattern.search(matcher.code(r.text))
-                 and is_debt(base, r.number - 1, matcher)[0]]
+    # A push repeats lines (`}`, blank lines, a pasted block): search each distinct text once per rule.
+    hit = {t for t in {line.text for line in change.added + change.removed} if matcher.pattern.search(matcher.code(t))}
+    head_debt = [a for a in change.added if a.text in hit and is_debt(head, a.number - 1, matcher)[0]]
+    base_debt = [r for r in change.removed if r.text in hit and is_debt(base, r.number - 1, matcher)[0]]
     head_lines, base_lines = rejudged(head, matcher), rejudged(base, matcher)
     if not head_lines and not base_lines:
         return head_debt, base_debt
@@ -2081,6 +2089,13 @@ def unguarded_plist_read(version: Version, index: int) -> tuple[bool, list[int]]
     return not guarded, [j + 1 for j in window + list(range(index + 1, last + 1))]
 
 
+# default-closure-await: `name: Type = { ... await ... }` in a parameter list (a `let` or `var` with a closure value is a
+# statement, not a default argument, also one inside a closure argument of the same line). One line: a default closure
+# that awaits on a later line, or after a nested brace, is not seen.
+DEFAULT_CLOSURE_AWAIT = (r"^(?!\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:\w+\s+)*?(?:let|var)\b).*?(?<!let\s)(?<!var\s)\b\w+\s*:\s*"
+                         r"(?:(?!\b(?:let|var)\b)[^=;{])*=\s*\{[^{}]*\bawait\b")
+
+
 RULES = (
     Rule("unchecked-sendable", "`@unchecked Sendable` / `nonisolated(unsafe)` without a safety argument",
          "it switches off the data-race checker; without a written argument nobody can review it",
@@ -2163,6 +2178,20 @@ RULES = (
          "# plist-exists: <what made the file just above>",
          matcher_rule(Matcher(PLIST_PRINT, PLIST_ALLOW, unguarded_plist_read, shell_code, shell_escape_window)),
          scope=("scripts/", ".github/workflows/")),
+    Rule("default-closure-await", "An async closure that awaits, written as a default argument",
+         "the compiler copies a public function's default argument into every module that calls it, and that copy of "
+         "an async closure has lost its isolation and its hop back to the caller's actor (Swift 6.3.3 and 6.4.2 with "
+         "NonisolatedNonsendingByDefault, Debug and Release). The caller trusts a nonisolated(nonsending) callee to "
+         "return on the caller's actor and does not hop either, so a @MainActor function goes on on the cooperative "
+         "pool after the await: a data race, and a trap at the first isolation check (cmux NIGHTLY crashed at every "
+         "launch, #76652: `BrowserHostProvider.init`'s default `dial`). An internal function's default is not copied "
+         "today; the rule reads every access level, since `public` arrives later without a look at the defaults",
+         "make the parameter optional with `= nil` and build the default in the body: `self.dial = dial ?? { try await "
+         "... }` (a body is never copied); a default that is a function reference (`= Type.function`) is fine too. For "
+         "work that never runs on the caller's actor, say so in the stored type (`@concurrent`): the caller then hops "
+         "back itself",
+         "// default-closure-allow: <why this closure cannot leave its caller's actor>",
+         line_rule(DEFAULT_CLOSURE_AWAIT, "default-closure-allow:")),
     Rule("raw-observation", "A direct `withObservationTracking` outside the tracked wrappers",
          "the test that keeps a local change O(changed items) (NewTabWakesDoNotGrowWithSessionTests) counts only the "
          "trackings the wrappers arm (CmuxNextCompat `ObservationWakes`): an observer on a raw call can read the whole "
@@ -3928,7 +3957,7 @@ def owner_route(repo: Path, ranges: list, listing=None, coordinator: str | None 
         if live.is_self(how):
             out.append(f"owner: {area} is held by {who} ({how}); you hold it, nobody told")
             continue
-        fallback = live.is_fallback(how)
+        fallback = live.is_fallback(how, who)
         if fallback:
             # No live holder: the pushing lane is the area's owner (Leo: "there are no boundaries"), so the
             # coordinator standing in hears nothing (the 2026-12-03 cmux34/fix-red-compile-verify-1203 sidebar flood).
@@ -4053,6 +4082,12 @@ def measure(repo: Path, base: str, head: str) -> tuple[list[tuple[Rule, list[Add
     if diff.strip() and not changes:
         warnings.append(("guardrails", "could not read this push's diff, so no rule ran on it (fail open); tell the "
                          "Performance Lead (PL-guardrails) with the output of: git diff -U0 " + f"{base} {head} | head"))
+    elif diff_proc.returncode:
+        # A diff that dies partway (a partial clone's blob fetch failing) parses to the files it printed: the rules
+        # would run on a part of the push and a whole-tree count (--sites) would read as debt paid down.
+        warnings.append(("guardrails", f"could not read all of this push's diff (git diff exited {diff_proc.returncode}),"
+                         " so the rules ran on part of it (fail open); retry the push, or tell the Performance Lead "
+                         "(PL-guardrails) with the output of: git diff -U0 " + f"{base} {head} | tail"))
     paths = sorted(changes)
     late = [p for p in paths if p not in set(early)]  # none unless git lists a path one way only
     if late:
@@ -4395,6 +4430,29 @@ def run_push(repo: Path, ranges: list, ratchet: Ratchet | None = None) -> bool:
     return refused or refuse
 
 
+def tree_sites(repo: Path, head: str, rule_id: str) -> list[str]:
+    """Every site RULE_ID finds in HEAD's whole tree (base debt included), as `path:line: text`, sorted.
+
+    The rule judges what HEAD adds over the empty tree, so each count is the debt a slice of work pays down
+    (threading item 1, #25852: `--sites main-blocking` counts the main-thread blocking sites). A warning rule's
+    sites (maybe-main-blocking) count the same way."""
+    # The empty tree (git knows it without storing it), not a written empty commit: no loose objects.
+    empty = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "tree", "--stdin"], input=b"",
+                           capture_output=True, check=True).stdout.decode().strip()
+    found, warnings = measure(repo, empty, git(repo, "rev-parse", head).strip())
+    # measure() fails open (a warning) when the diff, the generic-signature context or this rule fails; a count
+    # that silently left the rule out would read as debt paid down, so the count fails closed instead.
+    failed = [text for source, text in warnings if source == "guardrails"
+              and text.startswith(("could not read", "generic-signature context", f"rule {rule_id} "))]
+    if failed:
+        raise SystemExit("guardrails --sites: no count, the rule did not run on the whole tree:\n" + "\n".join(failed))
+    refusals, _ = settle(found, [])
+    sites = [(h.path, h.number, h.text.strip()) for rule, hits in refusals if rule.id == rule_id for h in hits]
+    sites += [(h.path, h.number, h.text.strip()) for rule, hits in found if rule.id == rule_id
+              for h in hits if getattr(h, "warn", False) and not (isinstance(h, NetHit) and h.additive and h.excess <= 0)]
+    # Numeric line order (File.swift:34 before File.swift:161), sorted before formatting so a ':' in a path is fine.
+    return [f"{path}:{number}: {text}" for path, number, text in sorted(sites)]
+
 def tree_hits(repo: Path, rev: str, rule_ids: list[str]) -> dict[str, list[Added]]:
     """{rule id: every hit of that line rule in the whole tree at REV} (`--tree-hits`): each file in the rule's scope
     is judged as if a push added all of it, so the hits are the debt a push that rewrote it would add. Only for rules
@@ -4436,10 +4494,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true", help="print the rules")
     parser.add_argument("--main-thread-counts", metavar="REV", nargs="?", const="HEAD",
                         help="print main-hop and blocking counts at REV (default HEAD) as JSON and exit")
+    parser.add_argument("--sites", metavar="RULE",
+                        help="print every site of RULE in HEAD's whole tree and their count (base debt included)")
     parser.add_argument("--tree-hits", metavar="RULE[,RULE]",
                         help="print every hit of the named line rules in the whole tree at --head (default HEAD) and "
                              "exit: the debt base already has, which never refuses a push")
     args = parser.parse_args(argv)
+    if args.sites and (args.main_thread_counts or args.base or args.list or args.tree_hits):
+        parser.error("--sites judges HEAD's whole tree: it takes no --base, --list, --tree-hits or --main-thread-counts")
     if args.tree_hits:
         repo = Path(args.repo or git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
         found = tree_hits(repo, args.head, [r.strip() for r in args.tree_hits.split(",") if r.strip()])
@@ -4452,6 +4514,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.main_thread_counts:
         repo = Path(args.repo or git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
         print(json.dumps(main_thread_counts(repo, args.main_thread_counts), indent=2))
+        return 0
+    if args.sites:
+        if args.sites not in {rule.id for rule in RULES}:
+            raise SystemExit(f"guardrails: no rule {args.sites} (--list prints them)")
+        repo = Path(args.repo or git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+        sites = tree_sites(repo, args.head, args.sites)
+        for site in sites:
+            print(site)
+        print(f"guardrails --sites {args.sites}: {len(sites)} at {git(repo, 'rev-parse', '--short=11', args.head).strip()}")
         return 0
     if args.list:
         for rule in RULES:

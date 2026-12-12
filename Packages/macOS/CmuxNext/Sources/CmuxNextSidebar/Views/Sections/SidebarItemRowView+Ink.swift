@@ -34,6 +34,19 @@ extension SidebarItemRowView {
         guard !title.isHidden else { return .zero }
         return title.frame.width > 0 ? title.alignmentRect(forFrame: title.frame) : title.frame
     }
+    /// Where the title's leading fade may start (`SidebarMarqueeTitle`): after the row's last leading glyph (the pin, the
+    /// icon, the color dot or well), else on the row's lead column, as a workspace title's fade starts.
+    var titleFadeStart: CGFloat {
+        let ends: [CGFloat?] = [pin.isHidden ? nil : pin.frame.maxX, icon.image == nil || icon.isHidden ? nil : icon.frame.maxX,
+                                chip.frame.width > 0 ? chip.frame.maxX : nil, avatarView.isHidden ? nil : avatarView.frame.maxX]
+        return ends.compactMap(\.self).max() ?? bandColumns(in: bounds).lead
+    }
+    /// The sidebar list this item draws in (a Pinned band), if any.
+    var enclosingSidebarList: SidebarListView? {
+        var node = superview
+        while let view = node, !(view is SidebarListView) { node = view.superview }
+        return node as? SidebarListView
+    }
     /// The drawn title or caption (tests).
     var titleText: String { title.stringValue }
 }

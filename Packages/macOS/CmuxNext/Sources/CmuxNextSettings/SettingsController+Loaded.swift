@@ -6,25 +6,42 @@ import Observation
     func refresh(from snapshot: CmuxConfigSnapshot)
 }
 
-/// The value at one key path of the loaded ``CmuxConfigSnapshot``, observed on its own.
+/// What a reader of one loaded setting observes: its revision moves when the value changed. Not generic, so the
+/// macro's `\.revision` key path is one static object, not made at run time on each read (`swift_getKeyPath`); the
+/// generic value stays in ``LoadedSetting``, which is not observed itself (main-thread ratchet `observable-generic`).
 @MainActor @Observable
+final class LoadedSettingRevision {
+    private(set) var revision: UInt64 = 0
+    func advance() { revision &+= 1 }
+}
+
+/// The value at one key path of the loaded ``CmuxConfigSnapshot``, observed on its own through its ``LoadedSettingRevision``.
+@MainActor
 final class LoadedSetting<Value: Equatable>: LoadedSettingCell {
-    private(set) var value: Value
-    @ObservationIgnored private let path: KeyPath<CmuxConfigSnapshot, Value>
+    private let changes = LoadedSettingRevision()
+    private var current: Value
+    private let path: KeyPath<CmuxConfigSnapshot, Value>
 
     init(_ path: KeyPath<CmuxConfigSnapshot, Value>, in snapshot: CmuxConfigSnapshot) {
         self.path = path
-        value = snapshot[keyPath: path]
+        current = snapshot[keyPath: path]
     }
 
     // A main-actor generic class needs a nonisolated deinit while the package targets macOS 14 (as `ObservedMap`:
     // the implicit isolated deinit crashes the Release inliner). This one touches nothing.
     nonisolated deinit {}
 
+    /// The value; a reader observes this cell's revision, so only a change of this value wakes it.
+    var value: Value {
+        _ = changes.revision
+        return current
+    }
+
     func refresh(from snapshot: CmuxConfigSnapshot) {
         let next = snapshot[keyPath: path]
-        guard next != value else { return }
-        value = next
+        guard next != current else { return }
+        current = next
+        changes.advance()
     }
 }
 

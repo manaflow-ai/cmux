@@ -5,7 +5,7 @@ import type { CategoryCard } from "./categories";
 import rawLayout from "./phase1Layout.json";
 
 export type Phase1LeadWidget = "updateHero" | "textSize" | "backgroundShelf";
-export type Phase1CustomRowKey = "general.storage" | "general.resetAll" | "updates.changelog" | "keyboard.shortcuts";
+export type Phase1CustomRowKey = "general.storage" | "general.resetAll" | "keyboard.shortcuts";
 
 export type Phase1ConditionalSpec = {
   parent: string;
@@ -23,6 +23,9 @@ export type Phase1LayoutSection = {
   id: string;
   title: string;
   leadWidget?: Phase1LeadWidget;
+  /** Drawn only while this setting has this value (Developer > Internal: only with Internal
+   * Developer Mode on). Search and deep links still reach its rows. */
+  visibleWhen?: Phase1ConditionalSpec;
   rows: readonly Phase1LayoutRow[];
 };
 
@@ -44,7 +47,6 @@ export const PHASE1_LAYOUT = rawLayout as unknown as Phase1LayoutDocument;
 export const PHASE1_CUSTOM_ROW_KEYS: ReadonlySet<string> = new Set<Phase1CustomRowKey>([
   "general.storage",
   "general.resetAll",
-  "updates.changelog",
   "keyboard.shortcuts",
 ]);
 
@@ -71,6 +73,7 @@ export type Phase1SectionSpec = {
   id: string;
   title: string;
   leadWidget?: Phase1LeadWidget;
+  visibleWhen?: Phase1ConditionalSpec;
   rows: readonly string[];
 };
 
@@ -83,6 +86,7 @@ for (const [pageId, page] of Object.entries(PHASE1_LAYOUT.pages)) {
     id: section.id,
     title: section.title,
     leadWidget: section.leadWidget,
+    visibleWhen: section.visibleWhen,
     rows: section.rows.map((row) => row.key),
   }));
   for (const section of page.sections) {
@@ -91,6 +95,22 @@ for (const [pageId, page] of Object.entries(PHASE1_LAYOUT.pages)) {
       if (row.summary) summariesMap[row.key] = row.summary;
     }
   }
+}
+
+const CHIEF_SUMMARIES: Readonly<Record<string, string>> = {
+  "home.chiefBubbleStyle": "Choose iMessage or theme colors for Chief chat bubbles.",
+  "home.feedInChief": "Include workspace activity updates inside Chief chat.",
+  "home.bubbleColors.sent": "Background color for messages you send to the Chief.",
+  "home.bubbleColors.sentText": "Text color for messages you send to the Chief.",
+  "home.bubbleColors.received": "Background color for the Chief's reply bubbles.",
+  "home.bubbleColors.receivedText": "Text color for the Chief's reply bubbles.",
+  "chief.permissionMode": "Set what the Chief may run without asking for approval.",
+  "chief.reactionsCanWake": "Let emoji reactions on messages trigger a Chief reply.",
+  "chief.autoRouteSubagents": "Automatically pick the best agent for delegated tasks.",
+};
+
+for (const [key, summary] of Object.entries(CHIEF_SUMMARIES)) {
+  if (!summariesMap[key]) summariesMap[key] = summary;
 }
 
 export const PHASE1_PAGES: Readonly<Record<string, readonly Phase1SectionSpec[]>> = pagesMap;
@@ -122,7 +142,7 @@ export const PHASE1_CARDS: Readonly<
     trail: ["agentCustomization", "agentSkills", "agentTools", "worktreeSetup"],
     actions: [],
   },
-  cloud: { lead: ["cloudModels"], trail: ["environmentVault", "cloudCompute"], actions: [] },
+  cloud: { lead: ["cloudModels"], trail: ["cloudCompute"], actions: [] },
   projects: { lead: ["cloudEnvironments"], trail: [], actions: [] },
   computerUse: { lead: ["computerUse"], trail: [], actions: [] },
   models: { lead: ["models"], trail: [], actions: [] },
@@ -131,24 +151,38 @@ export const PHASE1_CARDS: Readonly<
   notifications: { lead: [], trail: [], actions: [] },
   keyboard: { lead: [], trail: [], actions: ["keyboard"] },
   mobile: { lead: [], trail: ["mobile"], actions: [] },
-  developer: { lead: ["developerTokens", "keys"], trail: ["advancedInfo", "advancedActions"], actions: [] },
+  // Configuration is one row (the settings file's path, Show in Finder and Open; HostCards
+  // AdvancedInfo), so the separate Open card (advancedActions) is not drawn here (Leo 2026-12-08).
+  developer: { lead: ["developerTokens", "keys"], trail: ["advancedInfo"], actions: [] },
   devices: { lead: ["devices"], trail: ["tailnet"], actions: [] },
   import: { lead: ["importSuggestions"], trail: [], actions: [] },
   privacy: { lead: [], trail: ["sharedLinks"], actions: [] },
 };
 
+/** Whether a parent setting's value meets `spec` (a conditional row's or a section's visibleWhen). */
+export function phase1ConditionMet(spec: Phase1ConditionalSpec, value: unknown): boolean {
+  if (spec.notEquals !== undefined) {
+    return value !== undefined && value !== null && value !== spec.notEquals;
+  }
+  if (spec.equals === true) return value !== false;
+  if (spec.equals !== undefined) return value === spec.equals;
+  return value !== false;
+}
+
+/** Whether a section with `visibleWhen` is drawn: only for exactly the value it names, so a setting
+ * this build does not have (Internal Developer Mode in a Release build) keeps the section hidden. */
+export function phase1SectionVisible(spec: Phase1ConditionalSpec | undefined, value: unknown): boolean {
+  if (!spec) return true;
+  if (spec.equals !== undefined) return value === spec.equals;
+  if (spec.notEquals !== undefined) return value !== undefined && value !== null && value !== spec.notEquals;
+  return value === true;
+}
+
 const conditionalMap: Record<string, { parent: string; active: (value: unknown) => boolean }> = {};
 for (const [key, spec] of Object.entries(PHASE1_LAYOUT.conditionals ?? {})) {
   conditionalMap[key] = {
     parent: spec.parent,
-    active: (value: unknown) => {
-      if (spec.notEquals !== undefined) {
-        return value !== undefined && value !== null && value !== spec.notEquals;
-      }
-      if (spec.equals === true) return value !== false;
-      if (spec.equals !== undefined) return value === spec.equals;
-      return value !== false;
-    },
+    active: (value: unknown) => phase1ConditionMet(spec, value),
   };
 }
 

@@ -120,6 +120,8 @@ export type ComposerBoxProps = {
   /// The box's first children: menus anchored to the field (the `/` and `@` lists, which draw out of
   /// the box's glass, backdropLayer.tsx) and hidden inputs.
   top?: React.ReactNode;
+  /// Fused full-width top strip inside the composer card (e.g. UnsignedTopStrip).
+  topBanner?: React.ReactNode;
   /// What a press on the card around the text focuses; unset, the prompt.
   onCardPress?(): void;
   /// The button row's leading control (+) and anything before it.
@@ -193,6 +195,7 @@ export function ComposerBox({
   fieldOverlay,
   vimMode,
   top,
+  topBanner,
   onCardPress,
   leading,
   chips,
@@ -499,10 +502,12 @@ export function ComposerBox({
         data-attach-size={experimentArm(attachStripSize)}
         data-composer-v2={composerV2}
         data-has-text={hasText ? "true" : undefined}
+        data-unsigned-strip={topBanner ? "" : undefined}
         // Where +, the mic and Send stand as the prompt grows (composerControlsAnchor.experiment.ts).
         data-controls-anchor={experimentArm(composerControlsAnchor)}
         onMouseDown={focusFromCard}
       >
+        {topBanner}
         <ComposerListAnchor box={boxElement}>{top}</ComposerListAnchor>
         <AttachmentStrip
           attachments={attachmentView === "inline" ? attachments.filter((chip) => !placed.has(chip.id)) : attachments}

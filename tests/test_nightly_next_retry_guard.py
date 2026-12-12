@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
+# guard-inputs: .github/workflows/nightly.yml
 from __future__ import annotations
 
 import datetime as dt
 import importlib.util
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
+
+
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from test_nightly_trusted_routing import evaluate  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +52,35 @@ def signing_job():
 
 
 class NightlyNextRetryGuardTest(unittest.TestCase):
+    def test_workflow_skips_recovery_when_resolver_confirms_publication(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+        condition = parse_expression(workflow["jobs"]["retry-nightly-next"]["if"])
+        published = "needs.resolve-nightly-cmux-tui-client.outputs.already_published"
+        split_publish = "needs.publish-nightly.result"
+        one_job = "needs.nightly-next-one.result"
+        for attempt in ("1", "2"):
+            context = {
+                "needs.runner-preflight.result": "success",
+                "github.ref": "refs/heads/nightly-next",
+                "github.event_name": "workflow_dispatch",
+                "inputs.nightly_next_loop_retry": attempt,
+                "needs.decide.outputs.push_like": "true",
+                "needs.decide.outputs.track": "nightly-next",
+                "needs.decide.outputs.should_build": "true",
+                "needs.decide.outputs.should_publish": "true",
+                split_publish: "skipped",
+                one_job: "skipped",
+            }
+            with self.subTest(attempt=attempt, publication="confirmed"):
+                self.assertFalse(evaluate(condition, {**context, published: "true"}))
+            for failed_job in (split_publish, one_job):
+                with self.subTest(attempt=attempt, failed_job=failed_job):
+                    self.assertTrue(evaluate(condition, {**context, failed_job: "failure"}))
+                    self.assertFalse(evaluate(condition, {**context, failed_job: "failure",
+                                                          "needs.decide.outputs.push_like": "false"}))
+                    self.assertFalse(evaluate(condition, {**context, failed_job: "failure",
+                                                          published: "true"}))
+
     def test_active_same_source_push_covers_retry(self):
         with patch.object(guard, "api", side_effect=[
             {"workflow_runs": [PUSH]}, {"jobs": [signing_job()]},

@@ -1,6 +1,7 @@
 import CmuxNextDesign
 import Observation
 import SwiftUI
+import CmuxNextCompat
 
 @Observable
 final class BookmarkEditModel {
@@ -27,6 +28,7 @@ struct BookmarkEditView: View {
     @Bindable var model: BookmarkEditModel
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space4) {
             Text(model.isNew ? BookmarkStrings.added : BookmarkStrings.editTitle)
                 .font(Font(Typography.bodyEmphasized))

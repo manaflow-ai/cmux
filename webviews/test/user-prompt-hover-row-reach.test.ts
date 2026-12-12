@@ -70,7 +70,11 @@ await requireBrowserLane("user-prompt-hover-row-reach.test.ts", async () => {
     if (await probeEngineOrSkip(FILE, engine[0], engine[1])) engines.push(engine);
 
   const cases: { name: string; texts: string[]; steer: boolean }[] = [
-    { name: "two prompts", texts: ["do u see all the stuff on the left", "on the right, in this workspace"], steer: false },
+    {
+      name: "two prompts",
+      texts: ["do u see all the stuff on the left", "on the right, in this workspace"],
+      steer: false,
+    },
     {
       name: "three prompts",
       // A wide first bubble: the pointer leaves it far left of the action row.
@@ -81,7 +85,11 @@ await requireBrowserLane("user-prompt-hover-row-reach.test.ts", async () => {
       ],
       steer: false,
     },
-    { name: "prompt and two steers", texts: ["Fix the session list ordering", "newest first", "and keep pinned ones on top"], steer: true },
+    {
+      name: "prompt and two steers",
+      texts: ["Fix the session list ordering", "newest first", "and keep pinned ones on top"],
+      steer: true,
+    },
   ];
 
   for (const [name, engine] of engines)
@@ -96,8 +104,8 @@ await requireBrowserLane("user-prompt-hover-row-reach.test.ts", async () => {
         });
         try {
           // The clipboard keeps what a copy wrote, to read which message went.
-          const page = await pane.open({ width: 1100, height: 900 }, (page) =>
-            page.addInitScript(() => {
+          const page = await pane.open({ width: 1100, height: 900 }, async (page) => {
+            await page.addInitScript(() => {
               const clipboard = {
                 async write(items: ClipboardItem[]) {
                   const text = await (await items[0]!.getType("text/plain")).text();
@@ -109,8 +117,8 @@ await requireBrowserLane("user-prompt-hover-row-reach.test.ts", async () => {
               };
               (window as unknown as { __copied: string[] }).__copied = [];
               Object.defineProperty(navigator, "clipboard", { value: clipboard, configurable: true });
-            }),
-          );
+            });
+          });
           const users = page.locator(".cv-user");
           const total = await users.count();
           // The seeded first turn's prompt, then the run.
@@ -122,7 +130,13 @@ await requireBrowserLane("user-prompt-hover-row-reach.test.ts", async () => {
             const count = await buttons.count();
             expect(count).toBeGreaterThan(0);
             // From the bubble's right end and from its left end (a wide bubble's is far left of the row).
-            for (const [at, side] of [...Array(count).keys()].flatMap((at) => [[at, "right"], [at, "left"]] as const)) {
+            for (const [at, side] of [...Array(count).keys()].flatMap(
+              (at) =>
+                [
+                  [at, "right"],
+                  [at, "left"],
+                ] as const,
+            )) {
               await page.mouse.move(2, 2);
               const bubble = (await user.locator(".cv-user__bubble").boundingBox())!;
               const from = {
@@ -174,7 +188,9 @@ await requireBrowserLane("user-prompt-hover-row-reach.test.ts", async () => {
           };
           const shown = () =>
             page.evaluate(() =>
-              [...document.querySelectorAll(".cv-user__actions")].map((row) => Number(getComputedStyle(row).opacity) > 0.99),
+              [...document.querySelectorAll(".cv-user__actions")].map(
+                (row) => Number(getComputedStyle(row).opacity) > 0.99,
+              ),
             );
           const last = total - 1;
           await clickCopy(last);

@@ -355,6 +355,35 @@ fn a_launch_seats_32_chats_per_server_and_a_chat_goes_back_to_its_own() {
 }
 
 #[test]
+fn a_launch_accepts_the_last_pool_seat_then_refuses_the_next_chat() {
+    let _alone = SEATS_AND_SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("h");
+    let first = shard_socket(&home, 501, "capacity", 0);
+    let seat_dir = first.parent().unwrap();
+    private_dir(seat_dir).unwrap();
+    let total = MAX_SHARDS * SHARD_CHATS;
+    let mut locks = Vec::with_capacity(total - 1);
+    for shard in 0..MAX_SHARDS {
+        for slot in 0..SHARD_CHATS {
+            if shard == MAX_SHARDS - 1 && slot == SHARD_CHATS - 1 {
+                continue;
+            }
+            let path = seat_dir.join(format!("capacity-{shard}.seat{slot}"));
+            locks.push(try_lock(&path).unwrap().unwrap());
+        }
+    }
+
+    let last = take_seat(&home, 501, "capacity", Some("last")).unwrap();
+    assert_eq!(last.shard, MAX_SHARDS - 1);
+    let refused = match take_seat(&home, 501, "capacity", Some("overflow")) {
+        Ok(_) => panic!("the pool admitted a chat past its capacity"),
+        Err(error) => error,
+    };
+    assert!(refused.to_string().contains("all 128 shared Codex app-servers"), "{refused}");
+}
+
+#[test]
 fn an_upgraded_codex_is_another_server() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("codex");
@@ -500,7 +529,7 @@ fn a_chats_marks_are_its_own_whatever_the_list_says() {
         ("CMUX_WORKSPACE_ID", "ws"),
     ]));
     assert_eq!(split.server, env(&[("CODEX_HOME", "/h/.codex")]));
-    for mark in crate::daemon::STARTER_SESSION_MARKS {
+    for mark in crate::starter_session_marks::STARTER_SESSION_MARKS {
         assert!(chats_own(mark) && split.thread.contains_key(mark), "{mark}");
     }
     assert_eq!(split.thread.get("CMUX_WORKSPACE_ID").map(String::as_str), Some("ws"));

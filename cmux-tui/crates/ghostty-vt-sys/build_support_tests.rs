@@ -1,5 +1,16 @@
 use super::*;
 
+#[test]
+fn invalid_exe_names_the_cache_entry_to_drop() {
+    let log = "install\n  error: failed to spawn and capture stdio from ./.zig-cache/o/8d719d58a49b543ace71646317b09a2e/translate-c: InvalidExe\n  failed command: ./.zig-cache/o/8d719d58a49b543ace71646317b09a2e/translate-c -o=x\n";
+    assert_eq!(
+        invalid_exe_cache_entries(log),
+        vec![".zig-cache/o/8d719d58a49b543ace71646317b09a2e".to_string()]
+    );
+    assert!(invalid_exe_cache_entries("error: failed to spawn and capture stdio from ./.zig-cache/o/ab/x: FileNotFound").is_empty());
+    assert!(invalid_exe_cache_entries("error: failed to spawn and capture stdio from ./../o/ab/x: InvalidExe").is_empty());
+}
+
 fn scratch_tree(name: &str, files: &[&str]) -> PathBuf {
     let root = std::env::temp_dir().join(format!("ghostty-vt-sys-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -400,4 +411,14 @@ fn vt_cache_key_names_every_input_but_not_the_checkout_path() {
         assert_ne!(vt_cache_dir_name(&base), vt_cache_dir_name(&other));
     }
     assert_eq!(vt_cache_dir_name(&base).len(), 16);
+}
+
+#[test]
+fn vt_shared_tool_is_off_or_named() {
+    assert_eq!(vt_shared_tool(Some("off")), None);
+    assert_eq!(vt_shared_tool(Some("0")), None);
+    assert_eq!(
+        vt_shared_tool(Some("/opt/x/cmux-artifact")).as_deref(),
+        Some("/opt/x/cmux-artifact")
+    );
 }

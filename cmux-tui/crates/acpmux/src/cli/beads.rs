@@ -6,8 +6,8 @@ use anyhow::Result;
 use clap::Subcommand;
 use serde_json::{Map, Value, json};
 
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 
 #[derive(Subcommand)]

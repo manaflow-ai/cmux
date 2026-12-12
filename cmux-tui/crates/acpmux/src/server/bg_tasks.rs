@@ -1,6 +1,6 @@
 //! The background-task methods (`hub/bg_tasks.rs`, docs/hibernation.md):
 //! `_acpmux/bg/start {sessionId, command, cwd?, description?, notify?}`, `_acpmux/bg/list {sessionId, running?, ids?}`,
-//! `_acpmux/bg/output {sessionId, id, fromByte?, maxBytes?}` and `_acpmux/bg/stop {sessionId, id}`.
+//! `_acpmux/bg/output {sessionId, id, fromByte?, maxBytes?, waitMs?}` and `_acpmux/bg/stop {sessionId, id}`.
 //! The agent's list and stop also take `callerSubagent` (set by its MCP server), and `all` or
 //! `force_other_owner`: see `handle`.
 //!
@@ -51,7 +51,12 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
             .map(Some)
             .ok_or_else(|| RpcError::invalid_params(format!("{k} must be a byte count"))),
     };
-    let id = || str_param(params, "id").ok_or_else(|| RpcError::invalid_params("id is required"));
+    // `bg:…` (the reference a chat prints) names the same task as `bg-…`.
+    let id = || {
+        str_param(params, "id")
+            .map(crate::bg_hook::task_id_from_ref)
+            .ok_or_else(|| RpcError::invalid_params("id is required"))
+    };
     // Who of the chat's agent calls (`caller_of`): a subagent, the lead, or a caller no one can
     // tell (a Codex thread whose lead is not proven), which never counts as the lead.
     let own_agent = conn.caller() == Some(session.id.as_str());
@@ -72,6 +77,23 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
         method::MUX_BG_START => {
             let command = str_param(params, "command")
                 .ok_or_else(|| RpcError::invalid_params("command is required"))?;
+            let timeout_seconds = params
+                .get("timeoutSeconds")
+                .filter(|value| !value.is_null())
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .filter(|seconds| {
+                            *seconds > 0 && *seconds <= crate::bg_run::MAX_TIMEOUT_SECONDS
+                        })
+                        .ok_or_else(|| {
+                            RpcError::invalid_params(format!(
+                                "timeoutSeconds must be a positive whole number up to {}",
+                                crate::bg_run::MAX_TIMEOUT_SECONDS
+                            ))
+                        })
+                })
+                .transpose()?;
             let cwd = str_param(params, "cwd").filter(|c| !c.is_empty()).map(Into::into);
             let description = str_param(params, "description").map(str::to_owned);
             // Off unless asked: the `acpmux` MCP server's `bg_start` asks by default.
@@ -103,6 +125,7 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
                 caller.subagent(),
                 tool_call,
                 class,
+                timeout_seconds,
             )
             .await
         }
@@ -113,9 +136,19 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
         // is told it (`hub::Hub::bg_output_as`); `all` reads no wider, so it takes no part.
         method::MUX_BG_OUTPUT => {
             let scope = output_scope(&caller, own_agent);
-            hub.bg_output_as(&session, id()?, byte("fromByte")?, byte("maxBytes")?, &scope)
+            let (id, from, max) = (id()?, byte("fromByte")?, byte("maxBytes")?);
+            let id = id.as_str();
+            if let Some(wait) = params.get("waitMs").filter(|v| !v.is_null()) {
+                let wait_ms = wait.as_u64().filter(|ms| *ms > 0).ok_or_else(|| {
+                    RpcError::invalid_params("waitMs must be a positive duration in milliseconds")
+                })?;
+                let bound = std::time::Duration::from_millis(wait_ms)
+                    .min(crate::acpmux_mcp::bg::TASK_WAIT_MAX);
+                hub.bg_wait_for_output(&session, id, bound).await?;
+            }
+            hub.bg_output_as(&session, id, from, max, &scope)
         }
-        _ => hub.bg_stop_as(&session, id()?, &scope("force_other_owner")?).await,
+        _ => hub.bg_stop_as(&session, &id()?, &scope("force_other_owner")?).await,
     }
 }
 
@@ -207,7 +240,9 @@ fn list_filter(params: &Value) -> Result<BgListFilter, RpcError> {
         None => None,
         Some(v) => Some(
             v.as_array()
-                .and_then(|a| a.iter().map(|i| i.as_str().map(str::to_owned)).collect())
+                .and_then(|a| {
+                    a.iter().map(|i| i.as_str().map(crate::bg_hook::task_id_from_ref)).collect()
+                })
                 .ok_or_else(|| RpcError::invalid_params("ids must be a list of task ids"))?,
         ),
     };
@@ -217,7 +252,7 @@ fn list_filter(params: &Value) -> Result<BgListFilter, RpcError> {
 fn caller_subagent(params: &Value) -> Option<Value> {
     let sub = params.get("callerSubagent")?;
     let word = |key: &str| {
-        sub.get(key).and_then(Value::as_str).filter(|w| crate::cli::sender::subagent_word(w))
+        sub.get(key).and_then(Value::as_str).filter(|w| crate::sender::subagent_word(w))
     };
     Some(json!({"id": word("id")?, "type": word("type")?}))
 }

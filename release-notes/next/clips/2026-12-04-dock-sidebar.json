@@ -1,0 +1,38 @@
+{
+  "caption": "Press ⌥⌘B (View > Toggle Right Dock) to open and close the Dock on the right of the window.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "Open the right dock",
+      "cmux": [
+        "window",
+        "toggle-dock-right"
+      ],
+      "wait": 2,
+      "clip": true
+    },
+    {
+      "title": "Close the right dock",
+      "cmux": [
+        "window",
+        "toggle-dock-right"
+      ],
+      "wait": 1.5,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [
+    0.45,
+    0.0,
+    0.55,
+    1.0
+  ]
+}

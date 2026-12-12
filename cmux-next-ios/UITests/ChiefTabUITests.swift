@@ -18,13 +18,12 @@ final class ChiefTabUITests: XCTestCase {
     func testFirstTabIsChiefAndHomeIsGone() {
         let app = launch()
         defer { app.terminate() }
-        let bar = app.tabBars.firstMatch
-        XCTAssertTrue(bar.waitForExistence(timeout: 30), "the tab bar\n\(app.debugDescription)")
-        let first = bar.buttons.element(boundBy: 0)
-        XCTAssertTrue(first.waitForExistence(timeout: 10), "the first tab button\n\(app.debugDescription)")
+        guard let bar = waitForRootTabBar(app, timeout: 30), let first = bar.buttons.first else {
+            return XCTFail("the tab bar and its first button\n\(app.debugDescription)")
+        }
         XCTAssertEqual(first.label, "Chief", "the first tab is Chief")
-        XCTAssertTrue(bar.buttons["Chief"].isSelected, "a launch with no tab named shows the Chief tab")
-        XCTAssertFalse(bar.buttons["Home"].exists, "no Home tab")
+        XCTAssertTrue(bar.button("Chief")?.isSelected == true, "a launch with no tab named shows the Chief tab")
+        XCTAssertNil(bar.button("Home"), "no Home tab")
         attach(app, "chief-tab-bar")
     }
 
@@ -38,7 +37,7 @@ final class ChiefTabUITests: XCTestCase {
                       "the main Chief's message box\n\(app.debugDescription)")
         XCTAssertTrue(app.descendants(matching: .any)["chief.teams"].firstMatch.waitForExistence(timeout: 10),
                       "the Chief tab's root (its Teams button)\n\(app.debugDescription)")
-        XCTAssertTrue(app.tabBars.firstMatch.exists, "the root keeps the tab bar")
+        XCTAssertNotNil(rootTabBar(app), "the root keeps the tab bar; \(geometry(app))")
         pause(1)
         attach(app, "chief-launch-no-tab")
         assertMessageBoxClearsTheTabBar(app)
@@ -127,9 +126,7 @@ final class ChiefTabUITests: XCTestCase {
         let setUp = app.buttons["chief.noMac.setUp"].firstMatch
         XCTAssertTrue(setUp.waitForExistence(timeout: 5), "the toast's Set Up\n\(app.debugDescription)")
         setUp.tap()
-        let workspaces = app.tabBars.buttons["Workspaces"]
-        let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: workspaces)
-        wait(for: [selected], timeout: 10)
+        XCTAssertTrue(waitForSelectedTab(app, "Workspaces", timeout: 10), "Set Up selects the Workspaces tab; \(geometry(app))")
         pause(1)
         attach(app, "chief-no-mac-set-up-workspaces")
     }
@@ -152,9 +149,9 @@ final class ChiefTabUITests: XCTestCase {
         let teams = app.buttons["chief.teams"].firstMatch
         let more = app.buttons["conversation.header.trailing"].firstMatch
         XCTAssertTrue(teams.exists && more.exists, "the header's two circles\n\(app.debugDescription)")
-        // The plain circle puts its glyph's button 2 pt in from the circle, at the same margin as the "…" circle.
-        XCTAssertEqual(teams.frame.minX - 2, app.frame.width - more.frame.maxX, accuracy: 0.75,
-                       "the Teams circle is the plain one (\(teams.frame), \(more.frame))")
+        // Both are the navigation bar's items (the system bar carries them, so a push morphs them), on
+        // the bar's side margins.
+        assertHeaderCirclesSitOnTheirMargins(app, leading: teams.frame, trailing: more.frame)
         assertMessageBoxClearsTheTabBar(app)
     }
 
@@ -168,7 +165,7 @@ final class ChiefTabUITests: XCTestCase {
                       "the empty Chief's message box\n\(app.debugDescription)")
         pause(3)
         XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard nobody asked for\n\(app.debugDescription)")
-        XCTAssertTrue(app.tabBars.firstMatch.buttons["Workspaces"].isHittable, "the tab bar stays usable")
+        XCTAssertTrue(tabElement(app, "Workspaces").isHittable, "the tab bar stays usable; \(geometry(app))")
         XCTAssertEqual(app.buttons["conversation.header.name"].firstMatch.label, "Chief", "the header names Chief")
         attach(app, "chief-empty")
         assertMessageBoxClearsTheTabBar(app)
@@ -310,16 +307,18 @@ final class ChiefTabUITests: XCTestCase {
     @MainActor
     private func assertMessageBoxClearsTheTabBar(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let plus = app.buttons["conversation.composer.plus"].firstMatch
-        let bar = app.tabBars.firstMatch
-        XCTAssertTrue(plus.exists && bar.exists, "the message box and the tab bar\n\(app.debugDescription)", file: file, line: line)
-        let buttons = bar.buttons.allElementsBoundByIndex.filter(\.exists).map(\.frame)
+        guard plus.exists, let bar = rootTabBar(app) else {
+            XCTFail("the message box and the tab bar; \(geometry(app))\n\(app.debugDescription)", file: file, line: line)
+            return
+        }
+        let buttons = bar.buttons.filter(\.exists).map(\.frame)
         guard bar.frame.width >= bar.frame.height else {
-            // A side bar: no control of the message box under its buttons.
-            let glass = buttons.reduce(CGRect.null) { $0.union($1) }
+            // A side bar: no control of the message box under the bar or its buttons.
+            let glass = buttons.reduce(bar.frame) { $0.union($1) }
             let field = app.textViews["conversation.composer.text"].firstMatch
             for (name, control) in [("the + button", plus), ("the message field", field)] {
                 XCTAssertFalse(control.frame.intersects(glass),
-                               "\(name) (\(control.frame)) is clear of the side tab bar's buttons (\(glass)); \(geometry(app))",
+                               "\(name) (\(control.frame)) is clear of the side tab bar (\(glass)); \(geometry(app))",
                                file: file, line: line)
             }
             return
@@ -346,25 +345,88 @@ final class ChiefTabUITests: XCTestCase {
                           "\(name) (\(control.frame)) lies inside the window (\(window)); \(geometry(app))", file: file, line: line)
             XCTAssertTrue(control.isHittable, "\(name) takes a tap; \(geometry(app))", file: file, line: line)
         }
-        if app.tabBars.firstMatch.exists {
-            assertMessageBoxClearsTheTabBar(app, file: file, line: line)
-            return
-        }
-        // iPhone Duo's side bar is no tab bar to the accessibility tree: the shell's probe reads its
-        // frame from UIKit, and neither control of the message box may sit under it.
-        guard let bar = shellTabBarFrame(app) else {
-            XCTFail("no tab bar and no tab bar probe; \(geometry(app))", file: file, line: line)
-            return
-        }
-        for (name, control) in [("the message field", app.textViews["conversation.composer.text"].firstMatch),
-                                ("the + button", app.buttons["conversation.composer.plus"].firstMatch)] {
-            XCTAssertFalse(control.frame.intersects(bar), "\(name) (\(control.frame)) is clear of the tab bar (\(bar)); \(geometry(app))",
-                           file: file, line: line)
-        }
+        assertMessageBoxClearsTheTabBar(app, file: file, line: line)
     }
 
-    /// The root tab bar's frame in the window, as the shell's probe reads it from UIKit
-    /// (`shell.tabbar.probe`, "drawn ... frame=(x,y,w,h)"), while it is drawn.
+    // MARK: The root tab bar, along the bottom or down a side
+
+    /// The root tab bar as the tests read it: XCUITest's tab bar where there is one (every
+    /// iPhone's bar along the bottom). iPhone Duo's displays put a side bar down the trailing
+    /// edge that is no tab bar to the accessibility tree: there the shell's probe gives its frame
+    /// from UIKit (`shell.tabbar.probe`), and its buttons are the app's buttons inside that frame,
+    /// top to bottom.
+    private struct RootTabBar {
+        let frame: CGRect
+        let buttons: [XCUIElement]
+
+        @MainActor
+        func button(_ label: String) -> XCUIElement? { buttons.first { $0.label == label } }
+    }
+
+    /// The root tab bar now, or nil while none is drawn.
+    @MainActor
+    private func rootTabBar(_ app: XCUIApplication) -> RootTabBar? {
+        let bar = app.tabBars.firstMatch
+        if bar.exists {
+            return RootTabBar(frame: bar.frame, buttons: bar.buttons.allElementsBoundByIndex.filter(\.exists))
+        }
+        guard let frame = shellTabBarFrame(app), let tree = try? app.snapshot() else { return nil }
+        var inside: [(label: String, identifier: String, frame: CGRect)] = []
+        var stack = [tree]
+        while let node = stack.popLast() {
+            if node.elementType == .button, frame.contains(CGPoint(x: node.frame.midX, y: node.frame.midY)) {
+                inside.append((node.label, node.identifier, node.frame))
+            }
+            stack += node.children
+        }
+        let buttons = inside.sorted { $0.frame.minY < $1.frame.minY }.map { found -> XCUIElement in
+            // By label: the side bar laid out again (the device turned) gives its buttons their
+            // identifiers a moment later, so the identifier in `tree` may already be another one.
+            let matches = app.buttons.matching(NSPredicate(format: "label == %@", found.label))
+            // The one in the bar, should the label name another button too (the header's "Chief").
+            // `snapshot()` throws for a button gone since the count, where reading `frame` fails the test.
+            for index in 0..<matches.count {
+                let element = matches.element(boundBy: index)
+                guard let shot = try? element.snapshot(),
+                      frame.contains(CGPoint(x: shot.frame.midX, y: shot.frame.midY)) else { continue }
+                if shot.identifier.isEmpty { return element }
+                return app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == %@", found.label, shot.identifier)).firstMatch
+            }
+            return matches.firstMatch
+        }
+        return RootTabBar(frame: frame, buttons: buttons)
+    }
+
+    /// The root tab bar once it is drawn with its buttons, or nil after `timeout`.
+    @MainActor
+    private func waitForRootTabBar(_ app: XCUIApplication, timeout: TimeInterval) -> RootTabBar? {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if let bar = rootTabBar(app), !bar.buttons.isEmpty { return bar }
+            pause(0.25)
+        } while Date() < deadline
+        return nil
+    }
+
+    /// Whether the root tab bar's `label` button is the selected one within `timeout`.
+    @MainActor
+    private func waitForSelectedTab(_ app: XCUIApplication, _ label: String, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if rootTabBar(app)?.button(label)?.isSelected == true { return true }
+            pause(0.25)
+        } while Date() < deadline
+        return false
+    }
+
+    /// The root tab bar's `label` button, on a bar along the bottom or a side bar.
+    @MainActor
+    private func tabElement(_ app: XCUIApplication, _ label: String) -> XCUIElement {
+        rootTabBar(app)?.button(label) ?? app.tabBars.buttons[label].firstMatch
+    }
+
+    /// The root tab bar's frame in the app's coordinates, as the shell's probe reads it from UIKit
+    /// (`shell.tabbar.probe`, "drawn ... frame=(x,y,w,h)" in the window), while it is drawn.
     @MainActor
     private func shellTabBarFrame(_ app: XCUIApplication) -> CGRect? {
         let probe = app.descendants(matching: .any)["shell.tabbar.probe"].firstMatch
@@ -372,7 +434,40 @@ final class ChiefTabUITests: XCTestCase {
               let open = value.range(of: "frame=("), let close = value[open.upperBound...].firstIndex(of: ")") else { return nil }
         let numbers = value[open.upperBound..<close].split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
         guard numbers.count == 4 else { return nil }
-        return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+        let window = app.windows.firstMatch.frame
+        return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]).offsetBy(dx: window.minX, dy: window.minY)
+    }
+
+    // MARK: The header's circles
+
+    /// The header's two circles sit on its side margins, as a navigation bar's items do: the side
+    /// with the smaller safe inset shows the plain margin (16 pt or more), and the other side sits on
+    /// that margin or its own safe inset, whichever is wider. iPhone Duo's side bar is an 84 pt safe
+    /// inset on the trailing side, so there the "\u{2026}" circle sits 84 pt in and the Teams circle on
+    /// the plain margin; an iPhone in portrait has the same margin on both sides.
+    @MainActor
+    private func assertHeaderCirclesSitOnTheirMargins(_ app: XCUIApplication, leading: CGRect, trailing: CGRect,
+                                                      file: StaticString = #filePath, line: UInt = #line) {
+        let window = app.windows.firstMatch.frame
+        let leadingMargin = leading.minX - window.minX, trailingMargin = window.maxX - trailing.maxX
+        let safe = rootSideInsets(app) ?? (left: 0, right: 0)
+        let (plain, other, otherSafe) = safe.left <= safe.right
+            ? (leadingMargin, trailingMargin, safe.right) : (trailingMargin, leadingMargin, safe.left)
+        let frames = "Teams \(leading), \u{2026} \(trailing), window \(window), safe \(safe)"
+        XCTAssertGreaterThanOrEqual(plain, 16, "the plain margin is never under 16 pt (\(frames))", file: file, line: line)
+        XCTAssertEqual(other, max(plain, otherSafe), accuracy: 0.75,
+                       "the other circle sits on the plain margin or its side's safe inset (\(frames))", file: file, line: line)
+    }
+
+    /// The root's left and right safe insets, as the root's probe measured them
+    /// (`chief.root.tabBarClearance`, "safe=top,left,bottom,right").
+    @MainActor
+    private func rootSideInsets(_ app: XCUIApplication) -> (left: CGFloat, right: CGFloat)? {
+        let probe = app.descendants(matching: .any)["chief.root.tabBarClearance"].firstMatch
+        guard probe.exists, let value = probe.value as? String, let start = value.range(of: "safe=") else { return nil }
+        let numbers = value[start.upperBound...].prefix { $0 != " " }.split(separator: ",").compactMap { Double($0) }
+        guard numbers.count == 4 else { return nil }
+        return (left: CGFloat(numbers[1]), right: CGFloat(numbers[3]))
     }
 
     /// What the root and the shell measured, and the frames a test judges, in one line.
@@ -380,14 +475,14 @@ final class ChiefTabUITests: XCTestCase {
     private func geometry(_ app: XCUIApplication) -> String {
         let probe = app.descendants(matching: .any)["chief.root.tabBarClearance"].firstMatch
         let shell = app.descendants(matching: .any)["shell.tabbar.probe"].firstMatch
-        let bar = app.tabBars.firstMatch
-        let buttons = bar.exists ? bar.buttons.allElementsBoundByIndex.filter(\.exists).map { "\($0.label)=\($0.frame)" } : []
+        let bar = rootTabBar(app)
+        let buttons = bar?.buttons.filter(\.exists).map { "\($0.label)=\($0.frame)" } ?? []
         let field = app.textViews["conversation.composer.text"].firstMatch
         let plus = app.buttons["conversation.composer.plus"].firstMatch
         return "window=\(app.windows.firstMatch.frame) "
             + "root=[\(probe.exists ? (probe.value as? String ?? "-") : "no probe")] "
             + "shell=[\(shell.exists ? (shell.value as? String ?? "-") : "no probe")] "
-            + "tabBar=\(bar.exists ? "\(bar.frame)" : "none") buttons=\(buttons) "
+            + "tabBar=\(bar.map { "\($0.frame)" } ?? "none") buttons=\(buttons) "
             + "field=\(field.exists ? "\(field.frame)" : "none") plus=\(plus.exists ? "\(plus.frame)" : "none") "
             + "device=\(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "-")"
     }

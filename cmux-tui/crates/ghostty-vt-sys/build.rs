@@ -155,10 +155,14 @@ fn main() {
         let key = build_support::vt_cache_key(&tree, &version_of(&zig)?, &target, &args);
         Some((root.join(build_support::vt_cache_dir_name(&key)), key))
     });
+    println!("cargo:rerun-if-env-changed=CMUX_GHOSTTY_VT_SHARED");
+    let shared = build_support::vt_shared_tool(env::var("CMUX_GHOSTTY_VT_SHARED").ok().as_deref());
     if let Some((entry, key)) = &vt_cache
-        && vt_cache_restore(entry, key, &prefix)
+        && (vt_cache_restore(entry, key, &prefix, &target)
+            || (shared.as_deref().is_some_and(|tool| vt_shared_fetch(tool, entry, key))
+                && vt_cache_restore(entry, key, &prefix, &target)))
     {
-        println!("cargo:warning=libghostty-vt from the host cache {}", entry.display());
+        println!("cargo:warning=libghostty-vt from the cache {}", entry.display());
         finish_link(&prefix, &target);
         generate_bindings(&ghostty_dir, &out_dir);
         return;
@@ -169,9 +173,36 @@ fn main() {
         &manifest_dir.join(build_support::ZIG_PACKAGE_LOCK),
         mirror_only,
     );
-    let status = command.arg("--prefix").arg(&prefix).status().unwrap_or_else(|e| {
-        panic!("failed to run `{zig} build` in {}: {e}", ghostty_dir.display())
-    });
+    command.arg("--prefix").arg(&prefix);
+    let run = |command: &mut Command| {
+        let out = command.output().unwrap_or_else(|e| {
+            panic!("failed to run `{zig} build` in {}: {e}", ghostty_dir.display())
+        });
+        eprint!("{}", String::from_utf8_lossy(&out.stderr));
+        out
+    };
+    let mut out = run(&mut command);
+    // `failed to spawn and capture stdio from ./.zig-cache/o/<hash>/translate-c: InvalidExe`
+    // (ENOEXEC) is a cache entry whose executable is not a whole binary (a concurrent build on
+    // the same pool checkout, or an entry restored half-written): it fails the same way on every
+    // rerun of that entry, and cost a PR a full land cycle (PR 81002, job 55a8367ab233f76235bf9ab9).
+    // Drop the named entry once and let zig rebuild it.
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let broken = build_support::invalid_exe_cache_entries(&stderr);
+        if !broken.is_empty() {
+            for rel in &broken {
+                let entry = ghostty_dir.join(rel);
+                println!(
+                    "cargo:warning=zig spawn of a cached tool failed with InvalidExe; dropping {} and retrying",
+                    entry.display()
+                );
+                let _ = std::fs::remove_dir_all(&entry);
+            }
+            out = run(&mut command);
+        }
+    }
+    let status = out.status;
     if !status.success() {
         if mirror_only {
             panic!(
@@ -183,8 +214,11 @@ fn main() {
         }
         panic!("zig build of libghostty-vt failed with {status}");
     }
-    if let Some((entry, key)) = &vt_cache {
-        vt_cache_store(entry, key, &prefix);
+    if let Some((entry, key)) = &vt_cache
+        && vt_cache_store(entry, key, &prefix, &target)
+        && let Some(tool) = shared.as_deref()
+    {
+        vt_shared_publish(tool, entry);
     }
     finish_link(&prefix, &target);
     generate_bindings(&ghostty_dir, &out_dir);
@@ -329,15 +363,35 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The static archive `finish_link` links from a prefix's `lib`: zig installs it as
+/// `ghostty-vt-static.lib` on Windows and `libghostty-vt.a` elsewhere.
+fn vt_static_lib(target: &str) -> &'static str {
+    if target.contains("windows") { "ghostty-vt-static.lib" } else { "libghostty-vt.a" }
+}
+
 /// Copies a cached prefix whose recorded key matches into `prefix`; false on any miss or error.
-fn vt_cache_restore(entry: &Path, key: &str, prefix: &Path) -> bool {
+/// An entry with the right key but no static archive is dropped, so zig builds and stores a whole
+/// one: restoring it linked nothing (`could not find native static library ghostty-vt`, cmux-tui
+/// artifacts run 48850278435's daemon tests), and every later build on that host failed the same way.
+fn vt_cache_restore(entry: &Path, key: &str, prefix: &Path, target: &str) -> bool {
     if std::fs::read_to_string(entry.join(build_support::VT_CACHE_KEY_FILE)).ok().as_deref()
         != Some(key)
     {
         return false;
     }
+    if !entry.join("prefix/lib").join(vt_static_lib(target)).is_file() {
+        println!(
+            "cargo:warning=libghostty-vt cache entry {} has no {}; dropping it and building",
+            entry.display(),
+            vt_static_lib(target)
+        );
+        let _ = std::fs::remove_dir_all(entry);
+        return false;
+    }
     let _ = std::fs::remove_dir_all(prefix);
-    if copy_tree(&entry.join("prefix"), prefix).is_err() || !prefix.join("lib").is_dir() {
+    if copy_tree(&entry.join("prefix"), prefix).is_err()
+        || !prefix.join("lib").join(vt_static_lib(target)).is_file()
+    {
         let _ = std::fs::remove_dir_all(prefix);
         return false;
     }
@@ -348,9 +402,13 @@ fn vt_cache_restore(entry: &Path, key: &str, prefix: &Path) -> bool {
 }
 
 /// Publishes `prefix` under `entry` (a temporary folder renamed into place, so a reader sees a whole
-/// entry or none), then keeps the newest VT_CACHE_KEEP entries. Errors only skip the cache.
-fn vt_cache_store(entry: &Path, key: &str, prefix: &Path) {
-    let Some(root) = entry.parent() else { return };
+/// entry or none), then keeps the newest VT_CACHE_KEEP entries. Errors only skip the cache; a prefix
+/// with no static archive is never stored. True when `entry` now holds this build.
+fn vt_cache_store(entry: &Path, key: &str, prefix: &Path, target: &str) -> bool {
+    if !prefix.join("lib").join(vt_static_lib(target)).is_file() {
+        return false;
+    }
+    let Some(root) = entry.parent() else { return false };
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -360,7 +418,7 @@ fn vt_cache_store(entry: &Path, key: &str, prefix: &Path) {
         .and_then(|()| std::fs::write(staging.join(build_support::VT_CACHE_KEY_FILE), key));
     if staged.is_err() || std::fs::rename(&staging, entry).is_err() {
         let _ = std::fs::remove_dir_all(&staging);
-        return;
+        return false;
     }
     let mut entries: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(root)
         .into_iter()
@@ -382,6 +440,7 @@ fn vt_cache_store(entry: &Path, key: &str, prefix: &Path) {
     for (_, old) in entries.into_iter().skip(build_support::VT_CACHE_KEEP) {
         let _ = std::fs::remove_dir_all(old);
     }
+    true
 }
 
 fn require_vt_source(dir: &Path) -> PathBuf {
@@ -419,4 +478,56 @@ fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
         }
     }
     path
+}
+
+/// The shared store's name for a host cache entry: the entry's directory name (a hash of the key).
+fn vt_shared_name(entry: &Path) -> Option<String> {
+    Some(format!("ghostty-vt-{}", entry.file_name()?.to_string_lossy()))
+}
+
+/// The shared tool's command with its lane fixed, so every run and host reads the same names.
+fn vt_shared_command(tool: &str) -> Command {
+    let mut command = Command::new(tool);
+    command.env("CMUX_ARTIFACT_LANE", build_support::VT_SHARED_LANE);
+    command
+}
+
+/// Fetches a host cache entry another host published (`cmux-artifact get`). True when the entry is now on this host with this key. A missing tool, a
+/// missing name or any failure is a miss: zig builds as before.
+fn vt_shared_fetch(tool: &str, entry: &Path, key: &str) -> bool {
+    let (Some(root), Some(name)) = (entry.parent(), vt_shared_name(entry)) else {
+        return false;
+    };
+    let staging = root.join(format!(".fetch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    // The tool bounds its own network reads (fleet_client); a failure of any kind is a miss.
+    let ok = vt_shared_command(tool)
+        .args(["get", &name])
+        .arg(&staging)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    let fetched = staging.join(entry.file_name().unwrap_or_default());
+    let fits = ok
+        && std::fs::read_to_string(fetched.join(build_support::VT_CACHE_KEY_FILE)).ok().as_deref()
+            == Some(key);
+    let placed = fits && (entry.exists() || std::fs::rename(&fetched, entry).is_ok());
+    let _ = std::fs::remove_dir_all(&staging);
+    placed
+}
+
+/// Publishes a host cache entry (`cmux-artifact put`) for other hosts: once per new ghostty tree,
+/// a few MB; a name another host already bound stays as it is, and a failure only skips it.
+fn vt_shared_publish(tool: &str, entry: &Path) {
+    if let Some(name) = vt_shared_name(entry) {
+        let _ = vt_shared_command(tool)
+            .args(["put", &name])
+            .arg(entry)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Lint PostHog feature flags against the rules from
-https://posthog.com/newsletter/feature-flag-mistakes.
+"""Lint cmux feature flags against lifecycle hygiene rules
+(naming, ownership, reviewBy expiry, safe defaults, single evaluation site, no reuse).
 
 Registries:
   - web/app/lib/feature-flags.ts   (FEATURE_FLAGS object literals)
@@ -259,7 +259,7 @@ def today_utc() -> datetime.date:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Lint PostHog feature flag declarations.")
+    parser = argparse.ArgumentParser(description="Lint cmux feature flag declarations.")
     parser.add_argument(
         "--base", metavar="REF",
         help="fail an expired reviewBy only where the diff since REF edits that flag "

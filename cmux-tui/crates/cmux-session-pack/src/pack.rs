@@ -365,14 +365,21 @@ fn encode_after(
 /// and reads only the rest; when the kept ones are fewer (a pack cut back to an earlier line) it
 /// drops the blobs numbered after them; anything else (other ids: a log rewritten, a pack made by
 /// another process) reads every table, as before. The pack that took it puts it back, so two
-/// packs of one session never share one. At most [`MAX_SESSIONS`] sessions and [`MAX_BLOBS`]
-/// blobs are kept (about 40 bytes a blob), the least recently packed going first.
+/// packs of one session never share one. At most [`MAX_BLOBS`] blobs are kept (about 40 bytes a
+/// blob, 80 MB) over at most [`MAX_SESSIONS`] sessions, the least recently packed going first.
+///
+/// Leo, 2026-12-10: his computer is too slow. The cap was 8 sessions. A daemon that sealed 14
+/// growing chats in an hour (1.7M blobs, under [`MAX_BLOBS`]), packed in turn, found each one's
+/// index evicted by the 8 packed since and read every table again: `acpmux-pack-grow` busy for
+/// the whole of a 5 s sample in `HashMap::insert` under `encode_after`, a core each round. The
+/// bound that matters is the memory, [`MAX_BLOBS`]; the session cap only bounds the list's scan,
+/// so it is far above the chats a daemon packs at once.
 pub(crate) mod kept_index {
     use super::{BlobIndex, Segment};
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
-    const MAX_SESSIONS: usize = 8;
+    const MAX_SESSIONS: usize = 256;
     const MAX_BLOBS: usize = 2_000_000;
 
     /// One kept segment's blob table.

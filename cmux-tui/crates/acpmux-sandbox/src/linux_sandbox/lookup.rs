@@ -48,7 +48,7 @@ struct XfsFsopGeomV1 {
     logsunit: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<XfsFsopGeomV1>() == 112);
+const _: () = assert!(size_of::<XfsFsopGeomV1>() == 112);
 const _: () = assert!(std::mem::offset_of!(XfsFsopGeomV1, flags) == 0x5c);
 
 fn errno() -> i32 {

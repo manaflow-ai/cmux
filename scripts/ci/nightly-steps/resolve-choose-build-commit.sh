@@ -16,12 +16,19 @@ echo "built_sha=$build_sha tip_sha=$TIP_SHA"
 already_published=false
 if [[ "$SHOULD_PUBLISH" == true && "$FORCE_BUILD" != true ]]; then
   here="$(dirname "${BASH_SOURCE[0]}")"
-  # The feeds can be current before the GitHub release marker appears.
+  # The feeds can be current before the GitHub release marker appears. A commit that is an ancestor of the
+  # published source counts too: it could only put older code over newer, a proven useless build (newest
+  # wins; Leo, 2026-12-09: "we can always do it if it's proven useless builds"). No proof (a read failure) builds.
+  why=""
   if [[ "$build_sha" == "$PUBLISHED_SHA" ]] ||
       { [[ -n "${NIGHTLY_FEEDS:-}" ]] &&
-        bash "$here/../timeout.sh" 6 python3 "$here/../nightly_next_same_sha.py" "$build_sha"; }; then
+        why="$(bash "$here/../timeout.sh" 30 python3 "$here/../nightly_next_same_sha.py" --or-ancestor "$build_sha")"; }; then
     already_published=true
-    echo "::notice title=Nightly already published::the resolved build commit $build_sha is already published; nothing to build (force=true rebuilds it)"
+    if [[ "$why" == ancestor ]]; then
+      echo "::notice title=Nightly already passed::the resolved build commit $build_sha is an ancestor of the published source; nothing to build (force=true rebuilds it)"
+    else
+      echo "::notice title=Nightly already published::the resolved build commit $build_sha is already published; nothing to build (force=true rebuilds it)"
+    fi
   fi
 fi
 echo "already_published=$already_published" >> "$GITHUB_OUTPUT"

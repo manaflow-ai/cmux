@@ -32,6 +32,8 @@
 #       published. Requests the newest feat-cmux-next push whose tree key is the
 #       same (a later app-only commit shares it), so a commit whose own
 #       artifacts run was replaced by a newer push is not lost.
+#       --exact-candidate checks only <sha> for the tick's outer candidate walk.
+#       Publishers leave it off so they can wake the newest same-tree commit.
 #
 # Why: the nightly runs the TIP's nightly.yml. A tip whose tree is unpublished
 # made it fall back to an older published commit, which the tip's workflow
@@ -45,7 +47,7 @@
 # that predates `cmux carrier supervise-hub`; its nightly now fails unless it bundles its own tree
 # (scripts/cmux-next/require-app-cmux-tui-tree.sh).
 #
-# Usage: request-nightly-next.sh --repo <owner/repo> (--sha <sha> --release-compile-green | --tree-ready <sha>)
+# Usage: request-nightly-next.sh --repo <owner/repo> (--sha <sha> --release-compile-green | --tree-ready <sha> [--exact-candidate])
 # Run from a checkout whose HEAD is <sha>. Needs GH_TOKEN with actions: write.
 # Exit 0 when a commit was requested or
 # none is ready yet, 2 on bad usage, 1 on an API failure.
@@ -61,11 +63,12 @@
 # promotes it within 30 minutes.
 set -euo pipefail
 
-sha="" repo="" mode=""
+sha="" repo="" mode="" exact_candidate=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --sha) sha="${2:-}"; shift 2 ;;
     --tree-ready) sha="${2:-}"; mode=tree-ready; shift 2 ;;
+    --exact-candidate) exact_candidate=1; shift ;;
     --repo) repo="${2:-}"; shift 2 ;;
     --release-compile-green) mode=release-compile-green; shift ;;
     -h|--help) sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d'; exit 0 ;;
@@ -73,6 +76,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n "$mode" ]] || { echo "error: pass --sha <sha> --release-compile-green or --tree-ready <sha>" >&2; exit 2; }
+[[ "$exact_candidate" == 0 || "$mode" == tree-ready ]] \
+  || { echo "error: --exact-candidate requires --tree-ready" >&2; exit 2; }
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "error: the commit must be 40 lowercase hex characters" >&2; exit 2; }
 [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "error: --repo must be owner/repo" >&2; exit 2; }
 window="${CMUX_NIGHTLY_NEXT_RUN_WINDOW:-99}"
@@ -602,8 +607,13 @@ ffi_pin_current() { # <sha>
   # The nightly links the published release of the commit's FFI sources when the committed pin lags, and compiles
   # CCmuxAppFFI from the checkout when that release is not out yet (nightly-app-ffi-tip-pin.sh, #73593). Promotion
   # waits for the published release (--check-only builds nothing), so a tick does not start that compile.
+  # Only a commit whose own app-build-release.sh runs the tip pin: the nightly builds the commit's tree, not this
+  # one. nightly-next run 47252613940 (2026-12-04 02:34Z) promoted 272ee0f9c7f7, from before #73593, on this answer;
+  # its build ran only the op check and failed on its stale-in-pin ops.
   local tip_pin="$repo_root/scripts/cmux-next/nightly-app-ffi-tip-pin.sh" pinned_out
-  if [[ -f "$tip_pin" ]] && pinned_out="$(bash "$tip_pin" --rev "$1" --check-only 2>&1)"; then
+  if [[ -f "$tip_pin" ]] \
+      && git grep -q -F nightly-app-ffi-tip-pin.sh "$1" -- scripts/ci/nightly-steps/app-build-release.sh 2>/dev/null \
+      && pinned_out="$(bash "$tip_pin" --rev "$1" --check-only 2>&1)"; then
     echo "${1:0:12}: $(printf '%s\n' "$pinned_out" | tail -1)" >&2
     return 0
   fi
@@ -620,22 +630,29 @@ ffi_pin_current() { # <sha>
 # refs/golden/compile. A candidate is promoted only with a success status of its own: red or not yet compiled is
 # passed over for the newest older commit that has one. A commit whose tree has no golden workflow is not held to
 # it (the walk reaches only commits pushed before it landed). NIGHTLY_NEXT_GOLDEN=0 turns it off.
+#
+# RFD 0217 (one build per commit; Leo, 2026-12-08: "is anything building?"): only a red golden verdict holds a
+# commit back. One whose golden compile is still running, or never ran (a newer push superseded it), is promoted at
+# once: its nightly's own Release compile is its compile check, and a red one publishes nothing. Waiting cost 8 min
+# of Mac queue plus a 10-18 min second compile of the same commit before every NIGHTLY (3fc62c3a, 2026-12-08).
+# NIGHTLY_NEXT_GOLDEN_WAIT=1 brings the wait back.
 golden_reason=""
-golden_compiled() { # <sha>: 0 golden or not held to it, 1 red, 3 no compile yet
+golden_compiled() { # <sha>: 0 golden, not held to it or not finished, 1 red, 3 not finished (with NIGHTLY_NEXT_GOLDEN_WAIT=1)
   golden_reason=""
   [[ "${NIGHTLY_NEXT_GOLDEN:-1}" != 0 ]] || return 0
   git cat-file -e "$1:.github/workflows/nightly-golden-compile.yml" 2>/dev/null || return 0
-  local state
+  local state unfinished=3
+  [[ "${NIGHTLY_NEXT_GOLDEN_WAIT:-0}" == 1 ]] || unfinished=0
   state="$(gh api "repos/$repo/commits/$1/statuses?per_page=100" \
     --jq '[.[] | select(.context == "nightly-golden/compile")][0] | (.state // "") + " " + (.description // "")' 2>/dev/null)" \
-    || { golden_reason="the golden compile status could not be read"; return 3; }
+    || { golden_reason="the golden compile status could not be read"; return "$unfinished"; }
   case "$state" in
     success*) golden_reason="golden: it compiled in Release on the nightly's Xcode"; return 0 ;;
     failure*|error*) golden_reason="its golden Release compile failed (${state#* })"; return 1 ;;
-    pending*) golden_reason="its golden Release compile is running"; return 3 ;;
+    pending*) golden_reason="its golden Release compile is running"; return "$unfinished" ;;
   esac
   golden_reason="no golden Release compile of it yet"
-  return 3
+  return "$unfinished"
 }
 
 golden_allows_promotion() { # <sha>
@@ -721,10 +738,14 @@ request() { # <sha>
   elif [[ "${tree_fallback_request:-}" == "$1" ]]; then
     echo "${1:0:12}: its own tree is unpublished; its nightly builds the newest commit with a published tree and accepts that tree at publish (NIGHTLY_NEXT_TREE_FALLBACK, await-tree-marker.sh)"
   else
-    bash "$script_dir/tree-commit-marker.sh" check "$1" >/dev/null || marker_rc=$?
+    # ready: the marker, else the commit's own tree key from git and tree/<key> (RFD 0279), so a
+    # commit whose Rust inputs match a published tree is promotable before mark-tree-commits reaches it.
+    # Main's guard (G5) passes such a commit's 404 marker on TREE_AT_INSTALL_LINE, and its nightly
+    # resolves the same published tree by key.
+    bash "$script_dir/tree-commit-marker.sh" ready "$1" >/dev/null || marker_rc=$?
   fi
   if (( marker_rc == 1 )); then
-    echo "not promoting ${1:0:12}: its tree is ready but it has no tree-commit marker yet"
+    echo "not promoting ${1:0:12}: its tree is not published (no tree-commit marker, and tree/<key> of its Rust inputs is not ready)"
     backfill "${1:0:12} has a ready tree and no tree-commit marker"
     return 1
   elif (( marker_rc != 0 )); then
@@ -1062,6 +1083,10 @@ tip="" fetched_file=""
 if [[ -n "$fetched_file" && -s "$fetched_file" ]] && tip="$(cat "$fetched_file")" \
     && [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$tip^{commit}" 2>/dev/null; then
   :
+elif [[ "$exact_candidate" == 1 && -n "$origin_tip" ]] && git cat-file -e "$origin_tip^{commit}" 2>/dev/null; then
+  # The tick already has history for its candidate walk; keep the advertised
+  # tip for the quarantine read without fetching the same branch again.
+  tip="$origin_tip"
 elif tip="" && origin_git fetch -q --no-tags ${depth[@]+"${depth[@]}"} origin refs/heads/feat-cmux-next 2>/dev/null; then
   tip="$(git rev-parse FETCH_HEAD)"
   if [[ -n "$fetched_file" ]] && mkdir -p "$GH_TICK_CACHE" 2>/dev/null; then
@@ -1095,6 +1120,13 @@ if [[ "$mode" == release-compile-green && -n "$promoted" ]] \
    && ! git merge-base --is-ancestor "$promoted" "$sha" 2>/dev/null; then
   fallback=""
 fi
+request_candidates() {
+  if [[ "$exact_candidate" == 1 ]]; then
+    printf '%s\n' "$sha"
+    return
+  fi
+  { git rev-list --first-parent -n "$window" "$tip" ^"$lower" 2>/dev/null || true; [[ -z "$fallback" ]] || echo "$fallback"; } | awk '!seen[$0]++'
+}
 refused=0
 quarantine_read="" quarantined_list=""
 max_refused="${CMUX_NIGHTLY_NEXT_MAX_REFUSED:-5}"
@@ -1152,5 +1184,7 @@ while read -r run_sha; do
     echo "not promoting: the $refused newest commits with tree $key are not promotable (see above)"
     exit 0
   fi
-done < <({ git rev-list --first-parent -n "$window" "$tip" ^"$lower" 2>/dev/null || true; [[ -z "$fallback" ]] || echo "$fallback"; } | awk '!seen[$0]++')
-echo "not promoting: no recent feat-cmux-next push with tree $key is promotable yet"
+done < <(request_candidates)
+if [[ "$exact_candidate" == 0 ]]; then
+  echo "not promoting: no recent feat-cmux-next push with tree $key is promotable yet"
+fi

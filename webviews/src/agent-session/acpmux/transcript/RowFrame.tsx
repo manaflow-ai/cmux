@@ -10,7 +10,7 @@ import React, {
 import { LOAD_FADE_CLASS } from "../../shared/loadFade";
 import { rowFrameStyle } from "../conversation/settledRowSkip";
 import { sendPopEnabled } from "../chatDisplay";
-import { holdEntranceForFirstFrame } from "../conversation/entranceClock";
+import { holdEntranceForFirstFrame, watchStalledEntrances } from "../conversation/entranceClock";
 import { markRecapEntrance } from "../conversation/turnEndFold";
 import { NEXT_STEP } from "../conversation/turns";
 import { type AcpmuxRow, type StatusEdge, rowFrameKey, isLineRow, SINCE_DIVIDER } from "../model";
@@ -373,6 +373,8 @@ export const RowFrame = React.memo(function RowFrame({
   // Pop In Sent Prompts is on) waits for its first frame the same way; other messages keep their own send clock.
   const holdEntranceOnMount = useEffectEvent(() => {
     if (!entering || !ref.current) return undefined;
+    // An entrance WebKit never plays is finished, never left at opacity 0 (entranceClock.ts).
+    watchStalledEntrances(ref.current.ownerDocument);
     if (messageEntering)
       return row.kind === "user" && sendPopEnabled()
         ? holdEntranceForFirstFrame(ref.current, undefined, true)

@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.vault.importHostsHelp" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُرسل الأسرار الجديدة إلى هؤلاء المضيفين فقط. افصل بينها بفواصل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nove tajne šalju se samo ovim hostovima. Odvojite zarezima."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nye hemmeligheder sendes kun til disse værter. Adskil med kommaer."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neue Geheimnisse werden nur an diese Hosts gesendet. Durch Kommas getrennt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New secrets are sent only to these hosts. Separate with commas."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los secretos nuevos solo se envían a estos hosts. Sepáralos con comas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les nouveaux secrets ne sont envoyés qu'à ces hôtes. Séparez par des virgules."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I nuovi segreti vengono inviati solo a questi host. Separa con virgole."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいシークレットはこれらのホストにのみ送信されます。カンマで区切ります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អាថ៌កំបាំងថ្មីត្រូវបានផ្ញើទៅតែម៉ាស៊ីនមេទាំងនេះប៉ុណ្ណោះ។ បំបែកដោយសញ្ញាក្បៀស។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 시크릿은 이 호스트로만 전송됩니다. 쉼표로 구분합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nye hemmeligheter sendes bare til disse vertene. Skill med komma."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nowe sekrety są wysyłane tylko do tych hostów. Oddziel przecinkami."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Novos segredos são enviados só para estes hosts. Separe com vírgulas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новые секреты отправляются только на эти хосты. Через запятую."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ความลับใหม่จะถูกส่งไปยังโฮสต์เหล่านี้เท่านั้น คั่นด้วยจุลภาค"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni gizli bilgiler yalnızca bu ana makinelere gönderilir. Virgülle ayırın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нові секрети надсилаються лише на ці хости. Через кому."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bí mật mới chỉ được gửi đến các máy chủ này. Phân tách bằng dấu phẩy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新机密只会发送到这些主机。用逗号分隔。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新機密只會傳送到這些主機。以逗號分隔。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

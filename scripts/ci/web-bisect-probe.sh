@@ -28,7 +28,15 @@ if [ ! -s "$present" ]; then
 fi
 (cd webviews && bun install --frozen-lockfile) || exit 0
 ./scripts/cmux-next/build-web-bundles.sh --force || exit 0
-(cd webviews && ./node_modules/.bin/playwright install --with-deps webkit) || exit 0
+# --with-deps apt-installs the engines' OS libraries under sudo: only as root or where sudo needs no password
+# (on a self-hosted runner without it, it stops at "sudo: I'm sorry runner. I'm afraid I can't do that").
+playwright_deps=--with-deps
+if [ "$(id -u)" != 0 ] && ! sudo -n true 2> /dev/null; then
+  playwright_deps=
+  echo "no passwordless sudo; skipping Playwright's OS dependencies (--with-deps)"
+fi
+# shellcheck disable=SC2086
+(cd webviews && ./node_modules/.bin/playwright install $playwright_deps webkit) || exit 0
 # The shards read CMUX_CHROME_HEADLESS_SHELL from $GITHUB_ENV, which only a later step sees: export it here, from the
 # helper's last line, as run-webviews-tests.sh does off CI, so every probe runs the headless shell the shards ran.
 chrome_out="$("$runner/ensure-system-chrome.sh")" || exit 0

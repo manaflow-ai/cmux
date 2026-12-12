@@ -1,7 +1,7 @@
 // Screenshots, commits, `cmux#N` and `file:line` in agent replies (Leo 2026-10-21: "you should've just
 // added images or some kind of link inline"). Every form an agent writes an image in draws as a
 // thumbnail in a fixed glass frame, two in a row sit side by side, and the other references link.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
@@ -12,7 +12,7 @@ const { bareImageSource, imageOnlyItems, proseImages } = await importWithDom(
 const { codePath, isImagePath, isImageUrl, textLinks } = await importWithDom(
   () => import("../src/agent-session/acpmux/chips/paths"),
 );
-const { commitReferences, githubReferences, mentionedRepository } = await importWithDom(
+const { commitReferences, forgetRepositories, githubReferences, mentionedRepository } = await importWithDom(
   () => import("../src/githubReferences"),
 );
 
@@ -187,7 +187,9 @@ describe("file:line references", () => {
 
 describe("repository aliases and commits", () => {
   // No team's own repository is an alias (#59389, Leo 2026-11-26: "identify all the weird opinoinated fleet
-  // things we shipped into the app and remove them"): cmux#N links, hq#N is a person's own and stays text.
+  // things we shipped into the app and remove them"): cmux#N links, hq#N is a person's own and stays text
+  // until this Mac has seen a repository it names (githubRefsStore.ts).
+  beforeEach(() => forgetRepositories());
   test("cmux#N links to cmux; hq#N and another word glued to # stay text", () => {
     expect(
       githubReferences("see cmux#2713, hq#2713 and foo#12", REPO, "pull", true).map((ref) => [ref.text, ref.href]),

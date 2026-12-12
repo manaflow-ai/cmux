@@ -37,6 +37,24 @@ import Testing
         #expect(view.tabRowToolsWidth ?? 0 > 0, "a chat's header tools left the tab row")
     }
 
+    /// Lucas 2026-12-07: a dark strip under a New Tab page's omnibar, in no color of the theme. The pane offers its row
+    /// to every view whose tools' need fits (``PaneTabRowSharing/fitsTabRow(room:)``), which the bar does not gate; the
+    /// offered page mounted its tab-row header and cleared its background in the row's band. With the bar, no row.
+    @Test func aNewTabPageWithItsBarIsOfferedNoRow() throws {
+        let view = try Self.page(newTab: true)
+        view.topBar.set(NSView()) { 34 }
+        view.setTabRow(height: 36, trailingInset: 0)
+        #expect((view.model.tabRow.offered?.height ?? 0) == 0, "the New Tab page took the tab row under its omnibar row")
+        #expect(view.tabRowCoverHeight == 0)
+    }
+
+    @Test func aChatIsStillOfferedTheRow() throws {
+        let view = try Self.page(newTab: false)
+        view.topBar.set(NSView()) { 34 }
+        view.setTabRow(height: 36, trailingInset: 0)
+        #expect((view.model.tabRow.offered?.height ?? 0) > 0, "a chat lost its tab row")
+    }
+
     /// Cmd-L on a New Tab page focuses the omnibar row's field over it, as on a browser tab (the review of this change:
     /// the page's own field took it, the one the React omnibar had caught).
     @Test func focusLocationGoesToTheBarsField() throws {

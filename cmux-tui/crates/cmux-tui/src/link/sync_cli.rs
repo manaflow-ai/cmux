@@ -49,6 +49,16 @@ pub(super) use relay::relay;
 mod fresh;
 mod remote;
 mod roots;
+/// A promotion candidate's or promoted folder's store root, kept alive with no push (RFD 0206
+/// option 3, step 4; [`roots::keep_alive`]).
+pub(in crate::link) use roots::keep_alive as keep_root_alive;
+
+/// Seconds since 1970, 0 on a clock before it.
+pub(in crate::link) fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
 mod seed_pull;
 mod small_writes;
 pub(crate) mod sync_back;
@@ -410,6 +420,9 @@ pub(super) fn progress_printer() -> impl FnMut(Progress) {
 pub(super) fn push_failure(error: &anyhow::Error) -> (String, String) {
     if let Some(missing) = error.downcast_ref::<SourceFolderMissing>() {
         return (SOURCE_FOLDER_MISSING.to_string(), missing.to_string());
+    }
+    if let Some(promoted) = error.downcast_ref::<SeedPromoted>() {
+        return (SEED_PROMOTED.to_string(), promoted.to_string());
     }
     if let Some(too_big) = error.downcast_ref::<TooBig>() {
         return ("folder_too_big".to_string(), too_big.to_string());
@@ -927,22 +940,54 @@ fn parse(args: &[String]) -> Option<Parsed> {
 
 /// Chat copy (`sync push`, `start-chat copy`); stderr progress.
 pub(super) fn push(socket: &Path, local: &Path, remote_root: &str) -> anyhow::Result<Summary> {
+    // The person kept the Cloud copy as the source (RFD 0206 option 3): this Mac no longer
+    // writes over it, even from a folder back at the old path.
+    if let Some(refused) = super::seed_cli::promote_refusal(local, remote_root) {
+        return Err(refused);
+    }
     let mut printer = progress_printer();
-    push_inner(socket, local, remote_root, &|_, _| true, false, None, Some(&mut printer))
+    push_inner(socket, local, remote_root, &|_, _| true, false, false, None, Some(&mut printer))
+}
+
+/// [`push`] that deletes nothing on the machine: a file gone here stays there with its record,
+/// counted `kept`. The resume of a partial copy (RFD 0206 goal 5, "nothing is deleted on either
+/// side") goes this way: the machine folder may hold what the chat wrote there, which a pull
+/// into another folder (`seed fetch --adopt`) recorded as if this Mac had pushed it.
+pub(super) fn push_sparing(
+    socket: &Path,
+    local: &Path,
+    remote_root: &str,
+) -> anyhow::Result<Summary> {
+    if let Some(refused) = super::seed_cli::promote_refusal(local, remote_root) {
+        return Err(refused);
+    }
+    let mut printer = progress_printer();
+    push_inner(socket, local, remote_root, &|_, _| true, false, true, None, Some(&mut printer))
 }
 
 /// [`push`] of the head's files at `subpath` (`cmux_git::harness_head::in_head`), its links
-/// and targets, before the head is marked (`seed_cli`); lists only their folders.
+/// and targets, before the head is marked (`seed_cli`); lists only their folders. With
+/// `spare_gone` it deletes nothing on the machine, as [`push_sparing`].
 pub(super) fn push_head(
     socket: &Path,
     local: &Path,
     remote_root: &str,
     subpath: &str,
+    spare_gone: bool,
 ) -> anyhow::Result<Summary> {
     let mut printer = progress_printer();
     let in_head = |relative: &str| cmux_git::harness_head::in_head(relative, subpath);
     let head = |relative: &str, _: bool| in_head(relative);
-    push_inner(socket, local, remote_root, &head, false, Some(&in_head), Some(&mut printer))
+    push_inner(
+        socket,
+        local,
+        remote_root,
+        &head,
+        false,
+        spare_gone,
+        Some(&in_head),
+        Some(&mut printer),
+    )
 }
 
 /// The heavy folder holding untracked `relative` under `top`, and why it stays here
@@ -986,15 +1031,17 @@ pub(super) fn push_kept(
     remote_root: &str,
     keep: &dyn Fn(&str, bool) -> bool,
 ) -> anyhow::Result<Summary> {
-    push_inner(socket, local, remote_root, keep, true, None, None)
+    push_inner(socket, local, remote_root, keep, true, false, None, None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_inner(
     socket: &Path,
     local: &Path,
     remote_root: &str,
     keep: &dyn Fn(&str, bool) -> bool,
     files_only: bool,
+    spare_gone: bool,
     head_links: Option<&(dyn Fn(&str) -> bool + Sync)>,
     mut progress: Option<&mut dyn FnMut(Progress)>,
 ) -> anyhow::Result<Summary> {
@@ -1102,7 +1149,8 @@ fn push_inner(
     let mut links = LinkSync::default();
 
     // Deletes first (file/folder swaps). A file changed remotely stays, keeping
-    // its record so a pull flags the conflict.
+    // its record so a pull flags the conflict; with `spare_gone` ([`push_sparing`]) every file
+    // gone here stays that way.
     let mut spared: Vec<(String, Pushed)> = Vec::new();
     for (relative, pushed) in &previous.files {
         if set.files.contains_key(relative) {
@@ -1110,7 +1158,7 @@ fn push_inner(
         }
         let target = format!("{remote_root}/{relative}");
         match listings.revision(&mut remote, &target)? {
-            Some(revision) if revision == pushed.revision => {
+            Some(revision) if revision == pushed.revision && !spare_gone => {
                 remote.delete(std::slice::from_ref(&target))?;
                 summary.deleted += 1;
             }
@@ -1386,6 +1434,30 @@ impl std::fmt::Display for SourceFolderMissing {
 }
 
 impl std::error::Error for SourceFolderMissing {}
+
+/// RFD 0206 option 3: the pair's seed record says the Cloud copy is the source
+/// (`cmux link seed promote`), so a push from this Mac refuses before it dials.
+pub(super) const SEED_PROMOTED: &str = "seed.promoted";
+
+#[derive(Debug)]
+struct SeedPromoted(PathBuf);
+
+/// The [`SEED_PROMOTED`] refusal for `local`.
+pub(super) fn promoted_error(local: &Path) -> anyhow::Error {
+    SeedPromoted(local.to_owned()).into()
+}
+
+impl std::fmt::Display for SeedPromoted {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "The Cloud copy of {} is now the source. Bring it back to a new folder, or push this folder to a new machine folder.",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for SeedPromoted {}
 
 /// Store fetch of `deferred` ([`store::send`]): `store` summary and what was written
 /// (`None`: failed or too small); rest via [`finish_deferred`].

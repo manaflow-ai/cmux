@@ -166,8 +166,7 @@ fn prune(root: &Path) {
             .and_then(|name| name.to_str())
             .and_then(|name| name.strip_prefix(".staging-"))
             .and_then(|pid| pid.parse::<i32>().ok())
-            // SAFETY: kill with signal 0 only checks that the process exists.
-            .is_some_and(|pid| unsafe { libc::kill(pid, 0) } == 0);
+            .is_some_and(cmux_process::pid::running);
         if !keep && !live_staging {
             let _ = std::fs::remove_dir_all(path);
         }

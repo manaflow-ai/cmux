@@ -24,7 +24,7 @@ jobs:
     # The run's concurrency group does the work; every run is a closed event,
     # so this job is always skipped and never takes a runner.
     if: github.event.action != 'closed'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-4x16') }} # frozen-label: credentialed job, frozen to today's label
     timeout-minutes: 1
     steps:
       - run: "true"

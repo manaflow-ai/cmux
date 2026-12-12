@@ -22,9 +22,20 @@
 //! a tool call with no result yet, keeps its file (logged, retried after the next turn).
 //!
 //! When: after a turn ends, once the chat is idle (no turn, permission or work below it, the
-//! turn lock free), as surgery's swap. On for every Claude chat;
+//! turn lock free), as surgery's swap; and as its agent starts (`rollover_at_start`), before the
+//! process resumes the file: a chat whose next turn always started within [`AFTER_TURN`] was
+//! never idle when looked at, so a relay coordinator skipped as "mid-turn" 1,364
+//! times on one host and kept a 2.1 GB transcript. On for every Claude chat;
 //! `ACPMUX_TRANSCRIPT_ROLLOVER_BYTES` in the daemon's environment sets the bound, `0` turns it
 //! off.
+//!
+//! The id it bounds is the one Claude Code runs on. A process can move to another id under acpmux
+//! (the `claude` wrapper resumes a transcript past `SR2_RESUME_FORK_MB` with `--fork-session`):
+//! acpmux kept the old id, so it bounded a file nothing wrote any more, and each later start
+//! forked the old file again, losing the turns of the fork before it (2026-12-09:
+//! 1,136 records of one fork were in none that followed). After each turn the id Claude Code
+//! reported in its `system/init` becomes the chat's (`adopt_reported_claude_id`), the old one
+//! kept in its history, as a rollover's is.
 
 use super::*;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -165,6 +176,23 @@ pub fn continuation_claude(file: &Path, id: &str, tail: u64) -> anyhow::Result<C
     Ok(Continuation { id: id.to_owned(), path, from_bytes: len, bytes, records: lines.len() })
 }
 
+/// The transcript lookup is asynchronous. Its source must still be the same when the
+/// turn lock is acquired, including the account/profile that selects the transcript store.
+fn same_rollover_source(
+    before: &crate::store::SessionMeta,
+    now: &crate::store::SessionMeta,
+) -> bool {
+    before.agent_session_id == now.agent_session_id
+        && before.agent_session_family == now.agent_session_family
+        && before.harness == now.harness
+        && before.preset == now.preset
+        && before.credential_connection == now.credential_connection
+        && before.claude_profile == now.claude_profile
+        && before.chat_store == now.chat_store
+        && before.session_env == now.session_env
+        && before.cwd == now.cwd
+}
+
 fn refused(reason: &str) -> Value {
     json!({"applied": false, "reason": reason})
 }
@@ -181,7 +209,9 @@ impl Hub {
             return;
         }
         let (hub, session) = (Arc::clone(self), Arc::clone(session));
-        tokio::spawn(async move {
+        // The hub's scope owns it: shutdown cancels the wait and joins it, so no rollover starts after the hub closes.
+        self.scope.spawn_until_cancelled("transcript-rollover", async move {
+            hub.adopt_reported_claude_id(&session).await;
             tokio::time::sleep(AFTER_TURN).await;
             match hub.transcript_rollover(&session, bound()).await {
                 Ok(v) if v["applied"] == true => {}
@@ -235,6 +265,17 @@ impl Hub {
         let Some(_turn) = idle.then(|| session.turn_lock.try_lock().ok()).flatten() else {
             return Ok(refused("mid-turn"));
         };
+        // A previous rollover or route switch may have completed during the lookup.
+        // Recheck under the turn lock before detaching any child.
+        if !session.read_meta(|now| same_rollover_source(&meta, now)) {
+            return Ok(refused("transcript source changed"));
+        }
+        if session.turn().is_some()
+            || !session.pending_permissions().is_empty()
+            || self.holds_work_below(session)
+        {
+            return Ok(refused("mid-turn"));
+        }
         // The harness ends first, so nothing it still writes is lost from the copy; with no
         // copy it starts again on the original.
         let had_child = session.child.lock().await.is_some();
@@ -282,6 +323,108 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+/// The chat's id once its process reports `live`: `Some((from, to))` when a stored Claude chat
+/// recorded `recorded` and its process runs on another bare id, else `None`.
+pub(crate) fn adoption(
+    family: Option<&str>,
+    recorded: Option<&str>,
+    live: Option<&str>,
+) -> Option<(String, String)> {
+    let (from, to) = (recorded?, live?);
+    (matches!(family, None | Some("claude")) && crate::adopt::is_bare_id(to) && from != to)
+        .then(|| (from.to_owned(), to.to_owned()))
+}
+
+/// What a start does with `file` (`len` bytes) under `bound`: `None` below it, else the
+/// continuation under `id`, or why there is none (the original is then resumed).
+pub(crate) fn continuation_at_start(
+    file: &Path,
+    len: u64,
+    bound: u64,
+    id: &str,
+) -> Option<anyhow::Result<Continuation>> {
+    (len >= bound).then(|| continuation_claude(file, id, TAIL_MAX_BYTES))
+}
+
+impl Hub {
+    /// After a turn: the id Claude Code reported becomes the chat's when it is another
+    /// (module docs). Answers the adopted id.
+    pub(in crate::hub) async fn adopt_reported_claude_id(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+    ) -> Option<String> {
+        let child = session.child.lock().await.clone()?;
+        let live = child.claude_state().await?.session_id;
+        let (family, recorded) =
+            session.read_meta(|m| (m.agent_session_family.clone(), m.agent_session_id.clone()));
+        let (from, to) = adoption(family.as_deref(), recorded.as_deref(), live.as_deref())?;
+        self.surgery_switch(session, Some(to.clone()), &from, "claude");
+        self.append(
+            session,
+            "mux",
+            "agent_session_adopted",
+            json!({"agentSessionId": to, "previousAgentSessionId": from}),
+        );
+        tracing::info!(session = %session.id, from = %from, to = %to, "the Claude process runs on another conversation id: the chat records it");
+        Some(to)
+    }
+
+    /// As `session`'s agent starts on `sid`, before anything resumes it: a transcript past the
+    /// bound continues on a fresh one, recorded as the chat's id. Answers the id to resume.
+    pub(in crate::hub) async fn rollover_at_start(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        sid: &str,
+    ) -> Option<String> {
+        let bound = bound()?;
+        if !crate::adopt::is_bare_id(sid) {
+            return None;
+        }
+        let meta = session.meta();
+        let (is_claude, env) = self.harness_env(&meta).await;
+        if !is_claude || !matches!(meta.agent_session_family.as_deref(), None | Some("claude")) {
+            return None;
+        }
+        let root = self.harness_homes().with_env(&[&env]).claude.clone();
+        let (look, id) = (sid.to_owned(), uuid::Uuid::now_v7().to_string());
+        let (file, made) = tokio::task::spawn_blocking(move || {
+            let file = crate::adopt::find_claude(&root, &look)?;
+            let len = std::fs::metadata(&file).ok()?.len();
+            continuation_at_start(&file, len, bound, &id).map(|made| (file, made))
+        })
+        .await
+        .ok()
+        .flatten()?;
+        let c = match made {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::info!(session = %session.id, error = %e, "transcript rollover at start skipped: the original is resumed");
+                return None;
+            }
+        };
+        self.surgery_switch(session, Some(c.id.clone()), sid, "claude");
+        self.append(
+            session,
+            "mux",
+            KIND,
+            json!({
+                "applied": true,
+                "at": "start",
+                "agentSessionId": c.id,
+                "previousAgentSessionId": sid,
+                "original": file.display().to_string(),
+                "continuation": c.path.display().to_string(),
+                "bytesBefore": c.from_bytes,
+                "bytesAfter": c.bytes,
+                "records": c.records,
+                "bound": bound,
+            }),
+        );
+        tracing::info!(session = %session.id, before = c.from_bytes, after = c.bytes, "transcript rollover at start: continued on a fresh transcript");
+        Some(c.id)
+    }
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transcript_rollover_tests.rs"]
 mod tests;

@@ -52,8 +52,8 @@ public struct TabSplitCommand: Sendable {
     /// caller's turn (the caller lays it out). `run` sends the move and answers whether the daemon made it; a refusal
     /// of a shown move has taken the stand-in out and put the tab back by then.
     ///
-    /// `respawn` (a pane's only tab on its own edge) and `waits` (the app sizes the split once it landed, or a drag's
-    /// drop lands by its own preview) wait for the reply. `fallback` makes the split on a daemon without `tab-drag-v1`.
+    /// `respawn` (a pane's only tab on its own edge) and `waits` (the app sizes the split once it landed) wait for the
+    /// reply; a drag's drop does not: it shows as a key's move does. `fallback` makes the split on a daemon without `tab-drag-v1`.
     /// A target still opening (a pending create's stand-in) is waited for and named by its daemon pane
     /// (``DaemonStore/daemonTarget(_:)``): a stand-in id never leaves for the daemon.
     @MainActor public func start(on daemon: DaemonService, respawn: SplitRespawn?, waits: Bool,

@@ -197,8 +197,14 @@ pub(super) fn partial_reason(socket: &Path, remote: &str) -> Result<Option<Strin
 ///   comes back into a new folder ([`promote::target`]) as Transfer to This Mac brings any Cloud
 ///   folder back, `cmux link seed fetch --adopt`, which marks it partial (option 3).
 /// - Else a chat there resumes the copy, and then it comes back whole.
+///
+/// A candidate's store root is kept alive (`sync_cli::keep_root_alive`): Bring Back reading it
+/// refreshes it, so the only copy outlives the 90 days while it waits to be promoted.
 fn partial_refusal(local: &Path, remote: &str, reason: &str) -> SeedError {
     let kept = record::load(local, remote).ok().flatten().is_some();
+    if promote::candidate(kept, local.exists(), Some(reason)) == Candidate::Yes {
+        let _ = sync_cli::keep_root_alive(local, remote, sync_cli::now_secs());
+    }
     SeedError::new(PARTIAL_FOLDER, partial_next_step(kept, local, remote, reason))
 }
 
@@ -319,6 +325,8 @@ pub(super) fn keep(
         filling: None,
         hop: None,
         snapshot: None,
+        // A pull brings changes back; it never changes which side is the source.
+        promoted: record::load(local, remote).ok().flatten().and_then(|kept| kept.promoted),
     };
     // A record that could not be kept only makes the next pull merge from
     // the older base, where what came back already matches both sides.

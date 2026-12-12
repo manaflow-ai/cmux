@@ -225,7 +225,7 @@ public final class HomeChiefProfileView: NSView {
     /// The tab on show.
     public var selectedTab: HomeChiefProfileTab { tabs.selected }
 
-    /// Shows `tab` (a gesture elsewhere asked for it: the pet's Chief Pet Settings… asks for Controls).
+    /// Shows `tab` (a gesture elsewhere asked for it: the computer popup asks for Computer).
     /// The Computer screen is removed from the Chief settings popover, so popover calls always show Controls.
     public func select(_ tab: HomeChiefProfileTab) {
         let target: HomeChiefProfileTab = settings != nil ? .settings : tab

@@ -382,7 +382,7 @@ export function createGitHubPicker(
           statusKey(status) === waitingFrom &&
           (status.state === "not_connected" || status.reason === "signed_out");
         if (!stays) stopWaiting();
-        set({ status, ...(stays ? {} : { waiting: false }) });
+        set({ status, ...(stays ? {} : { waiting: false }), ...(!ready ? { loading: false } : {}) });
         // A list still out for the same words (an earlier open's, Add project opened again under it) answers this
         // read too: a second would drop the first and keep the Loading row up longer (cmux#53226).
         const listing = state.loading && !relist;
@@ -394,7 +394,11 @@ export function createGitHubPicker(
         if (turn !== statusTurn) return;
         statusOut = false;
         stopWaiting();
-        set({ status: { state: "unavailable", reposScope: null, reason: "unreachable" }, waiting: false });
+        set({
+          status: { state: "unavailable", reposScope: null, reason: "unreachable" },
+          waiting: false,
+          loading: false,
+        });
       },
     );
   };
@@ -472,13 +476,16 @@ export function createGitHubPicker(
         githubAuthMode: patch.githubAuthMode,
         ...(patch.useMyGitHubLogin !== undefined ? { useMyGitHubLogin: patch.useMyGitHubLogin } : {}),
       };
-      set({ connectError: undefined, status: nextStatus });
+      set({ connectError: undefined, status: nextStatus, ...(choice === "local" ? { loading: true } : {}) });
       const persisted = persistGitHubCloudSetupChoice(call, choice).then(
         () => {
           if (choice === "local") readStatus(true);
         },
         (error: unknown) => {
-          set({ connectError: errorMessage(error).trim() || translate("composer.githubConnectFailed") });
+          set({
+            ...(choice === "local" ? { loading: false } : {}),
+            connectError: errorMessage(error).trim() || translate("composer.githubConnectFailed"),
+          });
         },
       );
       if (patch.triggerAppConnect && options?.triggerConnect !== false) picker.connect(want);

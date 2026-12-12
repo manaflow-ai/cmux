@@ -34,7 +34,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         let prefsAndHelp: [NSMenuItem] = [
             availableRow(spec.settings),
             availableRow(spec.cloud),
-            availableRow(spec.usage),
+            availableRow(spec.usage) ?? availableRow(spec.usageFallback),
             appearanceRow(spec.appearance),
             // Send Feedback, one click above Help (#76542 promoted it out of the Help submenu).
             row(spec.feedback),
@@ -117,7 +117,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         let sections: [[NSMenuItem]] = [
             person.map { [$0] } ?? [],
             who == nil ? [] : teamRows(),
-            [spec.settings, spec.usage].compactMap(availableRow),
+            [availableRow(spec.settings), availableRow(spec.usage) ?? availableRow(spec.usageFallback)].compactMap(\.self),
             [row(spec.feedback), helpRow(spec.help)].compactMap { $0 },
             auth.map { [$0] } ?? [],
         ]

@@ -104,17 +104,16 @@ extension WindowRules.Reads {
         let facts = Facts(reads: self, tabs: tabs.map(ProgramFacts.init), warnTab: warnings.warnTab, warnAgent: warnings.warnAgent)
         return WindowRules().call("window_close_known_to_ask", facts, as: Reply.self)?.ask ?? false
     }
-    /// What `close::runs_known_program` reads of a terminal: its shell's running command (OSC 133 C, quiet or
-    /// interactive: htop and vim are `in_use`, which `commandSinceMs` leaves out) and prompt, its agent (hooks; `done`
-    /// at its session's end) and OSC 7501 `programStatus`. The pinned app FFI has no `in_use` fact yet, so an
-    /// interactive command goes in as a running one; it moves to its own field once the Rust rule has it.
+    /// What `close::runs_known_program` reads of a terminal: its shell's running command (OSC 133 C: quiet as
+    /// `commandSinceMs`, interactive as `inUseSinceMs`: htop and vim are `in_use`) and prompt, its agent (hooks; `done`
+    /// at its session's end) and OSC 7501 `programStatus`.
     struct ProgramFacts: Encodable {
-        var commandSinceMs, promptSinceMs: UInt64?
+        var commandSinceMs, inUseSinceMs, promptSinceMs: UInt64?
         var agentDone: Bool?
         var programStatus: Bool
 
         @MainActor init(_ tab: TabModel) {
-            (commandSinceMs, promptSinceMs) = (tab.commandSinceMs ?? tab.inUseSinceMs, tab.promptSinceMs)
+            (commandSinceMs, inUseSinceMs, promptSinceMs) = (tab.commandSinceMs, tab.inUseSinceMs, tab.promptSinceMs)
             agentDone = tab.agent.map { $0.state == .done }
             programStatus = !tab.programStatus.isEmpty
         }

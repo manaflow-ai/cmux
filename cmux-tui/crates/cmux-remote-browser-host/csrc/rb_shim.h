@@ -108,6 +108,14 @@ typedef struct {
   // search's last report.
   void (*on_find_result)(void* context, int browser_id, int count,
                          int active, int final_update);
+  // The page's background facts changed (a JSON object: the computed
+  // background-color of <html> and <body>, whether <html> has a background
+  // image, the matching theme-color and whether the page's color scheme is
+  // dark; src/page_color.rs resolves them). Read in the page by the browser
+  // process over DevTools, at load and when the page changes them, never per
+  // frame. NULL: not read.
+  void (*on_page_colors)(void* context, int browser_id,
+                         const char* facts_json);
 } rb_shim_callbacks_t;
 
 // Runs the process: helper processes return their exit code at once; the

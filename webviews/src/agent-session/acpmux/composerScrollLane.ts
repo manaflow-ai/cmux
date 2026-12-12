@@ -1,4 +1,5 @@
-import { markScrolling } from "../../scrollers";
+import { SETTLING_SCROLLER_ATTRIBUTE, markScrolling } from "../../scrollers";
+import { growthPending } from "./composer/fieldGrowthEvent";
 
 // The composer box's trailing actions (Codex's bolt, steer's ↵, Stop, the mic and Send), measured
 // onto the box as `--acpmux-actions-width` (composerLocation.css): the prompt in Claude's inline box
@@ -68,15 +69,44 @@ export function followActionsWidth(field: HTMLElement): (() => void) | undefined
 // restored draft does not flash) or while the draft fits (it has nothing to scroll). The fade in and
 // out is the shown scroller's (MarkdownField.tsx followShownScrollerFade).
 
+// The frames a length change waits for a pending growth to start (fieldGrowth.ts waits two for the edit).
+const PENDING_FRAMES = 6;
+
 /** Marks `field` scrolling when its draft's length changes while it overflows; returns the cleanup. */
 export function flashThumbOnLength(field: HTMLElement): () => void {
   let length = -1;
+  let waiting = 0;
   const observer = new ResizeObserver(() => {
     const now = field.scrollHeight;
     const first = length < 0;
     if (now === length) return;
     length = now;
-    if (!first && field.scrollHeight > field.clientHeight + 1) markScrolling(field);
+    if (first) return;
+    // A field growing to a height its draft fits (composer/fieldGrowth.ts, settling) overflows only the
+    // motion's height: a line typed is not past the cap. An edit whose growth has yet to start is decided
+    // once the growth (which waits frames for the edit to settle) took the field or not: checked each
+    // frame while it is still pending, a few frames at most.
+    // Marked, its thumb faded in under the growth and lingered after it landed (Leo, 2026-12-08: "the
+    // scroll thumb flickers intermittently").
+    const pastCap = () =>
+      field.scrollHeight > field.clientHeight + 1 && !field.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+    if (!growthPending(field)) {
+      if (pastCap()) markScrolling(field);
+      return;
+    }
+    if (typeof requestAnimationFrame !== "function") return;
+    if (waiting) cancelAnimationFrame(waiting);
+    let frames = 0;
+    const decide = () => {
+      waiting = 0;
+      if (!field.isConnected) return;
+      if (growthPending(field) && ++frames < PENDING_FRAMES) {
+        waiting = requestAnimationFrame(decide);
+        return;
+      }
+      if (pastCap()) markScrolling(field);
+    };
+    waiting = requestAnimationFrame(decide);
   });
   observer.observe(field);
   const watchText = () => {
@@ -87,6 +117,7 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
   const children = typeof MutationObserver === "function" ? new MutationObserver(watchText) : undefined;
   children?.observe(field, { childList: true });
   return () => {
+    if (waiting) cancelAnimationFrame(waiting);
     observer.disconnect();
     children?.disconnect();
   };

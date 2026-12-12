@@ -35,6 +35,7 @@ import { imageOnlyItems, proseImages, videoPair, type ThumbItem } from "./inline
 import { acpmuxPerf } from "../perf";
 import { useStartedMentions } from "../started/startedSessionCardModel";
 import { entranceAllowed } from "../../shared/pageReveal";
+import { watchStalledEntrances } from "./entranceClock";
 
 import { type MdBlock, parseMarkdown, footnoteOrder, MAX_REPLY_DATA_URLS, dataUrlsOverBudget } from "./markdownModel";
 import { ReplyScan } from "./replyScan";
@@ -591,6 +592,11 @@ export function Markdown({
   // came while the user was away: it never enters (WebKit would play its suspended entrance on
   // return, shared/pageReveal.ts). It still hands its code over like any live block.
   const away = streaming && !entranceAllowed();
+  // A streamed block's entrance (`.cv-enter`) that WebKit never plays is finished, not left at
+  // opacity 0 (entranceClock.ts). One timer per page, armed only while a reply streams.
+  useLayoutEffect(() => {
+    if (streaming) watchStalledEntrances();
+  });
   const draw = (entry: KeyedBlock, index: number) => {
     if (!artifactRevisions.current.has(entry.block)) artifactRevisions.current.set(entry.block, artifactRevision);
     const live = !atMount.current!.has(entry.key);

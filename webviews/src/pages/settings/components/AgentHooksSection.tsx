@@ -8,7 +8,7 @@
 // without a click.
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "../../../ui/Button";
-import { useStore } from "../context";
+import { useCardMemory, useStore } from "../context";
 import type { AgentHookRow, AgentHooksRun, AgentHooksState } from "../ops";
 import { t } from "../strings";
 import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
@@ -254,7 +254,7 @@ function AddHookForm({ busy, onAdd }: { busy: boolean; onAdd: (run: AgentHooksRu
 
 export function AgentHooksSection() {
   const store = useStore();
-  const [state, setState] = useState<AgentHooksState | null>(null);
+  const [state, setState] = useCardMemory<AgentHooksState>("agentHooks");
   const [busy, setBusy] = useState(false);
   const [agent, setAgent] = useState<Agent | "all">("all");
   const run = useCallback(

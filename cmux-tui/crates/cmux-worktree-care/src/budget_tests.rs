@@ -106,6 +106,17 @@ fn a_predicted_crossing_within_the_interval_is_pressure_now() {
 }
 
 #[test]
+fn an_automatic_pass_waits_while_the_host_is_past_its_cores_until_the_disk_is_critical() {
+    // 87% used at load 73 on 15 cores (2026-12-04): the pass waits.
+    assert!(waits_for_load(true, 0.87));
+    // The same disk on a quiet host: it runs.
+    assert!(!waits_for_load(false, 0.87));
+    // From 90% the disk comes first, whatever the load.
+    assert!(!waits_for_load(true, 0.90));
+    assert!(!waits_for_load(true, 0.97));
+}
+
+#[test]
 fn over_the_budget_is_pressure_and_under_seventy_is_not() {
     let settings = Settings::default();
     assert!(plan(&settings, 0.76, &forecast_in(None)).over_budget);

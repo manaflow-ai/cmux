@@ -105,6 +105,14 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
      a cgroup file takes a write in place, and `home_fs::write`'s new copy renamed over it would \
      be refused by cgroupfs.",
     ),
+    (
+        "src/machine_env_files.rs",
+        "write_file_safely",
+        "*",
+        "Writes a Cloud chat's staged `.env` files into the person's project under `$HOME/work` \
+     (the machine user's `HOME`, not the daemon's home), after its own no-symlink walk and \
+     canonical-root check: `home_fs::create_dir` would narrow the project's folders to 0700.",
+    ),
 ];
 
 /// Whether `pattern` (an `ALLOWED` field) matches `value`.
@@ -1583,7 +1591,7 @@ fn analyze(sources: &[Source]) -> Vec<Row> {
 }
 
 fn crate_sources() -> Vec<Source> {
-    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let crate_dir = PathBuf::from(crate::manifest_dir());
     let mut sources = Vec::new();
     let lib = crate_dir.join("src").join("lib.rs");
     load(&crate_dir, &lib, Vec::new(), crate_dir.join("src"), &mut sources);
@@ -1974,7 +1982,7 @@ fn every_open_in_home_fs_names_its_mode() {
             }
         }
     }
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/home_fs.rs");
+    let path = PathBuf::from(crate::manifest_dir()).join("src/home_fs.rs");
     let file = syn::parse_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let mut opens = Opens(Vec::new());
     opens.visit_file(&file);

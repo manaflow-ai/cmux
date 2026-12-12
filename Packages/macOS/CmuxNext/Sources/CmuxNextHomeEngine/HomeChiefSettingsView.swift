@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextHomeModel
+package import CmuxNextSettings
 import Foundation
 import CmuxNextCompat
 import UniformTypeIdentifiers
@@ -10,14 +11,15 @@ import UniformTypeIdentifiers
 /// The Chief's settings: the V3 Minimal Control Card (`316px`) inside the Chief settings popover
 /// (`HomeChiefProfileView`, ``showSection(_:)``):
 ///
-/// - Header: centered compact avatar (click to change picture, drag-drop photo), always-highlighted
-///   inline editable Chief name pill + trailing pencil cue, and quiet host subtitle (`Runs on this Mac`
+/// Laid out as macOS 26 lays out Messages' info panel:
+/// - Header: centered large avatar (click to change picture, drag-drop photo), the bold name (a click
+///   edits it inline; a pill and pencil show on hover), and quiet host subtitle (`Runs on this Mac`
 ///   / `Runs in the cloud` + optional host switch).
-/// - Controls: borderless-at-rest picker rows for Harness, Model, Effort and (when supported) Speed;
-///   hairline divider; Show Chief Pet toggle and (for Cloud Chiefs) Primary Chief, Connections, and Automations.
+/// - Controls: rounded cards with inset hairlines: Harness, Model, Effort and (when supported) Speed;
+///   then (for Cloud Chiefs) Primary Chief; then Connections and Automations.
 /// - Computer: hidden `computerRow` backing `attachedMachine` while `HomeChiefProfileView` renders the
 ///   Computer tab's live screen / gate card / control bar.
-/// - Footer: left-aligned `More settings ↗` opening full Settings > Chief (`onAllSettings`).
+/// - Footer: a `More settings…` card row opening full Settings > Chief (`onAllSettings`).
 ///
 /// The pickers read and write the engine of the brain that answers this
 /// Chief (`HomeChiefEngineSource`): this Mac's `<mux home>/optchat/engine.json`,
@@ -31,7 +33,9 @@ public final class HomeChiefSettingsView: NSView {
     static let inset: CGFloat = 10
     /// The width of a grouped row's text (``HomeChiefFormGroup``): the card's column less the group's padding.
     static let groupWidth: CGFloat = width - 2 * inset - 2 * HomeChiefFormGroup.padding
-    static let avatarSize: CGFloat = 40
+    static let avatarSize: CGFloat = 56
+    /// The space between two of the popover's cards (Messages' info panel).
+    static let cardGap: CGFloat = 12
     static let pickerWidth: CGFloat = 188
     /// The shown Chief's mux home (its avatar, traces, the brain line); `use` moves it.
     var muxHome: URL
@@ -59,8 +63,6 @@ public final class HomeChiefSettingsView: NSView {
     let effort = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
     /// Default or Fast; its row shows only where the turns' harness runs Fast (``HomeChiefEngineTitles/offersFast``).
     let speed = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
-    /// The models picked per harness, the Model menu's Recent section; the app passes its defaults.
-    public var recents = HomeChiefModelRecents()
     /// Kept for backward-compatible wiring by `CmuxNextApp`; Vault is cut from the V3 popover.
     public let vault = HomeChiefVaultSection()
     /// Gmail and Google Calendar (cmux issue 34263); the app sets ``HomeChiefConnectionsSection/source``.
@@ -77,9 +79,10 @@ public final class HomeChiefSettingsView: NSView {
     let automationRows = HomeChiefAutomationRows(width: HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset)
     let appearanceHeader = ThemedLabel(labelWithString: HomeEngineStrings.appearanceSection)
     let appearanceRows = HomeChiefFormGroup()
-    /// V3 quick controls below the hairline under Engine: `Show Chief Pet` and (Cloud) `Primary Chief`.
-    let quickDivider = HomeChiefHairlineView()
-    let quickRows = NSStackView()
+    /// The engine's card: Harness, Model, Effort and Speed.
+    let engineCard = HomeChiefFormGroup(list: true)
+    /// The quick controls' card under the engine's: (Cloud) `Primary Chief`.
+    let quickRows = HomeChiefFormGroup(list: true)
     let connectionsDivider = HomeChiefHairlineView()
     let automationsDivider = HomeChiefHairlineView()
     let diagnosticsToggle = NSButton()
@@ -98,7 +101,7 @@ public final class HomeChiefSettingsView: NSView {
     let sections = HomeChiefSettingsSections()
     var filling: HomeChiefProfileTab?
     lazy var moreSettingsButton: HomeChiefFooterButton = {
-        let button = HomeChiefFooterButton(title: HomeEngineStrings.moreSettings, target: self, action: #selector(openAllSettings))
+        let button = HomeChiefFooterButton(title: HomeEngineStrings.moreSettings, target: self, action: #selector(openAllSettings), card: true)
         button.setAccessibilityIdentifier("cmux.home.chief.allSettings")
         return button
     }()
@@ -110,17 +113,20 @@ public final class HomeChiefSettingsView: NSView {
     /// The note says why the person's own change did not take (a pick, a picture): it stays
     /// through refreshes until their next change or another Chief.
     var changeFailed = false
-    /// The harness whose backend check is running (`pickHarness`); nil when none is.
-    var checkingHarness: String?
-    /// Runs harness `id`'s backend check on this Mac's acpmux (`_acpmux/harness/doctor`, one real
-    /// hello turn); true when it passed. The app sets it; unset, every harness passes.
-    public var checkHarness: @MainActor (String) async -> Bool = { _ in true }
-    /// The ids of this Mac's acpmux harnesses (`_acpmux/harnesses`), which the Harness picker
-    /// offers after the official engines for a Chief whose brain runs on this Mac. The app sets
-    /// it; unset, the picker offers only the official engines.
-    public var listHarnesses: @MainActor () async -> [String] = { [] }
+    /// This Mac's `_acpmux/harnesses` answer, which the Harness picker lists as Settings > Chief's
+    /// Backend menu does (``HomeChiefBackendList``) for a Chief whose brain runs on this Mac. The app
+    /// sets it; nil (unset, or no answer) offers the official engines.
+    package var listHarnesses: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
     /// What ``listHarnesses`` last returned.
-    var listedHarnesses: [String] = []
+    var listedAnswer: CmuxNextSettings.JSONValue?
+    /// The harness ids ``listedAnswer`` offers, for the brain's own titles.
+    var listedHarnesses: [String] { listedAnswer.map { HomeChiefBackendList.parse($0).map(\.id) } ?? [] }
+    /// This Mac's model catalog (`_acpmux/models`): the Model and Effort rows until the brain lists its own.
+    package var listModels: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
+    /// What ``listModels`` last returned, as the daemon's JSON type the catalog readers take.
+    var catalog: CmuxNextDaemon.JSONValue?
+    /// Connect other models…, the Harness picker's last item: the app opens Settings > Models.
+    public var onConnectModels: () -> Void = {}
     /// Renames the Chief: the daemon's set-title op for a Chief of this Mac, the account's
     /// `chief.update` for a cloud Chief. Nil when the name was saved, else why it was not.
     public var onRename: @MainActor (String) async -> HomeChiefRenameFailure? = { _ in nil }
@@ -130,7 +136,7 @@ public final class HomeChiefSettingsView: NSView {
     /// The Primary Chief switch (what it means is its tooltip); hidden for a Chief with no account record (``setPrimary(_:)``).
     let primaryBox = NSSwitch()
     /// The Primary Chief row: its title at the leading edge, ``primaryBox`` at the trailing edge.
-    lazy var primaryRowView: NSView = HomeChiefQuietRowView(title: HomeEngineStrings.primaryRow, control: primaryBox)
+    lazy var primaryRowView: NSView = HomeChiefQuietRowView.card(title: HomeEngineStrings.primaryRow, control: primaryBox)
     /// Computer: where a Chief of this Mac does computer use, this Mac or a Cloud machine
     /// (``addComputerRow()``, cmux issue 36047); hidden for a Chief whose brain runs elsewhere.
     let computerRow = NSStackView()
@@ -220,30 +226,10 @@ public final class HomeChiefSettingsView: NSView {
         }
         sections[.details].isHidden = true
         filling = .settings
-        for (button, label) in [(harness, HomeEngineStrings.harness), (model, HomeEngineStrings.model), (effort, HomeEngineStrings.effort),
-                                (speed, HomeEngineStrings.speed)] {
-            button.target = self
-            button.action = #selector(picked(_:))
-            button.setAccessibilityLabel(label)
-            addFullWidth(HomeChiefQuietRowView(title: label, control: button))
-            if button === harness {
-                harnessHint.font = Typography.caption
-                harnessHint.ink = .secondary
-                harnessHint.isHidden = true
-                harnessHint.setAccessibilityIdentifier("cmux.home.chief.harnessHint")
-                harnessHint.preferredMaxLayoutWidth = Self.width - 2 * Self.inset - 16
-                let hintWrap = HomeChiefQuietRowView.inset(harnessHint, horizontal: 8, top: 0, bottom: 2)
-                harnessHintContainer = hintWrap
-                addFullWidth(hintWrap)
-            }
-        }
-        speed.superview?.isHidden = true
-        addFullWidth(quickDivider)
-        quickRows.orientation = .vertical
-        quickRows.alignment = .leading
-        quickRows.spacing = 2
+        addEngineCard()
         addPrimaryRow(to: quickRows)
         addFullWidth(quickRows)
+        sections[.settings].setCustomSpacing(Self.cardGap, after: quickRows)
         addFullWidth(connectionsDivider)
         connections.onResize = { [weak self] in
             self?.syncDividers()
@@ -281,7 +267,6 @@ public final class HomeChiefSettingsView: NSView {
         self.source = source
         shownEngine = nil
         changeFailed = false
-        checkingHarness = nil
         // A named Chief's panel keeps its own files (cx-327wl), never the default's.
         let files = (source as? HomeChiefLocalEngine)?.files ?? (source as? HomeChiefRemoteEngine)?.files ?? (source as? HomeChiefHostedEngine)?.files
         if let files, files.muxHome != muxHome {
@@ -309,18 +294,6 @@ public final class HomeChiefSettingsView: NSView {
         hostSeparator.isHidden = hidden
         guard hostSwitch.isHidden != hidden else { return }
         hostSwitch.isHidden = hidden
-        onResize()
-    }
-
-    /// The Harness row only for a brain whose harness the owner picks (not a hosted cloud Chief's).
-    func showHarnessRow() {
-        let hidden = !source.choosesHarness
-        guard let row = harness.superview, row.isHidden != hidden else { return }
-        row.isHidden = hidden
-        if hidden {
-            harnessHint.isHidden = true
-            harnessHintContainer?.isHidden = true
-        }
         onResize()
     }
 
