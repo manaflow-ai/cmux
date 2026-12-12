@@ -1508,6 +1508,9 @@ impl Mirrors {
         let before = pack_bytes(dir);
         let mut cmd = low_priority_git();
         cmd.arg("-C").arg(dir);
+        // A full repack of a multi-GiB mirror otherwise takes every core for minutes, nice 19 or
+        // not (2026-12-10: a 15-pack, 8.8 GiB mirror's `repack -a` beside a load of 90).
+        cmd.arg("-c").arg(format!("pack.threads={}", repack_threads(cores())));
         match plan {
             Consolidate::Full if bitmaps => {
                 cmd.args(["repack", "-a", "-d", "-q", "--write-bitmap-index"])
@@ -1545,6 +1548,16 @@ enum Consolidate {
 
 /// Increment packs a mirror keeps before they are rolled up.
 const MAX_PACKS: usize = 16;
+
+/// Delta-search threads a repack may use on a host with `cores`: a quarter of them, 1 to 4, so a
+/// background rollup never takes the whole machine from the work it serves.
+fn repack_threads(cores: usize) -> usize {
+    (cores / 4).clamp(1, 4)
+}
+
+fn cores() -> usize {
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
+}
 
 /// What a mirror whose unkept packs are `sizes` bytes needs: `Full` once the packs beside the
 /// largest hold a quarter of its size (a second copy of the repository, or a day of increments),
@@ -1595,6 +1608,15 @@ fn pack_sizes(dir: &Path) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repack_takes_a_quarter_of_the_cores_one_to_four() {
+        assert_eq!(repack_threads(1), 1);
+        assert_eq!(repack_threads(4), 1);
+        assert_eq!(repack_threads(8), 2);
+        assert_eq!(repack_threads(15), 3);
+        assert_eq!(repack_threads(64), 4);
+    }
 
     #[test]
     fn dir_is_per_tenant_and_safe() {
