@@ -1271,7 +1271,16 @@ jobs:
           # same-key wait ended and every build leg (build, build-linux) was skipped (it
           # deferred the key itself). A read failure answers 0 (defer, as before): only a
           # proven non-builder is taken over.
+          # Asked up to twice per look (the takeover check and the defer branch); it reads the owner once.
+          owner_builds_rc=""
           owner_builds_key() {
+            if [[ -z "$owner_builds_rc" ]]; then
+              owner_builds_rc=0
+              owner_builds_key_read || owner_builds_rc=$?
+            fi
+            return "$owner_builds_rc"
+          }
+          owner_builds_key_read() {
             local jobs rc=0
             # The owner came from the controller's run feed (run_read, cached under RUNNER_TEMP): an active build
             # leg of its attempt there proves it builds, with no Actions read.
