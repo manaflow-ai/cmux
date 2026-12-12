@@ -3,6 +3,7 @@
 
 Run with --base BASE --head HEAD before compiling. Test hints, manifest
 ownership and explicit filter references are evidence, not proof of execution.
+Pass --split-tests to review common test declarations moving between changed files.
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import os
 import re
 import subprocess
 import tomllib
+from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -99,7 +101,103 @@ def explicit_routes(owner: dict | None, tier: list[dict], linux: set[str]) -> di
             "linux_test_target": owner["name"] in linux if owner["kind"] == "swift" else None}
 
 
-def audit(repo: Path, base_ref: str, head_ref: str) -> dict:
+RUST_TAG = re.compile(r"^[ \t]*(#\[[ \t]*(?:\w+::)*test(?:[ \t]*\([^\n]*?\))?[ \t]*\])[ \t]*")
+SWIFT_TAG = re.compile(r"^[ \t]*(@Test\b(?:[ \t]*\([^\n]*?\))?)[ \t]*")
+RUST_FN = re.compile(r"^[ \t]*(?:(?:pub(?:\([^()\n]*\))?|async|unsafe)[ \t]+)*fn[ \t]+([A-Za-z_]\w*)[ \t]*\(")
+SWIFT_FN = re.compile(r"^[ \t]*(?:(?:public|private|fileprivate|internal|package|static|class|mutating|nonisolated)[ \t]+)*func[ \t]+([A-Za-z_]\w*)[ \t]*\(")
+
+
+def declarations(path: str, text: str, mask) -> list[dict]:
+    """Recognize common single-line test attributes and function headers.
+
+    This is intentionally a lexical hint, not an AST or a test identity.
+    Preserve original attribute/header spelling, and ignore masked comments
+    and strings. Multi-line attributes and complex signatures are out of scope.
+    """
+    rust = path.endswith(".rs")
+    tag, function = (RUST_TAG, RUST_FN) if rust else (SWIFT_TAG, SWIFT_FN)
+    raw_lines = text.split("\n")
+    pending = []
+    found = []
+    for number, (raw, line) in enumerate(zip(raw_lines, mask(text).split("\n")), 1):
+        match = tag.match(line)
+        if match:
+            pending.append(raw[:match.end()].strip())
+            raw, line = raw[match.end():], line[match.end():]
+        if not pending:
+            continue
+        if not line.strip():
+            continue
+        if (rust and line.strip().startswith("#[") and line.strip().endswith("]")) or (
+                not rust and line.strip().startswith("@") and "func " not in line):
+            pending.append(raw.strip())
+            continue
+        fn = function.match(line)
+        if fn and ")" in line[fn.end():]:
+            brace = line.find("{", fn.end())
+            header = raw[:brace].strip() if brace != -1 else raw.strip()
+            found.append({"name": fn.group(1), "line": number, "attributes": pending, "header": header})
+        pending = []
+    return found
+
+
+def declaration_report(repo: Path, base: str, head: str, pairs: list, old_tier: list,
+                       old_linux: set, new_tier: list, new_linux: set) -> dict:
+    """Review test declarations moving between changed files, not just renames."""
+    spec = importlib.util.spec_from_file_location("relocation_test_mask", Path(__file__).with_name("check_short_timeouts.py"))
+    scanner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scanner)
+    changes = {}
+    for path, old_mode, new_mode, old_sha, new_sha, _ in MOVE.source_changes(repo, base, head):
+        if in_scope(path):
+            old = old_sha if old_mode in MOVE.REGULAR else None
+            new = new_sha if new_mode in MOVE.REGULAR else None
+            if old != new:
+                changes[path] = (old, new)
+    blobs = MOVE.read_source_blobs(repo, {sha for pair in changes.values() for sha in pair if sha})
+    inventory = [defaultdict(list), defaultdict(list)]
+    parsed = {}
+    for path, pair in sorted(changes.items()):
+        suffix = PurePosixPath(path).suffix
+        for side, sha in enumerate(pair):
+            if sha is None:
+                continue
+            cache_key = (suffix, sha)
+            if cache_key not in parsed:
+                parsed[cache_key] = declarations(path, blobs[sha], scanner._mask)
+            for site in parsed[cache_key]:
+                inventory[side][suffix, site["name"]].append({**site, "path": path})
+    exact_pairs = {(old, new) for _, old, new in pairs}
+    findings = []
+    for suffix, name in sorted(inventory[0].keys() | inventory[1].keys()):
+        before, after = (side.get((suffix, name), []) for side in inventory)
+        if Counter(s["path"] for s in before) == Counter(s["path"] for s in after):
+            continue
+        if not before or not after:
+            status = "unmatched_gain" if after else "unmatched_loss"
+        elif len(before) != 1 or len(after) != 1:
+            status = "review_ambiguous"
+        else:
+            a, b = before[0], after[0]
+            if (a["path"], b["path"]) in exact_pairs:
+                continue  # already covered by the byte-identical file report
+            if (a["attributes"], a["header"]) != (b["attributes"], b["header"]):
+                status = "review_changed_header"
+            else:
+                status = "candidate_declaration_move"
+        findings.append({"language": "rust" if suffix == ".rs" else "swift", "name": name,
+                         "status": status, "before": before, "after": after})
+    for side, rev, tier, linux in (("before", base, old_tier, old_linux), ("after", head, new_tier, new_linux)):
+        owners = manifest_owners(repo, rev, {site["path"] for row in findings for site in row[side]})
+        for row in findings:
+            for site in row[side]:
+                site["owner"] = owners.get(site["path"])
+                site["routes"] = explicit_routes(site["owner"], tier, linux)
+    return {"changed_paths": len(changes), "unique_blobs": len(blobs), "findings": findings,
+            "scope": "common lexical test declarations in changed Rust/NEXT Swift blobs; header matches are review candidates, not proof of body identity or executed coverage"}
+
+
+def audit(repo: Path, base_ref: str, head_ref: str, *, split_tests: bool = False) -> dict:
     base, head = MOVE.revision(repo, base_ref), MOVE.revision(repo, head_ref)
     deleted, added = MOVE.changed_blobs(repo, base, head)
     pairs = [(identity[0], old[0], added[identity][0]) for identity, old in sorted(deleted.items())
@@ -130,9 +228,12 @@ def audit(repo: Path, base_ref: str, head_ref: str) -> dict:
                          "before": was, "after": now,
                          "before_routes": explicit_routes(was, old_tier, old_linux),
                          "after_routes": explicit_routes(now, new_tier, new_linux)})
-    return {"base": base, "head": head, "exact_source_moves": len(pairs), "ambiguous_source_moves": ambiguous, "findings": findings,
+    report = {"base": base, "head": head, "exact_source_moves": len(pairs), "ambiguous_source_moves": ambiguous, "findings": findings,
             "scope": "unique byte-identical moves; Cargo manifest or committed Swift graph ownership; explicit named filters only, not executed test coverage",
             "verify": ["cargo test -p <destination crate>", "python3 scripts/ci/swift_test_coverage.py"]}
+    if split_tests:
+        report["declaration_sites"] = declaration_report(repo, base, head, pairs, old_tier, old_linux, new_tier, new_linux)
+    return report
 
 
 def main() -> int:
@@ -140,9 +241,10 @@ def main() -> int:
     parser.add_argument("--repo", type=Path, default=ROOT)
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", default="HEAD")
+    parser.add_argument("--split-tests", action="store_true", help="review relocated common test declarations")
     args = parser.parse_args()
     try:
-        report = audit(args.repo, args.base, args.head)
+        report = audit(args.repo, args.base, args.head, split_tests=args.split_tests)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as error:
         parser.exit(2, f"test ownership audit unavailable: {error}\n")
     print(json.dumps(report, indent=2, sort_keys=True))
