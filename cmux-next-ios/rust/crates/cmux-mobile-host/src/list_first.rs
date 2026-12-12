@@ -24,8 +24,10 @@ use tokio::sync::watch;
 
 /// How long a new link has to start reading its list before nothing waits for it any more.
 pub const GRACE: Duration = Duration::from_secs(8);
-/// The longest anything waits for the list, read or not.
-pub const MOST: Duration = Duration::from_secs(15);
+/// The longest anything waits for a list that is being read: a list of 1,492 workspaces took
+/// 6.6 s on a good link and 18 s on the measured-bad one with the hold on. Past this the link
+/// is too slow for the wait to help, and the rows go.
+pub const MOST: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct State {

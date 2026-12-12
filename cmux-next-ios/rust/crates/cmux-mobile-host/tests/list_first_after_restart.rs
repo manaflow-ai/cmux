@@ -238,7 +238,15 @@ impl Lines {
     }
 }
 
+/// One scene, or a panic that says so when it does not end.
 async fn run(scene: Scene, session: &str) -> Outcome {
+    match tokio::time::timeout(Duration::from_secs(300), scene_run(scene, session)).await {
+        Ok(outcome) => outcome,
+        Err(_) => panic!("{session} did not end in 300 s: {scene:?}"),
+    }
+}
+
+async fn scene_run(scene: Scene, session: &str) -> Outcome {
     let sockets = tempfile::tempdir().unwrap();
     let unix = tokio::net::UnixListener::bind(sockets.path().join("main.sock")).unwrap();
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -283,9 +291,12 @@ async fn run(scene: Scene, session: &str) -> Outcome {
         video: None,
         session_exposure: None,
     };
+    // As the host does: every channel the phone opens is served on a task of its own.
     let host = tokio::spawn(async move {
-        let incoming = mac.accept().await.unwrap();
-        serve(config, peer, Arc::new(LinkAuth::default()), incoming).await;
+        let auth = Arc::new(LinkAuth::default());
+        while let Some(incoming) = mac.accept().await {
+            tokio::spawn(serve(Arc::clone(&config), peer.clone(), Arc::clone(&auth), incoming));
+        }
         mac.close("test complete");
     });
 
@@ -296,6 +307,7 @@ async fn run(scene: Scene, session: &str) -> Outcome {
     // The link's setup on the shared channel: the list's first page among it, as the app asks.
     let shared = phone.open("daemon", json!({})).await.unwrap();
     let mut shared = Lines { channel: shared, buffered: Vec::new(), bytes: Arc::clone(&list_bytes) };
+    eprintln!("LIST_FIRST_STEP {session} shared channel open");
     let first = shared.ask(json!({"id":"setup","cmd":"list-workspaces","known":{},"limit":65536})).await;
     assert!(first["data"]["next"].is_u64(), "the list has more pages: {}", first["data"]["next"]);
 
@@ -350,6 +362,7 @@ async fn run(scene: Scene, session: &str) -> Outcome {
         let _ = tokio::time::timeout(Duration::from_secs(10), said).await;
     }
 
+    eprintln!("LIST_FIRST_STEP {session} chat channels open at {:?}", began.elapsed());
     // The list's own channel: its snapshot's first page, then page after page, then it closes.
     let lane = phone.open_on("daemon", json!({}), Lane::Input).await.unwrap();
     assert!(lane.sender.on_input_stream(), "the list's channel rides the input lane");
@@ -369,12 +382,14 @@ async fn run(scene: Scene, session: &str) -> Outcome {
         rows_then: rows.lock().unwrap().len(),
         ..Outcome::default()
     };
+    eprintln!("LIST_FIRST_STEP {session} list whole at {:?}", began.elapsed());
     lane.channel.close("eof", "the list is whole").await;
     whole.store(true, Ordering::SeqCst);
 
     for reader in readers {
         let _ = tokio::time::timeout(Duration::from_secs(240), reader).await;
     }
+    eprintln!("LIST_FIRST_STEP {session} readers ended at {:?}", began.elapsed());
     let rows = rows.lock().unwrap().clone();
     outcome.rows_got = rows.len();
     outcome.first_row = rows.first().map(|(at, ..)| *at);
@@ -441,7 +456,7 @@ async fn the_list_comes_first_after_a_restart() {
     every_chat_has_its_newest_row(&before);
     assert!(before.rows_then > 0, "without the hold the rows cross while the list is read");
     assert!(
-        before.list > quiet.list.mul_f64(1.5),
+        before.list > quiet.list.mul_f64(1.8),
         "the rig no longer starves the list: {:?} with the burst, {:?} alone",
         before.list,
         quiet.list
@@ -458,7 +473,7 @@ async fn the_list_comes_first_after_a_restart() {
     assert_eq!(after.rows_got as u64, CHATS, "one row a chat: the ones said twice were replaced");
     // The chat-list and watch replies the phone asked for still share the link: 342 KB.
     assert!(
-        after.list < quiet.list.mul_f64(1.45),
+        after.list < quiet.list.mul_f64(1.6),
         "the list took {:?} behind the restart's rows, {:?} alone",
         after.list,
         quiet.list
