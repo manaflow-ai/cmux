@@ -23,26 +23,27 @@ extension WindowRootView {
     }
 
     /// What strips under the top row keep clear (window coordinates): the
-    /// toolbar band and, while they show, the badge, the host pressure
-    /// indicator and the live mode badge (while the sidebar is hidden) after it.
+    /// toolbar band over a left sidebar (a right one's is at the window's right edge) and, while they
+    /// show, the badge, the host pressure indicator and the live mode badge (sidebar hidden) after it.
     var titlebarAccessoryFrame: CGRect {
-        let band = toolbarBand.convert(toolbarBand.bounds, to: nil)
-        let shown = [titlebarBadgeFrame] + [hostPressureIndicator, extensionStatusStrip, liveModeBadge].map { $0.flatMap { $0.isHidden ? nil : $0.convert($0.bounds, to: nil) } }
-        return shown.compactMap(\.self).reduce(band) { $0.union($1) }
+        let band = sidebarSide == .left ? toolbarBand.convert(toolbarBand.bounds, to: nil) : nil
+        let shown = [band, titlebarBadgeFrame] + [hostPressureIndicator, extensionStatusStrip, liveModeBadge].map { $0.flatMap { $0.isHidden ? nil : $0.convert($0.bounds, to: nil) } }
+        return shown.compactMap(\.self).reduce(nil as CGRect?) { $0?.union($1) ?? $1 } ?? .zero
     }
 
     /// As ``titlebarAccessoryFrame`` with the band at its fully open width (its hover reveal never
     /// moves what keeps clear of this).
     var titlebarAccessoryReserve: CGRect {
         let frame = titlebarAccessoryFrame
-        return toolbarBandReserve.map { frame.union($0) } ?? frame
+        return sidebarSide == .left ? toolbarBandReserve.map { frame.union($0) } ?? frame : frame
     }
 
-    /// After the band, the badge while `showsTitlebarBadge`, then the host
-    /// pressure indicator while it shows, `space2` apart, centered on `midY`.
-    func layoutTitlebarAccessories(midY: CGFloat) {
+    /// After the band over a left sidebar (after the lights over a right one), the badge while
+    /// `showsTitlebarBadge`, then the host pressure indicator while it shows, `space2` apart, centered on `midY`.
+    func layoutTitlebarAccessories(midY: CGFloat, lightsMaxX: CGFloat) {
         titlebarBadge?.isHidden = !showsTitlebarBadge || presentsPage
-        WindowTitlebar.layoutAccessories(after: toolbarBand.frame, badge: showsTitlebarBadge ? titlebarBadge : nil,
+        let after = sidebarSide == .left ? toolbarBand.frame : CGRect(x: lightsMaxX, y: midY, width: 0, height: 0)
+        WindowTitlebar.layoutAccessories(after: after, badge: showsTitlebarBadge ? titlebarBadge : nil,
                                         indicator: hostPressureIndicator,
                                         indicatorWidth: (hostPressureIndicator as? HostPressureIndicatorView)?.width ?? TitlebarBandButton.side,
                                         centeredOn: midY, scale: window?.backingScaleFactor ?? 1, extensionStatus: extensionStatusStrip,

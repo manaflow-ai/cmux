@@ -19,6 +19,7 @@ extension WindowRootView {
         applySidebarRail()
         sidebar.side = sidebarSide
         applyMainPane()
+        needsLayout = true // a side move may keep every size: the band and the header's reserves follow now
         layoutSubtreeIfNeeded()
         content?.needsLayout = true
         content?.layoutSubtreeIfNeeded()
