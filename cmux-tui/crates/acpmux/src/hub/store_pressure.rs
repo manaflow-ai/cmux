@@ -101,6 +101,7 @@ impl Pressure {
 pub(super) struct ArchivePressure {
     store_excess: u64,
     disk_deficit: u64,
+    last_pass: Option<Instant>,
     attempts: std::collections::HashMap<String, Instant>,
 }
 
@@ -112,6 +113,13 @@ impl ArchivePressure {
         };
         rose(now.store_excess(), self.store_excess, now.cap.unwrap_or(0))
             || rose(now.disk_deficit(), self.disk_deficit, now.floor_bytes(0).unwrap_or(0))
+    }
+
+    /// Even at steady pressure, holds can clear or transient archive errors can recover.
+    /// Recheck at the existing maximum stuck-pass interval, never on every wake.
+    fn due(&self, pressure: Pressure, now: Instant) -> bool {
+        self.rose(pressure)
+            || self.last_pass.is_some_and(|at| now.saturating_duration_since(at) >= STUCK_CHECK_MAX)
     }
 
     // Recovery resets each limit independently, even while the other remains breached.
@@ -304,11 +312,11 @@ impl Hub {
                 Err(e) => json!({"error": e.message}),
             }
         };
-        // 2. Cold-archive closed chats, oldest first, when pressure has risen.
+        // 2. Cold-archive closed chats, oldest first, when pressure rises or the bounded recheck is due.
         let mut now = self.store_pressure(store).unwrap_or(before);
         let mut archived = 0u64;
         let mut archived_freed = 0u64;
-        let archive_due = !now.relieved() && archive.rose(before);
+        let archive_due = !now.relieved() && archive.due(before, Instant::now());
         if archive_due {
             let hosted = Self::live_host_sessions();
             let mut sessions: Vec<_> = self
@@ -353,6 +361,9 @@ impl Hub {
             }
         }
         let after = self.store_pressure(store).unwrap_or(now);
+        if archive_due {
+            archive.last_pass = Some(Instant::now());
+        }
         archive.observe(after, archive_due);
         tracing::warn!(
             free_before = before.free,
