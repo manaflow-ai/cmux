@@ -1554,7 +1554,7 @@ def _evaluate_branch_expression(template: str, context: dict[str, object]) -> st
     def evaluate(match: re.Match[str]) -> str:
         python = match.group(1).replace("needs.tree-preflight.outputs.key", "github.key")
         python = python.replace("needs.tree-owner-wait.outputs.takeover", "github.takeover")
-        python = re.sub(r"\bgithub(?:\.(?:[A-Za-z_]+|\*))+", lookup, python)
+        python = re.sub(r"\b(?:github|inputs)(?:\.(?:[A-Za-z_]+|\*))+", lookup, python)
         python = python.replace("&&", " and ").replace("||", " or ")
         python = re.sub(r"!(?!=)", " not ", python)
         python = python.replace("startsWith(", "_starts(").replace("contains(", "_contains(")
