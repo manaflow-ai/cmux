@@ -1,0 +1,561 @@
+{
+ "title": "Chief Widgets Gallery: 57 ranked use cases of Chief cards, every variant, light and dark (DEV only; plans/cmux-next/chief-widgets-DESIGN.md) (part 3)",
+ "steps": [
+  {
+   "title": "Launch",
+   "wait": 3,
+   "shot": false
+  },
+  {
+   "title": "17. Settings toggles, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 17,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r17-settings-v1-dark"
+   }
+  },
+  {
+   "title": "18. Sign-in step, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 18,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r18-sign-in-v1-light"
+   }
+  },
+  {
+   "title": "18. Sign-in step, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 18,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r18-sign-in-v1-dark"
+   }
+  },
+  {
+   "title": "19. Message to send, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 19,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r19-outgoing-draft-v1-light"
+   }
+  },
+  {
+   "title": "19. Message to send, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 19,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r19-outgoing-draft-v1-dark"
+   }
+  },
+  {
+   "title": "19. Message to send, variant 2, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 19,
+      "variant": 2,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r19-outgoing-draft-v2-light"
+   }
+  },
+  {
+   "title": "19. Message to send, variant 2, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 19,
+      "variant": 2,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r19-outgoing-draft-v2-dark"
+   }
+  },
+  {
+   "title": "20. Deploy, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 20,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r20-deploy-v1-light"
+   }
+  },
+  {
+   "title": "20. Deploy, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 20,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r20-deploy-v1-dark"
+   }
+  },
+  {
+   "title": "21. Cost and usage, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 21,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r21-cost-usage-v1-light"
+   }
+  },
+  {
+   "title": "21. Cost and usage, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 21,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r21-cost-usage-v1-dark"
+   }
+  },
+  {
+   "title": "22. Pick a design direction, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 22,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r22-design-pick-v1-light"
+   }
+  },
+  {
+   "title": "22. Pick a design direction, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 22,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r22-design-pick-v1-dark"
+   }
+  },
+  {
+   "title": "23. Issue to fix, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 23,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r23-issue-fix-v1-light"
+   }
+  },
+  {
+   "title": "23. Issue to fix, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 23,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r23-issue-fix-v1-dark"
+   }
+  },
+  {
+   "title": "24. Build queue, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 24,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r24-fleet-queue-v1-light"
+   }
+  },
+  {
+   "title": "24. Build queue, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 24,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r24-fleet-queue-v1-dark"
+   }
+  },
+  {
+   "title": "25. Machines, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 25,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r25-machines-v1-light"
+   }
+  },
+  {
+   "title": "25. Machines, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 25,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r25-machines-v1-dark"
+   }
+  },
+  {
+   "title": "26. Spend limit, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 26,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r26-budget-v1-light"
+   }
+  },
+  {
+   "title": "26. Spend limit, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 26,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r26-budget-v1-dark"
+   }
+  },
+  {
+   "title": "27. Diff summary, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 27,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r27-diff-v1-light"
+   }
+  },
+  {
+   "title": "27. Diff summary, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 27,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r27-diff-v1-dark"
+   }
+  },
+  {
+   "title": "28. Rebase conflict, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 28,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r28-rebase-conflict-v1-light"
+   }
+  },
+  {
+   "title": "28. Rebase conflict, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 28,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r28-rebase-conflict-v1-dark"
+   }
+  },
+  {
+   "title": "29. Deadline, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 29,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r29-deadline-v1-light"
+   }
+  },
+  {
+   "title": "29. Deadline, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 29,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r29-deadline-v1-dark"
+   }
+  },
+  {
+   "title": "30. Agents to start, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 30,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r30-agent-start-v1-light"
+   }
+  },
+  {
+   "title": "30. Agents to start, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 30,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r30-agent-start-v1-dark"
+   }
+  }
+ ]
+}

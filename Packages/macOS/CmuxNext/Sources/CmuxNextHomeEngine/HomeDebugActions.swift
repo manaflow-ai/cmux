@@ -56,6 +56,12 @@ public struct HomeDebugActions {
                                          dark: invocation["dark"]?.boolValue)
             return .done
         })
+        // Debug > Chief Widgets Gallery: every Chief card use case, ranked, light and dark (chief-widgets-DESIGN.md).
+        registry.bindEffect("home.chiefWidgetsPlayground", effect: { invocation in
+            ChiefWidgetsPlayground.show(widget: invocation["widget"]?.intValue, variant: invocation["variant"]?.intValue,
+                                        dark: invocation["dark"]?.boolValue)
+            return .done
+        })
         // Debug > Chief Teleport Playground: the location chip variants in every state, light and dark.
         registry.bindEffect("home.chiefTeleportPlayground", effect: { invocation in
             ChiefTeleportPlayground.show(state: invocation["state"]?.intValue)
