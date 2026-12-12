@@ -202,6 +202,29 @@ describe("roomUnder", () => {
     expect(rowsMoved({ openedAtLatest: true, sessionSwitched: false, rowsGrew: 0.5 })).toBe(false);
     expect(rowsMoved({ openedAtLatest: false, sessionSwitched: false, rowsGrew: 10 })).toBe(false);
     expect(rowsMoved({ openedAtLatest: true, sessionSwitched: true, rowsGrew: 10 })).toBe(false);
+    expect(rowsMoved({ openedAtLatest: true, sessionSwitched: false, rowsGrew: 10, folding: true })).toBe(false);
+  });
+
+  test("folding: a disclosure toggle never releases trayHold, cardHold or noticeHold mid-toggle", () => {
+    const heldState = pass({
+      dockTray: 120,
+      dockCard: 130,
+      dockNotice: 0,
+      bases: { tray: 40, trayToggled: true, card: 100, cardRest: 0, notice: 25 },
+    });
+    const whileFolding = roomUnder({ ...heldState, rowsGrew: 60, folding: true });
+    expect(whileFolding.released).toBe(false);
+    expect(whileFolding.trayHold).toBe(80);
+    expect(whileFolding.cardHold).toBe(30);
+    expect(whileFolding.noticeHold).toBe(-25);
+    expect(whileFolding.next.trayTaken).toBe(false);
+    // Once the fold ends, ordinary row growth releases the holds as before.
+    const afterFold = roomUnder({ ...heldState, rowsGrew: 60, folding: false });
+    expect(afterFold.released).toBe(true);
+    expect(afterFold.trayHold).toBe(0);
+    expect(afterFold.cardHold).toBe(0);
+    expect(afterFold.noticeHold).toBe(0);
+    expect(afterFold.next.trayTaken).toBe(true);
   });
 
   test("lifted: a composer that grows while lifting draws the rows up instead of taking room", () => {
