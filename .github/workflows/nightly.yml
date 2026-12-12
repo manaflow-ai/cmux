@@ -5250,6 +5250,7 @@ jobs:
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
       PUBLISH_TOOLING: &pub-tooling ${{ github.workspace }}/.publish-tooling/scripts
     steps:
+      - *hold-the-signing-slot
       - *clean-owned-workdir
       # Why: docs/ci/nightly-workflow-notes/github-token-for-git.md
       - *github-token-for-git
