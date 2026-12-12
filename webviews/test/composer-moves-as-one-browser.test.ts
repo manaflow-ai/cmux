@@ -311,6 +311,9 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
         history();
         const page = await browsers.get(name)!.newPage({ viewport: { width: 900, height: 640 } });
         await installPaintedFrames(page);
+        // dbg: MOVES_AS_ONE_WATCH=0 runs the page without the dev layout watch (conversation/layoutWatch.ts).
+        if (process.env.MOVES_AS_ONE_WATCH === "0")
+          await page.addInitScript(() => localStorage.setItem("cmux.layoutWatch", "0"));
         const { port } = vite!.httpServer!.address() as { port: number };
         const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
         await page.goto(
