@@ -1876,6 +1876,13 @@ def offline():
               and any(n and n in page for n in (host_name, opts.host, row.get("name"))), page=page[:400], link=(machine() or {}).get("link"))
     local_before, all_before = local_terminals(), set(workspaces())
     S["offline_before"] = (set(workspaces()), remote_workspace_ids())  # R3 counts what the refused acts made later
+    # Cmd-N in the run's window, in the host's Space (rs-int-17 run 4: a window an earlier run left was in front, in a
+    # Space of This Mac, and its Cmd-N rightly made a workspace of This Mac there).
+    main = S.get("main_window") or (rpc("debug.windows").get("recency") or [None])[0]
+    if main:
+        bring_to_front(main)
+        act("space.switch", {"space": S["space"]}, target={"kind": "window", "id": main})
+        wait(lambda: any(w.get("id") == main and w.get("space") == S["space"] for w in rpc("debug.windows").get("windows") or []), "the run's window in the host's Space", 20)
     refused = act("newTab", {"focus": True})
     time.sleep(3)  # sleep-ok: an observation window; the check after it asserts that nothing started
     started = sorted(set(workspaces()) - all_before - remote_workspace_ids())
@@ -2055,7 +2062,7 @@ def relaunch_connected():
     # Settled at some sample: a link drop after it (the tail's sample, rs-int-17 run 3: connected and shown, then
     # `reconnecting` 8 s later) is not R14's case; every sample, the later ones too, still counts for `bad`.
     came_back = any(settled(samples[:i + 1]) for i in range(len(samples)))
-    evidence = dict(last_link=samples[-1]["link"] if samples else None,this_mac_or_left=bad[:6], bad=len(bad), samples=len(samples), windows=windows, reveals=reveals[:12],
+    evidence = dict(last_link=samples[-1]["link"] if samples else None, this_mac_or_left=bad[:6], bad=len(bad), samples=len(samples), windows=windows, reveals=reveals[:12],
                     waiting=sum(1 for x in samples if x["shows"] == "connecting"), first=samples[:3], last=samples[-3:],
                     host_back=came_back, first_connected=next((x["t"] for x in samples if x["link"] == "connected"), None))
     note("relaunch with the host connected", windows=windows, samples=len(samples), host_back=came_back)
@@ -2084,10 +2091,11 @@ def removed_host():
     (UNVERIFIED). The host connected first (R13 leaves it disconnected); Space A follows the host's session (the Create a
     Space page's bind) and holds the run's window W1, Space B is bound by its default session only (`room update`) and
     holds W2, made by New Window in Space B, whose only workspace is a new one there (a window with no workspace in
-    another Space, which has no Space to fall back to). After the Forget both leave for a Space of This Mac that shows a
-    workspace within 30 s, never selecting or drawing one of This Mac in A or B; a switch into A is refused. Then the
-    app quits keeping its sessions and launches: no window shows a workspace of This Mac in A or B and a switch into A is
-    still refused. Last, the host comes back through the product's own add path (`remote.connect`, as T1), never a
+    another Space, which has no Space to fall back to). After the Forget, within 30 s, W1 leaves for a Space of This Mac
+    that shows a workspace, and W2 does the same or closes with its last workspace; no window selects or draws one of
+    This Mac in A or B; a switch into A is refused. Then the
+    app quits keeping its sessions and launches: no open window is in A or B, W1 (and W2 unless it closed) is back, and a
+    switch into A is still refused. Last, the host comes back through the product's own add path (`remote.connect`, as T1), never a
     hand edit of keys or known hosts. The CLI's credential is a local terminal's: an earlier relaunch can end that
     terminal (`credential_closed`), so R16 takes a new one first, in the Default Space."""
     act("space.switch", {"space": "default"})
@@ -2118,6 +2126,9 @@ def removed_host():
     evidence = {"session": real, "w1": w1, "peers_before": len(peers), **evidence_peers}
     if not w1:
         return record("reconnect", "R16", "UNVERIFIED", why="the run's window is not known", **evidence)
+    # `room create` puts a Space in the front window's instance (rs-int-17 runs 3 and 4: after the relaunches another
+    # instance's window was in front, so W1's switch into A opened nothing): W1 comes to the front first.
+    evidence["w1_front"] = bring_to_front(w1)
     spaces = {}
     for label, follow in (("a", True), ("b", False)):
         name = f"rs-proof-removed-{label} {opts.tag} {RUN}"
@@ -2131,16 +2142,9 @@ def removed_host():
     row_of = lambda w: next((x for x in rpc("debug.windows").get("windows") or [] if x.get("id") == w), {})  # noqa: E731
     act("space.switch", {"space": a}, target={"kind": "window", "id": w1})
     in_space = lambda w, space: row_of(w).get("space") == space  # noqa: E731
-    # A switch into a Space of another instance shows it in a window of that instance (`room create` puts a Space in the
-    # active window's instance, which after R13's and R14's relaunches need not be W1's), and a run without view
-    # permission opens none when that instance has no open window (rs-int-17 run 3): W1 is the window that shows A, else
-    # New Window in Space A makes one.
-    w1 = wait(lambda: w1 if in_space(w1, a) else next((w for w in window_ids() if in_space(w, a)), None), "a window in A", 20)
-    if not w1:
-        before = set(window_ids())
-        evidence["new_window_a"] = str(act("space.newWindow", {"space": a}))[:200]
-        w1 = wait(lambda: next((w for w in set(window_ids()) - before if in_space(w, a)), None), "the R16 window in A", 30)
-    evidence["w1"] = w1
+    if not wait(lambda: in_space(w1, a), "W1 in A", 20):
+        return record("reconnect", "R16", "UNVERIFIED", why="W1 did not enter A (A is not in W1's Space instance)", windows=window_ids(),
+                      w1_row={k: row_of(w1).get(k) for k in ("space", "selected")}, **evidence)
     # W2: New Window in Space B (`space.newWindow`, the person's menu item): a new window of B's instance whose only
     # workspace is a new one on B's computer,
     # so it holds no workspace in another Space. A plain newWindow starts an instance of its own, and a switch of an older
@@ -2149,27 +2153,31 @@ def removed_host():
     made = act("space.newWindow", {"space": b})
     w2 = wait(lambda: next((w for w in set(window_ids()) - before if in_space(w, b)), None), "the R16 window in B", 30)
     evidence.update(w2=w2, new_window=str(made)[:200])
-    if not w1 or not w2 or not in_space(w1, a):
-        return record("reconnect", "R16", "UNVERIFIED", why="no window in A, or New Window in Space B made no window in B", windows=window_ids(),
+    if not w2 or not in_space(w1, a):
+        return record("reconnect", "R16", "UNVERIFIED", why="New Window in Space B made no window in B, or W1 left A", windows=window_ids(),
                       w1_row={k: row_of(w1).get(k) for k in ("space", "selected")}, **evidence)
-    moved = []
     in_host = lambda w, space: (lambda r: r.get("space") == space and r.get("selected") and r.get("selected") in host_keys())(row_of(w))  # noqa: E731
     alone = lambda: not [x for x in row_of(w2).get("workspaces") or [] if x not in host_keys()]  # noqa: E731
     if not wait(lambda: in_host(w1, a) and in_host(w2, b) and alone(), "W1 and W2 each show a host workspace in their Space; W2 holds no other", 60):
         return record("reconnect", "R16", "UNVERIFIED", why="W1 or W2 did not show a host workspace in A or B, or W2 still holds a workspace of another Space",
-                      moved=[str(m)[:160] for m in moved], w1_row={k: row_of(w1).get(k) for k in ("space", "selected", "workspaces")},
+                      w1_row={k: row_of(w1).get(k) for k in ("space", "selected", "workspaces")},
                       w2_row={k: row_of(w2).get(k) for k in ("space", "selected", "workspaces")}, **evidence)
     forgot = act("remote.forget", {"confirm": True}, target={"kind": "machine", "id": row.get("id")}, focus=False)
     gone = wait(lambda: machine() is None, "the host's machine row gone after the Forget", 30)
     evidence.update(forget=str(forgot)[:300], row_gone=gone is not None)
-    out_of_removed = lambda samples: (lambda last: all(w in last and last[w]["space"] not in (a, b) and last[w]["selected"] for w in (w1, w2)))(  # noqa: E731
-        {x["window"]: x for x in samples})
+    # W2 lists only the host's workspaces: the Forget removes them all, and a window whose every workspace went closes
+    # (as with a close of its last one), or it leaves like W1. W1 must leave for a Space of This Mac with a workspace.
+    out = lambda x: x["space"] not in (a, b) and x["selected"]  # noqa: E731
+    w2_done = lambda last: w2 not in window_ids() or (w2 in last and out(last[w2]))  # noqa: E731
+    out_of_removed = lambda samples: (lambda last: w1 in last and out(last[w1]) and w2_done(last))({x["window"]: x for x in samples})  # noqa: E731
     samples = drawn_samples(None, 30.0, windows=[w1, w2], until=out_of_removed, tail=1.0)
-    left = out_of_removed(samples)  # one sampling of both windows: each out of A and B, selecting a workspace
+    left = out_of_removed(samples)  # one sampling: W1 out of A and B selecting a workspace, W2 the same or closed
     keys_here = this_mac_keys()
     bad = [x for x in samples if x["space"] in (a, b) and (x["selected"] in keys_here or (x["drawn"] not in ("absent", None) and x["drawn"] in keys_here))]
     last = {x["window"]: x for x in samples}
-    landed = all(last.get(w, {}).get("selected") in keys_here for w in (w1, w2))
+    w2_closed = w2 not in window_ids()
+    landed = last.get(w1, {}).get("selected") in keys_here and (w2_closed or last.get(w2, {}).get("selected") in keys_here)
+    evidence["w2_closed_with_its_workspaces"] = w2_closed
     evidence.update(left=left, landed_on_this_mac=landed, this_mac_in_removed=bad[:4], last=list(last.values()),
                     waiting=sum(1 for x in samples if x["shows"] == "connecting"))
     removed_text = "computer was removed"  # RemoteStrings.spaceComputerRemoved (the app runs in English here)
@@ -2180,8 +2188,11 @@ def removed_host():
     if why:
         evidence["relaunch"] = why
     else:
-        after = drawn_samples(None, 20.0, windows=[w1, w2])
+        # Every open window, by any id: none may be in A or B; W1 (and W2 unless it closed) must be among them.
+        after = drawn_samples(None, 20.0, windows=window_ids())
         keys_here = this_mac_keys()
+        seen = {x["window"] for x in after}
+        evidence.update(launch_windows_missing=[w for w in ([w1] if w2_closed else [w1, w2]) if w not in seen])
         evidence.update(launch_in_removed=[x for x in after if x["space"] in (a, b)][:4],
                         launch_this_mac_in_removed=[x for x in after if x["space"] in (a, b) and (x["selected"] in keys_here or x["drawn"] in keys_here)][:4],
                         launch_last={x["window"]: x for x in after})
@@ -2196,7 +2207,11 @@ def removed_host():
     if not evidence["restored"]:
         note("R16: the host did not come back through remote.connect; the next run's T1 adds it again", machine=machine())
     ok = (gone is not None and left and landed and not bad and evidence["refused"] and not evidence["entered_after_refusal"] and not why
-          and not evidence["launch_in_removed"] and evidence["launch_refused"] and not evidence["launch_entered"])
+          and not evidence["launch_in_removed"] and not evidence["launch_windows_missing"] and evidence["launch_refused"]
+          and not evidence["launch_entered"])
+    if w2 in window_ids():  # the run's window stays; W2 was made here
+        bring_to_front(w2) and act("closeWindow")
+        bring_to_front(w1)
     check("reconnect", "R16", ok, **evidence)
 
 
