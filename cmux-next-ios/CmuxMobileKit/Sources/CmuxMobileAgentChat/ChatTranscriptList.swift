@@ -1203,6 +1203,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// were in the list and have their heights, so they go in with them. Whether it started.
     func openAtTop(_ landed: @escaping () -> Void) -> Bool {
         guard firstTurnWaits, topJump == nil, !seekLands else { return false }
+        #if DEBUG
+        // `CMUX_MOBILE_CHAT_BENCH_TOP_SHORT=1`: the jump goes to the oldest row in the list, as before
+        // 2026-12-11 (to show what the bench's `top.shortFrames` catches).
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_TOP_SHORT"] == "1" { return false }
+        #endif
         committedTurns = []
         topJump = landed
         ChatPerfSignal.count("chat.topOpens")

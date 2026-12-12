@@ -1352,6 +1352,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         endFoldHold(force: true)
         stopChase()
         topIntent = false
+        topLanding = false
         endTopSwap()
         endTopWait()
         followDraggedKeyboard(true)
@@ -1419,7 +1420,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         placedY = nil
         if scrollView.isTracking || scrollView.isDecelerating {
             surface.following = !away
-        } else if !away, surface.find?.currentMatch == nil, !topIntent, !topOwed {
+        } else if !away, surface.find?.currentMatch == nil, !topIntent, !topOwed, !topLanding {
             // A Find jump that lands near the bottom keeps the reader on its match: only the
             // person's own scroll resumes following while a match is shown.
             // Nor while the reader's ask for the top stands: a page that goes in above them moves
@@ -1471,6 +1472,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         guard !toTop else {
             stopChase()
             surface.following = false
+            topLanding = false
             endTopSwap()
             let heldForTop = topWait != nil
             endTopWait()
@@ -1506,6 +1508,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             return
         }
         topIntent = false
+        topLanding = false
         endTopSwap()
         endTopWait()
         jumpToBottom(animated: animated)
@@ -1596,10 +1599,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// The list now holds the chat's first page (`ChatTranscriptList.showOldest`): the reader is
     /// on its first row.
     private func landAtTop(cover: UIView? = nil) {
+        if topLanding, surface.following { surface.following = false }
         view.setNeedsLayout()
         view.layoutIfNeeded()
         UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: list.topRest - pinnedTop) }
         lastOffsetY = scrollView.contentOffset.y
+        topLanding = false
         updateJump()
         if ChatJumpTop.swaps {
             // `pages` (the default) puts the reader on the first page with no motion, as before.
@@ -1647,6 +1652,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private var topCover: UIView?
     /// The picture of the rows left is travelling or dissolving on its own.
     private var topCoverLeaving = false
+    /// The list is becoming the chat's first page for a jump (`goToTop`), until the reader is put on it
+    /// (`landAtTop`). The list's reload in between moves the offset over content that is, for that pass,
+    /// a screen or two tall: read as "at the newest row", the chat took up following and the jump ended at
+    /// the bottom (a five-turn chat on a slot, 2026-12-12).
+    private var topLanding = false
     /// A jump to the top holds the reader in place until the chat's first page is on this phone
     /// (`holdForTop`): its timeout, and whether the jump is animated when it goes.
     private var topWait: (timeout: Task<Void, Never>, animated: Bool)?
@@ -1801,7 +1811,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // again from the first turn, measured before it shows, and the reader arrives there in the one
         // motion. (Scrolled to the oldest row in the list, the reader rested a turn short of the chat's
         // first, under the edge's spinner, until the waiting turns were put in 2.5 s later: Aziz, 2026-12-11.)
+        topLanding = true
         if list.openAtTop({ [weak self] in self?.landAtTop(cover: cover) }) { return }
+        topLanding = false
         list.prepareTop()
         view.layoutIfNeeded()
         // The top of the rows held: with room kept above them for turns not held
@@ -1836,10 +1848,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // The picture of the rows left is taken once the jump is sure to go, and before the list changes
         // (a first page off disk reloads the list on a later turn of the main queue).
         let picture = TopCoverBox()
+        topLanding = true
         if list.showOldest({ [weak self] in self?.landAtTop(cover: picture.view) }) {
             picture.view = covers ? makeTopCover() : nil
             return true
         }
+        topLanding = false
         guard !list.pagesToTop else { return false }
         // The chat's first turn is in the store (or the list does not page): it goes there.
         topInMemory(cover: covers ? makeTopCover() : nil, animated: animated)
