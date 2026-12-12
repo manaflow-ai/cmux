@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48903225804",
+  "recorded_at": "2026-12-12T00:17:09Z",
+  "reason": "cmux-tui 0cc96bbbea61 changes the image's cmux-tui (pinned ecebe4e51c3b)",
+  "dry_run": false,
+  "cmux_tui": "0cc96bbbea614ff88fb53b4118ba32f62cd417a0",
+  "fixes": [
+    {
+      "sha": "0cc96bbbea614ff88fb53b4118ba32f62cd417a0",
+      "mergedAt": "2026-12-11T23:51:00Z",
+      "subject": "acpmux: shard-gate the hook_owned_settings test module (#81001)"
+    },
+    {
+      "sha": "adafc570d91a38b3061ebd1b7a72a374631727fd",
+      "mergedAt": "2026-12-11T15:41:51-08:00",
+      "subject": "Fix Classic import terminal restoration (#81040)"
+    },
+    {
+      "sha": "9d9f4f8c194c0c0d11fe57ca5b50e3fdd8098098",
+      "mergedAt": "2026-12-11T23:24:30Z",
+      "subject": "Usage & Billing: the profile menu's Usage opens one page for the plan, model usage and Cloud (#77030)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-12T00:17:09Z",
+    "snapshot_id": "sh-241e8d330a1842a4946795d68f05956e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48903225804): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "94ad186974395a44377e28fd0998167b79c8909c",
+    "image": "cloud-native-auto-0cc96bbb-48903225804-1",
+    "revision": "ci-48903225804-1",
+    "at": "2026-12-12T00:17:09Z"
+  },
+  "rolled_back": false
+}
