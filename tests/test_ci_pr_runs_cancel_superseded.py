@@ -94,6 +94,9 @@ ALLOWED = {
     # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
     # cancelled, so its always() cleanup deletes the staging VM and image it made.
     "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
+    # A cancelled run's check stays on the head beside the newer run's success, and the bot-approve gate and the land
+    # queue read it as a red (#76115, #76273); each run is a ~10 s read of its own event's title and body.
+    "private-names.yml": "a cancelled check run reads as a red to the approve gate and land queue; each run is ~10 s",
 
 }
 
@@ -117,12 +120,14 @@ PRESERVED_GATES = {"chat-open-perf-report.yml": {"changed": 3}}
 def job_groups_problem(workflow: dict, name: str, event: str) -> str | None:
     jobs = workflow.get("jobs") or {}
     gates = PRESERVED_GATES.get(name, {})
-    if not jobs or not (set(jobs) - set(gates)):
+    if not jobs or not ({j for j in jobs if not bare_overlay_call(j, jobs[j])} - set(gates)):
         return "no measuring job with a concurrency group"
     for gate in gates:
         if gate not in jobs:
             return f"preserved gate {gate} no longer exists; remove its exception"
     for job_id, job in jobs.items():
+        if bare_overlay_call(job_id, job):
+            continue
         if job_id in gates:
             timeout = job.get("timeout-minutes")
             if type(timeout) not in (int, float) or not 0 < timeout <= gates[job_id]:
@@ -454,12 +459,23 @@ def problem(concurrency: Any, workflow: dict, event: str) -> str | None:
     return None
 
 
+# The RFD 0284 overlay job: a bare call of ci-infra-overlay.yml (tests/test_ci_infra_overlay_steps.py allows only
+# uses, with, secrets and if on it, so it can carry no concurrency group). Its fetch jobs take seconds; the jobs that
+# read its artifact carry the workflow's groups, so a superseded run holds no runner past that fetch.
+OVERLAY_JOB = "ci-infra-overlay"
+
+
+def bare_overlay_call(job_id: str, job: Any) -> bool:
+    return (job_id == OVERLAY_JOB and isinstance(job, dict) and job.get("uses") == "./.github/workflows/ci-infra-overlay.yml"
+            and not set(job) - {"uses", "with", "secrets", "if"})
+
+
 def jobs_on(workflow: dict, event: str) -> dict[str, dict]:
-    """Jobs whose `if` does not rule out a synchronize run of `event`."""
+    """Jobs whose `if` does not rule out a synchronize run of `event` (the bare overlay call aside)."""
     context = pr_context(workflow, event, 101, 1)
     out: dict[str, dict] = {}
     for job_id, job in (workflow.get("jobs") or {}).items():
-        if not isinstance(job, dict):
+        if not isinstance(job, dict) or bare_overlay_call(job_id, job):
             continue
         try:
             runs = condition(job.get("if"), context)
@@ -925,6 +941,19 @@ def self_check() -> list[str]:
     ):
         if workflow_problem({**gate_workflow, "jobs": jobs}, gate_name) is None:
             failures.append("self-check: preserved gates must not exempt unbounded or uncancelled jobs")
+    # The RFD 0284 overlay job is a bare call (no group allowed); beside grouped jobs it passes, and only a bare call
+    # is set aside: an overlay job with any other key, or another reusable call, is still judged.
+    overlay = {"uses": "./.github/workflows/ci-infra-overlay.yml", "with": {"name": "w"}}
+    grouped = {"concurrency": {"group": "w-${{ github.event.pull_request.number }}", "cancel-in-progress": True}}
+    if workflow_problem({**on, "jobs": {OVERLAY_JOB: overlay, "work": grouped}}):
+        failures.append("self-check: a bare overlay call beside cancellable jobs must pass")
+    if workflow_problem({**gate_workflow, "jobs": {**gate_workflow["jobs"], OVERLAY_JOB: overlay}}, gate_name):
+        failures.append("self-check: a bare overlay call beside a preserved gate must pass")
+    for jobs in ({OVERLAY_JOB: {**overlay, "runs-on": "x"}, "work": grouped},
+                 {"other": {"uses": "./.github/workflows/other.yml"}, "work": grouped},
+                 {OVERLAY_JOB: overlay}):
+        if workflow_problem({**on, "jobs": jobs}) is None:
+            failures.append(f"self-check: only a bare overlay call beside grouped jobs is set aside: {sorted(jobs)}")
     # A pull request into feat-cmux-next and a push to it both get `w-feat-cmux-next` (#47604's first fixture,
     # `number || 'deploy'`, gave w-101 and w-deploy: no shared group, so it never failed).
     shared = {"on": {"pull_request": None, "push": None},
