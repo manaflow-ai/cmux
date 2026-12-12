@@ -507,6 +507,8 @@ class WorkflowTwins(unittest.TestCase):
         main = self.tree({"a.yml": _sweep(JIT, True)})
         feat = self.tree({"b.yml": _sweep("cmux-linux", False)})
         self.assertEqual(workflow_twins.drift(feat, main, known=set()), [])
+        path = f"{sources.WORKFLOWS_DIR}/a.yml"
+        self.assertEqual(workflow_twins.agreed(feat, main, known={(path, "sweep")}), [f"{path}\tsweep"])
 
     def test_each_branchs_clauses_around_the_labels_are_its_own(self) -> None:
         # feat-cmux-next's fork-PR fallback and main's overflow variable land on the same labels: one runner.
@@ -530,12 +532,10 @@ class WorkflowTwins(unittest.TestCase):
         self.assertEqual(workflow_twins.agreed(same, main, known=known), [f"{sources.WORKFLOWS_DIR}/a.yml\tsweep"])
 
     def test_the_known_drift_file_reads_back(self) -> None:
-        rows = workflow_twins.known_drift()
-        self.assertTrue(all(path.startswith(f"{sources.WORKFLOWS_DIR}/") for path, _ in rows), rows)
-        # A row may come back for a new reason: #77322 recorded ui-proof-stale-sweep/sweep again for #76467's
-        # cmux-need-* labels, after cmux#63743's JIT/floor drift had left. Each row names a workflow this tree has.
-        for path, _ in rows:
-            self.assertTrue((ROOT / path).is_file(), path)
+        for path, job in workflow_twins.known_drift():
+            self.assertEqual(Path(path).parent, Path(sources.WORKFLOWS_DIR))
+            self.assertIn(Path(path).suffix, (".yml", ".yaml"))
+            self.assertTrue(job.strip(), path)
 
 
 # A main twin is a workflow both branches carry because main's copy is the one that runs (a schedule fires the
@@ -608,6 +608,13 @@ class MainTwinsAgree(unittest.TestCase):
         shared = sorted(set(self.here.workflows()) & set(self.other.workflows()))
         return [path for path in shared
                 if any(declares_twin(tree.read(path) or "") for tree in (self.here, self.other))]
+
+    def test_known_drift_paths_exist_on_at_least_one_branch(self) -> None:
+        # A branch can retire its copy before the shared drift table is regenerated.
+        # workflow_twins.agreed reports that row for removal once the pair splits.
+        workflows = set(self.here.workflows()) | set(self.other.workflows())
+        missing = {path for path, _ in workflow_twins.known_drift()} - workflows
+        self.assertFalse(missing, f"Known drift names workflows missing from both branches: {sorted(missing)}")
 
     def test_every_main_twin_runs_where_its_twin_does(self) -> None:
         drifted = {}
