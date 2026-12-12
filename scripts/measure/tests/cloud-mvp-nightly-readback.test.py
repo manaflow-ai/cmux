@@ -462,6 +462,12 @@ class ReadTest(unittest.TestCase):
         side = (ROOT / "scripts/cmux-next/side-instance.sh").read_text()
         self.assertIn("--env CMUX_NEXT_ACCESSIBILITY=1", side)
 
+    def test_the_copy_and_cli_share_an_isolated_state_root(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn('CMUX_NEXT_STATE_ROOT="$CMUX_SIDE_ROOT/state"', script)
+        self.assertIn('mkdir -m 700 "$CMUX_NEXT_STATE_ROOT"', script)
+        self.assertIn('--bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT"', script)
+
     def test_sentinel_only_models_stop_the_rig_before_the_ui_flow(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
         self.assertIn("grep -c 'models\\.empty'", script)

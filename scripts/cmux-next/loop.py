@@ -146,8 +146,11 @@ INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/"
 INERT_SUFFIXES = (".md",)
 INERT_FILES = (".gitignore",)
 # A change to any of these needs a clean build, never a slot's incremental one (exit 3; tools/warm-slot's rule).
+# The CEF shim (CEFShim/) is built and embedded only by a full build (embed-cef.sh): an incremental reload relinks the
+# app and keeps the shim it already embedded, so a slot at a shim change ran the old shim, the change unseen (2026-12-12:
+# a lease at a PR whose fix was in the shim embedded the shim of the main build before it).
 CLEAN_BUILD = ("Package.swift", "Package.resolved", "*.xcodeproj/*", "project.yml", "*.xcconfig", "*.entitlements",
-               "Info.plist")
+               "Info.plist", "Packages/macOS/CmuxNext/CEFShim/*")
 EXIT_CLEAN = 3
 EXIT_NONE_FREE = 4
 EXIT_LEASED = 5
@@ -639,6 +642,22 @@ def origin_has(repo: Path, branch: str | None, sha: str, env: dict) -> bool:
     return got.returncode == 0 and got.stdout.split()[:1] == [sha]
 
 
+def is_partial_clone(repo: Path) -> bool:
+    """True when REPO is a blobless or treeless clone: `git push` from it packs through is_promisor_object."""
+    for key in ("extensions.partialclone", "remote.origin.promisor"):
+        got = run(["git", "-C", str(repo), "config", "--get", key], check=False)
+        if got.returncode == 0 and got.stdout.strip() not in ("", "false"):
+            return True
+    return False
+
+
+def pushed_tip(repo: Path, branch: str, sha: str) -> bool:
+    """True when origin/BRANCH is exactly SHA, so the slot can fetch it from origin without our objects."""
+    got = run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}^{{commit}}"],
+              check=False)
+    return got.returncode == 0 and got.stdout.strip() == sha
+
+
 def cmd_push(args) -> int:
     t0 = time.monotonic()
     phases: dict[str, float] = {}
@@ -655,6 +674,10 @@ def cmd_push(args) -> int:
             sha = local.stdout.strip() if local.returncode == 0 else None
         if not sha:
             fetch_ref = branch_name
+        elif repo and is_partial_clone(repo) and pushed_tip(repo, branch_name, sha):
+            # A thin pack from a blobless clone walks every promisor object (17 min, 732 CPU-s, 2 GB seen): the
+            # slot fetches the pushed commit itself instead.
+            fetch_ref, want_sha, sha = branch_name, want_sha or sha, None
     elif not repo:
         raise SystemExit("loop push: not in a git checkout; name a branch")
     else:
@@ -2894,7 +2917,7 @@ def remote_apply(args) -> int:
         if lease and owner not in NOT_USE_OWNERS:
             touch_lease(p)  # the push's end is use: the idle bound counts from here, not from its start
         if out.get("ok") and out.get("rung") in UI_LEDGER_RUNGS:
-            ui_ledger(out["total_s"], f"loop push {out['rung']}, slot {args.slot}")
+            ui_ledger(out["total_s"], f"loop push {out['rung']}, slot {args.slot}", out["rung"], out.get("phases"))
     print(json.dumps(out))
     if out.get("needs_clean"):
         return EXIT_CLEAN
@@ -2909,12 +2932,20 @@ UI_LEDGER = Path(os.environ.get("LOOP_UI_LEDGER", Path.home() / ".local/state/sp
 UI_LEDGER_RUNGS = ("swift-live", "web-live", "swift-web-live")
 
 
-def ui_ledger(seconds: float, source: str) -> None:
+def ui_ledger(seconds: float, source: str, rung: str | None = None, phases: dict | None = None) -> None:
+    """One row per shown push. `rung` names the series (swift-live, web-live, swift-web-live) and `phases` the
+    stage seconds the push already measured (patch, web_server, web, web_fresh, launch, swap), so one slow row
+    says which stage was slow (a 26.4 s web-live row could not be split)."""
     try:
         UI_LEDGER.parent.mkdir(parents=True, exist_ok=True)
         at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        row = {"at": at, "seconds": round(float(seconds), 3), "source": source}
+        if rung:
+            row["rung"] = rung
+        if phases:
+            row["phases"] = {k: v for k, v in phases.items() if isinstance(v, (int, float))}
         with UI_LEDGER.open("a") as fh:
-            fh.write(json.dumps({"at": at, "seconds": round(float(seconds), 3), "source": source}) + "\n")
+            fh.write(json.dumps(row) + "\n")
     except OSError:
         pass
 
@@ -3387,6 +3418,43 @@ def windowserver_unmet(state_path: Path | None = None, probe=None) -> str | None
     return None if res["ok"] else f"WindowServer: {res['detail']}"
 
 
+LOOP_REPO_PATH = "scripts/cmux-next/loop.py"
+
+
+def refresh_stable_script(checkouts: list[Path] | None = None, stable: Path | None = None) -> str | None:
+    """Make ~/.cache/cmux-loop/loop.py, the copy the keep-warm agent runs, the feat-cmux-next copy a slot checkout
+    has already fetched. Only `loop setup` (install_keep_warm) wrote it, and `remote` ships each caller's copy as
+    loop-HASH.py beside it, so the agent kept running the setup-day code (2026-12-12: two slot Macs kept a 39 GiB slot
+    because their loop.py predated #81579's trim, until it was copied by hand). A copy that does not compile is
+    never installed (a broken tip would stop the very agent that installs its fix). Takes effect on the next tick."""
+    stable = stable or Path.home() / ".cache/cmux-loop/loop.py"
+    if checkouts is None:
+        checkouts = sorted((Path.home() / "Projects/cmux-warm").glob("slot-*"))
+    for co in checkouts:
+        try:
+            got = subprocess.run(["git", "-C", str(co), "show", f"refs/remotes/origin/{BASE_BRANCH}:{LOOP_REPO_PATH}"],
+                                 capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if got.returncode != 0 or not got.stdout:
+            continue
+        try:
+            compile(got.stdout, str(stable), "exec")
+        except (SyntaxError, ValueError):
+            continue
+        try:
+            if stable.is_file() and stable.read_bytes() == got.stdout:
+                return None
+            stable.parent.mkdir(parents=True, exist_ok=True)
+            tmp = stable.with_name(stable.name + ".tmp")
+            tmp.write_bytes(got.stdout)
+            os.replace(tmp, stable)
+        except OSError:
+            continue
+        return f"{stable.name} refreshed from {co.name} origin/{BASE_BRANCH}"
+    return None
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -3398,6 +3466,9 @@ def remote_keep_warm(args) -> int:
         pass  # launchd already made it a session leader
     root = Path.home() / "Library/Caches/cmux-warm"
     report = []
+    refreshed = refresh_stable_script()
+    if refreshed:
+        report.append({"refreshed": refreshed})
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     ws = windowserver_check()
     cpu = host_capacity()["cpu"]
