@@ -21,6 +21,12 @@ extension CEFTab: BrowserUserClosing {
         return waits
     }
 
+    /// A page Chromium never counted as used by a person cannot show its question: Blink drops the dialog of a frame
+    /// without sticky user activation ("Blocked attempt to show a 'beforeunload' confirmation panel for a frame that
+    /// never had a user gesture since its load"). The host counts every way it gives a page one
+    /// (``mayHaveUserActivation``), an agent's raw DevTools session as one, and a question that shows anyway.
+    public var userCloseCanAsk: Bool { mayHaveUserActivation || isAgentDriven || asksBeforeUnload }
+
     /// The flow this tab was opened for (a sign-in, GitHub's install) handed its return to the app
     /// (`BrowserExternalApps.openOwn`): the tab closes without asking its page. The page's beforeunload has nothing to
     /// guard, and a person's close (`TryCloseBrowser`) would start one on the navigation Chromium just cancelled for
@@ -34,6 +40,7 @@ extension CEFTab: BrowserUserClosing {
     /// A hidden tab comes forward first, as in Chrome, so the person sees the question.
     func beforeUnloadAsked(token: Int32, isReload: Bool) {
         let runtime = runtime
+        mayHaveUserActivation = true // Chromium asks only a page that had one: a source the host does not see gave it
         if host.visibleTab !== self { emit(.activate) }
         // A closed tab answers Leave at once (`BrowserPrompt.dismissalResponse`).
         enqueuePrompt(.beforeUnload(isReload: isReload), origin: committedURL?.absoluteString ?? "") { response in

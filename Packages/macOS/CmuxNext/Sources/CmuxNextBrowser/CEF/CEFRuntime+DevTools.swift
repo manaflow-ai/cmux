@@ -198,6 +198,8 @@ extension CEFRuntime {
     /// every call keeps its browser's order. Nil when the browser is gone.
     private func sendDevTools(_ browser: Int32, method: String, encodedParams: String) -> CEFDevToolsSend? {
         guard let shim else { return nil }
+        // Input a DevTools call dispatches is trusted input to Chromium: the page may count as used from here on.
+        if method.hasPrefix("Input.") { tabsByBrowser[browser]?.mayHaveUserActivation = true }
         #if DEBUG || CMUX_BENCH_HOOKS
         WakeupLedger.shared.record("CEF.call", reason: CEFDevToolsLedger.reason(method: method, encodedParams: encodedParams))
         #endif
