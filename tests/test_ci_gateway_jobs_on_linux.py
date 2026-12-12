@@ -219,7 +219,7 @@ def signs_in(job: dict) -> bool:
 INSTALLED_CLIENT = re.compile(r"\.local/bin/cmux-ci\b")
 INLINE_FETCH = re.compile(r"fleet_client_fetch\.py\"?\s+fetch\b")
 # Packed-slot jobs that still read the installed client with no fetch before it: each fails "cmux-ci is not
-# installed" when it runs. The list only shrinks (fleet-compile-check: cmux#81447).
+# installed" when it runs. The list only shrinks (fleet-compile-check left it with cmux#81447).
 PACKED_NO_CLIENT_KNOWN = frozenset({
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-fast-tier-batch.yml#swift-fleet",
@@ -229,7 +229,6 @@ PACKED_NO_CLIENT_KNOWN = frozenset({
     "cmux-next-perf-bench.yml#bench",
     "cmux-next-perf-budgets.yml#measure",
     "cmux-next-web-perf.yml#stress-measure",
-    "fleet-compile-check.yml#compile-check",
     "ios-review-gate.yml#gate-products-fleet",
     "screen-stream-eval.yml#eval",
     "stable-next.yml#perf-budgets-fleet",
@@ -446,7 +445,8 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         # #67068 names the script once ($fetch, checked present first, so a sparse checkout fails loudly) and runs it
         # isolated (-I).
         self.assertIn('fetch="$GITHUB_ACTION_PATH/../../../scripts/ci/fleet_client_fetch.py"', run)
-        call = 'python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1'
+        # #81496 passes --public and the run's OIDC token when the runner has a public route to the controller.
+        call = 'python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 ${with_public[@]+"${with_public[@]}"} || exit 1'
         self.assertIn(call, run)
         # The exports come last, after the fetch succeeded; every failure path exits red before them (at least as
         # strict as the gateway Mac, whose client was always installed: no silent no-verdict green).
