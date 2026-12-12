@@ -1080,8 +1080,12 @@ jobs:
             ${{ env.RESULTS }}/*.log
           if-no-files-found: error
           retention-days: 3  # retention-class: report
-      - name: Upload stills
-        if: always()
+      # The base branch's stills are the screen diff's baselines (ios_gate_screen_diff.py --fetch-baseline reads
+      # feat-cmux-next runs' only) and keep 3 days; a pull request's are read only inside its own run
+      # (seed-goldens, the report's screen diff) and keep 1. 189 uploads of about 425 MB held 80 GiB on
+      # 2026-12-04, when the org's artifact storage quota stopped every publish.
+      - name: Upload stills (base branch, the baselines)
+        if: ${{ always() && github.event_name == 'push' }}
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -1094,6 +1098,20 @@ jobs:
             ${{ env.RESULTS }}/screens
           if-no-files-found: warn
           retention-days: 3  # retention-class: report
+      - name: Upload stills (read only in this run)
+        if: ${{ always() && github.event_name != 'push' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          # Not review-gate-*: only the screen diff reads these. The status file
+          # keeps RESULTS the common root, so the zip holds screens/<family>/.
+          name: ios-gate-stills-${{ env.LANE }}-${{ matrix.family }}
+          path: |
+            ${{ env.RESULTS }}/*.status.json
+            ${{ env.RESULTS }}/*.renderer
+            ${{ env.RESULTS }}/screens
+          if-no-files-found: warn
+          retention-days: 1  # retention-class: handoff
       # The xcresult bundles (about 1 GB) are not uploaded: their test results,
       # logs and screenshots are exported above, which is all the report reads.
 

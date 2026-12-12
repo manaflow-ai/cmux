@@ -149,8 +149,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           find artifacts/ios-sim -name '*.png' 2>/dev/null | wc -l | xargs echo "screenshots:"
 
+      # Only a red walk's evidence uploads: a green walk's screenshots and video nothing reads
+      # (221 uploads held 14.6 GiB on 2026-12-04, when the org's artifact storage quota stopped every publish).
       - name: Upload screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (steps.run.outcome == 'failure' || steps.run.outputs.status != '0') }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ios-sim-screenshots

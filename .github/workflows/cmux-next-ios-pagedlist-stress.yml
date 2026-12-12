@@ -219,8 +219,10 @@ jobs:
             awk '!seen[$0]++' | tee -a "$GITHUB_STEP_SUMMARY" || true
           grep -h '^FAILED:' artifacts/ios-sim/ui-*.txt 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
           exit "$code"
+      # Only a failed run uploads (about 1 GB each: 67 uploads held 66 GiB on 2026-12-04, when the
+      # org's artifact storage quota stopped every publish). A green run's verdict is in the step summary.
       - name: Upload the stress evidence
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: pagedlist-stress-${{ github.run_id }}-${{ github.run_attempt }}
@@ -231,4 +233,4 @@ jobs:
             artifacts/ios-sim/ui-*.log
             artifacts/ios-sim/ui-attachments/**
           if-no-files-found: warn
-          retention-days: 3  # retention-class: report
+          retention-days: 2  # retention-class: rerun

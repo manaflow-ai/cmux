@@ -980,12 +980,17 @@ jobs:
           KEEP: ${{ inputs.screenshots }}
         run: bun scripts/gallery-matrix/upload-set.ts --dir "$RUNNER_TEMP/health" --keep "$KEEP"
 
+      # A pull request's green shard uploads nothing: its automatic readers (merge_hold, the replay's
+      # classifier, the post-merge red-state download) read only red shards. A red shard, a dispatch that
+      # asks for screenshots and the base branch's runs (what shift-baseline.ts, ready-budgets.ts and
+      # invariant-baseline.ts read) still upload, for a day. 1,044 uploads held 29.8 GiB at 7 days on
+      # 2026-12-04, when the org's artifact storage quota stopped every publish.
       - name: Upload the health run
-        if: ${{ always() }}
+        if: ${{ always() && (steps.render.outcome != 'success' || failure() || inputs.screenshots != '' || github.ref == 'refs/heads/feat-cmux-next') }}
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: gallery-health-${{ matrix.shard }}
           path: ${{ runner.temp }}/health
           if-no-files-found: ignore
-          retention-days: 7  # retention-class: publish
+          retention-days: 1  # retention-class: handoff
