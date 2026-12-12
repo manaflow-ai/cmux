@@ -3,6 +3,7 @@
 //! its models without creating a session.
 
 use super::model_lists::{AcpFingerprint, AcpListUpdate, Freshness, ListTag};
+use super::probe_retry::ProbeOrigin;
 use super::*;
 use crate::live_models::{AcpCache, AcpCachedEntry, AcpModelList};
 use std::sync::PoisonError;
@@ -307,7 +308,7 @@ impl Hub {
         wait: bool,
         only: Option<std::collections::BTreeSet<String>>,
     ) {
-        self.probe_models_kinds(force, wait, only, true).await;
+        self.probe_models_kinds(force, wait, only, true, None).await;
     }
 
     /// [`Self::probe_models_with`] without Claude Code's and Codex's live lists: an ACP probe's
@@ -317,8 +318,9 @@ impl Hub {
         force: bool,
         wait: bool,
         only: Option<std::collections::BTreeSet<String>>,
+        retry: Option<u64>,
     ) {
-        self.probe_models_kinds(force, wait, only, false).await;
+        self.probe_models_kinds(force, wait, only, false, retry).await;
     }
 
     async fn probe_models_kinds(
@@ -327,6 +329,7 @@ impl Hub {
         wait: bool,
         only: Option<std::collections::BTreeSet<String>>,
         with_live: bool,
+        retry: Option<u64>,
     ) {
         // A probe starts the agent: none while launches are off (cx-9ettq).
         if crate::launch_policy::agent_launch_disabled() {
@@ -359,6 +362,10 @@ impl Hub {
         for (name, profile) in agents {
             let hub = self.clone();
             handles.push(tokio::spawn(async move {
+                // ProbeStarted, whichever entry point began it (`probe_retry.rs`): Checking until
+                // this task ends, and a fresh episode unless it is a retry's own.
+                let origin = retry.map_or(ProbeOrigin::Fresh, ProbeOrigin::Retry);
+                let _run = hub.probe_started(&name, super::probe_retry::ProbeKind::Acp, origin).await;
                 // Probes spawn agents: wait for the login environment.
                 hub.wait_startup().await;
                 // Waits for the lists' first read, or the startup bound (`wait_kept_list_probe`).

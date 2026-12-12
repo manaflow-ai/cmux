@@ -292,6 +292,16 @@ impl Hub {
         wait: bool,
         only: Option<std::collections::BTreeSet<String>>,
     ) {
+        self.probe_live_models_from(wait, only, None).await;
+    }
+
+    /// [`Self::probe_live_models`]; `retry`: the token of the retry it runs (`probe_retry.rs`).
+    pub(super) async fn probe_live_models_from(
+        self: &Arc<Self>,
+        wait: bool,
+        only: Option<std::collections::BTreeSet<String>>,
+        retry: Option<u64>,
+    ) {
         // A live list starts the CLI with its credentials: none while
         // launches are off (cx-9ettq).
         if crate::launch_policy::agent_launch_disabled() {
@@ -316,6 +326,13 @@ impl Hub {
                 let hub = self.clone();
                 let cfg = cfg.clone();
                 tokio::spawn(async move {
+                    // ProbeStarted, whichever entry point began it (`probe_retry.rs`).
+                    let origin = retry.map_or(
+                        super::probe_retry::ProbeOrigin::Fresh,
+                        super::probe_retry::ProbeOrigin::Retry,
+                    );
+                    let _run =
+                        hub.probe_started(&name, super::probe_retry::ProbeKind::Live, origin).await;
                     // Nobody waits on it: one of the daemon's background CLI slots
                     // (`background_cli`), shared with the ACP probes, the harness check and
                     // auto-update; its CLI then runs at background priority.

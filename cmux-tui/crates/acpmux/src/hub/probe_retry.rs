@@ -62,6 +62,17 @@ pub(crate) enum AfterFailure {
     Stands { changed: bool },
 }
 
+/// Where a probe run began: [`ProbeState::started`]'s one argument. Every entry point (daemon
+/// start, a model refresh, the 60 s re-probe on read, a catalog change, a fingerprint revalidation,
+/// a live-list read, Harness Health's check) is `Fresh`; only a retry's own timer is `Retry`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProbeOrigin {
+    /// A new probe: it starts a new episode with the full retry budget.
+    Fresh,
+    /// The retry holding this token, after [`ProbeState::fire`] let it run: it stays in its episode.
+    Retry(u64),
+}
+
 /// One (harness, probe kind)'s retry episode: the only place its retry state lives.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Episode {
@@ -72,6 +83,9 @@ struct Episode {
     /// Whether that retry's probe has started: its failure counts. Before it starts, a failure
     /// of the same kind overlaps it and joins it.
     fired: bool,
+    /// The probe runs of this kind started and not yet ended ([`ProbeRun`]): Checking while any
+    /// runs, until its own result.
+    running: usize,
 }
 
 /// Every harness's probe state behind the hub's one `probe_state` lock. `errors` is the base's
@@ -81,13 +95,17 @@ struct Episode {
 ///
 /// One reducer per (harness, probe kind), [`Episode`], owns all retry state: the budget count, the
 /// single pending-retry token and, with `errors`, the shown status. Every event is one method under
-/// that lock: a failure (`failed`: retry, join or exhaust), a retry's start (`fire`), an answer
+/// that lock: ProbeStarted (`started`, at every probe's start, whatever began it: a fresh probe
+/// resets the episode and reads as Checking), its end (`ended`), a failure (`failed`: retry, join
+/// or exhaust), a retry timer going off (`fire`), an answer
 /// (`answered`), a chat-start refusal (`refused`). Exhaustion clears the pending token in the
 /// same transition; a failure that overlaps a pending retry joins it and counts nothing; a retry
 /// whose token is no longer pending does nothing. So, for every order of events
 /// (`random_interleavings_keep_the_retry_invariants`): Unavailable never shows while a retry is
 /// pending, no retry runs after exhaustion, no kind runs more than [`PROBE_RETRY_DELAYS`] retries
-/// per episode, and the view is the base's whenever no retry is pending.
+/// per episode, a fresh probe always gets the full budget and reads as Checking until its own
+/// result, and the view is the base's whenever no retry is pending and no probe runs. The fields
+/// are private to this module: no caller writes probe state but through these events.
 #[derive(Debug, Default)]
 pub(crate) struct ProbeState {
     episodes: HashMap<(String, ProbeKind), Episode>,
@@ -127,6 +145,7 @@ impl ProbeState {
         let before = self.view(harness);
         let key = (harness.to_owned(), kind);
         let episode = self.episodes.get(&key).copied().unwrap_or_default();
+        let running = episode.running;
         let next = if !self.transient(harness) {
             Next::Stand
         } else if episode.pending.is_some() && !episode.fired {
@@ -142,18 +161,55 @@ impl ProbeState {
             Next::Retry(n) => {
                 self.last_token = self.last_token.wrapping_add(1);
                 let token = self.last_token;
-                self.episodes
-                    .insert(key, Episode { count: n + 1, pending: Some(token), fired: false });
+                self.episodes.insert(
+                    key,
+                    Episode { count: n + 1, pending: Some(token), fired: false, running },
+                );
                 AfterFailure::Retry { n, token, announce: before != self.view(harness) }
             }
             Next::Join => AfterFailure::Joined { changed: before != self.view(harness) },
             Next::Exhaust => {
                 // The token goes in this same step: a timer still waiting finds it gone.
                 let spent = PROBE_RETRY_DELAYS.len() + 1;
-                self.episodes.insert(key, Episode { count: spent, pending: None, fired: false });
+                self.episodes
+                    .insert(key, Episode { count: spent, pending: None, fired: false, running });
                 AfterFailure::Stands { changed: before != self.view(harness) }
             }
             Next::Stand => AfterFailure::Stands { changed: before != self.view(harness) },
+        }
+    }
+
+    /// ProbeStarted: a probe of `harness`'s `kind` begins. A fresh one (every entry point but a
+    /// retry's own timer) resets the episode: no count, no pending retry, so it gets the full
+    /// budget, and any older retry still waiting is stale. Either way the harness reads as
+    /// Checking (unless a sign-in refusal confirmed it) until this run ends. Whether the view
+    /// changed.
+    pub(crate) fn started(&mut self, harness: &str, kind: ProbeKind, origin: ProbeOrigin) -> bool {
+        let before = self.view(harness);
+        let episode = self.episodes.entry((harness.to_owned(), kind)).or_default();
+        let own = matches!(origin, ProbeOrigin::Retry(token)
+            if episode.pending == Some(token) && episode.fired);
+        if !own {
+            *episode = Episode { running: episode.running, ..Episode::default() };
+        }
+        episode.running += 1;
+        before != self.view(harness)
+    }
+
+    /// A probe run that [`Self::started`] ended, after its result (or cancelled). Whether the view
+    /// changed: an exhausted episode shows Unavailable once its last run ends.
+    pub(crate) fn ended(&mut self, harness: &str, kind: ProbeKind) -> bool {
+        let before = self.view(harness);
+        if let Some(episode) = self.episodes.get_mut(&(harness.to_owned(), kind)) {
+            episode.running = episode.running.saturating_sub(1);
+        }
+        before != self.view(harness)
+    }
+
+    /// Ends `kind`'s episode of `harness`: no count, no pending retry; its running probes stay.
+    fn reset(&mut self, harness: &str, kind: ProbeKind) {
+        if let Some(episode) = self.episodes.get_mut(&(harness.to_owned(), kind)) {
+            *episode = Episode { running: episode.running, ..Episode::default() };
         }
     }
 
@@ -176,7 +232,7 @@ impl ProbeState {
     pub(crate) fn answered(&mut self, harness: &str, kind: Option<ProbeKind>) -> bool {
         let before = self.view(harness);
         for k in kind.map_or(vec![ProbeKind::Acp, ProbeKind::Live], |k| vec![k]) {
-            self.episodes.remove(&(harness.to_owned(), k));
+            self.reset(harness, k);
         }
         self.confirmed.remove(harness);
         self.errors.remove(harness);
@@ -189,7 +245,7 @@ impl ProbeState {
         let before = self.view(harness);
         self.confirmed.insert(harness.to_owned());
         for k in [ProbeKind::Acp, ProbeKind::Live] {
-            self.episodes.remove(&(harness.to_owned(), k));
+            self.reset(harness, k);
         }
         self.errors.insert(harness.to_owned(), error.to_owned());
         before != self.view(harness)
@@ -248,18 +304,20 @@ impl ProbeState {
         !self.confirmed.contains(harness)
     }
 
-    /// A retry of some kind is pending and the latest answer of any kind was a failure: the
+    /// A retry of some kind is pending or a probe runs, and the latest answer of any kind was a
+    /// failure: the
     /// budget is per kind, the display is the base's (the latest answer), so a live success shows
     /// available while an ACP episode keeps its count.
     fn checking(&self, harness: &str) -> bool {
-        self.transient(harness) && self.errors.contains_key(harness) && self.pending(harness)
+        self.transient(harness) && self.errors.contains_key(harness) && self.active(harness)
     }
 
-    /// Whether any kind of `harness` has a retry pending.
-    fn pending(&self, harness: &str) -> bool {
-        [ProbeKind::Acp, ProbeKind::Live]
-            .into_iter()
-            .any(|k| self.episode(harness, k).pending.is_some())
+    /// Whether any kind of `harness` has a retry pending or a probe running.
+    fn active(&self, harness: &str) -> bool {
+        [ProbeKind::Acp, ProbeKind::Live].into_iter().any(|k| {
+            let episode = self.episode(harness, k);
+            episode.pending.is_some() || episode.running > 0
+        })
     }
 
     fn episode(&self, harness: &str, kind: ProbeKind) -> Episode {
@@ -304,19 +362,57 @@ fn retry_probe(
     hub: Arc<Hub>,
     name: String,
     kind: ProbeKind,
+    token: u64,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
         let only = Some(std::collections::BTreeSet::from([name]));
         match kind {
             // That kind's probe alone: an ACP retry starts no live probe, so no other kind's
-            // answer lands in this episode.
-            ProbeKind::Acp => hub.probe_acp_models(true, false, only).await,
-            ProbeKind::Live => hub.probe_live_models(false, only).await,
+            // answer lands in this episode. Its token makes its start its episode's own.
+            ProbeKind::Acp => hub.probe_acp_models(true, false, only, Some(token)).await,
+            ProbeKind::Live => hub.probe_live_models_from(false, only, Some(token)).await,
         }
     })
 }
 
+/// One probe run, from its ProbeStarted to its end: dropped when the probe's task ends (result,
+/// error, timeout or cancellation), it ends the run, so no path leaves a harness Checking.
+pub(crate) struct ProbeRun {
+    hub: Arc<Hub>,
+    harness: String,
+    kind: ProbeKind,
+}
+
+impl Drop for ProbeRun {
+    fn drop(&mut self) {
+        let changed = self.hub.probe_state().ended(&self.harness, self.kind);
+        // Open pickers re-read (an exhausted episode now shows Unavailable). Not at runtime end.
+        if changed && tokio::runtime::Handle::try_current().is_ok() {
+            let hub = self.hub.clone();
+            self.hub.scope.spawn_named("model-probe-ended", async move {
+                hub.announce_harnesses().await;
+            });
+        }
+    }
+}
+
 impl Hub {
+    /// ProbeStarted: every probe task's first step (`probe_models_kinds`, `probe_live_models_from`),
+    /// whatever began it. Hold the returned run until the probe's result is recorded.
+    pub(super) async fn probe_started(
+        self: &Arc<Self>,
+        harness: &str,
+        kind: ProbeKind,
+        origin: ProbeOrigin,
+    ) -> ProbeRun {
+        let changed = self.probe_state().started(harness, kind, origin);
+        let run = ProbeRun { hub: self.clone(), harness: harness.to_owned(), kind };
+        if changed {
+            self.announce_harnesses().await;
+        }
+        run
+    }
+
     /// The probe state's one lock; every transition is one `ProbeState` call under it.
     pub(crate) fn probe_state(&self) -> std::sync::MutexGuard<'_, ProbeState> {
         self.probe_state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -364,7 +460,7 @@ impl Hub {
                     // An answer or exhaustion since: this one is stale and does nothing.
                     let fire = hub.probe_state().fire(&name, kind, token);
                     if fire {
-                        retry_probe(hub, name, kind).await;
+                        retry_probe(hub, name, kind, token).await;
                     }
                 });
             }
@@ -576,6 +672,11 @@ mod tests {
         Answer(Option<ProbeKind>),
         /// A retry timer of that kind went off: its latest token (true) or an older one.
         Fire(ProbeKind, bool),
+        /// ProbeStarted of that kind: a fresh probe (true: any entry point, also after
+        /// exhaustion) or the retry holding the latest token.
+        Start(ProbeKind, bool),
+        /// A run of that kind ended (only while one runs).
+        End(ProbeKind),
     }
 
     /// Steps `events` through a state and checks the invariants after every step.
@@ -590,6 +691,10 @@ mod tests {
         let mut issued: HashMap<ProbeKind, Vec<u64>> = HashMap::new();
         let mut dead: std::collections::HashSet<u64> = Default::default();
         let mut runs: HashMap<ProbeKind, usize> = HashMap::new();
+        // Per kind: probe runs started and not ended, and whether a fresh start's episode has
+        // seen no failure yet (its next transient failure must get the full budget).
+        let mut open: HashMap<ProbeKind, usize> = HashMap::new();
+        let mut fresh: HashMap<ProbeKind, bool> = HashMap::new();
         let end = |kind: ProbeKind,
                    issued: &HashMap<ProbeKind, Vec<u64>>,
                    dead: &mut std::collections::HashSet<u64>,
@@ -605,6 +710,13 @@ mod tests {
             match *event {
                 Event::Fail(kind, reason) => {
                     let after = state.failed("h", kind, reason);
+                    if fresh.insert(kind, false) == Some(true) && !confirmed {
+                        assert!(
+                            matches!(after, AfterFailure::Retry { n: 0, .. }),
+                            "a fresh episode without its full budget: {after:?} {}",
+                            at()
+                        );
+                    }
                     base = Some(reason.into());
                     match after {
                         AfterFailure::Retry { token, .. } => {
@@ -648,15 +760,53 @@ mod tests {
                         assert!(*n <= len, "{n} retries of {kind:?} past the bound: {}", at());
                     }
                 }
+                Event::Start(kind, is_fresh) => {
+                    let latest = issued.get(&kind).and_then(|t| t.last().copied());
+                    let origin = match (is_fresh, latest) {
+                        (false, Some(token)) => ProbeOrigin::Retry(token),
+                        _ => ProbeOrigin::Fresh,
+                    };
+                    let own = matches!(origin, ProbeOrigin::Retry(token)
+                        if state.episode("h", kind).pending == Some(token)
+                            && state.episode("h", kind).fired);
+                    state.started("h", kind, origin);
+                    *open.entry(kind).or_default() += 1;
+                    if !own {
+                        end(kind, &issued, &mut dead, &mut runs, true);
+                        fresh.insert(kind, true);
+                        assert_eq!(state.attempts("h", kind), 0, "not a fresh episode: {}", at());
+                        assert_eq!(state.episode("h", kind).pending, None, "{}", at());
+                    }
+                    if !confirmed && base.is_some() {
+                        assert_eq!(state.view("h"), (None, false, true), "not Checking: {}", at());
+                    }
+                }
+                Event::End(kind) => {
+                    let n = open.entry(kind).or_default();
+                    if *n == 0 {
+                        continue;
+                    }
+                    *n -= 1;
+                    state.ended("h", kind);
+                }
             }
             for kind in kinds {
                 assert!(state.attempts("h", kind) <= len + 1, "{}", at());
             }
             assert_eq!(state.base_errors().get("h"), base.as_ref(), "{}", at());
-            let valid = kinds.into_iter().any(|k| state.episode("h", k).pending.is_some());
+            let pending = kinds.into_iter().any(|k| state.episode("h", k).pending.is_some());
+            let running = open.values().any(|n| *n > 0);
             let view = state.view("h");
-            if valid {
-                assert!(view.0.is_none(), "Unavailable while a retry is pending: {}", at());
+            if (pending || running) && !confirmed {
+                assert!(view.0.is_none(), "Unavailable while probing: {}", at());
+                assert_eq!(
+                    view.2,
+                    base.is_some(),
+                    "a failed harness probing reads Checking: {}",
+                    at()
+                );
+            } else if confirmed {
+                assert_eq!(view, (base.clone(), true, false), "a refusal stands: {}", at());
             } else {
                 assert_eq!(view, (base.clone(), confirmed, false), "not the base's: {}", at());
             }
@@ -682,12 +832,14 @@ mod tests {
         for _ in 0..20_000 {
             let steps = 1 + next(40);
             let events: Vec<Event> = (0..steps)
-                .map(|_| match next(10) {
+                .map(|_| match next(14) {
                     0..=2 => Event::Fail(kind(next(2)), ["timed out", "spawn failed"][next(2)]),
                     3..=5 => Event::Fire(kind(next(2)), next(4) != 0),
                     6 => Event::Refuse,
                     7 => Event::Answer(None),
-                    _ => Event::Answer(Some(kind(next(2)))),
+                    8..=9 => Event::Answer(Some(kind(next(2)))),
+                    10..=11 => Event::Start(kind(next(2)), next(2) == 0),
+                    _ => Event::End(kind(next(2))),
                 })
                 .collect();
             check_interleaving(&events, &mut next);
@@ -707,8 +859,11 @@ mod tests {
             Event::Answer(None),
             Event::Answer(Some(ProbeKind::Acp)),
             Event::Answer(Some(ProbeKind::Live)),
+            Event::Start(ProbeKind::Acp, true),
+            Event::Start(ProbeKind::Acp, false),
+            Event::End(ProbeKind::Acp),
         ];
-        // Every sequence of up to five events over the seven kinds.
+        // Every sequence of up to five events over the ten kinds.
         let mut sequences: Vec<Vec<Event>> = vec![vec![]];
         for _ in 0..5 {
             let longer: Vec<Vec<Event>> = sequences
@@ -766,6 +921,69 @@ mod tests {
         assert!(state.base_errors().is_empty());
         assert!(matches!(fail(&mut state), AfterFailure::Retry { n: 1, .. }));
         assert_eq!(state.view("codex"), (None, false, true));
+    }
+
+    /// Codex on bb17eb7c: after exhaustion, the 60 s re-probe on read (like every other entry
+    /// point) starts with ProbeStarted: Checking at once, and a fresh episode with the full budget.
+    #[test]
+    fn a_fresh_probe_after_exhaustion_reads_checking_with_the_full_budget() {
+        let mut state = ProbeState::default();
+        while !matches!(fail(&mut state), AfterFailure::Stands { .. }) {}
+        assert_eq!(state.view("codex"), (Some("timed out".into()), false, false));
+        assert!(state.started("codex", ProbeKind::Acp, ProbeOrigin::Fresh), "announced");
+        assert_eq!(state.view("codex"), (None, false, true), "Checking until its result");
+        assert_eq!(state.attempts("codex", ProbeKind::Acp), 0);
+        let token = match state.failed("codex", ProbeKind::Acp, "timed out") {
+            AfterFailure::Retry { n: 0, token, .. } => token,
+            other => panic!("{other:?}"),
+        };
+        assert!(!state.ended("codex", ProbeKind::Acp), "its retry keeps it Checking");
+        assert!(state.fire("codex", ProbeKind::Acp, token));
+        assert!(!state.started("codex", ProbeKind::Acp, ProbeOrigin::Retry(token)));
+        assert_eq!(state.attempts("codex", ProbeKind::Acp), 1, "its own retry keeps the episode");
+        assert!(matches!(
+            state.failed("codex", ProbeKind::Acp, "timed out"),
+            AfterFailure::Retry { n: 1, .. }
+        ));
+        state.ended("codex", ProbeKind::Acp);
+        // The last retry runs, fails, and exhausts: Checking until that run ends.
+        state.fire_pending("codex", ProbeKind::Acp);
+        state.started("codex", ProbeKind::Acp, ProbeOrigin::Fresh);
+        assert!(
+            matches!(
+                state.failed("codex", ProbeKind::Acp, "timed out"),
+                AfterFailure::Retry { n: 0, .. }
+            ),
+            "a fresh start, not the retry's own: a new episode"
+        );
+        assert!(!state.ended("codex", ProbeKind::Acp));
+        // A confirmed refusal stays Unavailable through a fresh probe.
+        state.refused("codex", "Authentication required");
+        assert!(!state.started("codex", ProbeKind::Acp, ProbeOrigin::Fresh));
+        assert_eq!(state.view("codex"), (Some("Authentication required".into()), true, false));
+    }
+
+    /// A failing run that exhausts its episode keeps Checking until it ends, then Unavailable.
+    #[test]
+    fn an_exhausting_run_reads_checking_until_it_ends() {
+        let mut state = ProbeState::default();
+        state.failed("codex", ProbeKind::Acp, "timed out");
+        state.failed("codex", ProbeKind::Acp, "timed out");
+        state.fire_pending("codex", ProbeKind::Acp);
+        let token = state.episode("codex", ProbeKind::Acp).pending.unwrap();
+        state.started("codex", ProbeKind::Acp, ProbeOrigin::Retry(token));
+        retry(&mut state);
+        state.ended("codex", ProbeKind::Acp);
+        let token = state.episode("codex", ProbeKind::Acp).pending.unwrap();
+        assert!(state.fire("codex", ProbeKind::Acp, token));
+        state.started("codex", ProbeKind::Acp, ProbeOrigin::Retry(token));
+        assert_eq!(
+            state.failed("codex", ProbeKind::Acp, "timed out"),
+            AfterFailure::Stands { changed: false }
+        );
+        assert_eq!(state.view("codex"), (None, false, true), "its run has not ended");
+        assert!(state.ended("codex", ProbeKind::Acp), "open pickers re-read");
+        assert_eq!(state.view("codex"), (Some("timed out".into()), false, false));
     }
 
     #[test]
