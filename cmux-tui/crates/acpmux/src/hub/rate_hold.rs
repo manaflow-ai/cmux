@@ -631,7 +631,11 @@ impl Hub {
             tracing::warn!(session = %session.id, strikes, "rate limit: parked, no session to tell");
             return;
         };
-        let text = park_line(&name, strikes, context);
+        let budget = session
+            .read_meta(|m| m.last_turn.clone())
+            .and_then(|t| t.get("error").and_then(Value::as_str).map(str::to_owned))
+            .is_some_and(|e| crate::turn_errors::is_background_budget_error(&e));
+        let text = park_line(&name, strikes, context, budget);
         let provenance = json!({"kind": "rate_limit_parked", "from": session.id, "fromName": name});
         let opts = PromptOptions {
             prompt_id: Some(format!("{}~rate-parked-{now}", session.id)),
@@ -873,10 +877,23 @@ impl Session {
 }
 
 /// The line a parked chat sends the session it reports to.
-pub(crate) fn park_line(name: &str, strikes: u32, context: Option<u64>) -> String {
+/// The line, naming the gateway's background budget when `background_budget` (a 429 that
+/// is not the account's limit, `turn_errors::is_background_budget_error`).
+pub(crate) fn park_line(
+    name: &str,
+    strikes: u32,
+    context: Option<u64>,
+    background_budget: bool,
+) -> String {
+    let what = if background_budget {
+        "the gateway's background budget (this chat runs as background; the account is not \
+         limited)"
+    } else {
+        "the rate limit"
+    };
     let context = context.map_or(String::new(), |n| format!(", context {}K tokens", n / 1000));
     format!(
-        "acpmux: {name} is waiting out the rate limit: its last {strikes} turns failed on it \
+        "acpmux: {name} is waiting out {what}: its last {strikes} turns failed on it \
          (HTTP 429){context}. It is parked with its queue kept and tries again by itself every \
          half hour (compacted first); `acpmux retry {name}` or the person's own prompt sends it \
          on now."

@@ -314,6 +314,11 @@ pub(super) fn continue_text_for(session: &Session, error: &str, reason: &str) ->
 fn continue_text_at(error: &str, reason: &str, cut_at: Option<u64>, now: u64) -> String {
     let error: String = error.chars().take(MAX_ERROR_CHARS).collect();
     let cause = match reason {
+        "rate_limit" if super::turn_errors::is_background_budget_error(&error) => {
+            "the gateway's budget for background work (HTTP 429; not this account's limit: \
+             this chat runs as background, and the budget refills when the people's reserve is \
+             safe); the chat held every turn until it came back"
+        }
         "agent_exited" => "an agent process exit",
         "capacity" => "a capacity error upstream (the provider or the gateway was full)",
         "rate_limit" => {
