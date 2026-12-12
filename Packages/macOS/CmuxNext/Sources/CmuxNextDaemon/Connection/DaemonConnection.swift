@@ -170,12 +170,6 @@ public actor DaemonConnection {
         return false
     }
 
-    /// The socket this connection currently uses for a direct local daemon.
-    public var readyLocalSocketPath: String? {
-        guard isReady, let endpoint, endpoint.isByteClean else { return nil }
-        return endpoint.socketPath
-    }
-
     /// Control-plane deadline default: 30 s (architecture.md 5a), the heartbeat's window
     /// (`heartbeat` x `heartbeatMisses`). A busy daemon is not a dead one: at 2 s, requests behind a
     /// slow journal step (5-8 s) failed while the daemon still answered them (#34628). A daemon that

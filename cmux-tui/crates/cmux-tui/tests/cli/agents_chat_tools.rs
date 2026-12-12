@@ -1016,15 +1016,22 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
 
     // This shell uses a different HOME and acpmux than the app.
     let shell = machine("chat-shell-acp");
-    let chief = || {
+    let shell_command = || {
         let mut command = cmux_with_home(&shell, None);
-        command.env_remove("CMUX_MUX_SOCKET").env_remove("CMUX_CHIEF_OWNER_SOCKET");
+        command
+            .env_remove("CMUX_MUX_SOCKET")
+            .env_remove("CMUX_CHIEF_OWNER_SOCKET")
+            .env_remove("CMUX_SOCKET_PATH");
+        command
+    };
+    let from_shell = || {
+        let mut command = shell_command();
         command.arg("--app-socket").arg(&app_socket);
         command
     };
 
     // Explicitly naming both ends must not start a chat when they disagree.
-    let mut wrong = chief();
+    let mut wrong = from_shell();
     wrong.arg("--socket").arg(&shell.socket);
     let (_, refused) =
         chat_json(wrong, &["new", "--workspace", &workspace, "--", "this prompt must not run"]);
@@ -1035,7 +1042,7 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     }
 
     let (code, created) = chat_json(
-        chief(),
+        from_shell(),
         &[
             "new",
             "--workspace",
@@ -1055,10 +1062,23 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     let info = Acp::connect(&daemon).call("_acpmux/info", json!({"sessionId": started}));
     assert!(info.get("error").is_none(), "{info}");
 
-    let (code, state) = chat_json(chief(), &["state", &started]);
+    let mut from_terminal = from_shell();
+    from_terminal.env("CMUX_TUI_SOCKET", &daemon.socket);
+    let (code, state) = chat_json(from_terminal, &["state", &started]);
     assert_eq!(code, Some(0), "{state}");
     assert_eq!(state["result"]["chat"], started.as_str(), "{state}");
 
+    // A Chief's socket links take precedence over its running owner daemon.
+    let chief_socket = shell.dir.join("chief.sock");
+    std::os::unix::fs::symlink(&daemon.socket, &chief_socket).unwrap();
+    let chief = || {
+        let mut command = shell_command();
+        command
+            .env("CMUX_SOCKET_PATH", &app_socket)
+            .env("CMUX_APP_DAEMON_SOCKET", &chief_socket)
+            .env("CMUX_CHIEF_OWNER_SOCKET", &shell.socket);
+        command
+    };
     let (code, sent) = chat_json(chief(), &["send", &started, "--", "and one more"]);
     assert_eq!(code, Some(0), "{sent}");
     assert_eq!(sent["result"]["state"], "delivered", "{sent}");

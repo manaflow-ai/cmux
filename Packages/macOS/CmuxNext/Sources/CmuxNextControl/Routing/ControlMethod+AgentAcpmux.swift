@@ -1,3 +1,4 @@
+public import CmuxNextDaemon
 import CmuxNextSettings
 
 extension ControlMethod {
@@ -12,7 +13,7 @@ extension ControlMethod {
     /// (goal local-instant-start). A caller resolving panes or scoping chat verbs also asks for
     /// `daemon_socket_path`, null until this app is connected to its local terminal daemon.
     public static func agentAcpmux(
-        daemonSocket: @escaping @Sendable () async -> String?,
+        daemonLink: CloudAPIDaemonLink,
         _ locate: @escaping @Sendable () -> (socketPath: String, home: String)?
     ) -> ControlMethod {
         .async("agent.acpmux") { call in
@@ -21,7 +22,7 @@ extension ControlMethod {
                 "socket_path": .string(found.socketPath), "home": .string(found.home),
             ]
             if call.params["include_daemon"]?.boolValue == true {
-                let path = await daemonSocket()
+                let path = await daemonLink.connection?.readyLocalSocketPath
                 result["daemon_socket_path"] = path.map(JSONValue.string) ?? .null
             }
             return .object(result)
