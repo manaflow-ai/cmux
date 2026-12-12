@@ -343,13 +343,7 @@ export class FilesStore {
     this.readSeq++;
     this.activeFile = null;
     this.drafts.clear();
-    if (pushHistory) {
-      const cur = this.history[this.historyIndex];
-      if (!cur || cur.folder !== folder || cur.file !== null) {
-        this.history = [...this.history.slice(0, this.historyIndex + 1), { folder, file: null }].slice(-MAX_HISTORY);
-        this.historyIndex = this.history.length - 1;
-      }
-    }
+    if (pushHistory) this.recordHistoryVisit(folder, null);
     this.prefetchedSearch = false;
     this.gitStatuses = {};
     this.gitVersion++;
@@ -451,16 +445,7 @@ export class FilesStore {
     this.stashActiveDraft();
     this.setSelection(clean);
     this.expandAncestors(clean);
-    if (pushHistory && this.root) {
-      const cur = this.history[this.historyIndex];
-      if (!cur || cur.folder !== this.root.folder || cur.file !== clean) {
-        this.history = [
-          ...this.history.slice(0, this.historyIndex + 1),
-          { folder: this.root.folder, file: clean },
-        ].slice(-MAX_HISTORY);
-        this.historyIndex = this.history.length - 1;
-      }
-    }
+    if (pushHistory && this.root) this.recordHistoryVisit(this.root.folder, clean);
     this.recordRecent(clean);
     this.emit();
     void this.readFile(clean, baseName(clean));
@@ -470,23 +455,23 @@ export class FilesStore {
     this.stashActiveDraft();
     this.readSeq++;
     this.activeFile = null;
-    if (pushHistory && this.root) {
-      const cur = this.history[this.historyIndex];
-      if (!cur || cur.folder !== this.root.folder || cur.file !== null) {
-        this.history = [
-          ...this.history.slice(0, this.historyIndex + 1),
-          { folder: this.root.folder, file: null },
-        ].slice(-MAX_HISTORY);
-        this.historyIndex = this.history.length - 1;
-      }
-    }
+    if (pushHistory && this.root) this.recordHistoryVisit(this.root.folder, null);
     this.emit();
   }
 
   goBack(): void {
     if (this.historyIndex <= 0) return;
+    this.moveHistory(-1);
+  }
+
+  goForward(): void {
+    if (this.historyIndex >= this.history.length - 1) return;
+    this.moveHistory(1);
+  }
+
+  private moveHistory(step: -1 | 1): void {
     const prevIndex = this.historyIndex;
-    const nextIndex = prevIndex - 1;
+    const nextIndex = prevIndex + step;
     const target = this.history[nextIndex];
     if (!target) return;
     this.historyIndex = nextIndex;
@@ -505,26 +490,11 @@ export class FilesStore {
     }
   }
 
-  goForward(): void {
-    if (this.historyIndex >= this.history.length - 1) return;
-    const prevIndex = this.historyIndex;
-    const nextIndex = prevIndex + 1;
-    const target = this.history[nextIndex];
-    if (!target) return;
-    this.historyIndex = nextIndex;
-    if (this.root && target.folder !== this.root.folder) {
-      this.emit();
-      void this.openFolder(target.folder, { pushHistory: false, openFileAfter: target.file }).then((ok) => {
-        if (!ok && this.historyIndex === nextIndex) {
-          this.historyIndex = prevIndex;
-          this.emit();
-        }
-      });
-    } else if (target.file === null) {
-      this.goHome({ pushHistory: false });
-    } else {
-      this.openFile(target.file, { pushHistory: false });
-    }
+  private recordHistoryVisit(folder: string, file: string | null): void {
+    const current = this.history[this.historyIndex];
+    if (current && current.folder === folder && current.file === file) return;
+    this.history = [...this.history.slice(0, this.historyIndex + 1), { folder, file }].slice(-MAX_HISTORY);
+    this.historyIndex = this.history.length - 1;
   }
 
   async createFile(folder: string, rawName: string): Promise<boolean> {
