@@ -10,18 +10,30 @@ def settled_topology(snapshot):
     return None
 
 
-def focused_pane(topology):
-    pane_id = (topology.get("focus") or {}).get("pane") if topology else None
-    return pane_id if pane_id and pane_id != "pane_chrome" else None
+def focused_terminal(topology, workspace_id):
+    focus = (topology or {}).get("focus") or {}
+    if focus.get("workspace") != workspace_id:
+        return None
+    for pane in workspace_panes(topology, workspace_id):
+        if pane.get("id") == focus.get("pane"):
+            for tab in pane.get("tabs", []):
+                if tab.get("id") == focus.get("tab") and tab.get("terminal"):
+                    return pane["id"], tab["id"]
+    return None
 
 
-def terminal_at_cwd(topology, cwd):
+def workspace_panes(topology, workspace_id):
     for workspace in (topology or {}).get("workspaces", []):
-        for screen in workspace.get("screens", []):
-            for pane in screen.get("panes", []):
-                for tab in pane.get("tabs", []):
-                    if tab.get("terminal") and tab.get("cwd") == cwd:
-                        return pane["id"], tab["id"]
+        if workspace.get("id") == workspace_id:
+            for screen in workspace.get("screens", []):
+                yield from screen.get("panes", [])
+
+
+def terminal_at_cwd(topology, workspace_id, cwd):
+    for pane in workspace_panes(topology, workspace_id):
+        for tab in pane.get("tabs", []):
+            if tab.get("terminal") and tab.get("cwd") == cwd:
+                return pane["id"], tab["id"]
     return None
 
 

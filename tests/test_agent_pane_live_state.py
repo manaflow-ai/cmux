@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/cmux-next"))
 from agent_pane_live_state import (
-    daemon_log_diagnostics, daemon_route_matches, daemon_status, focused_pane,
+    daemon_log_diagnostics, daemon_route_matches, daemon_status, focused_terminal,
     ready_latency_ms, settled_topology, switched_chat, terminal_at_cwd,
 )
 from bench_arms import stats
@@ -19,21 +19,34 @@ class AgentPaneLiveStateTests(unittest.TestCase):
         self.assertIsNone(settled_topology({"topology": stale}))
         self.assertIsNone(settled_topology({"topology": dict(stale, loaded=True)}))
         self.assertIsNone(settled_topology({"error": "socket closed"}))
-        settled = dict(stale, loaded=True, settling=False, focus={"pane": "pane_restored"})
-        self.assertEqual(focused_pane(settled_topology({"topology": settled})), "pane_restored")
-        self.assertIsNone(focused_pane(dict(settled, focus={"pane": "pane_chrome"})))
+        settled = dict(stale, loaded=True, settling=False)
+        self.assertEqual(settled_topology({"topology": settled}), settled)
+
+    def test_split_target_is_the_focused_terminal_in_the_created_workspace(self):
+        topology = {"workspaces": [{"id": "ws_harness", "screens": [{"panes": [
+            {"id": "pane_main", "tabs": [
+                {"id": "tab_chat", "kind": "agent"},
+                {"id": "tab_term", "terminal": "term_main"},
+            ]},
+        ]}]}]}
+        focus = {"workspace": "ws_harness", "pane": "pane_main", "tab": "tab_term"}
+        self.assertEqual(focused_terminal(dict(topology, focus=focus), "ws_harness"), ("pane_main", "tab_term"))
+        for wrong in ({"workspace": "ws_old"}, {"pane": "pane_replaced"}, {"tab": "tab_chat"}):
+            with self.subTest(wrong=wrong):
+                self.assertIsNone(focused_terminal(dict(topology, focus={**focus, **wrong}), "ws_harness"))
 
     def test_working_directory_must_belong_to_a_terminal_tab(self):
-        topology = {"workspaces": [{"screens": [{"panes": [
+        topology = {"workspaces": [{"id": "ws_harness", "screens": [{"panes": [
             {"id": "pane_other", "tabs": [
                 {"id": "tab_web", "title": "/run/work", "cwd": "/run/work"},
                 {"id": "tab_old", "cwd": "/run/work-old", "terminal": "term_old"},
             ]},
             {"id": "pane_split", "tabs": [{"id": "tab_split", "cwd": "/run/work", "terminal": "term_split"}]},
         ]}]}]}
-        self.assertEqual(terminal_at_cwd(topology, "/run/work"), ("pane_split", "tab_split"))
-        self.assertIsNone(terminal_at_cwd(topology, "/run"))
-        self.assertIsNone(terminal_at_cwd(None, "/run/work"))
+        self.assertEqual(terminal_at_cwd(topology, "ws_harness", "/run/work"), ("pane_split", "tab_split"))
+        self.assertIsNone(terminal_at_cwd(topology, "ws_old", "/run/work"))
+        self.assertIsNone(terminal_at_cwd(topology, "ws_harness", "/run"))
+        self.assertIsNone(terminal_at_cwd(None, "ws_harness", "/run/work"))
 
     def test_daemon_diagnostics_exclude_old_failures_and_raw_log_lines(self):
         with tempfile.TemporaryDirectory() as work:
