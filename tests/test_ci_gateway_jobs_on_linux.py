@@ -57,6 +57,9 @@ GATEWAY_CLIENTS = frozenset({
     "cloud-move-matrix.yml#matrix-fleet",
     # #78527: a stub Mac to Mac move matrix, two paired fleet steps and a wait, the same shape as cloud-move-matrix.
     "mac-move-matrix.yml#matrix-fleet",
+    # cmux#79783: the ultra presented-frame pair on signed-in NIGHTLY copies, two paired fleet steps and a wait, the
+    # same shape as mac-move-matrix (the production agent pair is in its environment; cmux-linux has no controller route).
+    "screen-share-ultra-presented.yml#presented-fleet",
     "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
@@ -111,6 +114,7 @@ GATEWAY_CONTROL_JOBS = frozenset({
 })
 
 MOVED = {
+    "cmux-next-tab-switch.yml#frames": "CMUX_CI_CLIENT",
     "cmux-next-tip-test-compile.yml#compile-fleet": "scripts/ci/tip-test-compile.sh",
     "cmux-next-pane-transport-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
