@@ -206,9 +206,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// list no longer draws them once the transcript is at its new offset.
     private var sendScrollSnapshot: UIView?
     private static let sendScrollKey = "send.scroll"
-    /// Reduce Motion: the transcript as drawn when a message was sent, over the list until the
-    /// list shows the message (`coverForSend`).
-    private var sendCover: UIView?
     #if DEBUG
     /// The send that started a turn last, for the trace's `ChatSendTransitionMeter`: how many there
     /// were, when it was sent, whether the chat showed rows then, and the newest row it showed.
@@ -1003,7 +1000,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         #endif
         let moves = !reducesMotion()
-        if !moves { coverForSend() }
         sendScrollFrom = moves ? sent.at : nil
         var flight = SendFlight(sent: sent)
         if moves, !sent.hasAttachments, let origin = sent.textOrigin,
@@ -1189,52 +1185,17 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if time >= ChatSendMotion.flightSeconds && (scrolled || time > 1.2) || time > 2 { endSendFlight() }
             return
         }
-        // No flight (Reduce Motion, attachments, a long message): the row is drawn where it rests,
-        // whole, in the frame the list has it. It is never faded in by itself: its turn's "Working"
-        // line comes in the same reload, and a row at opacity 0 beside it drew "Working" before
-        // the person's own message, on an otherwise empty view (a phone with Reduce Motion on,
-        // 2026-12-12). With Reduce Motion the picture of the transcript as it was covers the view
-        // until then and fades away over the new one (`coverForSend`).
-        if cell != nil, !flight.hidRow {
+        // No flight (Reduce Motion, attachments, a long message): the row fades in where it rests.
+        if let cell, !flight.hidRow {
             flight.hidRow = true
             sendFlight = flight
-            uncoverSend()
+            cell.contentView.alpha = 0
+            // motion: allow a 0.2 s fade of the sent message's row; it does not move.
+            UIView.animate(withDuration: ChatSendMotion.reducedFade, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                cell.contentView.alpha = 1
+            }
         }
-        if flight.hidRow || time > 1 {
-            uncoverSend()
-            endSendFlight(showing: false)
-        }
-    }
-
-    /// Reduce Motion: the transcript as drawn at the tap stays on screen, as a picture over the
-    /// list, until the list has the sent message's row at its resting place; then the picture
-    /// fades away (`ChatSendMotion.reducedFade`) over the message and its turn. A cross-fade from
-    /// the old view to the new one: no frame shows the new view without the message, and none
-    /// shows an empty one.
-    private func coverForSend() {
-        sendCover?.removeFromSuperview()
-        sendCover = nil
-        let top = headerBottom
-        let height = view.bounds.height - top - pinnedBottom
-        guard height > 1, contentHeight > 0 else { return }
-        let shown = CGRect(x: 0, y: scrollView.contentOffset.y + top, width: scrollView.bounds.width, height: height)
-        guard let cover = scrollView.resizableSnapshotView(from: shown, afterScreenUpdates: false, withCapInsets: .zero) else { return }
-        cover.frame = CGRect(x: scrollView.frame.minX, y: scrollView.frame.minY + top, width: shown.width, height: height)
-        cover.isUserInteractionEnabled = false
-        cover.isAccessibilityElement = false
-        view.insertSubview(cover, aboveSubview: scrollView)
-        sendCover = cover
-    }
-
-    private func uncoverSend() {
-        guard let cover = sendCover else { return }
-        sendCover = nil
-        // motion: allow crossfade (Reduce Motion's form of a send: opacity only, nothing moves).
-        UIView.animate(withDuration: ChatSendMotion.reducedFade, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-            cover.alpha = 0
-        } completion: { _ in
-            cover.removeFromSuperview()
-        }
+        if flight.hidRow || time > 1 { endSendFlight(showing: false) }
     }
 
     /// The flight is over (or gives way to a newer send): the real row is drawn, the copy goes.
@@ -1246,7 +1207,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         #endif
         sendLink?.invalidate()
         sendLink = nil
-        uncoverSend()
         list.hidesSentRow = false
         if sendTarget == nil { endSendScroll() }
         if showing {
@@ -1277,7 +1237,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let sentTurn = sentRow.map { String($0.dropFirst(2)) }
         var message = sendFlight?.copy != nil
         var working = false
-        var older = sendScrollSnapshot != nil || sendCover != nil
+        var older = sendScrollSnapshot != nil
         for id in list.visibleRowIDs {
             guard let cell = list.cell(for: id), shown(cell.contentView) else { continue }
             if id == sentRow {

@@ -811,14 +811,7 @@ struct ChatComposer: View {
                            opensTurn: opensTurn, at: CACurrentMediaTime())
         })
         if promptID != nil, opensTurn { holdStopUntilTheTurnRuns() }
-        if CmuxMobilePreferences.dismissKeyboardAfterSend() {
-            // Reduce Motion: the composer collapses with no animation, so the field left the view
-            // in the tap's own update and took the keyboard with it in one frame (the base did
-            // too). Let go of here, while it is still in the window, the keyboard goes down in
-            // its own animation and the composer rides it.
-            if UIAccessibility.isReduceMotionEnabled { fieldProbe.textView?.resignFirstResponder() }
-            focus.wrappedValue = false
-        }
+        if CmuxMobilePreferences.dismissKeyboardAfterSend() { focus.wrappedValue = false }
     }
 
     /// What the send button shows: `primaryState`, and Stop from the tap that sent a message
