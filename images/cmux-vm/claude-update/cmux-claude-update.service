@@ -1,0 +1,14 @@
+[Unit]
+Description=cmux Cloud Claude Code self-update (atomic /opt/cmux profile swap)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+UMask=0022
+EnvironmentFile=-/etc/cmux/claude-update.env
+ExecStart=/usr/local/sbin/cmux-claude-update
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle

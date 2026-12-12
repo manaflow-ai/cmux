@@ -175,6 +175,8 @@ export async function main(argv = process.argv): Promise<number> {
         // #63475: the provider pauses an idle builder; read its state and start it before each try and on failed polls.
         const wakeTarget = () => wakeVm(target, (line) => L.log(line), target === vm ? `${record.name} (inventory)` : `${record.name} (inventory clone)`);
         await wakeTarget().catch((error: unknown) => L.log(`WARN inventory wake before try ${attempt}: ${String(error)}`));
+        // Keep self-updaters (cmux-host, cmux-claude-update) off while scanning the snapshot tree.
+        await run(target, `mkdir -p /etc/cmux && touch ${SELF_UPDATE_OFF}`, 60_000);
         await growForInventory(target, (line) => L.log(line));
         await collectInventory(target, L, { devTree: false, outDir }, lock, inventory, record.name, attempt === 1 ? undefined : `/tmp/cmux-out-${attempt}`, wakeTarget);
       },

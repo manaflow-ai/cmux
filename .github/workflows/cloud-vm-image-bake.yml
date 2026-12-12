@@ -309,6 +309,7 @@ jobs:
             images/cmux-vm/inputs.lock.json
             images/cmux-vm/guest
             images/cmux-vm/chief
+            images/cmux-vm/claude-update
             images/cmux-vm/machine-health
             images/cmux-vm/net-baseline
             web/services/vms/images/devbox/Dockerfile

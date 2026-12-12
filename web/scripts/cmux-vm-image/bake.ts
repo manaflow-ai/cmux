@@ -127,6 +127,7 @@ import { BBR_STAGE_DIR, netBaselineBakeCommand, netBaselineFiles, SYN_RETRY_PATH
 import { DISK_RECORD_COMMAND, parseDiskOutput } from "./disk-record";
 import { homeReadmeFile } from "./home-readme";
 import { MACHINE_HEALTH_ARM_COMMAND, machineHealthBakeCommand, machineHealthFiles } from "./machine-health";
+import { CLAUDE_UPDATE_ARM_COMMAND, claudeUpdateFiles, claudeUpdateInstallCommand } from "./claude-update";
 import { chiefBinary, chiefHostFiles, chiefHostInstallCommand } from "./chief-host";
 import { growToShape, LARGE_IMAGE_SHAPE, type LargeImageRecord, largeImageName, MEMORY_GUARD_REFRESH_COMMAND, memoryGuardProblems, ROOT_DEVICE_COMMAND } from "./large-image";
 import {
@@ -1098,6 +1099,13 @@ async function installChiefHost(ctx: Ctx): Promise<void> {
   ctx.result.chiefHost = (await L.step(vm, "chief-host", chiefHostInstallCommand(chiefBinary(lock)))).trim().split("\n").at(-1);
 }
 
+/** Running-VM Claude Code self-update timer (claude-update.ts): enabled, armed right before snapshot. */
+async function installClaudeUpdate(ctx: Ctx): Promise<void> {
+  const { vm, L } = ctx;
+  for (const file of claudeUpdateFiles()) await writeGuestFile(vm, file.path, file.text, file.mode);
+  ctx.result.claudeUpdate = (await L.step(vm, "claude-update", claudeUpdateInstallCommand())).trim().split("\n").at(-1);
+}
+
 /** Agent tools (agent-tools.ts): after configureRoles, whose check refuses any installed first-use package. */
 async function installAgentTools(ctx: Ctx): Promise<void> {
   const { vm, L, lock } = ctx;
@@ -1388,6 +1396,7 @@ async function finalizeAndCollect(ctx: Ctx): Promise<void> {
   result.pageCache = (await L.step(vm, "drop-cache-warm-bind-path", warmBindPathCommand())).trim();
   await L.step(vm, "tmp-no-writer", tmpWritersCommand());
   await L.step(vm, "snapshot-ready", snapshotReadyCommand());
+  await L.step(vm, "claude-update-arm", CLAUDE_UPDATE_ARM_COMMAND);
   await L.step(vm, "machine-health-arm", MACHINE_HEALTH_ARM_COMMAND);
 }
 
@@ -1531,7 +1540,7 @@ export async function collectInventory(vm: Vm, L: StepLog, options: Pick<BakeOpt
 export function baseStepPlan(options: Pick<BakeOptions, "agentTools" | "teamVm" | "devTree" | "layered">): string[] {
   const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", "installPageIn", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
   if (options.layered) return head;
-  return [...head, ...(options.agentTools ? ["installAgentTools", "checkAgentToolsCmux"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
+  return [...head, ...(options.agentTools ? ["installAgentTools", "checkAgentToolsCmux"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installClaudeUpdate", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
 }
 
 /** The system layer of a layered bake, or every step of a full bake, from the provider base (before the snapshot). */
@@ -1562,6 +1571,7 @@ async function baseSteps(ctx: Ctx): Promise<void> {
     installDevTree: () => installDevTree(ctx),
     installMachineHealth: () => installMachineHealth(ctx),
     installChiefHost: () => installChiefHost(ctx),
+    installClaudeUpdate: () => installClaudeUpdate(ctx),
     installHostConfig: () => installHostConfig(ctx),
     startDaemon: () => startDaemon(ctx),
     writeModelPlane: () => writeModelPlane(ctx),
@@ -1600,6 +1610,7 @@ async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
   await wireCmuxTui(ctx);
   if (ctx.options.agentTools) await checkAgentToolsCmux(ctx);
   await installChiefHost(ctx);
+  await installClaudeUpdate(ctx);
   await installHostConfig(ctx);
   await startDaemon(ctx);
   await writeModelPlane(ctx);
@@ -1675,6 +1686,7 @@ async function snapshotLarge(vm: Vm, name: string, options: BakeOptions, ledger:
   const rootDevice = (await L.step(vm, "large-root-device", ROOT_DEVICE_COMMAND)).trim();
   await L.step(vm, "large-tmp-no-writer", tmpWritersCommand());
   await L.step(vm, "large-snapshot-ready", snapshotReadyCommand());
+  await L.step(vm, "large-claude-update-arm", CLAUDE_UPDATE_ARM_COMMAND);
   await L.step(vm, "large-machine-health-arm", MACHINE_HEALTH_ARM_COMMAND);
   const tSnap = Date.now();
   // The same parent label as the image's own snapshot, so gc-layers.ts keeps the layers this one was built on.
