@@ -1,6 +1,6 @@
 //! The sidebar's drag matrix as a test: every kind of row that can be dragged, aimed at every place
 //! a row can rest or be aimed at, with the wanted result of each cell
-//! (`data/sidebar_dnd_matrix.json`, 15 kinds of source by 45 places).
+//! (`data/sidebar_dnd_matrix.json`, 15 kinds of source by 48 places).
 //!
 //! A cell is run the way a drag runs: the document's rows without the dragged ones, the acceptance
 //! table of the drag (`drag_begin`), the slots of those rows, the drop geometry's answer for the
@@ -374,7 +374,6 @@ fn moving_request(
             },
             leading: 0.0,
             width: WIDTH,
-            grab_x: None,
         }),
         home: None,
         queries: vec![query],
@@ -875,7 +874,7 @@ fn known_red(text: &str) -> BTreeMap<String, String> {
 #[test]
 fn every_cell_of_the_drag_matrix_rests_where_the_table_says() {
     let matrix = matrix();
-    assert_eq!(matrix.cells.len(), 675, "15 kinds of source by 45 places");
+    assert_eq!(matrix.cells.len(), 720, "15 kinds of source by 48 places");
     let known = known_red(KNOWN_RED);
     let mut red: BTreeMap<String, Red> = BTreeMap::new();
     for cell in &matrix.cells {
@@ -1104,4 +1103,240 @@ fn a_raw_move_into_a_group_keeps_every_pin() {
         "{} raw moves keep the pins now: take them out of sidebar_dnd_matrix_raw_known_red.txt:\n{fixed:?}",
         fixed.len()
     );
+}
+
+/// One card's travel, as the app runs a drag: each move asks the moving geometry for the card's edge
+/// (`edge_y`, with the gap the list shows for the drop the drag holds, and the rows' own place named) and then
+/// for the drop there. A drop the table refuses keeps the drop held, as the app keeps its last open gap.
+struct Travel<'a> {
+    slots: &'a [Slot],
+    table: &'a BTreeMap<String, Acceptance>,
+    home: moving::Target,
+    held: Option<moving::Target>,
+    changed_up: Option<bool>,
+    top: f64,
+}
+
+impl Travel<'_> {
+    /// Where the list opens the gap for `drop`: over the row it is before, or under the row (a group: its
+    /// last drawn member) it is after. A drop into a group lights its header and opens none.
+    fn gap(&self, drop: &moving::Target) -> Option<f64> {
+        let of = |key: &String| self.slots.iter().find(|slot| slot.item.as_ref() == Some(key));
+        if let Some(key) = &drop.before {
+            return of(key).map(|slot| slot.y);
+        }
+        let key = drop.after.as_ref()?;
+        let members = self.slots.iter().filter(|slot| slot.parent.as_ref() == Some(key));
+        Some(members.map(|slot| slot.y).fold(of(key)?.y, f64::max) + SPACED)
+    }
+
+    fn ask(&self, query: moving::Query) -> Option<moving::Answer> {
+        let mut request = moving_request(self.slots, self.table, query);
+        request.home = Some(self.home.clone());
+        moving::respond(&request).answers.into_iter().next()
+    }
+
+    /// Carries the card's top to `top` a point at a time.
+    fn to(&mut self, top: f64) {
+        while self.top != top {
+            let up = top < self.top;
+            self.top += if up { -1.0 } else { 1.0 };
+            let edge = self.ask(moving::Query::EdgeY {
+                top: self.top,
+                bottom: self.top + ROW_HEIGHT,
+                x: POINTER_X,
+                moving_up: up,
+                gap_y: self.held.as_ref().and_then(|drop| self.gap(drop)),
+                gap_height: SPACED,
+                current: self.held.clone(),
+                reversing: self.changed_up.is_some_and(|was| was != up),
+            });
+            let Some(moving::Answer::EdgeY { edge_y: Some(y) }) = edge else { continue };
+            let hit = self.ask(moving::Query::Hit { x: POINTER_X, y });
+            let Some(moving::Answer::Hit { hit: Some(hit), .. }) = hit else { continue };
+            let moving::Hit { target: drop, .. } = *hit;
+            if drop.is_some() && drop != self.held {
+                (self.held, self.changed_up) = (drop, Some(up));
+            }
+        }
+    }
+}
+
+/// A travel, which no cell of the matrix is: a cell asks one point, with no place named as the rows' own, and
+/// no source is its group's last member. Filmed 2026-12-08: the last member of an open pinned group, pressed,
+/// carried down past the group's end and brought back to the point it was pressed at, left its group at the
+/// release. Under a pinned group that ends the pinned rows it became the list's first row; with another
+/// pinned group right under its own it went into that group.
+///
+/// The card turns most of a row, a row and a quarter, and two rows under its rest. At each turn the member
+/// has left its group. Back at the press point the drag holds the member's own place again, and the reducer,
+/// given that drop, moves nothing.
+#[test]
+fn a_pinned_groups_last_member_carried_past_the_end_and_back_rests_where_it_was() {
+    let ends_the_band = matrix().fixtures["ends-open"].clone();
+    let mut over_a_pinned_group = ends_the_band.clone();
+    over_a_pinned_group.band = ["p1", "p2", "PGE", "p3", "PGA", "PGF"].map(String::from).to_vec();
+    for fixture in [&ends_the_band, &over_a_pinned_group] {
+        let doc = document(fixture);
+        let rows = rows(&doc);
+        let dragged = vec![fixture.item("a4")];
+        let table = table(&doc, &rows, &dragged);
+        let slots = slots(&rows, &dragged.iter().cloned().collect(), SPACED);
+        let above = fixture.item("a3");
+        let above = slots.iter().find(|slot| slot.key == above).expect("a3 is drawn");
+        let home = moving::Target {
+            section: above.section.clone(),
+            parent: above.parent.clone(),
+            before: None,
+            after: above.item.clone(),
+            index: None,
+        };
+        let rest = above.y + SPACED;
+        let rests = |held: &Option<moving::Target>| {
+            let drop = held.clone().map(|drop| Target {
+                section: drop.section,
+                parent: drop.parent,
+                before: drop.before,
+                after: drop.after,
+                index: drop.index,
+            });
+            dropped(fixture, &dragged, drop.as_ref()).map(|doc| snapshot(&doc, fixture))
+        };
+        for turn in [20.0, 30.0, 48.0] {
+            let at = format!("{:?}, turn {turn} under the rest", fixture.band);
+            let mut travel = Travel {
+                slots: &slots,
+                table: &table,
+                home: home.clone(),
+                held: Some(home.clone()),
+                changed_up: None,
+                top: rest,
+            };
+            travel.to(rest + turn);
+            assert_ne!(travel.held, Some(home.clone()), "{at}: past the end");
+            assert_ne!(rests(&travel.held), Ok(fixture.snapshot()), "{at}: past the end");
+            travel.to(rest);
+            assert_eq!(travel.held, Some(home.clone()), "{at}: back at the press point");
+            assert_eq!(
+                rests(&travel.held),
+                Ok(fixture.snapshot()),
+                "{at}: back at the press point"
+            );
+        }
+    }
+}
+
+/// A travel onto a folded group's header from above, as a hand carries a row down onto it. Seen 2026-12-09
+/// with an archived group: a row carried down in a steady drag until the pointer was on the middle of the folded
+/// header, and let go there, did not join the group. The place the drag held read "top level, after the group".
+///
+/// The card's bottom lights the header a quarter in. The list draws no gap for a drop into a group, so the gap
+/// the card had open over the header closes, and the header slides up a row from under the still card. A point
+/// either way then flips nothing, and the drag holds "into the group" while the card's bottom is on the band as
+/// it was drawn when the row was lifted. The reducer, given that drop, makes the row the group's member. A card
+/// carried on until it rests under the header is after the group. A live folded group, and an archived one.
+#[test]
+fn a_row_carried_down_onto_a_folded_groups_header_joins_the_group() {
+    let fixture = matrix().fixtures["ends-folded"].clone();
+    for archived in [false, true] {
+        let at = format!("archived {archived}");
+        let mut doc = document(&fixture);
+        let mut minted = 0;
+        let mut mint = || {
+            minted += 1;
+            format!("itm_minted_{minted}")
+        };
+        let group = fixture.item("GF");
+        if archived {
+            let archive = Op::Archive { items: vec![group.clone()] };
+            if let Err(refusal) = apply_in_place(&mut doc, &[archive], &mut mint) {
+                panic!("{at}: the group does not archive: {refusal}");
+            }
+        }
+        let rows = rows(&doc);
+        let row = fixture.item("w3");
+        let dragged = vec![row.clone()];
+        let table = table(&doc, &rows, &dragged);
+        let slots = slots(&rows, &dragged.iter().cloned().collect(), SPACED);
+        let drawn = |name: &str| {
+            let key = fixture.item(name);
+            slots.iter().find(|slot| slot.key == key).unwrap_or_else(|| panic!("{name} is drawn"))
+        };
+        let (under, header) = (drawn("w4"), drawn("GF"));
+        assert!(header.collapsed, "{at}: the group is drawn folded");
+        assert_eq!(
+            header.y,
+            under.y + SPACED,
+            "{at}: the group is the row after the lifted row's place"
+        );
+        // The lifted row's own place, where its gap is open from the first move: before the row under it.
+        let home = moving::Target {
+            section: under.section.clone(),
+            parent: under.parent.clone(),
+            before: under.item.clone(),
+            after: None,
+            index: None,
+        };
+        let into = moving::Target {
+            section: header.section.clone(),
+            parent: header.item.clone(),
+            before: None,
+            after: None,
+            index: None,
+        };
+        let mut travel = Travel {
+            slots: &slots,
+            table: &table,
+            home: home.clone(),
+            held: Some(home),
+            changed_up: None,
+            top: under.y,
+        };
+        // The card's bottom a quarter into the header, which is drawn one gap under its slot.
+        let lit = header.y + SPACED + ROW_HEIGHT / 4.0 - ROW_HEIGHT;
+        travel.to(lit - 1.0);
+        assert_ne!(travel.held, Some(into.clone()), "{at}: a point short of the header's quarter");
+        for top in [lit, lit + 1.0, lit - 1.0, lit] {
+            travel.to(top);
+            assert_eq!(
+                travel.held,
+                Some(into.clone()),
+                "{at}: the header lit, the card's top at {top}"
+            );
+        }
+        // The card's bottom at the far end of the band as it was drawn at the lift.
+        travel.to(header.y + SPACED + 3.0 * ROW_HEIGHT / 4.0 - ROW_HEIGHT);
+        assert_eq!(
+            travel.held,
+            Some(into.clone()),
+            "{at}: at the far end of the band as drawn at the lift"
+        );
+        // Carried on to rest under the header: not into the group.
+        let mut on = Travel {
+            slots: &slots,
+            table: &table,
+            home: travel.home.clone(),
+            held: travel.held.clone(),
+            changed_up: travel.changed_up,
+            top: travel.top,
+        };
+        on.to(header.y + SPACED);
+        assert_ne!(on.held, Some(into.clone()), "{at}: at rest under the header");
+        let drop = Target {
+            section: into.section,
+            parent: into.parent,
+            before: None,
+            after: None,
+            index: None,
+        };
+        let moved = Op::Move { items: dragged, to: drop };
+        if let Err(refusal) = apply_in_place(&mut doc, &[moved], &mut mint) {
+            panic!("{at}: the reducer refuses the drop the drag held: {refusal}");
+        }
+        if let Err(refusal) = check(&doc) {
+            panic!("{at}: the drop breaks the document: {refusal}");
+        }
+        let parent = doc.item(&row).and_then(|item| item.parent.clone());
+        assert_eq!(parent, Some(group), "{at}: the row is the group's member");
+    }
 }

@@ -65,6 +65,12 @@ Wg*@list.top	kind	PINNED
 Wp*@list.top	kind	PINNED
 P@list.top	place	PINNED
 Mb@list.top	place	PINNED
+Wg*@list.top.open	kind	PINNED
+Wp*@list.top.open	kind	PINNED
+Wg*@list.top.folded	kind	PINNED
+Wp*@list.top.folded	kind	PINNED
+Wg*@list.top.empty	kind	PINNED
+Wp*@list.top.empty	kind	PINNED
 Wg*@top.of.all	place	PINNED
 Wp*@top.of.all	place	PINNED
 Wg*@list.end.ws	kind	PINNED
@@ -117,6 +123,9 @@ Mp@empty.bottom	kind	MIXED
 Mp@empty.header	place	MIXED
 Mp@pempty.header	place	MIXED
 Mp@list.top	kind	MIXED
+Mp@list.top.open	kind	MIXED
+Mp@list.top.folded	kind	MIXED
+Mp@list.top.empty	kind	MIXED
 Mp@list.end.ws	kind	MIXED
 Mp@list.end.ws.under	kind	MIXED
 Mp@zone	kind	MIXED
