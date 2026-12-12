@@ -1537,8 +1537,8 @@ export function NewTabScreen(props: Props) {
       onCommands?.(localHarness, chatFolder);
     }
   }, [wantsCommands, chipPick.onCloud, localHarness, chatFolder, snapshot.summary?.sessionId, onCommands]);
-  // A dismiss (outside press, Escape, or the host's: another app, a resize) hides the rows until
-  // the text changes or the field is pressed; the text stays (Leo 10-13).
+  // A dismiss (outside press, Escape, or the keys leaving the page: the address bar, another pane,
+  // another app) hides the rows until the text changes or the field is pressed; the text stays (Leo 10-13).
   const [dismissed, setDismissed] = useState<string>();
   const textRef = useRef(text);
   /// The field's value is Markdown, which escapes typed punctuation (`http\:`, `\*`, `\[`). The page
@@ -1843,11 +1843,18 @@ export function NewTabScreen(props: Props) {
         return;
       setDismissed(textRef.current);
     };
+    // The keys left the page (Cmd-L gave them to the address bar, a press in another pane, another app): Return and
+    // the arrows are no longer the rows', so the rows and their lit row go, as at a press outside. Only the window's
+    // own `blur` says so: focus that moves inside the page (to a row, a menu, a chip) never reaches it.
+    const keysLeft = () => setDismissed(textRef.current);
+    const view = document.defaultView;
     document.addEventListener("pointerdown", press, true);
     document.addEventListener("mousedown", press, true);
+    view?.addEventListener("blur", keysLeft);
     return () => {
       document.removeEventListener("pointerdown", press, true);
       document.removeEventListener("mousedown", press, true);
+      view?.removeEventListener("blur", keysLeft);
     };
   }, [suggesting, box]);
   // The selected row stays in view by scrolling only the box, not the screen (unlike scrollIntoView). Callback ref: runs when a row becomes selected.
