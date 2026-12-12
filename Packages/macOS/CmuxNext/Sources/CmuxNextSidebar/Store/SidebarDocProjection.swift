@@ -321,15 +321,38 @@ extension SidebarDocStore {
     /// on a long sidebar) made off the main actor (RFD 0226); the main actor only installs it. A document that
     /// changed meanwhile makes it again; past `attempts` the main actor makes it (the document keeps changing).
     public func showOffMain(live: [SidebarDocWorkspaceRef], connectedRemotes: Set<String> = [], attempts: Int = 3) async {
+        await cacheOffMain(live: live, attempts: attempts)
+        show(live: live, connectedRemotes: connectedRemotes)
+    }
+
+    /// `reshow(live:)` with its projection made off the main actor, as `showOffMain` makes `show`'s; past `attempts`
+    /// (a document that keeps changing) the main actor makes it.
+    public func reshowOffMain(live: [SidebarDocWorkspaceRef], attempts: Int = 3) async {
+        await cacheOffMain(live: live, attempts: attempts)
+        reshow(live: live)
+    }
+
+    /// Makes the projection over `live` off the main actor into the cache, unless the cache answers already. A document
+    /// that changed meanwhile makes it again; past `attempts` it leaves the cache to the main actor's caller. One already
+    /// being made at this version over `live` is awaited: a Pin's show and the follower's made two, each holding the mirror.
+    private func cacheOffMain(live: [SidebarDocWorkspaceRef], attempts: Int) async {
         for _ in 0..<attempts {
             guard isActive, projectionCache?.answers(version: version, live: live) != true else { break }
-            let (at, job) = (version, projectionJob(live: live))
-            let made = await Task.detached(priority: .userInitiated) { job() }.value
+            let at = version
+            let made: SidebarDocProjection?
+            if let flight = projectionInFlight, flight.version == at, flight.live == live {
+                made = await flight.task.value
+            } else {
+                let job = projectionJob(live: live)
+                let task = Task.detached(priority: .userInitiated) { job() }
+                projectionInFlight = (at, live, task)
+                made = await task.value
+                if projectionInFlight?.task == task { projectionInFlight = nil }
+            }
             guard at == version, isActive else { continue }
             if let made { projectionCache = SidebarDocProjectionCache(version: at, live: live, projection: made) }
             break
         }
-        show(live: live, connectedRemotes: connectedRemotes)
     }
 
     /// Rebuilds `shown` over `live` (the App's observation of the
