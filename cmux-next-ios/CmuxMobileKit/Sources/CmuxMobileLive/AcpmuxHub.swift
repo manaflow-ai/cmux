@@ -1052,6 +1052,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         listedPermissions = []
         questions = [:]
         if let key = keptKey { hub?.transcriptCache?.forget(key) }
+        if let key = firstPageKey { hub?.transcriptCache?.forget(key) }
         for continuation in continuations.values { continuation.finish() }
         continuations = [:]
         readers = 0
@@ -3101,11 +3102,36 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         // None kept, or the older pages read since reach into it: it is read against where they end now.
         firstPage = nil
         forwardFrom = nil
-        guard firstPageTask == nil, let end = earlierBefore, let hub, hub.isReady else { return }
+        if let running = firstPageTask {
+            // Asked again while it is read (a jump to the top holds for it): awaited here, the read and its
+            // mapping take this caller's priority instead of the open's low one.
+            Task(priority: .userInitiated) { await running.value }
+            return
+        }
+        guard let end = earlierBefore, let hub, hub.isReady else { return }
         let sessionID = sessionID
         let mapper = records
         let generation = generation
+        let cache = hub.transcriptCache
+        let firstKey = firstPageKey
         firstPageTask = Task(priority: .utility) { [weak self] in
+            // This phone's own copy first (kept from an earlier open of the chat): the jump has it before the
+            // Mac answers. The Mac's read below still runs, and replaces it when it differs.
+            var keptSeqs: [Int] = []
+            if let cache, let firstKey, let entry = await cache.load(firstKey), entry.sessionID == sessionID, !entry.earlier {
+                let seqs = entry.records.compactMap { $0["seq"]?.numberValue.map { Int($0) } }
+                if let last = seqs.last, last < end - 1 {
+                    let records = entry.records
+                    let events = await Task.detached(priority: .utility) { records.flatMap(mapper.map) }.value
+                    if !Task.isCancelled, let self, self.generation == generation, self.earlierBefore == end, self.firstPage == nil,
+                       !events.isEmpty {
+                        keptSeqs = seqs
+                        self.firstPage = FirstPage(events: events, cursor: last, carry: [])
+                        log.info("first page \(sessionID, privacy: .public): \(records.count, privacy: .public) records from this phone")
+                        for continuation in self.continuations.values { continuation.yield(.firstPage(events)) }
+                    }
+                }
+            }
             let read = await Self.fetchForward(hub, sessionID: sessionID, after: 0, end: end, carry: [], bytes: Self.firstPageBytes)
             guard !Task.isCancelled, let self, self.generation == generation else { return }
             // The reader may have paged up meanwhile: what counts is where older history ends now.
@@ -3117,6 +3143,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             let fresh = joins
                 ? (read.records + read.carry).filter { (Self.firstSeq($0) ?? 0) < Double(before) } + self.earlierCarry
                 : read.records
+            if !joins, !keptSeqs.isEmpty, keptSeqs == fresh.compactMap({ $0["seq"]?.numberValue.map { Int($0) } }) {
+                // The Mac's first page is the one this phone kept: nothing to map or show again.
+                self.firstPageTask = nil
+                if self.forwardFrom == nil, self.firstPage != nil { self.firstPage?.carry = read.carry; self.firstPage?.cursor = read.cursor }
+                return
+            }
             let events = await Task.detached(priority: .utility) { fresh.flatMap(mapper.map) }.value
             guard !Task.isCancelled, self.generation == generation else { return }
             self.firstPageTask = nil
@@ -3127,6 +3159,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             }
             if joins {
                 // The first page reaches the oldest turn held: it is the last older page.
+                self.firstPage = nil
                 self.stopEarlier()
                 self.earlierBefore = nil
                 self.earlierCarry = []
@@ -3137,11 +3170,17 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 return
             }
             guard !events.isEmpty else { return }
+            // A reader already on the kept copy's page reads on from it; the Mac's page is the next visit's.
+            guard self.forwardFrom == nil else { return }
             self.firstPage = FirstPage(events: events, cursor: read.cursor, carry: read.carry)
+            if let cache, let firstKey { cache.save(firstKey, sessionID: sessionID, earlier: false, records: fresh) }
             log.info("first page \(sessionID, privacy: .public): \(read.records.count, privacy: .public) records, through \(read.cursor, privacy: .public)")
             for continuation in self.continuations.values { continuation.yield(.firstPage(events)) }
         }
     }
+
+    /// Where this phone keeps the chat's first page between opens (beside the chat's newest records).
+    private var firstPageKey: String? { keptKey.map { $0 + "|first" } }
 
     /// The reader is on the first page and nears its end: the turns after it, read forward from
     /// the Mac up to the oldest turn this phone holds.
