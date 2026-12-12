@@ -621,7 +621,9 @@ jobs:
           [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
 
+      # Only a run with the tool checks anything, and only then did one of the two checkouts above clean the workspace.
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: ${{ needs.plan.outputs.tool == 'true' }}
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

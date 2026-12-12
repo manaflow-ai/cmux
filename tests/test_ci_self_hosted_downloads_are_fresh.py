@@ -151,8 +151,13 @@ def disjuncts(expression: str) -> list[str]:
 
 
 def negates(first: str, second: str) -> bool:
-    """`!X` and `X`, or `X == 'v'` and `X != 'v'` (one operand each, no `&&` or `||` inside)."""
+    """`!X` and `X`, or `X == 'v'` and `X != 'v'` (one operand each, no `&&` or `||` inside), or `!(X)` and `X` for
+    any X (the `!` negates the whole parenthesized group, so `!a && b` is not `!(a && b)`)."""
     first, second = strip_parens(first), strip_parens(second)
+    for a, b in ((first, second), (second, first)):
+        group = a[1:].strip() if a.startswith("!") and not a.startswith("!=") else ""
+        if group.startswith("(") and strip_parens(group) != group and strip_parens(group) == b:
+            return True
     for a, b in ((first, second), (second, first)):
         if a.startswith("!") and not a.startswith("!=") and strip_parens(a[1:]) == b and len(disjuncts(b)) == 1 \
                 and len(conjuncts(b)) == 1:
@@ -169,6 +174,8 @@ def complementary(first: str, second: str) -> bool:
     step on a pool pull request, actions/checkout everywhere else)."""
     if not first or not second:
         return False
+    if negates(first, second):
+        return True
     for a, b in ((first, second), (second, first)):
         ors, ands = disjuncts(a), conjuncts(b)
         if len(ors) != len(ands):
@@ -240,6 +247,22 @@ def covered_by_either(covering: list[str], download_if: str, step_ifs: Mapping[s
                for parts in (disjuncts(each) for each in required(download_if, step_ifs)))
 
 
+def split_pair(first: str, second: str, download_if: str, step_ifs: Mapping[str, str] | None = None) -> bool:
+    """Two steps under `S && A` and `S && B`, with A and B complementary, cover every run where S held: one of
+    them ran whenever a download that requires each operand of S runs (S empty: the plain complementary pair)."""
+    if complementary(first, second):
+        return True
+    if not first or not second:
+        return False
+    a, b = conjuncts(first), conjuncts(second)
+    shared = [part for part in a if part in b]
+    rest_a = [part for part in a if part not in shared]
+    rest_b = [part for part in b if part not in shared]
+    needed = required(download_if, step_ifs)
+    return len(rest_a) == 1 and len(rest_b) == 1 and complementary(rest_a[0], rest_b[0]) \
+        and all(part in needed for part in shared)
+
+
 def cleans(options: Mapping[str, Any]) -> bool:
     """A checkout that removes the untracked files under its path: `clean` absent or literally true (an
     expression may be false)."""
@@ -299,7 +322,7 @@ def stale_downloads(job: Mapping[str, Any]) -> list[str]:
                         and (not directory or target == directory or target.startswith(directory + "/"))]
             if any(runs_whenever(ran_if, when, step_ifs) for ran_if in covering) or covered_by_either(
                     covering, when, step_ifs) or any(
-                    complementary(a, b) for i, a in enumerate(covering) for b in covering[i + 1:]):
+                    split_pair(a, b, when, step_ifs) for i, a in enumerate(covering) for b in covering[i + 1:]):
                 continue
             found.append(f"{step.get('name') or uses}: path {path or '(the workspace)'!r}")
     return found
@@ -449,6 +472,31 @@ class SelfHostedDownloads(unittest.TestCase):
         self.assertFalse(complementary("a == 'x' && b", "a != 'x'"))
         self.assertFalse(complementary("a == 'x' || b", "a != 'x' || !b"))
         self.assertFalse(complementary("", "a"))
+        self.assertTrue(complementary("!(a && b == 'x')", "a && b == 'x'"))
+        self.assertFalse(complementary("!a && b", "a && b"))
+        self.assertFalse(complementary("!(a) && (b)", "a && b"))
+
+    def test_a_pair_split_on_one_condition_under_a_shared_one_cleans_when_the_download_requires_it(self) -> None:
+        # The size-budget shape: actions/checkout and the pool mirror both under the plan's tool output, split on
+        # the pool runner. One of them ran whenever the plan said tool, so a download that requires it is covered.
+        pool = "startsWith(runner.name, 'cmux-runner-pool-')"
+        mirror_run = ('cd "$GITHUB_WORKSPACE"\nreuse=reused\n  if ! git reset -q --hard || ! git clean -ffdxq; then '
+                      'reuse=fresh; fi\nif [[ $reuse == fresh ]]; then\n  find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +\nfi')
+        checkout = {"uses": CHECKOUT, "if": "${{ needs.plan.outputs.tool == 'true' && !" + pool + " }}"}
+        mirror = {"name": "Pool mirror: Checkout", "if": "${{ needs.plan.outputs.tool == 'true' && " + pool + " }}",
+                  "run": mirror_run}
+        lay = {"uses": DOWNLOAD, "if": "${{ needs.plan.outputs.tool == 'true' }}",
+               "with": {"pattern": "ci-infra-overlay-*", "path": "scripts/ci"}}
+        self.assertEqual(problems({"w.yml": fixture(POOL, [checkout, mirror, lay])}), [])
+        # A download that runs when the plan said no tool finds whatever an earlier job left.
+        ungated = {key: value for key, value in lay.items() if key != "if"}
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, mirror, ungated])})), 1)
+        # Halves that differ in two operands leave a case neither covers.
+        other = dict(mirror, **{"if": "${{ needs.plan.outputs.tool == 'true' && " + pool + " && env.X == '1' }}"})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, other, lay])})), 1)
+        # Halves that are not each other's negation cover nothing.
+        same = dict(checkout, **{"if": mirror["if"]})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [same, mirror, lay])})), 1)
 
     def test_only_the_directory_a_checkout_cleaned_is_fresh(self) -> None:
         # #40846 F3: a checkout into `tooling` leaves the workspace's `dist` as an earlier job left it.
