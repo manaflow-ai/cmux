@@ -10,6 +10,7 @@ import type {
   ImportDataKind,
   ImportRow,
   ImportState,
+  ImportSummaryState,
   OnboardingFooter,
   OnboardingState,
   OnboardingStep,
@@ -60,6 +61,30 @@ export function countsLine(strings: Strings, counts: ImportCounts | null | undef
   // One default engine per profile: its name alone says it came over.
   if ((counts.searchEngines ?? 0) > 0) parts.push(kindLabel(strings, "searchEngines"));
   return parts.join(" · ");
+}
+
+/** The checked browsers in list order, each with how many of its profiles are checked. */
+export function checkedBrowsers(importer: {
+  rows: readonly { kind: string; browserName: string; checked?: boolean; needsFullDiskAccess?: boolean }[];
+}): { name: string; count: number }[] {
+  const browsers = new Map<string, { name: string; count: number }>();
+  for (const row of importer.rows) {
+    if (row.kind !== "profile" || !row.checked || row.needsFullDiskAccess) continue;
+    const browser = browsers.get(row.browserName);
+    if (browser) browser.count += 1;
+    else browsers.set(row.browserName, { name: row.browserName, count: 1 });
+  }
+  return [...browsers.values()];
+}
+
+export function importProfileLabel(row: { browserName: string; profileName?: string | null }): string {
+  return row.profileName ? `${row.browserName} · ${row.profileName}` : row.browserName;
+}
+
+export function browserWithProfiles(strings: Strings, browser: string, count: number): string {
+  return count > 1
+    ? strings.format("onboarding.import.browserWithProfiles", browser, formatCount(strings, count))
+    : browser;
 }
 
 /** Quotation marks per language (CLDR's quotationStart and quotationEnd, as Foundation's Locale). */
@@ -194,6 +219,36 @@ export function importRowDetail(strings: Strings, row: ImportRow): { text: strin
   }
 }
 
+export function importHasWarnings(summary: ImportSummaryState | null | undefined): boolean {
+  return Boolean(
+    summary &&
+    (summary.someFailed ||
+      summary.cookiesNotRead ||
+      summary.passwordsNotRead ||
+      summary.passwordsSkipped > 0 ||
+      summary.passwordsConflicts > 0),
+  );
+}
+
+export function finishedImportStatus(strings: Strings, summary: ImportSummaryState | null | undefined): string {
+  const counts = countsLine(strings, summary?.counts);
+  const result = counts
+    ? strings.format("onboarding.import.imported", counts)
+    : strings.t("onboarding.import.noDataImported");
+  if (summary == null) return result;
+  const parts = [result];
+  if (summary.passwordsSkipped > 0)
+    parts.push(strings.format("onboarding.import.passwordsSkipped", formatCount(strings, summary.passwordsSkipped)));
+  if (summary.passwordsConflicts > 0)
+    parts.push(
+      strings.format("onboarding.import.passwordsConflicts", formatCount(strings, summary.passwordsConflicts)),
+    );
+  if (summary.passwordsNotRead) parts.push(strings.t("onboarding.import.passwordsNotRead"));
+  if (summary.cookiesNotRead) parts.push(strings.t("onboarding.import.cookiesNotRead"));
+  if (summary.someFailed) parts.push(strings.t("onboarding.import.someFailed"));
+  return parts.join(" ");
+}
+
 /** The line under the import list (empty while it says nothing). */
 export function importStatus(strings: Strings, importer: ImportState): string {
   switch (importer.phase) {
@@ -205,25 +260,8 @@ export function importStatus(strings: Strings, importer: ImportState): string {
     case "confirmingPasswords":
     case "explainingAccess":
       return "";
-    case "finished": {
-      const summary = importer.summary;
-      if (summary == null) return strings.t("onboarding.import.importedNothing");
-      const counts = countsLine(strings, summary.counts);
-      const parts = [
-        counts ? strings.format("onboarding.import.imported", counts) : strings.t("onboarding.import.importedNothing"),
-      ];
-      if (summary.passwordsSkipped > 0)
-        parts.push(
-          strings.format("onboarding.import.passwordsSkipped", formatCount(strings, summary.passwordsSkipped)),
-        );
-      if (summary.passwordsConflicts > 0)
-        parts.push(
-          strings.format("onboarding.import.passwordsConflicts", formatCount(strings, summary.passwordsConflicts)),
-        );
-      if (summary.passwordsNotRead) parts.push(strings.t("onboarding.import.passwordsNotRead"));
-      if (summary.someFailed) parts.push(strings.t("onboarding.import.someFailed"));
-      return parts.join(" ");
-    }
+    case "finished":
+      return finishedImportStatus(strings, importer.summary);
     case "failed":
       return importer.failure ?? "";
     default:

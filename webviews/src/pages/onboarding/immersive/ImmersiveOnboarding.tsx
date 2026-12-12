@@ -20,7 +20,17 @@ import {
   type BrowserImportCounts,
 } from "../browserImportModel";
 import type { ImportDataKind } from "../ops";
-import { countsLine, keychainLine, kindLabel as localizedKindLabel } from "../text";
+import {
+  browserWithProfiles,
+  checkedBrowsers,
+  countsLine,
+  finishedImportStatus,
+  importHasWarnings,
+  importProfileLabel,
+  keychainLine,
+  kindLabel as localizedKindLabel,
+} from "../text";
+import { listOf } from "../ImportStep";
 import { tr, trFormat } from "./immStrings";
 import "./immersive.css";
 import { releaseFlagOn } from "../../../experiments/releaseFlags";
@@ -29,7 +39,7 @@ export interface ImmersiveImporterCounts {
   bookmarks: number;
   history: number;
   openTabs: number;
-  extensions: number;
+  extensions?: number;
   cookies: number;
   passwords: number;
   searchEngines: number;
@@ -79,6 +89,7 @@ export interface ImmersiveImporterPayload {
     passwordsSkipped: number;
     passwordsConflicts: number;
     passwordsNotRead: boolean;
+    cookiesNotRead?: boolean;
     someFailed: boolean;
   } | null;
   access?: {
@@ -1453,13 +1464,27 @@ function ImportStage({ state, send, strings }: { state: ImmersivePayload; send: 
   const phase = imp?.phase ?? "detecting";
   const rows = (imp?.rows ?? []).filter(isActualWebBrowserRow);
   const darkTemplateSrcs = useDarkTemplateIcons(rows);
+  // Several profiles of one browser share one count ("Google Chrome (4 profiles)"); the static
+  // lead stays for the single-profile case.
+  const checked = checkedBrowsers({ rows });
+  const profileLead =
+    (phase === "ready" || phase === "cancelled") && checked.some((browser) => browser.count > 1)
+      ? trFormat(
+          strings,
+          "onboarding.import.express.lead",
+          "Bring over your browsing from %@.",
+          listOf(
+            checked.map((browser) => browserWithProfiles(strings, browser.name, browser.count)),
+            strings.language,
+          ),
+        )
+      : null;
   const canStart = Boolean(state.importerCanStart);
   const isFinished = phase === "finished";
   const isImporting = phase === "importing";
   const isDetecting = phase === "detecting" || phase === "idle";
   const access = phase === "explainingAccess" ? (imp?.access ?? null) : null;
   const consent = phase === "confirmingPasswords" ? (imp?.consent ?? null) : null;
-  const summaryText = isFinished ? localizedCountsLine(strings, imp?.summary?.counts) : "";
 
   const actions = (
     <>
@@ -1604,11 +1629,13 @@ function ImportStage({ state, send, strings }: { state: ImmersivePayload; send: 
           actions={actions}
           labels={{
             title: tr(strings, "onboarding.imm.import.title", "Import Browser Data"),
-            subtitle: tr(
-              strings,
-              "onboarding.imm.import.sub",
-              "Bring your history, bookmarks, extensions, and sign-ins into cmux's built-in browser.",
-            ),
+            subtitle:
+              profileLead ??
+              tr(
+                strings,
+                "onboarding.imm.import.sub",
+                "Bring your history, bookmarks, extensions, and sign-ins into cmux's built-in browser.",
+              ),
             notSearched: tr(strings, "onboarding.imm.import.checking", "Checking installed browsers…"),
             checking: tr(strings, "onboarding.imm.import.checking", "Checking installed browsers…"),
             emptyTitle: tr(strings, "onboarding.imm.import.emptyTitle", "No browser profiles detected"),
@@ -1688,11 +1715,15 @@ function ImportStage({ state, send, strings }: { state: ImmersivePayload; send: 
               return { text, tooltip: rowState === "failed" ? (row.state?.reason ?? null) : null };
             },
             summaryLine: () =>
-              summaryText
-                ? trFormat(strings, "onboarding.import.imported", "Imported: %@.", summaryText)
+              imp?.summary
+                ? finishedImportStatus(strings, imp.summary)
                 : tr(strings, "onboarding.imm.import.complete", "Browser import complete."),
-            importFromBrowserAria: (browserName) =>
-              trFormat(strings, "onboarding.import.express.lead", "Bring over your browsing from %@.", browserName),
+            summaryWarns: () => importHasWarnings(imp?.summary),
+            // A browser with several profiles names each choice ("Google Chrome · Work").
+            importFromBrowserAria: (browserName, profileName) =>
+              profileName
+                ? importProfileLabel({ browserName, profileName })
+                : trFormat(strings, "onboarding.import.express.lead", "Bring over your browsing from %@.", browserName),
             dataGroupAria: tr(strings, "onboarding.imm.import.dataGroupAria", "Data to import"),
           }}
           handlers={{

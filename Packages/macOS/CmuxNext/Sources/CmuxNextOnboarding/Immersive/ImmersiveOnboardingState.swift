@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextBrowserImport
 import CmuxNextCompat
 public import CmuxNextDesign
 public import CmuxNextSettings
@@ -254,6 +255,7 @@ public final class ImmersiveOnboardingState {
 
     @ObservationIgnored public let sound = OnboardingSoundEngine()
     @ObservationIgnored public let model: OnboardingModel
+    let importImages = OnboardingPageImages()
     @ObservationIgnored public weak var host: (any ImmersiveOnboardingHost)?
     @ObservationIgnored public var onStageChange: ((ImmersiveStage, TourBeat) -> Void)?
     @ObservationIgnored public var onSpotlightRefresh: (() -> Void)?
@@ -306,6 +308,11 @@ public final class ImmersiveOnboardingState {
         self.computerUseIcon = ComputerUseAppIcon.tile
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         self.isSplashAudioReady = sound.isReadyForSplash
+        let images = importImages
+        model.importer.browserFilter = { browser, appURL in
+            browser.listsForBookmarks && !browser.isFoundOnDisk
+                && images.installedBrowserURL(browser, appURL: appURL) != nil
+        }
         sound.onSplashReadyChange = { [weak self] ready in
             guard let self, self.isSplashAudioReady != ready else { return }
             self.isSplashAudioReady = ready

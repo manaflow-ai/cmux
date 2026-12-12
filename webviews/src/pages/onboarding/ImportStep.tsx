@@ -9,7 +9,16 @@ import { intl } from "../../ui/intl";
 import { BrowserImportView, ImportProgressBar, type BrowserImportLabels } from "./BrowserImportView";
 import { OPS, type ImportDataKind, type ImportRow, type ImportState } from "./ops";
 import { useOnboarding } from "./parts";
-import { importRowDetail, importStatus, keychainLine, kindLabel } from "./text";
+import {
+  browserWithProfiles,
+  checkedBrowsers,
+  importHasWarnings,
+  importProfileLabel,
+  importRowDetail,
+  importStatus,
+  keychainLine,
+  kindLabel,
+} from "./text";
 
 /** Row slots constant kept for compatibility with onboarding callers. */
 export const IMPORT_ROW_SLOTS = 4;
@@ -52,24 +61,12 @@ export function ProgressBar({ value }: { value: number | null }) {
   return <ImportProgressBar value={value} />;
 }
 
-function listOf(names: string[], language: string): string {
+export function listOf(names: string[], language: string): string {
   try {
     return intl.ListFormat(language, { type: "conjunction" }).format(names);
   } catch {
     return intl.ListFormat("en", { type: "conjunction" }).format(names);
   }
-}
-
-function checkedBrowserNames(importer: ImportState): string[] {
-  const seen = new Set<string>();
-  const names: string[] = [];
-  for (const row of importer.rows) {
-    if (row.kind === "profile" && row.checked && !row.needsFullDiskAccess && !seen.has(row.browserName)) {
-      seen.add(row.browserName);
-      names.push(row.browserName);
-    }
-  }
-  return names;
 }
 
 export function ImportStep({
@@ -95,15 +92,10 @@ export function ImportStep({
     subtitle = status;
   } else if (importer.phase === "importing") {
     subtitle = currentImporting
-      ? strings.format(
-          "onboarding.import.express.importing",
-          currentImporting.profileName
-            ? `${currentImporting.browserName} · ${currentImporting.profileName}`
-            : currentImporting.browserName,
-        )
+      ? strings.format("onboarding.import.express.importing", importProfileLabel(currentImporting))
       : "";
   } else if (importer.phase === "ready" || importer.phase === "cancelled") {
-    const names = checkedBrowserNames(importer);
+    const names = checkedBrowsers(importer).map((browser) => browserWithProfiles(strings, browser.name, browser.count));
     subtitle =
       names.length > 0
         ? strings.format("onboarding.import.express.lead", listOf(names, strings.language))
@@ -146,22 +138,25 @@ export function ImportStep({
       if (row.kind !== "profile") return { text: "", tooltip: null };
       const stateKind = row.state?.kind ?? "idle";
       if (needsFDA) return { text: strings.t("onboarding.import.fda.subtitle"), tooltip: null };
-      if (stateKind === "idle") return { text: row.profileName ?? "", tooltip: null };
+      // The title carries the profile name; an idle row needs no second line.
+      if (stateKind === "idle") return { text: "", tooltip: null };
       const typedRow = importer.rows.find((candidate) => candidate.kind === "profile" && candidate.id === row.id);
       if (typedRow && typedRow.kind === "profile") {
         const detail = importRowDetail(strings, typedRow);
         if (stateKind === "failed") {
           return { text: row.state?.reason || detail.text, tooltip: detail.tooltip };
         }
+        if (stateKind === "done" && !detail.text)
+          return { text: strings.t("onboarding.import.noDataImported"), tooltip: null, ok: false };
         return detail;
       }
-      return { text: row.profileName ?? "", tooltip: null };
+      return { text: "", tooltip: null };
     },
     summaryLine: () => status,
+    summaryWarns: () => importHasWarnings(importer.summary),
     targetLabel: strings.t("onboarding.import.target.label"),
     targetNew: strings.t("onboarding.import.target.new"),
-    importFromBrowserAria: (browserName, profileName) =>
-      profileName == null ? browserName : `${browserName} · ${profileName}`,
+    importFromBrowserAria: (browserName, profileName) => importProfileLabel({ browserName, profileName }),
     dataGroupAria: strings.t("onboarding.import.title2"),
   };
 
