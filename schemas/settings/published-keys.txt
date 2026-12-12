@@ -477,6 +477,7 @@ developerTools.overloadNotice
 developerTools.pointAtElement
 deviceHub.url
 diagnostics.hangReports
+diagnostics.performanceDetail
 diagnostics.shareInstallCounts
 diagnostics.usagePatterns
 diff.colors

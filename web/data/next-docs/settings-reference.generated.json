@@ -7908,6 +7908,14 @@
           "group": "Hang Reports"
         },
         {
+          "key": "diagnostics.performanceDetail",
+          "title": "Record Performance Detail",
+          "help": "Times each pass and keeps the stacks of stalls for cmux doctor. Stays on this Mac; nothing is sent.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Performance Detail"
+        },
+        {
           "key": "diagnostics.shareInstallCounts",
           "title": "Share Package Installs to Improve cmux",
           "help": "Sends cmux the names of packages agents install and of tools you add to your Cloud machines, so new Cloud machines come with the common ones already downloaded. Names and counts only, never prompts, commands, file or project names, or anything that identifies you. Turning it off deletes your tool list.",

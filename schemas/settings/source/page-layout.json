@@ -643,6 +643,7 @@
             ]},
             {"group": "settings.group.anonymousTelemetry", "note": "Opt-in crash reports and product analytics (`sendAnonymousTelemetry`)."},
             {"group": "settings.group.hangReports"},
+            {"group": "settings.group.performanceDetail", "note": "The opt-in standing recording `cmux app perf doctor` reads (PerfProbes.setStanding)."},
             {"group": "settings.group.usagePatterns", "note": "Opt-in local usage patterns (cmux-usage-patterns); `cmux usage-patterns` reads them."},
             {"group": "settings.group.sshLinks", "note": "The hosts an ssh:// link from another app reaches without asking (ExternalLinkGate)."}
           ],
