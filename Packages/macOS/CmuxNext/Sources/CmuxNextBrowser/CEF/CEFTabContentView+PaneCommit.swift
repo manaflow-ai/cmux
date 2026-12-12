@@ -27,6 +27,10 @@ import CmuxNextDesign
 /// swapped, and its wait (since removed) put the swap itself those frames late (cmuxterm-hq#19032 cause 2,
 /// half-browser swap: 6 movers after the commit, 2 to 3 partial frames, about 28 ms, fleet job 9c35cd0a).
 extension CEFTabContentView: PaneCommitSurface {
+    /// A painted Chromium page can continue showing its last compositor frame while its next-size frame arrives.
+    /// Keeping that picture avoids the pane's late ground hiding a chat that already moved into place.
+    var commitKeepsLastPicture: Bool { tab?.documentPainted == true }
+
     /// The most a pane may grow on each side and still show its page's old picture in the commit, in points.
     static let commitAheadLeastGrowth: CGFloat = 1
 
