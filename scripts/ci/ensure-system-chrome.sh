@@ -130,7 +130,13 @@ ensure_chrome() {
   fi
 
   can_install=0
-  if [ "$(uname -s)" = Linux ] || sudo -n true 2> /dev/null; then can_install=1; fi
+  # Installing Chrome stable (a .deb on Linux, /Applications on a Mac) takes root: as root or with passwordless
+  # sudo only. A self-hosted runner without it stopped at "sudo: I'm sorry runner. I'm afraid I can't do that".
+  if [ "$(id -u)" = 0 ] || sudo -n true 2> /dev/null; then
+    can_install=1
+  else
+    echo "ensure-system-chrome.sh: no passwordless sudo; not installing Chrome stable"
+  fi
   if [ "$can_install" = 1 ]; then
     echo "system Chrome ${have:-missing}; installing Chrome stable (need $min or later)"
     # CI=1: reinstall over an older system Chrome instead of stopping at Playwright's prompt.

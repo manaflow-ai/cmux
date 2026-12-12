@@ -30,7 +30,7 @@ pub static ACTIONS: &[Action] = &[
         category: "window",
         symbol: "paperplane",
         surfaces: CONTEXT_MENU,
-        surface_plan: SurfacePlan { palette: Decision::Exempt("familyMember"), cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceRow", "navigate", 50), Placement::at("tab", "navigate", 50), Placement::at("agentChat", "navigate", 50)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { palette: Decision::Exempt("familyMember"), cli: Some(Decision::Exempt("familyMember")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["workspace", "tab"],
         cli_name: "action home-message-about",
         ..Action::DEFAULT
@@ -43,7 +43,7 @@ pub static ACTIONS: &[Action] = &[
         category: "window",
         symbol: "arrowshape.turn.up.right",
         surfaces: CONTEXT_MENU,
-        surface_plan: SurfacePlan { palette: Decision::Exempt("liveInput"), cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("terminalSelection", "edit", 11), Placement::at("browserSelection", "edit", 11)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { palette: Decision::Exempt("liveInput"), cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("browserSelection", "edit", 11)], ..SurfacePlan::DEFAULT },
         arguments: &[args::TEXT_5.optional(), args::TO_2],
         cli_name: "action home-send-selection-to",
         ..Action::DEFAULT

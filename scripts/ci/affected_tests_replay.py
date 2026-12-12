@@ -281,6 +281,7 @@ def ensure_commit(sha: str, pr: int) -> bool:
     git("fetch", "--quiet", "--no-tags", "origin", sha, check=False)
     if git("cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode == 0:
         return True
+    # pr-head-ref: after its fetch of the head by id; a miss is tolerated
     git("fetch", "--quiet", "--no-tags", "origin", f"refs/pull/{pr}/head", check=False)
     return git("cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode == 0
 

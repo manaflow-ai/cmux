@@ -37,7 +37,21 @@ import subprocess
 import unittest
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_allowlist(path: Path):
+    """tests/allowlist_json.py's load (it refuses a key given twice). Imported here, not when this module loads:
+    other tooling imports this module for its constants, through sparse checkouts and trigger lists that do not
+    name allowlist_json.py."""
+    import allowlist_json
+
+    return allowlist_json.load(path)
+
+
 ALLOWLIST = Path(__file__).resolve().parent / "fleet-rule-allowlist.json"
 SELF = {"tests/test_ci_fleet_rule_lints.py", "tests/fleet-rule-allowlist.json"}
 
@@ -326,7 +340,7 @@ def grown(base: dict, allow: dict, rule: str) -> list[str]:
 class FleetRuleLints(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.allow = json.loads(ALLOWLIST.read_text())
+        cls.allow = load_allowlist(ALLOWLIST)
         cls.base = base_allowlist()
         cls.found = scan()
 

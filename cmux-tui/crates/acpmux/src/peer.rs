@@ -215,7 +215,7 @@ pub enum PeerNotice {
         gone: Vec<String>,
     },
     SessionChanged {
-        session: Value,
+        session: Arc<Value>,
         kind: String,
         seq: u64,
     },
@@ -417,6 +417,9 @@ pub struct Peer {
     carried: Arc<StdMutex<carried::Carriers>>,
     /// The link ended to switch paths; its bound requests go again on the next link.
     switched: AtomicBool,
+    /// The link ended with its daemon restarting (Close 1012): its reads that may run again go
+    /// on the next link (`peer_dual::rerun_on_restart`).
+    restarted: AtomicBool,
     /// This peer's own part of each dual id, and the frames copied so far.
     dual_nonce: String,
     dual_frames: AtomicU64,

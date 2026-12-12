@@ -174,6 +174,11 @@ pub struct EventsParams {
     /// to its id and the start of its text (`Hub::prompt_index`). `limit` and `maxBytes` bound the
     /// page; `hasMore` says an older page remains, whose `beforeSeq` is the first event's seq.
     pub prompt_index: Option<bool>,
+    /// With `promptIndex`: whether to scan the raw log to attach reply previews (`true` by default).
+    /// `false` skips the 4 MiB raw-log reply scan so thousands of prompt heads load in one fast read.
+    pub include_replies: Option<bool>,
+    /// Whether to include `turnOpener` for a page that opens mid-turn.
+    pub turn_opener: Option<bool>,
     /// Only this subagent's own records: the updates acpmux tagged with it and those that start
     /// or change it (`EventFilter::of_subagent`). A subagent pane reads its subagent with it.
     pub subagent: Option<String>,
@@ -255,6 +260,11 @@ pub struct ViewParams {
 pub struct ViewDone {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_return: Option<crate::store::LastReturn>,
+    /// The person's seen cursor (`_acpmux/seen`) when this view shows the chat to them: a read on
+    /// another of their clients moved it past what this one sent, and a line drawn from this one's
+    /// own cursor goes over replies they read there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_through: Option<u64>,
 }
 
 /// `_acpmux/seen`: the person had the chat's rows through `seq` on screen while attending it

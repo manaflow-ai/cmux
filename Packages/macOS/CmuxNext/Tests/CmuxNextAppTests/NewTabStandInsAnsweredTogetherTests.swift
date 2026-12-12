@@ -8,10 +8,12 @@ import Foundation
 import Testing
 
 /// A held New Tab key: two stand-in tabs wait for their creations, and the newer one is selected. The store then
-/// names the daemon's tab of each creation, and one snapshot lists both tabs. The pane's strip pairs a stand-in
-/// with its tab only when one stand-in left and one tab arrived, so in this apply it pairs none. The pane must
-/// still select the tab of the selected stand-in, and show it in that same apply: no other tab shows in between,
-/// and the pane is not empty for a frame.
+/// names the daemon's tab of each creation, and one snapshot lists both tabs. The pane must select the tab of the
+/// selected stand-in, and show it in that same apply: no other tab shows in between, and the pane is not empty for
+/// a frame. The strip pairs each stand-in with the tab the store says it became, so each tab takes its stand-in's
+/// cell (`twoStandInsAnsweredInOneApplyHandTheirCellsToTheirTabs`). It paired a stand-in with its tab only when one
+/// stand-in left and one tab arrived, so in this apply it paired none: both stand-ins closed beside their own tabs
+/// opening (2026-12-07, a tab icon with no tab crossing the strip on fast New Tab keys).
 ///
 /// The second case adds an open of the pane that has no stand-in and no answer yet (a terminal tab, a duplicate).
 /// The strip holds back a pane's new tabs for such an open, because one of them can be the open's own tab. The tab
@@ -142,6 +144,34 @@ import Testing
         }
         let strip = pane.orderedIDs.map(\.rawValue)
         #expect(strip == want, "the strip lists \(strip), want \(want)")
+    }
+
+    /// The strip's side of that apply: each tab has its own stand-in's cell, the same layers with their place and
+    /// their moves in flight, so no stand-in closes and no tab opens for the swap, and the strip has one cell a tab.
+    @Test func twoStandInsAnsweredInOneApplyHandTheirCellsToTheirTabs() throws {
+        let fixture = try Shown()
+        defer { fixture.close() }
+        let (store, pane) = (fixture.store, fixture.pane)
+        let strip = pane.view.stripView
+        let first = Self.newTab(in: pane, store: store), second = Self.newTab(in: pane, store: store)
+        strip.syncFromModel()
+        let firstCell = try #require(strip.cells[StripTabID(first.id)], "setup: the older stand-in has no cell: \(strip.cells.keys.map(\.rawValue))")
+        let secondCell = try #require(strip.cells[StripTabID(second.id)], "setup: the newer stand-in has no cell: \(strip.cells.keys.map(\.rawValue))")
+
+        ProvisionalTab.created(first.transaction, surface: SurfaceID(rawValue: 3), in: store)
+        ProvisionalTab.created(second.transaction, surface: SurfaceID(rawValue: 4), in: store)
+        store.apply(snapshot: Self.tree([1, 2, 3, 4]))
+        let made = try #require(store.tab(surface: SurfaceID(rawValue: 4)), "setup: the store has no tab for the newer creation")
+        let older = try #require(store.tab(surface: SurfaceID(rawValue: 3)), "setup: the store has no tab for the older creation")
+        let taken = strip.cells[StripTabID(made.id)] != nil
+        try #require(!taken, "setup: the strip took the change before the test's apply")
+
+        pane.syncStripFromStore()
+        strip.syncFromModel()
+        #expect(strip.cells[StripTabID(older.id)] === firstCell, "the older stand-in's tab \(older.id) did not take its cell")
+        #expect(strip.cells[StripTabID(made.id)] === secondCell, "the newer stand-in's tab \(made.id) did not take its cell")
+        #expect(strip.dying.isEmpty, "a stand-in closes beside its own tab: \(strip.dying.map(\.rawValue))")
+        #expect(strip.cells.count == pane.stripModel.tabs.count, "\(strip.cells.count) cells for \(pane.stripModel.tabs.count) tabs after the apply")
     }
 
     /// One New Tab key, then an open of the pane that has no stand-in and no answer; its tab goes first in the strip.

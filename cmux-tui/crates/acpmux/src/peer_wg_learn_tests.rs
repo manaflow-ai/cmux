@@ -33,8 +33,8 @@ fn an_endpoint_brackets_an_ipv6_host() {
 #[test]
 fn the_ssh_hostname_is_read_from_ssh_g() {
     let config = "user cmux\nhostname 100.64.0.7\nport 22\n";
-    assert_eq!(crate::cli::ssh_join::hostname_of(config).as_deref(), Some("100.64.0.7"));
-    assert_eq!(crate::cli::ssh_join::hostname_of("user cmux\n"), None);
+    assert_eq!(crate::ssh_join::hostname_of(config).as_deref(), Some("100.64.0.7"));
+    assert_eq!(crate::ssh_join::hostname_of("user cmux\n"), None);
 }
 
 #[tokio::test]

@@ -27,8 +27,8 @@ enum AppActions {
         FilesPaneHandlers.bind(into: registry, context: context); laps.lap("FilesPaneHandlers.bind")
         TabSearchHandlers.bind(into: registry, context: context); laps.lap("TabSearchHandlers.bind")
         PaletteScopeHandlers.bind(into: registry, context: context); laps.lap("PaletteScopeHandlers.bind")
-        AppStoreHandlers.bind(into: registry, context: context); laps.lap("AppStoreHandlers.bind")
-        CustomSidebarToggle(apps: { [weak services] in services?.apps.client }, environment: ProcessInfo.processInfo.environment, window: { [weak services] in services?.windows.active?.window }).bind(into: registry); laps.lap("CustomSidebarToggle")
+        AppStoreHandlers.bind(into: registry, context: context); laps.lap("AppStoreHandlers.bind"); registry.addReleaseGates(cloudOpen: { DesignSettings.shared.releaseGate("cloudRelease") }, pricingOpen: { DesignSettings.shared.releaseGate("pricingRelease") }) // Cloud and pricing actions leave every surface while their server release gates are closed
+        CustomSidebarToggle(apps: { [weak services] in services?.apps.client }).bind(into: registry); laps.lap("CustomSidebarToggle")
         TasksHandlers.bind(into: registry, context: context); laps.lap("TasksHandlers.bind")
         TaskManagerHandlers.bind(into: registry, context: context); laps.lap("TaskManagerHandlers.bind")
         KeybindingHandlers.bind(into: registry, context: context); laps.lap("KeybindingHandlers.bind")
@@ -134,7 +134,7 @@ enum AppActions {
     }
 
     /// After the first frame at launch (startup-under-100ms): binders no setting, restored tab (no page provider) or first-frame view reads, and no rule amends.
-    static func bindDeferred(_ services: AppServices, laps: LaunchBinderLaps = LaunchBinderLaps()) { let registry = services.registry, context = AppActionContext(services: services)
+    static func bindDeferred(_ services: AppServices, laps: LaunchBinderLaps = LaunchBinderLaps()) { let registry = services.registry, context = AppActionContext(services: services); let before = Set(registry.actions.map(\.id))
         HistoryHandlers.bind(into: registry, context: context); laps.lap("post_frame.HistoryHandlers"); StashHandlers.bind(into: registry, context: context); laps.lap("post_frame.StashHandlers")
         BookmarkHandlers.bind(into: registry, context: context); laps.lap("post_frame.BookmarkHandlers"); BookmarkIconHandlers.bind(into: registry, context: context); laps.lap("post_frame.BookmarkIconHandlers")
         ServerHandlers.bind(into: registry, context: context); laps.lap("post_frame.ServerHandlers"); VaultHandlers.bind(into: registry, context: context); laps.lap("post_frame.VaultHandlers")

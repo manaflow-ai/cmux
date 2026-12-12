@@ -29,6 +29,10 @@ pub struct PackStats {
     pub new_bytes: u64,
     /// Segments kept from the last pack.
     pub kept_segments: u64,
+    /// Blob tables of kept segments this pack read from the store to number its blobs: every
+    /// one on a session's first pack in a process, then only the ones sealed since the index
+    /// was kept ([`kept_index`]).
+    pub tables_read: u64,
 }
 
 /// A written chunk: its id, its file's size, and whether this pack wrote it.
@@ -190,15 +194,21 @@ fn encode_after(
 ) -> Result<(Manifest, PackStats)> {
     let offset: u64 = kept.iter().map(|s| s.raw).sum();
     let total = offset + data.len() as u64;
-    let mut index = BlobIndex::default();
     let with_blobs: Vec<&Segment> = kept.iter().filter(|s| s.blob_chunks.is_some()).collect();
-    let tables = par_map(&with_blobs, |s| match &s.blob_chunks {
+    // The index a pack of this session left, when the kept segments start with the ones it was
+    // made from: only the tables sealed since are read (`kept_index`).
+    let (mut index, have) = kept_index::take(store.root(), name, &kept_index::tables(&with_blobs));
+    let unread = with_blobs.get(have..).unwrap_or_default();
+    let tables = par_map(unread, |s| match &s.blob_chunks {
         Some((_, table)) => store.get(&unhex(table)?),
         None => Ok(Vec::new()),
     })?;
-    for (s, table) in with_blobs.iter().zip(&tables) {
+    index.reserve(unread.iter().map(|s| usize::try_from(s.blobs).unwrap_or(0)).sum());
+    for (s, table) in unread.iter().zip(&tables) {
         index.add_table(s.blob, table)?;
     }
+    let tables_read = tables.len() as u64;
+    drop(tables);
 
     // Cut into segments and encode, in order (a blob's number depends on what came before).
     let mut line_no = kept.last().map_or(0, |s| s.line + s.lines);
@@ -291,6 +301,7 @@ fn encode_after(
         raw_bytes: total,
         encoded_bytes: data.len() as u64,
         kept_segments: kept.len() as u64,
+        tables_read,
         ..Default::default()
     };
     let done = done.into_inner().map_err(|_| "a pack worker panicked")?;
@@ -320,10 +331,120 @@ fn encode_after(
         turn_rule: TURN_RULE,
         segments,
     };
-    manifest.save(store)?;
+    let manifest_bytes = manifest.save(store)?;
+    // Kept as the sealed segments made it: the open tail's blobs are numbered again by the next
+    // pack, which encodes the tail again.
+    let sealed: Vec<&Segment> = manifest
+        .segments
+        .iter()
+        .take_while(|s| s.sealed)
+        .filter(|s| s.blob_chunks.is_some())
+        .collect();
+    let sealed = kept_index::tables(&sealed);
+    index.cut_at(sealed.last().map_or(0, |t| t.first + t.count));
+    kept_index::put(store.root(), name, sealed, index);
     stats.stored_bytes = manifest.stored_bytes();
-    stats.manifest_bytes = manifest.to_json()?.len() as u64;
+    stats.manifest_bytes = manifest_bytes;
     Ok((manifest, stats))
+}
+
+/// The blob index of each session packed lately in this process, kept from one pack to the next.
+///
+/// Leo, 2026-12-06: "i have too much cpu too many threads right now we're starved again let's
+/// downsize". A pack numbers a segment's blobs from the index of every blob the kept segments
+/// hold, and it built that index again on every pack: each kept segment's blob table read from
+/// the store, decompressed and put in a map. A daemon packs a growing chat each time its log
+/// passes another 4 MiB, so the chat's 4 MiB seal read the whole history's tables: on a heavy
+/// daemon host a 9.6 GB chat's 2,230 tables and 518,699 blobs, the `acpmux-pack-grow` thread
+/// busy for the whole of a 30 s sample in `HashMap::insert`. Its cost was the chat's length; with
+/// the index kept it is the 4 MiB that filled.
+///
+/// An entry is the index as the session's sealed segments made it, with the tables it was made
+/// from (each one's first blob, count and chunk id: a table's id is its content's hash, so the
+/// same ids are the same blobs). A pack takes it when its kept segments' tables start with those
+/// and reads only the rest; when the kept ones are fewer (a pack cut back to an earlier line) it
+/// drops the blobs numbered after them; anything else (other ids: a log rewritten, a pack made by
+/// another process) reads every table, as before. The pack that took it puts it back, so two
+/// packs of one session never share one. At most [`MAX_BLOBS`] blobs are kept (about 40 bytes a
+/// blob, 80 MB) over at most [`MAX_SESSIONS`] sessions, the least recently packed going first.
+///
+/// Leo, 2026-12-10: his computer is too slow. The cap was 8 sessions. A daemon that sealed 14
+/// growing chats in an hour (1.7M blobs, under [`MAX_BLOBS`]), packed in turn, found each one's
+/// index evicted by the 8 packed since and read every table again: `acpmux-pack-grow` busy for
+/// the whole of a 5 s sample in `HashMap::insert` under `encode_after`, a core each round. The
+/// bound that matters is the memory, [`MAX_BLOBS`]; the session cap only bounds the list's scan,
+/// so it is far above the chats a daemon packs at once.
+pub(crate) mod kept_index {
+    use super::{BlobIndex, Segment};
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    const MAX_SESSIONS: usize = 256;
+    const MAX_BLOBS: usize = 2_000_000;
+
+    /// One kept segment's blob table.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Table {
+        pub first: u64,
+        pub count: u64,
+        id: String,
+    }
+
+    /// The blob tables of `segments` (those that have one), in order.
+    pub fn tables(segments: &[&Segment]) -> Vec<Table> {
+        segments
+            .iter()
+            .filter_map(|s| {
+                let (_, id) = s.blob_chunks.as_ref()?;
+                Some(Table { first: s.blob, count: s.blobs, id: id.clone() })
+            })
+            .collect()
+    }
+
+    struct Entry {
+        root: PathBuf,
+        name: String,
+        tables: Vec<Table>,
+        index: BlobIndex,
+    }
+
+    static KEPT: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+
+    /// The kept index of session `name` in the store at `root` and how many of `tables` (the
+    /// kept segments', in order) it holds; an empty index and 0 when none fits.
+    pub fn take(root: &Path, name: &str, tables: &[Table]) -> (BlobIndex, usize) {
+        let entry = {
+            let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+            match kept.iter().position(|e| e.name == name && e.root == root) {
+                Some(at) => kept.remove(at),
+                None => return (BlobIndex::default(), 0),
+            }
+        };
+        let Entry { tables: made_from, mut index, .. } = entry;
+        if tables.starts_with(&made_from) {
+            return (index, made_from.len());
+        }
+        if made_from.starts_with(tables) {
+            index.cut_at(tables.last().map_or(0, |t| t.first + t.count));
+            return (index, tables.len());
+        }
+        (BlobIndex::default(), 0)
+    }
+
+    /// Keeps `index`, made from `tables`, for the next pack of session `name` at `root`.
+    pub fn put(root: &Path, name: &str, tables: Vec<Table>, index: BlobIndex) {
+        if index.is_empty() || index.len() > MAX_BLOBS {
+            return;
+        }
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|e| !(e.name == name && e.root == root));
+        kept.push(Entry { root: root.to_path_buf(), name: name.to_owned(), tables, index });
+        while kept.len() > MAX_SESSIONS
+            || kept.iter().map(|e| e.index.len()).sum::<usize>() > MAX_BLOBS
+        {
+            kept.remove(0);
+        }
+    }
 }
 
 /// Checks a pack's sealed segments against the log's lines as they are made: each segment's

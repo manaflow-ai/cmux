@@ -21,7 +21,7 @@ extension Glass {
     @MainActor
     public static func toastGround(of center: CmuxToastCenter, reduceTransparency: ReduceTransparency = .shared) -> ReduceTransparency {
         let look = center.style.look
-        // glass-opaque-allow: the Solid style is a look the person picks in the Toast Playground on purpose, and the hover surface's solid looks are the default Leo named (2026-11-24 "wack ass glass").
+        // glass-opaque-allow: the Solid style is a look the person picks in the Toast Playground on purpose, and the hover surface's solid looks are the default Leo named (2026-11-24 "wack bad glass").
         return look.solid || CmuxToastView.hoverLook(for: look) != nil ? .alwaysOpaque : reduceTransparency
     }
 }

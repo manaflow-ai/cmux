@@ -24,7 +24,7 @@ import Testing
         let silent = MockMacLink { _, _ in [] }
         let live = MockMacLink { service, line in daemon.respond(service, line) }
         let opens = Opens()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let link = opens.next() == 1 ? silent : live
             return DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
@@ -35,7 +35,7 @@ import Testing
         session.start { event in if case .connection(let state) = event { states.append(state) } }
         try await waitUntil { opens.count == 1 }
         // The attach waits on the silent link: no reply, no failure.
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(for: .milliseconds(300)) // test: a window for a reply or failure that must not come on a silent link; load only shortens it
         #expect(!session.isAttached)
         #expect(states.last == .connecting(mac: nil))
 
@@ -56,7 +56,7 @@ import Testing
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let opens = Opens()
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             _ = opens.next()
             return DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
@@ -70,13 +70,7 @@ import Testing
         #expect(session.isAttached)
         let attached = opens.count
         session.retryNow()
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(200)) // test: a window for a request that must not come; load only shortens it
         #expect(opens.count == attached, "an attached tab opens nothing on Retry")
-    }
-
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
     }
 }

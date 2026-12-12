@@ -108,7 +108,7 @@
   --acpmux-tray-outset: clamp(0px, calc((297.5px - (100% - var(--cv-inset) - var(--cv-inset-end, var(--cv-inset)))) * 1000), 8px);
   margin: 0 calc(var(--cv-inset-end, var(--cv-inset)) - var(--acpmux-tray-outset)) 0 calc(var(--cv-inset) - var(--acpmux-tray-outset));
 }
-/* The cards over the composer: the running tray (Leo, 2026-10-30: "the stupid fucking gap at the
+/* The cards over the composer: the running tray (Leo, 2026-10-30: "the stupid gap at the
    bottom plus the stupid right indent misalignemnt"). It takes the composer card's two edges
    (--cv-inset, and --cv-inset-end where the pane sets it) and stands --acpmux-stack-gap over the
    composer. The selected look is one glass stack: no gap, and where the tray meets the composer
@@ -251,7 +251,7 @@
   flex: none;
 }
 /* Who gives up height in a short pane, in order (Leo 2026-10-22: "how did the bottom overflow!? ...
-   the access to the composer got fucked"): first the parts over the composer (a question, the pull
+   the access to the composer got stuck"): first the parts over the composer (a question, the pull
    request dock, the tray), each down to one row; then the queue; then the card's draft, which
    scrolls inside a card of one line at least. The card and the quiet row under it never leave the
    pane. Without an order the stack shrank the composer by its share, under what its card and quiet
@@ -361,7 +361,7 @@
   overflow: clip;
   /* Its one row is its header (or one line), not the stack's 34px row: the taller floor left a strip
      of tray glass under the header that read as a second box (Leo, 2026-10-29: "unnecessary,
-     stupid-ass fucking padding"). */
+     stupid padding"). */
   min-height: var(--ui-row-height, var(--ds-control-row, 28px));
 }
 

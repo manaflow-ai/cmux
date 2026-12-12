@@ -16,7 +16,7 @@
 // pane unminified so the names read, unless MINIFY=1). KEEP_TRACES=1 keeps the traces and profiles.
 // ARMS may add `load`: the chat's last turn is running and the stand-in acpmux streams LOAD_RATE records a
 // second into it (reply chunks, with a tool call and its update every tenth) for the whole sweep, as a busy
-// agent does (Leo 2026-11-30: "we should be abel to get a buttry 120hz even when shit's going terribly").
+// agent does (Leo 2026-11-30: "we should be abel to get a buttry 120hz even when stuff's going terribly").
 // TURN_MS, when set, also ends the running turn and starts the next prompt that often during the load, so
 // the rail gains a tick as it does under a live agent (rail hover cost that grows with turns, not chunks).
 // FAST_CHECKS_OUT, when set (cmux-ci), receives the last round's trace and profile of each arm.

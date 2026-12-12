@@ -120,7 +120,7 @@ Settings (any key an agent may set; `cmux settings list` prints them all):
 | Hover cards | `sidebar.hoverCards.*` |
 | Chrome | `appearance.chromeStyle`, `appearance.borders`, `appearance.density`, `appearance.metrics.*` (tab and chrome font sizes, column gap, dividers) |
 | The agent chat | `agentPane.display.*` (font, size, line height, code scale, width, minimap), `agentPane.composerRing` |
-| Chat layout | `agentPane.display.layout.messages` (`bubbles`, `flat` rows with an accent rule, `card`s on the leading edge), `agentPane.display.layout.composer` (`rounded`, `pill`, `square`), `agentPane.display.layout.header` (`full`, `quiet`: its tools show on hover); [workbench](workbench), [hearth](hearth) and [halo](halo) use all three |
+| Chat layout | `agentPane.display.layout.composer` (`rounded`, `pill`, `square`), `agentPane.display.layout.header` (`full`, `quiet`: its tools show on hover); [workbench](workbench), [hearth](hearth) and [halo](halo) use both. Your messages are always bubbles |
 | New tab | `tabs.newTabApp` (`local/customize` draws your own page) |
 | Layout and behaviour | `layout.*` (main pane, where links and new terminals open, split sizing, docked columns), `tabs.barPosition`, `tabs.barOrder`, `tabs.toolbarButtons`, `browser.toolbarPosition`, `sidebar.workspacesAsTabs`, `sidebar.sideBySide`, `home.chiefDock.edge`; with `keybindings.json` and `actions`, a keyboard mode or a review layout: [leader](leader), [review-desk](review-desk), [bottom-deck](bottom-deck), [workspace-tabs](workspace-tabs) |
 

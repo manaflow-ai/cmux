@@ -42,7 +42,7 @@ import AppKit
         let rows = region.layoutResult.rows.filter { SidebarRegionReorder.item(of: $0).map { $0.1 == drop.section && !$0.0.isTransient } == true }
         let frame: CGRect
         if drop.index < rows.count {
-            frame = rows[drop.index].frame
+            frame = rows[drop.index].fillFrame // the card lands on the row's fill, as it lifts from it
         } else if let last = rows.last {
             switch last.kind {
             case .tile, .chip:
@@ -51,7 +51,7 @@ import AppKit
                 frame = beside.maxX <= region.bounds.maxX ? beside : CGRect(origin: CGPoint(x: rows[0].frame.minX, y: last.frame.maxY + gap),
                                                                            size: last.frame.size)
             default:
-                frame = last.frame.offsetBy(dx: 0, dy: last.frame.height)
+                frame = last.fillFrame.offsetBy(dx: 0, dy: last.frame.height)
             }
         } else {
             frame = drop.frame

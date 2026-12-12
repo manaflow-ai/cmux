@@ -142,6 +142,49 @@ fn a_restart_holds_only_what_never_reached_the_session() {
     assert!(owed.resumed.is_empty());
 }
 
+/// A restore point carries the holds still owed and each peer's last pause or resume: the records
+/// past it, folded with them, owe what the whole log owes.
+#[test]
+fn a_restore_point_carries_what_the_pair_records_still_owe() {
+    let rec = |kind: &str, msg: Value| EventRecord {
+        seq: 1,
+        at: 0,
+        dir: "mux".into(),
+        kind: kind.into(),
+        msg,
+        ..Default::default()
+    };
+    let held = |id: &str| {
+        rec(
+            "agent_pair_held",
+            json!({"from": "a", "to": "b", "promptId": id, "client": "acpmux",
+                   "prompt": [{"type": "text", "text": id}],
+                   "provenance": {"kind": "subsession_message", "from": "a", "to": "b"}}),
+        )
+    };
+    let paused = || rec("agent_pair_paused", json!({"peer": "a", "reason": "cap"}));
+    let resumed = rec("agent_pair_resumed", json!({"peer": "a", "by": "request"}));
+    let before = vec![
+        paused(),
+        held("h1"),
+        held("h2"),
+        held("h3"),
+        rec("agent_pair_dropped", json!({"peer": "a", "promptId": "h2"})),
+        resumed,
+        paused(),
+    ];
+    let recorded: HashSet<String> = ["h1".to_owned()].into();
+    let carried = carried_records("b", &before, &recorded);
+    assert_eq!(carried.len(), 2, "h3's hold and the last pause: {carried:?}");
+    let tail = vec![held("h4"), rec("agent_pair_released", json!({"peer": "a", "promptId": "h3"}))];
+    let whole = still_held("b", before.into_iter().chain(tail.clone()).collect(), &recorded);
+    let from_point = still_held("b", carried.into_iter().chain(tail).collect(), &recorded);
+    let ids = |o: &Owed| o.held.iter().map(|h| h.prompt_id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&whole), ["h4"]);
+    assert_eq!(ids(&from_point), ids(&whole));
+    assert_eq!(from_point.resumed, whole.resumed);
+}
+
 #[test]
 fn only_a_whole_messaging_call_is_not_progress() {
     let rec = |update: Value| EventRecord {

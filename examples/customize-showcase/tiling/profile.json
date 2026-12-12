@@ -13,7 +13,7 @@
     "layout.focusFollowsMouse": true,
     "layout.linkPlacement": "new-column",
     "layout.paneSeparation": "cards",
-    "appearance.chromeStyle": "blocks",
+    "appearance.chromeStyle": "shell",
     "appearance.focusIndicator": "border",
     "sidebar.style": "rail",
     "sidebar.controlsOnHover": true

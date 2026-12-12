@@ -21,6 +21,14 @@ final class ConversationAccessibilityElement: UIAccessibilityElement {
         set { super.accessibilityFrameInContainerSpace = newValue }
     }
 
+    /// Custom actions, built when assistive technology asks for them.
+    var actionsProvider: (() -> [UIAccessibilityCustomAction])?
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get { actionsProvider?() ?? super.accessibilityCustomActions }
+        set { super.accessibilityCustomActions = newValue }
+    }
+
     override func accessibilityActivate() -> Bool {
         onActivate?() ?? false
     }
@@ -64,7 +72,7 @@ final class MessageCellAccessibility {
         let shifted: (CGRect) -> CGRect = { [unowned cell] rect in
             cell.shiftable.convert(rect, to: cell.contentView)
         }
-        let content = layout.bubbleFrame ?? layout.emojiFrame ?? layout.imageFrames.reduce(CGRect.null) { $0.union($1) }
+        let content = layout.balloonsFrame
         bubble.frameProvider = { shifted(content.isNull ? layout.contentFrame : content) }
         bubble.accessibilityIdentifier = "conversation.bubble.\(model.message.id)"
         var elements: [Any] = []
@@ -167,6 +175,25 @@ extension ConversationViewController {
             return true
         }
 
+        // Send effects: hidden Invisible Ink, the effect's name, Replay/Reveal.
+        let effectAX = cell.effectAccessibility(revealedLabel: ax.bubble.accessibilityLabel ?? "")
+        if let hidden = effectAX.hiddenLabel {
+            ax.bubble.accessibilityLabel = hidden
+            cell.accessibilityLabel = hidden
+        }
+        ax.bubble.accessibilityValue = effectAX.value
+        // The row's actions are built when assistive technology asks for them: every row a
+        // scroll brought in made its five or six, each with a localized name, for nobody to
+        // read (stack samples of a page landing, 2026-12-10).
+        let effectActions = effectAX.actions
+        ax.bubble.actionsProvider = { [weak self] in
+            (self?.messageActions(for: message, rowID: rowID) ?? []) + effectActions
+        }
+    }
+
+    /// The bubble's custom actions for VoiceOver and Switch Control, as they stand when asked
+    /// (Edit and Undo Send have a time limit).
+    func messageActions(for message: ConversationMessage, rowID: String) -> [UIAccessibilityCustomAction] {
         var actions: [UIAccessibilityCustomAction] = [
             UIAccessibilityCustomAction(name: ConversationAccessibilityText.tapbackAction) { [weak self] _ in
                 self?.presentAccessibleActions(rowID: rowID, mode: .menu) ?? false
@@ -176,6 +203,12 @@ extension ConversationViewController {
                 return true
             },
         ]
+        for video in message.videoAttachments {
+            actions.append(UIAccessibilityCustomAction(name: ConversationVideoStrings.playAction) { [weak self] _ in
+                self?.playVideo(video, from: nil)
+                return true
+            })
+        }
         if message.replyCount > 0 {
             actions.append(UIAccessibilityCustomAction(name: ConversationAccessibilityText.openThreadAction) { [weak self] _ in
                 self?.openThread(rootID: message.id)
@@ -207,15 +240,7 @@ extension ConversationViewController {
                 return true
             })
         }
-        // Send effects: hidden Invisible Ink, the effect's name, Replay/Reveal.
-        let effectAX = cell.effectAccessibility(revealedLabel: ax.bubble.accessibilityLabel ?? "")
-        if let hidden = effectAX.hiddenLabel {
-            ax.bubble.accessibilityLabel = hidden
-            cell.accessibilityLabel = hidden
-        }
-        ax.bubble.accessibilityValue = effectAX.value
-        actions += effectAX.actions
-        ax.bubble.accessibilityCustomActions = actions
+        return actions
     }
 
     /// The long-press surface, opened from VoiceOver (double tap or the
@@ -236,7 +261,24 @@ extension ConversationViewController {
             return model
         }
         guard let last = arrivals.last else { return }
-        let text = ConversationAccessibilityText.receivedAnnouncement(senderName: last.senderName, text: last.message.text)
+        speakArrival(senderName: last.senderName, text: last.message.text)
+    }
+
+    /// The same for a message that arrives below a window away from the newest messages, which
+    /// adds no row (`ConversationAccessibilityText.speaksArrivalBelowWindow`). Called for every
+    /// change of the store, so the newest message heard of is always the store's.
+    func announceArrivalBelowWindow() {
+        guard let newest = store.newestLoaded.last(where: { $0.seq != nil }) else { return }
+        let heard = newestHeardSeq
+        newestHeardSeq = newest.seq
+        guard ConversationAccessibilityText.speaksArrivalBelowWindow(
+            isAtNewest: store.isAtNewest, newestSeq: newest.seq, heardSeq: heard, isMine: newest.senderID == store.meID),
+            UIAccessibility.isVoiceOverRunning else { return }
+        speakArrival(senderName: store.info?.participant(newest.senderID)?.name, text: newest.text)
+    }
+
+    private func speakArrival(senderName: String?, text: String) {
+        let text = ConversationAccessibilityText.receivedAnnouncement(senderName: senderName, text: text)
         UIAccessibility.post(notification: .announcement, argument: NSAttributedString(string: text, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
     }
 }

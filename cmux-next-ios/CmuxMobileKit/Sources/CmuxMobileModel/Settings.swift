@@ -7,6 +7,12 @@ import Observation
 /// connection. Tailscale Only rides the person's own tailnet through the
 /// Tailscale app's VPN, and the built-in WireGuard never runs (PROTOCOL.md
 /// "Tailscale-only links"). The picker lists WireGuard first.
+///
+/// What the person reads calls the WireGuard transport "Built-in" (Settings > Connection), never
+/// WireGuard, VPN or tunnel: App Review read that vocabulary as a system VPN (Aziz 2026-12-05,
+/// "something else that makes sense and balances between obscurity and truthfulness"). It is the
+/// connection built into cmux, as against the Tailscale app's; whether it is direct or relayed
+/// is the Connection page's Status section, so the name says neither.
 public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable {
     case wireguard
     case webrtc
@@ -18,24 +24,26 @@ public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable
     public var title: String {
         switch self {
         case .webrtc: "WebRTC only"
-        case .wireguard: "WireGuard"
+        case .wireguard: String(localized: "mobile.transport.builtIn", defaultValue: "Built-in", bundle: .module)
         case .tailscale: "Tailscale only"
         }
     }
 
-    /// The Transport page's row title.
+    /// The Connection page's row title.
     public var pickerTitle: String {
         switch self {
         case .webrtc: String(localized: "WebRTC only")
-        case .wireguard: String(localized: "WireGuard (recommended)")
+        case .wireguard: String(localized: "mobile.transport.builtIn.recommended", defaultValue: "Built-in (recommended)", bundle: .module)
         case .tailscale: String(localized: "Tailscale only")
         }
     }
 
-    /// The Transport page's second line under the row title.
+    /// The Connection page's second line under the row title.
     public var pickerDetail: String? {
         switch self {
-        case .tailscale: String(localized: "Use your tailnet through the Tailscale app. cmux's own WireGuard stays off.")
+        case .tailscale: String(localized: "mobile.transport.tailscale.detail",
+                                defaultValue: "Use your tailnet through the Tailscale app. The built-in connection stays off.",
+                                bundle: .module)
         case .webrtc, .wireguard: nil
         }
     }
@@ -145,7 +153,9 @@ public enum FollowUpBehavior: String, CaseIterable, Identifiable, Sendable, Coda
 /// Settings → Browser → Open New Pages: where a browser page opened while linked to a Mac
 /// shows, the phone's own web view or the Mac's browser streamed. Read when a new
 /// browser tab appears (`BrowserPagePlacement`); the person's Open on iPhone /
-/// Mirror from Mac on a tab always wins over it afterwards.
+/// Mirror from Mac on a tab always wins over it afterwards. On iPhone by default
+/// (Aziz, 2026-12-04): the page loads in this iPhone's own browser, and the Mac can hand
+/// over its sign-in for the page's site when the person allows it (`MacSignIns`).
 public enum BrowserOpenDefault: String, CaseIterable, Identifiable, Sendable, Codable {
     /// The page's kind decides: a public web page or an HTML file opens on the phone; a
     /// sign-in site, a private host or a Mac-only page streams from the Mac.
@@ -175,8 +185,10 @@ public enum BrowserOpenDefault: String, CaseIterable, Identifiable, Sendable, Co
     }
 
     public static let defaultsKey = "cmuxMobile.settings.browserOpenDefault"
-    /// An install that never chose.
-    public static let fallback: BrowserOpenDefault = .automatic
+    /// An install that never chose: On iPhone. Pages the phone can never load (the Mac's
+    /// `file:` and `chrome:` pages, an unforwarded `localhost`) still stream under every choice.
+    /// An install that picked Automatic or Stream keeps its pick.
+    public static let fallback: BrowserOpenDefault = .phone
 
     /// The saved choice (a launch argument `-cmuxMobile.settings.browserOpenDefault phone` too).
     public static func current(_ defaults: UserDefaults = .standard) -> BrowserOpenDefault {

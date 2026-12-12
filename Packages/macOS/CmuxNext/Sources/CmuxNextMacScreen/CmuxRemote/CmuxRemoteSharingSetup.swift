@@ -194,7 +194,7 @@ struct CmuxRemoteSharingSetup {
 ///
 /// A Mac joined to the signed-in person's own account needs no sheet either: joining is the whole
 /// consent (cmuxterm-hq remote-screen-share-zero-touch, Z4). Leo: "who's gonna walk over and click
-/// allow on a headless mac mini, or a remote macbook??? stop having that shit."
+/// allow on a headless mac mini, or a remote macbook??? stop having that stuff."
 public struct CmuxRemoteShareConsent: Sendable {
     public var given: @MainActor @Sendable () -> Bool
     /// ``given`` after reading this Mac's join again, as an owner request asks it.

@@ -8,7 +8,7 @@ import CmuxNextWakeups
 import Foundation
 import Testing
 
-/// Leo 2026-11-22: "this is so fucked. constant rerenders on every fucking page still." A restored Chromium tab first
+/// Leo 2026-11-22: "this is so broken. constant rerenders on every page still." A restored Chromium tab first
 /// shown after a relaunch had no page while Chromium made it (`browser(for:)` returned nil): the pane showed nothing,
 /// the omnibar "Search or type URL", then a cold load. It now shows its recorded address in the frame of the switch.
 /// Its pane shows the page background until the page paints, as Chrome does after a relaunch: never the last run's

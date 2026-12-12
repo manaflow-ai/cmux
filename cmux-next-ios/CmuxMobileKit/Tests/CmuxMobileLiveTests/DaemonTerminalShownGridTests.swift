@@ -34,7 +34,7 @@ import Testing
 
     private func session(_ daemon: FakeTerminalDaemon) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        return DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        return DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
     }
@@ -194,12 +194,5 @@ import Testing
         session.resize(columns: 54, rows: 42)
         // The first resize is never answered; the refreshes still go out.
         try await waitUntil { commands(daemon, "resize-surface").count >= 3 }
-    }
-
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
     }
 }

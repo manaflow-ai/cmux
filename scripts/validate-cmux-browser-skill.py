@@ -73,7 +73,7 @@ UI_ACTIONS = frozenset(
         "delete-site-data", "import-cookies", "new-profile", "screenshot-page",
         "screenshot-section", "show-javascript-console", "split-down", "split-right",
         "toggle-design-mode", "toggle-developer-tools", "toggle-focus-mode",
-        "toggle-react-grab", "zoom-in", "zoom-out",
+        "zoom-in", "zoom-out",
     }
 )
 

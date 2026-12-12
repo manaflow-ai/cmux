@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """No workflow job's `runs-on` names a label outside .github/live-runner-labels.txt.
 
-2026-11-29, Leo: "generally don't keep teh bullshit labels around anymore anywhere esp for jobs like we have our own
-borgified stuff so just keep moving onto that we have our own schedulers and shit". A job sat 236 min on
+2026-11-29, Leo: "generally don't keep teh nonsense labels around anymore anywhere esp for jobs like we have our own
+borgified stuff so just keep moving onto that we have our own schedulers and stuff". A job sat 236 min on
 blacksmith-2vcpu-ubuntu-2404+cmux-row10-probe, a label no runner carries. blacksmith-* and one-off probe labels are
 never live; a new label goes in the checked-in set only with a live runner or controller grant behind it.
 """

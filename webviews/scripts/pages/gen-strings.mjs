@@ -199,6 +199,14 @@ export const PAGES = {
           ),
       },
       {
+        // Cloud > Cloud Environments opens the composer's environment editor (pages/cloud/EnvironmentSheet.tsx).
+        file: "webviews/src/pages/cloud/Localizable.xcstrings",
+        keys: (all) =>
+          all.filter(
+            (key) => key.startsWith("environment.") || ["page.loading", "page.retry", "action.cancel"].includes(key),
+          ),
+      },
+      {
         // Machines > Add Device… (add-device-DESIGN.md): the palette action's own title, until the host lists arrive.
         file: `${sources}/CmuxNextActions/RemoteActions.xcstrings`,
         keys: () => ["action.device.add"],
@@ -341,12 +349,6 @@ export const PAGES = {
   files: {
     out: "webviews/src/pages/files/generated/strings.json",
     catalogs: [{ file: "webviews/src/pages/files/Localizable.xcstrings" }],
-  },
-  // The Cloud progress page (cmux-page://cmux.cloud-progress/): a Cloud machine on its way to its terminal.
-  // Its table lives next to it; the words are the retired AppKit view's (Cloud.xcstrings `cloud.progress.`).
-  "cloud-progress": {
-    out: "webviews/src/pages/cloud-progress/generated/strings.json",
-    catalogs: [{ file: "webviews/src/pages/cloud-progress/Localizable.xcstrings" }],
   },
   // The server page (cmux-page://cmux.server-cards/): the menu bar popover's routes. Every card (Add Server, Pair
   // Another Machine, Add Machine, app health) is native (AddServerDialog, PairInviteDialog, AddMachineDialog).
@@ -500,7 +502,33 @@ export const PAGES = {
         file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
         keys: (all) =>
           all.filter(
-            (key) => key.startsWith("planUsage.") || key.startsWith("connect.") || CONNECT_CARD_KEYS.includes(key),
+            (key) =>
+              key.startsWith("planUsage.") ||
+              key.startsWith("connect.") ||
+              // Settings > Cloud > Included models (IncludedModelsSection.tsx) and its consent sheet
+              // (acpmux/InferenceConsentDialog.tsx).
+              key.startsWith("inferenceConsent.") ||
+              key.startsWith("cloudIncluded.settings.") ||
+              CONNECT_CARD_KEYS.includes(key),
+          ),
+      },
+    ],
+  },
+  // The Cmd+Shift+P Cloud pricing sheet (cmux-page://cmux.cloud-pricing/) shares CloudPricingCards
+  // with the agent chat pane and reads the same pricing keys from acpmux/Localizable.xcstrings.d.
+  "cloud-pricing": {
+    out: "webviews/src/pages/cloud-pricing/generated/strings.json",
+    catalogs: [
+      {
+        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        keys: (all) =>
+          all.filter(
+            (key) =>
+              key.startsWith("pricing.") ||
+              key.startsWith("cloudStart.pricing.") ||
+              key === "cloudStart.plans.title" ||
+              key === "cloudStart.plans.subscribeFailed" ||
+              key === "image.close",
           ),
       },
     ],

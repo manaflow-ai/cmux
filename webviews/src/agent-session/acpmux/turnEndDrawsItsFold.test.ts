@@ -1,4 +1,4 @@
-// Leo: "and we also need shit to be loading faster and not unloading themselves." Under load the
+// Leo: "and we also need stuff to be loading faster and not unloading themselves." Under load the
 // pane drew a turn's end in two steps: acpmux's `turn_end` took the live line away and left the
 // turn's work drawn as it came, and only its `turn_result` (logged after the turn's git stats are
 // read, hub/turns.rs) folded that work under "Worked for", a frame or more later, after the turn's

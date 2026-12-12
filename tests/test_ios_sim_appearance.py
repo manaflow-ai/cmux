@@ -116,9 +116,17 @@ class WiringTests(unittest.TestCase):
             self.assertGreater(self.text.index(call, made), primed, call)
 
     def test_the_wrapper_boots_then_primes_light(self):
+        # The prime needs a booted device. Since cac97d8a1d85 the boot and its `bootstatus -b` wait run inside
+        # sim_boot_and_wait (behind the host-wide boot slot), so the wrapper calls it first and it returns only
+        # once `bootstatus -b` has, with that wait's status (a failed wait still stops the step under `set -e`).
         start = self.text.index("sim_boot_appearance() {")
         body = self.text[start:self.text.index("\n}\n", start)]
-        self.assertLess(body.index('xcrun simctl bootstatus "$1" -b'), body.index('sim_prime_appearance "$1" light'))
+        self.assertLess(body.index('  sim_boot_and_wait "$1"\n'), body.index('sim_prime_appearance "$1" light'))
+        start = self.text.index("sim_boot_and_wait() {")
+        boot = self.text[start:self.text.index("\nPYBOOT\n}\n", start)]
+        booted = boot.index('subprocess.run(base + ["boot", udid]')
+        waited = boot.index('rc = subprocess.run(base + ["bootstatus", udid, "-b"]', booted)
+        self.assertLess(waited, boot.index("sys.exit(rc)", waited))
 
 
 if __name__ == "__main__":

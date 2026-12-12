@@ -1,5 +1,5 @@
-// Leo 2026-10-29: "WHY THE FUCK ARE YOU STILL CLEARING MY FUCKING COMPOSER DRAFT WHEN I TYPE BEFORE
-// FUCKING LOADING IM ASSUMING MY PAST DRAFTS MAY ALSO GET FUCKED TOO". Text typed into the composer
+// Leo 2026-10-29: "Why are you still clearing my composer draft when I type before
+// loading im assuming my past drafts may also get stuck too". Text typed into the composer
 // before the chat finished loading (its session attached, acpmux's draft read, the handshake's
 // seed) survives the load, a saved draft survives the typing, an empty editor never clears a saved
 // draft while loading, and the person's own clear still clears.

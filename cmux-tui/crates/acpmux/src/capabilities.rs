@@ -40,6 +40,9 @@ pub const CHAT_PRESENCE: &str = "chat-presence-v1";
 /// `_acpmux/connections.changed`, pushed to a local watcher when a model connection changes
 /// (`server/connections.rs`).
 pub const CONNECTIONS_EVENTS: &str = "connections-events-v1";
+/// Accounts with their lifecycle state, one account's models, and each account change pushed
+/// (`account_lifecycle.rs`, `server/account_sign_in/state.rs`).
+pub const ACCOUNTS_EVENTS: &str = "accounts-events-v1";
 /// The machine's fill on an attached chat (`_acpmux/fill`, `server/fill.rs`): only to a client
 /// that listed it, so nothing changes for any other.
 pub const AUTOCLOUD_FILL: &str = "autocloud-fill-v1";
@@ -350,6 +353,17 @@ pub const CAPABILITIES: &[Capability] = &[
         id: "machine-consent-v1",
         wire: &[method::MUX_MACHINE_CONSENT_SET, method::MUX_MACHINE_CONSENT_GET],
     },
+    // Another of the person's machines reads one folder here; a read no grant covers, or a call
+    // only the owner may allow, asks the person here as a card (`server/read_grant.rs`).
+    Capability {
+        id: "read-grants-v1",
+        wire: &[
+            method::MUX_READ_GRANTS_GET,
+            method::MUX_READ_GRANT_SET,
+            method::MUX_READ_GRANT_ANSWER,
+            method::MUX_READ_GRANT_REVOKE,
+        ],
+    },
     // Control and Screen switched from the owner's app on another machine, by a grant a key
     // pinned here signed (`cli/consent_grant.rs`).
     Capability {
@@ -372,7 +386,7 @@ pub const CAPABILITIES: &[Capability] = &[
     // Door A: a machine this computer reaches by ssh joins through the hub in one call, and the
     // ones it reaches but has not added are listed (`server/machine_join_ssh.rs`).
     Capability {
-        id: crate::cli::ssh_join::CAPABILITY,
+        id: crate::ssh_join::CAPABILITY,
         wire: &[method::MUX_MACHINE_JOIN_SSH, method::MUX_MACHINE_CANDIDATES],
     },
     // The app reports only who is signed in; acpmux decides the enroll, its retry and the leave
@@ -524,6 +538,16 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     // A model connection's change, pushed to a local watcher (`server/connections.rs`).
     Capability { id: CONNECTIONS_EVENTS, wire: &[method::MUX_CONNECTIONS_CHANGED] },
+    // Accounts' lifecycle state for every surface that signs in (`account_lifecycle.rs`).
+    Capability {
+        id: ACCOUNTS_EVENTS,
+        wire: &[
+            method::MUX_ACCOUNTS_STATE,
+            method::MUX_ACCOUNTS_MODELS,
+            method::MUX_ACCOUNTS_CHANGED,
+            method::MUX_CHAT_SELECT,
+        ],
+    },
     // How full a Cloud seed's checkout is, pushed on an attached chat (`server/fill.rs`).
     Capability { id: AUTOCLOUD_FILL, wire: &[method::MUX_FILL] },
     // A peer link's state, pushed on each change (`protocol/peer_state.rs`).
@@ -654,8 +678,6 @@ pub const CAPABILITIES: &[Capability] = &[
         id: "agent-home-v1",
         wire: &[method::MUX_AGENT_HOME, method::MUX_AGENT_HOME_RESOLVE],
     },
-    // The rewrite a chat that took several corrections offers (`server/prompt_coach.rs`).
-    Capability { id: "prompt-coach-v1", wire: &[method::MUX_PROMPT_COACH] },
     // Pre-copy for a chat move (`hub/transfer_precopy.rs`): `transfer_prepare` exports the log
     // without a freeze, a target stages it (`transfer_stage`, `transfer_stage_finish`), and
     // `transfer_begin {prepareId, afterSeq}` freezes the chat for only what followed. A client

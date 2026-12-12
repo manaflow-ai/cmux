@@ -276,13 +276,11 @@ fn homes() -> Vec<PathBuf> {
     homes
 }
 
-/// Whether `pid` provably runs no more: no such process (not EPERM, which is another user's).
+/// Whether `pid` provably runs no more: no such process, or a zombie (not EPERM, which is
+/// another user's).
 #[cfg(unix)]
 fn pid_gone(pid: u32) -> bool {
-    let Ok(raw) = libc::pid_t::try_from(pid) else { return false };
-    // SAFETY: signal 0 sends nothing; it only asks whether the process exists.
-    let rc = unsafe { libc::kill(raw, 0) };
-    rc != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    cmux_process::pid::gone(pid)
 }
 
 #[cfg(unix)]
@@ -483,7 +481,7 @@ pub async fn run_command(apply: bool, json_out: bool) -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     let judged = tokio::task::spawn_blocking(move || pass(apply)).await?;
     if json_out {
-        crate::cli::output::print_json(&json!({
+        crate::output::print_json(&json!({
             "applied": apply,
             "homes": judged.iter().map(Judged::json).collect::<Vec<_>>(),
         }));

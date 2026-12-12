@@ -1485,6 +1485,21 @@ public final class FeedStore {
         refreshDerived()
     }
 
+    /// Writes `changed` workspaces' open tabs over the ones held for `macID`: the cost of the
+    /// changed workspaces, not of the Mac's whole tree. False (and nothing done) when no tabs are
+    /// held for the Mac, or when they are not its whole tree's: `setOpenTabs` sets those.
+    @discardableResult
+    public func updateOpenTabs(_ changed: [String: Set<String>], macID: String) -> Bool {
+        guard !macID.isEmpty, let held = openTabs[macID], held.complete else { return false }
+        let differing = changed.filter { held.tabsByWorkspace[$0.key] != $0.value }
+        guard !differing.isEmpty else { return true }
+        var tabs = held
+        for (workspace, ids) in differing { tabs.tabsByWorkspace[workspace] = ids }
+        openTabs[macID] = tabs
+        refreshDerived()
+        return true
+    }
+
     /// `macID` was removed from the account: its rows are no longer checked against its tabs.
     public func forgetOpenTabs(macID: String) {
         guard openTabs.removeValue(forKey: macID) != nil else { return }

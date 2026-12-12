@@ -1,22 +1,28 @@
-//! The daemon's TCP listeners outlive a service-manager restart (2026-11-25: a self-update's
-//! `systemctl --user restart acpmux.service` refused the vault egress proxy's port for about 3 s,
-//! and four Claude Code subagents whose requests went through it died mid-turn).
+//! The daemon's listeners outlive a restart that stops it and starts the next one (2026-11-25: a
+//! self-update's `systemctl --user restart acpmux.service` refused the vault egress proxy's port
+//! for about 3 s, and four Claude Code subagents whose requests went through it died mid-turn;
+//! RFD 0082 path 8: `acpmux daemon restart` removed the unix socket, and every client dial until
+//! the next daemon bound it again failed with no such file, about 7 per restart).
 //!
 //! `daemon/listener_handover.rs` keeps the listen queues open across a `--take-over` start, which
 //! overlaps the two daemons. A restart through systemd or launchd does not: the manager stops the
 //! old daemon, then starts the new one, and nothing holds the ports in between. So a daemon that
 //! stops for a restart without having handed its listeners on ([`hold_for_next`]):
 //!
-//! 1. starts a keeper, `acpmux __hold-listeners`, with copies of the web listener and the egress
-//!    proxy's listener as inherited descriptors. On Linux in a user service it starts under
+//! 1. starts a keeper, `acpmux __hold-listeners`, with copies of the unix listener, the web
+//!    listener and the egress proxy's listener as inherited descriptors. On Linux in a user service it starts under
 //!    `systemd-run --user --scope`, so the unit's stop does not end it with the daemon (as agent
 //!    hosts leave it, `agent_host/scope.rs`); elsewhere it is in its own session;
-//! 2. waits for the keeper to say it holds them (at most [`READY_WITHIN`]), then stops as before;
+//! 2. waits for the keeper to say it holds them (at most [`READY_WITHIN`]), then stops as before,
+//!    except that it stops accepting on the unix socket at once and leaves the socket file: the
+//!    path stays bound to the same listening socket through the whole restart;
 //! 3. a connect from then on waits in the kernel's queue, which the keeper's copy keeps open;
 //! 4. the next daemon, holding the lock, takes them from the keeper's socket in the home
-//!    ([`take_held`]) before it binds, and accepts what queued. The keeper then ends, or after
-//!    [`HOLD_FOR`] with no daemon to take them: its copies close, and a connect is refused, as
-//!    before.
+//!    ([`take_held`]) before it binds, adopts the unix listener (no unlink, no bind), and accepts
+//!    what queued. A client that finds a keeper and no daemon holding the lock starts the next
+//!    daemon at once instead of dialing into the queue ([`holds`]). The keeper then ends, or
+//!    after [`HOLD_FOR`] with no daemon to take them: its copies close, it removes the socket
+//!    file it kept (when that is still the one it held), and a connect fails, as before.
 //!
 //! The keeper only holds: `accept()` keeps no state, so nothing the daemon serves moves out of it.
 //! A daemon that cannot start the keeper stops as before.
@@ -50,15 +56,20 @@ fn held_path(home: &Path) -> PathBuf {
     home.join(HELD)
 }
 
-/// The stopping daemon's side: start a keeper with copies of its TCP listeners. The kinds held.
+/// Whether a keeper holds listeners for the next daemon of `home` now.
+pub(crate) fn holds(home: &Path) -> bool {
+    held_path(home).exists()
+}
+
+/// The stopping daemon's side: start a keeper with copies of its listeners. The kinds held.
 pub(crate) fn hold_for_next(home: &Path) -> Vec<&'static str> {
-    let held = listener_handover::offered_tcp();
+    let held = listener_handover::offered_for_keeper();
     if held.is_empty() || !cmux_unix_socket::fits(&held_path(home)) {
         return Vec::new();
     }
-    match start_keeper(home, &held) {
+    match start_keeper(home, &held, &crate::config::socket_path()) {
         Ok(()) => {
-            listener_handover::mark_kept();
+            listener_handover::mark_kept(held.iter().any(|(kind, _)| *kind == &UNIX));
             let kinds: Vec<&'static str> = held.iter().map(|(kind, _)| kind_name(kind)).collect();
             tracing::info!(?kinds, "a listener keeper holds this daemon's ports for the next one");
             kinds
@@ -70,6 +81,9 @@ pub(crate) fn hold_for_next(home: &Path) -> Vec<&'static str> {
     }
 }
 
+/// The unix listener's kind (`listener_handover::UNIX`).
+const UNIX: [u8; 4] = *b"unix";
+
 fn kind_name(kind: &[u8; 4]) -> &'static str {
     match kind {
         b"egrs" => "egress",
@@ -78,11 +92,22 @@ fn kind_name(kind: &[u8; 4]) -> &'static str {
     }
 }
 
-fn start_keeper(home: &Path, held: &[(&'static [u8; 4], OwnedFd)]) -> io::Result<()> {
+fn start_keeper(
+    home: &Path,
+    held: &[(&'static [u8; 4], OwnedFd)],
+    socket: &Path,
+) -> io::Result<()> {
     let exe = keeper_exe()?;
     let mut args: Vec<OsString> = vec![HOLD_ARG.into(), home.as_os_str().to_owned()];
     for (kind, fd) in held {
         args.push(format!("{}={}", kind_name(kind), fd.as_raw_fd()).into());
+    }
+    // The socket file the unix listener is bound at: the keeper removes it when no daemon came.
+    // A keeper of an earlier build skips the word.
+    if held.iter().any(|(kind, _)| *kind == &UNIX) {
+        let mut word = OsString::from("socket=");
+        word.push(socket.as_os_str());
+        args.push(word);
     }
     let prefix = scope_prefix();
     let mut cmd = match prefix.as_deref().and_then(<[_]>::split_first) {
@@ -172,6 +197,7 @@ pub(crate) fn take_held(home: &Path) -> Received {
         }
     }
     tracing::info!(
+        unix = received.unix.is_some(),
         ws = received.ws.is_some(),
         egress = received.egress.is_some(),
         "took the listeners a keeper held across the restart"
@@ -183,12 +209,20 @@ pub(crate) fn take_held(home: &Path) -> Received {
 pub fn main(args: &[OsString]) -> anyhow::Result<()> {
     let home = PathBuf::from(args.first().ok_or_else(|| anyhow::anyhow!("no home"))?);
     let mut held = Vec::new();
+    let mut socket = None;
     for arg in args.get(1..).unwrap_or_default() {
+        if let Some(path) = arg.as_encoded_bytes().strip_prefix(b"socket=") {
+            // SAFETY: the bytes after an ASCII prefix of an OsStr's own encoding.
+            socket =
+                Some(PathBuf::from(unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(path) }));
+            continue;
+        }
         let arg = arg.to_string_lossy();
         let Some((kind, fd)) = arg.split_once('=') else { continue };
         let kind: &'static [u8; 4] = match kind {
             "egress" => b"egrs",
             "ws" => b"ws\0\0",
+            "unix" => &UNIX,
             _ => continue,
         };
         let fd: RawFd = fd.parse()?;
@@ -200,6 +234,11 @@ pub fn main(args: &[OsString]) -> anyhow::Result<()> {
         widen_backlog(&fd);
         held.push((kind, fd));
     }
+    // The socket file as the stopped daemon left it: removed at the end only while it is still
+    // that one (a daemon that bound its own since owns the path).
+    let kept_socket = socket
+        .filter(|_| held.iter().any(|(kind, _)| *kind == &UNIX))
+        .and_then(|path| file_id(&path).map(|id| (path, id)));
     let path = held_path(&home);
     let listener = bind_held(&path)?;
     {
@@ -211,8 +250,14 @@ pub fn main(args: &[OsString]) -> anyhow::Result<()> {
     // Nothing reads stdout any more: the daemon that read it has stopped.
     // SAFETY: closing this process's own stdout once, with nothing writing to it later.
     unsafe { libc::close(1) };
-    let _ = serve(&listener, &held, HOLD_FOR);
+    let taken = serve(&listener, &held, HOLD_FOR);
     let _ = std::fs::remove_file(&path);
+    if !taken
+        && let Some((socket, id)) = kept_socket
+        && file_id(&socket) == Some(id)
+    {
+        let _ = std::fs::remove_file(&socket);
+    }
     Ok(())
 }
 
@@ -230,6 +275,12 @@ fn is_socket(fd: RawFd) -> bool {
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     (unsafe { libc::fstat(fd, &raw mut stat) }) == 0
         && stat.st_mode & libc::S_IFMT == libc::S_IFSOCK
+}
+
+/// The file at `path` (not following a link), by device and inode.
+fn file_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::symlink_metadata(path).ok().map(|m| (m.dev(), m.ino()))
 }
 
 fn bind_held(path: &Path) -> io::Result<UnixListener> {

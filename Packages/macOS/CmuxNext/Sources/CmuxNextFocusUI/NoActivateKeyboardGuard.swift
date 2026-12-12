@@ -261,6 +261,7 @@ public final class NoActivateKeyboardGuard {
     }
 
     private func giveBack(_ trigger: Trigger) {
+        endWait()
         inGivenBackActivation = true
         let giveBack = GiveBack(trigger: trigger, cause: "no_user_input", restoredTo: previousAppPID)
         host.giveActivationBack(to: previousApp, while: handBackApplies())

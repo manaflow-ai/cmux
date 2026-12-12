@@ -33,7 +33,7 @@ prepare_variant() {
   local feed_url="$3"
   local app_plist="$app_dir/cmux.app/Contents/Info.plist"
 
-  if [ "$TRACK" = "nightly-next" ]; then
+  if [ "$TRACK" = "nightly-next" ] || [ "$TRACK" = "rc" ]; then
     # NEXT owns update downloads in CmuxUpdater. Keep Sparkle's shared automatic-update
     # preference available to classic cmux while preventing SPUAutomaticUpdateDriver from
     # bypassing the app-owned policy when this bundle starts.
@@ -48,6 +48,8 @@ prepare_variant() {
   /usr/libexec/PlistBuddy -c "Set :CFBundleName ${CHANNEL_APP_NAME}" "$app_plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${CHANNEL_APP_NAME}" "$app_plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${bundle_id}" "$app_plist"
+  /usr/libexec/PlistBuddy -c "Set :CrProductDirName ${bundle_id}/Chromium" "$app_plist" >/dev/null 2>&1 \
+    || /usr/libexec/PlistBuddy -c "Add :CrProductDirName string ${bundle_id}/Chromium" "$app_plist"
   local url_type_name
   url_type_name="$(/usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes:1:CFBundleURLName" "$app_plist")"
   if [[ "$url_type_name" != *.auth ]]; then

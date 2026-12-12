@@ -3,7 +3,7 @@
 // The composer holds still while the chat around it changes (Leo, 2026-11-22: "the composer just
 // re-rendered/flickered as i was scrolling up and down my chat. your subagent finished and you were
 // thinking maybe you started waiting maybe the flicker/re-render was before that and idk if the
-// waiting for agent service bullshit has anything to do with it").
+// waiting for agent service nonsense has anything to do with it").
 //
 // One chat with a running turn, against the stand-in acpmux (support/papercutChat.ts), through each of
 // his events in order: a wheel scroll up and back down, the turn's calls ending (the live line reads

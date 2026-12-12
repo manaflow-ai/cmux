@@ -23,7 +23,9 @@ Environment:
 USAGE
 }
 
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}" ]]; }
+# A machine that carries the no-local-builds marker (an interactive Mac) takes no fleet-tag build: only CI there.
+no_local_builds() { [[ -e "${CMUX_NO_LOCAL_BUILDS_FILE:-$HOME/.config/cmux/no-local-builds}" ]]; }
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}" ]] && ! no_local_builds; }; }
 cached_only=0
 print_path=0
 output=""
@@ -46,10 +48,11 @@ rust_root="$repo_root/cmux-next-ios/rust"
 # cmux-mobile-host links the remote-desktop crates through cmux-mobile-link;
 # include those path trees or an rd-only edit could reuse stale host bytes.
 # cmux-wg's smoltcp is the vendored copy ([patch.crates-io]), so its tree is one too.
+# hostd's `folders` service embeds acpmux's protected-folder list (include_str!).
 inputs=(cmux-next-ios/rust cmux-tui/crates/cmux-wg cmux-tui/crates/cmux-transport
   cmux-tui/crates/cmux-rd-proto cmux-tui/crates/cmux-rd-core
   cmux-tui/crates/cmux-rd-engine cmux-tui/crates/cmux-rd-ffi cmux-tui/Cargo.toml
-  cmux-tui/vendor/smoltcp)
+  cmux-tui/vendor/smoltcp cmux-tui/crates/acpmux/data/protected-folders.json)
 # The app's copy is built for size like cmux-tui's: fat LTO, one codegen unit. Only this
 # build gets it: the workspace profile stays as it is for the iPhone's xcframework. The
 # profile is part of the key, so a host cached before the change is not reused.
