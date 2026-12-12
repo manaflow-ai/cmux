@@ -850,7 +850,7 @@ import { callNative } from "./callNative";
 import { nativeUnsentPrompts } from "./unsentPrompts";
 import { OfflineSends, lostToLink, untilLinked, withOfflineSends, type OfflineSend } from "./offlineSends";
 import { evacuateActions } from "./place/usePlace";
-import { ComputerStatusLine, PlaceChip } from "./place/PlaceMounts";
+import { ComputerStatusLine } from "./place/PlaceMounts";
 import { awaitsProjectPreview, takeProjectPreview } from "./newtab/newProject";
 import {
   chatSnapshotAnswered,
@@ -12460,7 +12460,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setTakenOverAt(Date.now());
     composerHandle.current?.focus();
   };
-  // A started chat's Local, Cloud, Auto chips beside the picker (not in the floating chat), memoized per chat: inline in drawPaneComposer it was a new `placeControl` every render, so each streamed chunk redrew the composer (composer-typing L1/L3: 190 renders per 500 keys). A move checks what it would strand at click time, via refs.
+  // A started chat's place status beside the picker (not in the floating chat), memoized per chat. No Local, Cloud,
+  // Auto menu here: Session Info's machine row picks the place (MachineRowMenu.tsx; Leo, 2026-12-04: "for these
+  // pickers i think we can get rid of them on the bottom and only have it in session info", then "machine and local").
+  // Memoized: inline in drawPaneComposer it was a new `placeControl` every render, so each streamed chunk redrew the composer (composer-typing L1/L3: 190 renders per 500 keys). A move checks what it would strand at click time, via refs.
   const placeSession = quick ? undefined : snapshot.sessionId;
   const placeControl = useMemo(() => {
     // A Cloud v2 chat runs on its machine: no Local, Cloud, Auto chips under its composer.
@@ -12471,7 +12474,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     });
     return (
       <>
-        <PlaceChip session={placeSession} say={notices.transient} claims={claims} />
         <HybridChip session={placeSession} say={notices.transient} claims={claims} />
         <ComputerStatusLine session={placeSession} say={notices.transient} claims={claims} />
       </>
@@ -12710,7 +12712,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     offloads,
     offloadReasons,
     moveTargets,
-    moveChatToMachine,
     refreshTabState,
     canMove,
     newTabProjects,
