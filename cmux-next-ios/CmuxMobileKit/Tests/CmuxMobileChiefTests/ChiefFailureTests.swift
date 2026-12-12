@@ -319,3 +319,95 @@ final class ScriptedChiefMac: @unchecked Sendable {
         if session.failedTurnToRetry != nil { Issue.record("Try Again offered twice") }
     }
 }
+
+/// Chief's turn can fail before the Mac acknowledges the message it answered (a model that can't be
+/// reached fails at once): the message has no seq yet, so there is nothing to send again. Once the
+/// ack gives it one, Try Again is offered (the failure toast reads this observed value).
+@Suite @MainActor struct ChiefFailedTurnBeforeAckTests {
+    @Test(.timeLimit(.minutes(1))) func tryAgainIsOfferedOnceTheAnsweredMessageIsAcknowledged() async throws {
+        let backend = AckLaterBackend()
+        let session = ChiefSession(backend: backend)
+        defer { session.store.stop() }
+        try await waitUntil("Chief to connect") { session.isConnected && session.store.meID != nil }
+        #expect(session.send(ConversationComposeMessage(text: "summarize the open PRs"), asksForAlerts: false))
+        try await waitUntil("the send to show") { session.store.messages.contains { $0.text == "summarize the open PRs" } }
+
+        backend.failTurn()
+        try await waitUntil("the failed turn") { session.lastTurnFailure != nil }
+        // The message it answered has no seq yet: nothing to send again.
+        #expect(session.failedTurnToRetry == nil)
+
+        backend.acknowledge()
+        try await waitUntil("Try Again once the message is acknowledged") { session.failedTurnToRetry != nil }
+        #expect(session.failedTurnToRetry?.id == AckLaterBackend.failedID)
+    }
+}
+
+/// A Mac Chief whose ack of a send comes after Chief's failed reply to it.
+private final class AckLaterBackend: ConversationBackend, ChiefFailureSource, @unchecked Sendable { // crash-allow: lock-guarded
+    static let failedID = "msg_failed"
+    let failureLog = ChiefFailureLog()
+    private let identity = ChiefIdentity.standard
+    private let lock = NSLock()
+    private var continuation: AsyncStream<ConversationBackendEvent>.Continuation?
+    private var ack: CheckedContinuation<Void, Never>?
+    private var acknowledged = false
+
+    func events() -> AsyncStream<ConversationBackendEvent> {
+        let (stream, continuation) = AsyncStream<ConversationBackendEvent>.makeStream()
+        lock.withLock { self.continuation = continuation }
+        continuation.yield(.connected(info: identity.info(id: "conv_chief"), meID: identity.meID, lagged: false))
+        return stream
+    }
+
+    func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
+        ConversationHistoryPage(messages: [], hasMore: false)
+    }
+
+    func send(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage {
+        await withCheckedContinuation { (waiting: CheckedContinuation<Void, Never>) in
+            let now = lock.withLock { () -> Bool in
+                if acknowledged { return true }
+                ack = waiting
+                return false
+            }
+            if now { waiting.resume() }
+        }
+        return ConversationMessage(id: "msg_asked", seq: 1, clientMessageID: draft.clientMessageID, senderID: identity.meID,
+                                   sentAt: Date(), text: draft.text, delivery: .delivered)
+    }
+
+    /// Chief's reply to the message fails (seq 2), before its ack.
+    func failTurn() {
+        let failure = ChiefTurnFailure(kind: .modelUnreachable, reply: "", detail: "connection refused")
+        failureLog.record(failure, messageID: Self.failedID)
+        let message = ConversationMessage(id: Self.failedID, seq: 2, clientMessageID: "chief-2", senderID: identity.chiefID,
+                                          sentAt: Date(), text: failure.displayText)
+        _ = lock.withLock { continuation }?.yield(.message(message, eventSeq: 1))
+    }
+
+    func acknowledge() {
+        let waiting = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            acknowledged = true
+            defer { ack = nil }
+            return ack
+        }
+        waiting?.resume()
+    }
+
+    func react(messageID: String, reaction: ConversationReaction?) async throws -> ConversationMessage { throw CancellationError() }
+    func edit(messageID: String, text: String) async throws -> ConversationMessage { throw CancellationError() }
+    func unsend(messageID: String) async throws -> ConversationMessage { throw CancellationError() }
+    func setTyping(_ isTyping: Bool) async {}
+    func markRead(upToSeq: Int) async {}
+    func uploadImage(_ data: Data, mimeType: String) async throws -> ConversationAttachment { throw CancellationError() }
+    func close() { lock.withLock { continuation }?.finish() }
+    func linkPreview(for url: URL) async throws -> ConversationLinkPreview? { nil }
+    func votePoll(messageID: String, optionID: String, selected: Bool) async throws -> ConversationMessage { throw CancellationError() }
+    func addPollOption(messageID: String, text: String) async throws -> ConversationMessage { throw CancellationError() }
+    func scheduledMessages() async throws -> [ConversationMessage] { [] }
+    func scheduleSend(_ draft: ConversationOutgoingDraft, at date: Date) async throws -> ConversationMessage { throw CancellationError() }
+    func reschedule(scheduledID: String, to date: Date) async throws -> ConversationMessage { throw CancellationError() }
+    func cancelScheduled(scheduledID: String) async throws {}
+    func sendScheduledNow(scheduledID: String) async throws -> ConversationMessage { throw CancellationError() }
+}

@@ -259,6 +259,7 @@ public final class ChiefSession {
         engineProblem = nil
         lastTurnFailure = nil
         lastTurnFailureID = nil
+        updateFailedTurnToRetry()
         alertedSeq = nil
         questions = []
         answers = [:]
@@ -327,15 +328,23 @@ public final class ChiefSession {
     /// The id of that message.
     public private(set) var lastTurnFailureID: String?
     /// The failed message whose Try Again was sent (its toast goes away).
-    private var retriedFailureID: String?
+    private var retriedFailureID: String? {
+        didSet { updateFailedTurnToRetry() }
+    }
 
     /// Chief's newest turn failed and was not tried again yet, while Chief is connected and the
     /// message it answered is here to send again: the screen says so in the app's top toast with
     /// Try Again (``ChiefFailureToast``). The toast goes when its button is tapped, so it is never
-    /// offered for a Try Again that would send nothing.
-    public var failedTurnToRetry: ChiefFailedTurn? {
-        guard let found = retryableFailedTurn(), let failure = lastTurnFailure else { return nil }
-        return ChiefFailedTurn(id: found.id, failure: failure)
+    /// offered for a Try Again that would send nothing. Kept (observed) and worked out again on
+    /// every change of the store (``refresh()``): the message it answered may become sendable after
+    /// the failure lands (its seq from the Mac's ack, its attachment's bytes).
+    public private(set) var failedTurnToRetry: ChiefFailedTurn?
+
+    private func updateFailedTurnToRetry() {
+        let turn = retryableFailedTurn().flatMap { found in
+            lastTurnFailure.map { ChiefFailedTurn(id: found.id, failure: $0) }
+        }
+        if turn != failedTurnToRetry { failedTurnToRetry = turn }
     }
 
     /// The failed newest turn's id and the message it answered, ready to send again; nil when
@@ -753,6 +762,7 @@ public final class ChiefSession {
         if isTyping != typing { isTyping = typing }
         let connected = store.connection == .connected
         if isConnected != connected { isConnected = connected }
+        updateFailedTurnToRetry()
         // The outbox resends over a route to the Mac's own conversation only: never through its
         // cloud copy, whose key the Mac files apart (a copy that reached the Mac over the link
         // would be posted again).
