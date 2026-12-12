@@ -2481,9 +2481,9 @@ impl Brain {
             .collect();
         for (conversation, run, steps) in reports {
             let pending = PendingReport {
-                conversation: conversation.clone(),
-                run: run.clone(),
-                steps: steps.clone(),
+                conversation,
+                run,
+                steps,
             };
             let key = report_key(&pending.conversation, &pending.steps);
             if !self
@@ -2497,40 +2497,7 @@ impl Brain {
                 self.state.pending_reports.push(pending.clone());
                 self.save();
             }
-            let mut complete = true;
-            let mut transport_failed = false;
-            for chunk in crate::run::chunks(steps) {
-                let result = match self.daemon.as_mut() {
-                    Some(daemon) => daemon.run_append(&conversation, run.clone(), chunk),
-                    None => {
-                        complete = false;
-                        break;
-                    }
-                };
-                if let Err(e) = result {
-                    if matches!(&e, OpError::Rejected(reason) if reason == "runs_unsupported") {
-                        // This port cannot store display-only runs. Delivery to
-                        // Chief still proceeds; reconnecting cannot fix it.
-                        (self.log)("agent report display unavailable: runs unsupported");
-                        break;
-                    }
-                    complete = false;
-                    if let OpError::Transport(reason) = &e {
-                        transport_failed = true;
-                        (self.log)(&format!(
-                            "appending an agent report failed; reconnecting after transport error: {reason}"
-                        ));
-                    }
-                    (self.log)(&format!(
-                        "appending an agent report failed; retaining it for reconnect: {e}"
-                    ));
-                    break;
-                }
-            }
-            if transport_failed {
-                self.drop_daemon();
-            }
-            if complete {
+            if self.append_pending_report(&pending, false) {
                 self.state
                     .pending_reports
                     .retain(|old| report_key(&old.conversation, &old.steps) != key);
@@ -2550,40 +2517,7 @@ impl Brain {
         let mut keep = Vec::new();
         let mut done = std::collections::HashSet::new();
         for report in pending {
-            let mut complete = true;
-            let mut transport_failed = false;
-            for chunk in crate::run::chunks(report.steps.clone()) {
-                let result = match self.daemon.as_mut() {
-                    Some(daemon) => {
-                        daemon.run_append(&report.conversation, report.run.clone(), chunk)
-                    }
-                    None => {
-                        complete = false;
-                        break;
-                    }
-                };
-                if let Err(e) = result {
-                    if matches!(&e, OpError::Rejected(reason) if reason == "runs_unsupported") {
-                        (self.log)("agent report display unavailable: runs unsupported");
-                        break;
-                    }
-                    complete = false;
-                    if let OpError::Transport(reason) = &e {
-                        transport_failed = true;
-                        (self.log)(&format!(
-                            "replaying an agent report failed; reconnecting after transport error: {reason}"
-                        ));
-                    }
-                    (self.log)(&format!(
-                        "replaying an agent report failed; retaining it: {e}"
-                    ));
-                    break;
-                }
-            }
-            if transport_failed {
-                self.drop_daemon();
-            }
-            if complete {
+            if self.append_pending_report(&report, true) {
                 done.insert(report_key(&report.conversation, &report.steps));
             } else {
                 keep.push(report);
@@ -2592,6 +2526,42 @@ impl Brain {
         self.state.pending_reports = keep;
         self.save();
         done
+    }
+
+    fn append_pending_report(&mut self, report: &PendingReport, replay: bool) -> bool {
+        let (action, retention) = if replay {
+            ("replaying", "retaining it")
+        } else {
+            ("appending", "retaining it for reconnect")
+        };
+        for chunk in crate::run::chunks(report.steps.clone()) {
+            let Some(daemon) = self.daemon.as_mut() else {
+                return false;
+            };
+            if let Err(e) = daemon.run_append(&report.conversation, report.run.clone(), chunk) {
+                if matches!(&e, OpError::Rejected(reason) if reason == "runs_unsupported") {
+                    // A port without display-only runs cannot deliver this report on replay.
+                    (self.log)("agent report display unavailable: runs unsupported");
+                    return true;
+                }
+                let transport_failed = if let OpError::Transport(reason) = &e {
+                    (self.log)(&format!(
+                        "{action} an agent report failed; reconnecting after transport error: {reason}"
+                    ));
+                    true
+                } else {
+                    false
+                };
+                (self.log)(&format!(
+                    "{action} an agent report failed; {retention}: {e}"
+                ));
+                if transport_failed {
+                    self.drop_daemon();
+                }
+                return false;
+            }
+        }
+        true
     }
 
     /// The report reached the log (as `user`): the trace's `spawn.report`.
