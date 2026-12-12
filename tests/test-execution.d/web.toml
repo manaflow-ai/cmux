@@ -65,6 +65,11 @@ lane = "manual"
 reason = "Run by the lane that changes web-overlay.sh status (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_web_overlay_status_explains.py; needs only bash, python3 and a loopback port."
 
 [[test]]
+path = "tests/test_web_overlay_server_apps.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_web_overlay_server_apps.py"
+
+[[test]]
 path = "tests/test_web_perf_validation_boundary.py"
 lane = "linux-guard"
 
