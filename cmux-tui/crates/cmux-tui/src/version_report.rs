@@ -11,6 +11,21 @@ use std::path::Path;
 pub(crate) use cmux_tui_core::release::InstallChannel;
 use cmux_tui_core::release::is_release;
 
+/// Compatibility constants for callers on the pre-`build_identity::Stamps` tree.
+/// New code should use the runtime helpers below.
+#[allow(dead_code)]
+pub(crate) const DISTRIBUTION_STAMP: Option<&str> = option_env!("CMUX_TUI_DISTRIBUTION_VERSION");
+#[allow(dead_code)]
+pub(crate) const DISTRIBUTION_VERSION: &str = match DISTRIBUTION_STAMP {
+    Some(version) if is_release(version) => version,
+    _ => env!("CARGO_PKG_VERSION"),
+};
+#[allow(dead_code)]
+pub(crate) const RELEASE_STAMPED: bool = match DISTRIBUTION_STAMP {
+    Some(version) => is_release(version),
+    None => false,
+};
+
 /// This binary's release stamp, `None` for a build that has none. The binary
 /// reads it and installs it at start (`build_identity::Stamps`), and
 /// cmux-tui-core gets it from main (`install_distribution_version`), so a new
@@ -112,12 +127,9 @@ pub(crate) fn version_json(facts: &BuildFacts<'_>, executable: Option<&Path>) ->
     })
 }
 
-/// `cmux --version`'s line.
+/// `cmux --version`'s line after `cmux `, including the source identities
+/// stamped into packaged builds.
 pub(crate) fn version_string() -> String {
-    // Packaged builds stamp both source identities so artifact validation can
-    // reject a cmux binary built against a different Ghostty checkout before
-    // it enters an app bundle. Local builds report the crate version alone.
-    // The version is the npm/PyPI release (above), not the crate's.
     let stamp = crate::build_stamp();
     version_text(
         release_version(distribution_version(), env!("CARGO_PKG_VERSION")),

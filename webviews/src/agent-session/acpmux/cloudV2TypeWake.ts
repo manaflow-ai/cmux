@@ -25,6 +25,16 @@ export class CloudV2TypeWake {
   /// The person typed `text` in the composer of Cloud v2 chat `sessionId`.
   typed(text: string, sessionId: string | undefined): void {
     if (!sessionId || !text.trim()) return;
+    this.ask(sessionId);
+  }
+
+  /// The person focused or showed Cloud v2 chat `sessionId`.
+  shown(sessionId: string | undefined): void {
+    if (!sessionId) return;
+    this.ask(sessionId);
+  }
+
+  private ask(sessionId: string): void {
     const at = this.now();
     const last = this.asked.get(sessionId);
     if (last !== undefined && at - last < CLOUD_V2_TYPE_WAKE_EVERY_MS) return;

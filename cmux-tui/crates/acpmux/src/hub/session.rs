@@ -601,6 +601,9 @@ pub struct Session {
     /// (`idle.rs`), or 0: the next start of its agent is a wake, logged with its cause and how
     /// long it took.
     pub(super) hibernated_at: AtomicU64,
+    /// The hub clock's time (`Hub::clock_now().saturating_add(1)`) when `cloud_wake` was last sent
+    /// to a `cloud-v2` chat's bridge (`idle.rs`), or 0: at most one wake ask per window.
+    pub(super) cloud_wake_at: AtomicU64,
     /// Its recent gaps between turns, which `adaptive-v1` picks its idle period from
     /// (`residency.rs`).
     pub(super) idle_rhythm: StdMutex<super::residency::Rhythm>,

@@ -29,7 +29,7 @@ type Link = ReturnType<Control["onMachineOpen"]>;
 type Warm = Partial<Record<AgentKind, number>>;
 
 // What a socket remembers across hibernation (the platform stores it with the socket).
-type MachineAtt = { k: "m"; id: string; hello?: boolean; warm?: Warm };
+type MachineAtt = { k: "m"; id: string; hello?: boolean; warm?: Warm; workload?: boolean };
 type LiveAtt = {
   k: "c";
   /** The socket's name: what features store their per-socket state under (stream channels, standing registrations). */
@@ -219,7 +219,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
         },
       );
       this.links.set(ws, link);
-      if (att.hello) this.control.adoptLink(att.id, link, att.warm ?? {});
+      if (att.hello) this.control.adoptLink(att.id, link, att.warm ?? {}, { workload: att.workload });
       return link;
     }
 
@@ -343,7 +343,8 @@ export function teamControlClass(cfg: TeamConfig = {}) {
       if (att.k === "m") {
         const link = this.linkOf(ws, att);
         const msg = parse<FromMachine>(raw);
-        if (msg.op === "hello" || msg.op === "warm") ws.serializeAttachment({ ...att, hello: true, warm: msg.warm } satisfies MachineAtt);
+        if (msg.op === "hello") ws.serializeAttachment({ ...att, hello: true, warm: msg.warm, ...(msg.workload ? { workload: true } : {}) } satisfies MachineAtt);
+        else if (msg.op === "warm") ws.serializeAttachment({ ...att, hello: true, warm: msg.warm } satisfies MachineAtt);
         this.control.onMachineMessage(att.id, link, msg);
       } else {
         const sub = this.subOf(ws, att);

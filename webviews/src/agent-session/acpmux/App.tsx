@@ -11163,8 +11163,21 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   );
   /// The Cloud v2 chat on screen, once it has its thread (before that a start, not a wake, is what it waits for).
   const cloudV2TypingChat = useRef<string | undefined>(undefined);
-  cloudV2TypingChat.current =
+  const cloudV2ShownChat =
     isCloudV2Chat(snapshot.summary) && snapshot.summary?.cloudV2?.machineId ? snapshot.sessionId : undefined;
+  cloudV2TypingChat.current = cloudV2ShownChat;
+  useEffect(() => {
+    const shown = () => {
+      if (document.visibilityState === "visible") cloudV2TypeWake.shown(cloudV2TypingChat.current);
+    };
+    shown();
+    window.addEventListener("focus", shown);
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      window.removeEventListener("focus", shown);
+      document.removeEventListener("visibilitychange", shown);
+    };
+  }, [cloudV2TypeWake, cloudV2ShownChat]);
   const onCloudTyping = useCallback(
     (text: string, sessionId?: string) => {
       // Local chats share this callback for multiplayer typing; only a durable session has a typing

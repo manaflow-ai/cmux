@@ -30,6 +30,13 @@ const MARK = "cloud-ts-expires:";
 type Sshd = { port: number; mode: "private" | "system"; keysFile: string; hostKey: string; proc?: ReturnType<typeof Bun.spawn> };
 let sshd: Promise<Sshd> | null = null;
 let sshdProc: ReturnType<typeof Bun.spawn> | null = null;
+let sshdListenPort: number | undefined;
+
+/** Loopback port of this agent's sshd (excluded from user dev-server listening ports). */
+export function sshdPort(): number | undefined {
+  const sys = Number(process.env.CLOUD_TS_SSH_PORT ?? 0);
+  return sshdListenPort ?? (sys > 0 ? sys : undefined);
+}
 
 function freePort(): Promise<number> {
   return new Promise((res, rej) => {
@@ -125,6 +132,7 @@ async function startSshd(api: MachineApi): Promise<Sshd> {
   sshdProc = proc;
   for (let i = 0; i < 100; i++) {
     if (await canConnect(port)) {
+      sshdListenPort = port;
       const hostKey = readFileSync(`${hostKeyFile}.pub`, "utf8").trim().split(" ").slice(0, 2).join(" ");
       return { port, mode: "private", keysFile, hostKey, proc };
     }
@@ -397,6 +405,7 @@ export const netExt: MachineExt = {
   handleBin: (payload) => streams.feed(payload),
   shutdown() {
     streams.closeAll();
+    sshdListenPort = undefined;
     sshdProc?.kill();
   },
 };
