@@ -166,6 +166,8 @@ impl Bench {
         }
         if tail_first {
             command.args(["--history-later", "4"]);
+        } else {
+            command.args(["--history-later", "0"]);
         }
         let load = duress.then(Load::start);
         let started = Instant::now();
