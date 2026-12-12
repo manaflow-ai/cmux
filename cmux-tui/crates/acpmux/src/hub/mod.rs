@@ -65,6 +65,8 @@ mod bg_registry;
 mod bg_tasks;
 pub(crate) mod book_tee;
 mod bookmarks;
+#[cfg(test)]
+mod row_cost_tests;
 mod bounded;
 mod bridge;
 mod btw;
