@@ -617,7 +617,8 @@ got = leave_in_slot([NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=25, calls
 if got != ("superseded=false", ""):
     failures.append(f"with PREBUILT_APP=1, a run that already compiled off-signer must sign and publish instead of yielding, got {got!r}")
 
-if failures:
-    print("FAIL: nightly-next push slot at nightly-next-one\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next push slot at nightly-next-one")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next push slot at nightly-next-one\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next push slot at nightly-next-one")
