@@ -140,7 +140,7 @@ class WiringTest(unittest.TestCase):
                        "scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"):
             self.assertIn("github-release-download.sh", (ROOT / script).read_text(), script)
 
-    def test_every_step_that_downloads_from_github_passes_the_token(self) -> None:
+    def test_every_step_that_downloads_passes_the_token(self) -> None:
         wanted = {"helper-build.sh": "GH_DOWNLOAD_TOKEN", "helper-source-archive.sh": "GH_DOWNLOAD_TOKEN",
                   "ensure-gh.sh": "GH_PIN_TOKEN", "verify-final-dmg-bundle-size-budget.sh": "GH_DOWNLOAD_TOKEN"}
         seen = {name: 0 for name in wanted}
@@ -148,12 +148,8 @@ class WiringTest(unittest.TestCase):
             for step in job.get("steps") or []:
                 for name, env in wanted.items():
                     if f"nightly-steps/{name}" in str(step.get("run") or ""):
-                        step_env = step.get("env") or {}
-                        if name == "verify-final-dmg-bundle-size-budget.sh" and step_env.get("BUNDLE_SIZE_PUBLISHED_FEED"):
-                            self.assertNotIn(env, step_env)
-                            continue
                         seen[name] += 1
-                        self.assertEqual(step_env.get(env), "${{ github.token }}", step.get("name"))
+                        self.assertEqual((step.get("env") or {}).get(env), "${{ github.token }}", step.get("name"))
         self.assertTrue(all(seen.values()), seen)
 
 

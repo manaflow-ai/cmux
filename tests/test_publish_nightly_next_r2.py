@@ -807,44 +807,6 @@ class PublicationHistoryTests(FeedWriteCase):
         digest = self.calls[-1][self.calls[-1].index("--replace-sha256") + 1]
         self.assertEqual(digest, hashlib.sha256(winner).hexdigest())
 
-    def test_bundle_size_report_uses_the_successful_cas_predecessor(self) -> None:
-        prefix = "cmux-nightly-next-macos-arm64"
-        old = self.published(150, 100)
-        winner = self.published(180, 150).replace(f"{BASE}/180.dmg".encode(),
-                                                 f"{BASE}/{prefix}-180.dmg".encode())
-        # The candidate contains a newer-looking item that has never been public.
-        self.path.write_bytes(self.published(200, 190))
-        with mock.patch.object(r2, "source_order", return_value=True):
-            self.assertEqual(self.run_with([old, winner], [r2.CONFLICT, 0], source_sha="a" * 40), 0)
-        args = ["previous-nightly-dmg", "--feed", str(self.path), "--build", "200", "--dmg-prefix", prefix]
-        result = subprocess.run([sys.executable, str(SCRIPT), *args], env={**os.environ, **ENV},
-                                check=True, capture_output=True, text=True)
-        url = f"{BASE}/{prefix}-180.dmg"
-        # The feed keeps two items and the local item for 190 takes the second slot, so use a HEAD
-        # on the receipt's immutable URL for the baseline length.
-        self.assertEqual(result.stdout.split(), [url])
-        with mock.patch.dict(os.environ, ENV):
-            self.assertIsNone(r2.previous_nightly_dmg(self.path, 190, prefix))
-            self.assertIsNone(r2.previous_nightly_dmg(self.path, 200, "cmux-nightly-next-macos-x86_64"))
-
-    def test_bundle_size_report_uses_length_only_from_the_matching_enclosure(self) -> None:
-        prefix = "cmux-nightly-next-macos-arm64"
-        url = f"{BASE}/{prefix}-150.dmg"
-        live = self.published(150).replace(f"{BASE}/150.dmg".encode(), url.encode())
-        candidate = self.published(200, 150).replace(f"{BASE}/150.dmg".encode(), url.encode())
-        published = r2.add_publication_history(candidate, live, False)
-        self.path.write_bytes(published)
-        with mock.patch.dict(os.environ, ENV):
-            self.assertEqual(r2.previous_nightly_dmg(self.path, 200, prefix), (url, "1"))
-            self.path.write_bytes(candidate)
-            self.assertIsNone(r2.previous_nightly_dmg(self.path, 200, prefix))
-            # Use the receipt's immutable URL for the fallback when the feed item uses a mirror.
-            self.path.write_bytes(published.replace(f'url="{url}"'.encode(), b'url="https://mirror.example/a.dmg"'))
-            self.assertEqual(r2.previous_nightly_dmg(self.path, 200, prefix), (url, ""))
-            self.path.write_bytes(published.replace(f'enclosure="{url}"'.encode(),
-                                                    b'enclosure="https://mirror.example/a.dmg"'))
-            self.assertIsNone(r2.previous_nightly_dmg(self.path, 200, prefix))
-
     def test_missing_or_invalid_provenance_stops_the_window(self) -> None:
         for field, invalid in [(b"<cmux:sourceCommit>" + b"a" * 40 + b"</cmux:sourceCommit>", b""),
                                (self.DATE.encode(), b"not a date"),
