@@ -69,8 +69,16 @@ NS_JOBS: dict[str, tuple[str, ...]] = {
 NS_GATE_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*github\.run_attempt == 1 "
                             r"&& 'cmux-need-gate' \|\| 'nscloud-ubuntu-24\.04-amd64-\d+x\d+'\s*}}\s*$")
 NS_GATE_JOBS: dict[str, tuple[str, ...]] = {
-    "cmux-next-fast-gates.yml": ("resolve", "post"),
-    "pr-router.yml": ("route", "land-tier-status", "ios-fast-status", "ui-proof-status"),
+    "cmux-next-fast-gates.yml": ("resolve",),
+    "pr-router.yml": ("route",),
+}
+
+# Secret-holding gate and status jobs that cmux#79871 moved to owned runners only (tests/test_secret_jobs_owned_only_overflow.py):
+# attempt 1 asks the gate label, every attempt ends on our own cmux-linux; no switch variable and no vendor label.
+OWNED_GATE_TAIL = re.compile(r"\|\|\s*(?:github\.run_attempt == 1 && 'cmux-need-gate' \|\|\s*)?'cmux-linux'\s*}}\s*$")
+OWNED_GATE_JOBS: dict[str, tuple[str, ...]] = {
+    "cmux-next-fast-gates.yml": ("post",),
+    "pr-router.yml": ("land-tier-status", "ios-fast-status", "ui-proof-status"),
 }
 
 
@@ -147,8 +155,20 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
                     self.assertRegex(runs_on, NS_GATE_SWITCH, f"{name}: job {job} must end its runs-on on the "
                                      "gate switch tail")
 
+    def test_owned_only_gate_jobs_end_on_an_owned_label(self) -> None:
+        for name, jobs in OWNED_GATE_JOBS.items():
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            for job in jobs:
+                with self.subTest(workflow=name, job=job):
+                    runs_on = job_runs_on(text, job)
+                    self.assertIsNotNone(runs_on, f"{name}: job {job} or its runs-on is gone; update OWNED_GATE_JOBS")
+                    self.assertRegex(runs_on, OWNED_GATE_TAIL, f"{name}: job {job} must end on owned cmux-linux")
+                    self.assertNotIn("CI_GATE_LINUX", runs_on)
+                    self.assertNotIn("CI_OVERFLOW_LINUX", runs_on)
+                    self.assertIsNone(NS_LITERAL.search(runs_on))
+
     def test_namespace_switch_is_read_only_where_listed(self) -> None:
-        listed = {(name, job) for table in (NS_JOBS, NS_GATE_JOBS, NS_RERUN_JOBS, NS_SMALL_JOBS) for name, jobs in table.items() for job in jobs}
+        listed = {(name, job) for table in (NS_JOBS, NS_GATE_JOBS, NS_RERUN_JOBS, OWNED_GATE_JOBS, NS_SMALL_JOBS) for name, jobs in table.items() for job in jobs}
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             text = path.read_text(encoding="utf-8")
             if "CI_GATE_LINUX" not in text:

@@ -41,10 +41,9 @@ export const HELD_RISE_QUIET_MS = 1200;
 
 /// The list as the stack's motion needs it: whether the view follows the latest row, and the reader's
 /// move of `delta` px made for them (listEngine.ts `moveBy`), which returns how far the view went.
-/// `slack`: the empty room the list keeps under its latest turn that a change of the stack eats before
-/// any row moves (TanStackTranscript.tsx `sendTopRoom`: the sent turn owns a view of height). Over it
-/// the composer grows into empty room and no row moves at all.
-export type DockMotionView = { follows: () => boolean; moveBy: (delta: number) => number; slack?: () => number };
+/// `floor`: the empty room the list keeps under a sent turn (TanStackTranscript.tsx `sendTopRoom`); the
+/// stack's room is taken from it first, so a growth or shrink inside it moves no row.
+export type DockMotionView = { follows: () => boolean; moveBy: (delta: number) => number; floor?: () => number };
 
 /// The stack's motion as the measure reads it. `resized`: the stack's observer heard of a resize.
 /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink), 0 once it rests.
@@ -148,15 +147,26 @@ export function watchDockMotion(
   };
   const asksFolding = () => dock.querySelector(":scope > .acpmux-asks-stack [data-fold-clip]") !== null;
   let waited = 0;
+  /// Growth events heard, so a wait for one knows whether it came.
+  let growths = 0;
+  /// A growth whose field still moves; a landed one (its room still deferred) claims no new edit.
+  const growthMoving = () =>
+    !!growth && growth.field.isConnected && growth.field.getAnimations().includes(growth.detail.animation);
   const resized = () => {
     // An edit's growth is still to start: its event takes this change, on the field's curve. One no
-    // growth claims by the next frame is taken then.
-    if (!growth && growthPendingIn(dock)) {
-      if (!waited)
+    // growth claims by the next frame is taken then. A growth that already landed (its room waiting
+    // for the idle lane) is not this edit's: taken here, the room read the field at its new line's
+    // height, the rows glided there, and the growth's event then rode them up by the same line again,
+    // a line over the composer until a later glide brought them back (the transcript bounce under
+    // load; Leo, 2026-12-12: "the transcript keeps bouncing... esp at high load").
+    if (growthPendingIn(dock) && !growthMoving()) {
+      if (!waited) {
+        const heard = growths;
         waited = requestAnimationFrame(() => {
           waited = 0;
-          if (!growth) resized();
+          if (growths === heard) resized();
         });
+      }
       return;
     }
     if (!held) rise?.update();
@@ -179,6 +189,8 @@ export function watchDockMotion(
         return;
       }
     }
+    // A field that changed height with no motion of its own while its room waited: the room goes in now
+    // and the rows move with it in this frame, as the field did. Landing never starts a glide (one clock).
     takeRoom();
     if (!rows || growth || own || asksFolding()) return measure(toGrow());
     const top = drawnAt(rows);
@@ -220,7 +232,8 @@ export function watchDockMotion(
     // the field grows, or not at all: a rise of the whole growth drew the rows up with the field and
     // then glided them back down, two motions for one edit (Leo, 2026-12-12: "the layout moves as one,
     // not multiple motions"). The room is taken now instead, and the rows move only by what it moved.
-    if ((list.slack?.() ?? 0) > 0.5) return false;
+    // A sent turn's floor takes it the same way (chat-flow-shift-budget `clear draft`).
+    if ((list.floor?.() ?? 0) > 0.5) return false;
     if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
     if (view.scrollHeight - view.clientHeight < Math.abs(rise) + 1) return false;
     const stack = dock.getBoundingClientRect();
@@ -233,6 +246,7 @@ export function watchDockMotion(
     // A send cleared the prompt: nothing here claims its shrink, so the field lands at once, and the
     // lines it gives back stay under the rows for the prompt's row (listStackRoom.ts `cleared`).
     if (detail.outside) return;
+    growths++;
     growth = { field: target, detail };
     // The last height can round to the preceding one. Finish the handoff even if the dock
     // has no further resize. Ignore callbacks from a superseded growth or an unmounted dock.

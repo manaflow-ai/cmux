@@ -1,3 +1,4 @@
+import { followDrawn, type DrawnFollower } from "../../../layout/motionOwner";
 /// The prompt field's growth motion, told to what moves with it (fieldGrowth.ts). Dispatched on the
 /// field (`.acpmux-md-field`), bubbling, in the edit's own task as the motion starts or retargets.
 /// The transcript reserves the final height once. Both dock observers derive the row offset
@@ -38,7 +39,8 @@ export type FieldGrowthDetail = {
   /// The height the field lands on (px); its drawn height minus this is what the stack has yet to grow.
   to: number;
   /// The motion's curve as progress points from 0 to 1, run linearly over `duration` (the spring
-  /// arms); unset, a two-point move on `easing`.
+  /// arms); unset, a two-point move on `easing`. The owner's own: nothing that moves with the field
+  /// animates on it (a second clock, layout/motionOwner.ts); scripts/check-one-clock.ts counts reads.
   progress?: readonly number[];
   easing: string;
   duration: number;
@@ -52,10 +54,11 @@ export type FieldGrowthDetail = {
 
 export type FieldGrowthEvent = CustomEvent<FieldGrowthDetail>;
 
-/** The dock observer already runs before paint whenever the field changes height. Read that
- *  height there, so even a stalled frame or a retarget cannot advance the rows independently.
- *  Use transform for this offset alone. The reader's follow chase owns translate and can add
- *  its own offset. Neither the spring nor a timeline is an input to this calculation. */
+/** The transcript's rows follow the field's growth (layout/motionOwner.ts: one owner, one clock). The
+ *  dock observer runs after each frame's layout and before its paint whenever the field changes height;
+ *  `update` there reads the height the field draws and places the rows from it, on `transform` (the
+ *  reader's follow chase owns `translate`). Nothing here has a timing, curve or start of its own, so even a
+ *  stalled frame or a retarget cannot move the rows apart from the field. */
 export function followFieldHeight(
   rows: HTMLElement,
   field: HTMLElement,
@@ -63,23 +66,7 @@ export function followFieldHeight(
   start: number,
   end: number,
 ) {
-  const prior = rows.style.transform;
-  const suffix = prior && prior !== "none" ? ` ${prior}` : "";
-  let y = start;
-  const update = () => {
-    const height = field.getBoundingClientRect().height;
-    const progress = from === to ? 1 : (height - from) / (to - from);
-    y = start + (end - start) * progress;
-    rows.style.transform = `translateY(${y}px)${suffix}`;
-  };
-  update();
-  return {
-    update,
-    offset: () => y,
-    cancel() {
-      rows.style.transform = prior;
-    },
-  };
+  return followDrawn(rows, () => field.getBoundingClientRect().height, from, to, start, end);
 }
 
-export type FieldFollower = ReturnType<typeof followFieldHeight>;
+export type FieldFollower = DrawnFollower;

@@ -410,6 +410,14 @@ impl Engine {
                     report.merged.push(rel.to_owned());
                 }
             }
+            Merged::Conflict if merge::generated_index(rel) => {
+                // MEMORY.md and INDEX-all.md are regenerated from the notes on every host: a copy of
+                // ours beside it is only a new file to push, archive and pull everywhere (875 of them
+                // piled up in archive/ on one Mac). Theirs takes the name; the regenerate rebuilds it.
+                if self.write_local(rel, theirs, Some(&ours_sha))? {
+                    self.record(rel, their_version, theirs);
+                }
+            }
             Merged::Conflict => {
                 let side = merge::conflict_name(rel, &self.host, now_unix());
                 if !self.write_local(&side, ours, None)? {

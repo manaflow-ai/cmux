@@ -2019,13 +2019,20 @@ function TranscriptView({
     };
     // A typed edit's growth starts in the field's own observer (fieldGrowth.ts, deferred): told first in that round, the dock already holds the field at natural height. Taken here, rows glided on the fold's curve and led the field by 5 to 7 px (transcript-composer-grow-anchor). The growth event in the same round takes it on the field's curve instead; a change no growth claims by the next frame is taken then.
     let waitedForGrowth = 0;
+    /// Growth events heard, so a wait for one knows whether it came.
+    let growths = 0;
     const resized = () => {
-      if (!growth && growthPendingIn(dock)) {
-        if (!waitedForGrowth)
+      // A growth that already landed (its room still deferred, waiting for the idle lane) claims no new edit: taken here, the room read the field at the new line's height, the rows glided there, and the edit's growth then rode them up by the same line again, a line over the composer until a later glide brought them back (list/listDockMotion.ts; Leo, 2026-12-12: "the transcript keeps bouncing... esp at high load").
+      const growthMoving =
+        !!growth && growth.field.isConnected && growth.field.getAnimations().includes(growth.detail.animation);
+      if (growthPendingIn(dock) && !growthMoving) {
+        if (!waitedForGrowth) {
+          const heard = growths;
           waitedForGrowth = requestAnimationFrame(() => {
             waitedForGrowth = 0;
-            if (!growth) resized();
+            if (growths === heard) resized();
           });
+        }
         return;
       }
       fieldMove.current?.update();
@@ -2046,6 +2053,7 @@ function TranscriptView({
           return;
         }
       }
+      // A field that changed height with no motion of its own while its room waited: the room goes in now and the rows move with it in this frame, as the field did. Landing never starts a glide (one clock, layout/motionOwner.ts).
       takeRoom();
       if (!rows || growth || asksFolding() || ownClock) {
         take();
@@ -2141,6 +2149,7 @@ function TranscriptView({
         }
         detail.outside.claim();
       }
+      growths++;
       growth = { field: target, detail };
       // The last height can round to the preceding one. Finish the handoff even if the dock
       // has no further resize. Ignore callbacks from a superseded growth or an unmounted dock.

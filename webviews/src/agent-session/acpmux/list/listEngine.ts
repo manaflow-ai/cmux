@@ -753,7 +753,7 @@ export class ListEngine {
   }
 
   /// The blank room held under the rows now (a running turn's rows gave it back, or a part of the stack
-  /// left with a send): a change of the stack eats it before any row moves (listDockMotion.ts `slack`).
+  /// left with a send): a change of the stack eats it before any row moves (listDockMotion.ts `floor`).
   get blankUnder() {
     const current = this.current;
     if (!current) return 0;

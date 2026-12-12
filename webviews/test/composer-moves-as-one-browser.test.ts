@@ -171,11 +171,16 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
           }
           const pm = box.querySelector<HTMLElement>(".ProseMirror");
           if (pm) {
+            // What the draft holds this frame, to tell a second edit from a second motion of one.
+            frame["dbg.textLength"] = pm.textContent?.length ?? 0;
+            frame["dbg.breaks"] = pm.querySelectorAll("br").length;
             frame["dbg.textHeight"] = pm.getBoundingClientRect().height;
             frame["dbg.pmBottom"] = pm.getBoundingClientRect().bottom;
             frame["dbg.pmTop"] = pm.getBoundingClientRect().top;
           }
         }
+        const dock = document.querySelector<HTMLElement>(".acpmux-composer-dock, .acpmux-dock");
+        if (dock) frame["dbg.dockHeight"] = dock.getBoundingClientRect().height;
         frame["dbg.listScroll"] = scroller.scrollTop;
         frame["dbg.listScrollHeight"] = scroller.scrollHeight;
         const view = scroller.getBoundingClientRect();
