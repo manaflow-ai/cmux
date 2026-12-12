@@ -262,6 +262,22 @@ class ShimPace(unittest.TestCase):
         (slept,) = self.sleeps()
         self.assertTrue(59 <= slept <= 91, slept)
 
+    def test_a_spent_hour_far_from_its_reset_does_not_sleep(self) -> None:
+        # 10 minutes in, all 5000 used, the reset 50 minutes off: no wait makes the call succeed.
+        done = self.step("gh api repos/o/r/pulls/1", extra_env=self.pool(5000, 600))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "ok")
+        self.assertEqual(self.sleeps(), [])
+
+    def test_a_spent_hour_resetting_within_the_wait_sleeps_to_it(self) -> None:
+        # All 5000 used, the reset 60 s off: waiting for it is the call's only way through.
+        done = self.step("gh api repos/o/r/pulls/1", extra_env=self.pool(5000, 3540))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        slept = self.sleeps()
+        self.assertEqual(len(slept), 1)
+        self.assertGreater(slept[0], 0)
+        self.assertLessEqual(slept[0], 120)
+
     def test_on_pace_does_not_sleep(self) -> None:
         done = self.step("gh pr view 1", extra_env=self.pool(900, 600))
         self.assertEqual(done.returncode, 0, done.stderr)
