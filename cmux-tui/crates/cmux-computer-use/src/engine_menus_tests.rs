@@ -37,6 +37,7 @@ fn ctx(call: &str) -> CallContext {
         call_id: Some(call.into()),
         origin: OriginKind::Local,
         tag: None,
+        scope: None,
     }
 }
 

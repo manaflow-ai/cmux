@@ -24,6 +24,13 @@ pub const PROTOCOL: u32 = 1;
 pub const CAPABILITY: &str = "cmux-computer-use-v1";
 pub const MAX_LINE: usize = 32 << 20;
 
+/// The one app and window a remote Computer Use call may see or drive.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TargetScope {
+    pub app_id: String,
+    pub window_id: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct CallRequest {
     pub id: u64,
@@ -41,6 +48,8 @@ pub struct CallRequest {
     /// The agent cursor's tag (`CallContext::tag`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<TargetScope>,
 }
 
 /// `endpoint.json`, written 0600 by the host while the worker serves.

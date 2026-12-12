@@ -61,6 +61,7 @@ pub struct CallContext {
     /// The agent cursor's tag: the agent's `cursor_tag`, else its cmux workspace name; None
     /// shows none (`computerUse.cursorTag` decides when it shows).
     pub tag: Option<String>,
+    pub scope: Option<crate::wire::TargetScope>,
 }
 
 /// The `_meta` key of an MCP text block that holds a look's outline, and
@@ -426,6 +427,9 @@ impl Engine {
         if self.stops.is_stopped(&ctx.session) {
             return self.refuse_stopped(ctx, tool, name);
         }
+        if let Err(out) = self.enforce_scope(ctx, name, args) {
+            return out;
+        }
         // A window named by its title or app instead of its id: the id, so
         // the agent needs no list_windows turn first (engine_window_name.rs).
         let named;
@@ -740,6 +744,9 @@ impl Engine {
                 let apps = self.desktop.list_apps().map_err(|e| ToolOutput::desktop(&e))?;
                 let apps: Vec<Value> = apps
                     .into_iter()
+                    .filter(|a| ctx.scope.as_ref().is_none_or(|scope| {
+                        a.id.eq_ignore_ascii_case(&scope.app_id)
+                    }))
                     .map(|a| {
                         let t = TargetApp { id: a.id.clone(), name: a.name.clone() };
                         let mut v = serde_json::to_value(&a).unwrap_or(Value::Null);
@@ -757,6 +764,7 @@ impl Engine {
                 let filter = args_str(args, "app_id");
                 let list = self.window_list(&config, |w| {
                     filter.is_none_or(|f| w.app_id.eq_ignore_ascii_case(f))
+                        && ctx.scope.as_ref().is_none_or(|scope| w.id == scope.window_id)
                 })?;
                 Ok((ToolOutput::ok(json!({"windows": list})), None))
             }
@@ -1036,6 +1044,64 @@ impl Engine {
                 "pid": std::process::id(),
             },
         }))
+    }
+
+    fn enforce_scope(
+        &self,
+        ctx: &CallContext,
+        name: &str,
+        args: &Value,
+    ) -> Result<(), ToolOutput> {
+        let Some(scope) = ctx.scope.as_ref() else { return Ok(()) };
+        let window = self
+            .desktop
+            .window(&scope.window_id)
+            .map_err(|e| ToolOutput::desktop(&e))?
+            .ok_or_else(|| {
+                ToolOutput::error(
+                    "target_not_found",
+                    format!("scoped window {:?} is not available", scope.window_id),
+                )
+            })?;
+        if !window.app_id.eq_ignore_ascii_case(&scope.app_id) {
+            return Err(ToolOutput::error(
+                "target_not_found",
+                format!(
+                    "scoped window {:?} now belongs to another app",
+                    scope.window_id
+                ),
+            ));
+        }
+        if matches!(name, "status" | "list_apps" | "list_windows" | "list_machines" | "batch") {
+            if name == "list_windows"
+                && args_str(args, "app_id").is_some_and(|app| !app.eq_ignore_ascii_case(&scope.app_id))
+            {
+                return Err(ToolOutput::error(
+                    "target_not_found",
+                    "the requested app is outside the remote Computer Use scope",
+                ));
+            }
+            return Ok(());
+        }
+        if matches!(name, "list_displays" | "record" | "request_permission") {
+            return Err(ToolOutput::error(
+                "computer_use_remote_denied",
+                "this remote Computer Use call is scoped to one window",
+            ));
+        }
+        let Some(window_id) = args_str(args, "window_id") else {
+            return Err(ToolOutput::error(
+                "computer_use_remote_denied",
+                "this remote Computer Use call must name its scoped window",
+            ));
+        };
+        if window_id != scope.window_id {
+            return Err(ToolOutput::error(
+                "target_not_found",
+                "the requested window is outside the remote Computer Use scope",
+            ));
+        }
+        Ok(())
     }
 
     /// Protected, denied, or answered Never: hidden from listings and painted

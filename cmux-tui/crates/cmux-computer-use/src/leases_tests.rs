@@ -99,6 +99,7 @@ fn a_second_session_is_refused_on_the_first_ones_window_in_the_engine() {
         call_id: None,
         origin: Origin::Local,
         tag: None,
+        scope: None,
     };
     let click = json!({"window_id": "1", "element_id": "e1", "observe": false});
     let first = e.call(&ctx("a"), "click", &click);

@@ -37,6 +37,7 @@
 use std::sync::Arc;
 
 use cmux_computer_use::tools;
+use cmux_computer_use::wire::TargetScope;
 use serde_json::{Value, json};
 
 use super::conn_auth::ConnAuth;
@@ -119,6 +120,7 @@ pub(super) struct CallParams {
     pub call_id: String,
     /// The agent cursor's tag on the calling machine (`CallContext::tag`), empty for none.
     pub tag: String,
+    pub scope: Option<TargetScope>,
 }
 
 pub(super) fn parse(params: &Value) -> Result<CallParams, RpcError> {
@@ -160,6 +162,29 @@ pub(super) fn parse(params: &Value) -> Result<CallParams, RpcError> {
     if session.is_empty() || call_id.is_empty() {
         return Err(refused("invalid_arguments", "session and call_id are required"));
     }
+    let scope = match params.get("scope") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(map)) => {
+            let field = |key: &str| {
+                map.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+            };
+            let app_id = field("app_id").ok_or_else(|| {
+                refused("invalid_arguments", "scope.app_id is required")
+            })?;
+            let window_id = field("window_id").ok_or_else(|| {
+                refused("invalid_arguments", "scope.window_id is required")
+            })?;
+            if app_id.len() > 256
+                || window_id.len() > 256
+                || app_id.chars().any(char::is_control)
+                || window_id.chars().any(char::is_control)
+            {
+                return Err(refused("invalid_arguments", "scope is not valid"));
+            }
+            Some(TargetScope { app_id: app_id.to_owned(), window_id: window_id.to_owned() })
+        }
+        Some(_) => return Err(refused("invalid_arguments", "scope must be an object")),
+    };
     Ok(CallParams {
         machine,
         name,
@@ -168,6 +193,7 @@ pub(super) fn parse(params: &Value) -> Result<CallParams, RpcError> {
         label: text("label", 120)?,
         call_id,
         tag: text("tag", 240)?,
+        scope,
     })
 }
 
@@ -210,14 +236,18 @@ pub(super) fn onward(call: &CallParams) -> Value {
     } else {
         format!("{ONWARD_SESSION_PREFIX}{}", call.session)
     };
-    json!({
+    let mut onward = json!({
         "name": call.name,
         "arguments": call.arguments,
         "session": session,
         "label": call.label,
         "call_id": call.call_id,
         "tag": call.tag,
-    })
+    });
+    if let Some(scope) = &call.scope {
+        onward["scope"] = serde_json::to_value(scope).unwrap_or(Value::Null);
+    }
+    onward
 }
 
 /// `_acpmux/computer_use_call`.
@@ -314,7 +344,9 @@ async fn run_here(
         format!("{} on {machine}", call.label)
     };
     let outcome = tokio::task::spawn_blocking(move || {
-        let caller = Caller::new(SocketDaemon::from_env(), session, label).with_origin(origin);
+        let caller = Caller::new(SocketDaemon::from_env(), session, label)
+            .with_origin(origin)
+            .with_scope(call.scope.clone());
         caller.set_cursor_tag(&call.tag);
         caller.call(&call.name, &call.arguments, &call.call_id)
     })

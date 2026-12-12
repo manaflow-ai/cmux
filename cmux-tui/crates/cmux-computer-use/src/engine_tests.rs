@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::*;
 use crate::desktop::fake::{Event, FakeDesktop};
 use crate::policy::Mode;
+use crate::wire::TargetScope;
 
 struct Recorder(Mutex<Vec<CursorEvent>>);
 impl CursorSink for Recorder {
@@ -46,6 +47,7 @@ fn ctx(call: Option<&str>) -> CallContext {
         call_id: call.map(str::to_string),
         origin: OriginKind::Local,
         tag: None,
+        scope: None,
     }
 }
 
@@ -72,6 +74,48 @@ fn click_maps_screenshot_pixels_to_desktop_points() {
     assert!(!out.is_error, "{:?}", out.body);
     let Event::Click { point: Some(p), .. } = &d.events()[0] else { panic!("{:?}", d.events()) };
     assert!((p.x - (100.0 + 1456.0 * k)).abs() < 1e-6 && (p.y - (100.0 + 728.0 * k)).abs() < 1e-6);
+}
+
+#[test]
+fn a_scoped_call_cannot_discover_or_drive_outside_its_window() {
+    let d = Arc::new(FakeDesktop::standard());
+    let e = engine(d.clone(), PolicyConfig::default());
+    let scoped = CallContext {
+        scope: Some(TargetScope {
+            app_id: "com.apple.Safari".into(),
+            window_id: "1".into(),
+        }),
+        ..ctx(None)
+    };
+
+    let windows = e.call(&scoped, "list_windows", &json!({}));
+    assert_eq!(windows.body["windows"].as_array().unwrap().len(), 1);
+    assert_eq!(windows.body["windows"][0]["window_id"], "1");
+    let apps = e.call(&scoped, "list_apps", &json!({}));
+    assert_eq!(apps.body["apps"].as_array().unwrap().len(), 1);
+    assert_eq!(apps.body["apps"][0]["id"], "com.apple.Safari");
+
+    let outside = e.call(&scoped, "click", &json!({"window_id": "2", "element_id": "e1"}));
+    assert_eq!(outside.code.as_deref(), Some("target_not_found"));
+    let display = e.call(&scoped, "screenshot", &json!({}));
+    assert_eq!(display.code.as_deref(), Some("computer_use_remote_denied"));
+    let record = e.call(&scoped, "record", &json!({"seconds": 1}));
+    assert_eq!(record.code.as_deref(), Some("computer_use_remote_denied"));
+    assert!(d.events().is_empty());
+}
+
+#[test]
+fn a_scoped_window_must_still_belong_to_the_scoped_app() {
+    let e = engine(Arc::new(FakeDesktop::standard()), PolicyConfig::default());
+    let scoped = CallContext {
+        scope: Some(TargetScope {
+            app_id: "com.1password.1password".into(),
+            window_id: "1".into(),
+        }),
+        ..ctx(None)
+    };
+    let out = e.call(&scoped, "list_windows", &json!({}));
+    assert_eq!(out.code.as_deref(), Some("target_not_found"));
 }
 
 #[test]
