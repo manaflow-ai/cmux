@@ -133,6 +133,10 @@ jobs:
       run_direct_pushes: true
 
   plan:
+    # The pool tokens and the cmux-bot App key serve the push lookup only (its steps run on push): a push names the
+    # routing environment, as cmux-next.yml's routing jobs do, and a pull request or dispatch names none
+    # (tests/test_supplychain_security.py).
+    environment: ${{ github.event_name == 'push' && 'ci-routing-agent' || '' }}
     name: does the machine channel need this commit
     # A pull request's router already answered (inputs.build): no runner here.
     needs: [ci-infra-overlay, postmerge-batch]
