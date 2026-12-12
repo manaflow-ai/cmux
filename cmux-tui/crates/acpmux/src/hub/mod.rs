@@ -114,11 +114,11 @@ mod credentials;
 mod cursor_ext;
 pub(crate) mod dead_letters;
 pub(crate) mod desktop_bridge;
-mod live_chat;
 mod digest;
 pub(crate) mod dispatch;
 pub(crate) mod draft_attachments;
 mod drafts;
+mod live_chat;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
 #[cfg_attr(not(test), allow(dead_code))]
