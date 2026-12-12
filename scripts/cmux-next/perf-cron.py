@@ -423,9 +423,9 @@ PARTS = [
                  "scripts/measure/graceful-swap-fleet.sh", "scripts/measure/graceful-swap.py",
                  "webviews/dev-server/hotSwapTiming.ts",
                  *[f"scripts/cmux-next/{m}" for m in (
-                     "bench_launch.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py",
-                     "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py", "tag_teardown.py",
-                     "thread_wakes.py", "vmmap_regions.py")]]},
+                     "bench_launch.py", "bench_memory.py", "build_names.py", "chat_renderer_crash.py",
+                     "diff_tab_cells.py", "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py",
+                     "tag_teardown.py", "thread_wakes.py", "vmmap_regions.py")]]},
     # Goal infinite-tabs-flat: the app with 500 browser tabs, 200 workspaces and 100 chats, all but the front workspace
     # hibernated, over the same app empty (scripts/measure/infinite-tabs-cron.py over bench_infinite_tabs.py;
     # infinite_tabs.mac.*, report-only). NOW's infinite_tabs_memory_vs_empty_mac came only from a person's
