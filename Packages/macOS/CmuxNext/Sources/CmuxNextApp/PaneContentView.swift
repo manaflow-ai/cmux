@@ -422,7 +422,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
 // A terminal or page edge inside the titlebar band never moves the window; the strip, hit before this view, answers for its own empty space and the row's.
 extension PaneContentView: TitlebarPressDeciding {
     func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress { TabRowSpace(strip: stripView, pane: self).press(atWindowPoint: windowPoint) }
-    override func menu(for event: NSEvent) -> NSMenu? { TabRowSpace(strip: stripView, pane: self).menu(for: event) ?? super.menu(for: event) }
+    override func menu(for event: NSEvent) -> NSMenu? { NSMenu.withoutSystemItems(TabRowSpace(strip: stripView, pane: self).menu(for: event) ?? super.menu(for: event)) }
 }
 
 /// Tab switch timeline marks (cx-asb1): wall-clock ms, so a bench can line
