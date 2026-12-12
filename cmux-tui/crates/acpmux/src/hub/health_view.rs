@@ -331,7 +331,7 @@ impl Hub {
         }
         self.move_to_installed(&changed);
         let hub = self.clone();
-        tokio::spawn(async move {
+        self.scope.spawn_named("version-change-live-models", async move {
             hub.probe_live_models(false, Some(changed)).await;
         });
     }
