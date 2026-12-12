@@ -508,6 +508,43 @@ import Testing
         #expect(!afterLogout.contains { $0["id"]?.stringValue == "\(provider)-native-login" })
     }
 
+    @Test func grokDeviceReportsMissingCLIWithoutOpeningABrowser() async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.claudeLoginStart.rawValue] = .failure(
+                AcpmuxRPCError(code: -32602, name: "cli_missing", message: "missing CLI")
+            )
+        }
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectChatGPTDevice", "provider": "grok", "openBrowser": true], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(opened.urls.isEmpty)
+        #expect(models.state["chatgptDevice"] == ["phase": "failed", "error": "not_installed"])
+    }
+
+    @Test func grokDeviceApprovalUsesTheNativeLoginAndRefreshesModels() async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.claudeLoginStart.rawValue] = .success(Data(
+                #"{"loginId":"native-attempt","userCode":"TEST-1234","url":"https://accounts.x.ai/oauth2/device?user_code=TEST-1234","expiresAtMs":4102444800000}"#.utf8
+            ))
+            $0[AcpmuxHarnessMethod.claudeLoginFinish.rawValue] = .success(Data(#"{"agent":"grok","signedIn":true}"#.utf8))
+        }
+        daemon.nativeProvider.withLock { $0 = "grok" }
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectChatGPTDevice", "provider": "grok", "openBrowser": true], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(opened.urls.first?.host == "accounts.x.ai")
+        #expect(models.state["chatgptDevice"] == ["phase": "connected", "id": "grok-native-login"])
+        #expect(models.connections.contains { $0["id"] == "grok-native-login" })
+        #expect(daemon.calls.withLock { Array($0.prefix(2)) } == [
+            Call(method: "_acpmux/agent_login/start", params: ["agent": "grok"]),
+            Call(method: "_acpmux/agent_login/finish", params: ["loginId": "native-attempt"])
+        ])
+    }
+
     @Test func deviceReauthenticationReportsItsTargetWithTheChallenge() async throws {
         let daemon = Daemon()
         daemon.signedInPlan.withLock { $0 = true }
