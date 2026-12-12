@@ -91,6 +91,11 @@ fn enrich_route_view(
         routes::RouteKind::ChatgptPlan => {
             if let Some(meta) = crate::chatgpt::store::metadata(state, &route.id) {
                 obj.insert("signedIn".into(), json!(meta.signed_in()));
+                if let Some(account_key) =
+                    super::accounts::account_key(meta.email.as_deref(), meta.workspace.as_deref())
+                {
+                    obj.insert("accountKey".into(), json!(account_key));
+                }
                 if let Some(email) = meta.email {
                     obj.insert("email".into(), json!(email));
                 }
@@ -430,6 +435,27 @@ mod tests {
         .unwrap();
         routes::add(Some(&dir), "claude-work", &work_file, false).unwrap();
 
+        let chatgpt_file = routes::file_from_json(&json!({
+            "kind": "chatgpt-plan",
+            "families": ["codex"],
+            "name": "ChatGPT Work",
+        }))
+        .unwrap();
+        routes::add(Some(&dir), "chatgpt-work", &chatgpt_file, false).unwrap();
+        crate::chatgpt::store::write(
+            &state,
+            "chatgpt-work",
+            &crate::chatgpt::store::Record {
+                client_id: crate::chatgpt::CODEX_CLIENT_ID.into(),
+                sub: "fixture-user".into(),
+                email: Some("Austin@cmux.dev".into()),
+                workspace: Some("workspace-team".into()),
+                refresh_token: "fixture-refresh".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
         let reply = list_response(Some(&dir), &state, None);
         let listed = reply["routes"].as_array().unwrap();
         assert!(!listed.iter().any(|r| r["id"] == routes::CODEX_LOGIN_ROUTE_ID), "{reply}");
@@ -438,6 +464,8 @@ mod tests {
         assert_eq!(work["enabled"], true);
         assert_eq!(work["signedIn"], true);
         assert_eq!(work["email"], "work@cmux.dev");
+        let chatgpt = listed.iter().find(|r| r["id"] == "chatgpt-work").expect("chatgpt-work");
+        assert_eq!(chatgpt["accountKey"], "austin@cmux.dev/workspace-team", "{reply}");
         assert_eq!(reply["builtins"]["codex"]["enabled"], false);
         assert!(reply["builtins"]["claude"]["enabled"].is_boolean());
     }

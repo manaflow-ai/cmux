@@ -311,6 +311,7 @@ export type PickerAccountCandidate =
       signedIn: boolean;
       enabled: boolean;
       plan?: string;
+      accountKey?: string;
       org?: string;
     }
   | {
@@ -324,6 +325,13 @@ export type PickerAccountCandidate =
     };
 
 export type MergedPickerAccountGroup = MergedAccountGroup<PickerAccountCandidate>;
+
+/// A stable React/list key for one visible account row. Route ids are sorted so the key survives
+/// a primary-member change, and JSON encoding keeps ids containing punctuation unambiguous.
+export function pickerAccountGroupKey(group: MergedPickerAccountGroup): string {
+  const memberIds = group.members.map((member) => member.routeId ?? "login").sort();
+  return `account:${JSON.stringify(memberIds)}`;
+}
 
 /// Eligible route choices shown as accounts in the model picker.
 export function eligibleChatAccounts(list: ChatAccountList | undefined): ChatAccount[] {
@@ -376,6 +384,7 @@ export function mergePickerAccounts({
       signedIn: resolvedBuiltinSignedIn,
       enabled: resolvedBuiltinEnabled,
       ...(builtinMeta?.plan ? { plan: builtinMeta.plan } : {}),
+      ...(builtinMeta?.accountKey ? { accountKey: builtinMeta.accountKey } : {}),
       ...(builtinMeta?.org ? { org: builtinMeta.org } : {}),
     };
     entries.push({

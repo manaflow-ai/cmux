@@ -49,6 +49,7 @@ import {
 } from "./sessionAuth";
 import {
   signInName,
+  pickerAccountGroupKey,
   useChatAccounts,
   type ChatAccount,
   mergePickerAccounts,
@@ -1877,15 +1878,6 @@ function Columns({
   // The shown harness's other merged accounts (email-deduplicated so duplicate CLI + subscription
   // rows collapse into one row backed by the healthiest working method).
   const workspaceOrGlobal = accounts.list?.scope === "workspace" || accounts.list?.scope === "global";
-  // One key per group, whichever member a pick uses, so the active row and the same row before the
-  // pick keep one place in the frozen order. Named by every member, never by the email alone: one
-  // email can be two accounts (a personal and a Team org), and two rows of one key drew the active
-  // row twice, so the other account had no row to pick (Austin, 2026-12-11).
-  const groupKey = (group: MergedPickerAccountGroup) =>
-    `account:${group.members
-      .map((member) => member.routeId ?? "login")
-      .sort()
-      .join(",")}`;
   const others: Other[] =
     showAccountsForOwner && accounts.list
       ? mergedGroups
@@ -1898,7 +1890,7 @@ function Columns({
                   group.primary)
                 : group.primary;
             const disabled = workspaceOrGlobal && pickMember.routeId === null;
-            const key = groupKey(group);
+            const key = pickerAccountGroupKey(group);
             return {
               key,
               face: info.face,
@@ -1912,7 +1904,7 @@ function Columns({
       : [];
   // The rows keep the order they had when the menu opened: a pick moves only the check, and the
   // picked account goes first the next time the menu opens.
-  const activeKey = activeGroup ? groupKey(activeGroup) : "active";
+  const activeKey = activeGroup ? pickerAccountGroupKey(activeGroup) : "active";
   const rowOrder = useRef<{ family?: string; keys: string[] } | undefined>(undefined);
   if (!open || rowOrder.current?.family !== addFamily) rowOrder.current = undefined;
   if (open && !rowOrder.current && showAccountsForOwner && accounts.list)
