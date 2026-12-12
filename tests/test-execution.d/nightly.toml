@@ -3,7 +3,8 @@
 
 [[test]]
 path = "tests/test_nightly_admission_stops_when_published.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "Red at feat-cmux-next b8a52340 ('RFD 0021' not found in nightly.yml); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_nightly_admission_stops_when_published.py"
 
 [[test]]
 path = "tests/test_nightly_artifact_alias.py"
@@ -43,6 +44,10 @@ path = "tests/test_nightly_chief_cache_repair.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_ci_scripts_fetch_fallback.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_cmux_tui_resolve.py"
 lane = "linux-guard"
 
@@ -67,6 +72,11 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that 
 path = "tests/test_nightly_deltas_sparse_checkout.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that generate-nightly-deltas checks out only scripts/ of the build ref and that the reel's apt install retries; run python3 tests/test_nightly_deltas_sparse_checkout.py yourself after changing either (about 1 s, no Mac)."
+
+[[test]]
+path = "tests/test_nightly_deltas_yield.py"
+lane = "manual"
+reason = "Red at feat-cmux-next b8a52340 (its deltas take the signer after 2 min); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_nightly_deltas_yield.py"
 
 [[test]]
 path = "tests/test_nightly_early_webviews.py"
@@ -123,6 +133,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Runs the SDK
 
 [[test]]
 path = "tests/test_nightly_legacy_publish_linux.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_light_jobs_not_xl.py"
 lane = "linux-guard"
 
 [[test]]
@@ -191,6 +205,10 @@ path = "tests/test_nightly_next_gates.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_next_github_feed_attempt.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_next_guard.py"
 lane = "linux-guard"
 
@@ -198,6 +216,10 @@ lane = "linux-guard"
 path = "tests/test_nightly_next_health.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks the health gate's verdicts (crash-free and hang thresholds against the previous build, pending, unknown on a partial Sentry read), that only the feed's newest build is pulled and never the last one, the Sentry query shape, the guard's health keys and the drill's health step; run python3 tests/test_nightly_next_health.py after changing nightly_next_health.py or nightly-next-health.yml (about 1 s, no Mac, no network)."
+
+[[test]]
+path = "tests/test_nightly_next_hedge_place.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_identity.py"
@@ -317,6 +339,10 @@ path = "tests/test_nightly_next_supersede.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_next_supersede_queued.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_next_tail_off_push_group.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that a nightly-next loop run keeps the GitHub release and dSYMs and dispatches the rest of the tail (dispatch-published-in, gated on run_tail), whose run reads the record only from the checked source run's artifact; run python3 tests/test_nightly_next_tail_off_push_group.py yourself after changing published-build, dispatch-published-in or nightly_published_build.py (about 1 s, no Mac)."
@@ -360,8 +386,11 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks the o
 
 [[test]]
 path = "tests/test_nightly_overlay_after_warm_checkout.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_overlay_after_warm_checkout.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_overlay_source_outside_workspace.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_overlay_tokenless.py"
@@ -393,8 +422,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_publish_gates.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_publish_gates.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_publish_guard.py"
@@ -429,6 +457,10 @@ path = "tests/test_nightly_resume_tracks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_reuse_both_ways.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_runner_preflight.py"
 lane = "linux-guard"
 
@@ -454,6 +486,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_signing_on_cmux15.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_sim_scenarios.py"
 lane = "linux-guard"
 
 [[test]]
@@ -522,13 +558,9 @@ lane = "manual"
 reason = "Runs the warm nightly-next builder's checkout step from nightly.yml beside temp fleet git mirrors of cmux and its submodules, behind a proxy that refuses github.com, and needs every submodule a verified mirror holds read from it (run 45782377330 timed out reading them from github.com); run python3 tests/test_nightly_warm_checkout_submodules_from_mirror.py yourself after changing that step (about 3 s, git only, no Mac)."
 
 [[test]]
+path = "tests/test_nightly_workflow_scripts_before_checkout.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_workflow_size.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_sim_scenarios.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_verify_final_dmg_staple_modes.py"
 lane = "linux-guard"

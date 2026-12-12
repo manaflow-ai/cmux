@@ -8,7 +8,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sessions an agent starts list under the session that started them. Turn this off to keep them in the parent chat's list; one that needs you still shows."
+            "value" : "Sessions an agent starts list under the session that started them. Off, they stay in the parent chat's list; one that needs you still shows."
           }
         },
         "ar" : {

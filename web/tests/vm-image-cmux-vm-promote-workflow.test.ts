@@ -134,7 +134,8 @@ describe("cloud-vm-image-promote.yml trust boundary", () => {
 });
 
 async function runScript(name: string, env: Record<string, string>, dir: string) {
-  return runChild("bash", ["-e", "-c", step(name).run!], { env: { PATH: process.env.PATH, ...env }, cwd: dir });
+  const pathPrefix = env.PATH ? `export PATH=${JSON.stringify(env.PATH)}\n` : "";
+  return runChild("bash", ["-e", "-c", `${pathPrefix}${step(name).run!}`], { env: { PATH: process.env.PATH, ...env }, cwd: dir });
 }
 
 describe("Check the inputs", () => {
@@ -257,7 +258,7 @@ describe("key handling in the run scripts", () => {
         SNAPSHOT_VAR: "CLOUD_FREESTYLE_SNAPSHOT",
         DELETE_SNAPSHOT: ID(2),
       };
-      const result = await runChild("bash", ["-e", "-c", step(name).run!], { env: { ...env, HOME: dir, GIT_CONFIG_NOSYSTEM: "1" }, cwd: path.join(dir, "web") });
+      const result = await runChild("bash", ["-e", "-c", `export PATH=${JSON.stringify(env.PATH)}\n${step(name).run!}`], { env: { ...env, HOME: dir, GIT_CONFIG_NOSYSTEM: "1" }, cwd: path.join(dir, "web") });
       expect(result.status).toBe(0);
       const [argv, inEnv, file, mode, key] = readFileSync(record, "utf8").split("\n");
       expect(argv).not.toContain("s3cr3t-key");

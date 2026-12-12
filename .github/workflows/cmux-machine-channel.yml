@@ -246,7 +246,7 @@ jobs:
           RUN_TOKEN: ${{ github.token }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
           # build-x86_64's linux_fat_runner, for its targets_matrix (tests/test_cmux_tui_select_targets.py).
-          CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-need-build-highmem' }}
+          CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER != '' && !contains(toJSON(fromJSON(vars.RUNNER_POOLS)._dead), vars.CMUX_CHANNEL_X86_64_RUNNER) && vars.CMUX_CHANNEL_X86_64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_16 }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -373,8 +373,12 @@ jobs:
       # HIGHMEM_X86_64: acpmux peaks 18.3 GiB and cmux-tui-core 8 GiB (run 46214229641, job 141195175906); on the
       # nightly JIT VM's 28 GiB MemAvailable cargo-groups.sh ran them one at a time and core waited 318 s. A
       # highmem-8 (62-64 GB, hq runner_pool.py HIGHMEM_JIT_LABEL) holds both. CMUX_CHANNEL_X86_64_RUNNER switches it
-      # back with no PR; a rerun (attempt 2+) takes the build JIT VM, the label this leg used before.
-      linux_fat_runner: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-need-build-highmem' }}
+      # back with no PR; a rerun (attempt 2+) takes the build JIT VM, the label this leg used before. Its fallback is that
+      # build JIT VM too: cmux-need-build-highmem and cmux-owned-build-x64 had no online runner (2026-12-11).
+      # LIVE_POOL_RUNNER: the override is taken only while RUNNER_POOLS does not list it dead, else the live pool's
+      # linux_16 (docs/handbook/runner-label-stalled-silently.md: the variable held cmux-owned-build-x64, no runner
+      # online, and three build legs queued 55+ min while the Cloud channel fell 61 min behind main).
+      linux_fat_runner: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER != '' && !contains(toJSON(fromJSON(vars.RUNNER_POOLS)._dead), vars.CMUX_CHANNEL_X86_64_RUNNER) && vars.CMUX_CHANNEL_X86_64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_16 }}
       linux_retry_runner: cmux-need-build-l
 
   build-aarch64:

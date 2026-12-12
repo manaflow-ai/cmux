@@ -164,7 +164,7 @@ class WorkflowShape(unittest.TestCase):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
         self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "static-checks", "compile-swift",
-                                           "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
+                                           "compile-swift-tests", "settings-schema", "compile-rust", "compile-ios-rust", "cargo-locks",
                                            "compile-ts", "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
                                            "compile-rust-fail-fast", "cargo-locks-fail-fast", "compile-ts-fail-fast", "merged-past-red",
@@ -188,6 +188,14 @@ class WorkflowShape(unittest.TestCase):
             if key == "post":
                 self.assertIn("|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && "
                               "'cmux-need-gate' || 'nscloud-ubuntu-", str(each.get("runs-on")))
+                continue
+            # compile-ts takes the m class (4 cores, 16 GiB), never the bare overflow variable: webviews' tsgolint
+            # peaks at 7.7 GiB and was SIGKILLed on an 8 GiB runner (cmux#80216). tests/test_ci_compile_ts_runner_fits.py
+            # holds its exact tail.
+            if key == "compile-ts":
+                self.assertTrue(str(each.get("runs-on")).endswith(
+                    "|| vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_m || "
+                    "fromJSON('[\"cmux-linux\",\"cmux-m\"]') }}"), each.get("runs-on"))
                 continue
             # A reusable-workflow caller (the head fail-fast job) takes its runner and bound in the called workflow.
             if "uses" in each:
@@ -225,6 +233,8 @@ class WorkflowShape(unittest.TestCase):
                 # its seed steps on a cold runner; at 70 a cold run was cancelled 38 min into a 60 min clippy (#75859).
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
                          "compile-rust": 110, "compile-ios-rust": 30,
+                         # settings-schema runs cmux-config's tests on settings PRs (cmux#78772).
+                         "settings-schema": 30,
                          # compile-ts installs and typechecks up to 15 workspaces, 4 at a time, each bounded at 10 min
                          # (TS_TIMEOUT_S; webviews 15, TS_TIMEOUTS), and again on the base for a red.
                          "compile-ts": 40}.get(key, 15)
@@ -1714,19 +1724,28 @@ class ScriptBehavior(unittest.TestCase):
         self.assertEqual(self.outputs()["ratchet"], "true")
         self.assertIn("acpmux", result.stderr)
 
-    def test_a_row_lowered_for_another_crate_still_judges_the_changed_one(self):
+    # Since the 2026-12-11 cmux-infra pin the landing dispatch judges every crate the pull request changes, not
+    # only one whose row the tip lowered: with cmux-tui-spec's clippy job skipped (Tier B), no other check judged a
+    # pull request's own new hits (#80378, #80385). It names the changed crates and only them.
+    def test_a_row_lowered_for_another_crate_judges_only_the_changed_crate(self):
         result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/src/lib.rs": "fn f() {}\n"},
                                        cmux_tui__indexing_slicing=800)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.outputs()["ratchet"], "true")
-        self.assertIn("acpmux", result.stderr)
-        self.assertNotIn("cmux-tui,", result.stderr)
+        self.assertIn("#8 changes acpmux:", result.stderr)
 
-    def test_a_non_rust_file_in_a_crate_runs_nothing(self):
-        # A README cannot move a crate's clippy counts.
+    def test_a_crate_change_with_no_rust_input_judges_nothing(self):
         result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/README.md": "notes\n"}, acpmux__indexing_slicing=693)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.outputs()["ratchet"], "false")
+
+    def test_a_changed_crate_is_judged_whatever_row_the_tip_lowered(self):
+        # A lowered tracked lint (arithmetic_side_effects only warns) no longer decides it: the change does.
+        result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/src/lib.rs": "fn f() {}\n"},
+                                       acpmux__arithmetic_side_effects=1400)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true")
+        self.assertIn("#8 changes acpmux:", result.stderr)
 
     def test_a_pull_request_with_no_rust_reruns_nothing(self):
         result = self.ratchet_dispatch({"docs/notes.md": "notes\n"}, acpmux__indexing_slicing=693)
@@ -1761,6 +1780,7 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_a_crate_dropped_from_the_baseline_counts_as_lowered_to_zero(self):
         result = self.ratchet_dispatch({"cmux-tui/crates/cmux-tui/src/lib.rs": "fn f() {}\n"})
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.outputs()["ratchet"], "true", "the pull request changes cmux-tui")
         seed = self.seed
         rows = json.loads(self.panic_baseline())

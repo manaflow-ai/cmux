@@ -43,8 +43,10 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || (github.run_attempt < 3 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 35
     env:
-      CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_STAGING_STACK_EMAIL }}
-      CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_STAGING_STACK_PASSWORD }}
+      # The probe's own production account (cloud-capture-provision.yml target accounts-probe seals this pair); the
+      # staging pair only until that pair is sealed, so a dispatch before then still runs.
+      CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_ACCOUNTS_PROBE_STACK_EMAIL || secrets.CMUX_STAGING_STACK_EMAIL }}
+      CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_ACCOUNTS_PROBE_STACK_PASSWORD || secrets.CMUX_STAGING_STACK_PASSWORD }}
       CMUX_GITHUB_TEST_LOGIN: ${{ secrets.CMUX_GITHUB_TEST_LOGIN }}
       CMUX_GITHUB_TEST_PASSWORD: ${{ secrets.CMUX_GITHUB_TEST_PASSWORD }}
       CMUX_GITHUB_TEST_TOTP_SEED: ${{ secrets.CMUX_GITHUB_TEST_TOTP_SEED }}

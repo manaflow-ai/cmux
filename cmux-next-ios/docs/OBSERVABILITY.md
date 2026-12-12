@@ -154,7 +154,8 @@ production.
   at `manaflow.ai` (exactly that domain; not `cmux.com`, not a subdomain, not the agent accounts). The phone and
   the Mac's phone host ask `GET /v1/diagnostics/timeline` and record nothing until it says `granted`; the service
   refuses a `timeline_event` from anyone else (`not_allowed`) whatever the client believes. Production keeps the
-  route off until the Worker var `TIMELINE_ENABLED` is `true`.
+  route off unless the Worker var `TIMELINE_ENABLED` is `true`; it is `true` there since 2026-12-11 (Aziz's
+  decision; `"false"` in `wrangler.jsonc` and a production deploy turns it off again).
 - **Off switch.** Settings → Developer → Session Timeline → Record Session Timeline. A build without a Developer
   section (TestFlight, App Store) draws that section, with this one row, for granted accounts only. Off stops it
   and deletes what the iPhone kept and what waited to be sent.
@@ -331,16 +332,17 @@ say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location
   `environment` `dev` (Debug, Demo, Production), `nightly` (TestFlight, cmux INTERNAL) or `production` (App Store); the
   tags `cmux.config` and `cmux.audience` tell builds and audiences apart.
 - **DSN:** Info.plist `CmuxSentryDSN`, from the build setting `CMUX_SENTRY_DSN` (project.yml; empty by default). No DSN,
-  no Sentry: the SDK is linked and never started. The DSN is never in the repository; the INTERNAL and App Store archive
-  workflows read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
+  no Sentry: the SDK is linked and never started. The DSN is never in the repository; the INTERNAL and App Store signer
+  jobs read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
 - **Who runs it** (`IOSSentryPolicy`, with a DSN): Debug and Demo builds always; Production and Release the team's accounts
   only; TestFlight always; App Store the team's accounts, or everyone else when they share diagnostics
   (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `true`). The account
   (`RootView`) and the Share switch (`UserDefaults.didChangeNotification`) re-evaluate it: a change starts or stops the SDK
   (`SentrySDK.close()`) at once, with no relaunch. A report an earlier launch left on disk is sent when Sentry next starts.
   Leaving the team forgets the team's breadcrumbs.
-- **dSYMs:** `testflight-build.sh` uploads the archive's dSYMs with `sentry-cli debug-files upload` right after the archive
-  (in `ios-internal-nightly.yml` and `ios-cmux-testflight.yml`'s archive step), when `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` and
+- **dSYMs:** `testflight-build.sh` uploads the archive's dSYMs with `sentry-cli debug-files upload` (in CI on the signer,
+  `ios-internal-nightly.yml` and `ios-cmux-testflight.yml`'s upload job: the archive job builds a dispatched sha on a
+  shared Mac and holds no secret, so the signer also stamps the DSN into the unsigned bundle before it signs), when `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` and
   `SENTRY_PROJECT` are set and `sentry-cli` is on the PATH; otherwise it logs "skipped". A failed upload warns and does not
   fail the build. By hand: `sentry-cli debug-files upload --org ORG --project PROJECT <archive>/dSYMs`. The token lives in
   1Password and the workflow secret, never in the repository.
@@ -356,11 +358,14 @@ background: no timer, no background mode, no signal handler.
 
 - **`resource_window`**: a sampler that exists only while the app is in the foreground (`didBecomeActive` to
   `didEnterBackground`; a `Task` loop cancelled on leaving). Every 30 s it reads `phys_footprint` (`TASK_VM_INFO`),
-  `os_proc_available_memory()`, the thermal state, Low Power Mode, free disk space (at most every 5 min) and
-  `getrusage` CPU time, and folds them into one record per 5 minutes of foreground time and one on background entry
+  `os_proc_available_memory()`, the thermal state, Low Power Mode, free disk space (at most every 5 min, read away
+  from the main thread, so a sample carries the last reading that ended) and `getrusage` CPU time, and folds them
+  into one record per 5 minutes of foreground time and one on background entry
   (skipped under 10 s of foreground unless a memory warning arrived; the window then carries into the next foreground).
   `footprint_mb_max/p50` and `avail_mb_min` come from the window's samples (MiB), `thermal_worst` is the worst state seen,
-  `low_power` is true if it was on at any sample, `disk_free_mb` is the last reading, `mem_warnings` is the
+  `low_power` is true if it was on at any sample, `disk_free_mb` is the last reading that had ended (with the app
+  in the foreground throughout, the one begun at the window's start: readings and windows are both 5 minutes apart
+  and in step; a background entry that itself begins the next reading sends one 300 to 330 s old), `mem_warnings` is the
   `MemoryPressure.warnings` delta since the last record (warnings that arrive in the background land in the next one),
   `cpu_pct_avg` is CPU time over foreground time (cores add up, so 100 is one busy core), `foreground_ms` is the
   foreground time the window holds. **`hangs` and `hang_ms_max` are not sent**: a main-queue ping on a 30 s tick sees a hang
@@ -386,6 +391,36 @@ background: no timer, no background mode, no signal handler.
   trees and the raw JSON are never read. MetricKit redelivers: payloads are identified by source and time range and the
   last 64 are remembered across launches. Histograms put each MetricKit bucket's count at its upper edge, so a quantile
   is an upper estimate. MetricKit delivers on a real device only, about once a day.
+
+### Reading a memory kill
+
+"iOS killed the app for memory" covers two different things; only one is about our footprint. Tell them apart before
+anyone profiles anything (2026-12-10: a kill read as an out-of-memory was the kernel clearing out idle apps).
+
+- **In the phone's system log** the exit is `termination reported by launchd (1, N, 9)` from `runningboardd`, or
+  `domain:jetsam(1) code:N` from SpringBoard. `N` is xnu's `JETSAM_REASON_*` (`bsd/sys/kern_memorystatus.h`):
+
+  | N | Name | Meaning |
+  |---|---|---|
+  | 7 | per-process-limit | **Ours.** The app's footprint passed its limit. Almost always in the foreground |
+  | 2 | highwater | A process passed its soft limit while idle (extensions and daemons, not the app) |
+  | 4 | vm-pageshortage | The phone ran out of free pages and ended the lowest band first: suspended apps |
+  | 9 | idle-exit | A daemon that said it may be ended when idle |
+  | 17 | long-idle-exit | The reaper: with free pages low it ends, in one batch, processes idle in band 0 for 300 s or more |
+
+  Read three more things from the same log: the app's band (`Set jetsam priority to P`: 100 on screen, 0 suspended), how
+  long it had been there, and what else exited in that second. A batch of other apps and daemons with the same code is
+  the phone making room, not a fault of ours. The kernel's own lines (`memorystatus: ...`) say how many pages were
+  free; a log pulled with a process filter does not have them, and the per-process footprints are only in the phone's
+  `JetsamEvent-*.ips` report (Settings → Privacy & Security → Analytics Data, or `devicectl` with the phone connected).
+- **In telemetry** a per-process-limit kill is `exits_memory_limit` in `metrickit_daily` and, the same day,
+  `app_exit` `unknown_unclean` with `was_foreground: true`. A suspended app that the phone cleared is `exits_jetsam`
+  and `unknown_unclean` with `was_foreground: false`: common and expected. How close we come to the limit is
+  `resource_window`: `footprint_mb_max + avail_mb_min` is the limit (about 3,376 MiB on the iPhone 16 Pro and 17 Pro
+  Max), `mem_warnings` counts the warnings the app answered (`MemoryPressure`: chats, the Feed, terminals and card
+  images each give memory back).
+- A suspended app's size does not decide whether the reaper takes it (idle time does), so a smaller background
+  footprint does not prevent code 17. What a cleared app costs the person is a cold launch; that is where to spend effort.
 
 The pure parts (`MetricKitMapper`, the sentinel's classification, `ResourceWindowAggregator`) take plain structs and an
 injected clock; only `SystemResourceProbe`, `MetricKitSubscriber` and `ResourceObservability` touch the system, behind
@@ -523,8 +558,8 @@ shapes.
 **Team only.** Everything this section adds (the `ws_list_*` samples, the `workspace_list_fetch` record, and the
 `wg_handshake`, `daemon_channel_open` and `first_daemon_response` ops below) is sent only while the session timeline
 is on for the account (`SessionTimeline.isOn`: a verified manaflow.ai account the service granted, and the person's
-switch). Production grants no one until its Worker runs with `TIMELINE_ENABLED`, so a phone on production sends none
-of it. Opening it to every telemetry-on build is a separate, explicit decision: drop the `team` gate at the three
+switch). Production grants only those accounts (its Worker runs with `TIMELINE_ENABLED` since 2026-12-11), so every
+other phone on production sends none of it. Opening it to every telemetry-on build is a separate, explicit decision: drop the `team` gate at the three
 call sites.
 
 - **`ttu` latency samples**, sent the moment a load ends, keyed by the row shape (`full`, `omit`, `slim`, with `_z`

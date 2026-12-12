@@ -128,7 +128,7 @@ describe("the session timeline is for verified manaflow.ai accounts only", () =>
     expect((await grant()).status).toBe(401)
   })
 
-  it("is off in production until TIMELINE_ENABLED says true, and off wherever telemetry is off", async () => {
+  it("is off in production unless TIMELINE_ENABLED says true, and off wherever telemetry is off", async () => {
     expect(timelineEnabled({ ENVIRONMENT: "prod", TIMELINE_ENABLED: undefined, TELEMETRY_ENABLED: "true" })).toBe(false)
     expect(timelineEnabled({ ENVIRONMENT: "prod", TIMELINE_ENABLED: "true", TELEMETRY_ENABLED: "true" })).toBe(true)
     expect(timelineEnabled({ ENVIRONMENT: "dev", TIMELINE_ENABLED: undefined, TELEMETRY_ENABLED: "true" })).toBe(true)
@@ -136,7 +136,9 @@ describe("the session timeline is for verified manaflow.ai accounts only", () =>
     expect(timelineEnabled({ ENVIRONMENT: "dev", TIMELINE_ENABLED: "true", TELEMETRY_ENABLED: "false" })).toBe(false)
     expect(await grant("tina", { TIMELINE_ENABLED: "false" })).toMatchObject({ status: 200, json: { granted: false, why: "disabled" } })
     for (const [name, deployed] of Object.entries(JSON.parse(testEnv.TEST_DEPLOYED_BINDINGS!) as Record<string, { vars: Record<string, string> }>)) {
-      if (deployed.vars.ENVIRONMENT === "prod") expect(deployed.vars.TIMELINE_ENABLED ?? "", `${name} keeps the timeline off`).not.toBe("true")
+      // Production's value is a decision, written out: "true" since 2026-12-11 (Aziz), "false" to turn it off. Never unset,
+      // never another word, so a change to it is a visible line in wrangler.jsonc and fails here until this says the same.
+      if (deployed.vars.ENVIRONMENT === "prod") expect(deployed.vars.TIMELINE_ENABLED, `${name} states the timeline switch`).toBe("true")
     }
   })
 
