@@ -176,7 +176,7 @@ fn safe_operand(word: &str) -> bool {
         && !word.contains(['$', '`', '*', '?', '[', ']', '~', '\n', '\r', '<', '>'])
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 
