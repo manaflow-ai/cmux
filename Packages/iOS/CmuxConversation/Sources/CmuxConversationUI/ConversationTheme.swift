@@ -241,6 +241,9 @@ enum ConversationTheme {
     /// body and 20 pt in from its trailing edge.
     static var footerFont: UIFont { font(11, .semibold, style: .caption2) }
     static var footerDetailFont: UIFont { font(11, style: .caption2) }
+    /// "N Replies" under a quote: caption 2 medium (Messages' label reads
+    /// `.SFUI-Medium 11`; simulator Messages, iOS 27.2), as tall as the footer.
+    static var quoteRepliesFont: UIFont { font(11, .medium, style: .caption2) }
     static var footerHeight: CGFloat { MessageCellLayout.pixelCeil(footerFont.lineHeight) }
     /// Body to "Delivered" (`smallTranscriptSpace`, 8.33 pt at XL).
     static var footerGap: CGFloat { transcriptSpace(ConversationTranscriptMetrics.smallSpace) }
@@ -483,9 +486,13 @@ enum ConversationTheme {
     }
 
     /// A quote of my message: `reply_blue_unfilledBalloonColor` outline and
-    /// `reply_blue_nonMaterialBalloonTextColor` text, system blue at 40/42 % and 80 %.
+    /// `reply_blue_nonMaterialBalloonTextColor` text. The outline is the
+    /// balloon's wide-gamut blue at 40/42 % (the layer's own stroke color in
+    /// simulator Messages, iOS 27.2, 2026-12-10: extended sRGB -17.3, 145.1,
+    /// 255.3 of 255; on white it shows as 153, 211, 255 where 0, 122, 255
+    /// showed as 153, 202, 255); the text is 0, 122, 255 at 80 %.
     static let quoteOutgoingStroke = UIColor.resolving { traits in
-        UIColor(red: 0, green: 0.478, blue: 1, alpha: traits.userInterfaceStyle == .dark ? 0.42 : 0.40)
+        UIColor(red: -17.3 / 255, green: 145.1 / 255, blue: 255.3 / 255, alpha: traits.userInterfaceStyle == .dark ? 0.42 : 0.40)
     }
     static let quoteOutgoingText = UIColor(red: 0, green: 0.478, blue: 1, alpha: 0.80)
 
