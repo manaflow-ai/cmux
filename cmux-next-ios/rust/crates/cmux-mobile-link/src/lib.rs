@@ -29,6 +29,7 @@ pub mod link_proof;
 pub mod link_report;
 pub mod link_stat;
 pub mod media;
+pub mod pieces;
 mod send_queue;
 pub mod signaling;
 pub mod stream_deflate;

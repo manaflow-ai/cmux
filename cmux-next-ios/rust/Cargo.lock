@@ -667,7 +667,9 @@ dependencies = [
  "cmux-mobile-link",
  "cmux-rd-core",
  "cmux-rd-proto",
+ "cmux-signed-envelope",
  "cmux-transport",
+ "cmux-web-pieces",
  "cmux-wg",
  "core-foundation",
  "core-foundation-sys",
@@ -676,6 +678,7 @@ dependencies = [
  "getrandom 0.3.4",
  "rcgen 0.13.2",
  "reqwest",
+ "ring",
  "rustls",
  "rustls-platform-verifier",
  "serde",
@@ -803,6 +806,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-signed-envelope"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "cmux-terminal-prediction"
 version = "0.1.0"
 dependencies = [
@@ -834,6 +848,16 @@ dependencies = [
  "flate2",
  "getrandom 0.3.4",
  "num-bigint",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-web-pieces"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "cmux-signed-envelope",
  "serde",
  "serde_json",
 ]
