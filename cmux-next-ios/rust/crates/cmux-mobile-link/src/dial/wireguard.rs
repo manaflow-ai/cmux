@@ -54,10 +54,10 @@ pub use super::turn::missing_turn;
 #[path = "wireguard_roam.rs"]
 mod roam;
 use roam::{Control, Session};
-#[path = "wireguard_paths.rs"]
-mod paths;
 #[path = "lane_wait.rs"]
 mod lane_wait;
+#[path = "wireguard_paths.rs"]
+mod paths;
 pub use roam::{network_changed, rehome, roam_timeline};
 #[doc(hidden)]
 pub use roam::{
@@ -2913,7 +2913,10 @@ impl Dialer for WireGuardDialer {
             } else {
                 None
             };
-            let rank_net = stream_ranks_on().then(|| Arc::clone(&net));
+            // Weak: the tunnel ends when the session lets its net go (the phone's `bye`, a dial it
+            // gave up), and the accept below ends with it. A strong handle here kept the tunnel,
+            // and this answer, alive after the phone had gone.
+            let rank_net = stream_ranks_on().then(|| Arc::downgrade(&net));
             drop(net);
             signaling
                 .send_signal(
@@ -2948,7 +2951,7 @@ impl Dialer for WireGuardDialer {
                 let (tx, rx) = oneshot::channel();
                 tokio::spawn(async move {
                     let ranked = |stream: cmux_wg::WgStream| {
-                        if let Some(net) = rank_net {
+                        if let Some(net) = rank_net.and_then(|net| net.upgrade()) {
                             let _ = net.set_port_rank(stream.peer_addr().port(), INPUT_RANK);
                         }
                         Box::new(stream) as Box<dyn super::LinkStream>
@@ -2965,7 +2968,8 @@ impl Dialer for WireGuardDialer {
                 .map(|(lane, mut listener)| {
                     let (tx, rx) = oneshot::channel();
                     tokio::spawn(async move {
-                        let boxed = |stream: cmux_wg::WgStream| Box::new(stream) as Box<dyn super::LinkStream>;
+                        let boxed =
+                            |stream: cmux_wg::WgStream| Box::new(stream) as Box<dyn super::LinkStream>;
                         let handed = lane_wait::hand_over(listener.accept(), LANE_TIMEOUT, tx, boxed).await;
                         if handed == Err(lane_wait::Missed::NotOpened) {
                             tracing::info!(?lane, "lane was not opened in time");
