@@ -23,12 +23,15 @@ whole-table scan, kept as the oracle the property test compares against.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import posixpath
 import random
 import re
+import shutil
 import statistics
 import subprocess
+import tempfile
 import time
 import tomllib
 from dataclasses import dataclass, field
@@ -775,12 +778,71 @@ TOOLING_TREES = ("scripts", "schemas", "docs", "tests", "webviews", "web", "back
                  "Native", "ci", "persisted-formats", "Packages")
 
 
+# The files whose presence and content decide a unit's kind and command (a crate, a package root, a node package).
+MANIFESTS = ("Cargo.toml", "Package.swift", "go.mod", "package.json")
+
+
+@contextlib.contextmanager
+def layout_root(root: Path, files: list[str]):
+    """A root where every folder of FILES exists and every manifest of FILES reads as it is tracked.
+
+    A sparse checkout (every `wt` lane) leaves most folders off the disk; generating units from the disk there
+    turned each crate, Swift module and package root that was not checked out into nothing, and `for-paths --write`
+    deleted those units from the map (about 4,000 lines). When a tracked manifest is missing from ROOT's disk, this
+    builds a scratch tree: every folder of FILES, and each manifest from the disk when it is there, else its blob
+    from the git index. A full checkout is used as it is. Detector:
+    tests/test_bench_relevance_map.py test_write_in_a_sparse_checkout_keeps_every_unit."""
+    want = [f for f in files if f.rsplit("/", 1)[-1] in MANIFESTS]
+    missing = [f for f in want if not (root / f).is_file()]
+    if not missing:
+        yield root
+        return
+    try:
+        staged = subprocess.run(["git", "ls-files", "-s", "-z", "--", *[f":(literal){f}" for f in missing]],
+                                cwd=root, capture_output=True, check=True).stdout.decode()
+    except (OSError, subprocess.CalledProcessError) as err:
+        raise MapError(f"relevance map: {len(missing)} manifests are not on disk (a sparse checkout?) and the git "
+                       f"index cannot be read ({err}); refusing to generate units from a partial tree") from None
+    blobs = {}
+    for entry in staged.split("\0"):
+        if entry:
+            meta, path = entry.split("\t", 1)
+            blobs[path] = meta.split()[1]
+    lost = [f for f in missing if f not in blobs]
+    if lost:
+        raise MapError(f"relevance map: {len(lost)} manifests are neither on disk nor in the git index "
+                       f"({lost[:3]}); refusing to generate units from a partial tree")
+    batch = subprocess.run(["git", "cat-file", "--batch"], cwd=root, check=True, capture_output=True,
+                           input="".join(blobs[f] + "\n" for f in missing).encode()).stdout
+    with tempfile.TemporaryDirectory(prefix="relevance-layout-") as tmp:
+        view = Path(tmp)
+        for f in files:
+            if "/" in f:
+                (view / f.rsplit("/", 1)[0]).mkdir(parents=True, exist_ok=True)
+        pos = 0
+        for f in missing:
+            header_end = batch.index(b"\n", pos)
+            size = int(batch[pos:header_end].split()[2])
+            (view / f).write_bytes(batch[header_end + 1:header_end + 1 + size])
+            pos = header_end + 1 + size + 1
+        for f in want:
+            if f not in missing:
+                shutil.copyfile(root / f, view / f)
+        yield view
+
+
 def generate_units(root: Path = ROOT, files: list[str] | None = None) -> list[dict]:
     """One unit per testable folder of the repo layout, with the command that tests just that folder.
 
     A Rust crate's unit also runs the tests of the crates that depend on it directly, so a unit follows the
-    import graph, not only the folder."""
+    import graph, not only the folder. The layout is the tracked one (git ls-files and the index), not the disk's,
+    so a sparse checkout writes the same units as a full one (layout_root)."""
     files = files if files is not None else _tracked(root)
+    with layout_root(root, files) as view:
+        return _generate_units(view, files)
+
+
+def _generate_units(root: Path, files: list[str]) -> list[dict]:
     dirs: set[str] = set()
     for f in files:
         parts = f.split("/")
