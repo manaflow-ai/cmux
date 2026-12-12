@@ -1469,7 +1469,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [cloudV2TypeWake] = useState(
     () =>
       new CloudV2TypeWake({
-        ask: (sessionId) => directClient.current?.cloudV2Hint(sessionId, CLOUD_V2_OPTION.wake, "typing"),
+        ask: (sessionId, signal) => directClient.current?.cloudV2Hint(sessionId, CLOUD_V2_OPTION.wake, signal),
       }),
   );
   /// The Cloud v2 draft's start as it stands (a new machine of this size and agent), or false: not a Cloud draft,
@@ -11177,6 +11177,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     [cloudV2TypeWake],
   );
+  /// Focusing a Cloud v2 chat's prompt asks its machine, if it sleeps, to wake before the first key.
+  const onCloudPromptFocus = useCallback(
+    (sessionId?: string) => {
+      if (cloudV2TypingChat.current && sessionId === cloudV2TypingChat.current) cloudV2TypeWake.focused(sessionId);
+    },
+    [cloudV2TypeWake],
+  );
   const cloudHintUsed = cloudHint.used;
   const onCloudMachinePicked = useCallback(
     (machine: CloudMachine | undefined, peer?: string | null) => {
@@ -12602,6 +12609,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setDraftSettled,
     onNewChatDraft,
     onCloudTyping,
+    onCloudPromptFocus,
     onCloudMachinePicked,
     wakeOnTyping,
     handleCmuxCommand,

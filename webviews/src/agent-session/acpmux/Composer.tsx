@@ -470,6 +470,9 @@ type Props = {
   /// The person edited the prompt of a chat with a session: tells acpmux it types (multiplayer).
   /// A returning draft isn't an edit.
   onTyping?(text: string, sessionId?: string): void;
+  /// The prompt of chat `sessionId` took focus: a Cloud v2 chat's sleeping machine starts waking
+  /// (cloudV2TypeWake.ts `focused`).
+  onPromptFocus?(sessionId?: string): void;
   /// The person edited the prompt in any chat (even no session): wakes a paused Cloud machine
   /// (cloudWake.ts `cloudTypingWakes`).
   onPromptEdit?(text: string): void;
@@ -818,6 +821,7 @@ function ComposerFrame({
   onUnsentDraft,
   onDraftSettled,
   onTyping,
+  onPromptFocus,
   onPromptEdit,
   onSuggestionTaken,
   keptAttachments,
@@ -1995,6 +1999,16 @@ function ComposerFrame({
     const node = form.current;
     if (!node) return;
     const focused = () => emojiNow.current?.request();
+    node.addEventListener("focusin", focused);
+    return () => node.removeEventListener("focusin", focused);
+  }, []);
+  // Focusing the prompt is the first sign of the next prompt: a Cloud v2 chat's machine starts waking.
+  const promptFocus = useRef({ onPromptFocus, sessionId });
+  promptFocus.current = { onPromptFocus, sessionId };
+  useEffect(() => {
+    const node = form.current;
+    if (!node) return;
+    const focused = () => promptFocus.current.onPromptFocus?.(promptFocus.current.sessionId);
     node.addEventListener("focusin", focused);
     return () => node.removeEventListener("focusin", focused);
   }, []);
