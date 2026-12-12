@@ -1,5 +1,4 @@
 {
-  "note": "Header only: each step's entry is its own file in .github/nightly-step-coverage.d/ (RFD 0212, conflict-free by construction; tests/nightly_step_coverage.py name WORKFLOW JOB STEP prints its path). tests/test_nightly_step_coverage.py refuses entries here.",
   "roots": [
     "nightly.yml"
   ],
@@ -42,5 +41,6 @@
       "Wait through GitHub API rate limits in this job's gh calls",
       "libghostty-vt Zig packages are covered by the notices"
     ]
-  }
+  },
+  "note": "Header only: each step's entry is its own file in .github/nightly-step-coverage.d/ (RFD 0212, conflict-free by construction; tests/nightly_step_coverage.py name WORKFLOW JOB STEP prints its path). tests/test_nightly_step_coverage.py refuses entries here."
 }
