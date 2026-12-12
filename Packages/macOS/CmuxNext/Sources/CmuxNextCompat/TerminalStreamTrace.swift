@@ -19,7 +19,8 @@ public nonisolated enum TerminalStreamTrace {
 
     public static func note(_ text: @autoclosure () -> String) {
         guard isOn else { return }
-        logger.notice("\(text(), privacy: .public)")
+        let line = text()
+        logger.notice("\(line, privacy: .public)")
     }
 
     /// The last printable characters of `data` (where a numbered line ends), so a trace line places the output.
