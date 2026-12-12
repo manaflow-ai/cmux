@@ -460,6 +460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.themes.followChromeTheme(settings)
         services.remoteLocalhost.follow(settings)
         services.bookmarks.follow(settings)
+        services.apps.client.reportLaunch(keys: NSEvent.modifierFlags, whenSettled: launchSettle.whenSettled) // safe mode: Shift held, crash loop
         services.apps.start()
         Task {
             Task { [daemon = services.daemon] in await settings.waitForLoad(atLeast: 1); await daemon.untilLive(); await settings.runLaunchMigrations(marker: .standard) } // legacy NEXT keys and stored defaults: written by the daemon once it is live; the control socket does not wait
