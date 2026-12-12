@@ -78,6 +78,11 @@ public nonisolated struct BrowserLinkClickMapping: Hashable, Sendable {
     /// follows), which are also cmux.json `browser.links`'s defaults (a
     /// person's own choices come from there).
     public static let chrome = BrowserLinkClickMapping()
+    /// The mapping as cmux-browser-rules' `ClickMapping` reads it.
+    var ruleJSON: [String: Any] {
+        ["cmdClick": cmdClick.rawValue, "cmdShiftClick": cmdShiftClick.rawValue, "shiftClick": shiftClick.rawValue,
+         "optionClick": optionClick.rawValue, "middleClick": middleClick.rawValue]
+    }
 
     public init(cmdClick: BrowserLinkAction = .backgroundTab, cmdShiftClick: BrowserLinkAction = .foregroundTab,
                 shiftClick: BrowserLinkAction = .newWindow, optionClick: BrowserLinkAction = .download,

@@ -94,6 +94,21 @@ struct BookmarksBarNativeTests {
         #expect(host.openedFrom == ["tab-1", "tab-1"])
     }
 
+    /// Leo, 2026-12-11: "i think you guys also ought o audit the other places where people expect to have various things".
+    /// Chrome opens every bookmark of a bar folder on a middle click or Cmd-click on the folder; a plain click shows its menu.
+    @Test func aMiddleClickOnABarFolderOpensAllOfIt() throws {
+        let folder = BookmarkNode.folder("Work", in: BookmarkRoot.bar.rawValue)
+        let first = try Self.link("Docs", in: folder.id), second = try Self.link("Board", in: folder.id)
+        let host = try Self.host([folder, first, second])
+        let (bar, window) = Self.bar(host, width: 800)
+        defer { window.close() }
+        let item = try #require(bar.subviews.lazy.compactMap { $0 as? BookmarkBarItemView }.first { $0.node.id == folder.id })
+        let up = try #require(NSEvent.mouseEvent(with: .otherMouseUp, location: .zero, modifierFlags: [], timestamp: 0,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        item.onClick?(item, up)
+        #expect(host.opened == [first.id, second.id])
+    }
+
     @Test func aMoveAndADropOnTheBarAreTheAppsWrite() throws {
         let one = try Self.link("One")
         let host = try Self.host([one, try Self.link("Two")])
