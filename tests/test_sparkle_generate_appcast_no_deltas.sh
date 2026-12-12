@@ -425,3 +425,62 @@ bash -c '
 [ -f "$TMP_DIR/dedup/cmux103-101.delta" ] || fail "older distinct version was excluded"
 [ -f "$TMP_DIR/dedup/cmux103-102.delta" ] || fail "newest prior version was excluded"
 echo "PASS: duplicate archive versions produce distinct delta workers"
+
+# Prebuilt deltas default to lzfse compression and start the next base as soon
+# as any worker slot opens (rather than blocking on the slowest in a batch).
+mkdir -p "$TMP_DIR/rolling"
+for archive in new-104 old-103 old-102 old-101; do
+  touch "$TMP_DIR/rolling/$archive.dmg"
+done
+cat > "$TMP_DIR/rolling/BinaryDelta" <<'BD'
+#!/usr/bin/env bash
+if [ "$1" = create ]; then
+  printf '%s\n' "$*" >> "$CMUX_TEST_ROLLING_ARGS"
+  case "$4" in
+    *103.delta)
+      # Wait up to 3s for 101 to start; a batch barrier would deadlock until timeout.
+      waited=0
+      while [ ! -f "$CMUX_TEST_ROLLING_STARTED_101" ] && [ "$waited" -lt 30 ]; do
+        sleep 0.1
+        waited=$((waited + 1))
+      done
+      [ -f "$CMUX_TEST_ROLLING_STARTED_101" ] && touch "$CMUX_TEST_ROLLING_OVERLAP"
+      ;;
+    *101.delta)
+      touch "$CMUX_TEST_ROLLING_STARTED_101"
+      ;;
+  esac
+  touch "$4"
+fi
+BD
+chmod +x "$TMP_DIR/rolling/BinaryDelta"
+export CMUX_TEST_ROLLING_ARGS="$TMP_DIR/rolling/args"
+export CMUX_TEST_ROLLING_STARTED_101="$TMP_DIR/rolling/started-101"
+export CMUX_TEST_ROLLING_OVERLAP="$TMP_DIR/rolling/overlap"
+SPARKLE_DELTA_JOBS=2 /bin/bash -c '
+  hdiutil() {
+    [ "$1" = attach ] || return 0
+    archive="$2"
+    shift 2
+    while [ "$1" != -mountpoint ]; do shift; done
+    mkdir -p "$2/cmux.app/Contents"
+    version="${archive%.dmg}"
+    printf "%s" "${version##*-}" > "$2/cmux.app/Contents/Info.plist"
+  }
+  ditto() { cp -R "$1" "$2"; }
+  function /usr/libexec/PlistBuddy() {
+    case "$3" in
+      *Frameworks*) echo 2041 ;;
+      *) cat "$3" ;;
+    esac
+  }
+  script="$1"
+  shift
+  source "$script"
+' _ "$ROOT_DIR/scripts/prebuild_sparkle_deltas.sh" "$TMP_DIR/rolling/BinaryDelta" "$TMP_DIR/rolling" "$TMP_DIR/rolling/new-104.dmg" 3
+grep -q -- "--compression lzfse" "$CMUX_TEST_ROLLING_ARGS" || fail "prebuild_sparkle_deltas.sh did not pass --compression lzfse"
+[ -f "$CMUX_TEST_ROLLING_OVERLAP" ] || fail "worker 101 did not start while slow worker 103 was still running"
+for old in 103 102 101; do
+  [ -f "$TMP_DIR/rolling/cmux104-${old}.delta" ] || fail "rolling worker pool missed delta for $old"
+done
+echo "PASS: prebuild_sparkle_deltas.sh defaults to lzfse compression with a rolling worker pool"
