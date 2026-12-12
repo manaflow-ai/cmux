@@ -237,7 +237,9 @@ pub(super) fn claude_resume_refusal(
     profile: &HarnessProfile,
     sid: &str,
 ) -> Option<&'static str> {
-    if meta.claude_unstored {
+    if meta.claude_unstored
+        && !super::claude_keep::stored_with_prompt(&meta.claude_store(&profile.env), sid)
+    {
         return Some("never finished a turn");
     }
     let store = meta.claude_store(&profile.env);

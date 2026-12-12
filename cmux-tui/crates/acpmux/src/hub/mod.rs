@@ -117,6 +117,7 @@ pub(crate) mod desktop_bridge;
 mod digest;
 pub(crate) mod dispatch;
 pub(crate) mod draft_attachments;
+mod claude_keep;
 mod drafts;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;

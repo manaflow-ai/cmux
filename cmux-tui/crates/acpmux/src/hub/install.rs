@@ -309,6 +309,7 @@ impl Hub {
             resume_cut_ask: AtomicBool::new(false),
             resumed_cut: AtomicBool::new(false),
             rehydrate_note: StdMutex::new(rehydrate_note),
+            claude_store: StdMutex::new(None),
             forum_retell: AtomicBool::new(false),
             forum_retold: std::sync::Mutex::default(),
             forum_telling: std::sync::Mutex::default(),

@@ -882,6 +882,8 @@ impl Hub {
         child.all_tools.store(all, std::sync::atomic::Ordering::Relaxed);
         // What the daemon that started it kept of its MCP servers (`hub/idle_census.rs`).
         self.restore_launch(session, &child, &incarnation, kind).await;
+        // An agent kept through a restart keeps its transcript at each turn too (claude_keep.rs).
+        self.note_claude_store(session).await;
         *session.child.lock().await = Some(child.clone());
         self.wake_idle_reaper();
         self.spawn_inbound_loop(session).await;
