@@ -1880,6 +1880,7 @@ try {
   }
   if (emptyMany && CASES !== "main" && CASES !== "long" && CASES !== "long-many") {
     const big = await runLaunch(`grown_x${CHATS}`, small, CHATS, {
+      profile: PROFILE,
       grow: long.turns,
       match: emptyMany,
       keep: true,
