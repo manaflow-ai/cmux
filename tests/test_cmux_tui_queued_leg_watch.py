@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
 import sys
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/cmux_tui_queued_leg_watch.py"
 spec = importlib.util.spec_from_file_location("queued_leg_watch", SCRIPT)
@@ -46,6 +49,32 @@ class VerdictTests(unittest.TestCase):
 
     def test_a_queued_job_that_had_a_runner_is_not_stalled(self):
         self.assertEqual(watch.verdict([leg("aarch64-apple-darwin", "queued", 30, "r3")], NOW)[0], "started")
+
+
+class ReadJobsTests(unittest.TestCase):
+    """The attempt's jobs are read one bounded `gh api` call per page (scripts/ci/gh_pages.py): the gh quota
+    wrapper refuses gh's own paginate flag, and cmux's test_gh_pages.py fails on any script that passes it."""
+
+    def fake_gh(self, calls, total=103, rc=0):
+        def run(command, **_):
+            calls.append(command)
+            page = int(command[-1].rsplit("page=", 1)[1])
+            count = min(100, total - (page - 1) * 100)
+            jobs = [{"name": f"job {page}-{n}"} for n in range(max(count, 0))]
+            return subprocess.CompletedProcess(command, rc, json.dumps({"total_count": total, "jobs": jobs}), "")
+        return run
+
+    def test_jobs_are_read_one_bounded_page_per_call(self):
+        calls = []
+        with mock.patch.object(watch, "run_bounded", self.fake_gh(calls)):
+            jobs = watch.read_jobs("o/r", "7", "2")
+        self.assertEqual(len(jobs), 103)
+        self.assertEqual(calls, [["gh", "api", f"repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100&page={n}"]
+                                 for n in (1, 2)])
+
+    def test_a_page_gh_cannot_read_is_no_answer(self):
+        with mock.patch.object(watch, "run_bounded", self.fake_gh([], rc=1)):
+            self.assertIsNone(watch.read_jobs("o/r", "7", "1"))
 
 
 if __name__ == "__main__":

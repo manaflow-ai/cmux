@@ -359,7 +359,8 @@ def main(argv: list[str]) -> int:
             if result is None:
                 not_run.append(path)
                 continue
-            report(result)
+            if not result.budget_cut:
+                report(result)
             results.append(result)
 
         seconds = recorded_seconds()
@@ -389,11 +390,11 @@ def main(argv: list[str]) -> int:
                     not_run.append(path)
                     continue
                 result = combine_shard_results(path, part_results) if len(part_results) > 1 else part_results[0]
-                report(result)
+                if not result.budget_cut:
+                    report(result)
                 results.append(result)
-        # A test the budget grace killed was slowed by its neighbours (the pool shares one host), and the base
-        # comparison reads exit 124 as a red the base lacks. Run each once more alone, after the pool drained:
-        # a pass is a pass, a second failure stays the PR's red. Bounded by CI_STEP_DEADLINE; skipped with no room.
+        # A budget-grace kill may be contention. Retry alone after the pool drains and report one final result
+        # per file, so the base comparison can attribute failures and ignore diagnostics from the cut attempt.
         envs = {path: env for path, env, _ in planned}
         for position, result in enumerate(results):
             if not result.budget_cut:
@@ -402,13 +403,12 @@ def main(argv: list[str]) -> int:
             retry_timeout = RETRY_TIMEOUT_SECONDS if room is None else min(RETRY_TIMEOUT_SECONDS, room)
             if retry_timeout < RETRY_MIN_SECONDS:
                 print(f"{result.path}: budget kill not retried (no room before the step deadline)")
+                report(result)
                 continue
             print(f"{result.path}: killed by the budget grace beside other tests; retrying once alone ({retry_timeout:.0f}s)")
             again = run_one(result.path, envs[result.path], slot(), retry_timeout)
+            results[position] = again
             report(again)
-            if again.returncode == 0:
-                again.output = f"{again.output}\nrun_python_test_lane: passed alone after a budget kill beside other tests\n"
-                results[position] = again
     finally:
         shutil.rmtree(base, ignore_errors=True)
 

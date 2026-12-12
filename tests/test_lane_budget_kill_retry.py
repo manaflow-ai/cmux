@@ -17,12 +17,13 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import run_python_test_lane as runner  # noqa: E402
+from python_tests_reading_changes import head_failed_paths  # noqa: E402
 
 
 class LaneBudgetKillRetryTests(unittest.TestCase):
     """A test the --budget grace killed beside its neighbours runs once more alone before it counts as red."""
 
-    def run_main(self, killed: runner.Result, alone_code: int) -> tuple[int, list[str], str]:
+    def run_main(self, killed: runner.Result, alone_code: int, room=None) -> tuple[int, list[str], str]:
         root = Path(tempfile.mkdtemp(prefix="cmux-lane-retry-"))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         (root / "tests").mkdir()
@@ -33,15 +34,14 @@ class LaneBudgetKillRetryTests(unittest.TestCase):
 
         def run_alone(path, env, log_path, timeout, extra_args=()):
             alone.append(f"{path} {timeout:.0f}")
-            return runner.Result(path, alone_code, 1.0, "alone\n")
+            return runner.Result(path, alone_code, 1.0, "FAIL: test_alone (suite.Case)\n" if alone_code else "OK\n")
 
         output = io.StringIO()
         with mock.patch.object(runner, "ROOT", root), \
                 mock.patch.object(runner, "bounded_run", return_value=killed), \
                 mock.patch.object(runner, "run_one", side_effect=run_alone), \
-                mock.patch.dict(runner.os.environ, {}, clear=False), \
+                mock.patch.object(runner, "step_room", return_value=room), \
                 mock.patch.object(runner.sys, "stdout", output):
-            runner.os.environ.pop("CI_STEP_DEADLINE", None)
             code = runner.main(["--lane", "lane-a", "--jobs", "2", "--budget", "100"])
         return code, alone, output.getvalue()
 
@@ -53,13 +53,31 @@ class LaneBudgetKillRetryTests(unittest.TestCase):
         self.assertFalse(plain.budget_cut)
 
     def test_a_grace_kill_that_passes_alone_is_not_red(self) -> None:
-        code, alone, output = self.run_main(runner.Result("tests/test_slow.py", 124, 99.0, "", budget_cut=True), 0)
+        code, alone, output = self.run_main(
+            runner.Result("tests/test_slow.py", 124, 99.0, "FAIL: test_cut (suite.Case)\n", budget_cut=True), 0)
         self.assertEqual(code, 0, output)
         self.assertEqual(alone, ["tests/test_slow.py 120"])
+        self.assertEqual(output.count("==> tests/test_slow.py "), 1)
+        self.assertIn("==> tests/test_slow.py ok", output)
+        self.assertNotIn("FAIL: test_cut", output)
 
     def test_a_grace_kill_that_fails_alone_stays_red(self) -> None:
         code, alone, output = self.run_main(runner.Result("tests/test_slow.py", 124, 99.0, "", budget_cut=True), 1)
         self.assertEqual(code, 1, output)
+        self.assertEqual(alone, ["tests/test_slow.py 120"])
+        self.assertEqual(output.count("==> tests/test_slow.py "), 1)
+        self.assertIn("FAILED: tests/test_slow.py (exit 1)", output)
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "head.log"
+            log.write_text(output, encoding="utf-8")
+            self.assertEqual(head_failed_paths(log), {"tests/test_slow.py"})
+
+    def test_a_grace_kill_without_retry_room_keeps_its_result(self) -> None:
+        code, alone, output = self.run_main(
+            runner.Result("tests/test_slow.py", 124, 99.0, "", budget_cut=True), 0, room=10)
+        self.assertEqual(code, 1, output)
+        self.assertEqual(alone, [])
+        self.assertEqual(output.count("==> tests/test_slow.py "), 1)
         self.assertIn("FAILED: tests/test_slow.py (exit 124)", output)
 
     def test_its_own_timeout_is_not_retried(self) -> None:

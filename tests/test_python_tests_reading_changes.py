@@ -368,6 +368,19 @@ class ShardTests(unittest.TestCase):
         self.assertNotIn(self.step.SHARD_ENV, run.call_args.kwargs["env"])
         self.assertNotIn(self.step.HEAD_OUT_ENV, run.call_args.kwargs["env"])
 
+    def test_head_recheck_runs_its_named_paths_serially_without_rebalancing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            paths = Path(directory) / "recheck.txt"
+            paths.write_text("\n".join(self.paths[:2]), encoding="utf-8")
+            with (mock.patch.dict(os.environ, {self.step.SHARD_ENV: "2/2", self.step.RECHECK_ENV: str(paths)}),
+                  contextlib.redirect_stdout(io.StringIO()),
+                  mock.patch.object(self.step.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run):
+                self.assertEqual(self.step.main([]), 0)
+        self.assertEqual(run.call_args.args[0][4:], [
+            "--jobs", "1", "--budget", str(self.step.BUDGET_SECONDS),
+            "--path", self.paths[0], "--path", self.paths[1],
+        ])
+
 
 class BasePushSelectionTests(unittest.TestCase):
     """A base push whose since-green paths select more tests than fit the step runs its own merge's readers, so the

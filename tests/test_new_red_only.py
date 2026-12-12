@@ -335,7 +335,7 @@ class HeadRecheckAloneTest(unittest.TestCase):
     """A failure the base lacks reruns once alone at the head: contention in the head run is not the change's red
     (cmux#81157, land-gates job dfda6729: test_ci_signing_owned_mac.py hit a 30 s in-test timeout beside others)."""
 
-    def run_wrapper(self, alone: str, extra_env=None):
+    def run_wrapper(self, alone: str, extra_env=None, *, step="python-tests-reading-changes"):
         with tempfile.TemporaryDirectory(prefix="nro-recheck.") as temp:
             root = Path(temp)
             repo = root / "repo"
@@ -362,16 +362,18 @@ class HeadRecheckAloneTest(unittest.TestCase):
             git(repo, "commit", "-qm", "base")
             git(repo, "commit", "-q", "--allow-empty", "-m", "head")
             env = {**ENV, "RUNNER_TEMP": str(root), "FIXTURE": str(root), "ALONE": alone, **(extra_env or {})}
-            result = subprocess.run(["bash", str(WRAPPER), "python-tests-reading-changes", "--", "bash", "check.sh"],
+            result = subprocess.run(["bash", str(WRAPPER), step, "--", "bash", "check.sh"],
                                     cwd=repo, env=env, capture_output=True, text=True, timeout=30)
             calls = (root / "calls").read_text().split() if (root / "calls").exists() else []
         return result, calls
 
     def test_a_failure_that_passes_alone_at_the_head_is_not_new(self):
-        result, calls = self.run_wrapper("pass")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(calls, ["head", "base", "recheck"])
-        self.assertIn("passed when the files ran alone at the head", result.stdout)
+        for step in ("python-tests-reading-changes", "python-tests-reading-changes-1"):
+            with self.subTest(step=step):
+                result, calls = self.run_wrapper("pass", step=step)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(calls, ["head", "base", "recheck"])
+                self.assertIn("passed when the files ran alone at the head", result.stdout)
 
     def test_a_failure_that_repeats_alone_stays_the_changes_red(self):
         result, calls = self.run_wrapper("fail")
@@ -400,11 +402,11 @@ class BaseRerunBoundTest(unittest.TestCase):
             git(d, "commit", "-q", "--allow-empty", "-m", "c")
         return d
 
-    def run_wrapper(self, d: Path, left_s: int, extra_env=None):
+    def run_wrapper(self, d: Path, left_s: int, extra_env=None, *, step="chk"):
         import time
         # short knob: left_s is the seconds left the test hands the wrapper to test its own margin check; the wrapper bounds a stub (check.sh), no real call.
         env = {**ENV, "CI_STEP_DEADLINE": str(int(time.time()) + left_s), "NEW_RED_ONLY_MARGIN_S": "0", **(extra_env or {})}
-        return subprocess.run(["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"], cwd=d, capture_output=True,
+        return subprocess.run(["bash", str(WRAPPER), step, "--", "bash", "check.sh"], cwd=d, capture_output=True,
                               text=True, env=env, timeout=60)
 
     HEAD = "#!/usr/bin/env bash\necho '==> tests/test_a.py FAILED (exit 1) in 1.0s'\necho 'FAIL: test_a (m.C)'\nexit 1\n"
@@ -430,6 +432,31 @@ class BaseRerunBoundTest(unittest.TestCase):
                 self.assertIn("this change turns these red", out)
                 self.assertIn("tests/test_a.py", out)
                 self.assertNotIn("ci-step: no verdict", out)
+
+    def test_a_completed_base_run_that_skipped_a_head_failure_has_no_verdict(self):
+        for status in (0, 1):
+            with self.subTest(status=status):
+                base = f"echo 'not run (past the budget): tests/test_a.py'\nexit {status}\n"
+                d = self.repo(base, self.HEAD)
+                p = self.run_wrapper(d, 120, step="python-tests-reading-changes-1")
+                self.assertEqual(p.returncode, 75, p.stdout + p.stderr)
+                self.assertIn("base unknown", p.stdout)
+
+    def test_a_budget_skip_keeps_another_file_the_base_passed_red(self):
+        base = (
+            "echo '==> tests/test_a.py ok in 0.1s'\n"
+            "echo 'not run (past the budget): tests/test_b.py'\n"
+            "exit 0\n"
+        )
+        head = (
+            "echo '==> tests/test_b.py FAILED (exit 1) in 1.0s'\n"
+            + self.HEAD
+        )
+        p = self.run_wrapper(self.repo(base, head), 120, step="python-tests-reading-changes-1")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("this change turns these red", p.stdout)
+        self.assertIn("  tests/test_a.py\n", p.stdout)
+        self.assertNotIn("ci-step: no verdict", p.stdout)
 
     def test_no_time_left_skips_the_base_rerun(self):
         d = self.repo("#!/usr/bin/env bash\necho ran > ran-on-base\nexit 1\n", self.HEAD)

@@ -254,22 +254,22 @@ def main(argv: list[str]) -> int:
             print(f"base comparison ({HEAD_OUT_ENV}): narrowing {len(tests)} selected {LANE} test(s) "
                   f"to {len(narrowed)} test(s) failing on head")
             tests = narrowed
-    recheck = os.environ.get(RECHECK_ENV)
-    if recheck and not args.list:
+    recheck = None if args.list else os.environ.get(RECHECK_ENV)
+    if recheck:
         # new_red_only.sh's second head run of the files that carry failures the base lacks (see recheck_alone).
         wanted = set(Path(recheck).read_text(encoding="utf-8").split())
         tests = [t for t in tests if t["path"] in wanted]
         print(f"head recheck ({RECHECK_ENV}): running {len(tests)} of the {len(wanted)} file(s) named, alone")
     event = os.environ.get("GITHUB_EVENT_NAME", "pull_request")
-    if event != "pull_request" and len(tests) > CAP:
+    if not recheck and event != "pull_request" and len(tests) > CAP:
         own = base_push_files(event, files, tests, focused_tests.changed_files(ROOT, "HEAD^1", "HEAD"))
         if own is not None:
             print(f"{len(files)} path(s) since the last green tip select {len(tests)} {LANE} tests, past the {CAP} "
                   f"a {event} run finishes in the step's time: selecting from this merge's own {len(own)} path(s)")
             files, tests = own, select(own)
-    # Base replay already selects by the head log. Rebalancing that smaller set would move tests between shards
-    # and could omit the failed test the wrapper is trying to compare.
-    if args.shard and (not head_out or args.list):
+    # Base replay and head recheck already select by the head log. Rebalancing either selection can drop a
+    # failed test the wrapper is trying to compare.
+    if args.shard and (args.list or not (head_out or recheck)):
         paths = [t["path"] for t in tests]
         selected = set(shard(paths, recorded_seconds(), *args.shard))
         tests = [t for t in tests if t["path"] in selected]
@@ -279,9 +279,9 @@ def main(argv: list[str]) -> int:
     if args.list or not tests:
         return 0
     # A budget, so the run and new_red_only.sh's second run on the base both end inside the step's 900 s (BUDGET).
+    jobs = 1 if recheck else worker_jobs(usable_cpus(), args.shard[1] if args.shard else 1)
     cmd = [sys.executable, str(ROOT / "scripts/ci/run_python_test_lane.py"), "--lane", LANE,
-           "--jobs", str(worker_jobs(usable_cpus(), args.shard[1] if args.shard else 1)),
-           "--budget", str(budget())]
+           "--jobs", str(jobs), "--budget", str(budget())]
     for t in tests:
         cmd += ["--path", t["path"]]
     child_env = {k: v for k, v in os.environ.items() if k not in (HEAD_OUT_ENV, SHARD_ENV)}

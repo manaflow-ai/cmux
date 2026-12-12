@@ -152,6 +152,8 @@ if [[ -z "$base" ]]; then
 fi
 base_out=
 NO_VERDICT_EXIT=75
+python_reader=false
+[[ "$name" =~ ^python-tests-reading-changes(-[0-9]+)?$ ]] && python_reader=true
 # base_unknown WHY: the base could not be judged in time. A file the head fails ("==> PATH FAILED") that the partial
 # base output passed ("==> PATH ok") is the change's red all the same; otherwise no verdict, not blocking.
 base_unknown() {
@@ -221,7 +223,7 @@ head="${head:-$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)}"
 # timeout beside seven other tests at the head (205 s) and passed alone on the base (160 s); it read as a new red.
 cmd=("$@")
 recheck_alone() {
-  [[ "$name" == python-tests-reading-changes && "${NEW_RED_ONLY_RECHECK:-1}" != 0 ]] || return 0
+  "$python_reader" && [[ "${NEW_RED_ONLY_RECHECK:-1}" != 0 ]] || return 0
   local paths_file recheck_out rleft=0 rbound=() here line text file rc2
   paths_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-recheck.XXXXXX")"
   # The file each added line belongs to: its block of the head output, from "==> PATH ..." to the next header.
@@ -274,6 +276,14 @@ fi
 base_rc=${PIPESTATUS[0]}
 if (( ${#bound[@]} )) && (( base_rc == 124 || base_rc == 137 )); then
   base_unknown "ran past the ${left} s the step had left"
+fi
+# The Python runner can exit normally even when its own budget left files untested. If one of those files
+# failed on the head, the absence of its failure from the base is not evidence of an own red.
+if "$python_reader" && awk '
+  FILENAME == ARGV[1] { if (/^==> [^ ]+ FAILED \(exit -?[0-9]+\) in /) failed[$2] = 1; next }
+  /^not run \(past the budget\): / && ($NF in failed) { skipped = 1; exit }
+  END { exit !skipped }' "$out" "$base_out"; then
+  base_unknown "left files that failed on the head untested past its test budget"
 fi
 if (( base_rc != 0 )) && [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]]; then
   echo "::notice title=$name::compared by exit status only: $NEW_RED_ONLY_EXIT_ONLY"
