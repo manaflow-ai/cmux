@@ -1094,6 +1094,10 @@ path = "tests/test_asc_assign_internal_group_retry.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_asc_assign_internal_beta_ready.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_testflight_notes.py"
 lane = "linux-guard"
 
@@ -2558,6 +2562,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_rust_cache_runner_cargo_home.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cargo_target_cache_key.py"
 lane = "linux-guard"
 
 [[test]]
