@@ -60,6 +60,7 @@ actions, including doctor refusal and terminal MCP denial.
 
 | bench | wraps (script) | what |
 |---|---|---|
+| git-http-stall | `git-http-stall.py` (Linux, supplied transport module; then `--import`) | Silent HTTP response: observed low-speed abort versus the existing outer deadline. Receipts bind the module bytes and source SHA; an outer deadline is a censored observation. |
 | png-off-main | `png-off-main.sh` → `png-off-main.swift` (fleet Mac, no app, no build) | Longest main-thread block of a 2800×1800 PNG encode on the main thread (before) vs a detached task (after), idle and under `memory_pressure -l warn` (hang-watch 3cbda935f7). |
 | localization-discovery | `localization-discovery.py` (anywhere, checkout source) | Swift source discovery with 2,000 excluded dependency directories: directory reads and wall time; compare `--arg algorithm=baseline` with `--arg algorithm=current`. |
 | local-summary | `local_summary_gate.py` (`local-summary-gate.sh` as a fleet Mac step) | Smallest installed on-device model (ollama, llama.cpp, mlx_lm) writing the sidebar's one-line session summary for 30 labeled, redacted sessions: warm/cold p95, first token, length, key-fact recall, unsupported status claims, against the deterministic baseline; verdict pass, fail or no-runtime (hq finding 2026-11-20-local-model-session-summary). |
