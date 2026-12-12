@@ -52,20 +52,12 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-ui-shells
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   scenes:
     name: ui shells scenes match the tables
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
     timeout-minutes: 10
-    needs: ci-infra-overlay
     steps:
       # A cmux-linux pool runner keeps one clone for every job of the repository. A sparse checkout over that clone
       # stopped at "Path '...' not uptodate; will not remove from working tree" for every file another job had left
@@ -90,15 +82,13 @@ jobs:
             scripts/ci/ui-shell-shoot.sh
             tests/test_check_ui_shell_scenes.py
             tests/test_ui_gallery_scenes.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.ui-shells-scenes/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .ui-shells-scenes/scripts/ci
+          path: ".ui-shells-scenes/scripts/ci"
       - name: Check every scene has a host and every host is built
         working-directory: .ui-shells-scenes
         run: |
@@ -119,7 +109,6 @@ jobs:
     # The client's queue wait (20 min) and run limit (25 min), and the report.
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 50
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the fleet client
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -135,6 +124,7 @@ jobs:
             .github/actions/fleet-client
             /scripts/ci/fleet_client_fetch.py
             scripts/ci/deadline_http.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -142,11 +132,8 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Build every UI shell host on the build fleet
         env:
@@ -203,7 +190,6 @@ jobs:
       actions: read
       id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 60
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the fleet client and the diff
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -219,15 +205,13 @@ jobs:
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/ui-gallery-diff.py
             scripts/ci/deadline_http.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+          path: scripts/ci
 
       - uses: ./.github/actions/fleet-client
         with:

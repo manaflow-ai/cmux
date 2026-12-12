@@ -150,6 +150,7 @@ jobs:
             /scripts/ci/workload_entrypoints.py
             /scripts/ci/fast-check-inputs.json
 
+            .github/actions/ci-infra-lay
       - name: "Pool mirror: checkout the merge ref"
         if: ${{ github.event_name == 'pull_request' && startsWith(runner.name, 'cmux-runner-pool-') }}
         env:
@@ -409,6 +410,7 @@ jobs:
             scripts/ci/pr_head_ref.py
             scripts/ci/ci_process_tree.py
 
+            .github/actions/ci-infra-lay
       - name: "Pool mirror: checkout the base for the router and the receipt verifier (dispatch)"
         if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && startsWith(runner.name, 'cmux-runner-pool-') }}
         continue-on-error: true
@@ -420,13 +422,9 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
         if: "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && steps.resolve.outputs.gone != 'true'"
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Whether this pull request touches an input of any gate (scripts/ci/fast-check-inputs.json). One that touches
       # none skips the gates job before it takes a 16 vCPU runner, and post writes success at its base: every gate
@@ -745,12 +743,8 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge with the base
         id: prepare
@@ -979,6 +973,7 @@ jobs:
             /scripts/cmux-next/
             /tests/test-execution.d/
 
+            .github/actions/ci-infra-lay
       - name: "Pool mirror: checkout the merge ref"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 3
@@ -989,13 +984,17 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        with:
+          path: "${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        with:
+          path: "${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci"
       - name: Route the change to the compile checks
         working-directory: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}
         id: route
@@ -1067,12 +1066,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'"
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Controller-placed static checks: read the verdict the build controller ran on the fleet pool before
       # running the guards on this runner; any missing or unavailable answer falls back to Actions below.
@@ -1189,6 +1184,7 @@ jobs:
             /scripts/ci/fleet_compile_result.py
             /.gitmodules
 
+            .github/actions/ci-infra-lay
       - name: "Pool mirror: checkout the reader"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 3
@@ -1199,12 +1195,8 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: The build fleet's Debug compile of the app at the head
         timeout-minutes: 22
@@ -1304,12 +1296,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The dispatch's packages: the pull request's files on the base's plan (compile_test_plan.py, as compile-route).
       - name: Plan the test targets (dispatch)
@@ -1521,12 +1509,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -2028,12 +2012,8 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge with the base
         id: merge
@@ -2143,12 +2123,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -2210,12 +2186,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -2319,12 +2291,8 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Merge with the base
         env:

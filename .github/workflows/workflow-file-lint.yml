@@ -34,13 +34,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: workflow-file-lint
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   lint:
     name: workflow file lint (a change that stops a workflow starting)
     # Owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"): they take only container jobs, and their hook
@@ -48,7 +41,6 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}
     container: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_CTL_LINUX_IMAGE || 'ubuntu:24.04') || '' }}
     timeout-minutes: 10
-    needs: ci-infra-overlay
     steps:
       # A persistent pool VM keeps the last job's checkout as a git cache. One left sparse (patterns, skip-worktree
       # bits) or with a ref to a missing object makes actions/checkout leave files out or fail (runs 44739498261 and
@@ -84,10 +76,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install actionlint
         timeout-minutes: 2

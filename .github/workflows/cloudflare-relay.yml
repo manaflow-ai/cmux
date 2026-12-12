@@ -136,17 +136,9 @@ env:
   RELAY_HOST_SUFFIX: debussy.workers.dev
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cloudflare-relay
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   cloudflare-relay:
     name: Cloudflare Durable Object relay
-    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.action != 'rollback') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: "${{ ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && ((github.event_name != 'workflow_dispatch' || inputs.action != 'rollback') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}"
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (overflow VMs have OpenSSL headers/sudo; cmux-has-netem keeps the owned fallback on a pool VM, off lane-host runners)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }} # owned-pool-unfit: the Rust toolchain and Worker builder install exited 101 twice on cmux-linux hosts (#48644); stays on its old pool until it fits
     timeout-minutes: 30
@@ -155,7 +147,6 @@ jobs:
     defaults:
       run:
         working-directory: cmux-tui/relays/cloudflare-do
-    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -163,10 +154,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
@@ -272,7 +261,7 @@ jobs:
 
   # What this run deploys, where, and whether it needs the migration approval. No secrets.
   plan:
-    if: ${{ (github.repository == 'manaflow-ai/cmux' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: "${{ ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && ((github.repository == 'manaflow-ai/cmux' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
@@ -285,7 +274,6 @@ jobs:
       production: ${{ steps.plan.outputs.production }}
       journeys: ${{ steps.plan.outputs.journeys }}
       migrations_changed: ${{ steps.plan.outputs.migrations_changed }}
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -294,11 +282,10 @@ jobs:
             cmux-tui/relays/cloudflare-do
             cmux-tui/crates/cmux-remote-protocol
             scripts/ci
+            .github/actions/ci-infra-lay
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The plan's ordering guard needs the served commits' ancestry: feat-cmux-next's history alone, not
       # checkout's fetch-depth 0 of every branch and tag (it stalled and failed plan, job 137746568589).
@@ -407,6 +394,7 @@ jobs:
           sparse-checkout: |
             scripts/cmux-next/release
             scripts/ci
+            .github/actions/ci-infra-lay
       # setup-node reads node-version-file from the workspace, whose root is another commit
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
       - name: Check out the Node pins
@@ -418,14 +406,13 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: ".build/node-pin/scripts/ci"
       # feat-cmux-next's commits (no blobs) for the ancestry check: one branch, not checkout's fetch-depth 0
       # of every branch and tag, which stalled under 1000 B/s on 2026-11-23.
       - name: Fetch the release rails' feat-cmux-next history
@@ -639,10 +626,8 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Build Linux cmux-tui for the journeys
         working-directory: cmux-tui
@@ -694,15 +679,14 @@ jobs:
             scripts/ci/api_call_log
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             tests/fixtures/model-stub
+            .github/actions/ci-infra-lay
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: relay-journey-cmux
           path: ${{ runner.temp }}/journey-cmux
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -752,15 +736,14 @@ jobs:
             scripts/ci/api_call_log
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             tests/fixtures/model-stub
+            .github/actions/ci-infra-lay
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: relay-journey-cmux
           path: ${{ runner.temp }}/journey-cmux
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -861,6 +844,7 @@ jobs:
           sparse-checkout: |
             scripts/cmux-next/release
             scripts/ci
+            .github/actions/ci-infra-lay
       # setup-node reads node-version-file from the workspace, whose root is another commit
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
       - name: Check out the Node pins
@@ -872,14 +856,13 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: ".build/node-pin/scripts/ci"
       # feat-cmux-next's commits (no blobs) for the ancestry check: one branch, not checkout's fetch-depth 0
       # of every branch and tag, which stalled under 1000 B/s on 2026-11-23.
       - name: Fetch the release rails' feat-cmux-next history
@@ -1021,6 +1004,7 @@ jobs:
             scripts/ci/api_call_log
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             tests/fixtures/model-stub
+            .github/actions/ci-infra-lay
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: relay-journey-cmux
@@ -1032,10 +1016,8 @@ jobs:
           name: relay-journey-production-baseline
           path: ${{ runner.temp }}/cloud-journey
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -1089,6 +1071,7 @@ jobs:
           sparse-checkout: |
             cmux-tui/relays/cloudflare-do
             scripts/ci/api_call_log
+            .github/actions/ci-infra-lay
       # The sparse checkout above names only the relay: read the pins (.node-version*) of this
       # workflow's own commit, so setup-node never fails before the rollback runs.
       - name: Check out the Node pins
@@ -1101,14 +1084,13 @@ jobs:
             /.node-version*
             /.gitmodules
             scripts/ci/toolchain-r2.sh
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash

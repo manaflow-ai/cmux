@@ -45,13 +45,6 @@ env:
   ROUNDS: "1"
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: transcript-replay-perf-report
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   report:
     name: transcript-replay per-kind (report only)
     # A draft head waits for ready_for_review; vars.CMUX_TRANSCRIPT_REPLAY_PR_REPORT = 'off' turns it off.
@@ -67,7 +60,6 @@ jobs:
     continue-on-error: true
     permissions:
       contents: read
-    needs: ci-infra-overlay
     steps:
       - name: Checkout exact PR head
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -95,10 +87,8 @@ jobs:
           echo "BASE_SHA=$base" >> "$GITHUB_ENV"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -120,14 +110,13 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true

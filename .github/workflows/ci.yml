@@ -140,14 +140,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: ci
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   changes:
     # Into feat-cmux-next, skip a label event for a label no job here reads
     # (risk:*, ...): the labels this workflow reacts to are full-ci, dev-build
@@ -264,7 +256,6 @@ jobs:
       pull-requests: read
       # head_tier.py's land carry rule reads the previous head's cmux/land-tier status.
       statuses: read
-    needs: ci-infra-overlay
     steps:
       - name: Publish the owned head repository allowlist
         id: owned-head-repos
@@ -319,10 +310,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # pr-red-checks (below) runs on a label event only when the web checks went red here or the status comment's
       # checks line already names a red to recompute: a green call with no red line changed nothing (2026-11-25:
@@ -1333,7 +1322,7 @@ jobs:
     # and static checks, so macOS admission can depend on its real result
     # without a second runner polling another workflow. A pull request into
     # feat-cmux-next skips it, as it skips `guards` (cmux-next has its own lanes).
-    if: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}
+    if: "${{ (!(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"dev-build\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"dev-build\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true)) }}"
     # CI_LINUX_SPLIT names this job's label first (#79936). Unset, it runs on the owned ctl-linux slots
     # (Leo: "IDLE CAPACITY IS WASTED CAPACITY"), which take only container jobs: the container is set exactly
     # when the chosen label is the ctl one. Fork and non-manaflow runs get ubuntu-24.04 and no container.
@@ -1342,7 +1331,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1350,10 +1338,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Which line this pull request is on
         # The if above misses a stacked cmux NEXT pull request (scripts/ci/next_line.sh).
@@ -1372,7 +1358,7 @@ jobs:
         run: scripts/ci/guards-local.sh --no-stamp --jobs 8
   static-preflight:
     name: Fast static checks
-    if: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}
+    if: "${{ (!(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"dev-build\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"dev-build\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true)) }}"
     # No package installs, submodules or app build: reject malformed inputs
     # before starting macOS and the other Linux stages. Guards and web run
     # beside it, because the macOS gate waits for them.
@@ -1384,7 +1370,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1395,10 +1380,8 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Which line this pull request is on
         # The if above misses a stacked cmux NEXT pull request (scripts/ci/next_line.sh).
@@ -1999,13 +1982,12 @@ jobs:
           sparse-checkout: |
             scripts/ci/ci_timing_readout.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Write the timing readout
         env:

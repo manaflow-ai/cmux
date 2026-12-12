@@ -40,13 +40,6 @@ env:
   TRIPLE: x86_64-unknown-linux-gnu
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-projection-publish
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   build:
     if: github.repository == 'manaflow-ai/cmux'
     name: build cmux-projection
@@ -58,7 +51,6 @@ jobs:
     outputs:
       commit: ${{ steps.pick.outputs.commit }}
       sha256: ${{ steps.build.outputs.sha256 }}
-    needs: ci-infra-overlay
     steps:
       - name: Pick the commit
         id: pick
@@ -84,13 +76,11 @@ jobs:
         with:
           path: ci-tools
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./ci-tools/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Build
         id: build
@@ -139,7 +129,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -147,10 +137,8 @@ jobs:
           path: out
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Upload to R2 (write-once)
         env:

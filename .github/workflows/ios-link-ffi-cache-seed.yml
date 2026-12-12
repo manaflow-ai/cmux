@@ -38,13 +38,6 @@ env:
 # the build jobs below take a group per FFI key, so only a duplicate of the same key waits (and then finds it saved).
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: ios-link-ffi-cache-seed
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   # Cheap on every push: a blobless sparse checkout, the key (git objects only) and a lookup. The FFI inputs changed
   # 5 times over 150 feat-cmux-next commits (2026-11-24), so almost every run ends here.
   key:
@@ -58,19 +51,16 @@ jobs:
       key: ${{ steps.key.outputs.key }}
       hit: ${{ steps.lookup.outputs.cache-hit }}
       r2_hit: ${{ steps.r2-lookup.outputs.hit }}
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           filter: blob:none
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Key
         id: key
@@ -139,15 +129,13 @@ jobs:
         if: steps.recheck.outputs.cache-hit != 'true'
         with:
           filter: blob:none
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.recheck.outputs.cache-hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Build CmuxMobileLinkFFI.xcframework on the build fleet
         id: build
@@ -199,10 +187,8 @@ jobs:
         run: ./scripts/select-ci-xcode.sh
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Key
         id: key
@@ -307,7 +293,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           filter: blob:none
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - name: Restore CmuxMobileLinkFFI.xcframework
@@ -320,10 +306,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.restore.outputs.cache-hit == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Save CmuxMobileLinkFFI.xcframework to R2
         if: steps.restore.outputs.cache-hit == 'true'
@@ -372,13 +356,12 @@ jobs:
             scripts/ci/ios_fast_dd_key.py
             scripts/ci/ios_link_ffi_key.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The newest seed of any Xcode or path, from its public pointer; no credential.
       - name: Check the newest seed's age and package graph
@@ -463,10 +446,8 @@ jobs:
         run: ./scripts/select-ci-xcode.sh
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Key
         id: key

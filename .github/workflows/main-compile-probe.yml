@@ -36,13 +36,6 @@ env:
   CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: main-compile-probe
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   compile:
     name: Compile ${{ inputs.sha }}
     # Only from main's definition, only in this repository, only a main commit
@@ -58,7 +51,6 @@ jobs:
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
       CMUX_SKIP_ZIG_BUILD: "1"
       PROBE_SHA: ${{ inputs.sha }}
-    needs: ci-infra-overlay
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
@@ -88,10 +80,8 @@ jobs:
           esac
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Prepare admission build paths
         run: |

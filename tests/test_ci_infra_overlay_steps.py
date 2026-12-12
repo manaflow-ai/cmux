@@ -1,23 +1,9 @@
 #!/usr/bin/env python3
-"""Every job that reads scripts/ci after a cmux checkout lays cmux-infra's scripts/ci at ci-stable over it first
-(RFD 0284 step 2, artifact form).
+"""Check that each scripts/ci reader gets ci-stable after checkout (RFD 0284).
 
-Leo, 2026-12-09: "78234 is just too big. it conflicts. we need to just not need to do this", and earlier "man ok i
-want us to not need ot rely on this tho" (the pin bump). Each workflow's one ci-infra-overlay job calls
-ci-infra-overlay.yml, the only place that holds CI_INFRA_DEPLOY_KEY (a read-only deploy key: no expiry): it fetches cmux-infra's cmux/scripts/ci at
-ci-stable (or the full sha vars.CI_INFRA_PIN) and uploads it as a one-day artifact; each reading job downloads it with
-the run's own runtime token ("Lay ci-stable scripts/ci"), so an infra fix reaches cmux CI with no cmux PR. Design:
-cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md.
-
-This guard refuses:
-- a job that reads scripts/ci (or a CI guard test cmux-infra owns) after a cmux checkout with no lay step before it
-  (a new job, or one the codemod missed): run cmux-infra `cmux/artifact_overlay_steps.py CMUX_ROOT`;
-- a lay step in a job that does not need ci-infra-overlay, directly or through its needs (outside a workflow only
-  ever called): it could run before the upload;
-- an overlay outside the nested checkout where a step runs scripts/ci;
-- an overlay job that is not a bare call of ci-infra-overlay.yml, or a fetch there whose ref a pull request could
-  pick: only ci-stable or vars.CI_INFRA_PIN;
-- CI_INFRA_DEPLOY_KEY (or the retired CI_INFRA_READ_TOKEN) in any job but ci-infra-overlay.
+Artifact downloads need an upstream producer unless the calling workflow
+provides it. The composite action resolves stable in the reader job itself.
+Both forms keep deploy credentials out of the reader and must target its tree.
 """
 from __future__ import annotations
 
@@ -121,30 +107,34 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
         for step in job.get("steps") or []:
             if not isinstance(step, dict):
                 continue
-            if step.get("name") == LAY:
+            uses = str(step.get("uses", ""))
+            args = step.get("with") or {}
+            dest = str(args.get("path", "")).rstrip("/")
+            # Check the action before the label: both forms use the same name.
+            # A job whose only cmux tree is nested calls the action from that checkout (./NESTED/.github/actions/...).
+            inline = (re.fullmatch(r"\./(?:[\w.-]+/)*\.github/actions/ci-infra-lay", uses) is not None or
+                      uses.startswith("manaflow-ai/cmux/.github/actions/ci-infra-lay@"))
+            if inline and args.get("what", "scripts") == "tests":
+                continue
+            download = (uses.startswith("actions/download-artifact@") and
+                        (args.get("pattern") == "ci-infra-overlay-*" or args.get("name") == "ci-infra-overlay-run"))
+            if download or (inline and args.get("what", "scripts") == "scripts"):
+                if not (dest == "scripts/ci" or dest.endswith("/scripts/ci") or
+                        dest == "${{ runner.temp }}/ci-infra-overlay"):
+                    out.append(f"{name}:{job_name} invalid scripts lay destination {dest!r}")
+                    continue
                 laid = True
-                destinations.add(str((step.get("with") or {}).get("path", "")).rstrip("/"))
-                if not called and JOB not in upstream(job_name):
+                destinations.add(dest)
+                if download and not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
-            # The live-base compile preflight stages the overlay outside the checkout while it detaches the root.
-            # It uses the same artifact shape as the ordinary lay step, but its name documents why it cannot write
-            # scripts/ci yet. Treat the download as a lay for ordering purposes instead of mistaking its path for a
-            # script invocation.
-            download = step.get("uses", "")
-            with_args = step.get("with") or {}
-            if (isinstance(download, str) and download.startswith("actions/download-artifact@") and
-                    with_args.get("pattern") == "ci-infra-overlay-*"):
-                laid = True
-                destinations.add(str(with_args.get("path", "")).rstrip("/"))
-                if not called and JOB not in upstream(job_name):
-                    out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
-                continue
-            # The composite lay action (.github/actions/ci-infra-lay, called locally or by sha) fetches ci-infra/stable
-            # itself inside the job, so it lays with no ci-infra-overlay job to need (#81419's smoke job).
-            if isinstance(download, str) and download.split("@")[0].rstrip("/").endswith(".github/actions/ci-infra-lay"):
-                laid = True
-                destinations.add(str(with_args.get("path", "")).rstrip("/"))
+            # cmux#81480 pins the fleet client to the workflow commit on
+            # the legacy branch. The writer adds a lay on migration, so this
+            # exception expires with that workflow's producer.
+            if (JOB in jobs and (name, job_name) == ("ios-sim-linux-build.yml", "build-fleet")
+                    and uses.startswith("actions/checkout@") and args.get("ref") == "${{ github.workflow_sha }}"
+                    and "/scripts/ci/fleet_ios_build.py" in args.get("sparse-checkout", "").splitlines()):
+                tree, laid = True, True
                 continue
             if cmux_tree(step):
                 checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
@@ -175,9 +165,7 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
                            f"but lays it at {sorted(destinations)!r}")
                 break
-            overlay_only = (str(step.get("uses", "")).startswith("actions/download-artifact@") and
-                            (step.get("with") or {}).get("pattern") == "ci-infra-overlay-*")
-            if (tree and not laid and not overlay_only and not reads_from_auxiliary_checkout
+            if (tree and not laid and not reads_from_auxiliary_checkout
                     and any(r in step_text for r in reads)):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
@@ -197,7 +185,8 @@ def fetch_findings(text: str) -> list[str]:
 
 class OverlaySteps(unittest.TestCase):
     def test_every_job_reading_scripts_ci_lays_ci_stable_first(self) -> None:
-        reads, bad = readers(), fetch_findings((WORKFLOWS / REUSABLE).read_text())
+        producer = WORKFLOWS / REUSABLE
+        reads, bad = readers(), fetch_findings(producer.read_text()) if producer.exists() else []
         for p in sorted(WORKFLOWS.glob("*.y*ml")):
             if p.name not in EXEMPT | {REUSABLE}:
                 bad += findings(p.name, p.read_text(), reads)
@@ -226,7 +215,7 @@ jobs:
         self.assertIn("no lay step since", got[1])
         laid = wf.replace("    env:\n      T: ${{ secrets.CI_INFRA_DEPLOY_KEY }}\n", "    needs: ci-infra-overlay\n") \
             .replace("      - run: scripts", f"      - name: \"{LAY}\"\n        uses: actions/download-artifact@x\n"
-                     "      - run: scripts")
+                     "        with: {pattern: ci-infra-overlay-*, path: scripts/ci}\n      - run: scripts")
         self.assertEqual(findings("w.yml", laid, {"scripts/ci"}), [])
 
     def test_the_guard_sees_an_overlay_outside_the_readers_checkout(self) -> None:
@@ -243,6 +232,7 @@ jobs:
       - name: "{LAY}"
         uses: actions/download-artifact@x
         with:
+          pattern: ci-infra-overlay-*
           path: scripts/ci
       - working-directory: {cwd}
         run: python3 scripts/ci/check.py
@@ -274,6 +264,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@x
         with:
+          pattern: ci-infra-overlay-*
           path: scripts/ci
       - uses: actions/checkout@abc
         with:
@@ -302,6 +293,10 @@ jobs:
           echo ok
 """
         self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+        named = wf.replace("Lay scripts/ci", LAY)
+        self.assertEqual(findings("w.yml", named, {"scripts/ci"}), [])
+        wrong = named.replace("path: scripts/ci", "what: tests\n          path: tests")
+        self.assertTrue(findings("w.yml", wrong, {"scripts/ci"}))
         by_sha = wf.replace("./.github/actions/ci-infra-lay", "manaflow-ai/cmux/.github/actions/ci-infra-lay@abc")
         self.assertEqual(findings("w.yml", by_sha, {"scripts/ci"}), [])
         other_action = wf.replace("./.github/actions/ci-infra-lay", "./.github/actions/other")

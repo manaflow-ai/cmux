@@ -64,13 +64,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-head-compile
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   compile-fleet:
     name: cmux-next head compile
     if: ${{ github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/feat-cmux-next' || inputs.head != '') && vars.CI_COMPILE_CHECK_GATEWAY != '' && vars.CI_HEAD_COMPILE == 'on' }}
@@ -95,7 +88,6 @@ jobs:
       head: ${{ steps.plan.outputs.head }}
       report: ${{ steps.run.outputs.report }}
       culprit_pr: ${{ steps.run.outputs.culprit_pr }}
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the head
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -111,12 +103,10 @@ jobs:
             /scripts/ci/
             /.gitmodules
 
+            .github/actions/ci-infra-lay
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Plan the checks the change since the last verified commit reaches
         id: plan
@@ -211,17 +201,15 @@ jobs:
             /scripts/ci/deadline_http.py
             scripts/ci/ci_process_tree.py
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         id: ci_scripts
-        if: ${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' }}
+        if: "${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' }}"
         continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+          path: scripts/ci
       - name: Mint the CI pool's tokens for the no-verdict cancel
         if: ${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' && steps.ci_scripts.outcome == 'success' }}
         continue-on-error: true
@@ -308,19 +296,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_HTTP_DEADLINE_S: "540"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Record merges whose marked checks were not green
         env:

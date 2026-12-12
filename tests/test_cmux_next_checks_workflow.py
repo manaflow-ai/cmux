@@ -1820,7 +1820,9 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
     LAY = "Lay ci-stable scripts/ci (RFD 0284)"
 
     def is_lay(self, step: dict) -> bool:
-        return (step.get("name") == self.LAY and str(step.get("uses", "")).startswith("actions/download-artifact@")
+        return (step.get("name") == self.LAY
+                and (str(step.get("uses", "")).startswith("actions/download-artifact@")
+                     or step.get("uses") == "./.github/actions/ci-infra-lay")
                 and (step.get("with") or {}).get("path") == "scripts/ci")
 
     def on_failed_checkout(self, step: dict) -> bool:
@@ -4523,7 +4525,8 @@ sys.exit({reader_exit})
         self.assertNotIn("tip check's SwiftPM Release", step["run"])
         checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
-        self.assertEqual(checkout["with"]["sparse-checkout"], "scripts/ci")
+        # scripts/ci, and the action that lays ci-stable over it (RFD 0284).
+        self.assertEqual(checkout["with"]["sparse-checkout"].split(), ["scripts/ci", ".github/actions/ci-infra-lay"])
 
     def test_a_fleet_compile_failure_is_the_prs_red(self):
         result, output, _, _ = self.run_check("fail")
@@ -4714,8 +4717,8 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
     # action, the RFD 0284 lay of ci-stable scripts/ci (this run's own overlay artifact: no token input, no
     # other run or repository; tests/test_ci_infra_overlay_steps.py), the stale-submodule reset and the action
     # itself (it exports CMUX_CI_CLIENT).
-    SETUP_USES = ("actions/checkout", "actions/download-artifact", "./.github/actions/fleet-client")
-    LAY_WITH = {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}
+    SETUP_USES = ("actions/checkout", "./.github/actions/ci-infra-lay", "./.github/actions/fleet-client")
+    LAY_WITH = {"path": "scripts/ci"}
     SETUP_RUNS = ("scripts/ci/reset-stale-submodules.sh",)
 
     def jobs(self) -> dict:
@@ -4761,9 +4764,9 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                         self.assertIn(step["uses"].split("@")[0], self.SETUP_USES)
                         if step["uses"].startswith("actions/checkout"):
                             self.assertIs(step["with"]["persist-credentials"], False)
-                        if step["uses"].startswith("actions/download-artifact"):
+                        if step["uses"] == "./.github/actions/ci-infra-lay":
                             self.assertEqual(step.get("name"), "Lay ci-stable scripts/ci (RFD 0284)")
-                            self.assertEqual(step.get("with"), self.LAY_WITH, "only this run's overlay, no token")
+                            self.assertEqual(step.get("with"), self.LAY_WITH, "only ci-stable scripts/ci, no token input")
                         continue
                     if step.get("run") in self.SETUP_RUNS:
                         continue

@@ -56,13 +56,6 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: ios-cmux-testflight
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   # Marketing version and build number, decided where the App Store Connect key may be (read only: the
   # record's App Store versions and newest builds), before the archive, which holds no secret.
   stamp:
@@ -76,7 +69,6 @@ jobs:
     outputs:
       marketing: ${{ steps.stamp.outputs.marketing }}
       build_number: ${{ steps.stamp.outputs.build_number }}
-    needs: ci-infra-overlay
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -115,6 +107,7 @@ jobs:
             # The next step runs this local action again; this checkout replaces the copy brought above.
             .github/actions/mirror-checkout/action.yml
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       # The built commit's project.yml, read as data: its AppStore MARKETING_VERSION is the version floor.
       - name: Check out the built commit's project.yml (host git mirror)
@@ -140,14 +133,13 @@ jobs:
             /.gitmodules
             scripts/ci/deadline_http.py
             scripts/ci/ios_cmux_testflight.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: built/scripts/ci
+          path: "built/scripts/ci"
       - name: Stamp
         id: stamp
         env:
@@ -372,7 +364,6 @@ jobs:
     env:
       SHA: ${{ inputs.sha }}
       BASE: ${{ inputs.base }}
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the builder branch (trusted script)
         timeout-minutes: 12
@@ -380,13 +371,11 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Write the note
         timeout-minutes: 10
@@ -462,6 +451,7 @@ jobs:
             /scripts/
             /cmux-next-ios/
             !/cmux-next-ios/verify/
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Fetch the built commit
@@ -511,10 +501,8 @@ jobs:
           "$bin" --version
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Wait for the archive
         timeout-minutes: 5  # the archive is already handed off: the note's 90 s grace and the list's lag

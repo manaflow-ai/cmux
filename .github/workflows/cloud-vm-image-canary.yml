@@ -38,18 +38,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci-infra-overlay:
-    # Only the canary reads the overlay, and a fork head never starts the canary: the deploy-key fetch skips it too.
-    if: ${{ github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cloud-vm-image-canary
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   canary:
-    needs: ci-infra-overlay
-    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}
+    if: "${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true) }}"
     permissions:
       contents: read
     uses: ./.github/workflows/cloud-vm-image-bake.yml

@@ -49,13 +49,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: ci-compile-attribution
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   analyze:
     name: Analyze
     environment:
@@ -75,7 +68,6 @@ jobs:
       state: ${{ steps.analyze.outputs.state }}
       probes: ${{ steps.analyze.outputs.probes }}
       fix: ${{ steps.analyze.outputs.fix }}
-    needs: ci-infra-overlay
     steps:
       - name: Mint the cmux-bot token
         id: cmux-bot-token
@@ -104,10 +96,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Analyze
         id: analyze
@@ -167,7 +157,7 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       - name: Download the report
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -177,10 +167,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "needs.analyze.outputs.state == 'red'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Comment on the culprits
         if: ${{ needs.analyze.outputs.state == 'red' }}
@@ -310,10 +298,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.app-token.outputs.token != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Pushed and opened by the org's App so the pull request's CI runs. A
       # fix-forward merges itself when its checks pass; a revert only of a

@@ -50,13 +50,6 @@ env:
   FEATURES: openh264,link
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-rd-release
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   tag:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: release tag
@@ -212,7 +205,7 @@ jobs:
 
   build:
     name: build x86_64-unknown-linux-gnu
-    needs: [ci-infra-overlay, tag]
+    needs: [tag]
     if: needs.tag.outputs.tag != ''
     env:
       RELEASE_TAG: ${{ needs.tag.outputs.tag }}
@@ -269,10 +262,8 @@ jobs:
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install cargo-zigbuild
         shell: bash

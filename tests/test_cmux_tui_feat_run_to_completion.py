@@ -45,7 +45,7 @@ class RunToCompletion(unittest.TestCase):
         self.assertFalse(conc["cancel-in-progress"])
 
         preflight = self.jobs["tree-preflight"]
-        self.assertEqual(preflight["needs"], ["push-gate", "ci-infra-overlay"])
+        self.assertEqual(preflight["needs"], ["push-gate"])
         self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", preflight["if"])
         self.assertFalse(any("base-coalesce.yml" in job.get("uses", "") for job in self.jobs.values()))
 

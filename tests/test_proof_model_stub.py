@@ -43,7 +43,7 @@ class ProductionOnlyWorkflow(unittest.TestCase):
         self.assertIn("inputs.flow != 'production-chat'", jobs["resolve"]["if"])
         self.assertNotIn("production-chat", jobs["proof-staging"]["if"])
         self.assertIn("inputs.flow == 'production-chat'", jobs["proof-prod"]["if"])
-        self.assertIn("ci-infra-overlay", jobs["proof-prod"]["needs"])
+        self.assertEqual(jobs["proof-prod"]["needs"], ["resolve", "proof-staging"])
         self.assertEqual(jobs["proof-prod"]["environment"]["name"], "cmux-next-cloud-journey")
         self.assertIn("inputs.flow == 'production-chat'", jobs["verdict"]["if"])
 

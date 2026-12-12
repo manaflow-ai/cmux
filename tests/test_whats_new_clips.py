@@ -1407,9 +1407,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(on, {"push": {"branches": ["nightly-next"]}})
         jobs = doc["jobs"]
         self.assertIn("plan --app iphone", next(s for s in jobs["plan"]["steps"] if s.get("id") == "plan")["run"])
-        # record lays cmux-infra's ci-stable scripts/ci (RFD 0284, #78543), so it waits for the overlay job too.
+        # record lays cmux-infra's ci-stable scripts/ci itself (RFD 0284, .github/actions/ci-infra-lay).
         needs = jobs["record"]["needs"]
-        self.assertEqual(sorted([needs] if isinstance(needs, str) else needs), ["ci-infra-overlay", "plan"])
+        self.assertEqual(sorted([needs] if isinstance(needs, str) else needs), ["plan"])
         # A thin gateway client: a packed controller slot since #78954 (RFD 0030), never a whole gateway Mac.
         self.assertEqual(jobs["record"]["runs-on"],
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}")

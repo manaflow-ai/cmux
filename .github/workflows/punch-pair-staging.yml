@@ -31,13 +31,6 @@ env:
 
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: punch-pair-staging
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   pair:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next'
     environment:
@@ -45,7 +38,6 @@ jobs:
       deployment: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 75
-    needs: ci-infra-overlay
     steps:
       # A reused self-hosted workspace can hold an earlier job's read-only Go module cache, and actions/checkout
       # then fails to clean or recreate it (EACCES unlink .build/go-path/pkg/mod/golang.org/toolchain@.../LICENSE,
@@ -77,10 +69,8 @@ jobs:
         run: ./scripts/select-ci-xcode.sh
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # acpmux --features hub-carrier (#69636) links libghostty-vt, built with Zig from the ghostty-next
       # submodule (cmux-tui-build-package.yml's steps). Run 46424760821 failed without them:

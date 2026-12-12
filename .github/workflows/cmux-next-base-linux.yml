@@ -51,12 +51,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-base-linux
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
   # One base-linux run per 30-minute feat-cmux-next window (base-coalesce.yml): the first push checks every
   # landing since the last recorded green tip, while later pushes report skipped without taking a runner. A red
   # window is retried by base-coalesce on a later push; vars.CMUX_NEXT_BASE_LINUX_COALESCE = '0' restores one run
@@ -111,7 +105,7 @@ jobs:
             name: base web-browser
             minutes: 85
     name: ${{ matrix.name }}
-    needs: [ci-infra-overlay, coalesce]
+    needs: [coalesce]
     # The ref's serial lane moved here from the workflow: only the legs hold it, not the record job after them.
     concurrency:
       group: cmux-next-base-linux-${{ github.ref_name }}-${{ matrix.key }}
@@ -149,18 +143,15 @@ jobs:
           fetch-depth: 2
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "matrix.job == 'linux' && runner.environment == 'self-hosted'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
+      - name: Lay ci-stable copied tests
         if: "matrix.job == 'linux' && runner.environment == 'self-hosted'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # The pool admits a job on one job's need (17 GiB). The linux leg is not one job's: every step of the table
       # on a red base, cold cargo `gate` builds among them, for up to 80 minutes. Run 46206931100 (job
       # 141171770222, cmux-runner-pool-c1f-0313-2, 11-29 00:58Z) ran the VM's disk to zero: "No space left on

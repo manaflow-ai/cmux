@@ -338,13 +338,12 @@ jobs:
             scripts/ci/warm_distance.py
             scripts/ci/ci_process_tree.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./gate/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: gate/scripts/ci
+          path: "gate/scripts/ci"
       - name: Which device legs take a Mac
         id: devices
         env:
@@ -736,6 +735,7 @@ jobs:
             cmux-next-ios/AppStoreReview
             cmux-next-ios/UITests
             .github/scripts
+            .github/actions/ci-infra-lay
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: The source is the NEXT app
@@ -752,11 +752,9 @@ jobs:
           mkdir -p cmux-next-ios/AppStoreReview
           cp .review-gate/cmux-next-ios/AppStoreReview/rejection-history.json cmux-next-ios/AppStoreReview/
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .review-gate/scripts/ci
+          path: ".review-gate/scripts/ci"
       # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
       # /opt/homebrew. scripts/ci/fetch-xcodegen.sh takes the fleet tools copy or this user's cached, sha256-checked
       # download; tests/test_ci_workflow_fleet_mac_brew.py keeps the pin equal to scripts/ci/cmux-next-ios-sim.sh's.
@@ -1352,10 +1350,8 @@ jobs:
           echo "families=${passed# }" >> "$GITHUB_OUTPUT"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.walks.outputs.families != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Name the stills as the screen diff does
         if: ${{ steps.walks.outputs.families != '' }}
@@ -1467,6 +1463,7 @@ jobs:
             cmux-next-ios/scripts
             cmux-next-ios/AppStoreReview
             scripts/ci
+            .github/actions/ci-infra-lay
       # A pull request is judged on its base's known blockers, never on a list
       # it could edit to pin its own regression.
       - name: Checkout the base's known blockers
@@ -1476,7 +1473,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
-          sparse-checkout: cmux-next-ios/AppStoreReview
+          sparse-checkout: "cmux-next-ios/AppStoreReview\n.github/actions/ci-infra-lay"
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         continue-on-error: true
         with:
@@ -1558,11 +1555,9 @@ jobs:
           path: stills
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: base/scripts/ci
+          path: "base/scripts/ci"
       - name: Screen diff
         if: ${{ !cancelled() }}
         continue-on-error: true

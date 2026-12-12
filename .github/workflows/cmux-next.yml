@@ -884,19 +884,6 @@ concurrency:
 
 # Why: note-553
 jobs:
-  ci-infra-overlay:
-    # Why: 2026-12-11-overlay-inline.md
-    # Leo, 2026-12-10 11:17Z: "Keep up the workflow simplification and optimization and consolidation". A foreign label
-    # event (neither full-ci nor ready-to-land) or an unlabel starts no check below (pure-checks-coalesce and path routing
-    # skip on this same clause), so its overlay fetch uploaded an artifact nothing read and took a hosted runner. It
-    # skips on the same clause. Its dependents carry `!cancelled()` or `always()`, which a skipped need does not stop.
-    if: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || contains(github.event.pull_request.labels.*.name, 'full-ci')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   # Why: 2026-11-24-workflow-1.md
   pure-checks-coalesce:
     # A foreign label event skips it (its dependents test `!= 'false'`, so a skip reads as run).
@@ -1061,7 +1048,6 @@ jobs:
       tree_reason: ${{ steps.marker-upload.outcome == 'failure' && 'the tree wait marker was not uploaded, so no publish would start the tree jobs; re-run this run' || steps.tree-final.outputs.tree_reason || steps.tree.outputs.tree_reason }}
       # Why: note-12
       generated_host: ${{ steps.route.outputs.generated != 'true' && 'none' || inputs.base_tier == true && 'generated-files' || format('{0}', vars.CI_GENERATED_FILES_LINUX) != '0' && 'generated-files' || github.event_name == 'pull_request' && (startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) && 'generated-files' || !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || contains(steps.route.outputs.labels, ',full-ci,')) && steps.route.outputs.swift == 'true' && steps.route.outputs.swift_targets != '' && 'swift-test' || steps.route.outputs.daemon == 'true' && (steps.marker-upload.outcome == 'failure' && 'failed' || steps.tree-final.outputs.tree_state || steps.tree.outputs.tree_state) == 'ready' && 'daemon-test' || 'generated-files' }}
-    needs: ci-infra-overlay
     steps:
       # Why: 2026-11-26-path-route.md, 2026-11-27-path-route-pool-mirror.md
       - id: checkout
@@ -1101,6 +1087,7 @@ jobs:
             scripts/ci/pool-token-pick.sh
             scripts/ci/reset-stale-submodules.sh
             scripts/cmux-next/pin-cmux-tui.sh
+            .github/actions/ci-infra-lay
       - name: Pause before the checkout retry
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"; sleep 15
@@ -1129,6 +1116,7 @@ jobs:
             /scripts/ci/prefetch-sparse-checkout.sh
             /scripts/ci/path-route-sparse-checkout.txt
             /.gitmodules
+            .github/actions/ci-infra-lay
         run: |
           set -euo pipefail
           mirror=/var/lib/cmux-git/cmux.git/objects
@@ -1176,42 +1164,10 @@ jobs:
           [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: needs.ci-infra-overlay.result != 'skipped'
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Why: 2026-12-11-overlay-inline.md
-      - name: Lay ci-infra/stable scripts/ci here (pull request)
-        id: ovl
-        if: needs.ci-infra-overlay.result == 'skipped'
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          PIN: ${{ vars.CI_INFRA_PIN }}
-          GIT_TERMINAL_PROMPT: "0"
-          GIT_CONFIG_COUNT: "0"
-        run: |
-          ref=ci-infra/stable; [[ "${PIN:-}" =~ ^[0-9a-f]{40}$ ]] && ref=$PIN
-          d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
-          git init -q && git remote add origin https://github.com/manaflow-ai/cmux.git && git sparse-checkout set --no-cone /scripts/ci/
-          for t in 1 2 3; do
-            if timeout 50 git fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
-              mkdir -p "$GITHUB_WORKSPACE/scripts/ci" && cp -R scripts/ci/. "$GITHUB_WORKSPACE/scripts/ci/" && echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT" && echo "laid ci-infra/stable $(git rev-parse --short=12 FETCH_HEAD)"; exit 0
-            fi; sleep $((t * 3))
-          done
-          echo "::warning::ci-infra/stable fetch failed: this commit's own scripts/ci runs (RFD 0284)"
-      - name: Upload it for this run's jobs
-        if: steps.ovl.outputs.ref != ''
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ci-infra-overlay-run  # one overlay per run, first upload wins (ci-infra-overlay.yml)
-          path: ${{ runner.temp }}/ci-infra/scripts/ci
-          retention-days: 1  # retention-class: handoff
-          include-hidden-files: true
       - name: Widen the sparse checkout with a parallel blob fetch
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1464,15 +1420,13 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Record the job's deadline for rate-limit waits
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 65 * 60 ))" >> "$GITHUB_ENV"'
       - &lay-ci-stable-scripts-ci-rfd-0284-step
         name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Give the deferred same-tree tiers a run that fills them
         env:
@@ -1589,7 +1543,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - name: Mint the cmux-bot read token
@@ -1645,10 +1599,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "(startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Take a CI pool token over the routing App (snapshot-read-token)
         id: snapshot-read-token-pool
@@ -1810,7 +1762,6 @@ jobs:
       contents: read
       actions: read
       checks: read
-    needs: ci-infra-overlay
     # Why: note-2
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -2649,13 +2600,11 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "(inputs.same_tree_sha != '' && inputs.same_tree_state || needs.path_route.outputs.tree_state) == 'failed'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Why: note-177 (a re-run reads the tree's publish record)
       - name: Report the unavailable same-tree cmux-tui
@@ -2712,7 +2661,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
@@ -2749,7 +2698,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - name: Mint the cmux-bot read token
@@ -2819,7 +2768,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
@@ -2959,7 +2908,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
@@ -3003,6 +2952,7 @@ jobs:
             scripts/ci/cmux-next-steps/fast-tier-fleet-mac-submit.sh
             scripts/ci/reset-stale-submodules.sh
             scripts/ci/deadline_http.py
+            .github/actions/ci-infra-lay
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       - run: scripts/ci/reset-stale-submodules.sh
@@ -3119,10 +3069,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.CMUX_FAST_TIER_FLEET != 'report'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Why: note-202
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -3360,10 +3308,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "startsWith(runner.name, 'fsr-')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Stop on a Freestyle runner whose link cannot finish this job
         if: ${{ startsWith(runner.name, 'fsr-') }}
@@ -3781,6 +3727,7 @@ jobs:
             scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
             scripts/ci/deadline_http.py
+            .github/actions/ci-infra-lay
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       - run: scripts/ci/reset-stale-submodules.sh
@@ -4340,6 +4287,7 @@ jobs:
             scripts/ci/cmux-next-steps/daemon-test-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
             scripts/ci/deadline_http.py
+            .github/actions/ci-infra-lay
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       - run: scripts/ci/reset-stale-submodules.sh
@@ -4848,14 +4796,12 @@ jobs:
           persist-credentials: false
           # Why: 2026-11-24-generated-files-base-red-1.md
           path: .base-red-src
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.base-red-src/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
+          path: ".base-red-src/scripts/ci"
       - name: Take a CI pool token over the routing App (base-red-token)
         id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
@@ -4942,6 +4888,7 @@ jobs:
             /.github/actions/setup-cmux-tui-rust/
             /.github/actions/runner-cargo-home/
             /.gitmodules
+            .github/actions/ci-infra-lay
       # Why: 2026-11-26-checkout-blob-retry.md
       - *discard-the-workspace-repository-after-a-step
       - name: Retry checkout after transient network failure
@@ -5504,7 +5451,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
@@ -5585,6 +5532,7 @@ jobs:
             scripts/ci/cmux-next-steps/release-compile-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
             scripts/ci/deadline_http.py
+            .github/actions/ci-infra-lay
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       - run: scripts/ci/reset-stale-submodules.sh
@@ -5916,7 +5864,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-dev-daily-place-mint-the-cmux-bot-read-token.md
         id: route-token-bot
@@ -6016,6 +5964,7 @@ jobs:
             scripts/ci/cmux-next-steps/dev-release-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
             scripts/ci/deadline_http.py
+            .github/actions/ci-infra-lay
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       - run: scripts/ci/reset-stale-submodules.sh
@@ -6141,13 +6090,11 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci for the CI pool mint
         id: hybrid-ref-pool-overlay
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .ci-pool-mint/scripts/ci
+          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool tokens for GitHub API reads
         id: hybrid-ref-pool-mint
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -6654,7 +6601,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Mint the cmux-bot same-tree status token
         id: status-token
         if: vars.CMUX_BOT_APP_ID != ''
@@ -6700,7 +6647,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Mint the cmux-bot same-tree status token
         id: status-token
         if: vars.CMUX_BOT_APP_ID != ''
@@ -6723,7 +6670,7 @@ jobs:
 
   # Why: note-9 (dev-landing-place)
   dev-landing-place:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && format('{0}', vars.CMUX_NEXT_DEV_LANDING_COMPILE) != '0' }}
+    if: "${{ ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || contains(github.event.pull_request.labels.*.name, 'full-ci')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && format('{0}', vars.CMUX_NEXT_DEV_LANDING_COMPILE) != '0') }}"
     name: cmux NEXT DEV landing placement
     environment:
       name: ci-routing-agent
@@ -6742,7 +6689,6 @@ jobs:
       gap: ${{ steps.place.outputs.gap }}
       tree_state: ${{ steps.tree.outputs.tree_state }}
       tree_fetch_key: ${{ steps.tree.outputs.tree_fetch_key }}
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -7098,14 +7044,11 @@ jobs:
             /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        if: "${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}"
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .ci-pool-mint/scripts/ci
+          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
@@ -7202,7 +7145,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       # Why: note-342
       - name: Fetch the branch's recent commits
@@ -7325,6 +7268,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/ci
+            .github/actions/ci-infra-lay
       # A blob-filtered checkout retries once from a fresh repository (tests/test_cmux_next_checkout_retry.py).
       - name: Drop the failed checkout's repository
         if: steps.checkout.outcome == 'failure'
@@ -7339,6 +7283,7 @@ jobs:
           sparse-checkout: |
             scripts/ci
 
+            .github/actions/ci-infra-lay
       - name: Record the job's deadline for rate-limit waits
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
 
@@ -7393,6 +7338,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/ci
+            .github/actions/ci-infra-lay
       # A blob-filtered checkout retries once from a fresh repository (tests/test_cmux_next_checkout_retry.py).
       - name: Drop the failed checkout's repository
         if: steps.checkout.outcome == 'failure'
@@ -7407,6 +7353,7 @@ jobs:
           sparse-checkout: |
             scripts/ci
 
+            .github/actions/ci-infra-lay
       - name: Record the job's deadline for rate-limit waits
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
 
