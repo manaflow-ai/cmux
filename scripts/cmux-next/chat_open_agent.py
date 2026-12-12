@@ -8,6 +8,8 @@
                   a long Codex exec in acpmux's log (27,564 updates for 223 calls, about 5 KB each)
   "subagents: K"  a turn that starts K subagents (subagent_spawned), each with a thought, eight
                   tool calls with output and a reply of its own, then ends them all (completed)
+  "subagents running: K"  the same K subagents, left running (no completed update): their chips stay buttons that
+                  open the subagent's pane (a finished subagent's face opens nothing), as subagent-open-proof.py clicks
   "coordinator ticks"  twenty running child sessions, each sending one titled tool update per second for two minutes
   "rows: N"       a turn of N transcript rows (a tool call and a short reply, in turn): seeds a 100k-row chat in
                   ten prompts (tab_switch_frames.py chat-100k)
@@ -63,7 +65,7 @@ def turn(sid, n):
     text(sid, body)
 
 
-def subagents(sid, count):
+def subagents(sid, count, end=True):
     text(sid, f"Splitting the audit across {count} subagents.")
     for k in range(count):
         child = f"{sid}-sub-{k}"
@@ -74,6 +76,9 @@ def subagents(sid, count):
             tool(child, f"{child}-c{c}", f"rg -n 'TODO|FIXME' area{k}/part{c}",
                  "\n".join(f"area{k}/part{c}/f{i}.swift:{10 + i}: // TODO" for i in range(6)))
         text(child, f"Area {k}: " + PARAGRAPH * 2)
+    if not end:
+        text(sid, "The subagents are still working.")
+        return
     for k in range(count):
         fake.update(sid, {"sessionUpdate": "subagent_state_update", "subagentSessionId": f"{sid}-sub-{k}",
                           "state": "completed"})
@@ -198,6 +203,8 @@ def handle_prompt(rid, params):
     elif said.startswith("bloat:"):
         calls, updates, kib = (int(v) for v in said[6:].split())
         bloat(sid, calls, updates, kib)
+    elif said.startswith("subagents running:"):
+        subagents(sid, int(said[18:].strip() or "3"), end=False)
     elif said.startswith("subagents:"):
         subagents(sid, int(said[10:].strip() or "3"))
     elif said.startswith("edit:"):

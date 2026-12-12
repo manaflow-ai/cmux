@@ -4,7 +4,7 @@
 Leo, 2026-12-08: "whats the deal with me not being able to load in subagents in gui?"; asked what he sees: "only
 parent chat". A click on a subagent opened its tab, and the tab showed the parent chat.
 
-One seeded acpmux chat (chat_open_agent.py `subagents: N`: each subagent "Auditor k" thinks "Reading area k first."
+One seeded acpmux chat (chat_open_agent.py `subagents running: N`, left running so each chip is a button that opens: each subagent "Auditor k" thinks "Reading area k first."
 and writes its own rows) in a workspace of its own, on a fresh app. Each case is a real click on the chat's page
 (`debug.agent_pane {action: "click"}`, the person's gesture), then the subagent pane's page is read:
 
@@ -73,7 +73,7 @@ def seed(root):
         session = peer.new_chat("turn: 0")
         if not session:
             raise SystemExit("subagent-open-proof: the seeding daemon made no chat")
-        sent = peer.acpmux("send", session, f"subagents: {SUBAGENTS}", timeout=180)
+        sent = peer.acpmux("send", session, f"subagents running: {SUBAGENTS}", timeout=180)
         if sent.returncode != 0:
             raise SystemExit(f"subagent-open-proof: send: {(sent.stdout + sent.stderr).strip()[-2000:]}")
         template = peer.read_chat(session)
@@ -92,8 +92,15 @@ def seed(root):
     icl.private_dir(os.path.join(folder, "events"))
     icl.private_write(os.path.join(folder, "session.json"), json.dumps(meta, indent=2).encode())
     for name, data in template["events"].items():
-        icl.private_write(os.path.join(folder, "events", name), swap(data))
+        icl.private_write(os.path.join(folder, "events", name), swap(still_running(data)))
     return home, chat
+
+
+def still_running(data):
+    """The event log without the subagents' end records: acpmux ends a turn's subagents when the turn ends, and a
+    finished subagent's chip is a face that opens nothing, so the copy keeps them running (their chips are buttons)."""
+    return b"".join(line for line in data.splitlines(keepends=True)
+                    if b'"subagent_state_update"' not in line and b'"subagentStateUpdate"' not in line)
 
 
 class Run:
@@ -160,7 +167,13 @@ class Chat:
 
     def open(self, session):
         key = str(uuid.uuid4())
-        opened = self.run.app.action("agent.openSessionWorkspace", focus=True, wait=False, session=session, key=key)
+        deadline = time.monotonic() + 30
+        while True:
+            opened = self.run.app.action("agent.openSessionWorkspace", focus=True, wait=False, session=session, key=key)
+            # Right after launch the app answers "still placing its windows; retry" (not run, with retry_after_ms).
+            if "retry_after_ms" not in str(opened.get("error") or "") or time.monotonic() > deadline:
+                break
+            time.sleep(0.25)  # test script: the app's windows are placed
         if opened.get("error"):
             raise SystemExit(f"subagent-open-proof: open the chat: {opened}")
         deadline = time.monotonic() + 30
@@ -220,9 +233,13 @@ def page_view(run, pane, k):
     """What the page of `pane` shows: the subagent view's corner, subagent k's own row, the chat's own row."""
     state = run.rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}) or {}
     texts = run.rpc("debug.agent_pane", {"action": "query", "selector": "body", "pane": pane}) or {}
-    body = json.dumps(texts)
+    # The transcript's rows and paragraphs (a reply draws as markdown `p`): `body` reads the page's first text
+    # only, and a long subagent turn scrolls its thought out of view, so its own reply ("Area K: ...") is what
+    # the pane shows of it.
+    rows = run.rpc("debug.agent_pane", {"action": "query", "selector": ".cv-message, p", "pane": pane}) or {}
+    body = json.dumps(texts) + json.dumps(rows)
     return {"pane": pane, "subagent_corner": state.get("subagentCorner"), "summary_card": state.get("summaryCard"),
-            "own_row": f"Reading area {k} first." in body, "parent_row": PARENT_ONLY in body,
+            "own_row": f"Reading area {k} first." in body or f"Area {k}: " in body, "parent_row": PARENT_ONLY in body,
             "error": state.get("error") or (texts.get("error") if isinstance(texts, dict) else None)}
 
 
@@ -230,12 +247,53 @@ def shows_subagent(view):
     return bool(view.get("subagent_corner")) and view.get("own_row") and not view.get("parent_row")
 
 
+def focus_chat(run, chat):
+    """Shows the chat's own page and returns its pane. Chats share one page host, which holds only the focused
+    pane's document: with the subagent's pane focused, the chat's column is a still picture and its faces cannot be
+    found. So the chat's tab is focused by id (as a person clicks it), and the pane the focused page reports is the
+    chat's: the layout read can lose the chat's pane once a subagent pane opens beside it, and a relaunch renames it."""
+    if chat.tab:
+        chat.stress.action("tab.focus", target=f"tab:{chat.tab}", focus=True)
+
+    def faces_pane():
+        ready = run.rpc("debug.agent_pane", {"action": "readiness"}) or {}
+        pane = ready.get("pane")
+        faces = run.rpc("debug.agent_pane", {"action": "query", "selector": "button.cv-subagent-started__face",
+                                             "pane": pane}) or {} if pane else {}
+        return pane if faces.get("elements") else None
+    found = wait_for(faces_pane, 10)
+    if found:
+        return found
+    # After a relaunch `chat.tab` may name the restored subagent tab (the focused one when the chat was found again):
+    # the chat is whichever tab of the workspace draws the faces.
+    for tab in sorted(chat.tabs()):
+        chat.stress.action("tab.focus", target=f"tab:{tab}", focus=True)
+        found = wait_for(faces_pane, 5)
+        if found:
+            say(f"the chat is tab {tab}")
+            chat.tab = tab
+            return found
+    return None
+
+
 def click_subagent(run, chat, k):
     chat.show_chat()
-    for target in ({"text": f"Auditor {k}"}, {"text": f"Audit area {k}: crashes, edge cases, slow paths"}):
-        reply = run.rpc("debug.agent_pane", {"action": "click", **target, "pane": chat.pane}) or {}
-        if "no visible element matches" not in str(reply.get("error") or ""):
-            return reply
+    found = focus_chat(run, chat)
+    if found and found != chat.pane:
+        say(f"the chat shows in {found}, not {chat.pane}")
+        chat.pane = found
+    elif not found:
+        say(f"the chat's faces did not show after focusing its tab {chat.tab}")
+    # A crowd of subagents draws each as a face button named "Open <task>" (SubagentStartedLine.tsx), with no text
+    # to click by: the face whose name is subagent k's task, then the text the chips and tray lines carry.
+    for target in ({"selector": f'button.cv-subagent-started__face[aria-label*="Audit area {k}:"]'},
+                   {"text": f"Auditor {k}"}, {"text": f"Audit area {k}: crashes, edge cases, slow paths"}):
+        # The pages share one host: right after another pane took focus, the chat's page may not be the one drawn yet.
+        for _ in range(12):
+            reply = run.rpc("debug.agent_pane", {"action": "click", **target, "pane": chat.pane}) or {}
+            if "no visible element matches" not in str(reply.get("error") or ""):
+                return reply
+            time.sleep(0.5)  # test script: the chat's page comes back to the pane
     return reply
 
 
@@ -286,15 +344,27 @@ def restored(run, chat, tab, k):
 
 def escape(run, chat, pane, k):
     chat.stress.focus_pane(pane)
-    reply = run.rpc("debug.key", {"key": "escape", "target": "page", "pane": pane}) or {}
-    if not wait_for(lambda: not page_view(run, pane, k).get("subagent_corner"), 5):
+    # A person's Escape: the shell window's route (no `target`). `target: page` finds only a Chromium page window
+    # over the pane, and a chat on the shared page host has none, so that key never left the script ("no
+    # Chromium page window for pane"). The subagent view opens with the caret in its composer, whose first Escape
+    # lets go of the caret (composerFocus.ts, subagentEscape.ts); the second closes the view.
+    engine = (run.rpc("debug.agent_pane", {"action": "engine", "pane": pane}) or {}).get("engine")
+    replies = []
+    for _ in range(2):
+        replies.append(run.rpc("debug.key", {"key": "escape"}) or {})
+        if wait_for(lambda: not page_view(run, pane, k).get("subagent_corner"), 3):
+            break
+    reply = {"presses": len(replies), "replies": replies}
+    by_key = not page_view(run, pane, k).get("subagent_corner")
+    if not by_key:
         # The subagent view's own close in its corner, when the key did not reach the page.
         run.rpc("debug.agent_pane", {"action": "click", "selector": ".cv-subagent-corner button", "pane": pane})
     settled(run, "the pane after Escape", pane=pane)
     view = page_view(run, pane, k)
     shot = screenshot("escape")
-    say(f"escape: {view}")
-    return {"case": "escape", "key": reply, "view": view, "shows_parent": not view.get("subagent_corner"), "screenshot": shot}
+    say(f"escape: engine {engine} key {reply} closed by the key: {by_key}: {view}")
+    return {"case": "escape", "engine": engine, "key": reply, "closed_by_key": by_key, "view": view,
+            "shows_parent": not view.get("subagent_corner"), "screenshot": shot}
 
 
 def guarded(name, step):
@@ -329,12 +399,21 @@ def main():
             results["cases"].append(guarded("escape", lambda: escape(run, chat, chat.pane_of(first["tab"]), 0)))
             results["cases"].append(guarded("reopen", lambda: case(run, chat, "reopen", 0, tab=first["tab"])))
         results["cases"].append(guarded("second", lambda: case(run, chat, "second", 1, before=chat.tabs())))
+        # The subagent tab still open at the quit (Escape closes a subagent's view, and the next open may take its
+        # place): the one the relaunch must restore.
+        open_now = chat.tabs()
+        auditor = {"first": 0, "reopen": 0, "second": 1}
+        kept = next(((c["tab"], auditor[c["case"]]) for c in reversed(results["cases"])
+                     if c.get("case") in auditor and c.get("tab") in open_now), (None, None))
         run.quit()
         run.launch()
+        chat_tab = chat.tab
         chat = Chat(run)
         chat.find()
-        if first.get("tab"):
-            results["cases"].append(guarded("restored", lambda: restored(run, chat, first["tab"], 0)))
+        # Tab ids outlive a relaunch, and `find` takes the focused tab, which can be the restored subagent's.
+        chat.tab = chat_tab or chat.tab
+        if kept[0]:
+            results["cases"].append(guarded("restored", lambda: restored(run, chat, kept[0], kept[1])))
         results["cases"].append(guarded("relaunch", lambda: case(run, chat, "relaunch", 2, before=chat.tabs())))
     finally:
         if run:

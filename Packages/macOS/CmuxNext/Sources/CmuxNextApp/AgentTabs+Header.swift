@@ -105,7 +105,7 @@ extension AgentTabStore {
                 return try open(in: pane, of: daemon, session: session, split: split, revealTurn: AgentSubagentPanes.reveal(agent))
             },
                 created: { [weak self] key, decision in let scoped = AgentTabKey(machine: machine ?? "", key: key); created(key); SubagentTabTitles.shared.bind(agent, of: session, toTab: key) { [weak self] in self?.locateScoped(AgentTabKey(machine: scoped.machine, key: $0)) != nil }; if case .tab(.some) = decision, !focus { self?.selectInPaneScoped(scoped) } }, finished: finished) ?? false },
-            column: { [weak self] in self?.rightColumnScoped(self?.tabKey($0, machine: machine) ?? AgentTabKey(machine: "", key: $0)) ?? .init() }, again: { [weak self] request in _ = self?.openSubagent(request.agent, of: session, focus: request.focus, asked: request.asked, beside: request.chat, machine: machine) }, watchUser: AgentSubagentPanes.watchUser)) }
+            column: { [weak self] in self?.rightColumnScoped(self?.tabKey($0, machine: machine) ?? AgentTabKey(machine: "", key: $0)) ?? .init() }, again: { [weak self] request in _ = self?.openSubagent(request.agent, of: session, focus: request.focus, asked: request.asked, beside: request.chat, machine: machine) }, watchUser: AgentSubagentPanes.watchUser, reveal: { [weak self] key, reveal in guard let self else { return }; revealTurn(reveal, in: resolve(key, machine: machine ?? ""), machine: machine) })) }
 
     private func subagentTabIsBeside(_ source: String, _ candidate: String, machine: String? = nil) -> Bool { // AgentSubagentPanes.isBeside
         let at = { (found: (pane: PaneID, daemon: DaemonService)?) in found.map { (pane: $0.pane, owner: ObjectIdentifier($0.daemon)) } }
