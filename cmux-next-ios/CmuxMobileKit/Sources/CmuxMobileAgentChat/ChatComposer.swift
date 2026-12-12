@@ -209,11 +209,20 @@ struct ChatComposer: View {
         .onChange(of: collapsedTarget, initial: true) { _, target in
             // A chat opening on its history (a replayed batch brought its first turns)
             // shows the collapsed composer at once, not the empty chat's composer collapsing.
-            let opened = store.lastChangeWasReplay && placedCollapsible == false && collapsible
+            let onHistory = ChatStackStill.isOn ? store.openedOnHistory : store.lastChangeWasReplay
+            var opened = onHistory && placedCollapsible == false && collapsible
             // It rested collapsed while the history loaded and the chat has no turns after all: the empty chat's
             // composer is drawn in place, as it would have been, not sprung open (`chat.openLand=resting`).
             let emptied = restedForLoad && !target && !store.hasTurns && !focus.wrappedValue
             restedForLoad = target && !store.hasTurns
+            #if DEBUG
+            // `CMUX_MOBILE_CHAT_BENCH_COMPOSER_SPRING=1`: the composer collapses on its spring at every open
+            // (the bench, for what the stack's frames do to the rows beside a reload).
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_COMPOSER_SPRING"] == "1" { opened = false }
+            ChatMotionLog.note("composer collapse target=\(target) shown=\(shownCollapsed.map { "\($0)" } ?? "nil") opened=\(opened) "
+                + "placedCollapsible=\(placedCollapsible.map { "\($0)" } ?? "nil") collapsible=\(collapsible) newestIsReplay=\(store.lastChangeWasReplay) "
+                + "openedOnHistory=\(store.openedOnHistory) replayEndedBy=\(store.replayEndedBy) stackStill=\(ChatStackStill.isOn)")
+            #endif
             placedCollapsible = collapsible
             guard shownCollapsed != target else { return }
             if shownCollapsed == nil || opened || emptied {

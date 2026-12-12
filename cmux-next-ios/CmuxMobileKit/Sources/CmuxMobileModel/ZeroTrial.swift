@@ -40,6 +40,9 @@ public enum ZeroTrial {
         // Read once a launch. `frame` only pays with `tabs.stillsOnOpen` at `settled` (above).
         ("tabs.pageInsets", "placed"),
         ("shell.tabBarApply", "frame"),
+        // The composer of a chat that opens is placed by how its history came, and the stack takes the list's
+        // content height before it places: the rows do not ride the composer's collapse (40 to 47 pt) at an open.
+        ("chat.stackStill", "on"),
         // `chat.reload` = `tail` left the list on 2026-12-11 (its own switch still picks it): an independent
         // pass of its reload check found the tail reload's rows differing from a whole reload's in two mid-stream
         // cases its first check had not covered (a disclosure opened above the stream, 1 of 411 checked; a scrub

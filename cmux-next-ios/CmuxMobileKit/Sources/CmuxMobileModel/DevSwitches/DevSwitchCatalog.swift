@@ -101,5 +101,6 @@ extension DevSwitches {
         .chatHostedWarm,
         .chatSendSwap,
         .terminalDeflateStream,
+        .chatStackStill,
     ]
 }

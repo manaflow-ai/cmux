@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only (compiled out of Release): the agent chat transcript's scroll bench.
 #if DEBUG && os(iOS)
+import CmuxMobileSupport
 import Darwin
 import Foundation
 import QuartzCore
@@ -549,6 +550,7 @@ final class ChatScrollBench: NSObject {
         link.add(to: .main, forMode: .common)
         self.link = link
         startedAt = CACurrentMediaTime()
+        watchMotionLog()
         emit("waiting")
     }
 
@@ -799,6 +801,11 @@ final class ChatScrollBench: NSObject {
                 }
                 steps.append(quiet("streamOff", .stream(on: false), 0.2))
                 steps.append(Step(pass: name, name: "restAfterStream", drive: .rest, seconds: 3))
+                continue
+            }
+            if name == "openstill" {
+                // Nothing is asked: the chat as it opened, left alone (what moves by itself, `watchMoves`).
+                steps.append(Step(pass: name, name: "leftAlone", drive: .rest, seconds: edgeSeconds))
                 continue
             }
             if name == "longstream" {
@@ -1224,6 +1231,7 @@ final class ChatScrollBench: NSObject {
         let contentDelta = height - lastHeight
         let step = steps[stepIndex]
         noteTop(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom)
+        watchMoves(scrollView, list, rows, now: now)
 
         // The frame that just ended.
         stats.frames += 1
@@ -2078,6 +2086,82 @@ final class ChatScrollBench: NSObject {
         topLandedFirst = first
     }
     private var topHoldDrawn: [String: CGFloat] = [:]
+
+    /// `CMUX_MOBILE_CHAT_BENCH_MOVES=1`: each frame in which a row on screen is drawn somewhere else than the
+    /// frame before, from the first frame with a row for `CMUX_MOBILE_CHAT_BENCH_MOVES_MS` (4000) and while a Jump to
+    /// top holds: which rows, by how much, and what changed with them (the offset, the content's height, the
+    /// insets, a row's own height). The transcript's motion log (`ChatMotionLog`: every write of the offset
+    /// with its callers, each content and inset change, the follow's chase) goes into the same lines, so a
+    /// move reads beside the code that made it. Nothing here touches the list.
+    private static let watchesMoves = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_MOVES"] == "1"
+    private static let watchMs = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_MOVES_MS"].flatMap(Double.init) ?? 4000
+    private var watchDrawn: [String: CGRect] = [:]
+    private var watchBefore: (offset: CGFloat, content: CGFloat, top: CGFloat, bottom: CGFloat) = (0, 0, 0, 0)
+    private var watchLines = 0
+    private var watchFrame = 0
+
+    /// The motion log's lines from the bench's start (the composer taking its place comes before the rows).
+    private func watchMotionLog() {
+        guard Self.watchesMoves, ChatMotionLog.sink == nil else { return }
+        watchSinks = true
+        ChatMotionLog.sink = { [weak self] line in
+            guard let self, self.watchLines < 600 else { return }
+            self.watchLines += 1
+            let now = CACurrentMediaTime()
+            self.watch(Self.line(["motion": line, "sinceRowsMs": num(self.watchSince.map { (now - $0) * 1000 } ?? -1, 1),
+                                  "atMs": num((now - self.startedAt) * 1000, 1), "frame": self.watchFrame, "hold": self.port.topHolding()]))
+        }
+    }
+
+    private func watchMoves(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList, _ rows: [VisibleRow], now: CFTimeInterval) {
+        guard Self.watchesMoves else { return }
+        // From the first frame that has a row drawn (before the bench counts the chat as loaded).
+        if watchSince == nil, rows.contains(where: \.drawn) { watchSince = now }
+        guard let since = watchSince else { return }
+        let sinceMs = (now - since) * 1000
+        let holding = port.topHolding()
+        guard sinceMs <= Self.watchMs || holding else {
+            if watchSinks { ChatMotionLog.sink = nil; watchSinks = false }
+            watchDrawn = [:]
+            return
+        }
+        watchFrame += 1
+        let offset = scrollView.contentOffset.y
+        var drawn: [String: CGRect] = [:]
+        for row in rows where row.drawn { drawn[row.id] = row.frame.offsetBy(dx: 0, dy: -offset) }
+        let state = (offset: offset, content: scrollView.contentSize.height, top: scrollView.contentInset.top, bottom: scrollView.contentInset.bottom)
+        defer { watchDrawn = drawn; watchBefore = state }
+        guard !watchDrawn.isEmpty else { return }
+        let moved = drawn.compactMap { id, frame -> (id: String, y: CGFloat, dy: CGFloat, dh: CGFloat)? in
+            guard let before = watchDrawn[id] else { return nil }
+            let dy = frame.minY - before.minY, dh = frame.height - before.height
+            return abs(dy) > 0.5 || abs(dh) > 0.5 ? (id, frame.minY, dy, dh) : nil
+        }.sorted { $0.y < $1.y }
+        let came = drawn.keys.filter { watchDrawn[$0] == nil }.count, went = watchDrawn.keys.filter { drawn[$0] == nil }.count
+        guard !moved.isEmpty || came > 0 || went > 0, watchLines < 600 else { return }
+        watchLines += 1
+        watch(Self.line([
+            "rowMove": true, "sinceRowsMs": num(sinceMs, 1), "atMs": num((now - startedAt) * 1000, 1),
+            "sinceLoadedMs": num(firstLoadedAt.map { (now - $0) * 1000 } ?? -1, 1), "frame": watchFrame, "hold": holding,
+            "step": stepIndex >= 0 ? steps[stepIndex].name : "open", "moved": moved.count, "shown": drawn.count, "came": came, "went": went,
+            "rows": moved.prefix(8).map { "\($0.id.suffix(14)) y \(Int($0.y)) dy \(num(Double($0.dy), 1)) dh \(num(Double($0.dh), 1))" },
+            "offset": num(Double(state.offset), 1), "dOffset": num(Double(state.offset - watchBefore.offset), 1),
+            "content": num(Double(state.content), 1), "dContent": num(Double(state.content - watchBefore.content), 1),
+            "listContent": num(Double(list.layout.contentHeight), 1),
+            "insetTop": num(Double(state.top), 1), "dInsetTop": num(Double(state.top - watchBefore.top), 1),
+            "insetBottom": num(Double(state.bottom), 1), "dInsetBottom": num(Double(state.bottom - watchBefore.bottom), 1),
+            "stackTop": num(Double(port.stackTop()), 1), "headerBottom": num(Double(port.headerBottom()), 1),
+            "following": port.surface?.following ?? false,
+        ]))
+    }
+    private var watchSince: CFTimeInterval?
+    private var watchSinks = false
+    private var watchLog: [String] = []
+
+    private func watch(_ line: String) {
+        emit(line)
+        watchLog.append(line)
+    }
     private var openRowsMs: Double?
     private var openWorstMs: Double = 0
     private var openLastFrame: CFTimeInterval = 0
@@ -2092,10 +2176,11 @@ final class ChatScrollBench: NSObject {
         if openLastFrame > 0 { openWorstMs = max(openWorstMs, (now - openLastFrame) * 1000) }
         openLastFrame = now
         if now - startedAt > 90 { return finish(error: "the transcript did not load in 90 s (turns \(store.turns.count))") }
+        if loaded, firstLoadedAt == nil { firstLoadedAt = now }
+        if Self.watchesMoves { watchMoves(scrollView, list, visibleRows(scrollView, list), now: now) }
         if let early = Self.earlyMs {
             // `CMUX_MOBILE_CHAT_BENCH_EARLY_MS=N`: the steps start N ms after the chat first showed its rows (a tap
             // in the first moments of a chat), not after it has been still for a second.
-            if loaded, firstLoadedAt == nil { firstLoadedAt = now }
             guard let at = firstLoadedAt, (now - at) * 1000 >= early else { return }
         } else {
             // Loaded and still for a second, and the push has had two seconds to land.
@@ -2592,6 +2677,17 @@ final class ChatScrollBench: NSObject {
             mark.accessibilityIdentifier = "chat-bench-top"
             mark.accessibilityLabel = "short \(top("shortFrames")) inserts \(top("insertsAbove")) holdMoves \(top("holdMoves")) ok \(error == nil ? 1 : 0)"
             window.addSubview(mark)
+            if Self.watchesMoves {
+                // The recorded moves, for a UI test to attach (`CMUX_MOBILE_CHAT_BENCH_MOVES=1`).
+                let moves = UILabel(frame: CGRect(x: 1, y: 0, width: 1, height: 1))
+                moves.alpha = 0.01
+                moves.isAccessibilityElement = true
+                moves.accessibilityIdentifier = "chat-bench-moves"
+                var text = "", kept = 0
+                for line in watchLog where text.utf8.count + line.utf8.count < 120_000 { text += line + "\n"; kept += 1 }
+                moves.accessibilityLabel = "lines \(watchLog.count) kept \(kept)\n" + text
+                window.addSubview(moves)
+            }
         }
         if let error { summary["error"] = error }
         for name in passes {
