@@ -571,6 +571,7 @@ mod notification_delivery_receipt;
 mod outbound_and_scheduler;
 mod rds_input_lane;
 mod read_barrier;
+mod reply_after_events;
 mod reply_value;
 mod resource_attach;
 mod resource_waits;
