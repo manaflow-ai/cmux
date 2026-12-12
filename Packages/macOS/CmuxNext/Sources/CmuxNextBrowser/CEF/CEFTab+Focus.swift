@@ -116,7 +116,7 @@ extension CEFTab {
         }
         // A page with the focus and the keys from its last grant needs none: each SetFocus(true) dropped the keys typed
         // in the next 20 to 50 ms (Cmd-N's drain asked again for the page that had them; cmdn-typing bench, cmux21).
-        if pageWindowHasTheKeys {
+        if pageWindowHasTheKeys || embedderActiveHasTheKeys {
             traceGrant("skipped: has the keys")
             return host.lifecycleTrace.record(id, "grant skipped: has the focus and the keys")
         }
@@ -145,6 +145,19 @@ extension CEFTab {
                 host.lifecycleTrace.record(id, "grant kept: the page's view does not have the keyboard yet")
                 pendingFocus = true
             }
+            return
+        }
+        // Fork API 30 can keep Chromium active through cmux's already-key owner window. Arm that path before CEF's
+        // SetFocus call so the fork never makes the child page window key. Older shims and a refused call retain the
+        // legacy page-window handoff below.
+        if let setEmbedderActive = runtime.shim?.browserSetEmbedderActive,
+           runtime.forkAPIVersion >= Self.embedderActiveForkAPI,
+           keyWindows.keyWindow() === container.window,
+           setEmbedderActive(browser, 1) == 1 {
+            runtime.shim?.setFocus(browser, 1)
+            isEmbedderActive = true
+            keyedPageWindow = nil
+            traceGrant("granted: embedder active")
             return
         }
         runtime.shim?.setFocus(browser, 1)
@@ -214,6 +227,15 @@ extension CEFTab {
         guard let window = keyedPageWindow, window.parent != nil, window.parent === container.window else { return false }
         return keyWindows.keyWindow() === window
     }
+
+    /// Whether fork API 30 kept this page active through its already-key owner window.
+    var embedderActiveHasTheKeys: Bool {
+        isEmbedderActive && keyWindows.keyWindow() === container.window
+    }
+}
+
+private extension CEFTab {
+    static let embedderActiveForkAPI: Int32 = 30
 }
 
 extension CEFRuntime {
