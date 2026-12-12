@@ -14906,9 +14906,13 @@ export class AcpmuxDirectClient {
   }
   /// Starts an account sign-in (`_acpmux/account/sign_in`): GitHub's on chat `sessionId`'s machine
   /// (only its owner may run it), or, with no chat named, a new Claude or ChatGPT account on this Mac
-  /// (`name`: its typed name; the daemon lists it only once signed in). Returns the page and the
-  /// one-time code, shown on its card only.
-  accountSignInStart(family: "github" | "claude" | "codex", sessionId?: string, name?: string): Promise<unknown> {
+  /// (`name`: its typed name; the daemon lists it only once signed in) or Antigravity's one Google
+  /// login. Returns the page and the one-time code, shown on its card only.
+  accountSignInStart(
+    family: "github" | "claude" | "codex" | "antigravity",
+    sessionId?: string,
+    name?: string,
+  ): Promise<unknown> {
     return this.request("_acpmux/account/sign_in", {
       family,
       ...(sessionId ? { sessionId } : {}),

@@ -2781,6 +2781,36 @@ test("signed-out Codex with in-place signIn opens AddAccountPanel instead of ste
   expect(terminalLogins).toBe(0);
 });
 
+// Antigravity signs in in place too (Google's page, its code in the card): its signed-out
+// "Sign in to Antigravity" opened a terminal tab while Add account signed in right here.
+test("signed-out Antigravity with in-place signIn opens AddAccountPanel, no terminal login", async () => {
+  let terminalLogins = 0;
+  const antigravitySignedOut: QuickFamily = {
+    id: "agy",
+    name: "Antigravity",
+    accountFamily: "antigravity",
+    models: [model("agy", "Hydrogen", { efforts: [] })],
+    more: [],
+    note: "Signed out",
+    logIn: () => {
+      terminalLogins += 1;
+    },
+    logInLabel: "Sign in to Antigravity",
+  };
+  await openMenu([antigravitySignedOut, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "agy-Hydrogen",
+    accounts: { accounts: [], family: "antigravity" },
+    accountSignIn: { run: async () => ({ ok: true, value: {} }) },
+    terminalLogIn: true,
+  });
+  await click(profileFooter()!);
+  const inlineAdd = popup().querySelector<HTMLElement>('[data-testid="add-account-inline"]');
+  expect(inlineAdd).not.toBeNull();
+  expect(inlineAdd?.textContent).toContain("Opens Google sign-in in your default browser");
+  expect(terminalLogins).toBe(0);
+});
+
 test("subscription rows show no plan line (not the plan, Subscription or OAuth)", async () => {
   await openMenu([claude, codex], "medium", undefined, {
     family: "claude",

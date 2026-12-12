@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { AddAccountDialog } from "./AddAccountDialog";
 import { accountIdFor } from "./addAccountDialogModel";
+import { localAccountSignIn } from "./localAccountSignIn";
 import type { NewChatAccount } from "./chatAccounts";
 import { ACCOUNT_ACTIONS, type AccountRunParams } from "../../pages/shared/signIn/accountSignIn";
 
@@ -319,6 +320,96 @@ test("Copilot uses its product name and opens the terminal without adding an emp
   expect(panel.textContent).not.toContain("(copilot)");
   await submit(panel);
   expect(events).toEqual(["login", "close"]);
+});
+
+// The repro the fake transport above missed: with the picker's real transport (App.tsx), the start
+// was refused for every family but Claude and ChatGPT, and the card said "The sign-in didn't finish."
+test("Antigravity's Sign in with Google reaches the daemon through the picker's own transport", async () => {
+  const calls: unknown[][] = [];
+  const opened: string[] = [];
+  const terminal: string[] = [];
+  const signIn = localAccountSignIn({
+    client: () => ({
+      accountSignInStart: async (...args) => {
+        calls.push(args);
+        return {
+          account: "antigravity",
+          loginId: "login-g",
+          url: "https://accounts.google.com/o/oauth2/auth",
+          needsCode: true,
+          expiresAtMs: Date.now() + 60_000,
+          added: false,
+        };
+      },
+      accountSignInFinish: async () => ({}),
+      accountSignInCancel: async () => ({}),
+    }),
+    openURL: (url) => opened.push(url),
+  });
+  const dialog = await render("antigravity", [], [], undefined, {
+    harnessName: "Antigravity",
+    signIn,
+    logIn: async () => (terminal.push("login"), "opened"),
+  });
+  await submit(dialog);
+  await settleReact();
+  expect(calls).toEqual([["antigravity", undefined, undefined]]);
+  expect(opened).toEqual(["https://accounts.google.com/o/oauth2/auth"]);
+  expect(terminal).toEqual([]);
+  expect(dialog.textContent).not.toContain("didn’t finish");
+  expect(dialog.textContent).not.toContain("didn't finish");
+  expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
+});
+
+// A refused code left "Try Again" dead: the card retried with the account of the failed start
+// ("antigravity"), which the picker's transport refuses, so each retry failed with no daemon call.
+test("Try Again after a refused Google code starts the same sign-in again", async () => {
+  const starts: unknown[][] = [];
+  const signIn = localAccountSignIn({
+    client: () => ({
+      accountSignInStart: async (...args) => {
+        starts.push(args);
+        return {
+          account: "antigravity",
+          loginId: `login-${starts.length}`,
+          url: "https://accounts.google.com/o/oauth2/auth",
+          needsCode: true,
+          expiresAtMs: Date.now() + 60_000,
+          added: false,
+        };
+      },
+      accountSignInFinish: async () => {
+        throw Object.assign(new Error("bad code"), { data: { reason: "bad_code" } });
+      },
+      accountSignInCancel: async () => ({}),
+    }),
+    openURL: () => undefined,
+  });
+  const terminal: string[] = [];
+  const dialog = await render("antigravity", [], [], undefined, {
+    harnessName: "Antigravity",
+    signIn,
+    logIn: async () => (terminal.push("login"), "opened"),
+  });
+  await submit(dialog);
+  await settleReact();
+  await typeInto(dialog.querySelector<HTMLInputElement>('[data-testid="add-account-signin"] input')!, "wrong");
+  await act(async () => {
+    dialog
+      .querySelector(".signin-paste")!
+      .dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await settleReact();
+  const again = dialog.querySelector<HTMLButtonElement>('[data-sign-in-action="tryAgain"]')!;
+  expect(again).not.toBeNull();
+  await act(async () => again.click());
+  await settleReact();
+  expect(starts).toEqual([
+    ["antigravity", undefined, undefined],
+    ["antigravity", undefined, undefined],
+  ]);
+  expect(terminal).toEqual([]);
+  expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
 });
 
 test("a sign-in with no login command or no terminal says so in the sheet", async () => {

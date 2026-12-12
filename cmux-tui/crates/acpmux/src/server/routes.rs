@@ -52,10 +52,36 @@ fn is_builtin_route_id(id: &str) -> bool {
     id == routes::CODEX_LOGIN_ROUTE_ID || id == routes::CLAUDE_LOGIN_ROUTE_ID
 }
 
+/// The login a subscription route runs on. A route with no folder of its own keeps the chat's
+/// folder (`route_account::switch_allowed`), and with no chat folder runs on the CLI's own login
+/// (`codex_base` for Codex), so it is that account: it reads that login's email, and the lists
+/// merge the two into one row instead of naming the route ("Codex CLI login") beside the same
+/// person's email. `chat_home`: the folder of the chat the list is for, when the route serves it.
+fn subscription_login(
+    route: &routes::Route,
+    chat_home: Option<&Path>,
+    codex_base: Option<PathBuf>,
+) -> Option<super::accounts::Login> {
+    let home = route
+        .file
+        .account_home
+        .as_deref()
+        .map(PathBuf::from)
+        .or_else(|| chat_home.map(Path::to_path_buf));
+    if route.serves("codex") && !route.serves("claude") {
+        home.or(codex_base).as_deref().map(super::accounts::codex_login)
+    } else if route.serves("claude") && !route.serves("codex") {
+        Some(super::accounts::claude_login(home.as_deref()))
+    } else {
+        None
+    }
+}
+
 fn enrich_route_view(
     route: &routes::Route,
     state: &Path,
     family: Option<&str>,
+    chat_home: Option<&Path>,
     now_secs: u64,
 ) -> Value {
     let mut view = route.view();
@@ -67,23 +93,17 @@ fn enrich_route_view(
     }
     match route.file.kind {
         routes::RouteKind::DirectSubscription => {
-            if let Some(home) = route.file.account_home.as_deref() {
-                let path = Path::new(home);
-                let login = if route.serves("codex") && !route.serves("claude") {
-                    Some(super::accounts::codex_login(path))
-                } else if route.serves("claude") && !route.serves("codex") {
-                    Some(super::accounts::claude_login(Some(path)))
-                } else {
-                    None
-                };
-                if let Some(login) = login {
-                    obj.insert("signedIn".into(), json!(login.signed_in));
-                    if let Some(email) = login.email {
-                        obj.insert("email".into(), json!(email));
-                    }
-                    if let Some(plan) = login.plan {
-                        obj.insert("plan".into(), json!(plan));
-                    }
+            // The chat's folder is its family's: it says nothing about another family's route.
+            let chat_home = chat_home.filter(|_| family.is_some_and(|f| route.serves(f)));
+            if let Some(login) =
+                subscription_login(route, chat_home, crate::route_shadow::codex_base())
+            {
+                obj.insert("signedIn".into(), json!(login.signed_in));
+                if let Some(email) = login.email {
+                    obj.insert("email".into(), json!(email));
+                }
+                if let Some(plan) = login.plan {
+                    obj.insert("plan".into(), json!(plan));
                 }
             }
         }
@@ -161,17 +181,17 @@ fn builtin_metadata(dir: Option<&Path>, bindings: &routes::Bindings) -> Value {
 fn list_response(
     dir: Option<&Path>,
     state: &Path,
-    session_info: Option<(String, Option<String>, String)>,
+    session_info: Option<(String, Option<String>, String, Option<PathBuf>)>,
 ) -> Value {
     let (list, problems) = routes::load(dir);
     let bindings = routes::bindings(state);
-    let (active, family) = match session_info {
-        Some((session_id, workspace, family)) => {
+    let (active, family, chat_home) = match session_info {
+        Some((session_id, workspace, family, chat_home)) => {
             let active = routes::bound_route(&bindings, &session_id, workspace.as_deref(), &family)
                 .map(|(id, scope)| json!({"routeId": id, "scope": scope}));
-            (active, Some(family))
+            (active, Some(family), chat_home)
         }
-        None => (None, None),
+        None => (None, None, None),
     };
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -180,7 +200,9 @@ fn list_response(
     let views = list
         .iter()
         .filter(|route| !is_builtin_route_id(&route.id))
-        .map(|route| enrich_route_view(route, state, family.as_deref(), now_secs))
+        .map(|route| {
+            enrich_route_view(route, state, family.as_deref(), chat_home.as_deref(), now_secs)
+        })
         .collect::<Vec<_>>();
     let builtins = builtin_metadata(dir, &bindings);
     json!({
@@ -234,7 +256,10 @@ pub(super) async fn handle(
                     let meta = s.meta();
                     let family = hub.config.read().await.family(&meta.harness).unwrap_or_default();
                     let workspace = meta.session_env.get("CMUX_WORKSPACE_ID").cloned();
-                    Some((s.id.clone(), workspace, family))
+                    // A route with no folder keeps this chat's own: its row names that login.
+                    let (_, env) = hub.harness_env(&meta).await;
+                    let chat_home = crate::route_account::current_home(&meta, &family, &env);
+                    Some((s.id.clone(), workspace, family, chat_home))
                 }
                 None => None,
             };
@@ -377,6 +402,49 @@ pub(super) async fn handle(
 #[cfg(all(test, acpmux_tests_server))]
 mod tests {
     use super::*;
+
+    /// A Codex route with no folder of its own is the CLI's own login: it names that login's
+    /// email, so the picker shows the person, not the route's name.
+    #[test]
+    fn a_codex_route_with_no_folder_reads_the_cli_logins_email() {
+        use base64::Engine as _;
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("codex");
+        std::fs::create_dir_all(&base).unwrap();
+        let claims =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"email":"alex@cmux.dev"}"#);
+        std::fs::write(
+            base.join("auth.json"),
+            json!({"tokens": {"id_token": format!("h.{claims}.s")}}).to_string(),
+        )
+        .unwrap();
+        let file = routes::file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["codex"],
+            "name": "Codex CLI login",
+        }))
+        .unwrap();
+        let path = root.path().join("codex-cli-login.toml");
+        let route = routes::Route { id: "codex-cli-login".into(), file, path };
+        let login = subscription_login(&route, None, Some(base.clone())).expect("a codex login");
+        assert_eq!(login.email.as_deref(), Some("alex@cmux.dev"));
+        // On a chat that runs in another account's folder the route keeps that folder, so it
+        // names that login, not the CLI's own.
+        let chat = root.path().join("codex-work");
+        std::fs::create_dir_all(&chat).unwrap();
+        let claims =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"email":"work@cmux.dev"}"#);
+        std::fs::write(
+            chat.join("auth.json"),
+            json!({"tokens": {"id_token": format!("h.{claims}.s")}}).to_string(),
+        )
+        .unwrap();
+        let login = subscription_login(&route, Some(&chat), Some(base)).expect("a codex login");
+        assert_eq!(login.email.as_deref(), Some("work@cmux.dev"));
+        // The list's view carries it: the email, and no row named for the route alone.
+        let view = enrich_route_view(&route, root.path(), Some("codex"), Some(&chat), 0);
+        assert_eq!(view["email"], "work@cmux.dev");
+    }
 
     #[test]
     fn route_list_filters_materialized_builtins_and_enriches_metadata() {
