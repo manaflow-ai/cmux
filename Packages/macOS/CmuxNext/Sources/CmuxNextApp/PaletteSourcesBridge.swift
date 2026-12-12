@@ -106,11 +106,16 @@ enum PaletteSourcesBridge {
             guard rows.isEmpty, let title = services.registry.title(for: "machine.add") else { return rows }
             return [PaletteTargetOption(id: "add-machine", title: title, symbol: "plus", recovery: PaletteTargetRecovery(action: "machine.add", title: title))]
         }
-        // Switch Host…: every row of the Hosts section (`MachineSectionRow.rows`), SSH, joined and this Mac, connected or not.
+        // Switch Host…: every row of the Hosts section (`MachineSectionRow.rows`), SSH, Cloud, joined and this Mac, connected or not.
         let hosts = RefreshingPaletteTargetSource(kind: .machine, actions: Set(descriptors.filter { $0.paletteTargetSource == "hosts" }.map(\.id)), next: ssh) { [weak services] in
             (services?.hostsSidebar.rows() ?? []).map { PaletteTargetOption(id: $0.id, title: $0.name, symbol: $0.symbol ?? "server.rack") }
         }
-        return AgentChatDestinations(services: services).paletteTargets(next: services.joinedMachines.paletteTargets(descriptors, next: hosts))
+        let cloud = CloudPaletteTargetSource(
+            actions: Set(descriptors.filter { $0.paletteTargetSource == "cloud" }.map(\.id)), next: hosts,
+            machines: { [weak services] in services?.machines.cloud.map(\.machine) ?? [] },
+            refresh: { [weak services] in _ = await services?.cloud.refresh() },
+            ask: { CloudHandlerRules().ask("cloud_handler_palette_targets", $0) })
+        return AgentChatDestinations(services: services).paletteTargets(next: services.joinedMachines.paletteTargets(descriptors, next: cloud))
     }
 
     /// The active window's focused objects when the palette opens: the
@@ -249,7 +254,7 @@ extension AgentChatDestinations {
     init(services: AppServices) {
         let (host, machines) = (services.agentTabs.host, services.agentTabs.cloudMachines)
         self.init(localTitle: WorkspaceVerbStrings.thisMac, peers: { try await host.chatPeers() }, cloud: {
-            AgentPaneCloudEnvironmentsFlag.cloudReleased ? await machines.list?() ?? .init(signedIn: false, loaded: false, machines: []) : .init(signedIn: false, loaded: false, machines: []) // none while Cloud's release gate is closed
+            await machines.list?() ?? .init(signedIn: false, loaded: false, machines: [])
         })
     }
 }

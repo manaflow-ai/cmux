@@ -82,8 +82,8 @@ enum PaneHandlers {
         // Tab page as from any chat, its chips on that chat's agent and Cloud (NewTabPage.startAs; Austin, 2026-12-02:
         // "it should open the gui chat with whatever is selected's settings").
         let splitDirection: SplitDirection = (direction == .down || direction == .up) ? .down : .right
-        if !page, CloudChatFocus.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
-                                             cwd: invocation["cwd"]?.stringValue, split: splitDirection, services: ctx.services) { return }
+        if !page, CloudFrontedChats.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
+                                                cwd: invocation["cwd"]?.stringValue, split: splitDirection, services: ctx.services) { return }
         // The pane's own daemon: a CLI run can target a pane of a machine
         // other than the active window's.
         let daemon = ctx.services.daemon(for: pane)
@@ -117,7 +117,7 @@ enum PaneHandlers {
                                                                     page: page, shown: controller != nil)) else {
             return ctx.refuse(MiscHandlerStrings.daemonOffline)
         }
-        let cwd = plan.cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon)
+        let cwd = plan.cwd
         let planEdge = PaneEdge(rawValue: plan.edge) ?? edge(direction)
         switch (plan.action, tool) {
         case ("pageSplit", _):
@@ -144,8 +144,6 @@ enum PaneHandlers {
         let sizingPolicy = insertion == nil ? LayoutSizingCoordinator.splitPolicy(daemon: daemon, layoutModel: content?.layoutModel) : nil
         let sizing = sizingPolicy != nil ? [] : (insertion?.sizing ?? controller.flatMap { content?.layoutModel.splitSizingChanges(splitting: $0.layoutPaneID, axis: axis) } ?? [])
         let daemonDirection = SplitDirection(rawValue: plan.daemonDirection) ?? .right
-        // Cmd-D and every split's terminal beside a Cloud chat: on its machine, as New Terminal Tab (RemoteTerminalService.openTerminal).
-        if insertion == nil, ctx.services.remoteTerminals.openTerminal(besides: controller?.selectedTab, in: pane, home: daemon, cwd: cwd, onThisMac: invocation["onThisMac"]?.boolValue == true, splitting: daemonDirection) { return }
         let swapTowards = plan.swapTowards.flatMap(PaneDirection.init(rawValue:))
         let intent = content?.beginFocusIntent()
         let splitSize = controller.flatMap { paneProjectedSplitTerminalSize($0, axis: axis, insertFirst: swapTowards != nil) }

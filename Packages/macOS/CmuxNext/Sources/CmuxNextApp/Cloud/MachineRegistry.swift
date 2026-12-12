@@ -34,10 +34,11 @@ final class MachineRegistry {
     private static let nonCloudIDPrefixes = [SSHHost.machineIDPrefix, ServerReach.machineIDPrefix]
 
     let local: DaemonService
-    /// Cloud machines in sidebar order. A keyed list keeps lookup by machine id O(1).
-    private(set) var cloud = KeyedList<CloudMachineSession>()
     @ObservationIgnored let reopenCoordinator = ReopenCoordinator()
-    /// The account's Cloud plan limits from `cloud.plan.get`.
+    /// Cloud machines in sidebar order (newest last).
+    private(set) var cloud = KeyedList<CloudMachineSession>() // by machine id: a lookup is O(1), not a walk (176 machines)
+    /// The account's Cloud machine cap from the last `/api/vm` list (nil
+    /// before one, or when the list carried none). Never inferred from `cloud`.
     var cloudLimits: CloudMachineLimits?
     /// SSH machines in the order they were added.
     private(set) var ssh = KeyedList<SSHMachineSession>()
@@ -67,7 +68,9 @@ final class MachineRegistry {
     /// Every daemon that is not the local one.
     var remoteDaemons: [DaemonService] { cloud.map(\.daemon) + ssh.map(\.daemon) + servers.map(\.daemon) }
 
-    func session(_ machineID: String) -> CloudMachineSession? { cloud[key: machineID] }
+    func session(_ machineID: String) -> CloudMachineSession? {
+        cloud[key: machineID]
+    }
 
     func sshSession(_ machineID: String) -> SSHMachineSession? {
         ssh[key: machineID]
@@ -98,7 +101,7 @@ final class MachineRegistry {
     }
 
     /// The short name on a remote machine's tabs: the host (never the
-    /// session), or the server's name.
+    /// session), or the Cloud machine's title.
     func machineBadge(_ machineID: String) -> String? {
         session(machineID)?.machine.title ?? sshSession(machineID)?.host.destination.displayName ?? server(machineID)?.name
     }
@@ -166,8 +169,8 @@ final class MachineRegistry {
     /// The daemon holding pane `pane` (by identity): this Mac's by one index lookup, else a remote's (``firstRemote(where:)``).
     func daemon(forPane pane: PaneModel) -> DaemonService { local.store.pane(pane.handle) === pane ? local : firstRemote { $0.store.pane(pane.handle) === pane } ?? local }
 
-    /// The daemon holding `tab` by its indexed store identity; an unindexed or removed tab takes the identity fallback.
-    func daemon(forTab tab: TabModel) -> DaemonService { tab.storeOwnerID.flatMap { owner in ObjectIdentifier(local.store) == owner ? local : firstRemote { ObjectIdentifier($0.store) == owner } } ?? (local.store.tab(surface: tab.surface) === tab ? local : firstRemote { $0.store.tab(surface: tab.surface) === tab } ?? local) }
+    /// The daemon holding `tab` (by identity), the same way; observation state closures ask per tab (field hang 08eb54bd9c).
+    func daemon(forTab tab: TabModel) -> DaemonService { local.store.tab(surface: tab.surface) === tab ? local : firstRemote { $0.store.tab(surface: tab.surface) === tab } ?? local }
 
     /// The first remote daemon, in `remoteDaemons` order, that `holds` accepts; it builds no array.
     func firstRemote(where holds: (DaemonService) -> Bool) -> DaemonService? {
