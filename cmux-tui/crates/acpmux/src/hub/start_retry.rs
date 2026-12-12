@@ -39,14 +39,11 @@ fn first_wait(budget: Duration) -> Duration {
     (budget / 9).clamp(Duration::from_millis(100), Duration::from_secs(30))
 }
 
-/// A wait stretched by the host's load: past one runnable task per core, each retry's start only
-/// adds to the load that made the last one miss its deadline, so the wait grows with the load, up
-/// to four times.
-fn backed_off(wait: Duration, per_core: Option<f64>) -> Duration {
-    match per_core {
-        Some(r) if r > 1.0 => wait.mul_f64(r.min(4.0)),
-        _ => wait,
-    }
+/// A wait stretched by the host's CPU: past the overload line, each retry's start only adds to
+/// the load that made the last one miss its deadline, so the wait grows with the CPU busy
+/// percent, up to four times.
+fn backed_off(wait: Duration, cpu_busy_pct: Option<f64>) -> Duration {
+    wait.mul_f64(crate::gauges::cpu_stretch(cpu_busy_pct, 4.0))
 }
 
 /// Whether `e` is `agent_start`'s missed deadline (`RpcError::deadline_exceeded`), or a start
@@ -174,7 +171,7 @@ impl Hub {
                 return Err(gave_up(e, attempt + 1));
             }
             attempt += 1;
-            let nap = backed_off(wait, crate::gauges::host_load_per_core());
+            let nap = backed_off(wait, crate::gauges::host_cpu_busy_pct());
             let delay_ms = u64::try_from(nap.as_millis()).unwrap_or(u64::MAX);
             tracing::warn!(session = %session.id, attempt, delay_ms, "agent start missed its deadline; trying again: {}", e.message);
             self.append(

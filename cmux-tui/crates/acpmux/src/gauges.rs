@@ -757,49 +757,33 @@ pub fn canary_late(late: Duration, host_overloaded: bool) -> Duration {
     if host_overloaded { Duration::ZERO } else { late }
 }
 
-/// Whether a 1-minute load average of `load` is at or over `cores`: more runnable threads than
-/// cores, so timers wake late for everyone. An unreadable load is no overload.
-pub fn overloaded(load: Option<f64>, cores: usize) -> bool {
-    load.is_some_and(|load| load >= cores as f64)
+/// CPU busy percent (user plus system, iowait not counted) from which this host counts as
+/// overloaded: timers wake late for everyone. The budget's own limit (`cmux-host-budget`); no
+/// tool decides on a load average (Leo, 2026-12-12: "nobody cares what \"load\" means").
+pub const OVERLOAD_CPU_PCT: f64 = 90.0;
+
+/// Whether `cpu_busy_pct` is at or over [`OVERLOAD_CPU_PCT`]. An unread CPU is no overload.
+pub fn overloaded(cpu_busy_pct: Option<f64>) -> bool {
+    cpu_busy_pct.is_some_and(|busy| busy >= OVERLOAD_CPU_PCT)
 }
 
-/// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
-#[cfg(not(unix))]
+/// How far a bound or a wait stretches at `cpu_busy_pct`: 1 up to [`OVERLOAD_CPU_PCT`], then
+/// linearly to `max` at 100. An unread CPU does not stretch it.
+pub fn cpu_stretch(cpu_busy_pct: Option<f64>, max: f64) -> f64 {
+    let Some(busy) = cpu_busy_pct.filter(|b| b.is_finite()) else { return 1.0 };
+    let past = ((busy - OVERLOAD_CPU_PCT) / (100.0 - OVERLOAD_CPU_PCT)).clamp(0.0, 1.0);
+    1.0 + past * (max - 1.0)
+}
+
+/// This host's CPU busy percent now, from the process's one meter (`cmux-host-budget`; cached for
+/// its sample interval, so a timer may ask). None before its second sample.
+pub(crate) fn host_cpu_busy_pct() -> Option<f64> {
+    crate::host_pressure::Meter::shared().last()?.cpu_busy_pct
+}
+
+/// This host now: its CPUs at or over [`OVERLOAD_CPU_PCT`].
 pub(crate) fn host_overloaded() -> bool {
-    false
-}
-
-/// This host's 1-minute load average per core (`getloadavg`, one sysctl); None when unreadable.
-#[cfg(unix)]
-pub(crate) fn host_load_per_core() -> Option<f64> {
-    let mut load = [0f64; 1];
-    // SAFETY: `load` holds the one sample asked for.
-    let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
-    got.then(|| load[0] / host_cores() as f64)
-}
-
-/// This host's 1-minute load average per core; None off unix.
-#[cfg(not(unix))]
-pub(crate) fn host_load_per_core() -> Option<f64> {
-    None
-}
-
-/// This host's cores, read once: `available_parallelism` walks the cgroup's `cpu.max` files up
-/// to the root on Linux (a file open per level), too dear for a check a timer runs.
-#[cfg(unix)]
-fn host_cores() -> usize {
-    static CORES: OnceLock<usize> = OnceLock::new();
-    *CORES
-        .get_or_init(|| std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
-}
-
-/// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
-#[cfg(unix)]
-pub(crate) fn host_overloaded() -> bool {
-    let mut load = [0f64; 1];
-    // SAFETY: `load` holds the one sample asked for.
-    let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
-    overloaded(got.then_some(load[0]), host_cores())
+    overloaded(host_cpu_busy_pct())
 }
 
 /// The span `gauges.workerLag` summarizes, in seconds.

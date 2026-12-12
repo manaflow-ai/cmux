@@ -29,11 +29,10 @@ const NEXT: &str = "acpmux machine doctor";
 /// verdict and this daemon's turns, without the formula, the sessions' names
 /// (`top`) or `warning` (it names the host, which a Web or peer caller does
 /// not get).
-const PRESSURE_KEYS: [&str; 13] = [
+const PRESSURE_KEYS: [&str; 12] = [
     "ok",
     "over",
-    "load1",
-    "load_limit",
+    "cpu_limit_pct",
     "cores",
     "cores_kind",
     "pressure",

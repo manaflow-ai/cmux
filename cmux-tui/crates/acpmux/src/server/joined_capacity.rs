@@ -34,7 +34,8 @@ pub(crate) struct Reading {
     /// The share of RAM available (the pressure meter's), if it has a sample.
     pub ram_free_fraction: Option<f64>,
     pub disk_free: Option<u64>,
-    pub load1: Option<f64>,
+    /// CPU busy percent (user plus system), the meter's.
+    pub cpu_busy_pct: Option<f64>,
     pub sessions: usize,
 }
 
@@ -50,7 +51,8 @@ pub(crate) fn capacity_from(host: &str, r: &Reading) -> Option<Capacity> {
         _ => return None,
     };
     let cpus = r.cpus.max(1) as f64;
-    let load = r.load1.filter(|l| l.is_finite() && *l >= 0.0).unwrap_or(0.0);
+    // Busy CPUs, from the percent: no load average anywhere.
+    let load = r.cpu_busy_pct.filter(|b| b.is_finite() && *b >= 0.0).map_or(0.0, |b| cpus * b.min(100.0) / 100.0);
     let mem = r.ram_total as f64 / GIB;
     let fraction = r.ram_free_fraction.filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0);
     // The hub takes 1 to 128 characters; a longer name is cut on a character boundary.
@@ -91,7 +93,7 @@ pub(crate) async fn capacity_now(hub: &Hub, host: &str) -> Option<Capacity> {
             .ancestors()
             .find_map(peer_status::disk)
             .map(|(free, _)| free),
-        load1: peer_status::load().map(|l| l[0]),
+        cpu_busy_pct: pressure.get("cpu_busy_pct").and_then(serde_json::Value::as_f64),
         sessions: hub.live_session_count(),
     };
     capacity_from(host, &reading)

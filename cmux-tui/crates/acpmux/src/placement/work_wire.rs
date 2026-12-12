@@ -5,7 +5,7 @@
 //! ... what if a user suddently wants to close their computer?"
 //!
 //! The Claude PreToolUse hook (`bg_hook.rs` `answer`) asks [`hook_goes`] instead of
-//! `run_vm::goes` when the switch is on. It samples this host ([`sample`]: load1, PSI and
+//! `run_vm::goes` when the switch is on. It samples this host ([`sample`]: CPU busy, PSI and
 //! MemAvailable from `/proc` on Linux; load, free memory, battery and lid from `sysctl`,
 //! `vm_stat`, `pmset` and `ioreg` on macOS), reads the work's size ([`work_for`]: its class and
 //! need from `host_load`, its wall and CPU seconds from the newest `command-placer.jsonl` rows),
@@ -20,6 +20,7 @@
 //! With the switch off nothing here runs.
 
 use super::command_shadow::Shape;
+use cmux_host_budget::{cpu_busy, parse_proc_stat_cpu};
 use super::work_place::{
     self, Class, Host, Machines, Place, Policy, Reason, Verdict, Work, WorkVm,
 };
@@ -29,8 +30,13 @@ use std::path::{Path, PathBuf};
 
 /// What the host sampler reads: files and short commands, so tests feed canned text.
 pub trait Probe {
-    /// A file's text (`/proc/loadavg`), or None when it cannot be read.
+    /// A file's text (`/proc/stat`), or None when it cannot be read.
     fn read(&self, path: &str) -> Option<String>;
+    /// The same file a moment later (100 ms on the real host): the second reading of a counter.
+    fn read_later(&self, path: &str) -> Option<String> {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        self.read(path)
+    }
     /// A command's stdout (`pmset -g batt`), or None when it did not run or failed.
     fn run(&self, program: &str, args: &[&str]) -> Option<String>;
     fn ncpu(&self) -> f64;
@@ -76,7 +82,7 @@ impl Os {
 pub fn sample(probe: &dyn Probe, os: Os) -> Host {
     let mut host = Host {
         ncpu: probe.ncpu(),
-        load1: 0.0,
+        busy_cores: 0.0,
         psi_cpu_some10: None,
         mem_available_gib: f64::INFINITY,
         sleeping: false,
@@ -88,8 +94,10 @@ pub fn sample(probe: &dyn Probe, os: Os) -> Host {
     };
     match os {
         Os::Linux => {
-            if let Some(l) = probe.read("/proc/loadavg").as_deref().and_then(loadavg) {
-                host.load1 = l;
+            let before = probe.read("/proc/stat").as_deref().and_then(parse_proc_stat_cpu);
+            let after = probe.read_later("/proc/stat").as_deref().and_then(parse_proc_stat_cpu);
+            if let Some(busy) = before.zip(after).and_then(|(b, a)| cpu_busy(b, a)) {
+                host.busy_cores = busy * host.ncpu;
             }
             host.psi_cpu_some10 = probe.read("/proc/pressure/cpu").as_deref().and_then(psi_some10);
             if let Some(m) = probe.read("/proc/meminfo").as_deref().and_then(mem_available_gib) {
@@ -97,10 +105,8 @@ pub fn sample(probe: &dyn Probe, os: Os) -> Host {
             }
         }
         Os::Mac => {
-            if let Some(l) =
-                probe.run("sysctl", &["-n", "vm.loadavg"]).as_deref().and_then(mac_loadavg)
-            {
-                host.load1 = l;
+            if let Some(c) = probe.run("ps", &["-A", "-o", "%cpu"]).as_deref().and_then(ps_busy_cores) {
+                host.busy_cores = c.min(host.ncpu);
             }
             if let Some(m) = probe.run("vm_stat", &[]).as_deref().and_then(vm_stat_free_gib) {
                 host.mem_available_gib = m;
@@ -120,14 +126,10 @@ pub fn sample(probe: &dyn Probe, os: Os) -> Host {
     host
 }
 
-/// `/proc/loadavg`'s first field.
-pub fn loadavg(text: &str) -> Option<f64> {
-    text.split_whitespace().next()?.parse().ok()
-}
-
-/// `sysctl -n vm.loadavg`: `{ 1.23 1.10 1.00 }`.
-pub fn mac_loadavg(text: &str) -> Option<f64> {
-    text.split_whitespace().find(|w| *w != "{")?.parse().ok()
+/// `ps -A -o %cpu`: the CPUs the processes use, in cores (the column's sum over 100).
+pub fn ps_busy_cores(text: &str) -> Option<f64> {
+    let sum: f64 = text.lines().skip(1).filter_map(|l| l.trim().parse::<f64>().ok()).sum();
+    text.lines().nth(1).map(|_| sum / 100.0)
 }
 
 /// `/proc/pressure/cpu`'s `some avg10=`.

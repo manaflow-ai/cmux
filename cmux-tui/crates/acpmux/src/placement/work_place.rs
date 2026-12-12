@@ -83,7 +83,8 @@ pub struct Work {
 pub struct Host {
     pub ncpu: f64,
     /// One-minute load average.
-    pub load1: f64,
+    /// CPUs busy now (cores, not a load average): `ncpu` times the CPU busy share.
+    pub busy_cores: f64,
     /// `/proc/pressure/cpu` some avg10, percent; `None` where PSI is off (macOS).
     pub psi_cpu_some10: Option<f64>,
     pub mem_available_gib: f64,
@@ -220,7 +221,7 @@ pub fn stretch(host: &Host, need_cores: f64) -> f64 {
     let ncpu = host.ncpu.max(1.0);
     // The person's share is theirs: agents see only what is left (S8).
     let agents_cpu = (ncpu * (1.0 - host.person_cpu_share.clamp(0.0, 0.95))).max(1.0);
-    let queue = (host.load1 + need_cores) / agents_cpu;
+    let queue = (host.busy_cores + need_cores) / agents_cpu;
     let psi = host.psi_cpu_some10.map_or(1.0, |p| 1.0 / (1.0 - (p / 100.0).min(0.95)));
     queue.max(psi).max(1.0)
 }

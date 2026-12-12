@@ -17,6 +17,10 @@ impl Probe for Fake {
         self.files.get(path).map(|s| (*s).to_owned())
     }
 
+    fn read_later(&self, path: &str) -> Option<String> {
+        self.files.get(format!("{path}#later").as_str()).map(|s| (*s).to_owned())
+    }
+
     fn run(&self, program: &str, _args: &[&str]) -> Option<String> {
         self.commands.get(program).map(|s| (*s).to_owned())
     }
@@ -37,7 +41,7 @@ const VM_STAT: &str = "Mach Virtual Memory Statistics: (page size of 16384 bytes
 fn mac(pmset: &'static str, lid: &'static str) -> Fake {
     Fake {
         commands: HashMap::from([
-            ("sysctl", "{ 1.50 1.20 1.00 }\n"),
+            ("ps", "%CPU\n 100.0\n  50.0\n"),
             ("vm_stat", VM_STAT),
             ("pmset", pmset),
             ("ioreg", lid),
@@ -47,10 +51,11 @@ fn mac(pmset: &'static str, lid: &'static str) -> Fake {
     }
 }
 
-fn linux(loadavg: &'static str, psi: &'static str, meminfo: &'static str, ncpu: f64) -> Fake {
+fn linux(stat: (&'static str, &'static str), psi: &'static str, meminfo: &'static str, ncpu: f64) -> Fake {
     Fake {
         files: HashMap::from([
-            ("/proc/loadavg", loadavg),
+            ("/proc/stat", stat.0),
+            ("/proc/stat#later", stat.1),
             ("/proc/pressure/cpu", psi),
             ("/proc/meminfo", meminfo),
         ]),
@@ -59,6 +64,10 @@ fn linux(loadavg: &'static str, psi: &'static str, meminfo: &'static str, ncpu: 
     }
 }
 
+/// Half the jiffies between the two readings are busy.
+const STAT_HALF: (&str, &str) = ("cpu  100 0 100 800 0 0 0 0 0 0\n", "cpu  200 0 200 1000 0 0 0 0 0 0\n");
+const STAT_IDLE: (&str, &str) = ("cpu  100 0 100 800 0 0 0 0 0 0\n", "cpu  100 0 100 1800 0 0 0 0 0 0\n");
+const STAT_BUSY: (&str, &str) = ("cpu  100 0 100 800 0 0 0 0 0 0\n", "cpu  1000 0 1000 810 0 0 0 0 0 0\n");
 const PSI_QUIET: &str = "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
 const PSI_BUSY: &str = "some avg10=62.50 avg60=40.00 avg300=20.00 total=99\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
 /// 16 GiB total, 12 GiB available.
@@ -90,9 +99,9 @@ fn path(
 
 #[test]
 fn linux_sampler_reads_load_psi_and_memory() {
-    let host = sample(&linux("3.25 2.00 1.00 2/400 999\n", PSI_BUSY, MEM_ROOMY, 8.0), Os::Linux);
+    let host = sample(&linux(STAT_HALF, PSI_BUSY, MEM_ROOMY, 8.0), Os::Linux);
     assert_eq!(host.ncpu, 8.0);
-    assert_eq!(host.load1, 3.25);
+    assert_eq!(host.busy_cores, 4.0);
     assert_eq!(host.psi_cpu_some10, Some(62.5));
     assert_eq!(host.mem_available_gib, 12.0);
     assert!(!host.sleeping && !host.on_battery);
@@ -101,7 +110,7 @@ fn linux_sampler_reads_load_psi_and_memory() {
 #[test]
 fn mac_sampler_reads_load_memory_battery_and_lid() {
     let host = sample(&mac(PMSET_LOW, LID_SHUT), Os::Mac);
-    assert_eq!(host.load1, 1.5);
+    assert_eq!(host.busy_cores, 1.5);
     assert_eq!(host.psi_cpu_some10, None);
     // (65536 + 262144 + 65536 + 131072) pages of 16 KiB = 8 GiB.
     assert_eq!(host.mem_available_gib, 8.0);
@@ -116,7 +125,7 @@ fn mac_sampler_reads_load_memory_battery_and_lid() {
 #[test]
 fn a_sampler_that_cannot_see_reads_quiet() {
     let host = sample(&Fake { ncpu: 4.0, ..Fake::default() }, Os::Linux);
-    assert_eq!((host.load1, host.psi_cpu_some10), (0.0, None));
+    assert_eq!((host.busy_cores, host.psi_cpu_some10), (0.0, None));
     assert!(host.mem_available_gib.is_infinite());
     let host = sample(&Fake { ncpu: 4.0, ..Fake::default() }, Os::Mac);
     assert!(!host.sleeping && !host.on_battery && host.battery_percent.is_none());
@@ -187,7 +196,7 @@ fn low_battery_sends_work_off_the_mac() {
 
 #[test]
 fn huge_rust_build_on_a_cloud_vm_goes_to_the_fork() {
-    let probe = linux("0.10 0.10 0.10 1/100 1\n", PSI_QUIET, MEM_ROOMY, 4.0);
+    let probe = linux(STAT_IDLE, PSI_QUIET, MEM_ROOMY, 4.0);
     let (v, r) = path(&probe, Os::Linux, VM, "cargo build --release", &[]);
     assert_eq!((v.place, v.reason), (Place::Pool, Reason::Huge));
     assert_eq!(r, Route::Fork);
@@ -199,7 +208,7 @@ fn huge_rust_build_on_a_cloud_vm_goes_to_the_fork() {
 
 #[test]
 fn memory_short_on_a_cloud_vm_grows_onto_the_fork() {
-    let probe = linux("0.10 0.10 0.10 1/100 1\n", PSI_QUIET, MEM_TIGHT, 4.0);
+    let probe = linux(STAT_IDLE, PSI_QUIET, MEM_TIGHT, 4.0);
     let (v, r) = path(&probe, Os::Linux, VM, "pnpm test", &[]);
     assert_eq!(v.reason, Reason::MemoryShort);
     assert_eq!(v.place, Place::Grow { to: Shape { vcpu: 8.0, mem_gib: 8.0 } });
@@ -208,7 +217,7 @@ fn memory_short_on_a_cloud_vm_grows_onto_the_fork() {
 
 #[test]
 fn stretch_on_a_loaded_vm_moves_known_long_work_to_the_fork() {
-    let probe = linux("12.00 10.00 8.00 9/400 1\n", PSI_BUSY, MEM_ROOMY, 16.0);
+    let probe = linux(STAT_BUSY, PSI_BUSY, MEM_ROOMY, 16.0);
     let past = [Past { wall_s: 120.0, cpu_s: Some(600.0) }];
     let (v, r) = path(&probe, Os::Linux, VM, "pnpm test", &past);
     assert_eq!((v.place, v.reason), (Place::WorkVm { resume: false }, Reason::Stretch));
@@ -218,7 +227,7 @@ fn stretch_on_a_loaded_vm_moves_known_long_work_to_the_fork() {
 
 #[test]
 fn work_that_fits_its_cloud_vm_stays_on_it() {
-    let probe = linux("0.50 0.50 0.50 1/100 1\n", PSI_QUIET, MEM_ROOMY, 16.0);
+    let probe = linux(STAT_IDLE, PSI_QUIET, MEM_ROOMY, 16.0);
     let past = [Past { wall_s: 120.0, cpu_s: Some(600.0) }];
     let (v, r) = path(&probe, Os::Linux, VM, "pnpm test", &past);
     assert_eq!((v.place, v.reason), (Place::WorkVm { resume: false }, Reason::OnVm));
@@ -269,7 +278,7 @@ fn the_hook_question_keeps_light_and_killed_calls_here() {
 
 #[test]
 fn rows_carry_the_inputs_verdict_and_route() {
-    let probe = linux("0.10 0.10 0.10 1/100 1\n", PSI_QUIET, MEM_ROOMY, 4.0);
+    let probe = linux(STAT_IDLE, PSI_QUIET, MEM_ROOMY, 4.0);
     let host = sample(&probe, Os::Linux);
     let machines = machines_now(VM, &host, Some(16.0));
     let (work, verdict) = place("cargo build", &host, &machines, &[]);
@@ -286,7 +295,7 @@ fn rows_carry_the_inputs_verdict_and_route() {
     assert_eq!(v["route"], "fork");
     assert_eq!(v["verdict"]["reason"], "huge");
     assert_eq!(v["verdict"]["place"]["place"], "pool");
-    assert_eq!(v["host"]["load1"], 0.1);
+    assert_eq!(v["host"]["busyCores"], 0.1);
     assert_eq!(v["machines"]["workVm"]["shape"]["vcpu"], 4.0);
     let unreached = Route::Unreached("no serve VMs yet");
     let row = Row { route: &unreached, ..row };

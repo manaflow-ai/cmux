@@ -17,8 +17,8 @@ fn take(text: *mut c_char) -> Option<String> {
     Some(owned)
 }
 
-fn verdict(load: f64, pressure: u32) -> String {
-    serde_json::to_string(&gray(load, pressure, 0.5, 0.0, &Budget::default())).unwrap()
+fn verdict(cpu: f64, pressure: u32) -> String {
+    serde_json::to_string(&gray(cpu, pressure, 0.5, 0.0, &Budget::default())).unwrap()
 }
 
 #[test]
@@ -68,12 +68,12 @@ fn the_tracker_handle_moves_and_frees() {
 
 #[test]
 fn the_level_for_a_verdict_is_a_number() {
-    let warned = verdict(9.0, 1);
+    let warned = verdict(67.5, 1);
     // SAFETY: readable bytes.
     unsafe {
         assert_eq!(cmux_host_pressure_level_for(warned.as_ptr(), warned.len(), 0), 1);
         // 8 is under the 75% line (9), but over it less the deadband (7.8) while raised.
-        let held = verdict(8.0, 1);
+        let held = verdict(60.0, 1);
         assert_eq!(cmux_host_pressure_level_for(held.as_ptr(), held.len(), 0), 0);
         assert_eq!(cmux_host_pressure_level_for(held.as_ptr(), held.len(), 1), 1);
         assert_eq!(cmux_host_pressure_level_for(held.as_ptr(), held.len(), 7), -2);
@@ -83,10 +83,10 @@ fn the_level_for_a_verdict_is_a_number() {
 
 #[test]
 fn given_numbers_and_this_host_are_judged() {
-    let input = br#"{"host":"x","sample":{"load1":15,"logical_cpus":15},"swap_mb_per_min":null}"#;
+    let input = br#"{"host":"x","sample":{"cpu_busy":0.95,"logical_cpus":15},"swap_mb_per_min":null}"#;
     // SAFETY: readable bytes.
     let judged = take(unsafe { cmux_host_budget_judge_json(input.as_ptr(), input.len()) }).unwrap();
-    assert!(judged.contains(r#""load_limit":15.0"#), "{judged}");
+    assert!(judged.contains(r#""cpu_limit_pct":90.0"#), "{judged}");
     let local = (0..200)
         .find_map(|_| {
             let text = take(cmux_host_budget_local_verdict_json());
