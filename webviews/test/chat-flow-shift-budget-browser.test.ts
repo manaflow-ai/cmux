@@ -191,7 +191,14 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
     async (pane) => {
       pane.record(
         "tool_call",
-        update({ sessionUpdate: "tool_call", toolCallId: id, title: command, kind: "execute", status: "in_progress", rawInput: { command } }),
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId: id,
+          title: command,
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command },
+        }),
         "in",
       );
       await pause(gap);
@@ -207,8 +214,10 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       );
     };
   /// Pastes a PNG into the prompt, as a person pastes a screenshot (agent-pane-send-attachment-shift.test.ts).
-  const pasteImage = (page: Page) =>
-    page.evaluate(async (editor) => {
+  /// A screenshot pasted as a person pastes it: the paste comes from their key press (Cmd+V), so the
+  /// page reads it as their input, as the typing flows' keys are. The image rides the key's own task.
+  const pasteImage = async (page: Page) => {
+    await page.evaluate(async (editor) => {
       const canvas = document.createElement("canvas");
       canvas.width = 640;
       canvas.height = 400;
@@ -216,12 +225,21 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       context.fillStyle = "#3a7bd5";
       context.fillRect(0, 0, 640, 400);
       const blob = await new Promise<Blob>((resolve) => canvas.toBlob((png) => resolve(png!), "image/png"));
-      const data = new DataTransfer();
-      data.items.add(new File([blob], "Screenshot.png", { type: "image/png" }));
-      document
-        .querySelector(editor)!
-        .dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      const file = new File([blob], "Screenshot.png", { type: "image/png" });
+      const onKey = (event: KeyboardEvent) => {
+        if (event.key.toLowerCase() !== "v" || !(event.ctrlKey || event.metaKey)) return;
+        document.removeEventListener("keydown", onKey, true);
+        event.preventDefault();
+        const data = new DataTransfer();
+        data.items.add(file);
+        document
+          .querySelector(editor)!
+          .dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      };
+      document.addEventListener("keydown", onKey, true);
     }, COMPOSER_EDITOR);
+    await page.keyboard.press("ControlOrMeta+V");
+  };
   const flows = (turn: string): Record<Exclude<FlowName, "reload" | "since">, [string, Play][]> => ({
     timestamp: [
       [
@@ -314,7 +332,10 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         "send with image",
         async (pane, page) => {
           const before = pane.prompts.length;
-          const asked = pane.sent("session/prompt", pane.methods.filter((method) => method === "session/prompt").length);
+          const asked = pane.sent(
+            "session/prompt",
+            pane.methods.filter((method) => method === "session/prompt").length,
+          );
           await page.keyboard.press("Enter");
           await asked;
           const promptId = pane.prompts[before]?._meta?.acpmux?.promptId as string;
@@ -769,11 +790,25 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         const view = document.querySelector<HTMLElement>(".acpmux-scroll");
         const thread = view?.querySelector<HTMLElement>(".acpmux-thread");
         const field = document.querySelector<HTMLElement>(".acpmux-main > .acpmux-dock .acpmux-md-field");
-        const rows = [...(view?.querySelectorAll<HTMLElement>(".acpmux-row") ?? [])].filter((r) => r.getBoundingClientRect().height > 0);
+        const rows = [...(view?.querySelectorAll<HTMLElement>(".acpmux-row") ?? [])].filter(
+          (r) => r.getBoundingClientRect().height > 0,
+        );
         const anims = (thread?.getAnimations() ?? [])
-          .map((a) => `${(a.effect as KeyframeEffect | null)?.getKeyframes().map((k) => k.translate).join(">")}@${Math.round(Number(a.currentTime ?? -1))}${a.playState[0]}`)
+          .map(
+            (a) =>
+              `${(a.effect as KeyframeEffect | null)
+                ?.getKeyframes()
+                .map((k) => k.translate)
+                .join(">")}@${Math.round(Number(a.currentTime ?? -1))}${a.playState[0]}`,
+          )
           .join(",");
-        const line = `top ${Math.round((rows.at(-1)?.getBoundingClientRect().bottom ?? 0) * 10) / 10} st ${Math.round(view?.scrollTop ?? 0)} sh ${view?.scrollHeight} f ${Math.round((field?.getBoundingClientRect().height ?? 0) * 10) / 10} tr ${getComputedStyle(thread ?? document.body).translate} a[${anims}]`;
+        const line = `top ${Math.round((rows.at(-1)?.getBoundingClientRect().bottom ?? 0) * 10) / 10} st ${Math.round(view?.scrollTop ?? 0)} sh ${view?.scrollHeight} f ${Math.round((field?.getBoundingClientRect().height ?? 0) * 10) / 10} tr ${getComputedStyle(thread ?? document.body).translate} a[${anims}] r[${rows
+          .slice(-4)
+          .map((r) => {
+            const b = r.getBoundingClientRect();
+            return `${r.dataset.rowId}:${Math.round(b.top)}+${Math.round(b.height)}`;
+          })
+          .join(" ")}]`;
         if (line !== last) w.cmuxTrace!.push(`${Math.round(performance.now())} ${line}`);
         last = line;
         requestAnimationFrame(tick);
@@ -887,7 +922,9 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         report.push({
           step: `return${drew ? "" : " (no New line found)"}`,
           stray: follow.worst,
-          strays: follow.stray.slice(0, 4).map(({ label, dy, dx, follow, frame }) => ({ label, dy, dx, follow, frame })),
+          strays: follow.stray
+            .slice(0, 4)
+            .map(({ label, dy, dx, follow, frame }) => ({ label, dy, dx, follow, frame })),
           composer: Math.round(Math.abs((await composerBottom(page)) - composerBefore) * 10) / 10,
           cls: await takeCls(page),
         });

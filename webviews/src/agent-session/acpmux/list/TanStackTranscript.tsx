@@ -491,8 +491,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     session: string | undefined;
     promptId: string | undefined;
     room: number;
-    /// Where the live line's foot sits (content px), set once per sent prompt and pane height: the
-    /// dock growing (a tray, a longer draft) or shrinking never re-seats it.
+    /// How far under the sent prompt's top the live line's foot sits (px), set once per sent prompt
+    /// and pane height: the dock growing (a tray, a longer draft) or shrinking never re-seats it. Kept
+    /// from the prompt, not as a content offset, so a row that lands above the prompt after the send (the
+    /// day or time line over it, chat-flow-shift-budget timestamp) moves the line with the prompt the
+    /// scroll holds, not 44 px up the pane.
     seat?: number;
     seatFor?: string;
     released?: boolean;
@@ -883,8 +886,16 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (rows.at(-1)?.id !== LIVE_THINKING) return 0;
     const live = virtualizer.measurementsCache[rows.length - 1];
     if (!live) return 0;
+    // The sent prompt is the turn's first row, so it sits a few rows from the end: read back from there.
+    let prompt: number | undefined;
+    for (let index = rows.length - 2; index >= 0; index -= 1) {
+      if (rows[index]!.id !== sendTopState.promptId) continue;
+      prompt = virtualizer.measurementsCache[index]?.start;
+      break;
+    }
+    if (prompt === undefined) return 0;
     // Never past the content's end (the room plus the dock's padding under it).
-    return Math.max(0, Math.min(sendTopState.seat - live.end, sendTopRoom + baseBottomPadding));
+    return Math.max(0, Math.min(prompt + sendTopState.seat - live.end, sendTopRoom + baseBottomPadding));
   })();
   const placedLayout = useMemo(
     () =>
@@ -2688,9 +2699,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const seatFor = `${promptId}:${box.height}`;
     setSendTopState((prev) => {
       const seat =
-        prev.seatFor === seatFor && prev.seat !== undefined
-          ? prev.seat
-          : promptItem.start + visibleHeight - SCROLL_PREVIOUS_ITEM_PEEK;
+        prev.seatFor === seatFor && prev.seat !== undefined ? prev.seat : visibleHeight - SCROLL_PREVIOUS_ITEM_PEEK;
       return prev.session === sessionId && prev.promptId === promptId && prev.room === needed && prev.seat === seat
         ? prev
         : { session: sessionId, promptId, room: needed, seat, seatFor };
