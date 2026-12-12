@@ -2496,9 +2496,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // Expose imperative handles (`anchorNow`, `inViewNow`, `placeNow`) and `onJumpShownChange`.
   useEffect(() => {
     if (!anchorNow) return;
-    fillRef(anchorNow, () => (followingRef.current ? null : currentAnchor()));
+    fillRef(anchorNow, () => {
+      if (positionedSessionRef.current !== sessionId) return undefined;
+      return followingRef.current ? null : currentAnchor();
+    });
     return () => fillRef(anchorNow, undefined);
-  }, [anchorNow, currentAnchor]);
+  }, [anchorNow, currentAnchor, sessionId]);
 
   useEffect(() => {
     if (!inViewNow) return;

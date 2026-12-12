@@ -2,7 +2,16 @@
 // in, beside the ticket and the socket): the read-only virtual transcript and its row registry, the
 // heaviest part of the page. The header, the composer and the sign-in states draw without it, as
 // the guest page's do (agent-session/guest/GuestTranscript.tsx).
-import { createContext, useContext, useSyncExternalStore, useState, useCallback, type ComponentProps } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+} from "react";
 import { VirtualTranscript } from "../agent-session/acpmux/VirtualTranscript";
 import { readOnlyRegistry } from "../agent-session/acpmux/rows/registry";
 import { GuestActionsBoundary } from "../agent-session/acpmux/conversation/GuestActionsBoundary";
@@ -50,6 +59,23 @@ export function ChiefTranscriptView({
     },
     [storageKey],
   );
+  const anchorNow = useRef<(() => ScrollAnchor | null | undefined) | undefined>(undefined);
+  useEffect(() => {
+    // Closing the tab can skip React unmount and the pending settled-scroll save.
+    const savePlace = () => {
+      const anchor = anchorNow.current?.();
+      if (anchor !== undefined) onAnchor(anchor);
+    };
+    const saveWhenHidden = () => {
+      if (document.visibilityState === "hidden") savePlace();
+    };
+    document.addEventListener("visibilitychange", saveWhenHidden);
+    window.addEventListener("pagehide", savePlace);
+    return () => {
+      document.removeEventListener("visibilitychange", saveWhenHidden);
+      window.removeEventListener("pagehide", savePlace);
+    };
+  }, [onAnchor]);
   return (
     <GuestActionsBoundary>
       <LiveTranscriptContext.Provider value={transcript}>
@@ -58,6 +84,7 @@ export function ChiefTranscriptView({
           sessionId={sessionId}
           openAt={openAt}
           onAnchor={onAnchor}
+          anchorNow={anchorNow}
           expanded={expanded}
           onToggleActivity={(id, covers) => setExpanded((open) => toggleTurnFold([], open, id, covers))}
           working={working}
