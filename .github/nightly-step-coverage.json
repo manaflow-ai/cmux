@@ -45,6 +45,9 @@
   "workflows": {
     "nightly.yml": {
       "check-nightly-app-store-shelf": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -566,6 +569,9 @@
         }
       },
       "build-nightly-remote-daemon": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -604,14 +610,17 @@
         "Bring the mirror-checkout action from the host's git mirror": {
           "plumbing": true
         },
-        "Check out RC inputs from the host's git mirror": {
+        "Check out shared inputs from the host's git mirror": {
           "plumbing": true
         },
-        "Confirm the exact RC input source": {
+        "Confirm the exact shared input source": {
           "plumbing": true,
-          "note": "Only suppresses the source transport after verifying the checked-out HEAD against the resolved build commit"
+          "note": "Only suppresses source transport after matching the mirror receipt and checked-out HEAD to the exact resolved build commit"
         },
         "Drop the mirror-borrowing git store": {
+          "plumbing": true
+        },
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
         "Check out the build source from this run's pack": {
@@ -653,6 +662,9 @@
         }
       },
       "check-nightly-webviews": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -779,6 +791,9 @@
         }
       },
       "prepare-nightly-variant-primary": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -844,6 +859,9 @@
         }
       },
       "prepare-nightly-variant": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -916,6 +934,9 @@
           "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
         },
         "Check RC DMG aliases before deduplicating upload": {
+          "plumbing": true
+        },
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
         "Check out the build source from this run's pack": {
@@ -1028,6 +1049,9 @@
         }
       },
       "verify-signed-nightly": {
+        "Check out the build source from the host's git mirror": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1080,6 +1104,9 @@
       },
       "verify-final-dmg-nightly": {
         "Restore RC DMG alias for verification": {
+          "plumbing": true
+        },
+        "Check out the build source from the host's git mirror": {
           "plumbing": true
         },
         "Check out the build source from this run's pack": {
