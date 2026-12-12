@@ -99,7 +99,7 @@ enum WorkspaceBulkClose {
         let active = context.activeWindow.flatMap { active in controllers.firstIndex { $0 === active } }
         let members = controllers.map { windows.registry.members(of: $0.state.id) }
         // The active window first, then any that keeps a workspace (`workspaces::survivor`).
-        return WindowRules().survivor(active: active, windows: members, closing: closing)
+        return WindowRules().survivor(active: active, members: members, closing: closing)
             .flatMap { controllers.indices.contains($0) ? controllers[$0].window : nil }
     }
 
