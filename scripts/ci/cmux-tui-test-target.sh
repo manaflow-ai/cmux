@@ -59,6 +59,18 @@ build_floor_gib="${CMUX_TUI_TEST_TARGET_BUILD_FLOOR_GIB:-25}"
 hard_floor_gib="${CMUX_TUI_TEST_TARGET_HARD_FLOOR_GIB:-12}"
 export CI_CACHE_R2_PUBLIC_URL="${CI_CACHE_R2_PUBLIC_URL:-https://ci-cache-next.cmux.com}"
 say() { echo "cmux-tui test target: $*"; }
+# A counted, greppable line (`cmux-gh log search OWNER/REPO 'cmux-tui-test-target-metric'`), also in the job summary, so a
+# partial save or a restore without the source manifest shows as a count instead of passing as a hit. kind: warn|info.
+metric() {
+  local kind="$1" name="$2" detail="$3"
+  echo "cmux-tui-test-target-metric: $name=1 $detail"
+  if [[ "$kind" == warn ]]; then
+    echo "::warning title=cmux-tui test target $name::$detail"
+  fi
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    echo "- cmux-tui test target \`$name\`: $detail" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+  fi
+}
 # realpath -m is GNU-only: macOS's realpath takes only -q, so a Mac fleet step died at its first path flag
 # (2026-11-30, step 5ca89cc230ba3684342d935c: "realpath: illegal option -- m"). Python's realpath resolves a
 # path that need not exist, as -m does, on both.
@@ -177,6 +189,7 @@ restore_r2() {
     say "hit in $((SECONDS - started)) s ($(du -sxh "$target" | cut -f1)); unchanged sources keep the build's mtimes"
   else
     say "hit in $((SECONDS - started)) s, third-party crates only (no source manifest); workspace crates rebuild"
+    metric warn restore_no_source_manifest "restore hit without the source manifest: the saved target was partial, so the workspace crates rebuild cold (a save over the size cap, scripts/ci/cmux-tui-test-target.sh)"
   fi
   rm -f -- "$manifest"
   return 0
@@ -212,6 +225,7 @@ save() {
   size_gib="$(du -sxk "$target" | awk '{ printf "%d", $1 / 1048576 }')"
   if ((size_gib > max_gib)); then
     say "the target is $size_gib GiB, over $max_gib: saving third-party output only"
+    metric warn save_partial "the target is $size_gib GiB, over the $max_gib GiB cap: saved third-party output only, so every restore rebuilds the workspace crates (raise CMUX_TUI_TEST_TARGET_MAX_GIB or shrink the target)"
     # No mapfile: macOS runners may run this under /bin/bash 3.2, which has no mapfile (kit_sim_fleet.sh, #63758).
     local crates=() crate
     while IFS= read -r crate; do crates+=("$crate"); done < <(cargo metadata --no-deps --format-version 1 --manifest-path "$repo/cmux-tui/Cargo.toml" \
