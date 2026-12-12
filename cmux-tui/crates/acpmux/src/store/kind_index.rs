@@ -576,6 +576,10 @@ pub(super) struct Scan<'a> {
     pub(super) whole: bool,
     /// Visit the tool calls that name a subagent too ([`names_subagent`], an adoption fold's).
     pub(super) calls: bool,
+    /// Skip, unparsed, a line whose head reads a seq at or below this ([`record_seq`]): a scan
+    /// past a restore point reads the segment it starts in whole, and parsed each record before
+    /// it only to drop it (`scan_kinds_past`).
+    pub(super) after: u64,
 }
 
 /// How `scan_back_in` reads a segment back.
@@ -603,6 +607,9 @@ impl Scan<'_> {
         line: &[u8],
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<bool> {
+        if self.after > 0 && record_seq(line).is_some_and(|seq| seq <= self.after) {
+            return Ok(true);
+        }
         let call = self.calls && names_subagent(line);
         if line.iter().all(u8::is_ascii_whitespace)
             || (!call
@@ -806,6 +813,7 @@ impl LocalStore {
             heads: !checked,
             whole: checked,
             calls: false,
+            after: 0,
         };
         if let Err(e) = self.scan_segment(id, index, path, &scan, &mut |_| true) {
             tracing::debug!(session = %id, segment = index, "copying a segment for a read back failed: {e}");
@@ -863,7 +871,7 @@ impl LocalStore {
             std::fs::read_dir(self.dir(id).join("events"))?;
         }
         let copied = kinds.iter().all(|k| INDEXED_KINDS.contains(k));
-        let scan = Scan { kinds, copied, strict, heads: false, whole: false, calls: false };
+        let scan = Scan { kinds, copied, strict, heads: false, whole: false, calls: false, after };
         let segments = self.segments(id)?;
         let start = self.segment_starts.start(id, &segments, after)?;
         for (index, path) in segments.into_iter().skip(start) {
@@ -900,6 +908,7 @@ impl LocalStore {
             heads: false,
             whole: false,
             calls: true,
+            after: 0,
         };
         let mut stopped = false;
         for (index, path) in &segments {

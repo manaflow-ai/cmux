@@ -561,6 +561,7 @@ impl LocalStore {
             heads: false,
             whole: false,
             calls: false,
+            after: 0,
         };
         if let Some(folders) = sealed
             && let Some(heads) = self.kind_heads.whole(id, index, folders)
