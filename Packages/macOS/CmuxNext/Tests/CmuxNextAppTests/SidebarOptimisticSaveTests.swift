@@ -326,11 +326,14 @@ struct SidebarDocOptimisticGroupTests {
         let refusals = SidebarOptimisticSaveTests.Notices()
         docStore.onRefused = { refusals.shown.append($0) }
         docStore.show(live: Self.live)
+        // The layout's lazy initializer starts the production document store.
+        _ = services.sidebarLayout
         services.sidebarDoc.store = docStore
         let record = try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"doc-rename","workspace_key":"doc-rename-home"}"#.utf8))
         let state = WindowState(record: record)
         services.windows.registry.provisional[state.id] = keys
         let bridge = SidebarBridge(services: services, state: state)
+        try #require(services.sidebarDoc.store === docStore, "bridge initialization replaced the fixture store")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 600), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
