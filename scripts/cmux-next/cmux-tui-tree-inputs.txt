@@ -246,3 +246,5 @@ blob docs/mdm/com.manaflow.cmux.plist
 blob docs/mdm/managed-preferences.md
 # cmux-rd-core's screen_kit FFI test reads the CmuxScreenKit C header (#57716).
 blob Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h
+# cmux-chat-markdown's swift_header test reads the CmuxMessagesLab C header copy.
+blob Packages/Shared/CmuxMessagesLab/Sources/CCmuxChatMarkdown/include/cmux_chat_markdown.h
