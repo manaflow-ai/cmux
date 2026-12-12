@@ -127,7 +127,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
                     "done",
                     &format!("{name} is already installed at {}", path.display()),
                 );
-                return Ok(result_line(id, &path));
+                return result_line(id, &path);
             }
             step("download", "running", MUSE_INSTALLER);
             let script = fetch(MUSE_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
