@@ -7020,12 +7020,12 @@ pub const WorkspaceSnapshot = struct {
     name: []const u8,
     index: u32,
     focused: bool,
-    pinned: ?bool,
-    group_id: ?[]const u8,
-    group_name: ?[]const u8,
-    sidebar_position: ?u32,
     /// Catalog-defined forward-compatible fields.
     extra: ?raw.wire.Object,
+    pinned: ?bool = null,
+    group_id: ?[]const u8 = null,
+    group_name: ?[]const u8 = null,
+    sidebar_position: ?u32 = null,
 };
 
 pub const TerminalExitOutcome = union(enum) {
@@ -9291,18 +9291,6 @@ fn decodeSessionSnapshot(value: raw.wire.Value) !SessionSnapshot {
 
 fn decodeWorkspaceSnapshot(value: raw.wire.Value) !WorkspaceSnapshot {
     const object = try detailObject(value);
-    try ensureOnlyFields(object, &.{
-        "id",
-        "session_id",
-        "name",
-        "index",
-        "focused",
-        "pinned",
-        "group_id",
-        "group_name",
-        "sidebar_position",
-        "extra",
-    });
     return .{
         .id = try parseRequiredId(WorkspaceId, object, "id"),
         .session_id = try parseRequiredId(
