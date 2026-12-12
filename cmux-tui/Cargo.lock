@@ -1969,6 +1969,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-compute-contract"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-computer-use"
 version = "2.0.0"
 dependencies = [
