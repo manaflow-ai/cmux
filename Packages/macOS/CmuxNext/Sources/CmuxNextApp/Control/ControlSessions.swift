@@ -75,7 +75,7 @@ enum ControlSessions {
     /// Standard-library scans only: it runs in every control snapshot publish (per tab switch).
     static func shortHost(_ name: String) -> String {
         if name.utf8.contains(UInt8(ascii: "/")) || name.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 || $0 == 58 }) { return name }
-        return name.split(separator: ".").first.map(String.init) ?? name
+        return ControlSessionNaming.firstLabel(name)
     }
 
     /// Session names that add nothing to a machine's name.
