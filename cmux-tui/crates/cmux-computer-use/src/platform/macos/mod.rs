@@ -16,6 +16,7 @@ mod cgwindows;
 mod displays;
 mod idle;
 mod input;
+pub mod iphone_bluetooth;
 pub mod iphone_mirroring;
 mod key_focus;
 mod keymap;

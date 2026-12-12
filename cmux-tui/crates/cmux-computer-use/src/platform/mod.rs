@@ -96,3 +96,15 @@ pub fn iphone_mirroring(
         None
     }
 }
+
+/// iPhone Use's Bluetooth keyboard and pointer (a Mac's classic HID device); None elsewhere.
+pub fn iphone_bluetooth() -> Option<Arc<dyn crate::iphone_bluetooth::Backend>> {
+    #[cfg(target_os = "macos")]
+    {
+        Some(Arc::new(macos::iphone_bluetooth::MacBluetooth::new()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}

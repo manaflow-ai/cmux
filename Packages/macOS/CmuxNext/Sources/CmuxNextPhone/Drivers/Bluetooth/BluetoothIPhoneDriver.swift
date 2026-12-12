@@ -19,7 +19,7 @@ private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "phone
 /// phone's lockdown values and runs `devicectl`; it asks for no grant itself.
 public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
     public let kind = IPhoneDriverKind.bluetooth
-    private let runner: any PhoneCommandRunning
+    let runner: any PhoneCommandRunning
     private let host: any BluetoothHosting
     private let readLockdown: @Sendable (String) async -> LockdownValues?
     private struct State {
@@ -104,14 +104,22 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
     }
 
     public func send(_ input: PhoneInput, to udid: String) async throws {
+        // Opening an app or a page: devicectl first, the keyboard's Spotlight when it is refused
+        // (BluetoothIPhoneDriver+Open.swift).
+        switch input {
+        case .launch(let target):
+            return try await open(target: target, url: nil, on: udid)
+        case .openURL(let url):
+            return try await open(target: nil, url: url, on: udid)
+        default:
+            break
+        }
         guard let phone = await lockdown(udid), await connected(to: phone) else {
             throw PhoneError.driverNotReady(kind: .bluetooth, why: .needsSetup(BluetoothStrings.pair))
         }
         let screen = try await screenPoints(udid)
         var fields: [String: Any] = ["input": input.wire, "screen": [screen.x, screen.y]]
-        if let json = state.withLock({ $0.pointer[udid] }), let mode = try? JSONSerialization.jsonObject(with: json) {
-            fields["pointer"] = mode
-        }
+        if let mode = pointerMode(udid) { fields["pointer"] = mode }
         let plan: Plan
         do {
             plan = try PhoneRules.reply(Plan.self, "bluetooth_hid_plan", fields, what: "the Bluetooth input")
@@ -121,7 +129,12 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
             throw PhoneError.unsupported(mode: .device, what: "\(input.kind) (bluetooth driver)")
         }
         // The helper writes the reports and keeps the gesture's timing (a press held, a swipe's path).
-        let steps: [[String: Any]] = plan.steps.map { ["report": $0.report, "after_ms": $0.afterMS] }
+        try await write(plan.steps.map { ($0.report, $0.afterMS) })
+    }
+
+    /// Has the helper write `steps` (report hex, wait after it); a refusal is the step that fixes it.
+    func write(_ steps: [(report: String, afterMS: Int)]) async throws {
+        let steps: [[String: Any]] = steps.map { ["report": $0.report, "after_ms": $0.afterMS] }
         do {
             _ = try await call(["op": "write", "steps": steps])
         } catch let error as BluetoothHostError where error.code == "bluetooth_not_connected" {
@@ -129,6 +142,11 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
         } catch let error as BluetoothHostError {
             throw PhoneError.driverNotReady(kind: .bluetooth, why: Self.readiness(for: error))
         }
+    }
+
+    /// The measured pointer mapping for `udid`, as `bluetooth_hid_fit` answered it.
+    func pointerMode(_ udid: String) -> Any? {
+        state.withLock { $0.pointer[udid] }.flatMap { try? JSONSerialization.jsonObject(with: $0) }
     }
 
     /// Uses a measured pointer mapping for `udid` (`cmux-phone-core`'s `bluetooth_hid_fit` answer).
@@ -146,7 +164,7 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
         _ = try await call(["op": "start", "record": record])
     }
 
-    private func lockdown(_ udid: String) async -> LockdownValues? {
+    func lockdown(_ udid: String) async -> LockdownValues? {
         if let known = state.withLock({ $0.phones[udid] }) { return known }
         let values = await readLockdown(udid)
         if let values { state.withLock { $0.phones[udid] = values } }
@@ -155,7 +173,7 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
 
     /// Opens the HID channels to `phone` in the helper when they are not open; true once the interrupt channel is open
     /// (the helper waits at most 4 s).
-    private func connected(to phone: LockdownValues) async -> Bool {
+    func connected(to phone: LockdownValues) async -> Bool {
         do {
             return try await call(["op": "connect", "address": phone.bluetoothAddress])["connected"] as? Bool ?? false
         } catch {
@@ -164,7 +182,7 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
         }
     }
 
-    private func call(_ request: [String: Any]) async throws -> [String: Any] {
+    func call(_ request: [String: Any]) async throws -> [String: Any] {
         let data = try JSONSerialization.data(withJSONObject: request)
         let reply = try await host.call(data)
         guard let object = try JSONSerialization.jsonObject(with: reply) as? [String: Any] else {
@@ -202,7 +220,7 @@ enum BluetoothStrings {
         t("phone.bluetooth.connectCable", "Connect this iPhone to the Mac with a cable and unlock it.")
     }
     static var permission: String {
-        t("phone.bluetooth.permission", "Allow cmux Remote to use Bluetooth in System Settings > Privacy & Security.")
+        t("phone.bluetooth.permission", "Allow cmux to use Bluetooth in System Settings > Privacy & Security.")
     }
     static var helperOff: String {
         t("phone.bluetooth.helperOff", "Turn on Computer Use in cmux to drive this iPhone over Bluetooth.")

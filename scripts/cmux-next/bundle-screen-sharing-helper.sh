@@ -102,6 +102,9 @@ copy_icon() {
 # helper's name. English here (the Info.plist; a --stamp on the Linux release signer needs no catalog), every other
 # language from the catalog, whose English scripts/cmux-next/tests/bundle-screen-sharing-helper.test.sh holds to this one.
 LOCATION_USAGE="Web pages you allow in cmux can use your location."
+# The helper's Computer Use worker is iPhone Use's Bluetooth keyboard and pointer
+# (cmux-computer-use iphone_bluetooth.rs): macOS ends a process that opens Bluetooth with no usage string.
+BLUETOOTH_USAGE="cmux uses Bluetooth to act as a keyboard and pointer for your iPhone."
 USAGE_CATALOG="${CMUX_NEXT_SCREEN_HELPER_USAGE_CATALOG:-$repo_root/Resources/ScreenSharingHelper/InfoPlist.xcstrings}"
 
 # Writes <helper>/Contents/Resources/<lang>.lproj/InfoPlist.strings for each language of the catalog but English.
@@ -147,6 +150,7 @@ write_plist() {
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocationUsageDescription</key><string>$LOCATION_USAGE</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>$LOCATION_USAGE</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>$BLUETOOTH_USAGE</string>
 </dict>
 </plist>
 PLIST

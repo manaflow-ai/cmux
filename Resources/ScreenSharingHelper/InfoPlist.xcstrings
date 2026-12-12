@@ -1,6 +1,138 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "NSBluetoothAlwaysUsageDescription": {
+      "comment": "The Screen Sharing helper's Bluetooth prompt: macOS shows it once when iPhone Use's bluetooth driver first makes this Mac a Bluetooth keyboard and pointer for a paired iPhone (plans/cmux-next/iphone-use.md).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux uses Bluetooth to act as a keyboard and pointer for your iPhone."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يستخدم cmux البلوتوث ليعمل كلوحة مفاتيح ومؤشر لجهاز iPhone الخاص بك."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux koristi Bluetooth kao tastaturu i pokazivač za vaš iPhone."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux bruger Bluetooth til at fungere som tastatur og markør til din iPhone."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux verwendet Bluetooth, um als Tastatur und Zeiger für dein iPhone zu dienen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux usa Bluetooth para funcionar como teclado y puntero de tu iPhone."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux utilise le Bluetooth pour servir de clavier et de pointeur à votre iPhone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux usa il Bluetooth per fare da tastiera e puntatore per il tuo iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux は Bluetooth を使って iPhone のキーボードとポインタとして動作します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux ប្រើ Bluetooth ដើម្បីធ្វើជាក្ដារចុច និងទស្សន៍ទ្រនិចសម្រាប់ iPhone របស់អ្នក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux는 Bluetooth를 사용해 iPhone의 키보드와 포인터 역할을 합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux bruker Bluetooth til å fungere som tastatur og peker for iPhonen din."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux używa Bluetooth, aby działać jako klawiatura i wskaźnik dla Twojego iPhone'a."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cmux usa o Bluetooth para funcionar como teclado e ponteiro do seu iPhone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux использует Bluetooth, чтобы работать как клавиатура и указатель для вашего iPhone."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux ใช้ Bluetooth เพื่อทำหน้าที่เป็นแป้นพิมพ์และตัวชี้สำหรับ iPhone ของคุณ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux, iPhone'unuz için klavye ve işaretçi görevi görmek üzere Bluetooth'u kullanır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux використовує Bluetooth, щоб працювати як клавіатура й вказівник для вашого iPhone."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux dùng Bluetooth để làm bàn phím và con trỏ cho iPhone của bạn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 使用蓝牙充当你的 iPhone 的键盘和指针。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 使用藍牙充當你的 iPhone 的鍵盤和指標。"
+          }
+        }
+      }
+    },
     "NSLocationUsageDescription": {
       "comment": "The Screen Sharing helper's Location Services prompt: macOS shows it when a web page in cmux that the person allowed asks for their location (plans/cmux-next/browser-permissions-shared-helper.md §7.2).",
       "extractionState": "manual",

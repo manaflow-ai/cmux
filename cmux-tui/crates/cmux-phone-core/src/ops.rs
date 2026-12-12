@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use crate::devices::{PhoneDevice, PhoneDeviceId, PhoneMode};
 use crate::recording::{PhoneInput, Recorder, Recording};
 use crate::{
-    android, bluetooth_hid, devices, feedback, input, iphone_use, keys, log_tail, recording,
-    replica, service, uiautomator,
+    android, bluetooth_hid, bluetooth_launch, devices, feedback, input, iphone_use, keys, log_tail,
+    recording, replica, service, uiautomator,
 };
 
 #[derive(Deserialize)]
@@ -77,6 +77,17 @@ enum Request {
     /// The timed HID reports (hex) that perform one input on a real phone's screen (points).
     BluetoothHidPlan {
         input: Value,
+        screen: (f64, f64),
+        #[serde(default)]
+        pointer: bluetooth_hid::PointerMode,
+    },
+    /// The stages (helper writes) that open an app (`target`: a bundle id or its name) or a web
+    /// page (`url`) with the Bluetooth keyboard and pointer, where devicectl's launch is refused.
+    BluetoothHidLaunchPlan {
+        #[serde(default)]
+        target: Option<String>,
+        #[serde(default)]
+        url: Option<String>,
         screen: (f64, f64),
         #[serde(default)]
         pointer: bluetooth_hid::PointerMode,
@@ -406,6 +417,34 @@ fn answer(request: Request) -> Value {
                     "steps": steps
                         .iter()
                         .map(|step| json!({ "report": hex(&step.report), "after_ms": step.after_ms }))
+                        .collect::<Vec<_>>()
+                }),
+                Err(bluetooth_hid::PlanError::OutsideScreen) => {
+                    json!({ "error": "outside_screen" })
+                }
+                Err(bluetooth_hid::PlanError::Unsupported(what)) => {
+                    json!({ "error": "unsupported", "what": what })
+                }
+            }
+        }
+        Request::BluetoothHidLaunchPlan { target, url, screen, pointer } => {
+            let stages = match (target, url) {
+                (_, Some(url)) => bluetooth_launch::open_url(&url, screen, pointer),
+                (Some(target), None) => bluetooth_launch::launch(&target, screen, pointer),
+                (None, None) => return json!({ "error": "unsupported", "what": "that launch" }),
+            };
+            match stages {
+                Ok(stages) => json!({
+                    "stages": stages
+                        .iter()
+                        .map(|stage| json!({
+                            "steps": stage
+                                .steps
+                                .iter()
+                                .map(|step| json!({ "report": hex(&step.report), "after_ms": step.after_ms }))
+                                .collect::<Vec<_>>(),
+                            "after_ms": stage.after_ms,
+                        }))
                         .collect::<Vec<_>>()
                 }),
                 Err(bluetooth_hid::PlanError::OutsideScreen) => {

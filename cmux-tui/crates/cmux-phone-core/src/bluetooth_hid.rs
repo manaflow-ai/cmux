@@ -581,6 +581,16 @@ pub fn key_usage(name: &str) -> Option<u8> {
         "home" => 0x4A,
         "end" => 0x4D,
         "forward_delete" => 0x4C,
+        // One letter (Command-A, Command-L) or digit: its key on a US keyboard.
+        letter if letter.len() == 1 && letter.as_bytes()[0].is_ascii_lowercase() => {
+            0x04 + (letter.as_bytes()[0] - b'a')
+        }
+        digit if digit.len() == 1 && digit.as_bytes()[0].is_ascii_digit() => {
+            match digit.as_bytes()[0] {
+                b'0' => 0x27,
+                d => 0x1E + (d - b'1'),
+            }
+        }
         _ => return None,
     })
 }

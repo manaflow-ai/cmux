@@ -23,6 +23,8 @@
 //! <- {"type":"activity","session":S,"ended":true}
 //! -> {"type":"iphone-mirroring","id":N,"request":{"op":...}}   (crate::iphone_mirroring)
 //! <- {"type":"iphone-mirroring","id":N,"result":{...}}          (or "error":{code,message})
+//! -> {"type":"iphone-bluetooth","id":N,"request":{"op":...}}   (crate::iphone_bluetooth)
+//! <- {"type":"iphone-bluetooth","id":N,"result":{...}}          (or "error":{code,message})
 //! <- {"type":"replaced"}
 //! ```
 //!
@@ -142,6 +144,8 @@ pub struct Platform {
     pub takeover: Arc<dyn PersonActivity>,
     /// iPhone Use's iPhone Mirroring (a Mac's); None where there is none.
     pub iphone_mirroring: Option<Arc<dyn crate::iphone_mirroring::Backend>>,
+    /// iPhone Use's Bluetooth keyboard and pointer (a Mac's); None where there is none.
+    pub iphone_bluetooth: Option<Arc<dyn crate::iphone_bluetooth::Backend>>,
 }
 
 /// This machine's desktop, or why there is none. Debug and test builds
@@ -155,6 +159,7 @@ pub fn platform() -> Result<Platform, String> {
             cursor: Arc::new(NoCursor),
             takeover: Arc::new(NoTakeover),
             iphone_mirroring: None,
+            iphone_bluetooth: None,
         });
     }
     #[cfg(feature = "desktop")]
@@ -162,6 +167,7 @@ pub fn platform() -> Result<Platform, String> {
         let desktop = crate::platform::open()?;
         Ok(Platform {
             iphone_mirroring: crate::platform::iphone_mirroring(&desktop),
+            iphone_bluetooth: crate::platform::iphone_bluetooth(),
             desktop,
             cursor: crate::platform::cursor_overlay(),
             takeover: crate::platform::person_activity(),
@@ -350,7 +356,9 @@ pub fn run_watching(
         previews.attach(engine.preview(), Arc::downgrade(&frames));
     }
     let mirroring = Mirroring::start(platform.iphone_mirroring, Arc::clone(&out));
-    let controls = Controls { activity, show_cursor: Arc::clone(&show_cursor), mirroring };
+    let bluetooth = bluetooth_queue(platform.iphone_bluetooth, Arc::clone(&out));
+    let controls =
+        Controls { activity, show_cursor: Arc::clone(&show_cursor), mirroring, bluetooth };
     let served = match &swap {
         Some(swap) => crate::server::serve_replaceable(
             Arc::clone(&engine),
@@ -428,6 +436,22 @@ struct Controls {
     activity: Arc<crate::activity::ActivityReporter>,
     show_cursor: Arc<crate::cursor_draw::ShowCursor>,
     mirroring: Mirroring,
+    bluetooth: crate::iphone_bluetooth::Queue,
+}
+
+/// iPhone Use's Bluetooth requests (crate::iphone_bluetooth), answered on `out`.
+fn bluetooth_queue(
+    backend: Option<Arc<dyn crate::iphone_bluetooth::Backend>>,
+    out: Out,
+) -> crate::iphone_bluetooth::Queue {
+    crate::iphone_bluetooth::Queue::start(
+        backend,
+        Arc::new(move |id, answer| {
+            if let Some(line) = crate::iphone_bluetooth::reply_line(id, answer) {
+                emit(&out, &line);
+            }
+        }),
+    )
 }
 
 /// iPhone Use's iPhone Mirroring requests, one at a time on their own thread, so a long press
@@ -619,6 +643,11 @@ fn control(
             }
         }
         // iPhone Use's mirroring driver (crate::iphone_mirroring), off this loop.
+        // iPhone Use's Bluetooth keyboard and pointer (crate::iphone_bluetooth), off this loop.
+        "iphone-bluetooth" => {
+            let request = message.get("request").cloned().unwrap_or(Value::Null);
+            controls.bluetooth.submit(id, request);
+        }
         "iphone-mirroring" => {
             let request = message.get("request").cloned().unwrap_or(Value::Null);
             controls.mirroring.submit(id, request);

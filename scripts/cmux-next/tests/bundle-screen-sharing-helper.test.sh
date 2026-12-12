@@ -82,15 +82,15 @@ expect_one_helper() { # <case> <expected helper name> <expected id>
 run
 expect_one_helper "first build, no Info.plist" "$NAME" "$ID.screen-sharing"
 
-# The helper's Location Services prompt text (pages' location runs in the helper): English in its Info.plist, the
-# catalog's English, and each of the catalog's other languages in <lang>.lproj/InfoPlist.strings.
+# The helper's Location Services and Bluetooth prompt texts (pages' location and iPhone Use's Bluetooth run in the
+# helper): English in its Info.plist, the catalog's English, and each of the catalog's other languages in <lang>.lproj/InfoPlist.strings.
 usage_helper="$library/$NAME Helper.app"
 python3 -I -c '
 import json, plistlib, sys
 helper, catalog = sys.argv[1], sys.argv[2]
 strings = json.load(open(catalog, encoding="utf-8"))["strings"]
 info = plistlib.load(open(helper + "/Contents/Info.plist", "rb"))
-for key in ("NSLocationUsageDescription", "NSLocationWhenInUseUsageDescription"):
+for key in ("NSLocationUsageDescription", "NSLocationWhenInUseUsageDescription", "NSBluetoothAlwaysUsageDescription"):
     english = strings[key]["localizations"]["en"]["stringUnit"]["value"]
     if info.get(key) != english:
         sys.exit(f"Info.plist {key} is {info.get(key)!r}, not the catalog English {english!r}")

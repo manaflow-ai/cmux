@@ -81,9 +81,6 @@ const HEALTHY_RUN: Duration = Duration::from_secs(30);
 const ASK_LIFETIME: Duration = Duration::from_secs(120);
 /// How long a control request (`approvals list`) waits for the worker.
 const CONTROL_WAIT: Duration = Duration::from_secs(5);
-/// How long an iPhone Mirroring request waits for the worker: a capture (10 s at most) or a
-/// gesture with pauses; under the app's own 25 s.
-pub(crate) const IPHONE_MIRRORING_WAIT: Duration = Duration::from_secs(20);
 /// How long a restart waits for the old worker to exit after its stdin
 /// closes, before it kills it.
 pub(crate) const RESTART_EXIT_WAIT: Duration = Duration::from_secs(5);
@@ -334,42 +331,6 @@ impl ComputerUseHost {
         if let Some(error) = reply.get("error") {
             let message = error.get("message").and_then(Value::as_str).unwrap_or("refused");
             return Err(("refused", message.to_string()));
-        }
-        Ok(reply.get("result").cloned().unwrap_or_else(|| json!({})))
-    }
-
-    /// iPhone Use's `computer_use.iphone_mirroring` request (the cmux app's, checked by
-    /// `remote-host-call`) where this daemon runs the Computer Use worker itself (a Mac build with
-    /// no cmux Remote): the worker captures and drives iPhone Mirroring under the grants it holds
-    /// (cmux_computer_use::iphone_mirroring). Starts the worker when none runs. `Err` is the
-    /// refusal's code (`mirroring_not_running`, `permission`, ... or `unavailable`) and message.
-    pub(crate) fn iphone_mirroring(
-        &self,
-        request: Value,
-        wait: Duration,
-    ) -> Result<Value, (String, String)> {
-        let link = Inner::ensure_link(&self.inner)
-            .map_err(|reason| ("unavailable".to_string(), reason))?;
-        let id = self.inner.next_request.fetch_add(1, Ordering::Relaxed) + 1;
-        let line = json!({
-            "type": cmux_computer_use::iphone_mirroring::CONTROL_TYPE, "id": id, "request": request,
-        });
-        let (tx, rx) = sync_channel(1);
-        lock(&self.inner.replies).insert(id, tx);
-        if !link.send(&line) {
-            lock(&self.inner.replies).remove(&id);
-            return Err(("unavailable".into(), "the Computer Use worker stopped".into()));
-        }
-        let reply = rx.recv_timeout(wait);
-        lock(&self.inner.replies).remove(&id);
-        let reply = reply.map_err(|_| {
-            ("unavailable".to_string(), "the Computer Use worker did not answer".to_string())
-        })?;
-        if let Some(error) = reply.get("error") {
-            let field = |key: &str, default: &str| {
-                error.get(key).and_then(Value::as_str).unwrap_or(default).to_string()
-            };
-            return Err((field("code", "failed"), field("message", "refused")));
         }
         Ok(reply.get("result").cloned().unwrap_or_else(|| json!({})))
     }
@@ -735,7 +696,7 @@ impl Inner {
                 "ask" => Self::asked(&inner, link, &message),
                 "replaced" => link.replaced.store(true, Ordering::SeqCst),
                 "activity" if current => Self::activity_line(&inner, &message),
-                "approvals" | "session" | "iphone-mirroring" => {
+                "approvals" | "session" | "iphone-mirroring" | "iphone-bluetooth" => {
                     if let Some(id) = message.get("id").and_then(Value::as_u64)
                         && let Some(waiting) = lock(&inner.replies).remove(&id)
                     {
@@ -982,6 +943,10 @@ fn hostname() -> String {
         std::env::var("COMPUTERNAME").unwrap_or_default()
     }
 }
+
+#[path = "computer_use_host/iphone.rs"]
+mod iphone;
+pub(crate) use iphone::{IPHONE_BLUETOOTH_WAIT, IPHONE_MIRRORING_WAIT};
 
 #[cfg(all(test, unix))]
 #[path = "computer_use_host/tests.rs"]

@@ -7625,127 +7625,127 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "اسمح لـcmux Remote باستخدام البلوتوث في إعدادات النظام > الخصوصية والأمن."
+            "value": "اسمح لـcmux باستخدام البلوتوث في إعدادات النظام > الخصوصية والأمن."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dozvolite cmux Remote da koristi Bluetooth u System Settings > Privacy & Security."
+            "value": "Dozvolite cmux da koristi Bluetooth u System Settings > Privacy & Security."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Giv cmux Remote adgang til Bluetooth i Systemindstillinger > Anonymitet og sikkerhed."
+            "value": "Giv cmux adgang til Bluetooth i Systemindstillinger > Anonymitet og sikkerhed."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Erlaube cmux Remote Bluetooth in Systemeinstellungen > Datenschutz & Sicherheit."
+            "value": "Erlaube cmux Bluetooth in Systemeinstellungen > Datenschutz & Sicherheit."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow cmux Remote to use Bluetooth in System Settings > Privacy & Security."
+            "value": "Allow cmux to use Bluetooth in System Settings > Privacy & Security."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Permite que cmux Remote use Bluetooth en Ajustes del Sistema > Privacidad y seguridad."
+            "value": "Permite que cmux use Bluetooth en Ajustes del Sistema > Privacidad y seguridad."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Autorisez cmux Remote à utiliser le Bluetooth dans Réglages Système > Confidentialité et sécurité."
+            "value": "Autorisez cmux à utiliser le Bluetooth dans Réglages Système > Confidentialité et sécurité."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Consenti a cmux Remote di usare il Bluetooth in Impostazioni di Sistema > Privacy e sicurezza."
+            "value": "Consenti a cmux di usare il Bluetooth in Impostazioni di Sistema > Privacy e sicurezza."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "システム設定 >「プライバシーとセキュリティ」で、cmux RemoteにBluetoothの使用を許可してください。"
+            "value": "システム設定 >「プライバシーとセキュリティ」で、cmuxにBluetoothの使用を許可してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "អនុញ្ញាតឱ្យ cmux Remote ប្រើ Bluetooth នៅក្នុង System Settings > Privacy & Security។"
+            "value": "អនុញ្ញាតឱ្យ cmux ប្រើ Bluetooth នៅក្នុង System Settings > Privacy & Security។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "시스템 설정 > 개인정보 보호 및 보안에서 cmux Remote에 Bluetooth 사용을 허용하세요."
+            "value": "시스템 설정 > 개인정보 보호 및 보안에서 cmux에 Bluetooth 사용을 허용하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Gi cmux Remote tilgang til Bluetooth i Systeminnstillinger > Personvern og sikkerhet."
+            "value": "Gi cmux tilgang til Bluetooth i Systeminnstillinger > Personvern og sikkerhet."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Zezwól cmux Remote na używanie Bluetooth w Ustawieniach systemowych > Prywatność i ochrona."
+            "value": "Zezwól cmux na używanie Bluetooth w Ustawieniach systemowych > Prywatność i ochrona."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Permita que o cmux Remote use o Bluetooth em Ajustes do Sistema > Privacidade e Segurança."
+            "value": "Permita que o cmux use o Bluetooth em Ajustes do Sistema > Privacidade e Segurança."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Разрешите cmux Remote использовать Bluetooth в Системных настройках > Конфиденциальность и безопасность."
+            "value": "Разрешите cmux использовать Bluetooth в Системных настройках > Конфиденциальность и безопасность."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "อนุญาตให้ cmux Remote ใช้บลูทูธในการตั้งค่าระบบ > ความเป็นส่วนตัวและความปลอดภัย"
+            "value": "อนุญาตให้ cmux ใช้บลูทูธในการตั้งค่าระบบ > ความเป็นส่วนตัวและความปลอดภัย"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Sistem Ayarları > Gizlilik ve Güvenlik’te cmux Remote’un Bluetooth kullanmasına izin verin."
+            "value": "Sistem Ayarları > Gizlilik ve Güvenlik’te cmux’un Bluetooth kullanmasına izin verin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Дозвольте cmux Remote використовувати Bluetooth у Системних параметрах > Приватність і безпека."
+            "value": "Дозвольте cmux використовувати Bluetooth у Системних параметрах > Приватність і безпека."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Cho phép cmux Remote dùng Bluetooth trong Cài đặt hệ thống > Quyền riêng tư & bảo mật."
+            "value": "Cho phép cmux dùng Bluetooth trong Cài đặt hệ thống > Quyền riêng tư & bảo mật."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "请在“系统设置”>“隐私与安全性”中允许 cmux Remote 使用蓝牙。"
+            "value": "请在“系统设置”>“隐私与安全性”中允许 cmux 使用蓝牙。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "請在「系統設定」>「隱私權與安全性」中允許 cmux Remote 使用藍牙。"
+            "value": "請在「系統設定」>「隱私權與安全性」中允許 cmux 使用藍牙。"
           }
         }
       }

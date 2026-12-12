@@ -112,3 +112,31 @@ fn iphone_mirroring_goes_to_the_daemons_own_worker_when_it_runs_one() {
     assert_eq!(refused.to_string(), "unavailable: no desktop in this test");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// As iPhone Mirroring: where the daemon runs its own worker, `computer_use.iphone_bluetooth`
+/// goes there (no cmux Remote in Release and NIGHTLY), and a refusal reads "<code>: <message>".
+#[test]
+fn iphone_bluetooth_goes_to_the_daemons_own_worker_when_it_runs_one() {
+    let own = crate::computer_use_host::ComputerUseHost::default();
+    assert!(own_iphone_bluetooth(&own, json!({"op": "start", "record": "01"})).is_none());
+
+    let dir = std::env::temp_dir().join(format!("rhc-bt-{}", std::process::id()));
+    let paths = crate::computer_use_host::Paths {
+        endpoint: dir.join("cu.sock").display().to_string(),
+        state: dir.join("state"),
+        log: dir.join("worker.log"),
+    };
+    own.configure(
+        paths,
+        std::sync::Arc::new(NoWorker),
+        "box".into(),
+        cmux_computer_use::policy::PolicyConfig::default(),
+        crate::computer_use_host::config::Source::Settings,
+    );
+    let refused = own_iphone_bluetooth(&own, json!({"op": "start", "record": "01"}))
+        .expect("the daemon's own worker serves it")
+        .unwrap_err();
+    assert_eq!(error_code(&refused).as_deref(), Some(UNAVAILABLE));
+    assert_eq!(refused.to_string(), "unavailable: no desktop in this test");
+    let _ = std::fs::remove_dir_all(&dir);
+}
