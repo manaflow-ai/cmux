@@ -384,6 +384,13 @@ PROJECTIONS = (
     # A branch's commit history.
     (re.compile(r"repos/[^/]+/[^/]+/commits\?(?:.*&)?sha=.*"),
      "[.[] | {sha, commit: {committer: {date: .commit.committer.date}}, parents: [.parents[]? | {sha}]}]"),
+    # A compare's one page (`?per_page=1`: shares_commits, Evidence.diff and the status checks): its status, counts,
+    # base tip and merge-base with that commit's time, every field those read. Named, it is a read the host's git
+    # mirror answers (gh-quota's compare reader: git merge-base and rev-list), so it is no GitHub call; whole, the
+    # mirror passed it ("Unservable: a whole REST object"). Leo, 2026-12-10: "stop relying on github".
+    (re.compile(r"repos/[^/]+/[^/]+/compare/[^/?]+\?per_page=1"),
+     "{status, ahead_by, behind_by, total_commits, base_commit: {sha: .base_commit.sha}, merge_base_commit: "
+     "{sha: .merge_base_commit.sha, commit: {committer: {date: .merge_base_commit.commit.committer.date}}}}"),
 )
 
 
