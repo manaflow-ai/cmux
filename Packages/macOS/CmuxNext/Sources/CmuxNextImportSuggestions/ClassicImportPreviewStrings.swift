@@ -23,15 +23,24 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var consentData: String {
-        String(localized: "classicImport.preview.consentData", defaultValue: "Import your settings, shortcuts, palette history, terminal configuration and saved workspaces.",
+        String(localized: "classicImport.preview.consentData", defaultValue: "Import your settings, shortcuts, palette history, terminal configuration, saved layouts and workspaces.",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var consentEffects: String {
-        String(localized: "classicImport.preview.consentEffects", defaultValue: "Opening saved workspaces can reconnect SSH hosts, load pages and resume agent chats.",
+        String(localized: "classicImport.preview.consentEffects", defaultValue: "Opening saved workspaces restores terminal layouts, reconnects SSH hosts, loads pages and resumes agent terminal sessions.",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var title: String {
         String(localized: "classicImport.preview.title", defaultValue: "Import your classic cmux workspaces?", table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    /// The detailed preview title. Putting the count in the headline makes the scope of the operation scannable
+    /// before the person reads the supporting sentences. Localized format arguments keep this grammatical in each
+    /// language that provides the key, while the existing generic title remains the consent prompt.
+    public static func countTitle(_ count: Int) -> String {
+        let format = String(localized: "classicImport.preview.countTitle",
+                            defaultValue: "Import %lld workspaces from classic cmux?",
+                            table: "ImportSuggestions", bundle: .localizedModule)
+        return String(format: format, locale: Locale.current, Int64(count))
     }
     public static var importButton: String {
         String(localized: "classicImport.preview.button", defaultValue: "Import", table: "ImportSuggestions", bundle: .localizedModule)
@@ -118,7 +127,7 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
         String(localized: "classicImport.preview.hostsConnect", defaultValue: "SSH hosts connect", table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var chatsResume: String {
-        String(localized: "classicImport.preview.chatsResume", defaultValue: "agent chats resume", table: "ImportSuggestions", bundle: .localizedModule)
+        String(localized: "classicImport.preview.chatsResume", defaultValue: "agent terminal sessions resume", table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var stillOpen: String {
         String(localized: "classicImport.preview.stillOpen",
