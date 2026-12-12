@@ -237,7 +237,6 @@ on:
       - "scripts/ci/warnings_policy.py"
       - "schemas/settings/source/agent-pane-display.json"
       - "scripts/ci/**"
-      - "schemas/theme/theme-sides.json"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -460,7 +459,6 @@ on:
       - "scripts/ci/warnings_policy.py"
       - "schemas/settings/source/agent-pane-display.json"
       - "scripts/ci/**"
-      - "schemas/theme/theme-sides.json"
   workflow_dispatch:
 
 concurrency:

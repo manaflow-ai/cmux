@@ -200,7 +200,6 @@ on:
       - "schemas/settings/source/agent-pane-display.json"
       - "scripts/ci/**"
       - "scripts/ci/apt-retry.sh"
-      - "schemas/theme/theme-sides.json"
   workflow_dispatch:
 
 concurrency:
