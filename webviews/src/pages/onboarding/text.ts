@@ -157,6 +157,9 @@ export function agentDetail(strings: Strings, row: AgentRow): string {
         : strings.t("onboarding.agents.notInstalled");
     return strings.t("onboarding.agents.notInstalled");
   }
+  // Installed, but acpmux could not check it: the row stays, with its Sign In, and says only that. acpmux's own
+  // text ("`x --version` failed: ...") is for the logs, never the page (Leo, of a row with it: "this is weird").
+  if (row.problem) return strings.t("onboarding.agents.cantCheck");
   // Installed, but acpmux could not check it: what went wrong is its status (the row stays, with its Sign In).
   if (row.problem) return row.problem;
   return strings.t(AUTH_KEYS[row.auth] ?? AUTH_KEYS.unknown);

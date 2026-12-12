@@ -8,7 +8,7 @@
 // list is as it was.
 import { useMemo } from "react";
 import type { Strings } from "../shared/i18n";
-import type { AccountFamily, AccountRunParams, SignInFamily, SignInView } from "../shared/signIn/accountSignIn";
+import type { AccountFamily, AccountRunParams, SignInView, SignInFamily } from "../shared/signIn/accountSignIn";
 import type { ActiveSignIn } from "../shared/signIn/AccountSwitcher";
 import { agentFamily, type ProviderReadinessProps, type ReadinessRow } from "../shared/signIn/ProviderReadiness";
 import { useSignInStrings } from "../shared/signIn/strings";

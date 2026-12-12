@@ -30,6 +30,7 @@ function payload(overrides: Partial<ImmersivePayload> = {}): ImmersivePayload {
     isCurrentBeatGated: false,
     nudgeToken: 0,
     isMuted: false,
+    showDevBar: false,
     safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
     showcaseRect: { x: 0, y: 0, width: 1200, height: 800 },
     memberName: "Ada",

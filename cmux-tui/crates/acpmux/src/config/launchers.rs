@@ -222,8 +222,25 @@ pub(crate) fn launcher_ok(argv: &[String]) -> std::result::Result<(), String> {
 }
 
 pub(crate) fn which(bin: &str) -> Option<String> {
-    which_in(&crate::login_env::path().unwrap_or_default(), bin)
-        .or_else(|| native_install(bin))
+    let home = dirs::home_dir();
+    let account = crate::daemon::harness_search_account_home();
+    which_from(
+        &crate::login_env::path().unwrap_or_default(),
+        home.as_deref(),
+        account.as_deref(),
+        bin,
+    )
+}
+
+/// [`which`] with the login PATH, `$HOME` and the account's home (None: not looked in) given.
+fn which_from(
+    path: &std::ffi::OsStr,
+    home: Option<&std::path::Path>,
+    account: Option<&std::path::Path>,
+    bin: &str,
+) -> Option<String> {
+    which_in(path, bin)
+        .or_else(|| native_install_from(home, account, SYSTEM_INSTALL_DIRS, bin))
         .or_else(|| image_install(bin))
 }
 
@@ -340,14 +357,11 @@ const SYSTEM_INSTALL_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 /// The account's own home (its passwd entry) is looked in too when `$HOME` is another folder: a copy
 /// of the app run with a scratch `HOME` (a from-zero side copy) and a bare launchd PATH still finds
 /// the CLIs the person installed (Leo, of such a copy listing Install for every agent he has:
-/// "shouldnt it maybe have detected it? ... or opencode or pi").
-fn native_install(bin: &str) -> Option<String> {
-    let home = dirs::home_dir();
-    let account = crate::daemon::account_home();
-    native_install_from(home.as_deref(), account.as_deref(), SYSTEM_INSTALL_DIRS, bin)
-}
-
-/// [`native_install`] under `home` and `system`, then under `account` when that is another folder.
+/// "shouldnt it maybe have detected it? ... or opencode or pi"). A run that must see only its own
+/// `HOME` (an integration test) turns that off (`crate::daemon::harness_search_account_home`:
+/// `ACPMUX_ACCOUNT_HOME_SEARCH=off`, or a debug build's `ACPMUX_TEST_ACCOUNT_HOME`).
+///
+/// Under `home` and `system`, then under `account` (already None when it is `home`).
 fn native_install_from(
     home: Option<&std::path::Path>,
     account: Option<&std::path::Path>,
@@ -355,13 +369,11 @@ fn native_install_from(
     bin: &str,
 ) -> Option<String> {
     native_install_in(home, system, bin).or_else(|| {
-        account
-            .filter(|account| Some(*account) != home)
-            .and_then(|a| native_install_in(Some(a), &[], bin))
+        account.filter(|a| Some(*a) != home).and_then(|a| native_install_in(Some(a), &[], bin))
     })
 }
 
-/// [`native_install`] under `home`, then in `system`.
+/// [`native_install_from`] under `home`, then in `system`.
 fn native_install_in(home: Option<&std::path::Path>, system: &[&str], bin: &str) -> Option<String> {
     if bin.is_empty() || bin.contains('/') {
         return None;
@@ -381,7 +393,7 @@ fn native_install_in(home: Option<&std::path::Path>, system: &[&str], bin: &str)
 
 #[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests {
-    use super::{native_install_from, which_in};
+    use super::{native_install_from, which_from, which_in};
 
     /// A launchd app's bare PATH and a scratch `$HOME` (a from-zero side copy): a CLI in the account's
     /// own `~/.local/bin` is still found, and Homebrew's too.
@@ -413,6 +425,17 @@ mod tests {
         assert_eq!(
             native_install_from(Some(account.path()), Some(account.path()), &[], "claude"),
             found("claude")
+        );
+        // `which` itself: a bare PATH and a scratch home find the account's CLI; with the account's
+        // home not looked in (the switch off, a test's own `HOME`) the scratch home stays hermetic.
+        assert_eq!(
+            which_from(&bare, Some(scratch.path()), Some(account.path()), "claude"),
+            Some(bin.join("claude").to_string_lossy().into_owned())
+        );
+        let hermetic = which_from(&bare, Some(scratch.path()), None, "claude");
+        assert!(
+            hermetic.as_deref().is_none_or(|p| !p.starts_with(account.path().to_str().unwrap())),
+            "{hermetic:?}"
         );
     }
     use std::os::unix::fs::PermissionsExt as _;

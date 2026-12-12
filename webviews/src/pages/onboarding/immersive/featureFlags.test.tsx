@@ -35,12 +35,12 @@ function makePayload(overrides: Partial<ImmersivePayload>): ImmersivePayload {
     isCurrentBeatGated: false,
     nudgeToken: 0,
     isMuted: false,
+    showDevBar: false,
     safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
     showcaseRect: { x: 0, y: 0, width: 1000, height: 600 },
     memberName: "EXPLORER",
     detectedAgentCount: 1,
-    agentsLoaded: true,
-    agents: [],
+    agents: { rows: [], loaded: true, signingIn: null, signInFailed: false },
     launchAtLogin: false,
     accessibilityGranted: true,
     screenRecordingGranted: true,
@@ -166,7 +166,6 @@ test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall 
   await act(async () => freeBtn?.click());
   expect(pricing.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);
 });
-
 
 test("does not offer GitHub Copilot in the Agents stage", async () => {
   const agents = await mount(
