@@ -1,0 +1,528 @@
+{
+  "version": 1,
+  "build": "4889795267501",
+  "notes": "notes/4889795267501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 80679,
+      "title": "acpmux v2 9a: measure the startup listener at god size",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81014,
+      "title": "test: stabilize nightly direct handoff fixtures",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80742,
+      "title": "tests: only rc/vX.Y.Z publishes the RC channel (test for cmux-infra#5533)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80966,
+      "title": "acpmux hub carrier: a relay with a fallback gets 2 s to take the socket",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78954,
+      "title": "ci: route thin gateway clients through packed slots",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81005,
+      "title": "ci: stop the fixture host-name check re-fetching a list the job token cannot read",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81016,
+      "title": "docs: define publish receipt for green runs",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80489,
+      "title": "What's New clips: iPhone sign-in clip crops below the email field (Publish the iPhone clips base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80991,
+      "title": "fix(mobile): close signaling sessions after dead keepalive",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 43657,
+      "title": "Cloud VM image: bake the pi adapter so pi chats start on Cloud machines (hq#11225)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81003,
+      "title": "cloud-ts place(): a start whose given machine a feature retires gets its own machine once",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80978,
+      "title": "chat-sim: generate design tokens before imports",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80935,
+      "title": "fix(acpmux): settled view key test follows the open page size (#75544 base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81008,
+      "title": "test: nightly golden push fetch skips submodule pins",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81007,
+      "title": "bench relevance map: units for scripts/nightly/ and tests/runs-on-reads-variable.d/ (base red)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81010,
+      "title": "docs(agents): root CLAUDE.md back under its 8192-byte budget",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74632,
+      "title": "ci: make an iPhone simulator when a runner has iOS runtimes but no iPhone",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 40730,
+      "title": "sidebar_caps test: a coarse wall-time backstop beside the work bound",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80928,
+      "title": "fix(acpmux): pin the macOS remote-chain profile identity #78608 moved (base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80953,
+      "title": "ci: the cmux-tui manifest acpmux guard reads the RC manifest_file name as manifest.json",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80936,
+      "title": "fix(acpmux): this week's home writers go through home_fs (home_writers base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80048,
+      "title": "ios chat: Send while scrolled up no longer aborts the app (AttributeGraph precondition failure)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80831,
+      "title": "release: cut unnecessary RC helper coldness",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80855,
+      "title": "Release signing fails when a signed app lacks a requested keychain group",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80973,
+      "title": "acpmux: send routes a name to its reply_to stand-in here, as resolve does",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80987,
+      "title": "iOS kit live tests: four sleeps say why (base red: LiveTestSleepsSayWhy)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80929,
+      "title": "fix(acpmux): cold_archive tests age their idle chats' logs (#79543 base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80924,
+      "title": "fix(acpmux): peer_verbs test reads OWN_HELP_SCOPES from extra_help.rs (#76764 base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80849,
+      "title": "fix(acpmux): mark AGY_LOGS_FOR_TEST as holding no hook (test_hooks_tree base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80995,
+      "title": "ci: land gates run lone test files through new_red_only.sh; cloudflare-relay paths list its edge-hash test",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75957,
+      "title": "Projected folders: give the early-bailout test a budget its fit can meet",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80901,
+      "title": "CI copy: manifest digest for human_gate_detector.py matches ci-stable (base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 25948,
+      "title": "ci(nightly): reuse the iPhone host across matching inputs",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80885,
+      "title": "fix: stabilize What's New hover previews and Chief replays",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/80885/hv-af730a27361f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 80994,
+      "title": "tests: cache-receipts fixture copies scripts/nightly/ (base red since #80506)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80982,
+      "title": "web bundles: each builder makes githubRefs.wasm.ts, so a builder run alone resolves it (dev build red)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80450,
+      "title": "nightly routing base reds: retry-nightly-next on reserved Linux, rc_dry and rc Intel routes (supersedes #80377)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78707,
+      "title": "(withheld: shows a personal email address)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80981,
+      "title": "measure: cloud move matrix tears down every machine it moved to",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80956,
+      "title": "test: prod journey sweeps the probe account before its first run",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80716,
+      "title": "test(webviews): measure New Tab density after layout settles",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80687,
+      "title": "fix(pricing): default individual plans to monthly",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80533,
+      "title": "ci: recover pruned Cargo sources from verified local archives",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80045,
+      "title": "protocol: tolerate additive guest link fields",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80546,
+      "title": "live_apply: refuse signature confinement on failed caller search",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80873,
+      "title": "ci(cmux-tui-artifacts): write repeated steps once as YAML anchors (479,210 -> 456,977 B)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80169,
+      "title": "fix(cef): an update relaunch keeps time to flush cookies; a root with Cookies is never fresh (carries #77189)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80347,
+      "title": "Test attachment caret clearance at high chat zoom (c-8b03f4a6a9)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80933,
+      "title": "fix(computer-use): instructions back under 900 bytes (#73582 base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80930,
+      "title": "ghostty-vt-sys: never restore or store a cache entry with no static archive",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80551,
+      "title": "acpmux tests: scripted peer answers the newest-turn ask (durable_watch_lifecycle remote replay)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80527,
+      "title": "ci: green test_ci_infra_overlay_steps on feat-cmux-next (mint, tree loop, nightly-sim, qcow2 lay ci-stable)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80940,
+      "title": "ci(vm-image): the agent tools probe prints why the rd host start failed",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80923,
+      "title": "fix(cloud): preserve Cloud visibility in signed readback copies",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80961,
+      "title": "nightly: ci-infra overlay cleanup waits for its writer",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 45603,
+      "title": "cmux-mobile-link: the capped-link bitrate test checks growth, not the last sample's phase",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78491,
+      "title": "acpmux: an agent's question is answered with the send tool, never the turn's text",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78491/hv-24e204915f47-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 80906,
+      "title": "billing: recover failed renewals after payment method update (ask-96df1763f0)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80889,
+      "title": "Picker: a Gemini pick under Antigravity switches the chat, never only draws its check",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/80889/hv-09e7c2418e07-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 80921,
+      "title": "Fix base red: Chief skill list; record a removed Mac's revocation when its link closes",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80442,
+      "title": "Tint review-ready workspaces green",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/80442/hv-f2e28c3d43fc-video.mp4",
+      "source": "manual",
+      "note": "5 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 80919,
+      "title": "docs: document sidebar CLI settings",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80632,
+      "title": "acpmux: a filled segment's turn index comes from its appends, not a second read",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80850,
+      "title": "fix(acpmux): bg_run outcome test uses an echo that still warns at the end (#77816 base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80959,
+      "title": "cloud-move-matrix: delete the machines its moves landed on, and earlier runs' leftovers",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80880,
+      "title": "cmux-sdk: tolerate future resource changes",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80898,
+      "title": "sidebar mirror: the kept view's projection carries each band section's order",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80874,
+      "title": "ci: test_nightly_next_recovery follows publish-nightly onto the secret Linux VM (base red)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80697,
+      "title": "tests: agent pane scope, forged context and resend tests assert the relay's checks",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80805,
+      "title": "CI copy: the manifest names human_gate_detector.py as cmux carries it (base red; edit carried to cmux-infra#5644)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77921,
+      "title": "acpmux: cap the bundles folder (old bundles go after each export and import)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80785,
+      "title": "cmux-tui tests: welcome surface test expects the NEXT docs URL (#80009)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80879,
+      "title": "ci: make nightly workflow lint sparse-checkout aware",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 47368,
+      "title": "perf cron: host-speed canary on web time rows; compare a row only within its speed kind",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80893,
+      "title": "ci(mobile-ffi): watch cmux-deadline, a new input of the published library",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79319,
+      "title": "cmux-tui: take-over keeps each sent connection open until the new owner has it",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80782,
+      "title": "ci: externalize TUI workflow rationale to recover YAML headroom",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80793,
+      "title": "CmuxNext watchdog: an ended stall copies its stack from the loop's own sampler",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80791,
+      "title": "fix(test): remove native evaluation scratch after restoring sources and copying receipts",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80847,
+      "title": "fix(acpmux): drop the help examples #75754 listed a second time (base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80461,
+      "title": "Sign-in enroll: a newer change ends only the retries of the one before (swift test base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/80461/hv-841f60101a24-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 80311,
+      "title": "Reuse zsh for acpmux tool calls and deduplicate Claude owner exports",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80863,
+      "title": "cmux-next look: composer flow presses Remove by AXPress; a flow look without video is refused up front",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80789,
+      "title": "cmux-remote: skip unknown process events",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80680,
+      "title": "acpmux: test that a chosen Antigravity permission mode survives restart",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
