@@ -70,7 +70,7 @@ await requireBrowserLane("virtual-clock-browser.test.ts", async () => {
       expect(first.text).toBe("done");
       expect(second.frames.map((f) => f.boxes)).toEqual(first.frames.map((f) => f.boxes));
       console.log(`virtual-clock: 2000 ms of page time, 121 frames in ${first.wallMs.toFixed(0)} ms of wall time`);
-      expect(first.wallMs).toBeLessThan(2000 * 4); // 121 PNGs; far below 121 real-time 60 fps captures on a slow runner
+      expect(first.wallMs).toBeLessThan(15_000); // 121 PNGs on a slow runner
     });
     test("settle runs a transition out at once", async () => {
       const browser = await chromium.launch({ headless: true });

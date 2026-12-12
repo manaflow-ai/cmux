@@ -34,31 +34,45 @@ export type FrameRecord = {
 
 /** The page side: seeks every animation by `dt`; closes over nothing. */
 function seekAnimations(dt: number): number {
-  const w = window as unknown as { __vcSeen?: WeakMap<Animation, number> };
+  const w = window as unknown as { __vcSeen?: WeakMap<Animation, number>; __vcPage?: WeakSet<Animation> };
   const seen = (w.__vcSeen ??= new WeakMap());
+  const pagePaused = (w.__vcPage ??= new WeakSet());
   let running = 0;
   for (const animation of document.getAnimations()) {
+    if (pagePaused.has(animation)) continue;
     let at = seen.get(animation);
     if (at === undefined) {
+      // The page's own paused animation (animation-play-state, pause()) stays where the page put it.
+      if (animation.playState === "paused") {
+        pagePaused.add(animation);
+        continue;
+      }
       animation.pause();
-      at = Number(animation.currentTime ?? 0);
+      // New this step: it starts at 0 now, never at the real time the browser already gave it.
+      at = 0;
+      animation.currentTime = 0;
     }
-    at += dt;
+    at += dt * animation.playbackRate;
     seen.set(animation, at);
     animation.currentTime = at;
     const end = animation.effect?.getComputedTiming().endTime;
-    if (animation.playState === "paused" && (end === Infinity || (typeof end === "number" && at < end))) running += 1;
+    if (end === Infinity || (typeof end === "number" && at < end)) running += 1;
   }
   return running;
 }
 
 /** The page side: finishes every finite animation at once, cancels none; returns how many are infinite. */
 function finishAnimations(): number {
+  const w = window as unknown as { __vcSeen?: WeakMap<Animation, number> };
   let infinite = 0;
   for (const animation of document.getAnimations()) {
     const end = animation.effect?.getComputedTiming().endTime;
     if (end === Infinity) infinite += 1;
-    else animation.finish();
+    else {
+      animation.finish();
+      // Keep the seek position in step, or the next step would rewind a fill: forwards animation.
+      if (w.__vcSeen?.has(animation)) w.__vcSeen.set(animation, Number(animation.currentTime ?? 0));
+    }
   }
   return infinite;
 }
@@ -130,12 +144,8 @@ export async function installVirtualClock(page: Page): Promise<VirtualClock> {
         const file = `${String(records.length).padStart(4, "0")}.png`;
         await page.screenshot({ path: path.join(folder, file), animations: "allow", caret: "initial" });
         const read = await page.evaluate(readBoxes, selectors);
-        records.push({
-          t: Math.round(virtual * 1000) / 1000,
-          file: `frames/${file}`,
-          boxes: read.boxes,
-          running: read.running ?? running,
-        });
+        void read.running;
+        records.push({ t: Math.round(virtual * 1000) / 1000, file: `frames/${file}`, boxes: read.boxes, running });
       };
       if (first) await shoot(0);
       for (let i = 0; i < frames; i += 1) {
