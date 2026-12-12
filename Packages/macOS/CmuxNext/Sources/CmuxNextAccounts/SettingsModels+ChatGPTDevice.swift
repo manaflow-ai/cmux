@@ -25,7 +25,7 @@ enum ModelDeviceProvider: String {
         guard url.scheme == "https", url.port == nil, url.user == nil, url.password == nil else { return false }
         switch self {
         case .chatgpt: return url.absoluteString == "https://auth.openai.com/codex/device"
-        case .grok: return ["accounts.x.ai", "auth.x.ai", "grok.com", "www.grok.com", "x.ai"].contains(url.host ?? "")
+        case .grok: return ["accounts.x.ai", "auth.x.ai"].contains(url.host ?? "")
         case .copilot: return url.host == "github.com" && url.path == "/login/device"
         case .kimi: return ["kimi.com", "www.kimi.com", "auth.kimi.com", "kimi.ai", "www.kimi.ai", "auth.kimi.ai"].contains(url.host ?? "")
         case .openrouter: return url.host == "openrouter.ai" && url.path == "/auth"
@@ -160,7 +160,7 @@ extension SettingsModels {
             guard provider == .openrouter || !code.isEmpty,
                   let expiresAt = reply["expires_at"]?.intValue,
                   let url = reply["verification_url"]?.stringValue.flatMap(URL.init(string:)),
-                  provider.admits(url) else {
+                  (provider != .grok || expiresAt > 0), provider.admits(url) else {
                 throw PageError.invalidParams("invalid device challenge")
             }
             let presented = ChatGPTDeviceState.showingChallenge(.init(attempt: attempt, code: code, url: url, expiresAt: expiresAt))
@@ -210,6 +210,9 @@ extension SettingsModels {
     private func callChatGPTDevice(
         _ environment: AcpmuxEnvironment, _ method: AcpmuxHarnessMethod, _ params: [String: any Sendable]
     ) async throws -> JSONValue {
+        if deviceProvider == .grok {
+            return try await grokDevice(environment, method, params)
+        }
         if hasDaemonOverride { return try JSONValue.parse(try await daemon(environment, method, params)) }
         guard let line = await AcpmuxPersonLine.open(environment, deadline: .seconds(40)) else {
             throw PageError(code: "cmux.models.chatgpt.network", message: "Sign-in needs a connection")
@@ -223,6 +226,35 @@ extension SettingsModels {
         return value
     }
 
+    // Grok Build reads its own login. The agent_login methods (named for their first
+    // caller, Claude) run the CLI and keep its credentials in its own store.
+    private func grokDevice(
+        _ environment: AcpmuxEnvironment, _ method: AcpmuxHarnessMethod, _ params: [String: any Sendable]
+    ) async throws -> JSONValue {
+        switch method {
+        case .subscriptionDeviceBegin:
+            let reply = try JSONValue.parse(try await daemon(environment, .claudeLoginStart, ["agent": "grok"]))
+            guard let login = reply["loginId"]?.stringValue, !login.isEmpty else {
+                throw PageError.invalidParams("missing Grok login")
+            }
+            // Return the id even for a malformed challenge so the caller can cancel it.
+            return ["attempt": .string(login), "user_code": reply["userCode"] ?? .null,
+                    "verification_url": reply["url"] ?? .null,
+                    "expires_at": JSONValue((reply["expiresAtMs"]?.intValue ?? 0) / 1000)]
+        case .subscriptionDeviceWait, .subscriptionDeviceCancel:
+            guard let login = params["attempt"] as? String else { throw PageError.invalidParams("missing Grok login") }
+            let cancel = method == .subscriptionDeviceCancel
+            let reply = try JSONValue.parse(try await daemon(
+                environment, cancel ? .claudeLoginCancel : .claudeLoginFinish, ["loginId": login]
+            ))
+            if cancel { return ["status": "cancelled"] }
+            guard reply["signedIn"] == .bool(true), reply["agent"] == "grok" else { return ["status": "failed"] }
+            return ["status": "done", "connection_id": "grok-native-login"]
+        default:
+            throw PageError.invalidParams("invalid Grok login operation")
+        }
+    }
+
     private nonisolated static func chatGPTDeviceError(_ error: any Error) -> String {
         let code = daemonRefusal(error)?.split(separator: ".").last.map(String.init)
         if (error as? PageError)?.code == "cmux.page.unavailable" { return "network" }
@@ -233,6 +265,9 @@ extension SettingsModels {
         switch code {
         case "expired_token", "access_denied", "network", "already_signed_in", "no_chatgpt_account", "no_copilot_access", "keychain_locked", "keychain_other_build", "different_account", "storage", "port_busy", "enterprise_server":
             code ?? "failed"
+        case "expired": "expired_token"
+        case "cli_missing", "not_installed": "not_installed"
+        case "denied": "access_denied"
         case "unreachable": "network"
         default: "failed"
         }

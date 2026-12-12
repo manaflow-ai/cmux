@@ -97,3 +97,10 @@ test("the login for a harness or its family comes from acpmux's health rows, els
   expect(loginFor(rows, catalog, "copilot")).toBe("copilot login");
   expect(loginFor(rows, catalog, "nothing")).toBeUndefined();
 });
+
+test("Copilot can start before health loads and respects a configured login", () => {
+  expect(loginFor([], [], "copilot")).toBe("cmux harness login copilot");
+  expect(loginFor([], [], "github-copilot-cli")).toBe("cmux harness login github-copilot-cli");
+  expect(loginFor([], [], "github-copilot")).toBeUndefined();
+  expect(loginFor([{ id: "copilot", login: "work login" }], [], "copilot")).toBe("work login");
+});

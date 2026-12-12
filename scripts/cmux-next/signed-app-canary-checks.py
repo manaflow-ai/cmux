@@ -96,9 +96,13 @@ def agent_turn(acpmux_home, harness, cwd, timeout):
         raise Failed(f"session/new: {str(created)[:400]}")
     print(f"ok: agent session {session} started")
     answered = acp.call("session/prompt", {"sessionId": session, "prompt": [{"type": "text", "text": PROMPT}]},
-                        timeout=timeout) or {}
-    if "error" in answered:
+                        timeout=timeout)
+    if not isinstance(answered, dict) or "error" in answered:
         raise Failed(f"session/prompt: {str(answered)[:400]}")
+    # A partial echo can survive a cancelled turn or a lost JSON-RPC reply.
+    # The deterministic agent's normal prompt must finish with end_turn.
+    if answered.get("stopReason") != "end_turn":
+        raise Failed(f"session/prompt did not finish normally (stopReason {answered.get('stopReason')!r})")
 
     def reply():
         page = acp.call("_acpmux/events", {"sessionId": session}) or {}
@@ -116,9 +120,16 @@ def agent_turn(acpmux_home, harness, cwd, timeout):
 
 
 def new_page(cli, socket_path):
+    # Match smoke-signed-app-cli.sh's cli() isolation. This direct Python
+    # invocation otherwise inherits terminal context from the runner's shell.
+    env = dict(os.environ)
+    for key in ("CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID", "CMUX_TAB_ID", "CMUX_PANEL_ID",
+                "CMUX_SOCKET_PASSWORD", "CMUX_TUI_SOCKET", "CMUX_TAG", "CMUX_BUNDLE_ID"):
+        env.pop(key, None)
+    env["CMUX_SOCKET_PATH"] = socket_path
     started = time.monotonic()
     made = subprocess.run([cli, "--app-socket", socket_path, "--json", "tab", "new-page"],
-                          capture_output=True, text=True, timeout=NEW_PAGE_DIAGNOSTIC_TIMEOUT)
+                          env=env, capture_output=True, text=True, timeout=NEW_PAGE_DIAGNOSTIC_TIMEOUT)
     elapsed = time.monotonic() - started
     if made.returncode != 0:
         detail = " | ".join(part.strip()[-400:] for part in (made.stdout, made.stderr) if part.strip())
