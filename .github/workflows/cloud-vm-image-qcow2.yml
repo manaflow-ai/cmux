@@ -100,7 +100,7 @@ jobs:
   # Grant and revoke take the deploy label like gate: a wait for the shared cmux-linux pool held this workflow's
   # serial group while the deploy pool was idle (48576301446: 24 min; 48584356841: 13+ min).
   qcow2-grant:
-    needs: [gate]
+    needs: [gate, ci-infra-overlay]
     if: needs.gate.outputs.revision != ''
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
@@ -191,7 +191,7 @@ jobs:
           retention-days: 1  # retention-class: handoff
 
   qcow2-revoke:
-    needs: [qcow2-grant, qcow2]
+    needs: [ci-infra-overlay, qcow2-grant, qcow2]
     if: ${{ always() && needs.qcow2-grant.outputs.token_id != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 5
@@ -221,7 +221,7 @@ jobs:
         run: python3 scripts/ci/r2-ephemeral-token.py revoke --id "$TOKEN_ID"
 
   qcow2:
-    needs: [gate]
+    needs: [gate, ci-infra-overlay]
     if: needs.gate.outputs.revision != ''
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
