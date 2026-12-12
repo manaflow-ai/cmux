@@ -504,8 +504,11 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /scripts/ci/
             /.github/rust-workspaces.toml
             /.gitmodules
+            /scripts/ci/pr_head_ref.py
+            /scripts/ci/fleet_config.py
 
       - name: Check out the trusted receipt verifier
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

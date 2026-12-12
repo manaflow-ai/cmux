@@ -775,6 +775,7 @@ jobs:
             /scripts/
             /cmux-next-ios/
             !/cmux-next-ios/verify/
+            /scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       # GitHub reads on the cmux-bot App's own hourly quota, not the GITHUB_TOKEN every workflow shares (gh_api in

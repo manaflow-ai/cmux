@@ -187,6 +187,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
+            scripts/ci/
             scripts/ci/cmux_tui_superseded_push.py
             scripts/ci/cmux_tui_branch_inputs.py
             scripts/ci/cmux_tui_tree_key.py
@@ -339,6 +340,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
+            scripts/ci/
             scripts/ci/api_call_log/
             scripts/ci/cmux_tui_superseded_push.py
             scripts/ci/ci_pool_tokens.py
@@ -1160,11 +1162,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           sparse: |
+            scripts/ci/
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_owner_feed.py
             scripts/ci/cmux_tui_publisher_testing.py
             scripts/ci/nightly_tree_source.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true' && (needs.tree-preflight.outputs.owner_run_id != '')

@@ -3473,6 +3473,7 @@ jobs:
           sparse-checkout: |
             scripts
             .github/workflows
+            scripts/ci/
 
       - name: Claim the whole Mac for signing
         run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
@@ -6394,6 +6395,7 @@ jobs:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           filter: blob:none
           sparse-checkout: |
+            scripts/ci/
             scripts
       # Why: 2026-11-26-generate-nightly-deltas-5.md
       - &checkout-the-gh-token-wrapper
@@ -8987,6 +8989,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse: |
+            scripts/ci/
             scripts/ci/gh_app_token.sh
             scripts/ci/nightly-steps/release-notes-recheck-publication-head.sh
             scripts/ci/nightly-steps/release-notes-upload-to-r2.sh
@@ -9081,6 +9084,7 @@ jobs:
           sparse: |
             scripts
             .github/actions/pr-media-publish
+            scripts/ci/
       - name: Checkout the scripts and the media action at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout

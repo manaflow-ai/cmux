@@ -540,6 +540,7 @@ jobs:
           persist-credentials: false
           filter: blob:none
           sparse-checkout: |
+            /scripts/ci/
             /scripts/cmux-next/hot-verify-pr.sh
             /scripts/ci/gh_budget_wait.sh
             /scripts/ci/ci_pool_tokens.py
@@ -782,6 +783,7 @@ jobs:
           filter: blob:none
           # The key script and its inputs list; the key itself reads git trees, which blob:none keeps.
           sparse-checkout: |
+            /scripts/ci/
             /scripts/ci/cmux_tui_tree_key.py
             /scripts/cmux-next/cmux-tui-tree-inputs.txt
             /.gitmodules
@@ -975,6 +977,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: &publisher-sparse |
+            scripts/ci/
             .github/actions/pr-media-publish
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py

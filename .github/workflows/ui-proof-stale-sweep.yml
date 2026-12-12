@@ -79,6 +79,7 @@ jobs:
         with:
           path: floor
           sparse-checkout: |
+            /scripts/ci/
             /.gitmodules
             scripts/ci/job_token_floor.py
             scripts/ci/app_spend_mark.py

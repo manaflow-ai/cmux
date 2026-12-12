@@ -70,6 +70,7 @@ jobs:
           ref: refs/heads/main
           path: .main-rules
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/delivery_workflows.py
             .gitmodules
           sparse-checkout-cone-mode: false
