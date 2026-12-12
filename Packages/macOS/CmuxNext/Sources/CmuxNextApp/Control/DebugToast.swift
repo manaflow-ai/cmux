@@ -87,8 +87,8 @@ enum DebugToast {
     }
 
     private static func report(_ toast: CmuxToast) -> JSONValue {
-        .object(["id": .string(toast.id), "message": .string(toast.message), "action": toast.action.map { .string($0.title) } ?? .null,
-                 "detail": toast.detail.map(JSONValue.string) ?? .null, "undo": .bool(toast.action?.isUndo == true)])
+        .object(["id": .string(toast.id), "message": .string(toast.message), "action": toast.action.map { .string($0.title) } ?? .null, "secondary": toast.secondaryAction.map { .string($0.title) } ?? .null,
+                 "close": toast.closeTitle.map(JSONValue.string) ?? .null, "detail": toast.detail.map(JSONValue.string) ?? .null, "undo": .bool(toast.action?.isUndo == true)])
     }
 
     private static func showStopAll(_ answer: JSONValue, in window: NSWindow?) -> JSONValue {
