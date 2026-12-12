@@ -26,6 +26,21 @@ struct AgentPaneSpareJournalTests {
         #expect(slot.journal.total == 9)
     }
 
+    /// The queue's order for a New Tab key (``AgentPaneSpareSlot/take(first:preferring:)``): a page that draws the
+    /// key's screen goes first, and of those one at the pane's size; with none that draws it, the order of
+    /// ``AgentPaneSpareSlot/take(preferring:)``.
+    @Test func aPageThatDrawsTheScreenGoesBeforeOneThatOnlyHasTheSize() {
+        var slot = AgentPaneSpareSlot<String>(capacity: 4)
+        for page in ["fits", "plain", "draws", "draws and fits"] { slot.parked(page) }
+        let draws: (String) -> Bool = { $0.hasPrefix("draws") }, fits: (String) -> Bool = { $0.hasSuffix("fits") }
+        #expect(slot.take(first: draws, preferring: fits) == "draws and fits")
+        #expect(slot.take(first: draws, preferring: fits) == "draws")
+        #expect(slot.take(first: draws, preferring: fits) == "fits")
+        #expect(slot.take(first: draws, preferring: fits) == "plain")
+        #expect(slot.take(first: draws, preferring: fits) == nil)
+        #expect(Array(kinds(slot).suffix(5)) == ["taken:3", "taken:2", "taken:1", "taken:0", "dry:0"])
+    }
+
     @Test func aLineCarriesTheUptimeInMilliseconds() throws {
         var slot = AgentPaneSpareSlot<String>()
         let before = Int(ProcessInfo.processInfo.systemUptime * 1000)

@@ -192,6 +192,17 @@ public nonisolated struct AgentPaneSpareSlot<Spare> {
         return spares.remove(at: index)
     }
 
+    /// Takes the first spare matching `first` (one that also matches `predicate` before another), else as
+    /// ``take(preferring:)``: a page that draws the opening tab's screen already goes before one that only has its
+    /// size, which would draw that screen in its pane.
+    public mutating func take(first: (Spare) -> Bool, preferring predicate: (Spare) -> Bool) -> Spare? {
+        guard let index = spares.firstIndex(where: { first($0) && predicate($0) }) ?? spares.firstIndex(where: first) else {
+            return take(preferring: predicate)
+        }
+        defer { journal.note("taken", left: spares.count) }
+        return spares.remove(at: index)
+    }
+
     /// Takes the oldest spare that `serves` (one matching `predicate` first), nil when none does: a spare that
     /// still loads stays parked behind a ready one, so a chat's open is not refused for the pool's youngest page.
     public mutating func take(serving serves: (Spare) -> Bool, preferring predicate: (Spare) -> Bool = { _ in false }) -> Spare? {
