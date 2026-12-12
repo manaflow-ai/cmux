@@ -12,7 +12,7 @@ channel), so the place has to come from the store. As in Messages:
 Two local channels with 60 messages each, through the real Home data path (`debug.home.api`), are
 switched with `home.openConversation`, the action the sidebar's Chief item and Home's list run.
 The place is read from the transcript's drawn rows (`debug.home.drive` `rows`, window points);
-`scroll` moves it as a wheel does. Socket only, no system input. Runs on cmux-lawrence-2 through
+`scroll` moves it as a wheel does. Socket only, no system input. Run on a fleet GUI worker through
 `nx-remote --needs gui --app-from-fleet cmux --tag <tag> --ref <sha> -- 'python3 scripts/cmux-next/home-open-placement.py'`
 with an isolated HOME and Chief home under /tmp; it launches the app itself and ends with
 quitEndSessions, endAgents and the tag's acpmux daemon shutdown. Reads NX_APP, NX_APP_TAG, NX_APP_STOP,
@@ -178,9 +178,11 @@ def scroll(dy):
 
 def same_place(before, after):
     """The rows both show sit where they were (within 2 pt); the largest move, and how many rows matched."""
-    common = [k for k in before if k in after]
+    common = before.keys() & after.keys()
     worst = max((abs(before[k] - after[k]) for k in common), default=None)
-    return bool(common) and worst <= 2, {"matched": len(common), "worst_move": worst}
+    return bool(common) and not before.keys() - common and worst <= 2, {
+        "matched": len(common), "expected": len(before), "worst_move": worst
+    }
 
 
 def body(i, letter):
