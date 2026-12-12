@@ -179,12 +179,11 @@ pub(super) fn serve_line_connection(
         if std::mem::take(&mut takeover_fresh) {
             let mut read = line.as_bytes().to_vec();
             read.extend_from_slice(reader.buffer());
-            let handed = reader.get_ref().stream().raw_fd().is_some_and(|fd| {
-                takeover::first_line(&mux, client, fd, &read, || {
+            let handed =
+                takeover::first_line(&mux, client, reader.get_ref().stream(), &read, || {
                     handed_away.store(true, Ordering::Release);
                     control.release();
-                })
-            });
+                });
             read.fill(0);
             takeover_asked = !handed;
             if handed {
