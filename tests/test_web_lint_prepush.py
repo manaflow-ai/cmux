@@ -213,6 +213,9 @@ class WebLintPrePushTests(unittest.TestCase):
             "scripts/merge-baseline.py",
             "scripts/merge-daemon-capabilities.py",
             "scripts/merge-insertions.py",
+            # The ci-infra-overlay `if` merge driver install-git-hooks.sh copies; without it the installer stops on
+            # "cannot stat" and every test here fails in setUp.
+            "scripts/merge-workflow-overlay-if.py",
             "scripts/merge-cargo-lock.py",
             "scripts/ci/merge_main_resolver.py",
             "scripts/ci/validate_test_execution_registry.py",
