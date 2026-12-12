@@ -3,6 +3,9 @@ import contextlib
 import importlib.util
 import io
 import json
+import plistlib
+import subprocess
+import tempfile
 from pathlib import Path
 import sys
 import unittest
@@ -123,6 +126,9 @@ class PublishMidRunTests(unittest.TestCase):
         def status(self):
             return {"build": self.build}
 
+        def rpc(self, *args):
+            return {}
+
     def check(self, running, on_disk, feed):
         replay.results.clear()
         with contextlib.redirect_stdout(io.StringIO()), \
@@ -132,7 +138,7 @@ class PublishMidRunTests(unittest.TestCase):
             replay._feed_lists.clear()
             ok = replay.check_relaunched_build(self.Status(running), "/scratch/cmux NIGHTLY.app",
                                                self.RECORDED, "quit path")
-        return ok, replay.results[-1]
+        return ok, next(row for row in replay.results if "relaunched build" in row[0])
 
     def test_a_build_published_mid_run_is_the_new_build(self):
         ok, row = self.check(self.PUBLISHED, self.PUBLISHED, self.feed(self.PUBLISHED, self.RECORDED))
@@ -175,6 +181,140 @@ class PublishMidRunTests(unittest.TestCase):
     def test_no_leg_compares_a_build_to_the_recorded_one_exactly(self):
         # The stable click leg and the nightly click path race a mid-run publish the same way.
         self.assertNotIn('== to_item["build"]', SCRIPT.read_text())
+
+
+class FeedSourceTests(unittest.TestCase):
+    def test_expected_source_stays_with_its_feed_build(self):
+        source = "a" * 40
+        xml = f"""<rss><channel><item><sparkle:version>101</sparkle:version>
+          <cmux:sourceCommit>{source}</cmux:sourceCommit>
+          <enclosure url="https://feed.invalid/101.dmg"/></item>
+          <item><sparkle:version>100</sparkle:version>
+          <enclosure url="https://feed.invalid/100.dmg"/></item></channel></rss>"""
+        with patch.object(replay, "fetch", return_value=io.BytesIO(xml.encode())):
+            items = replay.feed_items()
+        self.assertEqual(items[0].get("source_commit"), source)
+        self.assertIsNone(items[1].get("source_commit"))
+
+
+class InstalledSourceTests(unittest.TestCase):
+    SHA = "a" * 40
+    BUILD = "101"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "cmux NIGHTLY.app"
+        (self.path / "Contents").mkdir(parents=True)
+        self.info = {"CFBundleVersion": self.BUILD, "CFBundleIdentifier": replay.BUNDLE_ID, "CMUXCommit": self.SHA}
+        self.identity = {"pid": 123, "app_bundle_path": str(self.path), "build": self.BUILD,
+                         "bundle_id": replay.BUNDLE_ID,
+                         "app_cli_path": str(self.path / "Contents/Resources/bin/cmux")}
+        self.app = unittest.mock.Mock()
+        self.app.rpc.return_value = self.identity
+        self.app.status.return_value = {"build": self.BUILD}
+        self.app.cli.return_value = subprocess.CompletedProcess([], 0, json.dumps({"build_commit": "b" * 40,
+                                                                                 "app_commit": self.SHA}), "")
+        replay.results.clear()
+        replay.source_receipts.clear()
+
+    def receipt(self, expected=SHA, build=BUILD, write=True):
+        if write:
+            (self.path / "Contents/Info.plist").write_bytes(plistlib.dumps(self.info))
+        return replay.installed_source_receipt(self.app, str(self.path), build, expected, self.BUILD)
+
+    def test_exact_running_bundle_source_passes_with_cli_source_separate(self):
+        receipt = self.receipt()
+        self.assertEqual(receipt["status"], "PASS", receipt)
+        self.assertEqual(receipt["app_commit"], self.SHA)
+        self.assertEqual(receipt["cli"]["build_commit"], "b" * 40)
+        self.assertFalse(receipt["cli"]["matches_expected_source"])
+        self.assertEqual(self.app.rpc.call_args_list, [unittest.mock.call("system.identify")] * 2)
+        self.app.cli.assert_called_once_with("--version", "--json", timeout=10)
+
+    def test_missing_or_invalid_app_source_cannot_pass(self):
+        for commit in (None, "", "$(CMUX_COMMIT)", "aaaaaa", 123):
+            with self.subTest(commit=commit):
+                self.info.pop("CMUXCommit", None)
+                if commit is not None:
+                    self.info["CMUXCommit"] = commit
+                self.assertEqual(self.receipt()["status"], "UNVERIFIED")
+
+    def test_missing_or_short_feed_source_cannot_pass(self):
+        for expected in (None, "", self.SHA[:7], "z" * 40):
+            with self.subTest(expected=expected):
+                self.assertEqual(self.receipt(expected=expected)["status"], "UNVERIFIED")
+
+    def test_matching_short_source_is_prefix_evidence_only(self):
+        self.info["CMUXCommit"] = self.SHA[:7]
+        receipt = self.receipt()
+        self.assertEqual(receipt["status"], "UNVERIFIED")
+        self.assertTrue(receipt["prefix_matches_expected"])
+        self.assertEqual(receipt["app_commit"], self.SHA[:7])
+
+    def test_source_mismatch_and_dirty_source_fail(self):
+        for commit, dirty in (("b" * 40, False), ("b" * 7, False), (self.SHA, True)):
+            with self.subTest(commit=commit, dirty=dirty):
+                self.info.update(CMUXCommit=commit, CMUXCommitDirty=dirty)
+                self.assertEqual(self.receipt()["status"], "FAIL")
+
+    def test_another_running_bundle_is_not_read(self):
+        self.identity["app_bundle_path"] = str(self.path.parent / "other.app")
+        self.assertEqual(self.receipt()["status"], "FAIL")
+        self.app.cli.assert_not_called()
+
+    def test_missing_running_identity_is_unverified(self):
+        for identity in ({}, {"error": "unavailable"}, None, {**self.identity, "pid": None}):
+            with self.subTest(identity=identity):
+                self.app.rpc.return_value = identity
+                self.assertEqual(self.receipt()["status"], "UNVERIFIED")
+
+    def test_process_change_during_read_is_unverified(self):
+        self.app.rpc.side_effect = [self.identity, {**self.identity, "pid": 124}]
+        self.assertEqual(self.receipt()["status"], "UNVERIFIED")
+
+    def test_running_and_disk_build_mismatch_fails(self):
+        self.info["CFBundleVersion"] = "100"
+        self.assertEqual(self.receipt()["status"], "FAIL")
+
+    def test_unreadable_bundle_source_is_unverified(self):
+        self.assertEqual(self.receipt(write=False)["status"], "UNVERIFIED")
+        for data in ("invalid plist", '<?xml version="1.0"?><plist><dict><key>a</key>'):
+            with self.subTest(data=data):
+                (self.path / "Contents/Info.plist").write_text(data)
+                self.assertEqual(self.receipt(write=False)["status"], "UNVERIFIED")
+
+    def test_later_feed_build_does_not_inherit_the_source_pin(self):
+        self.assertEqual(self.receipt(build="100")["status"], "UNVERIFIED")
+
+    def test_cli_missing_or_unreadable_never_supplies_native_source(self):
+        for version in (subprocess.CompletedProcess([], 1, "", "unavailable"),
+                        subprocess.CompletedProcess([], 0, "old CLI text", "")):
+            with self.subTest(version=version):
+                self.app.cli.return_value = version
+                receipt = self.receipt()
+                self.assertEqual(receipt["status"], "PASS")
+                self.assertEqual(receipt["cli"]["status"], "UNVERIFIED")
+        self.info.pop("CMUXCommit")
+        self.assertEqual(self.receipt()["status"], "UNVERIFIED")
+
+    def test_real_readback_entrypoint_preserves_build_pass_without_source_pass(self):
+        self.info.pop("CMUXCommit")
+        self.receipt()
+        with contextlib.redirect_stdout(io.StringIO()), patch.object(replay, "wait", lambda f, *_: f()):
+            self.assertTrue(replay.check_relaunched_build(self.app, str(self.path), self.BUILD, "quit path", self.SHA))
+        self.assertEqual([r[1] for r in replay.results], ["PASS", "UNVERIFIED"])
+        summary = replay.result_summary()
+        self.assertTrue(summary["checks_ok"])
+        self.assertFalse(summary["source_identity_verified"])
+        self.assertFalse(summary["ok"])
+
+    def test_empty_receipts_never_prove_source_identity(self):
+        self.assertFalse(replay.result_summary()["ok"])
+        replay.source_receipts.append(self.receipt())
+        self.assertTrue(replay.result_summary()["ok"])
+        replay.source_receipts.append({"status": "UNVERIFIED"})
+        self.assertFalse(replay.result_summary()["ok"])
 
 
 if __name__ == "__main__":

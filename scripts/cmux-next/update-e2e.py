@@ -37,12 +37,16 @@ published or written to either feed.
 
 After every relaunch the run reads the build back three ways (the bundle's CFBundleVersion on disk, the running
 app's `updates.status` build, the feed's expected build) and fails unless all three agree; the line
-"[PASS] <leg>: relaunched build N is the new build" carries N.
+"[PASS] <leg>: relaunched build N is the new build" carries N. Source identity is a separate receipt from
+system.identify's exact running bundle and its CMUXCommit, compared with the initially pinned feed sourceCommit.
+Missing or abbreviated evidence is UNVERIFIED (exit 2), a mismatch FAIL (exit 1). CLI version is observed separately;
+it cannot prove the native app's source. A build published mid-run can pass the build check without proving the pin.
 
   scripts/cmux-next/update-e2e.py [--channel nightly|stable] [--feed URL] [--from BUILD] [--to BUILD] [--click] [--idle] [--keep]
 """
 import argparse, http.client, json, os, plistlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from collections import deque
+from xml.parsers.expat import ExpatError
 
 # nightly-next ships as cmux NIGHTLY (.github/workflows/nightly.yml, track nightly-next: bundleId
 # com.cmuxterm.app.nightly, appName cmux NIGHTLY). Its control socket keeps the channel's /tmp name
@@ -100,7 +104,8 @@ opts.feed = opts.feed or (STABLE_FEED if opts.channel == "stable" else NIGHTLY_F
 use_channel(opts.channel)
 CHANNEL_LABEL = "cmux NEXT Stable" if opts.channel == "stable" else "cmux NIGHTLY"
 
-results = []  # (check, PASS|FAIL|PENDING, detail)
+results = []  # (check, PASS|FAIL|PENDING|UNVERIFIED|OBSERVED, detail)
+source_receipts = []
 
 
 def record(check, ok, detail=""):
@@ -271,7 +276,9 @@ def feed_items():
             r'<enclosure[^>]*length="(\d+)"[^>]*sparkle:deltaFrom="([^"]+)"', item)}
         deltas.update({m.group(1): int(m.group(2)) for m in re.finditer(
             r'<enclosure[^>]*sparkle:deltaFrom="([^"]+)"[^>]*length="(\d+)"', item)})
-        items.append({"build": build, "url": url, "deltas": deltas})
+        source = re.search(r"<cmux:sourceCommit>\s*([^<]*?)\s*</cmux:sourceCommit>", item)
+        items.append({"build": build, "url": url, "deltas": deltas,
+                      "source_commit": source.group(1) if source else None})
     return items
 
 
@@ -344,7 +351,7 @@ def reached_build(build, expected):
     return _feed_lists[build]
 
 
-def check_relaunched_build(app, path, expected, leg):
+def check_relaunched_build(app, path, expected, leg, expected_commit=None):
     """The relaunched app is the new build: the bundle on disk and the running app's own `updates.status` build are
     one number, and it is the feed's expected build or a newer one the feed published during the run
     (reached_build). Prints "relaunched build N" so a run log names what was read back."""
@@ -354,7 +361,92 @@ def check_relaunched_build(app, path, expected, leg):
     record(f"{leg}: relaunched build {running} is the new build", ok,
            f"running {running}, bundle {on_disk}, feed expects {expected}")
     print(f"relaunched build ({leg}): {running}", flush=True)
+    receipt = installed_source_receipt(app, path, expected, expected_commit, running)
+    source_receipts.append({"leg": leg, **receipt})
+    record(f"{leg}: installed app source identity", receipt["status"], json.dumps(receipt, sort_keys=True))
     return ok
+
+
+def installed_source_receipt(app, path, expected_build, expected_commit, running_build):
+    """Read the socket owner's bundle, never the checkout or a component's source stamp.
+
+    Nightlies can carry only a short CMUXCommit. A matching prefix is evidence, but cannot establish the
+    full pinned source SHA. A newer build published mid-run retains its build-only pass, not this source pin.
+    """
+    receipt = {"status": "UNVERIFIED", "expected_build": expected_build, "expected_commit": expected_commit,
+               "running_build": running_build, "app_commit": None, "cli": {"status": "UNVERIFIED"}}
+
+    def finish(status, reason):
+        return {**receipt, "status": status, "reason": reason}
+
+    identity = app.rpc("system.identify")
+    if not isinstance(identity, dict):
+        return finish("UNVERIFIED", "system.identify returned no identity")
+    keys = ("pid", "app_bundle_path", "app_cli_path", "build", "bundle_id")
+    receipt["identity"] = {key: identity.get(key) for key in keys}
+    bundle = identity.get("app_bundle_path")
+    if not isinstance(bundle, str) or not bundle or not isinstance(identity.get("pid"), int) or identity["pid"] <= 0:
+        return finish("UNVERIFIED", "running app did not identify its bundle and PID")
+    if os.path.realpath(bundle) != os.path.realpath(path):
+        return finish("FAIL", "socket owner is not the disposable installed bundle")
+    if identity.get("build") != running_build or identity.get("bundle_id") != BUNDLE_ID:
+        return finish("FAIL", "socket identity disagrees with the running build or channel")
+    try:
+        with open(os.path.join(bundle, "Contents/Info.plist"), "rb") as handle:
+            info = plistlib.load(handle)
+        if not isinstance(info, dict):
+            return finish("UNVERIFIED", "bundle plist is not a dictionary")
+    except (OSError, ValueError, plistlib.InvalidFileException, ExpatError) as error:
+        return finish("UNVERIFIED", f"cannot read identified bundle plist: {error}")
+    receipt["app_commit"] = info.get("CMUXCommit")
+    receipt["bundle_build"] = info.get("CFBundleVersion")
+    # CLI components may be reused from another source tree. Report their own version separately;
+    # never use it as the native app's source or let it turn absent app evidence into a pass.
+    cli = identity.get("app_cli_path")
+    bundled_cli = os.path.join(bundle, "Contents/Resources/bin/cmux")
+    if isinstance(cli, str) and os.path.realpath(cli) == os.path.realpath(bundled_cli) and \
+            os.path.commonpath([os.path.realpath(cli), os.path.realpath(bundle)]) == os.path.realpath(bundle):
+        try:
+            version = app.cli("--version", "--json", timeout=10)
+            receipt["cli"] = {"path": cli, "status": "UNVERIFIED", "returncode": version.returncode}
+            if version.returncode == 0:
+                report = json.loads(version.stdout)
+                if isinstance(report, dict):
+                    commit = report.get("build_commit")
+                    valid = isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,40}", commit)
+                    pinned = isinstance(expected_commit, str) and re.fullmatch(r"[0-9a-f]{40}", expected_commit)
+                    receipt["cli"].update(status="OBSERVED", build_commit=commit, app_commit=report.get("app_commit"),
+                                          matches_expected_source=(commit == expected_commit) if valid and pinned and len(commit) == 40 else None,
+                                          prefix_matches_expected=expected_commit.startswith(commit) if valid and pinned else None)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            receipt["cli"] = {"path": cli, "status": "UNVERIFIED", "reason": str(error)}
+    after = app.rpc("system.identify")
+    if not isinstance(after, dict) or any(after.get(key) != identity.get(key) for key in keys):
+        return finish("UNVERIFIED", "running identity changed while collecting source evidence")
+    if info.get("CFBundleVersion") != running_build or info.get("CFBundleIdentifier") != identity.get("bundle_id"):
+        return finish("FAIL", "identified bundle on disk disagrees with the running app")
+    if running_build != expected_build:
+        return finish("UNVERIFIED", "running build differs from the pinned feed item; build-only result is separate")
+    if not isinstance(expected_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
+        return finish("UNVERIFIED", "pinned feed item has no full source SHA")
+    commit = receipt["app_commit"]
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        return finish("UNVERIFIED", "identified bundle has no valid CMUXCommit")
+    if info.get("CMUXCommitDirty"):
+        return finish("FAIL", "identified bundle records modified source")
+    receipt["prefix_matches_expected"] = expected_commit.startswith(commit)
+    if not receipt["prefix_matches_expected"]:
+        return finish("FAIL", "installed app source differs from the pinned feed source")
+    if len(commit) != 40:
+        return finish("UNVERIFIED", "abbreviated app commit matches the pin; full installed source SHA is unverified")
+    return finish("PASS", "identified running bundle records the pinned source SHA")
+
+
+def result_summary():
+    checks_ok = not any(row[1] == "FAIL" for row in results)
+    source_verified = bool(source_receipts) and all(r["status"] == "PASS" for r in source_receipts)
+    return {"results": results, "source_identity": source_receipts, "checks_ok": checks_ok,
+            "source_identity_verified": source_verified, "ok": checks_ok and source_verified}
 
 
 # ---- app control -------------------------------------------------------------
@@ -718,7 +810,7 @@ def stable_click_leg(app, path, to_item):
     relaunched = wait(lambda: bundle_build(path) == app.status().get("build")
                       and reached_build(bundle_build(path), to_item["build"]), 900, 2)
     record("stable: one click installed and Sparkle relaunched", bool(relaunched), f"bundle {bundle_build(path)}")
-    check_relaunched_build(app, path, to_item["build"], "stable click path")
+    check_relaunched_build(app, path, to_item["build"], "stable click path", to_item.get("source_commit"))
     raise StableDone()
 
 
@@ -842,7 +934,8 @@ def main():
             record("relaunched", bool(app.launch(log)))
         record("running the newest build", reached_build(app.status().get("build"), to_item["build"]),
                app.status().get("build"))
-        check_relaunched_build(app, path, to_item["build"], "idle path" if opts.idle else "quit path")
+        check_relaunched_build(app, path, to_item["build"], "idle path" if opts.idle else "quit path",
+                               to_item.get("source_commit"))
         record("terminal output kept across the update", bool(wait(lambda: token in screen(), 20)))
         alive = shell_pid and run("kill", "-0", shell_pid).returncode == 0
         record("terminal shell process survived (daemon kept it)", bool(alive), f"pid {shell_pid}")
@@ -882,7 +975,7 @@ def main():
             relaunched = wait(lambda: bundle_build(path) == app.status().get("build")
                               and reached_build(bundle_build(path), to_item["build"]), 300, 2)
             record("click path: one click installed and Sparkle relaunched", bool(relaunched), f"bundle {bundle_build(path)}")
-            check_relaunched_build(app, path, to_item["build"], "click path")
+            check_relaunched_build(app, path, to_item["build"], "click path", to_item.get("source_commit"))
 
         record("rollback refused when the store schema is newer", "PENDING", "cmux update rollback is not built yet")
     except StableDone:
@@ -905,9 +998,9 @@ def main():
         log.close()
         restore_config(acpmux_config)
         cleanup(before, work)
-    failed = [r for r in results if r[1] == "FAIL"]
-    print(json.dumps({"results": results, "ok": not failed}, indent=1))
-    sys.exit(1 if failed else 0)
+    summary = result_summary()
+    print(json.dumps(summary, indent=1))
+    sys.exit(1 if not summary["checks_ok"] else (0 if summary["ok"] else 2))
 
 
 if __name__ == "__main__":
