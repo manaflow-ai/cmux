@@ -324,6 +324,21 @@ describe("Switch Automatically in the Background card", () => {
     expect(control().dataset.wallpaperSwitch).toBe("off");
   });
 
+  test("rapid mode clicks keep the current picture while writes are serialized", async () => {
+    await card();
+    await act(async () => {
+      mode("Light & Dark").click();
+      mode("Time of Day").click();
+    });
+    await settle();
+    expect(value("appearance.background")).toBe("schedule");
+    expect(value("appearance.backgroundSchedule")).toEqual({
+      sunrise: "friedrich-forest-moonlight",
+      sunset: "friedrich-forest-moonlight",
+    });
+    expect(value("appearance.backgroundMemory")).toEqual({ off: "friedrich-forest-moonlight" });
+  });
+
   test("a mode change is one undo step, named by the mode", async () => {
     await card();
     await click(mode("Light & Dark"));
