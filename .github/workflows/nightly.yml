@@ -1123,14 +1123,14 @@ jobs:
       - *github-token-for-git
       - name: Bring the mirror-checkout action from the host's git mirror
         id: mirror-action
-        if: needs.decide.outputs.track == 'rc' && runner.environment == 'self-hosted' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha != ''
+        if: github.repository == 'manaflow-ai/cmux' && runner.environment == 'self-hosted' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha != ''
         continue-on-error: true
         timeout-minutes: 1
         shell: bash
         env:
           SHA: ${{ github.sha }}
         run: *run-seed-from-git-mirror
-      - name: Check out RC inputs from the host's git mirror
+      - name: Check out shared inputs from the host's git mirror
         id: inputs-source-mirror
         if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
@@ -1139,17 +1139,18 @@ jobs:
         with:
           ref: *tui-build-sha-ref
           persist-credentials: false
-      - name: Confirm the exact RC input source
+      - name: Confirm the exact shared input source
         if: steps.inputs-source-mirror.outputs.served == 'true'
         shell: bash
         env:
           EXPECTED_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          MIRROR_SHA: ${{ steps.inputs-source-mirror.outputs.sha }}
         run: |
-          actual="$(git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD 2>/dev/null || true)"
-          if [ -n "$EXPECTED_SHA" ] && [ "$actual" = "$EXPECTED_SHA" ]; then
+          actual="$(GIT_NO_LAZY_FETCH=1 git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD 2>/dev/null || true)"
+          if [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$actual" == "$EXPECTED_SHA" && "$MIRROR_SHA" == "$EXPECTED_SHA" ]]; then
             echo 'CMUX_RC_INPUTS_EXACT=1' >> "$GITHUB_ENV"
           else
-            echo "::warning::RC input mirror did not serve the expected source; using the normal source fallback"
+            echo "::warning::Input mirror SHA mismatch; using normal source fallback"
           fi
       # Why: 2026-11-28-build-nightly-inputs-comments.md
       # Why: 2026-12-05-nightly-source-from-the-host-mirror.md
