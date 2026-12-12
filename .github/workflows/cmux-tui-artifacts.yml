@@ -4584,7 +4584,7 @@ jobs:
       (needs.tree-preflight.outputs.owns_key != 'true' && needs.tree-owner-wait.outputs.takeover != 'true')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # About 25 s to read the tree's 1.1 GB (29 binaries for tree 77865e8e) and
-    # the same to upload it, plus one attestation back-off.
+    # the same to upload it, followed by a best-effort attestation API write.
     timeout-minutes: 30
     permissions:
       contents: read
@@ -4610,10 +4610,13 @@ jobs:
             scripts/ci/deadline_http.py
             scripts/ci/upload-r2-object.py
             scripts/ci/gh_budget_wait.sh
+            scripts/ci/ensure-setup-node.sh
             scripts/ci/ensure-gh-attestation.sh
+            scripts/ci/nightly-steps/attest-store.sh
             cmux-tui/scripts/verify_published_manifest.py
             .gitmodules
             .node-version
+            scripts/ci/attest-offline/
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
@@ -4624,13 +4627,13 @@ jobs:
             scripts/ci/deadline_http.py
             scripts/ci/upload-r2-object.py
             scripts/ci/gh_budget_wait.sh
+            scripts/ci/ensure-setup-node.sh
             scripts/ci/ensure-gh-attestation.sh
+            scripts/ci/nightly-steps/attest-store.sh
             cmux-tui/scripts/verify_published_manifest.py
             .gitmodules
             .node-version
-            scripts/ci/attest-offline/sign.mjs
-            scripts/ci/ensure-setup-node.sh
-            scripts/ci/nightly-steps/attest-store.sh
+            scripts/ci/attest-offline/
           sparse-checkout-cone-mode: false
 
       # As noted above ("The owned GCP build lanes reuse the ...").
@@ -4816,11 +4819,26 @@ jobs:
           echo "Published: https://files.cmux.com/$manifest_key (from tree $KEY)"
       # The attestations API copy is a convenience (`gh attestation verify`
       # without --bundle): one try after the manifest, no budget wait, never red.
+      - name: Mint the cmux-bot attestation token
+        id: attest-token
+        if: >-
+          steps.sign_adopted.outcome == 'success' && github.repository == 'manaflow-ai/cmux' &&
+          vars.CMUX_BOT_CLIENT_ID != '' && contains(fromJSON('["refs/heads/feat-cmux-next","refs/heads/nightly-next","refs/heads/release-next"]'), github.ref)
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-attestations: write
+
       - name: Store the attestation (one try, no budget wait)
         if: steps.sign_adopted.outcome == 'success'
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.attest-token.outputs.token || github.token }}
         run: bash scripts/ci/nightly-steps/attest-store.sh "$RUNNER_TEMP/cmux-tui-adopted.sigstore.json"
       - *drop-mirror-store-step
 

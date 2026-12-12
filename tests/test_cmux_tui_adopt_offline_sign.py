@@ -60,18 +60,38 @@ class AdoptSignsOffline(unittest.TestCase):
         self.assertLess(run.index("cmux-tui-attestations/"), run.index('manifest_key="cmux-tui/'), "the bundle goes before the manifest")
 
     def test_the_api_store_is_one_try_after_the_manifest(self) -> None:
+        mint = self.step("Mint the cmux-bot attestation token")
         store = self.step("Store the attestation (one try, no budget wait)")
+        upload_at = self.names.index("Upload the commit prefix to R2")
+        mint_at = self.names.index(mint["name"])
+        self.assertLess(upload_at, mint_at)
+        self.assertLess(mint_at, self.names.index(store["name"]))
+        self.assertTrue(mint["continue-on-error"])
+        self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
+        self.assertEqual(mint["with"]["repositories"], "${{ github.event.repository.name }}")
+        self.assertEqual(
+            {key: value for key, value in mint["with"].items() if key.startswith("permission-")},
+            {"permission-attestations": "write"},
+        )
         self.assertTrue(store.get("continue-on-error"))
         self.assertEqual(store.get("if"), "steps.sign_adopted.outcome == 'success'")
         self.assertIn(f'attest-store.sh "{BUNDLE}"', store["run"])
-        self.assertGreater(self.names.index(store["name"]), self.names.index("Upload the commit prefix to R2"))
+        self.assertEqual(store["env"]["GH_TOKEN"], "${{ steps.attest-token.outputs.token || github.token }}")
 
-    def test_the_sparse_checkout_carries_the_node_pin(self) -> None:
+    def test_both_sparse_checkouts_carry_the_offline_signing_inputs(self) -> None:
         sparse = [s for s in self.steps if "sparse" in s.get("with", {}) or "sparse-checkout" in s.get("with", {})]
         self.assertEqual(len(sparse), 2)
         for s in sparse:
             listed = s["with"].get("sparse") or s["with"].get("sparse-checkout")
-            self.assertIn(".node-version", listed.split())
+            self.assertLessEqual(
+                {
+                    ".node-version",
+                    "scripts/ci/attest-offline/",
+                    "scripts/ci/ensure-setup-node.sh",
+                    "scripts/ci/nightly-steps/attest-store.sh",
+                },
+                set(listed.split()),
+            )
 
 
 if __name__ == "__main__":
