@@ -123,6 +123,10 @@ path = "tests/test_nightly_helpers_beside_release_build.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_helpers_joined_before_stray_fence.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_job_budget_covers_overlay.py"
 lane = "linux-guard"
 
