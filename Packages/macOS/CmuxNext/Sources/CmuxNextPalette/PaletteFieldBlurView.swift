@@ -74,15 +74,20 @@ final class PaletteFieldBlurView: NSView {
     static func makeBackdrop() -> CALayer? {
         guard let backdropClass = NSClassFromString("CABackdropLayer") as? CALayer.Type,
               let filterClass = NSClassFromString("CAFilter") as? NSObject.Type else { return nil }
+        // crash-allow: a selector value, not a send; responds(to:) below guards the one perform.
         let make = NSSelectorFromString("filterWithType:")
         guard filterClass.responds(to: make),
               let filter = filterClass.perform(make, with: "gaussianBlur")?.takeUnretainedValue() as? NSObject else { return nil }
+        // crash-allow: CAFilter stores any key it is given (setValue:forKey: never raises NSUnknownKeyException).
         filter.setValue("gaussianBlur", forKey: "name")
+        // crash-allow: CAFilter stores any key it is given (setValue:forKey: never raises NSUnknownKeyException).
         filter.setValue(blurSigma * radiusPerSigma, forKey: "inputRadius")
+        // crash-allow: CAFilter stores any key it is given (setValue:forKey: never raises NSUnknownKeyException).
         filter.setValue(true, forKey: "inputNormalizeEdges")
         let layer = backdropClass.init()
         layer.filters = [filter]
         layer.actions = ["bounds": NSNull(), "position": NSNull()]
+        // crash-allow: the scale write runs only after responds(to: setScale:) says the setter exists.
         if layer.responds(to: NSSelectorFromString("setScale:")) { layer.setValue(1.0, forKey: "scale") }
         return layer
     }
