@@ -50,6 +50,10 @@ concurrency:
 
 jobs:
   ci-infra-overlay:
+    # Only when a job that lays it will run: a run whose every reader skips (a label or edit event) takes no runner
+    # for the fetch (2026-12-12: 2239 of 2386 cmux-lane-host-linux queued jobs were overlay fetches).
+    if: >-
+      ${{ (github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' && contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event) && github.event.workflow_run.path == '.github/workflows/main-compile-probe.yml')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ci-compile-attribution

@@ -100,6 +100,10 @@ env:
 
 jobs:
   ci-infra-overlay:
+    # Only when a job that lays it will run: a run whose every reader skips (a label or edit event) takes no runner
+    # for the fetch (2026-12-12: 2239 of 2386 cmux-lane-host-linux queued jobs were overlay fetches).
+    if: >-
+      ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: web-validation
