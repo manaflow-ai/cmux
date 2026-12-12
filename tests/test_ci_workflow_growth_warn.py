@@ -25,6 +25,9 @@ def git(cwd: pathlib.Path, *args: str) -> str:
 class WorkflowGrowthWarn(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        if not SCRIPT.is_file():
+            self.skipTest("workflow_growth_warn.py is supplied by the ci-stable overlay")
         self.root = pathlib.Path(self.tmp.name)
         (self.root / ".github" / "workflows").mkdir(parents=True)
         self.flow = self.root / ".github" / "workflows" / "nightly.yml"
@@ -34,9 +37,6 @@ class WorkflowGrowthWarn(unittest.TestCase):
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "base")
         self.base = git(self.root, "rev-parse", "HEAD")
-
-    def tearDown(self) -> None:
-        self.tmp.cleanup()
 
     def run_it(self, *extra: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), *extra, "--root", str(self.root)],
