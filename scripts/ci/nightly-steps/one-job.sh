@@ -148,6 +148,11 @@ case "${1:-}" in
       -- bash "$(dirname "$0")/verify-final-dmg.sh"
     ;;
   final-dmg-verify-join)
+    # A resume (nom_runner --resume) past final-dmg-verify-start begins with no verify running and no mount: start
+    # both again here, then join, so a resumed nightly verifies the DMG instead of failing the join.
+    if [ -f "$RUNNER_TEMP/nightly-helper-builds/verify-final-dmg.pid" ]; then :
+    else bash "$0" final-dmg-verify-start
+    fi
     python3 "$(dirname "$0")/../background_build.py" join --state "$RUNNER_TEMP/nightly-helper-builds" verify-final-dmg \
       --timeout "${VERIFY_JOIN_SECONDS:-900}"
     ;;
