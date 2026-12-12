@@ -41,7 +41,7 @@ class LoopSize(unittest.TestCase):
         self.assertEqual(loop.DISK_FLOOR_GB, 60.0)
         loop.write_host_env("lean", self.home / ".config/cmux-loop/env")
         again = load()  # a later run on this Mac: ssh call or keep-warm alike
-        self.assertEqual((again.DISK_FLOOR_GB, again.CAS_CAP_GB, again.SNAPSHOT_CAP_GB), (20.0, 6.0, 0.0))
+        self.assertEqual((again.DISK_FLOOR_GB, again.CAS_CAP_GB, again.SNAPSHOT_CAP_GB), (40.0, 6.0, 0.0))
         self.assertEqual(again.INACTIVE_SEAT_KEEP_H, 0.0)  # the seat a lean slot is not on goes at once
         self.assertEqual(os.environ["LOOP_CLONE"], "shared")
 

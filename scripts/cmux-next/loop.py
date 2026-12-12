@@ -93,7 +93,7 @@ SCRIPT = Path(__file__).resolve()
 HOST_ENV = Path.home() / ".config/cmux-loop/env"
 SIZES = {
     "full": {},
-    "lean": {"LOOP_DISK_FLOOR_GB": "20", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "12", "LOOP_PROFILE_CAP_GB": "6",
+    "lean": {"LOOP_DISK_FLOOR_GB": "40", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "12", "LOOP_PROFILE_CAP_GB": "6",
              "LOOP_DERIVED_SNAPSHOT_CAP_GB": "0", "LOOP_CLONE": "shared", "LOOP_INACTIVE_DERIVED_KEEP_H": "0"},
 }
 
@@ -2988,6 +2988,10 @@ def install_keep_warm() -> None:
 # every 10 minutes, each retry adding incremental sessions. keep-warm runs `trim_disk` first, every 10 minutes,
 # and builds nothing while the volume is under the floor.
 GIB = 1 << 30
+# A speculative background build must not take a Mac under the fleet's free-disk floor: keep-warm filled a host from 39
+# to 11.8 GiB free in about an hour (stopped at the old half-of-20 = 10 GiB bound, six times in 12 h). It starts above
+# DISK_FLOOR_GB and stops at the fleet floor, so one build can take only the gap between them.
+FLEET_FLOOR_GB = float(os.environ.get("LOOP_FLEET_FLOOR_GB") or 30)
 DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
 CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
 CARGO_STALE_H = float(os.environ.get("LOOP_CARGO_STALE_H", "6"))
@@ -3005,15 +3009,15 @@ SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
 # The floor gates only the start of a keep-warm build; one build can then grow the slot by tens of GiB, and a
 # disk cleaner cannot reclaim units the build holds open. While it runs, keep-warm's own build stops when the
-# volume falls under this bound (default half the floor).
-DISK_STOP_GB = float(os.environ.get("LOOP_DISK_STOP_GB") or DISK_FLOOR_GB / 2)
+# volume falls under this bound (default half the floor, never under the fleet floor).
+DISK_STOP_GB = float(os.environ.get("LOOP_DISK_STOP_GB") or max(DISK_FLOOR_GB / 2, FLEET_FLOOR_GB))
 
 
 def apply_size_bounds() -> None:
     """Re-read the disk bounds after setup --size changed the environment in this same run."""
     global DISK_FLOOR_GB, CARGO_CAP_GB, CAS_CAP_GB, SNAPSHOT_CAP_GB, PROFILE_CAP_GB, INACTIVE_SEAT_KEEP_H, DISK_STOP_GB
     DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
-    DISK_STOP_GB = float(os.environ.get("LOOP_DISK_STOP_GB") or DISK_FLOOR_GB / 2)
+    DISK_STOP_GB = float(os.environ.get("LOOP_DISK_STOP_GB") or max(DISK_FLOOR_GB / 2, FLEET_FLOOR_GB))
     CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
     CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
     SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
