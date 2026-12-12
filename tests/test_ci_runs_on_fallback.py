@@ -288,6 +288,10 @@ SHARED_GROUP_ALLOWED = {
     # measures the same branch, so no head is evicted. gate-fallback is its no-gate.json record, not a compile route.
     ("screen-stream-eval.yml",
      "screen-stream-eval-${{ inputs.targets || 'rd,webrtc' }}-${{ inputs.worker || 'default' }}"),
+    # Branch-tip only: it runs on a feat-cmux-next push (or a dispatch, keyed by its own ref), compiles the tip and
+    # never cancels; a burst waits, and the next run compiles the newest tip, which covers the commits it skipped.
+    ("nightly-golden-compile.yml",
+     "nightly-golden-compile${{ github.ref != 'refs/heads/feat-cmux-next' && format('-{0}', github.ref) || '' }}"),
 }
 
 
@@ -605,7 +609,30 @@ def session_label_problems(text: str) -> list[str]:
 # Such a job takes an idle owned Mac, else a free Blacksmith macOS slot, and never waits on one busy side
 # label: on 2026-10-29 the NEXT post-publish launch smoke waited 45 minutes to 2 hours on
 # glaeda-side-std-xcode-26.6 (build 4086860262501 published 12:18Z, smoked from 13:14Z).
-CASCADE_PLACED = {("nightly-next-launch-smoke.yml", "smoke"): ("pick", "launch-smoke")}
+# Empty since #75263 (CI v2 step 9): the launch smoke dropped its pick's side_lane_placement step and asks
+# the CI controller for a GUI session instead (CONTROLLER_PLACED below). A new cascade-placed job lists here.
+CASCADE_PLACED: dict[tuple[str, str], tuple[str, str]] = {}
+
+# Side-workflow Mac jobs the CI controller places (#75263, CI v2 step 9): (workflow, job) -> its former
+# placing job. On attempt 1 with owned Macs such a job asks for the controller's GUI grant ahead of the
+# one busy side label, and never reads a picker's runner or Blacksmith slot: the picker is gone, so a
+# leftover read would be an empty output, and a leftover placement step a second, unused route.
+CONTROLLER_PLACED = {("nightly-next-launch-smoke.yml", "smoke"): "pick"}
+GUI_GRANT = "vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && 'mac-gui'"
+
+
+def controller_placed_failures(name: str, job_id: str, jobs: dict, former_placer: str) -> list[str]:
+    """Why a controller-placed `job_id` can still wait on the side label or read a removed picker."""
+    failures = []
+    runs_on = runs_on_text(jobs[job_id])
+    grant, side = runs_on.find(GUI_GRANT), runs_on.find("CI_SIDE_LANE_RUNNER")
+    if grant < 0 or (side >= 0 and grant > side):
+        failures.append(f"{name} {job_id}: runs-on does not ask the controller's GUI grant ahead of the side label")
+    if f"needs.{former_placer}.outputs." in runs_on:
+        failures.append(f"{name} {job_id}: runs-on still reads {former_placer}'s placement outputs")
+    if any("side_lane_placement.py" in str(step.get("run") or "") for step in jobs[former_placer].get("steps") or []):
+        failures.append(f"{name} {former_placer}: a side_lane_placement.py step nothing reads")
+    return failures
 
 
 def cascade_placed_failures(name: str, job_id: str, jobs: dict, placer: str, key: str) -> list[str]:
@@ -645,7 +672,8 @@ def cascade_placed_failures(name: str, job_id: str, jobs: dict, placer: str, key
 # (workflow, job) -> the placing job. A re-run of failed jobs keeps the placing job's outputs from the
 # attempt that ran it, so the owned read must hold only on that attempt; a later attempt would wait on
 # a Mac that may be gone or busy (main's cmux#27704).
-OWNED_PICKED = {("nightly-next-launch-smoke.yml", "smoke"): "pick"}
+# Empty since #75263: the launch smoke reads no picked owned Mac (CONTROLLER_PLACED).
+OWNED_PICKED: dict[tuple[str, str], str] = {}
 
 
 def owned_pick_failures(name: str, job_id: str, jobs: dict, placer: str) -> list[str]:
@@ -674,6 +702,25 @@ class CascadePlacedSideJobs(unittest.TestCase):
         for (name, job_id), (placer, key) in CASCADE_PLACED.items():
             failures += cascade_placed_failures(name, job_id, load(WORKFLOWS / name)["jobs"], placer, key)
         self.assertEqual(failures, [], "a placed side job reads its Blacksmith slot before the side label")
+
+    def test_a_controller_placed_job_asks_the_gui_grant_before_the_side_label(self) -> None:
+        failures = []
+        for (name, job_id), placer in CONTROLLER_PLACED.items():
+            self.assertNotIn((name, job_id), CASCADE_PLACED, "placed by the controller or the cascade, not both")
+            failures += controller_placed_failures(name, job_id, load(WORKFLOWS / name)["jobs"], placer)
+        self.assertEqual(failures, [], "a controller-placed side job asks for its GUI session first")
+
+    def test_the_controller_rule_catches_a_side_label_first_or_a_leftover_picker(self) -> None:
+        jobs = load(WORKFLOWS / "nightly-next-launch-smoke.yml")["jobs"]
+        side_first = {**jobs, "smoke": workflow_jobs.copy_job(jobs["smoke"], {"runs-on": "${{ vars.CI_SIDE_LANE_RUNNER || "
+                                                                              f"{GUI_GRANT} || 'macos-26' }}}}"})}
+        self.assertTrue(controller_placed_failures("x.yml", "smoke", side_first, "pick"))
+        stale_read = {**jobs, "smoke": workflow_jobs.copy_job(jobs["smoke"], {"runs-on": f"${{{{ {GUI_GRANT} || "
+                                                                              "needs.pick.outputs.runner || 'macos-26' }}"})}
+        self.assertTrue(controller_placed_failures("x.yml", "smoke", stale_read, "pick"))
+        leftover = {**jobs, "pick": workflow_jobs.copy_job(jobs["pick"], {"steps": [*jobs["pick"]["steps"], {
+            "id": "place", "run": "python3 scripts/ci/side_lane_placement.py"}]})}
+        self.assertTrue(controller_placed_failures("x.yml", "smoke", leftover, "pick"))
 
     def test_the_rule_catches_a_job_left_on_the_side_label(self) -> None:
         jobs = load(WORKFLOWS / "nightly-next-launch-smoke.yml")["jobs"]
@@ -727,8 +774,9 @@ class OneLaunchSmokePerBuild(unittest.TestCase):
         self.assertEqual(jobs["pick"]["outputs"]["in_flight"], "${{ steps.in-flight.outputs.in_flight }}")
         self.assertIn("(github.event_name != 'schedule' || needs.pick.outputs.in_flight == '')", jobs["smoke"]["if"])
         self.assertEqual(jobs["smoke"]["name"], "smoke ${{ needs.pick.outputs.build }}")
-        # A smoke that does run (a dispatch, a pull request) is still placed: only a skipped tick is not.
-        self.assertIn("(github.event_name != 'schedule' || steps.in-flight.outputs.in_flight == '')", steps["place"]["if"])
+        # A smoke that does run (a dispatch, a pull request) is placed by the CI controller from its runs-on
+        # (#75263), so the pick has no placement step for a skipped tick to gate.
+        self.assertNotIn("place", steps)
 
     def test_a_second_smoke_of_a_build_cannot_start(self) -> None:
         tooling = smoke_tooling()
@@ -875,8 +923,14 @@ class RunsOnFallbackTests(unittest.TestCase):
         import datetime as dt
         import dev_landing_place
 
+        def run_text(step: dict) -> str:
+            # A run block moved to scripts/ci/<workflow>-steps/*.sh (#73893) is read through its script.
+            run = str(step.get("run") or "")
+            scripts = re.findall(r"scripts/ci/[\w./-]+-steps/[\w.-]+\.sh", run)
+            return "\n".join([run, *((ROOT / path).read_text(encoding="utf-8") for path in scripts)])
+
         readers = [job_id for path in workflows() for job_id, job in (load(path).get("jobs") or {}).items()
-                   if any("FRESH_LABEL" in (step.get("env") or {}) and "dev_landing_place.py" in str(step.get("run"))
+                   if any("FRESH_LABEL" in (step.get("env") or {}) and "dev_landing_place.py" in run_text(step)
                           for step in job.get("steps") or [])]
         self.assertEqual(readers, ["dev-daily-place"], "the placements that hand a runs-on the reserved slot label")
         now = dt.datetime(2026, 11, 2, 10, 12, tzinfo=dt.timezone.utc)
@@ -923,7 +977,8 @@ class RunsOnFallbackTests(unittest.TestCase):
         retry = expression.index("needs.macos-placement.outputs.retry_runner")
         deferred = expression.index("needs.macos-placement.outputs.deferred_runner")
         # The legacy owned fallback, not the Blacksmith macOS off switch's side-lane read (note-350).
-        legacy = expression.index("vars.CI_PR_POOL_OWNED == '1' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)")
+        # CI_SIDE_LANE_LABELS was set nowhere and folded out (#75070): the fallback reads CI_SIDE_LANE_RUNNER.
+        legacy = expression.index("vars.CI_PR_POOL_OWNED == '1' && vars.CI_SIDE_LANE_RUNNER")
         self.assertLess(retry, deferred)
         self.assertLess(deferred, legacy)
         self.assertIn(".github/workflows/cmux-next.yml", rescued_paths())
