@@ -80,6 +80,39 @@ struct KeychainStackTokenStoreTests {
         )
     }
 
+    /// air-blue, NIGHTLY 87d1cac, idle: every token read also ran an accessibility
+    /// SecItemUpdate (about 26 reads a second). A read of bytes already stored
+    /// device-only skips it; bytes another process wrote still get it once.
+    @Test
+    func aReadOfAlreadyHardenedBytesSkipsTheAccessibilityUpdate() {
+        let token = Data("token-a".utf8)
+        #expect(KeychainStackTokenStore.readNeedsAccessibilityUpdate(token, hardened: nil))
+        #expect(!KeychainStackTokenStore.readNeedsAccessibilityUpdate(token, hardened: token))
+        #expect(KeychainStackTokenStore.readNeedsAccessibilityUpdate(Data("token-b".utf8), hardened: token))
+    }
+
+    @Test(.enabled(if: keychainWritable, "no keychain that reads back what it writes (no GUI login session, or a default keychain outside the search list)"))
+    func repeatedTokenReadsWriteTheKeychainOnlyOncePerToken() async throws {
+        let service = "cmux-test-read-no-write-\(UUID().uuidString)"
+        let writer = KeychainStackTokenStore(service: service)
+        #expect(await writer.trySetTokens(accessToken: "access-1", refreshToken: "refresh-1"))
+
+        // A second store of the same bundle (the CLI, a relaunch) has no cache: it reads the Keychain.
+        let reader = KeychainStackTokenStore(service: service)
+        for _ in 0..<5 {
+            #expect(await reader.getStoredAccessToken() == "access-1")
+            #expect(await reader.getStoredRefreshToken() == "refresh-1")
+        }
+        #expect(await reader.readAccessibilityUpdateCount() == 2)
+
+        // New bytes from another store: the reader updates that item once more.
+        _ = await writer.trySetTokens(accessToken: "access-2", refreshToken: "refresh-1")
+        #expect(await reader.getStoredAccessToken() == "access-2")
+        #expect(await reader.getStoredAccessToken() == "access-2")
+        #expect(await reader.readAccessibilityUpdateCount() == 3)
+        await writer.clearTokens()
+    }
+
     @Test(.enabled(if: keychainWritable, "no keychain that reads back what it writes (no GUI login session, or a default keychain outside the search list)"))
     func clearingLegacyTokensPreservesSameAccountInAnotherService() async throws {
         let projectID = UUID().uuidString
