@@ -66,6 +66,8 @@ export type StepReport = {
   composer: number;
   /** Chromium's layout-shift entries over the step (no recent input), summed; null in WebKit. */
   cls: number | null;
+  /** The boxes Chromium's layout-shift entries named over the step, largest first: what a CLS fix moves. */
+  clsBy?: string[];
 };
 
 /** Every way `report` breaks `budget`, one line each (empty: inside the budget). */
