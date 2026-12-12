@@ -193,12 +193,14 @@ CLIENT_RESOLVER = "resolve-nightly-cmux-tui-client"
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
 PARALLEL_DECIDE_ROUTE = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                          "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || 'glaeda-nightly-only-m4pro' }}")
-# An RC dry run (rc-dry/** on manaflow-ai, #80049; or an rc_dry=intel dispatch, #80173) builds on the general Mac pool,
+# An RC dry run (rc-dry/** on manaflow-ai, #80049; an rc_dry=intel dispatch, #80173; or an rc/<name> test lane that is
+# not rc/v*, which decide runs dry too) builds on the general Mac pool,
 # our own fleet: the nightly-only minis' admission takes protected refs only and refused it (run 48602701934). Every
 # route that can name a nightly-only label leads with this clause (tests/test_nightly_rc_dry_publishes_nothing.py holds
 # what such a run may do); the guards here read the route past it and admit no pool but mac-std in it.
-RC_DRY_CLAUSE = re.compile(r"^\$\{\{ (?:startsWith\(github\.ref, 'refs/heads/rc-dry/'\)"
-                           r"|\(startsWith\(github\.ref, 'refs/heads/rc-dry/'\) \|\| inputs\.rc_dry == 'intel'\))"
+RC_DRY_CLAUSE = re.compile(r"^\$\{\{ \(startsWith\(github\.ref, 'refs/heads/rc-dry/'\)"
+                           r" \|\| startsWith\(github\.ref, 'refs/heads/rc/'\) && !startsWith\(github\.ref, 'refs/heads/rc/v'\)"
+                           r" \|\| inputs\.rc_dry == 'intel'\)"
                            r" && github\.repository_owner == 'manaflow-ai' && 'mac-std' \|\| ")
 RC_DRY_POOL = "mac-std"
 

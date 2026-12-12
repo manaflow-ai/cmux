@@ -225,7 +225,8 @@ class SigningOnCmux15Test(unittest.TestCase):
         # rc_dry=intel dispatch is the same dry run on any branch, so the arm reads that input too. The signer
         # arm (CI_NIGHTLY_SIGN_RUNNER on nightly-next pushes) and the mac-nightly fallback are unchanged.
         self.assertEqual(manaflow_route("promote-nightly-next").strip(),
-                         "${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && "
+                         "${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || startsWith(github.ref, 'refs/heads/rc/') && "
+                         "!startsWith(github.ref, 'refs/heads/rc/v') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && "
                          "'mac-std' ||  github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
                          "vars.CI_NIGHTLY_SIGN_RUNNER || "
                          "'mac-nightly' }}")
