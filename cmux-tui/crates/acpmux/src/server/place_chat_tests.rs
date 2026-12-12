@@ -110,6 +110,8 @@ fn place_chat_with_auto_cloud_on_forks_the_parent_and_keeps_the_warm_placement()
     let v = super::with_fork(place_chat_decision(&params, over()), &params, true);
     assert_eq!(v["fork"], json!({"at": "fork", "machine": "vm_a", "clientKey": "autocloud-s1"}));
     assert_eq!(v["placement"], json!({"at": "there", "place": "cloud"}));
+    assert_eq!(v["fallback"]["placement"], v["placement"]);
+    assert_eq!(v["fallback"]["line"], crate::fork_fallback::COLD_LINE);
     let local = json!({"where": "auto", "key": "s1"});
     let v = super::with_fork(place_chat_decision(&local, within()), &local, true);
     assert_eq!(v["fork"]["at"], "warm");

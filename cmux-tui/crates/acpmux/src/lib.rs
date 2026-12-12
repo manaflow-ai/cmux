@@ -236,6 +236,7 @@ pub mod disk_evict;
 pub mod disk_usage;
 pub(crate) mod disk_writer;
 pub mod folder_instructions;
+pub mod fork_fallback;
 pub mod fork_place;
 pub mod fork_risky;
 pub mod fork_spec;
