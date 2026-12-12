@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,8 +42,9 @@ class NodeOptions(unittest.TestCase):
     def step(self, node_options: str) -> str:
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("API_CALL_LOG", "GITHUB_", "PYTHON", "NODE_OPTIONS", "BUN_OPTIONS"))}
+        # env.sh switches on only on a runner it knows (RUNNER_OS Linux or macOS), as in a job.
         env.update(RUNNER_TEMP=str(self.temp), BASH_ENV=str(LOG / "env.sh"), NODE_OPTIONS=node_options,
-                   GITHUB_WORKFLOW="wf", GITHUB_JOB="job")
+                   RUNNER_OS="macOS" if sys.platform == "darwin" else "Linux", GITHUB_WORKFLOW="wf", GITHUB_JOB="job")
         done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c",
                                'printf "%s" "${NODE_OPTIONS-<unset>}"'],
                               cwd=self.root, env=env, capture_output=True, text=True, timeout=60)
