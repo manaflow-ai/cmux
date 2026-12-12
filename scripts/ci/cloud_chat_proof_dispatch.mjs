@@ -8,8 +8,9 @@ export const SOURCE = 'feat-cmux-next';
 // The proof's longest path, from its job timeouts on feat-cmux-next: resolve 10, pick-proof-runner 5,
 // proof-staging 120, proof-prod 120 (it needs staging), verdict 5. A run still inside that is not red.
 export const PROOF_WORST_CASE_MINUTES = 10 + 5 + 120 + 120 + 5;
-// Plus room for the runners to queue between jobs.
-export const WAIT_MINUTES = PROOF_WORST_CASE_MINUTES + 20;
+// The same allowance bounds a continuous runner-queue stall and extends the total proof window.
+const QUEUE_WAIT_MINUTES = 20;
+export const WAIT_MINUTES = PROOF_WORST_CASE_MINUTES + QUEUE_WAIT_MINUTES;
 export const FIND_TRIES = 60;
 export const FIND_INTERVAL_MS = 10_000;
 export const POLL_INTERVAL_MS = 60_000;
@@ -81,6 +82,7 @@ async function findRun({ api, owner, repo, requestId, since, sleep, log }) {
 export async function prove({ github, fallback, owner, repo, agent, requestId, sleep = wait, now = () => Date.now(), log = () => {}, api = rotating(github, fallback, log) }) {
   const since = new Date(now() - 60_000).toISOString();
   let run, error;
+  let queueExpired = false;
   try {
     const inputs = { build: 'published', agent, from_folder: 'true', request_id: requestId };
     // A dispatch whose answer was lost may still have started the run: look before dispatching again.
@@ -97,7 +99,19 @@ export async function prove({ github, fallback, owner, repo, agent, requestId, s
     }
     const deadline = now() + WAIT_MINUTES * 60_000;
     let cancelSeenAt = null;
+    let lastState;
+    let queueDeadline;
     while (run && now() < deadline) {
+      const state = `attempt ${run.run_attempt ?? 1} ${run.status}`;
+      if (state !== lastState) {
+        log(`Proof run ${run.id} ${state}: ${run.html_url}`);
+        lastState = state;
+        queueDeadline = run.status === 'queued' ? now() + QUEUE_WAIT_MINUTES * 60_000 : undefined;
+      }
+      if (queueDeadline !== undefined && now() >= queueDeadline) {
+        queueExpired = true;
+        break;
+      }
       if (run.status === 'completed') {
         if (run.conclusion !== 'cancelled') break;
         cancelSeenAt ??= now();
@@ -121,6 +135,7 @@ export async function prove({ github, fallback, owner, repo, agent, requestId, s
   const verdict = error
     ? `not read (${error.message})`
     : !run ? 'never started'
+    : queueExpired ? `still queued after ${QUEUE_WAIT_MINUTES} min (GitHub Actions runner queue)`
     : run.status !== 'completed' ? `still running past ${WAIT_MINUTES} min`
     : run.conclusion;
   return { run, error, green, verdict, where, api };
