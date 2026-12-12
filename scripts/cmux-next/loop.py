@@ -65,6 +65,7 @@ cleanly, so the slot compiles the PR's own change, not every commit between the 
 from __future__ import annotations
 
 import argparse
+import base64
 import errno
 import fcntl
 import hashlib
@@ -639,6 +640,76 @@ def origin_has(repo: Path, branch: str | None, sha: str, env: dict) -> bool:
     return got.returncode == 0 and got.stdout.split()[:1] == [sha]
 
 
+# The new commits travel to the slot inside the apply call itself, as a bundle against the heads the slot already has:
+# no GitHub round trip and no git push negotiation. Leo: "stop uploading/downloading from github all the time". The
+# slot fetching a pushed commit from origin took 0.7 to 16 s (cmux-austin-mini-1, 2026-12-12: a cold push 9.7 s, 8.8 s
+# of it that fetch), a warm whole push 2.96 s. The pack is not thin: a thin one takes older versions of the changed
+# files as delta bases, which a blob:none clone lacks (wt_push.py push_command; cmux#81726: pack-objects sat 17 min in
+# is_promisor_object). It holds only the objects the slot lacks, so a UI edit's bundle is a few KB.
+BUNDLE_REF = "refs/loop/incoming"
+
+
+def slot_heads(host: str, checkout: str, env: dict) -> list[str]:
+    """The commits the slot's checkout has at its HEAD, its loop ref, its base branch and its own branches; [] when it
+    cannot tell (the bundle then has no base and the push takes the older routes)."""
+    q = shlex.quote(checkout)
+    cmd = (f"git -C {q} rev-parse --verify --quiet HEAD; git -C {q} for-each-ref --count=400 "
+           f"--format='%(objectname)' {BUNDLE_REF} refs/remotes/origin/{BASE_BRANCH} refs/heads")
+    try:
+        got = run_group(["ssh", *SSH_OPTS, host, cmd], env=env, timeout=30)
+    except subprocess.TimeoutExpired:
+        return []
+    return list(dict.fromkeys(w for w in got.stdout.split() if re.fullmatch(r"[0-9a-f]{40}", w)))
+
+
+def make_bundle(repo: Path, sha: str, theirs: list[str], env: dict) -> tuple[bytes | None, str]:
+    """A v2 git bundle carrying SHA as BUNDLE_REF with only the objects not reachable from THEIRS (the slot's heads
+    this repo knows), and why not (None) when it cannot: no common base, an object this clone lacks (a partial clone
+    never fetches one mid-push: GIT_NO_LAZY_FETCH), or more than PUSH_MAX_OBJECTS objects."""
+    env = dict(env, GIT_NO_LAZY_FETCH="1")
+    known = run_group(["git", "-C", str(repo), "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                      env=env, timeout=60, stdin="".join(h + "\n" for h in theirs))
+    haves = [w[0] for w in (line.split() for line in known.stdout.splitlines()) if len(w) == 2 and w[1] == "commit"]
+    if not haves:
+        return None, "the slot's base is unknown here (none of its heads is in this clone)"
+    walk = run_group(["git", "-C", str(repo), "rev-list", "--objects", "--boundary", "--stdin", sha], env=env,
+                     timeout=120, stdin="".join("^" + h + "\n" for h in haves))
+    if walk.returncode != 0:
+        return None, f"rev-list: {walk.stderr.strip()[-300:]}"
+    lines = walk.stdout.splitlines()
+    prereqs = [line[1:41] for line in lines if line.startswith("-")]
+    objects = [line for line in lines if line and not line.startswith("-")]
+    if len(objects) > PUSH_MAX_OBJECTS:
+        return None, f"{len(objects)} objects (cap {PUSH_MAX_OBJECTS})"
+    if not prereqs and objects:
+        return None, "no common history with the slot"
+    pack = subprocess.run(["git", "-C", str(repo), "pack-objects", "--stdout", "--quiet", "--delta-base-offset"],
+                          input="".join(o + "\n" for o in objects).encode(), capture_output=True, env=env, timeout=120)
+    if pack.returncode != 0:
+        return None, f"pack-objects: {pack.stderr.decode(errors='replace').strip()[-300:]}"
+    head = "# v2 git bundle\n" + "".join(f"-{p}\n" for p in prereqs) + f"{sha} {BUNDLE_REF}\n\n"
+    return head.encode() + pack.stdout, ""
+
+
+def fetch_bundle(p, data: bytes, want: str | None) -> tuple[str | None, str]:
+    """Fetch BUNDLE_REF from the bundle DATA into the slot's checkout: its sha, or None and why (a base the slot no
+    longer has, a bundle that does not carry WANT)."""
+    fd, path = tempfile.mkstemp(prefix="loop-incoming-", suffix=".bundle")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        got = run(["git", "-C", str(p["checkout"]), "fetch", "--quiet", "--no-recurse-submodules", "--no-write-fetch-head",
+                   path, f"+{BUNDLE_REF}:{BUNDLE_REF}"], check=False, timeout=300)
+        if got.returncode != 0:
+            return None, (got.stderr or got.stdout or "").strip()[-300:] or f"git fetch exit {got.returncode}"
+        sha = git(p, "rev-parse", BUNDLE_REF)
+        if want and sha != want:
+            return None, f"the bundle carried {sha[:12]}, not {want[:12]}"
+        return sha, ""
+    finally:
+        os.unlink(path)
+
+
 def cmd_push(args) -> int:
     t0 = time.monotonic()
     phases: dict[str, float] = {}
@@ -664,10 +735,19 @@ def cmd_push(args) -> int:
     host, slot = resolve_slot(args)
     phases["pick"] = round(time.monotonic() - t0, 2)
     t = time.monotonic()
+    bundle = None
     if sha:
         checkout = f"Projects/cmux-warm/slot-{slot}"
         # GIT_NO_LAZY_FETCH: a partial clone's push never starts a promisor fetch of what it lacks; it fails instead.
         env = dict(os.environ, GIT_SSH_COMMAND="ssh " + " ".join(SSH_OPTS), GIT_NO_LAZY_FETCH="1")
+        if os.environ.get("LOOP_PUSH_BUNDLE", "1") != "0":
+            bundle, why = make_bundle(repo, sha, slot_heads(host, checkout, env), env)
+            phases["bundle"] = round(time.monotonic() - t, 2)
+            if bundle is None:
+                log(f"{host}/{slot}: no bundle ({why}); falling back to git push or the slot's origin fetch")
+            else:
+                log(f"{host}/{slot}: sending {sha[:12]} as a {len(bundle)} B bundle")
+    if sha and bundle is None:
         n = objects_to_send(repo, sha, f"{host}:{checkout}", env)
         if n is not None and n > PUSH_MAX_OBJECTS:
             if origin_has(repo, branch_name, sha, env):
@@ -679,7 +759,7 @@ def cmd_push(args) -> int:
                                  f"{PUSH_MAX_OBJECTS}: no common history with the slot). Push {branch_name} to origin "
                                  f"and run `loop push {branch_name}` so the slot fetches it, or set "
                                  f"LOOP_PUSH_MAX_OBJECTS")
-    if sha:
+    if sha and bundle is None:
         try:
             res = run_group(["git", "-C", str(repo), "push", "--force", "--no-verify", "--quiet",
                              f"{host}:{checkout}", f"{sha}:refs/loop/incoming"], env=env, timeout=PUSH_TIMEOUT_S)
@@ -694,6 +774,12 @@ def cmd_push(args) -> int:
     phases["send"] = round(time.monotonic() - t, 2)
     op = ["apply", "--slot", slot, "--branch", branch_name or ""]
     op += ["--sha", sha] if sha else ["--fetch", fetch_ref] + (["--want-sha", want_sha] if want_sha else [])
+    if bundle is not None:
+        # The bundle rides on the apply call's stdin. Should the slot not take it (a base it has since lost), it
+        # fetches a branch from origin instead and says so; a working-tree snapshot (--diff) is on no branch there.
+        op.append("--bundle-stdin")
+        if branch_name and branch_name != "HEAD" and not args.diff:
+            op += ["--fallback-fetch", branch_name]
     if args.rebuild or args.bundle:
         op.append("--rebuild")
     if args.background:
@@ -705,7 +791,8 @@ def cmd_push(args) -> int:
     if getattr(args, "owner", None):
         op += ["--owner", args.owner]
     log(f"{host}/{slot}: applying {(sha or fetch_ref)[:12]} ({branch_name})")
-    res = remote(host, op + ["--json"], check=False, stream=True, timeout=3600)
+    res = remote(host, op + ["--json"], check=False, stream=True, timeout=3600,
+                 stdin=base64.b64encode(bundle).decode() if bundle is not None else None)
     out = apply_result(res)
     if res.returncode == EXIT_CLEAN:
         out["needs_clean"] = True
@@ -2697,6 +2784,8 @@ def needs_clean(files: list[str]) -> list[str]:
 
 
 def remote_apply(args) -> int:
+    # Read the pusher's bundle first, before any wait: ssh writes all of stdin before it reads our output.
+    bundle_data = base64.b64decode(sys.stdin.read()) if getattr(args, "bundle_stdin", False) else None
     p = slot_paths(args.slot)
     state = load_state(p)
     if not state.get("ready") and not state.get("app"):
@@ -2748,18 +2837,33 @@ def remote_apply(args) -> int:
             if (waited := time.monotonic() - t_wait) >= 1:
                 phases["wait"] = round(waited, 2)
             t = time.monotonic()
-            if args.fetch:
-                run(["git", "-C", str(p["checkout"]), "fetch", "--no-recurse-submodules", "origin",
-                     f"+{args.fetch}:refs/remotes/origin/{args.fetch}"], timeout=600)
+            fetch, want_sha, sha = args.fetch, args.want_sha, None
+            if bundle_data is not None:
+                sha, why = fetch_bundle(p, bundle_data, args.sha)
                 phases["fetch"] = round(time.monotonic() - t, 2)
-                sha = git(p, "rev-parse", f"refs/remotes/origin/{args.fetch}")
-                if args.want_sha and not sha.startswith(args.want_sha):
+                out["via"] = "bundle"
+                if not sha:
+                    fetch, want_sha = getattr(args, "fallback_fetch", None), args.sha
+                    out["via"], out["bundle_fallback"] = "origin", why
+                    log(f"slot-{args.slot}: the bundle was not taken ({why}); "
+                        + (f"fetching {fetch} from origin" if fetch else "no branch to fetch"))
+                    if not fetch:
+                        raise RuntimeError(f"the pushed bundle was not taken: {why}; push again")
+            if sha:
+                pass
+            elif fetch:
+                run(["git", "-C", str(p["checkout"]), "fetch", "--no-recurse-submodules", "origin",
+                     f"+{fetch}:refs/remotes/origin/{fetch}"], timeout=600)
+                phases["fetch"] = round(time.monotonic() - t, 2)
+                out.setdefault("via", "origin")
+                sha = git(p, "rev-parse", f"refs/remotes/origin/{fetch}")
+                if want_sha and not sha.startswith(want_sha):
                     # The branch moved past the commit the push named: build that commit, never fail. It failed
                     # after the holder's wait instead. An ancestor of the new tip is already here; any other full
                     # SHA is fetched by name.
-                    sha = pinned_commit(p, args.want_sha)
+                    sha = pinned_commit(p, want_sha)
                     if not sha:
-                        raise RuntimeError(f"origin/{args.fetch} moved past {args.want_sha[:12]}, which origin no "
+                        raise RuntimeError(f"origin/{fetch} moved past {want_sha[:12]}, which origin no "
                                            f"longer serves")
             else:
                 sha = args.sha
@@ -4283,6 +4387,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--sha")
     s.add_argument("--fetch")
     s.add_argument("--want-sha")
+    s.add_argument("--bundle-stdin", action="store_true", help="the new commits come as a base64 git bundle on stdin")
+    s.add_argument("--fallback-fetch", help="the branch to fetch from origin when the bundle is not taken")
     s.add_argument("--branch")
     s.add_argument("--rebuild", action="store_true")
     s.add_argument("--background", action="store_true")
