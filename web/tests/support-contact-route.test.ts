@@ -125,12 +125,34 @@ describe("support contact route", () => {
     );
     expect(posthogBody).toMatchObject({
       event: "cmux_support_request_submitted",
-      distinct_id: "ada@good.test",
       properties: {
-        topic: "Bug report",
-        emailDomain: "good.test",
+        source: "support_page",
+        $process_person_profile: false,
       },
     });
+    // PostHog learns that a request was sent, never who sent it or what it says.
+    const sent = JSON.stringify(posthogBody);
+    expect(sent).not.toContain("ada@good.test");
+    expect(sent).not.toContain("good.test");
+    expect(posthogBody.properties).not.toHaveProperty("$set");
+    expect(posthogBody.properties).not.toHaveProperty("message");
+    expect(posthogBody.properties).not.toHaveProperty("name");
+    expect(posthogBody.properties).not.toHaveProperty("topic");
+  });
+
+  test("maps untrusted source values to other and uses fresh distinct IDs", async () => {
+    await POST(request(validRequest({ source: "ada@good.test" })));
+    await POST(request(validRequest({ source: "support_page" })));
+
+    const fetchCalls = (fetchMock as unknown as {
+      mock: { calls: Array<[string | URL | Request, RequestInit?]> };
+    }).mock.calls;
+    const first = JSON.parse((fetchCalls[1]?.[1] as RequestInit).body as string);
+    const second = JSON.parse((fetchCalls[3]?.[1] as RequestInit).body as string);
+    expect(first.properties.source).toBe("other");
+    expect(JSON.stringify(first)).not.toContain("ada@good.test");
+    expect(second.properties.source).toBe("support_page");
+    expect(first.distinct_id).not.toBe(second.distinct_id);
   });
 
   test("does not ask the user to retry after a post-email Slack failure", async () => {

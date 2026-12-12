@@ -135,12 +135,32 @@ describe("enterprise contact route", () => {
     );
     expect(posthogBody).toMatchObject({
       event: "cmux_enterprise_contact_submitted",
-      distinct_id: "ada@good.test",
       properties: {
-        companyName: "Analytical Engines Inc.",
-        emailDomain: "good.test",
+        source: "enterprise_page",
+        $process_person_profile: false,
       },
     });
+    // The lead goes by email; PostHog gets no name, email, phone, or comments.
+    const sent = JSON.stringify(posthogBody);
+    expect(sent).not.toContain("ada@good.test");
+    for (const key of ["$set", "firstName", "lastName", "businessEmail", "phoneNumber", "jobTitle", "comments", "companyName", "country", "deploymentNeeds", "jobFunction", "emailDomain"]) {
+      expect(posthogBody.properties).not.toHaveProperty(key);
+    }
+  });
+
+  test("maps untrusted source values to other and uses fresh distinct IDs", async () => {
+    await POST(request(validLead({ source: "ada@good.test" })));
+    await POST(request(validLead({ source: "enterprise_page" })));
+
+    const fetchCalls = (fetchMock as unknown as {
+      mock: { calls: Array<[string | URL | Request, RequestInit?]> };
+    }).mock.calls;
+    const first = JSON.parse((fetchCalls[1]?.[1] as RequestInit).body as string);
+    const second = JSON.parse((fetchCalls[3]?.[1] as RequestInit).body as string);
+    expect(first.properties.source).toBe("other");
+    expect(JSON.stringify(first)).not.toContain("ada@good.test");
+    expect(second.properties.source).toBe("enterprise_page");
+    expect(first.distinct_id).not.toBe(second.distinct_id);
   });
 
   test("returns success with failed Slack status after the lead email is sent", async () => {
