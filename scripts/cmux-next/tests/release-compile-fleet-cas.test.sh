@@ -148,7 +148,7 @@ EOF
 chmod +x "$TMP/bin/xcodebuild"
 crc() {
   rm -f "$TMP/builds" "$TMP"/argv.*
-  env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP/steptmp" CMUX_CI_STEP_KEY=test-step \
+  env -i CMUX_NEXT_RELEASE_FLEET_CAS=off PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP/steptmp" CMUX_CI_STEP_KEY=test-step \
     DEVELOPER_DIR="$TMP/dev" CMUX_XCODEBUILD_HEARTBEAT_SECONDS=1 "$@" \
     /bin/bash "$ROOT/scripts/cmux-next/check-release-compile.sh" >"$TMP/out" 2>&1
 }

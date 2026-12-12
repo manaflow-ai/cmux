@@ -36,7 +36,7 @@ EOF
 chmod +x "$TMP/bin/xcodebuild"
 
 run() {
-  env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP/steptmp" \
+  env -i CMUX_NEXT_RELEASE_FLEET_CAS=off PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP/steptmp" \
     CMUX_CI_STEP_KEY=test-step DEVELOPER_DIR="$TMP/dev" \
     CMUX_XCODEBUILD_HEARTBEAT_SECONDS=1 "$@" \
     /bin/bash "$ROOT/scripts/cmux-next/check-release-compile.sh" ${RC_ARG:+"$RC_ARG"} >"$TMP/out" 2>&1
@@ -173,7 +173,7 @@ path="$RT-link/cmux-next-release-compile"; clear_at RUNNER_TEMP="$RT-link"
 # x86_64 app); the default stays arm64, and a bad or misplaced flag is refused.
 archs_run() {
   rm -f "$TMP/archs"; status=0
-  env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP/steptmp" \
+  env -i CMUX_NEXT_RELEASE_FLEET_CAS=off PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP/steptmp" \
     CMUX_CI_STEP_KEY=test-step DEVELOPER_DIR="$TMP/dev" CMUX_XCODEBUILD_HEARTBEAT_SECONDS=1 \
     /bin/bash "$ROOT/scripts/cmux-next/check-release-compile.sh" "$@" >"$TMP/out" 2>&1 || status=$?
 }
