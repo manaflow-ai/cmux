@@ -1622,6 +1622,59 @@ class ZigProvisionTest(unittest.TestCase):
             hv.cargo_build_daemon(self.tree(), run=slow)
 
 
+class WebTreeCratesTest(unittest.TestCase):
+    """A look's web tree carries every cmux-tui crate a webviews generator builds. bun install runs
+    gen-github-refs-wasm.mjs, which reads cmux-tui/crates/cmux-github-refs; WEB_SPARSE left out all of
+    cmux-tui/crates/, so the look of cmux#78138 died at `ENOENT: scandir .../cmux-github-refs/src` (2026-12-10)
+    and its githubRefs.wasm.ts (gitignored, generated) could never exist in a look's tree."""
+
+    def generator_crates(self) -> list[str]:
+        crates = set()
+        for script in sorted((HERE.parents[2] / "webviews" / "scripts").rglob("*.mjs")):
+            crates.update(re.findall(r"""join\(\s*tui\s*,\s*["']crates["']\s*,\s*["']([^"']+)["']""", script.read_text()))
+        return sorted(crates)
+
+    def test_every_crate_a_webviews_generator_builds_is_in_the_look_tree(self):
+        crates = self.generator_crates()
+        self.assertIn("cmux-github-refs", crates)  # the detector still finds the generator's crate
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            repo = tmp / "repo"
+            files = {"webviews/package.json": "{}", "cmux-tui/rust-toolchain.toml": "[toolchain]\n"}
+            files.update({f"cmux-tui/crates/{c}/src/lib.rs": "\n" for c in crates})
+            files.update({f"cmux-tui/crates/{c}/Cargo.toml": "[package]\n" for c in crates})
+            for rel, text in files.items():
+                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                (repo / rel).write_text(text)
+            git_fixture_env.init_repo(repo, "-q")
+            env = git_fixture_env.fixture_env({**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                                               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+            for argv in (["add", "-A"], ["commit", "-qm", "head"]):
+                subprocess.run(["git", "-C", str(repo), *argv], check=True, capture_output=True, env=env)
+            head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True,
+                                  text=True).stdout.strip()
+            real = subprocess.run
+
+            def run(argv, *a, **k):  # web-bundle-key.py (absent here) names no extra input
+                if any(str(arg).endswith("web-bundle-key.py") for arg in argv):
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                return real(argv, *a, **k)
+            self.addCleanup(hv.HELD.close)  # before the call: a raise must not leave its locks held
+            with unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+                tree = hv.web_checkout(repo, head, tmp / "scratch")
+            for c in crates:
+                self.assertTrue((tree / f"cmux-tui/crates/{c}/src/lib.rs").exists(), f"{c} is not in the look's tree")
+            self.assertTrue((tree / "cmux-tui/rust-toolchain.toml").exists())
+
+
+    def test_the_generator_builds_the_crate_from_the_look_trees_files(self):
+        # The crate alone is not enough when the generator builds through the cmux-tui workspace: cargo loads every
+        # member manifest (~240 crates the look's tree leaves out) and the wasm is never written (cmux#79800 review).
+        gen = (HERE.parents[2] / "webviews" / "scripts" / "gen-github-refs-wasm.mjs").read_text()
+        workspace = re.search(r"""["']--manifest-path["']\s*,\s*join\(\s*tui\s*,\s*["']Cargo\.toml["']\s*\)""", gen)
+        self.assertIsNone(workspace, "gen-github-refs-wasm.mjs builds through the workspace manifest a look's tree cannot load")
+
+
 class RecycledCheckoutTest(unittest.TestCase):
     """rules_root and web_checkout move an existing worktree to the new commit instead of writing a new tree: fseventsd
     counts every file a fresh checkout writes (2026-12-01)."""

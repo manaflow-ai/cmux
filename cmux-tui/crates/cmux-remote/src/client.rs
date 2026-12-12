@@ -605,9 +605,15 @@ impl ProcessEventStream {
             };
             let event: RpcEvent = serde_json::from_slice(&encoded)
                 .map_err(|error| RpcError::new("protocol", error.to_string()))?;
-            if !covered_by_snapshot(&event, self.skip_through.load(Ordering::Relaxed)) {
-                return Ok(Some(event));
+            // A newer daemon can send an event this client does not know yet.
+            // Keep the stream cursor moving and wait for the next event. An
+            // unknown event carries no state this client can apply, so
+            // treating it as a protocol failure would force an unnecessary
+            // snapshot reload on every older client.
+            if should_skip_process_event(&event, self.skip_through.load(Ordering::Relaxed)) {
+                continue;
             }
+            return Ok(Some(event));
         }
     }
 
@@ -793,6 +799,10 @@ fn covered_by_snapshot(event: &RpcEvent, skip_through: u64) -> bool {
         && event.sequence <= skip_through
 }
 
+fn should_skip_process_event(event: &RpcEvent, skip_through: u64) -> bool {
+    matches!(event.event, ProcessEvent::Unknown) || covered_by_snapshot(event, skip_through)
+}
+
 fn rpc_traffic_class(request: &WorkspaceRequest, snapshot_resume: bool) -> RpcTrafficClass {
     match request {
         WorkspaceRequest::SnapshotProcessTerminal { .. } if snapshot_resume => {
@@ -813,6 +823,9 @@ fn rpc_traffic_class(request: &WorkspaceRequest, snapshot_resume: bool) -> RpcTr
         | WorkspaceRequest::ListProcesses
         | WorkspaceRequest::SnapshotProcessTerminal { .. } => RpcTrafficClass::Bulk,
         WorkspaceRequest::Capabilities
+        | WorkspaceRequest::ApiList {}
+        | WorkspaceRequest::ApiDescribe { .. }
+        | WorkspaceRequest::ApiLlms {}
         | WorkspaceRequest::OpenWorkspace { .. }
         | WorkspaceRequest::ListWorkspaces
         | WorkspaceRequest::Stat { .. }
@@ -932,7 +945,8 @@ fn attach_process_handle(
 
 #[cfg(test)]
 mod snapshot_resume_flag_tests {
-    use super::snapshot_resume_enabled;
+    use super::{should_skip_process_event, snapshot_resume_enabled};
+    use cmux_remote_protocol::{ProcessEvent, RpcEvent};
 
     #[test]
     fn snapshot_resume_is_on_by_default_and_off_values_disable_it() {
@@ -943,5 +957,11 @@ mod snapshot_resume_flag_tests {
         for off in ["0", "off", "false", "FALSE", " 0 "] {
             assert!(!snapshot_resume_enabled(Some(off)), "{off}");
         }
+    }
+
+    #[test]
+    fn unknown_process_events_are_skipped_without_snapshot_replay() {
+        let event = RpcEvent { sequence: 12, event: ProcessEvent::Unknown };
+        assert!(should_skip_process_event(&event, 0));
     }
 }

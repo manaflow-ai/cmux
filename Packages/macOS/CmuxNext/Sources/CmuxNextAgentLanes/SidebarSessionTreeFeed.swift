@@ -120,8 +120,7 @@ public final class SidebarSessionTreeFeed {
         task = Task { [weak self] in
             for await evaluated in ObservationStream({ () -> Pass? in
                 let sections = DesignSettings.shared.sidebarSections
-                // Lineage always: agent-started sessions nest (`sidebar.showAgentSessions` on, the default) or hide
-                // when the person explicitly turns the setting off.
+                // Lineage always: agent-started sessions nest (`sidebar.showAgentSessions` on) or hide (off, the default).
                 let reads = Self.readsPullRequests(sections) || Self.readsBadges(sections), nests = true
                 // Until acpmux's watch delivers its page (a launch, a gap) the lanes hold no `spawnedBy`: the lineage
                 // drawn last stands in, so no row un-nests now and nests again when the lanes land.
