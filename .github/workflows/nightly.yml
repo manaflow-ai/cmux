@@ -7683,13 +7683,12 @@ jobs:
         run: python3 "$PUBLISH_TOOLING/ci/nightly_next_signer_admission.py" release --job-id "$SIGNER_JOB_ID"
       # The previous DMG download can outlive the smoke and reach the Sparkle key fence. Report after the credentialed steps.
       - name: Bundle size budget
-        if: ${{ !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
+        if: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
         continue-on-error: true
         timeout-minutes: 5
         env:
           BUDGET_VARIANT: *same-budget-variant-75
-          BUNDLE_SIZE_PUBLISHED_FEED: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && 'nightly-out/appcast-arm64.xml' || '' }}
-          GH_DOWNLOAD_TOKEN: ${{ github.token }}
+          BUNDLE_SIZE_PUBLISHED_FEED: nightly-out/appcast-arm64.xml
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"
       - name: Wipe this job's credentials and temp files
         if: always()

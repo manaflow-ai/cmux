@@ -715,8 +715,9 @@ echo provenance > "$2.ref"
         self.assertEqual(step["timeout-minutes"], 5)
         self.assertIs(step["continue-on-error"], True)
         self.assertIn("verify-final-dmg-bundle-size-budget.sh", step["run"])
-        self.assertIn("feed_written == 'true'", step["env"]["BUNDLE_SIZE_PUBLISHED_FEED"])
-        self.assertIn("nightly-out/appcast-arm64.xml", step["env"]["BUNDLE_SIZE_PUBLISHED_FEED"])
+        self.assertIn("steps.upload_next_appcasts.outputs.feed_written == 'true'", one_line(step["if"]))
+        self.assertEqual(step["env"]["BUNDLE_SIZE_PUBLISHED_FEED"], "nightly-out/appcast-arm64.xml")
+        self.assertNotIn("GH_DOWNLOAD_TOKEN", step["env"])
 
     def test_newer_push_waiting_reads_the_moved_ref(self) -> None:
         script = ROOT / "scripts/ci/nightly-steps/newer-push-waiting.sh"
