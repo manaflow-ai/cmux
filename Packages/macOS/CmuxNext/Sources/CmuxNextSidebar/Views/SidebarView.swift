@@ -98,7 +98,7 @@ public final class SidebarView: NSView {
     /// omnipresent... say the bottom left of the sidebar area"): a click runs ``onLiveToggle``, a right-click lists who
     /// is live (SidebarView+Live). `sidebar.showLiveToggle` hides it.
     let liveButton = SidebarIconButton(symbol: "dot.radiowaves.left.and.right", pointSize: { Metrics.iconSize }, label: Strings.live)
-    let liveMenuTarget = SidebarLiveMenuTarget()
+    let liveMenuTarget = SidebarLiveMenuTarget(), bottomControls = SidebarBottomControlsView() // `sidebar.bottomControls` looks
     /// What the Live button shows and its menu lists; the App sets it from `presence.live` and the team.
     public var live = SidebarLiveState() { didSet { if live != oldValue { applyLive() } } }
     /// The Live button was pressed (or its menu's Turn Live On/Off): the App flips `presence.live`.
@@ -107,8 +107,7 @@ public final class SidebarView: NSView {
     public var onLiveOpenPerson: ((String) -> Void)?
     /// The Priority view, its titlebar bell and the bell's dot (SidebarView+Priority); nil `priority` hides all three.
     let priorityPanelView = SidebarPriorityPanelView(), priorityButton = SidebarIconButton(icon: .notification, label: Strings.priorityTitle)
-    /// The quiet Update Available button (``showUpdateAvailable(_:)``).
-    let updateAvailableButton = SidebarIconButton(symbol: "arrow.down.circle", label: "")
+    let updateAvailableButton = SidebarIconButton(symbol: "arrow.down.circle", label: "") // the quiet Update Available (``showUpdateAvailable(_:)``)
     /// Swift live mode's mark (LiveModeBadgeView), right of the profile avatar on the footer line
     /// (Leo 2026-11-06: "at the bottom just to the right of the profile circle in the sidebar").
     /// Nil while this app is not the live code build.
@@ -302,10 +301,9 @@ public final class SidebarView: NSView {
     public var profileMenuProvider: (() -> NSMenu?)?
     /// The bottom band: footer slots, profile menu, spaces dots.
     private(set) lazy var footerBand = SidebarFooterBand(host: self)
-    /// Opens the profile menu over the profile control; false when the App
-    /// gave none. Without a visible control the menu opens at the pointer.
+    /// Opens the profile menu over the profile control (else at the pointer); false when the App gave none.
     @discardableResult
-    public func showProfileMenu() -> Bool { footerBand.showProfileMenu(from: footerBand.profileControl?.view) }
+    public func showProfileMenu() -> Bool { footerBand.showProfileMenu(from: profileMenuAnchor) }
 
     /// Right-click menu for a target. The App fills this from the action
     /// registry (menus are ordered action-ID lists per context); nil means
@@ -397,6 +395,7 @@ public final class SidebarView: NSView {
         liveButton.menuProvider = { [weak self] in self?.liveMenu() }
         addSubview(liveButton)
         applyLive()
+        wireBottomControls()
         profileBar.alphaValue = spacesAlpha(revealed: isChromeRevealed)
         cardSlot.install(in: self)
         buildPriority()
@@ -513,7 +512,7 @@ public final class SidebarView: NSView {
         }
         // `sidebar.noFade` hides the footer row, so the list takes its height.
         let footerHeight: CGFloat = noFade ? 0 : (footerBand.needsDedicatedSearchRow ||
-            !(spacesPosition == .bottom && footerBand.dotsShareBandRow) ? SidebarStyle.footerHeight : 0)
+            !(spacesPosition == .bottom && footerBand.dotsShareBandRow) ? SidebarStyle.footerHeight : 0) + bottomControlsExtraHeight
         // The list makes room for a card (and takes it back) on a spring; the card sits at its place.
         let cardsHeight = attachFooterCards(), measured = cardSlot.height(width: b.width), slotHeight = spaceComposerView == nil ? measured : 0
         // The Updated card after a relaunch takes its room in the frame it shows (Leo 2026-11-04).
@@ -548,6 +547,7 @@ public final class SidebarView: NSView {
         // The experiments mark over the sidebar, above the footer row and its cards: placed after the row,
         // from nothing in it.
         footerBand.placeExperimentsMark(above: footer.frame.minY - updateHeight - cardsHeight)
+        layoutBottomControls()
         edgeFade.frame = listFrame
         listSwap.apply(listReplacement?.content, in: self, frame: listFrame, native: edgeFade)
         clipBandsUnderTrafficLights()
