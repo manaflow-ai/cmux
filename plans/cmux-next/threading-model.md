@@ -56,6 +56,9 @@ How it is enforced:
   main. Lexical isolation cannot follow synchronous `nonisolated` helpers back to their main-actor
   callers: move actual path searches and signature checks onto `BackgroundWork`'s `.files` lane,
   as `HarnessIconBook` does. An `@concurrent` task alone still blocks the cooperative pool.
+- **The count (the debt left to pay down).** `scripts/cmux-next/guardrails.py --sites main-blocking` judges the
+  whole tree (base debt included) and prints every main-blocking site and their count: 70 at 61b432d048a
+  (feat-cmux-next). Any rule id works.
 
 ## Threads and queues
 
@@ -153,6 +156,10 @@ still waits for everything queued before it on that queue.
 A new thread or queue in `Packages/macOS/CmuxNext/Sources` needs its label here (the `thread-doc` guardrail
 matches the label's literal text; `<x>` matches an interpolation). Its owner row above says what it may block on.
 
+- Sounds: `com.cmuxterm.app.next.sound` (SoundLane, userInitiated, serial: one per player (the notification sound
+  player, each chat's finish sound, the terminal runtime's bell); loads and plays its `NSSound`s, never on the main
+  thread (https://github.com/manaflow-ai/cmux/issues/79960); each call is one short `NSSound` call, kept sounds
+  bounded by the player's keys)
 - Disk writes: `com.cmuxterm.app.next.coalescing-file-writer` (CoalescingFileWriter: one utility queue per writer, newest bytes per path, pending bytes bounded, flushed at quit)
 - The app's own output lines: `com.cmuxterm.app.next.output-lines` (OutputLines, utility, serial: writes the lines
   the app hands it to standard error in the order they came, one `write(2)` per line; it blocks only on that

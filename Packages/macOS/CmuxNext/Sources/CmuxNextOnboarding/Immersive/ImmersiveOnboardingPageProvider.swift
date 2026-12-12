@@ -212,12 +212,10 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         guard op == "cmux.onboarding.immersive" else { throw PageError.unknownOp(op) }
         let action = params["action"]?.stringValue ?? ""
         switch action {
-        case "splashIntroMounted":
-            state.notifySplashIntroMounted()
-        case "splashTypingFinished":
-            state.notifySplashTypingFinished()
-        case "splashSettled":
-            state.notifySplashSettled()
+        case "splashIntroMounted": state.notifySplashIntroMounted()
+        case "splashTypingFinished": state.notifySplashTypingFinished()
+        case "splashCtaReady": state.notifySplashGetStartedVisible()
+        case "splashSettled": state.notifySplashSettled()
         case "splashRevealWindow":
             let alpha = params["alpha"]?.doubleValue ?? 1
             let durationMs = params["durationMs"]?.doubleValue ?? 280

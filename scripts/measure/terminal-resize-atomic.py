@@ -318,8 +318,11 @@ out.write(("\x1b[?1049h" if mode == "altscreen" else "") + "\x1b[?25l\x1b[2J" + 
 out.flush()
 open(ready, "w").close()
 serial, due = 0, None
+# poll(), not select(): select refuses a descriptor at or above FD_SETSIZE (tests/test_lint_no_select_select.py).
+poller = select.poll()
+poller.register(reader, select.POLLIN)
 while True:
-    got, _, _ = select.select([reader], [], [], None if due is None else max(0.0, due - time.monotonic()))
+    got = poller.poll(None if due is None else max(0, int((due - time.monotonic()) * 1000) + 1))
     if got:
         os.read(reader, 4096)
         out.write("\x1b[2J\x1b[3J\x1b[H")

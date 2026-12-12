@@ -124,7 +124,11 @@ def merge(look: Path, before: Path, after: Path, *, pr: int, head: str, repo: st
             for kind, src in pick(rec).items():
                 (look / side).mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, look / side / f"drag-{case}-{kind}.png")
-    if inert_result is not None:
+    if inert_result is not None and inert_result.get("pairs") == {} and "error" not in inert_result:
+        # NIGHTLY's own copy took no shot to compare (its settings writer never connected, as in cmux#78469's look):
+        # the check did not run, which the receipt says, and is no verdict on the bench build.
+        receipt["recording_note"] = "bench hooks inert: not checked, NIGHTLY's copy gave no shot to compare"
+    elif inert_result is not None:
         ok = bool(inert_result.get("inert"))
         steps.append({"name": "drag bench hooks inert", "ok": ok,
                       **({} if ok else {"error": f"NIGHTLY and its commit's bench build differ by up to "

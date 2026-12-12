@@ -56,6 +56,8 @@ public nonisolated struct PinnedSwitch: SuiteTrait, TestTrait, TestScoping {
 @MainActor public final class SwitchSlot {
     /// In-tree Chromium pages (`InTreePages.shared`).
     public nonisolated static let inTreePages = SwitchSlot()
+    /// The design settings singleton (`DesignSettings.shared`): a test that changes it holds the slot alone.
+    public nonisolated static let designSettings = SwitchSlot()
 
     private struct Waiter {
         let shared: Bool
@@ -68,6 +70,14 @@ public nonisolated struct PinnedSwitch: SuiteTrait, TestTrait, TestScoping {
     private var waiting: [Waiter] = []
 
     public nonisolated init() {}
+
+    /// Runs `body` holding the slot alone (no pinned or held test beside it); `restore` runs after, on a throw too.
+    public func held(restore: @MainActor @Sendable () -> Void,
+                     _ body: @concurrent @Sendable () async throws -> Void) async throws {
+        await acquire(shared: false, pin: nil)
+        do { try await body() } catch { release(shared: false, restore: restore); throw error }
+        release(shared: false, restore: restore)
+    }
 
     func acquire(shared: Bool, pin: (@MainActor @Sendable () -> Void)?) async {
         if waiting.isEmpty, grant(shared: shared, pin: pin) { return }

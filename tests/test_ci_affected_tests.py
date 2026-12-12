@@ -215,6 +215,9 @@ class AffectedTests(unittest.TestCase):
         # A replay of base reds (tap history since 2026-10-25) found 10 of 10 web/ reds in no plan:
         # next-docs.test.ts and docs-shortcuts.test.ts read the action catalog outside web/.
         self.assertIn("web-app-1of4", names(plan(["web/app/page.tsx"])))
+        native_token = plan(["web/app/api/native/token/handler.ts"])
+        self.assertFalse(native_token["all"], native_token["reasons"])
+        self.assertIn("web-app-1of4", names(native_token))
         self.assertIn("web-app-1of4", names(plan(["plans/cmux-next/action-surfaces.json"])))
         catalog = "Packages/macOS/CmuxNext/Sources/CmuxNextActions/NewTabActions.xcstrings"
         self.assertTrue(any(n.startswith("web-app") for n in names(plan([catalog]))))

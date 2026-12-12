@@ -84,6 +84,11 @@ compile_app_ffi_zip() {
     export PATH="$HOME/.cargo/bin:$PATH"
   fi
   command -v cargo >/dev/null 2>&1 || { echo "error: cargo is not available to build CCmuxAppFFI from source" >&2; exit 1; }
+  if [[ "${CMUX_NIGHTLY_APP_FFI_ARCHS:-}" == *x86_64* ]]; then
+    # build-app-ffi.sh refuses a Rust target the toolchain lacks; an arm64 builder has no x86_64 std by default.
+    # shellcheck source=../lib/rust-targets.sh
+    (cd cmux-tui && source "$root/scripts/lib/rust-targets.sh" && ensure_rust_targets x86_64-apple-darwin aarch64-apple-darwin) >&2
+  fi
   out="${CMUX_NIGHTLY_APP_FFI_OUT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-app-ffi-$$}"
   rm -rf "$out"
   mkdir -p "$out"
@@ -121,8 +126,13 @@ pin_built_from_source() {
   local build_out zip_path checksum url arch archs arch_key candidate candidate_sum
   # The builder accepts comma-separated lists and aarch64 as an arm64 alias. A set has one cache key,
   # regardless of its spelling, ordering or duplicate entries; different sets never share a binary.
-  archs="${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}"
+  # An RC compiles universal (decide's compile_archs, NIGHTLY_COMPILE_ARCHS "arm64 x86_64" in build-nightly-app's
+  # env), so its from-source FFI needs the x86_64 slice too: rc/v2.0.0 run 48504326134 (2026-12-10) linked an
+  # arm64-only libcmux_app_ffi.dylib and the x86_64 link failed on every _cmux_* and _acpmux_client_* symbol.
+  archs="${CMUX_NIGHTLY_APP_FFI_ARCHS:-${NIGHTLY_COMPILE_ARCHS:-arm64}}"
   archs="${archs//,/ }"
+  # Leading parens on each pattern: macOS /bin/bash 3.2 cannot parse a bare `pattern)` inside $( ), so without them
+  # every from-source build on a stock Mac shell died here ("syntax error near unexpected token `newline'").
   archs="$(
     for arch in $archs; do
       case "$arch" in
@@ -199,17 +209,29 @@ while IFS= read -r path; do specs+=(":(exclude,literal)$path"); done < <(bash sc
 (( ${#specs[@]} > 0 )) || { echo "error: check-app-ffi-pin.sh --list-inputs named no FFI inputs" >&2; exit 1; }
 
 # A shallow checkout's oldest commit looks like it added every file, so a last change found there is deepened past.
+# One bounded fetch does it: commits and trees only (--filter=blob:none, the path walk reads no file) back to a date
+# (--shallow-since), then one wider retry. The old loop of up to eight --deepen=200 fetches took over 10 minutes per
+# round on a fleet Mac (2026-12-06: golden compile runs sat 40 to 50 minutes between the op-pin check and the pin
+# wait; one blobless --shallow-since='3 days ago' fetch took 252 s in all and found the commit's parent).
+deepen_since() {
+  local tip
+  # Only an already shallow checkout is deepened: --shallow-since in a full clone would write .git/shallow
+  # (tests/test_ci_no_shallow_dev_fetch.py). The loop below checks it too before calling this.
+  [[ "$(git rev-parse --is-shallow-repository)" == true ]] || return 1
+  tip="$(git rev-parse "$rev")"
+  git fetch --no-recurse-submodules --no-tags --quiet --filter=blob:none --shallow-since="$1" "$remote" "$tip" 2>/dev/null \
+    || git fetch --no-recurse-submodules --no-tags --quiet --shallow-since="$1" "$remote" "$tip" 2>/dev/null
+}
 last=""
-for _ in 1 2 3 4 5 6 7 8; do
+for since in "" "3 days ago" "21 days ago"; do
   last="$(git log -1 --format=%H "$rev" -- "${specs[@]}")"
   [[ -n "$last" ]] || break
   git rev-parse --verify --quiet "$last^" >/dev/null && break
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] || break
-  # Deepen only this commit's history. With no refspec the fetch takes the remote's default refspec, every
-  # branch (over 50,000), each to depth 200: in the golden compile that took 40-64 min before the Swift compile,
-  # and the 75-min job timeout cut three runs on 2026-12-06. One commit's history deepens in seconds.
-  git fetch --no-recurse-submodules --no-tags --quiet --deepen=200 "$remote" "$(git rev-parse "$rev")" 2>/dev/null || break
+  [[ -n "$since" ]] || continue
+  deepen_since "$since" || break
 done
+last="$(git log -1 --format=%H "$rev" -- "${specs[@]}")"
 [[ "$last" =~ ^[0-9a-f]{40}$ ]] || { echo "error: no commit on HEAD's history changed the FFI inputs" >&2; exit 1; }
 git diff --quiet "$last" "$rev" -- "${specs[@]}" \
   || { echo "error: the FFI sources at $rev are not those of ${last:0:12}" >&2; exit 1; }
@@ -225,9 +247,12 @@ if [[ "$pinned" == "$last" ]]; then
 fi
 
 # Each FFI push publishes its own tag, from the push's head: usually the change itself (one commit per landing), else a
-# later commit of the same push, whose FFI sources are the same. Those first-parent commits are tried too, oldest first.
+# later commit of the same push. Try the first ten first-parent commits after the change, then the selected revision
+# itself (a later push or recovery build may have published it outside that window).
+rev_sha="$(git rev-parse --verify "$rev^{commit}")"
 candidates=("$last")
 while IFS= read -r c; do candidates+=("$c"); done < <(git rev-list --first-parent --reverse "$last..$rev" | head -n 10)
+[[ " ${candidates[*]} " == *" $rev_sha "* ]] || candidates+=("$rev_sha")
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 get() { curl -fsSL --connect-timeout 15 --max-time 60 -o "$1" "$2"; }
@@ -236,11 +261,28 @@ echo "app FFI tip pin: the committed pin ${pinned:0:12} is behind $rev's FFI sou
 src=""
 while [[ -z "$src" ]]; do
   for c in "${candidates[@]}"; do
-    if get "$work/SOURCE_SHA" "$release_base/cmux-app-ffi-$c/SOURCE_SHA" 2>/dev/null \
-      && get "$work/SHA256SUMS" "$release_base/cmux-app-ffi-$c/SHA256SUMS" 2>/dev/null; then
-      src="$c"
-      break
+    # A merge can put a commit with different FFI inputs in this range.
+    # Check compatibility before any download and continue past an unusable release.
+    if ! git diff --quiet "$c" "$rev_sha" -- "${specs[@]}"; then
+      echo "app FFI tip pin: skipping cmux-app-ffi-$c; cannot prove its FFI inputs match $rev_sha" >&2
+      continue
     fi
+    tag="cmux-app-ffi-$c"
+    if ! get "$work/SOURCE_SHA" "$release_base/$tag/SOURCE_SHA" 2>/dev/null \
+      || ! get "$work/SHA256SUMS" "$release_base/$tag/SHA256SUMS" 2>/dev/null; then
+      continue
+    fi
+    if [[ "$(tr -d '[:space:]' < "$work/SOURCE_SHA")" != "$c" ]]; then
+      echo "::warning title=app FFI release::$tag has a mismatched SOURCE_SHA; skipping it" >&2
+      continue
+    fi
+    checksum="$(awk -v a="$asset" '$2 == a {print $1}' "$work/SHA256SUMS")"
+    if [[ ! "$checksum" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "::warning title=app FFI release::$tag has no unique valid checksum for $asset; skipping it" >&2
+      continue
+    fi
+    src="$c"
+    break
   done
   [[ -n "$src" ]] && break
   if (( SECONDS >= deadline )); then
@@ -253,13 +295,6 @@ while [[ -z "$src" ]]; do
   fi
   sleep "$poll_s"
 done
-tag="cmux-app-ffi-$src"
-[[ "$(tr -d '[:space:]' < "$work/SOURCE_SHA")" == "$src" ]] \
-  || { echo "error: $tag's SOURCE_SHA $(cat "$work/SOURCE_SHA") is not $src" >&2; exit 1; }
-git diff --quiet "$src" "$rev" -- "${specs[@]}" \
-  || { echo "error: the FFI sources at $rev are not those of ${src:0:12}" >&2; exit 1; }
-checksum="$(awk -v a="$asset" '$2 == a {print $1}' "$work/SHA256SUMS")"
-[[ "$checksum" =~ ^[0-9a-f]{64}$ ]] || { echo "error: $tag's SHA256SUMS names no checksum for $asset" >&2; exit 1; }
 if (( check_only )); then
   echo "app FFI tip pin: $tag (the release of $rev's FFI sources) is published; its nightly links it"
   exit 0

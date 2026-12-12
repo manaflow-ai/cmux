@@ -3,9 +3,10 @@ public import SwiftUI
 public import UIKit
 
 /// The look of a one-line Liquid Glass composer field, which a taller field draws in place of the
-/// glass on iOS 26, and the light a finger leaves on it. One path for every composer: the terminal's
-/// field (SwiftUI, `ComposerFieldSurface` in CmuxMobileTerminal), Chief's and New Message's
-/// (UIKit, ``ComposerFieldSurfaceView`` in `ConversationComposerView`).
+/// glass on iOS 26, and the light a finger leaves on it (``ComposerTouchLight``, from
+/// ``ComposerFieldPress``). One path for every composer: the terminal's field (SwiftUI,
+/// `ComposerFieldSurface` in CmuxMobileTerminal), Chief's and New Message's (UIKit,
+/// ``ComposerFieldSurfaceView`` in `ConversationComposerView`).
 ///
 /// Liquid Glass on iOS 26 draws a shape by the shape's own height. Over a 27 gray a 40-64 pt field
 /// reads fill 26 and rim 56-57 (iOS 26.5, 17 Pro Max), an 84 pt one 34 and 63-70, a 161 pt one 26
@@ -197,6 +198,15 @@ public struct ComposerFieldLook: Equatable, Sendable {
     public static let touchSettle: TimeInterval = 0.25
     public static let touchHeld: Double = 0.65
     public static let touchFade: TimeInterval = 0.3
+    /// The interactive glass grows about 1.6 pt a side under a finger and springs back as it lifts
+    /// (a spring of `touchFade` with this bounce); a drawn field does the same, not with Reduce Motion.
     public static let touchGrow: CGFloat = 1.6
+    public static let touchGrowBounce: Double = 0.3
+
+    /// Whether a field's surface stands out by ``touchGrow``: a finger down on a drawn look, without
+    /// Reduce Motion. The terminal's SwiftUI surface and Chief's UIKit one both ask this.
+    public static func grows(isDown: Bool, drawn: Bool, reduceMotion: Bool) -> Bool {
+        isDown && drawn && !reduceMotion
+    }
 }
 #endif

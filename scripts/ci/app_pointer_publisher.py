@@ -70,6 +70,9 @@ ITEM_VERSION = re.compile(rb"<sparkle:version>\s*(\d+)\s*</sparkle:version>")
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 CAS_TRIES = 6
+# The manifest fetches are waits and fan out. 2026-12-10 measured one serial run at 213 s: 84 s of digests and 492
+# fetches one after another for the rest; the step had needed 9-14 minutes on a loaded runner.
+WORKERS = 6
 
 Fetch = Callable[[str], Optional[bytes]]
 
@@ -117,18 +120,19 @@ def pick(commits: list[str], digest_of: Callable[[str], Optional[str]], fetch: F
 
     A digest's build is its manifest in a digest store, else a per-commit build of any walked commit with that digest
     (a landing that changed no app input reuses its parent's build)."""
-    digests = {commit: digest_of(commit) for commit in commits}
-    builds: dict[str, tuple[str, dict] | None] = {}
-    for commit in reversed(commits):  # oldest first: the first build of a digest is the one kept
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        digests = {commit: digest_of(commit) for commit in commits}  # CPU in Python: threads would only queue
+        # Phase 1: each distinct digest's manifest in the digest stores, all at once.
+        distinct = list(dict.fromkeys(d for d in digests.values() if d is not None))
+        builds: dict[str, tuple[str, dict] | None] = dict(zip(distinct, pool.map(lambda d: read_manifest(fetch, d), distinct)))
+        # Phase 2: a per-commit build for each commit whose digest has none (oldest first, as before: the first
+        # build of a digest is the one kept).
+        want = [c for c in reversed(commits) if digests[c] is not None and builds[digests[c]] is None]
+        built_by = dict(zip(want, pool.map(lambda c: read_commit_manifest(fetch, c), want)))
+    for commit in want:
         digest = digests[commit]
-        if digest is None:
-            continue
-        if digest not in builds:
-            builds[digest] = read_manifest(fetch, digest)
-        if builds[digest] is None:
-            built = read_commit_manifest(fetch, commit)
-            if built is not None:
-                builds[digest] = ("commit", {**built, "app_input_digest": digest})
+        if builds[digest] is None and built_by[commit] is not None:
+            builds[digest] = ("commit", {**built_by[commit], "app_input_digest": digest})
     passed = []
     for behind, commit in enumerate(commits):
         digest = digests[commit]
@@ -230,7 +234,8 @@ def http_get(url: str, tries: int = FETCH_TRIES) -> bytes | None:
         except urllib.error.HTTPError as error:
             if error.code == 404:
                 return None
-            if error.code < 500 or attempt == tries:
+            # The edge answered 409 to a few of 492 fetches (2026-12-10); a 429 is as transient as a 5xx.
+            if (error.code < 500 and error.code not in (409, 429)) or attempt == tries:
                 raise
         except (TimeoutError, urllib.error.URLError, ConnectionError):
             if attempt == tries:

@@ -896,12 +896,23 @@ impl Brain {
                 preset,
                 // The Chief's own name: `MUX_CHIEF_TITLE`, which the app
                 // gives each Chief's brain (a rename restarts it).
-                tags: crate::acpmux::turn_tags(
-                    &self.settings.chief_id,
-                    &self.settings.parent,
-                    &self.settings.membership.participant,
-                    crate::cli::env("MUX_CHIEF_TITLE").as_deref(),
-                ),
+                tags: {
+                    let mut tags = crate::acpmux::turn_tags(
+                        &self.settings.chief_id,
+                        &self.settings.parent,
+                        &self.settings.membership.participant,
+                        crate::cli::env("MUX_CHIEF_TITLE").as_deref(),
+                    );
+                    // The turn is deleted after it: acpmux stamps it, and resolves its name, as
+                    // this Chief's stable session (acpmux reply_to.rs).
+                    if let Some(title) = &self.settings.chief_inbox {
+                        tags.insert(
+                            crate::acpmux::REPLY_TO_TAG.to_owned(),
+                            super::chief_inbox::name(&self.settings.membership.participant, title),
+                        );
+                    }
+                    tags
+                },
                 // Only the Chief's own turn gets the seal its `chiefs`
                 // tool needs (chief_profile.rs TURN_KEY_ENV).
                 env: [(

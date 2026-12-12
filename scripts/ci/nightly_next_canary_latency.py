@@ -74,21 +74,13 @@ def stats(values):
                 mad=median([abs(v - middle) for v in values]))
 
 
-def matches_build(report, doc):
-    """The producer job verified the artifact source. Its build workflow may have a different head."""
-    return (isinstance(report, dict) and report.get("build") == doc["build"]
-            and train.SHA_RE.fullmatch(str(report.get("source_commit", "")))
-            and report.get("canaryRun") == doc.get("canaryRun") and bool(doc.get("canaryRun"))
-            and report.get("canaryAttempt") == doc.get("canaryAttempt") and bool(doc.get("canaryAttempt")))
-
-
 def judge(current, previous):
     """A failed metric warns on the release ring. An unavailable metric never reads as a pass."""
     base = (previous or {}).get("latency")
     reason = None
     if previous is None:
         reason = "no earlier passing build found"
-    elif not matches_build(base, previous):
+    elif not train.canary_report_matches(base, previous):
         reason = "previous passing build has no matching latency report"
     elif base.get("profile") != current["profile"]:
         reason = "measurement profile changed"
@@ -159,10 +151,8 @@ def attach(verdict_path, report_path):
     """Add advisory evidence only to the already authenticated build's verdict."""
     doc = json.loads(verdict_path.read_text())
     try:
-        if report_path.stat().st_size > 8192:
-            raise ValueError("oversized report")
-        result = json.loads(report_path.read_text())
-        if (not matches_build(result, doc) or result.get("profile") != PROFILE
+        result = train.read_canary_report(report_path)
+        if (not train.canary_report_matches(result, doc) or result.get("profile") != PROFILE
                 or result.get("verdict") not in ("pass", "fail", "unavailable")):
             raise ValueError("report does not describe this verified build")
     except (OSError, ValueError) as error:

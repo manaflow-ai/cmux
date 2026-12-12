@@ -92,18 +92,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: changed-tests
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   changed-tests:
     name: Changed test files run
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 45
-    needs: ci-infra-overlay
     steps:
       - name: Checkout routing inputs
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -119,12 +111,6 @@ jobs:
             /tests/test-execution.d/
             /tests/**/*.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Look for test paths in the complete diff
         id: candidates
         run: |
@@ -159,12 +145,34 @@ jobs:
         if: steps.candidates.outputs.full == 'true'
         run: python3 tests/test_ci_changed_tests_full_tree.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      # `gh run rerun --failed` reruns this job alone and reuses attempt 1's overlay artifacts, so a ci-stable advance
+      # or a newly staged test copy never reached the rerun (2026-12-10, cmux#79289). A rerun re-resolves
+      # ci-infra/stable here: the checkout's tests come back to the commit's bytes, then the current copies are laid,
+      # less any the commit holds staged bytes of. A failed fetch fails the step naming the full rerun.
+      - name: A rerun lays ci-infra/stable as it is now (RFD 0284)
+        if: ${{ github.run_attempt != '1' }}
+        timeout-minutes: 3
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+          GIT_TERMINAL_PROMPT: "0"
+          GIT_CONFIG_COUNT: "0"
+        run: |
+          set -euo pipefail
+          ref=ci-infra/stable
+          if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
+          d="$RUNNER_TEMP/ci-infra-rerun"; rm -rf "$d"; mkdir -p "$d"
+          stale() { echo "::error::attempt $GITHUB_RUN_ATTEMPT could not re-resolve $ref ($1); attempt 1's overlay may be stale: rerun every job (gh run rerun $GITHUB_RUN_ID, without --failed)"; exit 1; }
+          git -C "$d" init -q && git -C "$d" remote add origin https://github.com/manaflow-ai/cmux.git
+          git -C "$d" sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/ /.cmux-infra-sha
+          timeout 50 git -C "$d" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git -C "$d" checkout -q FETCH_HEAD || stale "fetch failed"
+          if [ -f "$d/scripts/ci/staged_tests.py" ]; then
+            python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" || stale "staged_tests.py keep failed"
+          fi
+          git checkout -q HEAD -- tests
+          cp -a "$d/scripts/ci/." scripts/ci/
+          cp -a "$d/tests/." tests/
+          echo "attempt $GITHUB_RUN_ATTEMPT: laid ci-infra/stable $(git -C "$d" rev-parse --short=12 HEAD) (cmux-infra $(head -c 12 "$d/.cmux-infra-sha" 2>/dev/null)) over attempt 1's overlay"
+
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route
         run: |

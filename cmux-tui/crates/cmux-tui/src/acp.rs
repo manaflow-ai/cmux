@@ -315,7 +315,11 @@ fn run_acp_daemon(exe: &Path, home: &Path, socket: &Path, args: &[&str]) -> Resu
     let said = String::from_utf8_lossy(&output.stderr);
     let reason = said.lines().rev().find(|line| !line.trim().is_empty()).map(str::trim);
     Err(match reason {
-        Some(line) => format!("{what} exited with {}: {}", output.status, line.chars().take(300).collect::<String>()),
+        Some(line) => format!(
+            "{what} exited with {}: {}",
+            output.status,
+            line.chars().take(300).collect::<String>()
+        ),
         None => format!("{what} exited with {}", output.status),
     })
 }
@@ -338,7 +342,39 @@ pub(crate) fn daemon_acpmux_home() -> Option<PathBuf> {
         return Some(PathBuf::from(home));
     }
     let home = PathBuf::from(env_value("HOME")?);
-    Some(build_home(&home).unwrap_or_else(|| home.join(".acpmux")))
+    let app_home = app_user_home(&home, in_app_bundle(), account_home());
+    Some(build_home(&app_home).unwrap_or_else(|| home.join(".acpmux")))
+}
+
+/// The home a cmux app keeps its build's acpmux under: the account's own (its passwd entry's),
+/// whatever `HOME` is, as the app does (Swift `AcpmuxEnvironment.resolve`,
+/// `homeDirectoryForCurrentUser`). The app's session daemon on a `HOME` other than the account's
+/// (a fleet step's own HOME) derived `<step HOME>/.acpmux/builds/<key>`, a socket nobody serves:
+/// its agent message pump never reached the app's acpmux, and every `cmux chat send --wait` stayed
+/// queued with no attempt for 90 s (cloud move matrix runs 48526461356, 48643657323). Only a
+/// process inside an app bundle (`in_app_bundle`) takes the account's home; anything else, a test
+/// binary on a scratch `HOME` included, keeps `HOME`.
+#[cfg(unix)]
+fn app_user_home(home: &Path, in_app_bundle: bool, account: Option<PathBuf>) -> PathBuf {
+    match account {
+        Some(account) if in_app_bundle && !account.as_os_str().is_empty() => account,
+        _ => home.to_path_buf(),
+    }
+}
+
+/// Whether this executable is inside a cmux app bundle (the app's session daemon, its bundled
+/// CLI), from the bundle around it, never from the environment. macOS only: no app elsewhere.
+#[cfg(unix)]
+fn in_app_bundle() -> bool {
+    cfg!(target_os = "macos")
+        && crate::app_identity::AppIdentity::from_bundle(std::env::current_exe().ok().as_deref())
+            .is_some()
+}
+
+/// This account's home from the account database, not `HOME`.
+#[cfg(unix)]
+fn account_home() -> Option<PathBuf> {
+    cmux_daemon_launch_core::runtime_scope::account_home().map(PathBuf::from)
 }
 
 /// The acpmux home of this process's app, by [`daemon_acpmux_home`]'s rule

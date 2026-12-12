@@ -1696,10 +1696,12 @@ snapshot (`snapshot: "<id>"`, with `after`) from the copy, so pages joined
 have no gap and no repeat whatever changes between them. Every such page
 carries `snapshot` and `page_tree_revision` (the daemon's `tree_revision` read
 before the copy); the first also carries `epoch` and `seq`, the
-`workspace-list-delta-v1` cursor of a read at or before the copy. The
+`workspace-list-delta-v1` cursor of the tree at the copy (read just before
+it). The
 daemon holds the last 4 snapshots: a connection's new one replaces the one it
-took before, and a snapshot is dropped after its last page or 180 s after its
-last page request. A snapshot is named by its id, not by its connection: a
+took before, and a snapshot is dropped 180 s after its last page request (its
+last page does not drop it: a client that asked several pages at once and lost
+its connection asks the ones it did not get again). A snapshot is named by its id, not by its connection: a
 page on any connection that names it is cut from it, so a client may read the
 pages on another connection than the one that took it, several requests at
 once (each `after` and `limit` its own rows), and go on from the next page on
@@ -1708,8 +1710,11 @@ daemon does not hold is `{snapshot_expired: true, workspaces: [], total: 0}`;
 read again from the first page. After the last page, `since` from the first page's cursor with
 `limit` set catches up with what changed after the copy; with `limit`, a
 cursor the ring cannot answer is `{since_stale: true, workspaces: [], epoch,
-seq}`, never the whole tree (a batch that changed more rows than the ring
-holds does this: keep the pages and read the list again), and the reply's
+seq}`, never the whole tree (keep the pages and read the list again). While a
+snapshot is held the ring keeps every change past its cursor, up to 65,536
+ids, so its catch-up is answered however much changed while its pages were
+read; `since_stale` is left for a cursor whose snapshot is gone, a held one
+past that bound, and a catch-up that would pass 2 MiB as one reply. The reply's
 `order` is the sidebar order the pages have, sent only when it is not the
 order of the pages that gave the cursor (without `limit` it stays the whole
 tree's session order). A connection that declared

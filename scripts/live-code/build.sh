@@ -85,8 +85,16 @@ if [[ -n "$prev_list" && "$list" == "$prev_list" ]]; then
   echo "live-code build: the CmuxNext symbols are unchanged; the first pass linked with their list, no second link" >&2
 else
   mkdir -p "$list_dir" && cp "$out/interposable.txt" "$list"
-  app="$(reload "$out/reload-2.log" "$@" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$list")"
-  [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload-2.log"
+  # The first pass's logged link alone, with the new list, then the app signed again as reload.sh signs it:
+  # about a minute. A second reload re-ran every target's script phases, signing and post-build steps, four
+  # to six minutes on a warm slot. No link in the log, or one that fails, still takes the second reload.
+  if python3 -I scripts/live-code/lib/relink.py "$log" "$bin" "$list" >&2 \
+    && /usr/bin/codesign --force --sign "${CMUX_DEV_SIGN_IDENTITY:--}" --timestamp=none --generate-entitlement-der "$app" >&2; then
+    echo "live-code build: linked again in place with the new list" >&2
+  else
+    app="$(reload "$out/reload-2.log" "$@" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$list")"
+    [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload-2.log"
+  fi
   printf '%s\n' "$list" > "$list_dir/live-code-interposable.path"
   t_relink=$((SECONDS - t)); t=$SECONDS
 fi

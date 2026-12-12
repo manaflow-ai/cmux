@@ -91,7 +91,8 @@ public final class CustomizeDoctorNotice {
         await untilWindow()
         guard isOn(), let binary = await cli() else { return }
         let environment = SettingsCustomizeLibrary.environment(ProcessInfo.processInfo.environment, settingsFile: settingsFile())
-        guard let result = try? await runCLI(binary, Self.arguments, environment), result.0 == 0,
+        let arguments = Self.arguments
+        guard let result = try? await awaitConcurrently({ try await runCLI(binary, arguments, environment) }), result.0 == 0,
               let answer = try? JSONValue.parse(result.1),
               let line = Self.announcement(answer, isOn: isOn()) else { return }
         present(line)

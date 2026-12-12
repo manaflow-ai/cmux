@@ -86,6 +86,7 @@ FAILED = (
     # the base already fails is a new failing item, never "the same red" (hq excuse-key-drops-identity, 2026-11-22).
     re.compile(r"^(?:FAIL|ERROR): (\S+ \([^)]+\)(?: .*\S)?)\s*$"),
     re.compile(r"^FAILED (\S+::\S+)"),  # pytest
+    re.compile(r"^not ok \d+ - (.+)$"),  # TAP
     # vitest's failure heading: ` FAIL  test/x.test.ts > <describe> > <test>` (backend/apps/api, workerd pool).
     re.compile(r"^\s*FAIL\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .+))$"),
     # go test: `--- FAIL: TestName (0.00s)`, a subtest indented under its parent (`    --- FAIL: TestName/case`).
@@ -194,7 +195,7 @@ ECHO_VALUE = re.compile(r"^  \S")
 GROUP_EDGE = re.compile(r"^##\[(?:group|endgroup)\]")
 # A line that says the job ran tests at all.
 RAN = re.compile(r"[◇✔✘] (?:Test|Suite) |Test Case '-\[|Test Suite '|^test \S+ \.\.\. |^running \d+ tests?$|"
-                 r"^Ran \d+ tests? in |^=+ (?:test session starts|FAILURES)|Executed \d+ tests?")
+                 r"^Ran \d+ tests? in |^=+ (?:test session starts|FAILURES)|Executed \d+ tests?|^not ok \d+ - ")
 
 SIGNAL = re.compile(r"(?i:exited with unexpected signal code (\d+)|died on signal (\d+)|exited with signal (?:code )?(\d+)|"
                     r"\(signal: (\d+)|terminated by signal (\d+)|signal (\d+) \(SIG[A-Z]+\))")
@@ -408,6 +409,31 @@ class Verdict:
         self.own, self.reasons, self.shared = own, reasons, list(shared)
         # A failing test the base fails too, here with offender units the base's message does not list: {name: units}.
         self.units_new = dict(units_new or {})
+
+
+# A step table line that ends the step being read: the next step's group or stop note, or the runner's verdict lines.
+STEP_TABLE_EDGE = re.compile(r"^##\[group\][\w.-]+$|^##\[notice\]step \S+ |^##\[error\]step \S+ |^##\[error\]Process completed")
+
+
+def fail_fast_stopped(lines: list[str]) -> set[int]:
+    """Indices of LINES inside a step table step that fail-fast stopped (STEP_STOPPED, then that step's group, up to
+    the next step's group or the runner's verdict lines). A run cut off there was stopped because another, blocking
+    step failed: that step is the job's red, judged by itself, so the cut-off run is no truncation of its own.
+    cmux#79578 at cd02ac5d (job 149534467850, 2026-12-10): ci-group-guards failed, fail-fast stopped
+    shell-guards-reading-changes inside tests/test_ci_r2_upload_python.sh's unittest run, and the job was refused as
+    "a unittest run printed no `Ran N tests` line" though every failure it named was a base red."""
+    inside, note, stopped = set(), None, False
+    for index, text in enumerate(lines):
+        if match := STEP_STOPPED.match(text):
+            note, stopped = match.group(1), False
+            continue
+        if match := STEP_GROUP.match(text):
+            stopped, note = match.group(1) == note, None
+        elif STEP_TABLE_EDGE.match(text):
+            stopped = False
+        if stopped:
+            inside.add(index)
+    return inside
 
 
 def echoed(lines: list[str]) -> set[int]:
@@ -1493,8 +1519,10 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
     if any(re.match(r"^=+ test session starts =+$", text) for text in lines[last_end + 1:]):
         result.truncated.append("a pytest session printed no closing summary")
     # Per invocation: unittest activity after the last `Ran N tests` line is a run that never ended.
+    # A run inside a step fail-fast stopped is the blocking step's red, not a cut-short run (fail_fast_stopped).
     last_ran = max((n for n, text in enumerate(lines) if re.match(r"^Ran \d+ tests? in ", text)), default=-1)
-    if any(UNITTEST_LINE.match(text) for text in lines[last_ran + 1:]):
+    stopped = fail_fast_stopped(lines)
+    if any(UNITTEST_LINE.match(text) for n, text in enumerate(lines[last_ran + 1:], last_ran + 1) if n not in stopped):
         result.truncated.append("a unittest run printed no `Ran N tests` line")
     running = sum(1 for text in lines if CARGO_RUNNING.match(text))
     if running > sum(1 for text in lines if text.startswith("test result: ")):

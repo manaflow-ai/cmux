@@ -1746,10 +1746,7 @@ fn plan_makes_a_personal_repository_sends_machine_through_the_platform() {
     assert_eq!(answer["repo"], json!("me/paint"));
     assert_eq!(
         asked.borrow().as_slice(),
-        [(
-            json!({"clientKey": Keys::of(&key).create, "repo": "me/paint", "environment": ENV}),
-            "token-1".to_string()
-        )]
+        [(json!({"clientKey": Keys::of(&key).create, "environment": ENV}), "token-1".to_string())]
     );
     // Pinned: the retry, before the App's list shows the machine, stays on it and asks the platform nothing.
     let retry =

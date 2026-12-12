@@ -84,15 +84,55 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # CI pool tokens minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS, secrets.CMUX_CI_POOL_KEYS):
+      # the job no longer leans on the key home's hourly CI_POOL_TOKEN_N refresh alone (2026-12-11 01:37Z-03:50Z it
+      # failed, every CI_POOL_TOKEN_N ran out and RC cmux-tui run 48672197751 fell back to a spent github.token).
+      # The refreshed secrets stay behind the minted tokens as the fallback. Neither step can fail the job.
+      - name: Check out the CI pool mint
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci-pool-mint
+          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .ci-pool-mint/scripts/ci
+      - name: Mint the CI pool's tokens
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","checks":"read","contents":"read","pull_requests":"read","statuses":"write"}'
+          GH_HTTP_DEADLINE_S: "45"
+        run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py || true
       - name: Resolve the PR's merge commit at the given head
         id: resolve
         env:
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha }}
           GH_TOKEN: ${{ github.token }}
           # Tried after the run token when it is refused (spent budget), as the status job's proof gate does.
-          TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          TOKENS: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
         run: python3 -I scripts/ci/ios_fast_dispatch.py resolve
 
   pipeline:
@@ -149,9 +189,25 @@ jobs:
             scripts/ci/deadline_http.py
             ci/steps.toml
             ci/steps.d/
-            ci/test-reads.txt
-            ci/shell-guard-reads.txt
+            scripts/ci/python_tests_reading_changes.py
+            scripts/ci/shell_guards_reading_changes.py
+            scripts/ci/focused_tests.py
+            tests/**/*.py
+            tests/**/*.sh
+            tests/**/*.bash
+            tests/test-execution.d/
+            scripts/tests/test_*.py
+            scripts/**/*.sh
+            scripts/**/*.bash
+            .github/workflows/ci-guards.yml
             .gitmodules
+            scripts/ci/app_ffi_pin.py
+            scripts/ci/cargo_affected.py
+            scripts/ci/cmux_next_route.py
+            scripts/ci/gh_expressions.py
+            scripts/ci/run_python_test_lane.py
+            scripts/ci/select_package_tests.py
+            scripts/ci/test_execution_registry.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # The cmux-bot App's own REST budget, as the land tier and fast-gates statuses post with: the job's

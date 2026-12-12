@@ -442,9 +442,14 @@ public final class SettingsModels {
         case "rename":
             guard let id = listedID(params), id != "claude-login",
                   let name = params["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !name.isEmpty, name.count <= 128 else { throw PageError.invalidParams("rename needs a listed route and a name") }
-            guard let instance = params["instance"], instance.stringValue != nil || (id == "codex-login" && instance == .null),
-                  connections.contains(where: { $0["id"]?.stringValue == id && $0["credentialInstance"] == instance }) else {
+                  !name.isEmpty, name.count <= 128,
+                  let listed = connections.first(where: { $0["id"]?.stringValue == id }) else {
+                throw PageError.invalidParams("rename needs a listed route and a name")
+            }
+            let allowsNullInstance = id == "codex-login" || listed["kind"]?.stringValue == "subscription"
+            let instance: JSONValue? = params["instance"] ?? (allowsNullInstance ? JSONValue.null : nil)
+            let validInstance = instance?.stringValue.map { !$0.isEmpty } == true || (allowsNullInstance && instance == .null)
+            guard let instance, validInstance, (listed["credentialInstance"] ?? JSONValue.null) == instance else {
                 throw PageError.invalidParams("rename needs the listed connection instance")
             }
             let expected = instance.stringValue.map { $0 as any Sendable } ?? NSNull()
@@ -452,11 +457,22 @@ public final class SettingsModels {
         case "checkAccess":
             return try await checkAccess(params)
         case "remove":
-            guard let id = listedID(params), let instance = params["instance"]?.stringValue,
-                  connections.contains(where: { $0["id"]?.stringValue == id && $0["credentialInstance"]?.stringValue == instance }) else {
+            guard let id = listedID(params), let listed = connections.first(where: { $0["id"]?.stringValue == id }) else {
                 throw PageError.invalidParams("remove needs the listed connection instance")
             }
-            try await mutate(.connectionsRemove, ["id": id, "instance": instance])
+            if let instance = params["instance"]?.stringValue, !instance.isEmpty {
+                guard listed["credentialInstance"]?.stringValue == instance else {
+                    throw PageError.invalidParams("remove needs the listed connection instance")
+                }
+                try await mutate(.connectionsRemove, ["id": id, "instance": instance])
+            } else {
+                guard listed["kind"]?.stringValue == "subscription",
+                      params["instance"] == nil || params["instance"] == .null,
+                      (listed["credentialInstance"] ?? JSONValue.null) == .null else {
+                    throw PageError.invalidParams("remove needs the listed connection instance")
+                }
+                try await mutate(.routeRemove, ["id": id])
+            }
         case "connectChatGPT":
             return try await connectChatGPT(id: params["id"]?.stringValue)
         case "cancelChatGPT":
@@ -466,7 +482,7 @@ public final class SettingsModels {
             let name = params["provider"]?.stringValue ?? "chatgpt"
             guard let provider = ModelDeviceProvider(rawValue: name),
                   id == nil || connections.contains(where: {
-                      $0["id"]?.stringValue == id && $0["kind"]?.stringValue == provider.connectionKind
+                      $0["id"]?.stringValue == id && provider.matches($0)
                   }) else { throw PageError.invalidParams("sign-in needs a matching subscription") }
             if case .showingChallenge(let challenge) = chatgptDevice,
                Double(challenge.expiresAt) <= Date.now.timeIntervalSince1970 {

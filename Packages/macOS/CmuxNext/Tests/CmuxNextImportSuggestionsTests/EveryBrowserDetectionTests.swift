@@ -249,6 +249,23 @@ struct EveryBrowserDetectionTests {
         #expect(acme.isFoundOnDisk)
     }
 
+    /// Google Chrome for Testing, the automation Chrome cmux's own tooling installs
+    /// (`cmux browser install-chromium`), is never listed: not by its registry row, and its folder
+    /// is not found again as an unknown Chromium app (Leo 2026-12-08: "agree import").
+    @Test func chromeForTestingIsNotListed() throws {
+        let home = try Home()
+        try home.chromium("\(Self.support)/Google/Chrome for Testing")
+        try home.chromium("\(Self.support)/Google/Chrome")
+        let found = Self.detect(home)
+        #expect(found.contains { $0.browser == .chrome })
+        #expect(!found.contains { $0.browser == .chromeForTesting })
+        #expect(!found.contains { $0.browser.displayName.localizedCaseInsensitiveContains("for Testing") })
+        let detector = BrowserSourceDetector(environment: ImportEnvironment(homeDirectory: home.url, locateApp: { _ in nil }))
+        #expect(!detector.candidates().contains(.chromeForTesting))
+        #expect(!ImportBrowser.offered.contains(.chromeForTesting))
+        #expect(ImportBrowser.allCases.contains(.chromeForTesting), "the registry keeps its row, so its folder stays known")
+    }
+
     /// cmux's own browser data is never offered as a source.
     @Test func cmuxOwnFoldersAreNotSources() throws {
         let home = try Home()

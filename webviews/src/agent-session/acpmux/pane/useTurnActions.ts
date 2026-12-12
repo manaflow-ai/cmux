@@ -20,6 +20,7 @@ import { takeBackSteer, takesSteersBack } from "../conversation/pendingSteerMode
 import type { QueuedMessageActionsValue } from "../conversation/QueuedMessageCard";
 import type { RetryModel } from "../conversation/retryModelSections";
 import { shapeThoughts } from "../conversation/thoughts";
+import type { TurnEndKeep } from "../conversation/turnEndKeep";
 import { oneRecap } from "../conversation/oneRecap";
 import { splitSilentTurnsFull } from "../conversation/silentTurns";
 import { commandSaid } from "../conversation/commandActions";
@@ -82,6 +83,8 @@ export interface TurnRowsShownDeps {
   chatPresentation: Presentation;
   /// Whether the shown chat's level draws thoughts (chatDetail.ts `showsThoughts`).
   chatThoughts: boolean;
+  /// Whether the shown child subagent draws thoughts (defaults to `chatThoughts`).
+  childThoughts?: boolean;
   /// Whether the level draws hook runs (chatDetail.ts `showsHooks`).
   chatHooks: boolean;
   childRows: AcpmuxRow[] | undefined;
@@ -103,6 +106,10 @@ export interface TurnRowsShownDeps {
   /// `letGo`: held Worked for folds the reader's click released (App.tsx `toggleActivity`); not held again.
   heldWorked: RefObject<Held & { letGo?: ReadonlySet<string> }>;
   heldWorkedClosing: RefObject<boolean>;
+  /// What a turn's end keeps on screen for a reader at the latest row (conversation/turnEndKeep.ts).
+  turnEndKeep?: RefObject<TurnEndKeep | null>;
+  /// The rows on screen now, following or not (VirtualTranscript `onScreenNow`).
+  transcriptOnScreen?: RefObject<(() => readonly string[] | null) | undefined>;
   /// Only the fields the memo's deps array names.
   snapshot: Pick<
     AcpmuxSnapshot,
@@ -188,7 +195,11 @@ export function shapeAhead(
   if (pastTurns.has(warmed.sessionId)) return [];
   // App.tsx `allSourceRows`/`sourceRows` of a non-working chat, thoughts per its level (chatDetail.ts `showsThoughts`).
   const detail = chatDetailOf(warmed.sessionId);
-  const all = shapeThoughts(oneRecap(withHookRuns([...warmed.rows], showsHooks(detail))), false, showsThoughts(detail));
+  const all = shapeThoughts(
+    oneRecap(withHookRuns([...warmed.rows], showsHooks(detail))),
+    false,
+    showsThoughts(detail, { family: warmed.family, harness: warmed.harness, model: warmed.model }),
+  );
   // Full split: `splitSilentTurns` keeps its last split for the shown chat's next snapshot; splitting this chat would evict it.
   const source = splitSilent ? splitSilentTurnsFull(all, false).rows : all;
   // As in `turnRowsShownFrom`: no started chat is known before it shows, so none is drawn.
@@ -239,6 +250,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   const {
     chatPresentation,
     chatThoughts,
+    childThoughts,
     chatHooks,
     childRows,
     sourceRows,
@@ -256,6 +268,8 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
     heldRuns,
     heldWorked,
     heldWorkedClosing,
+    turnEndKeep,
+    transcriptOnScreen,
     snapshot,
     messageBreaks,
     supersededReplyIds,
@@ -266,7 +280,10 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   } = deps;
   if (chatPresentation === "messages") return detailRows(childRows ?? sourceRows, "messages");
   if (childRows) {
-    return withoutAskedCalls(shapeThoughts(withHookRuns(childRows, chatHooks), false, chatThoughts), panelAsks);
+    return withoutAskedCalls(
+      shapeThoughts(withHookRuns(childRows, chatHooks), false, childThoughts ?? chatThoughts),
+      panelAsks,
+    );
   }
   const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
   // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.
@@ -339,9 +356,9 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
     if (heldFolds.current.session !== shownSessionId) heldFolds.current = { session: shownSessionId, keys: new Set() };
     // Open folds plus what a turn's end holds: the reader's held folds and a deferred Worked for.
     const heldOpen = () =>
-      heldWorked.current.keys.size === 0
+      heldWorked.current.keys.size === 0 && !turnEndKeep?.current?.folds.size
         ? heldFolds.current.keys
-        : new Set([...heldFolds.current.keys, ...heldWorked.current.keys]);
+        : new Set([...heldFolds.current.keys, ...heldWorked.current.keys, ...(turnEndKeep?.current?.folds ?? [])]);
     let turns = shape(withHeldFolds(folds, heldOpen()));
     const inView = ownChange ? null : transcriptInView.current?.();
     if (inView) {
@@ -366,6 +383,25 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
       if (back.length > 0) {
         heldRuns.current = { session: shownSessionId, keys: new Set([...heldRuns.current.keys, ...back]) };
         turns = shape(withHeldFolds(folds, heldOpen()));
+      }
+    }
+    // The reader at the latest row: a turn's end keeps open each fold it would close over rows on screen, until they are off it (conversation/turnEndKeep.ts). Scrolled up, the holds above do it.
+    const keep = turnEndKeep?.current;
+    if (keep?.takeEnded() && !inView && !ownChange) {
+      const screen = transcriptOnScreen?.current?.();
+      if (screen && screen.length > 0) {
+        const worked = new Set<string>();
+        const held = foldsToHold(rows, turns.rows, last?.turns.rows, turns.reusedRows, screen, folds, worked);
+        if (held.length > 0 || worked.size > 0) {
+          const drawn = new Set<string>();
+          for (let index = turns.reusedRows ?? 0; index < turns.rows.length; index += 1)
+            drawn.add(turns.rows[index]!.id);
+          keep.hold(
+            [...held, ...worked],
+            screen.filter((id) => !drawn.has(id)),
+          );
+          turns = shape(withHeldFolds(folds, heldOpen()));
+        }
       }
     }
     // A command the live line named but no longer names stays out of its run while the reader is scrolled up (turnEndHold.ts, cmux#33200).

@@ -102,6 +102,56 @@
         return items
     }
 
+    /// The items of `models` when they are `previous` (the models of the items handed out last, `last`, one item
+    /// each) with one run of at most `most` models put in: an insert of a few models (Cmd-N in a session of 1,500
+    /// workspaces). Only the inserted models are visited: they start their observation, every other item keeps its
+    /// place. nil: not such a splice (a remove, a reorder, a large change, a model with no item, an id listed twice);
+    /// the caller passes over the list (``items(for:id:refresh:)``), which places every item again whatever this left.
+    /// A remove (a workspace's close) keeps that full pass, as before, until the close path's change is decided.
+    public func splicedItems(_ models: [Model], previous: [Model], last: [Item], id: (Model) -> String,
+                             most: Int = 8) -> (items: [Item], changed: Bool)? {
+        guard listsEachIDOnce, last.count == previous.count else { return nil }
+        let shorter = min(models.count, previous.count)
+        var head = 0
+        while head < shorter, models[head] === previous[head] { head += 1 }
+        var tail = 0
+        while tail < shorter - head, models[models.count - 1 - tail] === previous[previous.count - 1 - tail] { tail += 1 }
+        let removed = previous[head..<(previous.count - tail)]
+        let inserted = models[head..<(models.count - tail)]
+        guard removed.isEmpty else { return nil } // a remove (a workspace's close) keeps the full pass
+        guard removed.count + inserted.count <= most else { return nil }
+        ObservationWork.visited(removed.count + inserted.count, "ObservedItems.list")
+        guard !removed.isEmpty || !inserted.isEmpty else { return (last, false) }
+        // Each removed model has its own watch; each inserted id is new to the list (or one of the removed).
+        let removedKeys = removed.map(id)
+        for (key, model) in zip(removedKeys, removed) {
+            guard let watch = watches[key], watch.model === model else { return nil }
+        }
+        let insertedKeys = inserted.map(id)
+        guard Set(insertedKeys).count == insertedKeys.count,
+              insertedKeys.allSatisfy({ watches[$0] == nil || removedKeys.contains($0) }) else { return nil }
+
+        for key in removedKeys { watches.removeValue(forKey: key)?.task.cancel() }
+        let shift = inserted.count - removed.count
+        if shift != 0 {
+            // The places after the run move; no model is visited (the watches hold their places).
+            for watch in watches.values where watch.position >= head + removed.count { watch.position += shift }
+        }
+        var items = last
+        var added: [Item] = []
+        for (offset, (key, model)) in zip(insertedKeys, inserted).enumerated() {
+            guard let item = start(model, key: key, position: head + offset) else {
+                // A model with no item has no place: pass over the list, which places every item again.
+                return nil
+            }
+            added.append(item)
+        }
+        let replaced = Array(last[head..<(head + removed.count)])
+        items.replaceSubrange(head..<(head + removed.count), with: added)
+        let changed = replaced.count != added.count || zip(replaced, added).contains { !same($0, $1) }
+        return (items, changed)
+    }
+
     public func cancelAll() {
         for watch in watches.values { watch.task.cancel() }
         watches = [:]

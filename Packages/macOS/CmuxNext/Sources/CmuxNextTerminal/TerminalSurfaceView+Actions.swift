@@ -25,7 +25,7 @@ extension TerminalSurfaceView {
             if let delegate = session.delegate {
                 delegate.terminalSessionDidRingBell(session)
             } else {
-                GhosttyRuntime.shared.bellSettings.ring()
+                GhosttyRuntime.shared.bellSettings.ring(on: GhosttyRuntime.shared.bellSounds)
             }
         case .openURL(let text):
             if let delegate = session.delegate {

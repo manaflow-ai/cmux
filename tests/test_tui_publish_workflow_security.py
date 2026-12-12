@@ -1706,7 +1706,7 @@ def test_cmux_next_daemon_tests_take_linux_and_the_mac_shadow_never_the_promote_
     assert daemon_cells == [
         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
-        "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || "
+        "github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || "
         "'cmux-linux' }}"
     ], daemon_cells
     assert "CI_OVERFLOW_LINUX" not in daemon_cells[0], daemon_cells

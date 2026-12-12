@@ -5532,6 +5532,9 @@ mod slim_host;
 #[path = "terminal_host_recovery/handoff_gap_path4.rs"]
 mod handoff_gap_path4;
 
+#[path = "terminal_host_recovery/handoff_delayed_request.rs"]
+mod handoff_delayed_request;
+
 /// Background service start with many live terminals (2026-10-20, Lawrence:
 /// "Why is starting a background service so slow?"; this Mac runs 471
 /// terminal hosts). A restarted daemon parks every client until its restore

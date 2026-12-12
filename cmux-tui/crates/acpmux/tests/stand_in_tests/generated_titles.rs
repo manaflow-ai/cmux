@@ -3,7 +3,6 @@
 //! its first user message, by the configured title command. The tests' command is a
 //! fake (`tests/fake_titler.py`): no test reaches a model.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

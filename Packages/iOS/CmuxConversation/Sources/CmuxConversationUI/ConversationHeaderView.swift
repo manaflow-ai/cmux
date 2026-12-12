@@ -60,6 +60,16 @@ final class ConversationHeaderView: UIView {
         }
     }
 
+    /// How far the header rises above its top safe area: under a host's navigation bar
+    /// (``ConversationHeaderPresentation/systemBar``) the bar's height, so the avatar sits on the
+    /// bar's row between its items, as it sat between the header's own circles.
+    var topLift: CGFloat = 0 {
+        didSet { if topLift != oldValue { setNeedsLayout() } }
+    }
+
+    /// The top the header lays out from: its safe area's, less ``topLift``.
+    private var layoutTop: CGFloat { max(0, safeAreaInsets.top - topLift) }
+
     /// Under the host's navigation bar (``ConversationHeaderPresentation/systemBar``) the bar's items
     /// are Back and the trailing control: the header's own glass circles go.
     private func applySystemBar() {
@@ -297,7 +307,7 @@ final class ConversationHeaderView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let top = safeAreaInsets.top
+        let top = layoutTop
         let margins = sideMargins
         let margin = margins.left
         let hasUnread = !unreadPill.isHidden
@@ -364,11 +374,11 @@ final class ConversationHeaderView: UIView {
     var isCompact: Bool { traitCollection.verticalSizeClass == .compact && traitCollection.userInterfaceIdiom == .phone }
 
     /// The header's height below the safe top: the 92 pt stack, or the
-    /// compact bar's bottom.
+    /// compact bar's bottom, from the top it lays out from (``topLift``).
     var heightBelowSafeTop: CGFloat {
-        guard isCompact else { return Self.contentHeight }
+        guard isCompact else { return layoutTop + Self.contentHeight - safeAreaInsets.top }
         let bar = ConversationHeaderGeometry.compactBarTop
-        return max(safeAreaInsets.top, bar) + ConversationHeaderGeometry.compactBarHeight - safeAreaInsets.top
+        return max(layoutTop, bar) + ConversationHeaderGeometry.compactBarHeight - safeAreaInsets.top
     }
 
     private var avatarShadowScale: CGFloat = 0
@@ -413,7 +423,7 @@ final class ConversationHeaderView: UIView {
         let maxName = max(0, groupCap - ConversationHeaderGeometry.compactAvatarSize - 24 - chevronSize.width)
         let nameSize = CGSize(width: min(nameLabel.bounds.width, maxName), height: ceil(nameLabel.font.lineHeight))
         let layout = ConversationHeaderGeometry.compactLayout(
-            width: bounds.width, safeTop: safeAreaInsets.top, nameSize: nameSize, chevronSize: chevronSize, centerX: centerX
+            width: bounds.width, safeTop: layoutTop, nameSize: nameSize, chevronSize: chevronSize, centerX: centerX
         )
         backGlass.frame.origin.y = layout.barTop
         trailingGlass.frame.origin.y = layout.barTop
