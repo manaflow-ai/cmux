@@ -232,6 +232,10 @@ on:
       - scripts/cmux-next/gen-instrument-tokens.py
       - tests/test_instrument_tokens.py
       - schemas/design-scale/design-scale.json
+      # web-bundle-key.py generator inputs (gen-github-refs-wasm.mjs, gen-design-scale.mjs).
+      - cmux-tui/crates/cmux-github-refs/**
+      - cmux-tui/rust-toolchain.toml
+      - schemas/design-roles/design-roles.json
       - schemas/surface-roles/surface-roles.json
       - schemas/layout-grid/layout-grid.json
       - schemas/layout-grid/settled-spacing.json
@@ -647,6 +651,10 @@ on:
       - scripts/cmux-next/gen-instrument-tokens.py
       - tests/test_instrument_tokens.py
       - schemas/design-scale/design-scale.json
+      # web-bundle-key.py generator inputs (gen-github-refs-wasm.mjs, gen-design-scale.mjs).
+      - cmux-tui/crates/cmux-github-refs/**
+      - cmux-tui/rust-toolchain.toml
+      - schemas/design-roles/design-roles.json
       - schemas/surface-roles/surface-roles.json
       - schemas/layout-grid/layout-grid.json
       - schemas/layout-grid/settled-spacing.json

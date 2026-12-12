@@ -75,6 +75,11 @@ on:
       - "schemas/type-scale/type-scale.json"
       # The design scale the shared tooltip tokens import (src/ui/tooltipTokens.ts).
       - "schemas/design-scale/design-scale.json"
+      # What the build's generators declare they read (`// web-bundle-inputs:`, web-bundle-key.py
+      # build_generators): the GitHub references wasm's crate and toolchain, the design roles.
+      - "cmux-tui/crates/cmux-github-refs/**"
+      - "cmux-tui/rust-toolchain.toml"
+      - "schemas/design-roles/design-roles.json"
       # The motion scale gen-design-scale.mjs reads (web-bundle-key.py INPUTS).
       - "schemas/motion-scale/motion-scale.json"
       # The theme slots the slot registry imports (src/slots/registry.ts).
@@ -193,7 +198,15 @@ jobs:
             /Resources/markdown-viewer/
             /release-notes/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
-            /cmux-tui/crates/*/spec/
+            # webviews' postinstall and build-web-bundles.sh build cmux-tui crate cmux-github-refs to wasm
+            # (gen-github-refs-wasm.mjs), and cargo loads every workspace member and path dependency
+            # (tests/test_ci_sparse_cargo_path_deps.py), so the build takes the cas job's cargo set.
+            /.github/actions/setup-cmux-tui-rust/
+            /.github/actions/runner-cargo-home/
+            /cmux-tui/
+            /workers/cmux-vm/cli/
+            /first-party-apps/cloud/server/
+            /.gitmodules
       # Every input the key hashes, followed until none is left out (an input outside the dirs above can import
       # another). source_key skips a file the worktree lacks, so a missing input would publish under a key no app
       # asks for: a run with one still left out fails here instead.
@@ -473,6 +486,13 @@ jobs:
           path: ${{ steps.compiler-cache.outputs.dir }}
           key: ${{ steps.compiler-cache.outputs.key }}
           restore-keys: ${{ steps.compiler-cache.outputs.seeds }}
+
+      # gen-github-refs-wasm.mjs builds cmux-tui crate cmux-github-refs for wasm32 (githubRefsStore.ts's wasm).
+      - name: Set up cmux-tui Rust for the GitHub references wasm
+        if: steps.key.outputs.published != 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          targets: wasm32-unknown-unknown
 
       - name: Build the web bundles
         if: steps.key.outputs.published != 'true'

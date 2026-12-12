@@ -15,6 +15,9 @@
 //   node scripts/pages/gen-strings.mjs --if-stale     # only pages whose inputs are newer (test preload)
 //   node scripts/pages/gen-strings.mjs --check        # fail when a written table differs
 //   node scripts/pages/gen-strings.mjs settings       # only the named pages
+// What it reads outside webviews/, which the web bundle key hashes and the publish job checks out
+// (scripts/cmux-next/web-bundle-key.py build_generators):
+// web-bundle-inputs: schemas/settings :(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";

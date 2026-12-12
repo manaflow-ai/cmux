@@ -9,6 +9,9 @@
 // it too, and test/preload.ts writes it before any test reads it.
 //
 //   node scripts/pages/gen-feature-tips.mjs [--check]
+// What it reads outside webviews/, which the web bundle key hashes and the publish job checks out
+// (scripts/cmux-next/web-bundle-key.py build_generators):
+// web-bundle-inputs: :(glob)release-notes/next/highlights/*.md
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
