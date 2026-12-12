@@ -79,7 +79,7 @@ jobs:
     # asking for 99% fewer minutes of ci time, period."
     # The fork pull request branch is never taken (this workflow is dispatch-only); it is the shape
     # tests/test_ci_repo_variable_defaults.py asks of every RUNNER_POOLS read, which has no literal fallback.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (inputs.setup == 'webviews' || inputs.setup == 'playwright') && inputs.runner == 'cmux-fleet-linux-x64' && 'cmux-linux' || contains(fromJSON('["cmux-linux","cmux-linux","cmux-linux"]'), inputs.runner) && inputs.runner || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-linux' }}  # frozen-label: RUNNER_POOLS.linux, ephemeral (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (inputs.setup == 'webviews' || inputs.setup == 'playwright') && inputs.runner == 'cmux-fleet-linux-x64' && 'cmux-linux' || contains(fromJSON('["cmux-linux"]'), inputs.runner) && inputs.runner || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-linux' }}  # frozen-label: RUNNER_POOLS.linux, ephemeral (#54437)
     timeout-minutes: 195
     defaults:
       run:
