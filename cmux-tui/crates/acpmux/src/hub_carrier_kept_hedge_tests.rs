@@ -2,7 +2,7 @@
 //! A dial on a kept circuit that hears nothing opens a fresh one beside it after `KEPT_HEDGE`,
 //! not after `ANSWER_SUSPECT`; one that hears anything (it is only slow) opens none.
 
-use super::hedge::KEPT_HEDGE;
+use super::hedge::{KEPT_HEDGE, RIDE_THROUGH, Ride, ride_through};
 use super::*;
 
 /// Counts Connect asks and refuses them: a fresh circuit's dial ends at its ticket.
@@ -359,4 +359,52 @@ async fn a_retired_circuit_with_no_stream_closes_at_once() {
     let old = kept_on(&carrier, "machine-b", far).await;
     old.retire();
     assert!(old.closed_within(Duration::from_secs(1)).await, "nothing rode it: closed");
+}
+
+/// A kept circuit quiet past the hedge that speaks again within `RIDE_THROUGH` rides through:
+/// the wait ends `Spoke` (it keeps its slot), not `Silent` (replaced).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_quiet_kept_circuit_that_speaks_again_rides_through() {
+    let tickets = Arc::new(NoConnect { asked: AtomicU64::new(0) });
+    let carrier = HubCarrier::new(tickets, [7u8; 32], timings());
+    let old = kept(&carrier, "quiet").await;
+    let asked = Instant::now();
+    let speaker = old.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(KEPT_HEDGE + Duration::from_millis(700)).await;
+        speaker.heard_at(Instant::now());
+    });
+    let open = std::future::pending::<()>();
+    tokio::pin!(open);
+    let ride = ride_through(&old, asked, open.as_mut()).await;
+    assert!(matches!(ride, Ride::Spoke), "a circuit that spoke again rode through");
+    assert!(asked.elapsed() < RIDE_THROUGH, "it rode through as soon as it spoke");
+}
+
+/// A kept circuit silent the whole way is replaced, at `RIDE_THROUGH`, not before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kept_circuit_silent_past_the_ride_through_is_replaced() {
+    let tickets = Arc::new(NoConnect { asked: AtomicU64::new(0) });
+    let carrier = HubCarrier::new(tickets, [7u8; 32], timings());
+    let old = kept(&carrier, "silent").await;
+    let asked = Instant::now();
+    let open = std::future::pending::<()>();
+    tokio::pin!(open);
+    let ride = ride_through(&old, asked, open.as_mut()).await;
+    assert!(matches!(ride, Ride::Silent), "a circuit that never spoke is replaced");
+    assert!(asked.elapsed() >= RIDE_THROUGH, "not before RIDE_THROUGH: {:?}", asked.elapsed());
+}
+
+/// An old circuit whose open ends while the fresh one waits settles at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kept_circuit_whose_open_ends_settles_the_ride_at_once() {
+    let tickets = Arc::new(NoConnect { asked: AtomicU64::new(0) });
+    let carrier = HubCarrier::new(tickets, [7u8; 32], timings());
+    let old = kept(&carrier, "ended").await;
+    let asked = Instant::now();
+    let open = std::future::ready(7u8);
+    tokio::pin!(open);
+    let ride = ride_through(&old, asked, open.as_mut()).await;
+    assert!(matches!(ride, Ride::Settled(7)), "the open's end settles the ride");
+    assert!(asked.elapsed() < Duration::from_millis(500));
 }

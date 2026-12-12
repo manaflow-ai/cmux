@@ -297,7 +297,8 @@ export function wallpaperTintOpacity(tokens: ThemeTokens): number {
   const window = tokens.windowBackground;
   const headroom = clamp((contrast(tokens.textPrimary, window) - MINIMUM_TEXT_CONTRAST) / 8);
   const bias = Math.min(Math.max((luminance(window) - 0.18) * 0.12, -0.03), 0.08);
-  const floor = tokens.isDark ? 0.62 : 0.56;
+  // A light theme lays a denser veil (ThemeTokens.lightWallpaperTintFloor, 0.56 before 2026-12-11).
+  const floor = tokens.isDark ? 0.62 : 0.68;
   return Math.min(Math.max(floor + (1 - headroom) * 0.1 + bias, 0.52), 0.76);
 }
 

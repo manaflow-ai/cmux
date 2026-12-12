@@ -115,8 +115,10 @@ def registration_blocks(text):
         if line.lstrip().startswith("#") or not re.search(r"\bmktemp\s+-d\b", line):
             continue
         last = max((i for i in range(index + 1, min(index + 16, len(lines))) if TRAP_LINE.match(lines[i])), default=None)
-        block = "\n".join(lines[index:last + 1]) if last is not None else ""
-        if "TERM" in block and "INT" in block:
+        # A kill-trap block by its trap lines alone: a TERM or INT elsewhere in it (a timeout helper's perl signal
+        # list, persona-walk.sh's to()) traps nothing.
+        traps = "\n".join(l for l in lines[index:last + 1] if TRAP_LINE.match(l)) if last is not None else ""
+        if "TERM" in traps and "INT" in traps:
             yield index + 1, "\n".join(lines[index:last + 1])
 
 
@@ -176,6 +178,11 @@ RUNTIME_FIXTURE_OK = 'out="$(mktemp -d)"\ntrap \'rm -rf -- "$out"\' EXIT\ntrap \
 HELPER_BLOCK = 'out="$(mktemp -d)"\ntrap \'measure_remove_scratch "$out"\' EXIT\ntrap \'exit 130\' INT\ntrap \'exit 143\' TERM\n'
 RUNTIME_FIXTURE_HELPER_OK = ". scripts/measure/app-at-commit.sh\n" + HELPER_BLOCK
 RUNTIME_FIXTURE_HELPER_UNSOURCED = HELPER_BLOCK
+# Only an EXIT trap, so no kill-trap block to run: the INT and TERM words are in a timeout helper's perl signal
+# list between the mktemp -d and the trap (persona-walk.sh's to()), not in a trap. A block is a kill-trap block by
+# its trap lines alone.
+EXIT_ONLY_WITH_SIGNAL_WORDS = ('out="$(mktemp -d)"\nto() { perl -e \'$SIG{$_}=sub{exit 142} for qw(INT TERM)\' "$@"; }\n'
+                               'trap \'rm -rf -- "$out"\' EXIT\n')
 
 
 def main():
@@ -192,6 +199,8 @@ def main():
         failed.append("runtime fixture that cleans up through a sourced helper failed: " + problem)
     if not runtime_failures("fixture-helper-unsourced", RUNTIME_FIXTURE_HELPER_UNSOURCED):
         failed.append("runtime fixture whose trap calls a helper it never sources did not fail")
+    if list(registration_blocks(EXIT_ONLY_WITH_SIGNAL_WORDS)):
+        failed.append("a block that traps only EXIT was run as a kill-trap block: INT and TERM outside its trap lines")
     scripts = sorted(p for p in MEASURE.rglob("*.sh") if "/tests/" not in p.as_posix())
     scripts += sorted(p for p in MEASURE.rglob("*.py") if "/tests/" not in p.as_posix())
     checked = 0

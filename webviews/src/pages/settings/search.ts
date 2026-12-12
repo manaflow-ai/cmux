@@ -588,7 +588,6 @@ const CUSTOM_ROW_KEYWORDS: Readonly<Record<Phase1CustomRowKey, readonly string[]
   ],
   "general.storage": ["storage", "disk", "cache", "worktrees", "archived workspaces"],
   "general.resetAll": ["reset", "factory defaults", "restore defaults"],
-  "updates.changelog": ["changelog", "release notes", "what's new"],
 };
 
 const PHASE1_CUSTOM_PLACES: readonly PagePlace[] = Object.entries(PHASE1_LAYOUT.pages).flatMap(([category, page]) =>

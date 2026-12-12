@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 import sys
@@ -18,6 +19,18 @@ INPUTS = ROOT / INPUTS_PATH
 # v2-legacy preserves the pre-docs v2 algorithm; v1 also hashes ghostty.
 # Consumers read v2, v2-legacy, then v1 so immutable old artifacts stay valid.
 KEY_VERSIONS = ("v1", "v2", "v2-legacy")
+# RFD 0275 (CI as a pure function of declared inputs plus the step definition): a pull request head's dispatch
+# builds the darwin targets only, a different step definition, so its tree has its own key. The key is a hash of
+# the full key and the variant, 40 hex like every key, so a full-key lookup can never reach a darwin-only tree.
+VARIANTS = ("full", "darwin-only")
+
+
+def variant_key(key: str, variant: str = "full") -> str:
+    if variant not in VARIANTS:
+        raise RuntimeError(f"unknown cmux-tui tree variant {variant!r}")
+    if variant == "full":
+        return key
+    return hashlib.sha1(f"cmux-tui-tree-variant-v1\n{variant}\n{key}\n".encode()).hexdigest()
 V1_ONLY_INPUTS = frozenset({("gitlink", "ghostty")})
 # In a partial clone a missing object is fetched from the promisor remote, one
 # fetch per lookup; a revision the checkout lacks pegged a Mac for 19 minutes
@@ -76,8 +89,10 @@ def inputs_text(revision: str) -> str:
             listed = subprocess.check_output(["git", "-C", str(ROOT), "ls-tree", revision, "--", INPUTS_PATH],
                                              text=True, stderr=subprocess.DEVNULL, env=GIT_ENV,
                                              timeout=GIT_TIMEOUT_SECONDS).split()
-        except subprocess.SubprocessError:
-            listed = []  # the tree itself is not readable: as before, the checkout's list
+        except subprocess.SubprocessError as error:
+            raise RuntimeError(f"cannot determine whether {revision} has its own {INPUTS_PATH}: {error}") from None
+        if listed and (len(listed) < 3 or listed[1] != "blob"):
+            raise RuntimeError(f"{revision}'s {INPUTS_PATH} is not a blob")
         if listed[1:2] == ["blob"]:
             # One blob from the promisor remote, fetched by its id (a blob has no history to pull, unlike a lazy
             # fetch, which runs the noop negotiator): the list this revision is keyed by.
@@ -266,12 +281,18 @@ def main() -> int:
             print(f"error: --version takes one of {', '.join(KEY_VERSIONS)}; see {REPAIR}", file=sys.stderr)
             return 2
         version, args = args[1], args[2:]
+    variant = "full"
+    if args[:1] == ["--variant"]:
+        if len(args) < 2 or args[1] not in VARIANTS:
+            print(f"error: --variant takes one of {', '.join(VARIANTS)}; see {REPAIR}", file=sys.stderr)
+            return 2
+        variant, args = args[1], args[2:]
     if len(args) > 1:
-        print(f"error: usage: {Path(sys.argv[0]).name} [key] [--version v1|v2|v2-legacy] [REV]; see {REPAIR}", file=sys.stderr)
+        print(f"error: usage: {Path(sys.argv[0]).name} [key] [--version v1|v2|v2-legacy] [--variant full|darwin-only] [REV]; see {REPAIR}", file=sys.stderr)
         return 2
     revision = args[0] if args else "HEAD"
     try:
-        print(tree_key(revision, version))
+        print(variant_key(tree_key(revision, version), variant))
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"error: could not compute cmux-tui tree key: {error}; see {REPAIR}", file=sys.stderr)
         return 1

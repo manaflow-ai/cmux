@@ -838,6 +838,7 @@ function TranscriptView({
   anchorNow,
   placeNow,
   inViewNow,
+  onScreenNow,
   onSeenRows,
   heldWorkedClosing,
   rowsAreCopy = false,
@@ -895,6 +896,9 @@ function TranscriptView({
   /// Ids of the rows in the reader's view now, or null while following the latest message (a turn's
   /// end keeps those rows open, conversation/turnEndHold.ts).
   inViewNow?: React.MutableRefObject<(() => readonly string[] | null) | undefined>;
+  /// Ids of the rows on screen now, with no overscan, following the latest message or not (a turn's
+  /// end keeps them in place for a followed reader too, conversation/turnEndKeep.ts).
+  onScreenNow?: React.MutableRefObject<(() => readonly string[] | null) | undefined>;
   /// The rows truly on screen, with no overscan, whenever the visible layout range changes.
   onSeenRows?: (rows: readonly AcpmuxRow[]) => void;
   /// Set by the pane when the next rows close a turn's Worked for held open while the reader was
@@ -6409,6 +6413,23 @@ function TranscriptView({
     });
     return () => fillRef(inViewNow, undefined);
   }, [inViewNow]);
+  useEffect(() => {
+    if (!onScreenNow) return;
+    fillRef(onScreenNow, () => {
+      const node = ref.current;
+      if (!node || node.clientHeight === 0) return null;
+      const { layout: placed, rows: shown } = latestLayout.current;
+      const view = visibleLayoutRange(placed, layoutScrollTop(node), node.clientHeight, 0);
+      // Only rows that take height: a row the live turn lays out with none (folded under its
+      // "Working for") is not on screen, and the end must not draw it as if the reader saw it.
+      const geometry = layoutGeometry(placed);
+      const ids: string[] = [];
+      for (let index = view.first; index < view.last; index += 1)
+        if (geometry.heightAt(index) > 0) ids.push(shown[index]!.id);
+      return ids;
+    });
+    return () => fillRef(onScreenNow, undefined);
+  }, [onScreenNow]);
   // The send's motion tokens, read in a quiet moment ahead of the send: read in its commit they each
   // recalculated page style (13.5 ms of a 99 ms Enter at 2,001 rows,
   // cmuxterm-hq docs/findings/2026-11-23-agent-pane-send-paint.md). motionTokens.ts keeps them per page and theme.

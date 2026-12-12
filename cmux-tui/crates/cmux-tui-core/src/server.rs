@@ -3084,11 +3084,10 @@ pub use listen::{
     connect_session_socket, prepare_socket_parent, remove_socket_start_lock, serve, serve_bound,
     serve_paused, socket_start_lock_path, verify_session_socket_directory,
 };
-mod listener_handed;
+pub(crate) mod listener_handed;
 mod restoring;
 #[cfg(unix)]
 mod takeover;
-pub(crate) use listener_handed::listener_handed;
 #[cfg(unix)]
 pub use takeover::TakeOver;
 mod terminal_admission;

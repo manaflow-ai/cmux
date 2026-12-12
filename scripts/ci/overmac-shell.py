@@ -59,6 +59,12 @@ def main(argv: list[str]) -> int:
     script = os.path.abspath(argv[0])
     if os.environ.get("CMUX_OVERMAC_EXEC") != "1":
         return direct(script)
+    # A host with no overmacd socket (a sched-mac-asker Mac that never ran overmacd) cannot lease anything: run the
+    # step directly, as a host without CMUX_OVERMAC_EXEC does, instead of failing "[Errno 2] No such file or
+    # directory" at the first step (cmux-next daemon tests, run 48460096199, 2026-12-10, ultra1-cv2).
+    if not os.path.exists(SOCKET):
+        print(f"overmac-shell: no overmacd socket at {SOCKET}; running the step directly", file=sys.stderr)
+        return direct(script)
 
     lease = None
     try:

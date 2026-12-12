@@ -131,6 +131,10 @@ pub use person_key::start_keyed;
 pub(crate) mod provision;
 pub(crate) mod runtime_stall;
 #[cfg(unix)]
+mod socket_probe;
+#[cfg(all(test, acpmux_tests_rest, unix))]
+mod socket_probe_tests;
+#[cfg(unix)]
 mod socket_rebind;
 mod stop_causes;
 mod stop_watchdog;
@@ -383,6 +387,19 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // Record the held home before any startup write, and start its watcher immediately. The
     // watcher marks a replacement before the later startup and shutdown paths can write there.
     crate::config::hold_home();
+    // A start that gave it no output (stdout and stderr on /dev/null) writes `daemon.log` anyway,
+    // then the cap below holds for it too (`log_cap.rs`).
+    #[cfg(unix)]
+    match log_cap::adopt_discarded_output(
+        &home().join("daemon.log"),
+        &[libc::STDOUT_FILENO, libc::STDERR_FILENO],
+    ) {
+        Ok(true) => tracing::warn!(
+            "this daemon was started with its output discarded: it writes daemon.log"
+        ),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("daemon.log could not take this daemon's discarded output: {e:#}"),
+    }
     // Its output file stays bounded: past the cap, this run starts a new one (`log_cap.rs`).
     #[cfg(unix)]
     match log_cap::rotate_at_start(&home().join("daemon.log"), log_cap::CAP) {
@@ -826,7 +843,10 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         crate::subscription_store::migrate_legacy(&subscription_home);
     }));
     // Serve before reading session metadata or logs. Exact-id chat reads load on demand.
-    let hub = Hub::new_loading_with_wireguard(config, store, mailbox, wireguard.clone());
+    let hub = {
+        let _phase = gauges.phase("hub construct");
+        Hub::new_loading_with_wireguard(config, store, mailbox, wireguard.clone())
+    };
     #[cfg(unix)]
     hung_holder::step("hub");
     #[cfg(unix)]
@@ -1015,8 +1035,10 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // again, never exits (`daemon/persist_retry.rs`).
     let pid_retry = {
         let (path, pid) = (home().join("daemon.pid"), std::process::id().to_string());
+        // Atomic, not synced: every launch writes it again, and it only explains a dropped
+        // connection while this daemon runs.
         persist_retry::write_or_retry("daemon.pid", move || {
-            crate::config::write_atomic(&path, pid.as_bytes())
+            crate::config::write_atomic_unsynced(&path, pid.as_bytes())
         })
     };
     // The listener's token is on the hub before the unix socket serves, so a
@@ -1089,6 +1111,13 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     #[cfg(unix)]
     let unix =
         tokio::spawn(socket_rebind::serve(hub.clone(), unix_listener, rebound_rx, v2.clone()));
+    // A socket that drops slow senders is bound again (`daemon/socket_probe.rs`). The hub's scope
+    // owns the task (its close cancels and joins it); it still ends with this function.
+    #[cfg(unix)]
+    let socket_probe_task =
+        hub.scope.spawn_until_cancelled("socket probe", socket_probe::watch(socket_path()));
+    #[cfg(unix)]
+    let _socket_probe = AbortOnDrop(socket_probe_task.abort_handle());
     // The connections the previous daemon had accepted and handed over (`server/conn_handover.rs`):
     // served as the ones accepted above.
     #[cfg(unix)]
@@ -1371,11 +1400,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                 // handoff: a stopped service causes one immediate retry, then normal backoff.
                 _ = next_signal(term.as_mut()) => {
                     term_backstop::test_hold_unread();
-                    let from = term_sender::settled().await.map(term_sender::describe);
-                    match &from {
-                        Some(from) => tracing::warn!("stopping: SIGTERM from {from} (a restart handoff)"),
-                        None => tracing::warn!("stopping: SIGTERM (a restart handoff)"),
-                    }
+                    let Some(from) = term_sender::accept_daemon_term().await else { continue };
+                    let suffix = from.as_deref().map(|s| format!(" from {s}")).unwrap_or_default();
+                    tracing::warn!("stopping: SIGTERM{suffix} (a restart handoff)");
                     supervision::stopping(cmux_supervise_core::StopCause::Intentional(format!(
                         "SIGTERM from {}",
                         from.as_deref().unwrap_or("an unknown sender")
@@ -1709,6 +1736,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         retry.abort();
         let _ = tokio::time::timeout_at(shutdown_deadline, retry).await;
     }
+    let release_started = tokio::time::Instant::now();
     recheck_home();
     if !crate::config::home_lost() {
         // The same pid serves on after an exec in place: its pid file and owner record stay (the
@@ -1749,6 +1777,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         tokio::task::spawn_blocking(cmux_usage_patterns::flush),
     )
     .await;
+    let release_took = release_started.elapsed();
     let _ = cleanup_done.send(());
     // The CLI exits the process once this returns, which would end a writer mid-write and lose
     // what it had yet to write (recent transcript, metadata, ledger and audit lines). So the
@@ -1763,11 +1792,12 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // Where the handover's dark time went (the successor binds once the lock goes, right here).
     let took = shutdown_started.elapsed();
     let phases = format!(
-        "shutdown took {} ms: cleanup {} ms, agents {} ms, persistence and release {} ms",
+        "shutdown took {} ms: cleanup {} ms, agents {} ms, persistence and release {} ms (release {} ms)",
         took.as_millis(),
         cleanup_took.as_millis(),
         sessions_took.as_millis(),
         persistence_started.elapsed().as_millis(),
+        release_took.as_millis(),
     );
     if took > shutdown_budget(hub.ends_agents_at_shutdown()) {
         tracing::warn!("{phases}");

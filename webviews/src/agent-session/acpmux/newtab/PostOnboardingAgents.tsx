@@ -130,11 +130,28 @@ export function PostOnboardingAgents({
     };
   }, [callNative, idsToCheck, checks]);
 
+  // A failed model probe (`probeFailed`) does not stop an installed, signed-in CLI from running;
+  // strip probe-only `unavailable` so a transient model probe hiccup never demotes Ready to Connect.
+  const effectiveCatalog = useMemo<PickerCatalog>(() => {
+    if (!catalog.harnesses.some((entry) => entry.probeFailed && entry.unavailable)) return catalog;
+    return {
+      ...catalog,
+      harnesses: catalog.harnesses.map((entry) => {
+        if (!entry.probeFailed || !entry.unavailable) return entry;
+        const { unavailable: _ignored, ...rest } = entry;
+        return rest;
+      }),
+    };
+  }, [catalog]);
+
   const allRows = useMemo(
-    () => harnessRows(catalog, acpmux, effectiveHealth, checking),
-    [acpmux, catalog, checking, effectiveHealth],
+    () => harnessRows(effectiveCatalog, acpmux, effectiveHealth, checking),
+    [acpmux, checking, effectiveCatalog, effectiveHealth],
   );
-  const rows = useMemo(() => selectPostOnboardingRows(allRows, checking), [allRows, checking]);
+  const rows = useMemo(
+    () => selectPostOnboardingRows(allRows, checking, effectiveHealth),
+    [allRows, checking, effectiveHealth],
+  );
 
   const waiting = Object.keys(progress)
     .filter((harness) => progress[harness]?.kind === "waiting")

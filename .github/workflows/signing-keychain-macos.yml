@@ -54,11 +54,12 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: signing-keychain-macos
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # The triggers above are wide for bash32-syntax (any scripts/ci change can
   # break macOS /bin/bash 3.2), and that job runs on Linux. The real import
@@ -158,10 +159,19 @@ jobs:
       contents: read
     needs: ci-infra-overlay
     steps:
+      # Only what this job reads: every tracked *.sh (check-bash32-parse.sh --every lists them with git ls-files and
+      # fails on any that is not on disk, so a pattern that missed one is red, never a silent pass) and scripts/ci (the
+      # parser build and the checker). A sparse checkout is blobless: about 3k of the tree's 86k files come down.
+      # Leo, 2026-12-10: "reducing all downloads where possible".
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            *.sh
+            /scripts/ci/
+            /.gitmodules
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

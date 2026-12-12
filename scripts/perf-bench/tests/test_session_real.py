@@ -17,6 +17,7 @@ START = "Tue Nov 10 10:00:00 2026"
 TAG = "chrome-parity-v2"
 APP = "/Users/me/perf-lead/apps/cmux DEV chrome-parity-v2.app"
 ID = "com.cmuxterm.app.debug.chrome-parity-v2"
+HD = "/tmp/cmux-hd-501"  # the holder socket folder of uid 501
 
 
 def table(*rows):
@@ -498,8 +499,8 @@ class Counts(unittest.TestCase):
             (32, 1, f"/bin/zsh -c echo cmux-app-{TAG} "),                                        # the words in another command
             (33, 1, f"/x/cmux-tui __terminal-host --owner com.cmuxterm.app.debug.other:other@999"),
             # A holder after its daemon: its mark names the app and tag, no daemon pid (holder_owner_args).
-            (40, 1, f"cmux-holder --socket /tmp/cmux-hd-501/ab.sock --owner {ID}:{TAG}"),
-            (41, 1, "cmux-holder --socket /tmp/cmux-hd-501/cd.sock --owner com.cmuxterm.app.debug.other:other"))
+            (40, 1, f"cmux-holder --socket {HD}/ab.sock --owner {ID}:{TAG}"),
+            (41, 1, f"cmux-holder --socket {HD}/cd.sock --owner com.cmuxterm.app.debug.other:other"))
         self.assertEqual(sorted(m.tag_processes(TAG, rows)), [20, 21, 22, 40])
         self.assertEqual(sorted(m.tag_processes(TAG, rows, exclude={20})), [21, 22, 40])
 
@@ -507,7 +508,7 @@ class Counts(unittest.TestCase):
         rows = table(
             (21, 50, f"cmux-tui __terminal-host --owner {ID}:{TAG}@50"),
             (22, 1, f"cmux-tui __terminal-host --owner {ID}:{TAG}@51"),
-            (40, 50, f"cmux-holder --socket /tmp/cmux-hd-501/ab.sock --owner {ID}:{TAG}"))
+            (40, 50, f"cmux-holder --socket {HD}/ab.sock --owner {ID}:{TAG}"))
         self.assertEqual(m.hosts_of(50, rows), [21])
 
     def test_a_dev_bundle_id_is_one_with_a_tag_not_one_with_the_letters_debug(self):

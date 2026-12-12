@@ -259,7 +259,7 @@ def document(source: str | Path) -> dict[str, Any]:
 
 
 # RFD 0284 step 2: each workflow's ci-infra-overlay job (a bare call of ci-infra-overlay.yml, the one holder of
-# CI_INFRA_READ_TOKEN) and the steps that lay its upload over a checkout. tests/test_ci_infra_overlay_steps.py guards
+# CI_INFRA_DEPLOY_KEY, a read-only deploy key) and the steps that lay its upload over a checkout. tests/test_ci_infra_overlay_steps.py guards
 # both; a guard of a job's own shape or secrets reads the workflow without them.
 CI_INFRA_OVERLAY_JOB = "ci-infra-overlay"
 CI_INFRA_LAY_STEP = "Lay ci-stable scripts/ci (RFD 0284)"
@@ -369,6 +369,37 @@ def holds_secret(job: Mapping[str, Any]) -> bool:
     """A job holds secrets if it reads any secret in any form, passes them all on with
     `secrets: inherit`, or runs under a deployment environment, which carries its own secrets."""
     return bool(secret_names(job)) or environment_spec(job) is not None
+
+
+# The generated ci-stable overlay step (`- &ci-infra-scripts`, cmux-infra cmux/live_ref_steps.py; cmux#78727,
+# cmux#78732) follows every warm checkout and lays cmux-infra's scripts/ci over it. Since cmux#79189 it reads no
+# secret (the ci-infra-overlay job fetches with the deploy key and hands the tree over), so a guard about a job's own steps (their order, the last one before X, which secrets the
+# job's work reads) reads them without it. tests/test_nightly_overlay_after_warm_checkout.py pins where it goes.
+CI_STABLE_OVERLAY_NAME = "Run cmux-infra's CI scripts at ci-stable"
+CI_STABLE_OVERLAY_SECRETS: frozenset[str] = frozenset()
+
+
+def is_ci_stable_overlay(step: Any) -> bool:
+    return isinstance(step, Mapping) and str(step.get("name", "")).startswith(CI_STABLE_OVERLAY_NAME)
+
+
+def without_ci_stable_overlay(steps: Any) -> list[Any]:
+    """A job's steps without the ci-stable overlay. Each dropped one must read exactly CI_STABLE_OVERLAY_SECRETS
+    (none), so a secret added to the overlay is never hidden from a guard."""
+    kept = []
+    for step in steps or []:
+        if is_ci_stable_overlay(step):
+            found = secret_names(step)
+            if found != CI_STABLE_OVERLAY_SECRETS:
+                raise AssertionError(f"the ci-stable overlay reads {sorted(found)}, not {sorted(CI_STABLE_OVERLAY_SECRETS)}")
+            continue
+        kept.append(step)
+    return kept
+
+
+def job_without_ci_stable_overlay(job: Mapping[str, Any]) -> Job:
+    """copy_job of `job` with the overlay steps dropped (see without_ci_stable_overlay)."""
+    return copy_job(job, {"steps": without_ci_stable_overlay(job.get("steps"))})
 
 
 def runs_on(job: Mapping[str, Any]) -> str:

@@ -35,6 +35,7 @@ still refused at that bound moves to the next token, and after the last it is a 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import importlib.util
 import os
@@ -47,6 +48,8 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("artifact_download", Path(__file__).with_name("download-run-artifact.py"))
 download = importlib.util.module_from_spec(spec)
@@ -61,6 +64,7 @@ INPUT_FILES = ("scripts/build-ghostty-cli-helper.sh", "scripts/ghostty-zig-versi
 TRUSTED_BRANCHES = {"main", "nightly-next"}
 TRUSTED_EVENTS = {"push", "workflow_dispatch", "schedule"}
 MAX_CANDIDATES = 15
+FIND_BATCH_SIZE = 4
 SHA = re.compile(r"[0-9a-f]{40}")
 CPU = {0x0100000C: "arm64", 0x01000007: "x86_64"}
 
@@ -83,9 +87,9 @@ def git_tree_ids(sha: str) -> dict[str, tuple[str, str]] | None:
         listed = ls_tree()
         if listed.returncode != 0:
             # --depth=1 only in a checkout that is already shallow (tests/test_ci_no_shallow_dev_fetch.py).
-            shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"],
+            shallow = run_bounded(["git", "rev-parse", "--is-shallow-repository"],
                                      capture_output=True, text=True, timeout=30).stdout.strip() == "true"
-            subprocess.run(["git", "fetch", "--quiet", "--no-tags", *(["--depth=1"] if shallow else []),
+            run_bounded(["git", "fetch", "--quiet", "--no-tags", *(["--depth=1"] if shallow else []),
                             "--filter=blob:none", "origin", sha],
                            capture_output=True, text=True, timeout=120)
             listed = ls_tree()
@@ -208,37 +212,90 @@ def producer_build_sha(artifact: dict, jobs: list[dict], read_log) -> str | None
     return None
 
 
+def _candidate_branch_allowed(artifact: dict) -> bool:
+    workflow_run = artifact.get("workflow_run")
+    if workflow_run is None:
+        return True
+    if not isinstance(workflow_run, dict):
+        return False
+    branch = workflow_run.get("head_branch")
+    if branch is None or branch == "":
+        return True
+    return isinstance(branch, str) and branch in TRUSTED_BRANCHES
+
+
 def candidates(repo: str, token: str) -> list[dict]:
     listed = download.api_json(f"/repos/{repo}/actions/artifacts?name={ARTIFACT}&per_page=50", token)
     usable = [a for a in listed.get("artifacts", []) if a.get("name") == ARTIFACT and not a.get("expired") and
-              re.fullmatch(r"sha256:[0-9a-f]{64}", a.get("digest") or "")]
+              re.fullmatch(r"sha256:[0-9a-f]{64}", a.get("digest") or "") and _candidate_branch_allowed(a)]
     return sorted(usable, key=lambda a: a.get("created_at", ""), reverse=True)[:MAX_CANDIDATES]
+
+
+def _load_trusted_run_jobs(repo: str, run_id: int, token: str) -> list[dict] | None:
+    run = download.api_json(f"/repos/{repo}/actions/runs/{run_id}", token)
+    if not trusted_run(run, repo):
+        return None
+    jobs = []
+    for page in range(1, 4):
+        listed = download.api_json(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}", token)
+        jobs += listed.get("jobs", [])
+        if len(jobs) >= listed.get("total_count", 0):
+            break
+    return jobs
+
+
+def _artifact_run_id(artifact: dict) -> int | None:
+    workflow_run = artifact.get("workflow_run")
+    if not isinstance(workflow_run, dict):
+        return None
+    return workflow_run.get("id") or None
 
 
 def find(repo: str, build_sha: str, token: str, accept) -> tuple[str, dict | None, str]:
     """The newest trusted helper with this build's inputs that accept() takes."""
     key = input_key(repo, build_sha, token)
     keys = {build_sha: key}
-    for artifact in candidates(repo, token):
-        run_id = artifact.get("workflow_run", {}).get("id")
-        if not run_id:
-            continue
-        run = download.api_json(f"/repos/{repo}/actions/runs/{run_id}", token)
-        if not trusted_run(run, repo):
-            continue
-        jobs = []
-        for page in range(1, 4):
-            listed = download.api_json(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}", token)
-            jobs += listed.get("jobs", [])
-            if len(jobs) >= listed.get("total_count", 0):
-                break
-        sha = producer_build_sha(artifact, jobs, lambda job_id: job_log(repo, job_id, token))
-        if sha is None:
-            continue
-        if sha not in keys:
-            keys[sha] = input_key(repo, sha, token)
-        if keys[sha] == key and accept(artifact):
-            return key, artifact, sha
+    run_jobs: dict[int, list[dict] | None] = {}
+    items = candidates(repo, token)
+    batch_size = max(1, FIND_BATCH_SIZE)
+    for start in range(0, len(items), batch_size):
+        batch = items[start:start + batch_size]
+        need: list[int] = []
+        for artifact in batch:
+            run_id = _artifact_run_id(artifact)
+            if run_id and run_id not in run_jobs and run_id not in need:
+                need.append(run_id)
+        errors: dict[int, BaseException] = {}
+        if len(need) == 1:
+            rid = need[0]
+            try:
+                run_jobs[rid] = _load_trusted_run_jobs(repo, rid, token)
+            except (Exception, SystemExit) as exc:  # noqa: BLE001 - evaluate earlier cached candidates first
+                errors[rid] = exc
+        elif len(need) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(need)) as pool:
+                futures = {rid: pool.submit(_load_trusted_run_jobs, repo, rid, token) for rid in need}
+                for rid, fut in futures.items():
+                    try:
+                        run_jobs[rid] = fut.result()
+                    except (Exception, SystemExit) as exc:  # noqa: BLE001 - re-raise in newest-first order below
+                        errors[rid] = exc
+        for artifact in batch:
+            run_id = _artifact_run_id(artifact)
+            if not run_id:
+                continue
+            if run_id in errors:
+                raise errors[run_id]
+            jobs = run_jobs.get(run_id)
+            if jobs is None:
+                continue
+            sha = producer_build_sha(artifact, jobs, lambda job_id: job_log(repo, job_id, token))
+            if sha is None:
+                continue
+            if sha not in keys:
+                keys[sha] = input_key(repo, sha, token)
+            if keys[sha] == key and accept(artifact):
+                return key, artifact, sha
     return key, None, ""
 
 

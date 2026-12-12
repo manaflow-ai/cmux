@@ -20,7 +20,7 @@ import { Icon } from "../icons";
 import { managedOf, valueOf } from "../store";
 import { locale, text } from "../strings";
 import { parseThemeSpec, themeFor } from "../themeSpec";
-import { PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
+import { PHASE1_SUMMARIES, PHASE1_TITLES, phase1SectionVisible, type Phase1ConditionalSpec } from "../phase1Overhaul";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
 import { SettingRow } from "./SettingRow";
 import type { ArrangedGroup } from "../rowLevels";
@@ -45,6 +45,21 @@ let drewFirstCategory = false;
 
 /** The next category drawn draws whole, as the first does: a language change draws the shown
  * category again (SettingsPage), and a page cut to 24 rows would shorten under its scroll offset. */
+/** A card drawn only while its parent setting has the value `spec` names (Developer > Internal, only
+ * with Internal Developer Mode on); a link or search hit to one of its rows still shows it. */
+function VisibleWhen({
+  spec,
+  focused,
+  children,
+}: {
+  spec: Phase1ConditionalSpec;
+  focused: boolean;
+  children: ReactNode;
+}) {
+  const value = useSettingsSelector((state) => valueOf(state, spec.parent));
+  return focused || phase1SectionVisible(spec, value) ? children : null;
+}
+
 export function drawNextCategoryWhole(): void {
   drewFirstCategory = false;
 }
@@ -124,7 +139,7 @@ export function GroupList({
     const proposed = group as ArrangedGroup;
     const title = proposed.untitled ? "" : shownGroupTitle(text(group.title), pageTitle);
     const help = groupHelp?.[group.key];
-    return (
+    const section = (
       <section className="group" key={group.key} data-group={group.key}>
         <div>
           {title && (help ? <GroupHeader title={title} help={help} /> : <h3 className="group-title">{title}</h3>)}
@@ -168,6 +183,16 @@ export function GroupList({
           </div>
         </div>
       </section>
+    );
+    if (!proposed.visibleWhen) return section;
+    return (
+      <VisibleWhen
+        key={group.key}
+        spec={proposed.visibleWhen}
+        focused={focus !== null && group.rows.some((row) => row.key === focus)}
+      >
+        {section}
+      </VisibleWhen>
     );
   });
 }

@@ -140,7 +140,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
-        Command::Kill { session, purge, now, condition, close } => {
+        Command::Kill { session, purge, now, all_hosts, condition, close } => {
             let client = connect(true).await?;
             // An older daemon would ignore the condition and stop a busy session.
             if condition.if_idle && !client.daemon_lists(crate::hub::stop_if_idle::FEATURE) {
@@ -153,6 +153,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 .into());
             }
             let id = crate::resolve::control_id(&client, &session).await?;
+            if purge && !all_hosts {
+                crate::resolve::refuse_shared_purge(&client, &session, &id).await?;
+            }
             let mut params = json!({"sessionId": id, "purge": purge});
             // A delete keeps the chat 7 days, restorable, unless `--now` (`hub/soft_delete.rs`).
             // An older daemon ignores `grace` and deletes at once; the line below says which.
@@ -792,30 +795,23 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             answer_permission(&session, None, Answer::Deny, json_out).await
         }
         Command::Answer { session, answer } => answer_question(&session, &answer, json_out).await,
-        Command::Place { session, on, reason, wait } => {
+        Command::Place { session, on, reason: _, wait: _ } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
-            let mut p = json!({"sessionId": id, "on": on});
-            if let Some(r) = reason {
-                p["reason"] = json!(r);
-            }
-            if wait {
-                p["wait"] = json!(true);
-            }
-            let v = client.request(method::MUX_CHAT_MOVE, p).await?;
+            let Some(place) = crate::chat_place::Place::parse(&on) else {
+                anyhow::bail!("--on takes local or cloud, not {on}");
+            };
+            // The move answers once the chat has landed, so `--wait` is what it always does.
+            let v = crate::chat_place::move_now(&id, place).await;
             if json_out {
                 print_json(&v);
-            } else {
-                let to = v["to"].as_str().unwrap_or("?");
-                match v["status"].as_str() {
-                    Some("moved") => println!("moved {id} to {to}"),
-                    Some("moving") => println!("moving {id} to {to}"),
-                    Some("already") => println!("{id} already runs {to}"),
-                    Some("failed") => {
-                        println!("not moved: {}", v["error"].as_str().unwrap_or_default())
-                    }
-                    _ => println!("not moved: {v}"),
-                }
+            }
+            let to = v["to"].as_str().unwrap_or("?");
+            if v["status"] != "moved" {
+                anyhow::bail!("not moved to {to}: {}", v["error"].as_str().unwrap_or_default());
+            }
+            if !json_out {
+                println!("moved {id} to {to}");
             }
             Ok(())
         }

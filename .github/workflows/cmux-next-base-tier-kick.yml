@@ -42,7 +42,7 @@ jobs:
     with:
       name: cmux-next-base-tier-kick
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   kick:
     if: github.repository == 'manaflow-ai/cmux' && format('{0}', vars.CMUX_NEXT_BASE_TIER_COALESCE) != '0'
@@ -51,7 +51,7 @@ jobs:
     # dispatch. It reads the reconciled Linux pool (runner_pools.py keeps it on a
     # live small member), never a fixed Blacksmith size that can stall; the fork
     # routes in front of it never reach the pool read.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The one wait (at most the 15-minute window) plus the listing and the dispatch.
     timeout-minutes: 20
     # github.token only checks out; the API calls use the cmux-bot token minted below.
@@ -74,6 +74,7 @@ jobs:
             scripts/ci/gh_pages.py
             .gitmodules
             scripts/ci/github_refusal.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       # The kick lists runs and their jobs, dispatches cmux-next.yml and cancels superseded base tier

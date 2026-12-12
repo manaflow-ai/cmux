@@ -6,8 +6,9 @@
 //! `agy acp` answers ACP `session/cancel` with `ForceStopCascadeTree`: the chat's conversation and
 //! every subagent under it are cancelled, their background tasks killed. Its log says so, one line
 //! per conversation: "Cancel requested for cascade <id> (kill_background_tasks=true)". So a Stop,
-//! and a Send now (which stops the running turn), each meant for the main agent's turn, also
-//! ended every subagent it had started (a probe with a real agy: a subagent's heartbeat file
+//! a Send now (which stops the running turn) and acpmux's own end of a turn it reads as stalled
+//! (`stalled_turn.rs`: agy waiting on its subagents sends nothing), each meant for the main
+//! agent's turn, also ended every subagent it had started (a probe with a real agy: a subagent's heartbeat file
 //! stopped growing at the cancel).
 //!
 //! The language server inside the same `agy` process also takes `CancelCascadeInvocation` for one
@@ -45,19 +46,17 @@ impl Hub {
     /// For an Antigravity chat's agent: cancel only its main conversation `sid`, sparing its
     /// subagents and background commands. True when agy took it; false for any other harness, and
     /// when it could not be reached, so the caller sends `session/cancel` as before.
+    /// No `self`: the stalled-turn end calls it from a task it spawned (`stalled_turn.rs`).
     pub(in crate::hub) async fn cancel_main_only(
-        &self,
         session: &Session,
         child: &ChildAgent,
         sid: &str,
     ) -> bool {
-        if child.translator.is_some()
-            || !session.read_meta(super::super::stream::is_antigravity_meta)
-        {
+        if child.translator.is_some() || !Self::may_stop_main_only(session) {
             return false;
         }
         let Some(pid) = child.pid else { return false };
-        let logs = crate::adopt::HarnessHomes::from_env().antigravity.join("log");
+        let logs = agy_logs();
         match tokio::time::timeout(MAIN_ONLY_BUDGET, cancel_one(logs, pid, sid)).await {
             Ok(Ok(port)) => {
                 tracing::info!(session = %session.id, port, "antigravity: stopped the main agent only; its subagents run on");
@@ -74,6 +73,29 @@ impl Hub {
         }
     }
 }
+
+impl Hub {
+    /// Whether `session` is an Antigravity chat, whose interrupt may stop only its main agent
+    /// ([`Hub::cancel_main_only`]).
+    pub(in crate::hub) fn may_stop_main_only(session: &Session) -> bool {
+        session.read_meta(super::super::stream::is_antigravity_meta)
+    }
+}
+
+/// Where agy writes its logs: `<store>/log` (a test names its own folder).
+fn agy_logs() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(dir) = AGY_LOGS_FOR_TEST.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return dir;
+    }
+    crate::adopt::HarnessHomes::from_env().antigravity.join("log")
+}
+
+/// The log folder a test's stand-in agy writes to, in place of the person's store.
+// test-hook-allow: holds no hook; a path every test that sets it sets to the same per-process folder (get_or_insert), and none clears it
+#[cfg(test)]
+pub(in crate::hub) static AGY_LOGS_FOR_TEST: std::sync::Mutex<Option<std::path::PathBuf>> =
+    std::sync::Mutex::new(None);
 
 /// `CancelCascadeInvocation` for conversation `cascade` on the language server of agy process
 /// `pid`, whose log is in `logs`; the port that took it.
@@ -145,3 +167,7 @@ fn answered_ok(head: &[u8]) -> bool {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "antigravity_stop_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "antigravity_stop_hub_tests.rs"]
+mod hub_tests;

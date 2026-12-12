@@ -212,7 +212,7 @@ test("a change the backend refuses says so and leaves the switch as it was", asy
   expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("off");
 });
 
-test("the section is on the Models page, under Your connections and above Policy, and not on Cloud's", async () => {
+test("the section is on the Models page, under Your connections, and not on Cloud's", async () => {
   const { renderPage } = await import("./testing");
   const setup = (provider: Rendered["provider"]) => void (provider.inference = status());
   page = await renderPage({ path: "/settings/models", setup });
@@ -222,9 +222,6 @@ test("the section is on the Models page, under Your connections and above Policy
   const connections = page.container.querySelector<HTMLElement>('[data-models-section="personal"]');
   expect(connections).not.toBeNull();
   expect(connections!.compareDocumentPosition(here!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  const policy = page.container.querySelector<HTMLElement>('[data-models-section="policy"]');
-  expect(policy).not.toBeNull();
-  expect(here!.compareDocumentPosition(policy!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   page.unmount();
   page = await renderPage({ path: "/settings/cloud", setup });
   await settle();

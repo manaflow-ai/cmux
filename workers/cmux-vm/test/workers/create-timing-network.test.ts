@@ -437,6 +437,8 @@ describe("the vm_create and vm_start lines", () => {
     // The slot is asked for beside the ownership read (withStartSlot), before startMs's clock starts, so the wait sits
     // inside totalMs, not startMs: run 48234338008 logged admitMs 42 with startMs 41.
     expect(Number(lines[0]!["admitMs"])).toBeLessThanOrEqual(Number(lines[0]!["totalMs"]));
+    // The queue the slot came from: in flight, queued ahead, and the queue's own wait.
+    expect(lines[0]).toMatchObject({ admitInFlight: 1, admitQueued: 0, admitQueueMs: 40 });
   });
 
   it("names no slot wait where the environment has no provider queue", async () => {
@@ -447,6 +449,7 @@ describe("the vm_create and vm_start lines", () => {
     });
     expect(lines).toHaveLength(1);
     expect(lines[0]).not.toHaveProperty("admitMs");
+    expect(lines[0]).not.toHaveProperty("admitQueued");
   });
 
   it("logs a start the provider refused, and nothing for a VM the caller does not own", async () => {

@@ -58,11 +58,11 @@ afterAll(async () => {
 
 const reply: AcpmuxRow = { id: "reply", kind: "assistant", version: 1, at: 2, text: "The review is complete." };
 const marks = () =>
-  [...document.querySelectorAll(".acpmux-transcript-loading, .acpmux-older-loading")].map((node) =>
+  [...document.body.querySelectorAll("output.acpmux-pane-mark, .acpmux-older-loading")].map((node) =>
     node.getAttribute("aria-label"),
   );
 
-test("a chat still reading its rows shows a spinner, and the spinner goes once the rows are in", async () => {
+test("a chat still reading its rows announces loading until the rows arrive", async () => {
   const root = createRoot(document.getElementById("root")!);
   const draw = (rows: AcpmuxRow[], loading: boolean) =>
     act(async () =>
@@ -76,30 +76,43 @@ test("a chat still reading its rows shows a spinner, and the spinner goes once t
         />,
       ),
     );
-  await draw([], true);
-  expect(marks()).toEqual(["Loading chat…"]);
-  await draw([reply], true);
-  expect(marks()).toEqual([]);
-  await draw([reply], false);
-  expect(marks()).toEqual([]);
-  expect(document.body.textContent).toContain("The review is complete.");
-  await act(async () => root.unmount());
+  try {
+    await draw([], true);
+    expect(marks()).toEqual(["Loading chat…"]);
+    await draw([reply], true);
+    expect(marks()).toEqual([]);
+    await draw([reply], false);
+    expect(marks()).toEqual([]);
+    expect(document.body.textContent).toContain("The review is complete.");
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 
-test("a read chat with no rows (a new chat) shows no spinner", async () => {
+test("a read chat with no rows (a new chat) has no loading status", async () => {
   const root = createRoot(document.getElementById("root")!);
-  await act(async () =>
-    root.render(
-      <VirtualTranscript rows={[]} sessionId="new" loading={false} onToggleActivity={() => {}} expanded={new Set()} />,
-    ),
-  );
-  expect(marks()).toEqual([]);
-  await act(async () => root.unmount());
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={[]}
+          sessionId="new"
+          loading={false}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    expect(marks()).toEqual([]);
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 
 // Leo, 2026-12-01: "the whole loading spinner or whatever just seems to pop up way too much, where you could
 // instead just simply like not flicker the spinner like that. Just show what should be there."
-const spinnersDrawn = () => document.querySelectorAll(".acpmux-transcript-loading .cv-spinner").length;
+const paneSpinner = ".acpmux-pane-spinner";
+const spinnersDrawn = () => document.body.querySelectorAll(paneSpinner).length;
 const transcript = (rows: AcpmuxRow[], loading: boolean, sessionId: string) => (
   <VirtualTranscript
     rows={rows}
@@ -117,10 +130,10 @@ test("switching to a chat whose rows come in within the pane's beat never draws 
   const watch = new MutationObserver((records) => {
     for (const record of records)
       for (const node of record.addedNodes)
-        if (node instanceof dom.window.Element && (node.matches(".cv-spinner") || node.querySelector(".cv-spinner")))
+        if (node instanceof dom.window.Element && (node.matches(paneSpinner) || node.querySelector(paneSpinner)))
           mounts += 1;
   });
-  watch.observe(document.getElementById("root")!, { childList: true, subtree: true });
+  watch.observe(document.body, { childList: true, subtree: true });
   // The pane's beat is the behavior under test: fake timers move the clock, so a loaded runner
   // that wakes late can neither fail this nor hide a spinner drawn early.
   jest.useFakeTimers();
@@ -135,11 +148,11 @@ test("switching to a chat whose rows come in within the pane's beat never draws 
     await act(async () => {
       await Promise.resolve();
     });
-    watch.disconnect();
     expect(mounts).toBe(0);
-    await act(async () => root.unmount());
   } finally {
+    watch.disconnect();
     jest.useRealTimers();
+    await act(async () => root.unmount());
   }
 });
 
@@ -155,8 +168,8 @@ test("a chat still loading past the pane's beat shows its spinner", async () => 
     expect(spinnersDrawn()).toBe(1);
     await act(async () => root.render(transcript([reply], false, "slow")));
     expect(spinnersDrawn()).toBe(0);
-    await act(async () => root.unmount());
   } finally {
     jest.useRealTimers();
+    await act(async () => root.unmount());
   }
 });

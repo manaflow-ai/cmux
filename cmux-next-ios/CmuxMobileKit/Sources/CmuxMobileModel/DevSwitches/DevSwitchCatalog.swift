@@ -59,5 +59,10 @@ extension DevSwitches {
         .tabsPageMenu,
         .debugCaretTrace,
         .chatIndicator,
+        .tabsHiddenPause,
+        .workspacesDeflate,
+        .workspacesOmitEmpty,
+        .workspacesSlim,
+        .terminalDeflateStream,
     ]
 }

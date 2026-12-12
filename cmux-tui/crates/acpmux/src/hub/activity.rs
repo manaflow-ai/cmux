@@ -47,6 +47,10 @@ pub struct TurnActivity {
     pub tool_calls: u32,
     /// The tool calls of [`Self::open_tools`] by id: when each started, its title, its bound.
     pub open_calls: std::collections::BTreeMap<String, OpenCall>,
+    /// Its model answered: a sign of it at work other than its harness's own API error
+    /// (`tap.rs` `harness_error`). A capacity wait before the turn is over (`capacity_wait.rs`).
+    #[serde(skip)]
+    pub answered: bool,
 }
 
 /// A tool call in flight: what [`TurnActivity::wchan`] reports.

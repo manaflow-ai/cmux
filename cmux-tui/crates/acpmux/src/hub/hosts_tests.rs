@@ -363,13 +363,13 @@ async fn adoption_recovers_a_main_compaction_in_progress() {
 fn work_fields(w: &OpenWork) -> String {
     let permissions: std::collections::BTreeMap<_, _> = w.permissions.iter().collect();
     format!(
-        "{:?} {:?} {} {:?} {} {} {:?} {:?} {:?} {:?} {:?} {} {:?} {:?} {} {} {:?} {:?} {:?} {:?} {:?} {:?}",
+        "{:?} {:?} {} {:?} {} {:?} {:?} {:?} {:?} {:?} {:?} {} {:?} {:?} {} {} {:?} {:?} {:?} {:?} {:?} {:?}",
         w.turn.as_ref().map(|t| (t.0, &t.1, &t.2, &t.3, &t.4, t.5)),
         w.turn_line,
         w.turn_carried,
         w.carry_next,
         w.turn_at,
-        w.heard_at,
+        w.turn_activity,
         w.open_tools.iter().collect::<std::collections::BTreeSet<_>>(),
         w.prompt_request,
         w.prompt_response,
@@ -1340,29 +1340,53 @@ async fn a_first_unstarted_checkpoint_from_the_copies_matches_a_whole_read() {
 /// ended "no sign of work for 15m" 5 s after an exe swap. A retry with no answer is no sign.
 #[tokio::test]
 async fn adoption_counts_the_hubs_own_signs_of_work() {
-    for (kind, msg, counts) in [
-        ("turn_alive", json!({"turnId": format!("t{TURNS}")}), true),
-        ("turn_heard", json!({"turnId": format!("t{TURNS}")}), true),
+    use super::stalled_turn::TurnProgress;
+
+    let turn_id = format!("t{TURNS}");
+    for (kind, msg, progress) in [
+        ("turn_alive", json!({"turnId": turn_id}), Some(TurnProgress::RequestStarted)),
+        (
+            "turn_alive",
+            json!({"turnId": turn_id, "progress": "modelAnswered"}),
+            Some(TurnProgress::ModelAnswered),
+        ),
+        ("turn_heard", json!({"turnId": turn_id}), Some(TurnProgress::ModelAnswered)),
         (
             "turn_retrying",
-            json!({"turnId": format!("t{TURNS}"), "attempt": 2, "errorStatus": 429}),
-            true,
+            json!({"turnId": turn_id, "attempt": 2, "errorStatus": 429}),
+            Some(TurnProgress::RequestStarted),
         ),
-        ("turn_retrying", json!({"turnId": format!("t{TURNS}"), "attempt": 2}), false),
+        ("turn_retrying", json!({"turnId": turn_id, "attempt": 2}), None),
+        ("turn_retrying", json!({"turnId": "previous", "errorStatus": 429}), None),
     ] {
-        let mut log = hosted_log();
+        let mut log = hosted_log_of(TURNS, 1);
+        let prompt = log
+            .records
+            .iter()
+            .position(|entry| {
+                entry.kind == "session/prompt"
+                    && entry.msg.get("id").and_then(Value::as_u64) == Some(TURNS)
+            })
+            .unwrap();
+        log.records.truncate(prompt + 1);
+        log.host_seq = log.records[prompt].host_seq.unwrap();
         log.push("mux", kind, msg.clone(), false);
         let sign_at = log.records.last().unwrap().at;
+        if progress == Some(TurnProgress::ModelAnswered) {
+            // A later API retry advances the clock without undoing the model answer.
+            log.push("mux", "turn_retrying", json!({"turnId": turn_id, "errorStatus": 429}), false);
+        }
         let (hub, root) = hub_with(1, &log).await;
         let session = hub.resolve("chat0").unwrap();
         let heads = hub.open_work(&session, "inc");
         let all = hub.open_work_reading(&session, "inc", |_, _, _| true);
         assert_eq!(work_fields(&heads), work_fields(&all), "{kind} {msg}");
-        if counts {
-            assert_eq!(heads.heard_at, sign_at, "{kind} {msg}");
-        } else {
-            assert!(heads.heard_at < sign_at, "{kind} {msg}: {}", heads.heard_at);
-        }
+        assert_eq!(heads.turn_activity.progress, progress.unwrap_or_default(), "{kind} {msg}");
+        assert_eq!(
+            heads.turn_activity.at,
+            progress.map_or(0, |_| log.records.last().unwrap().at),
+            "{kind} {msg} at {sign_at}",
+        );
         hub.shutdown_all().await;
         let _ = std::fs::remove_dir_all(&root);
     }
