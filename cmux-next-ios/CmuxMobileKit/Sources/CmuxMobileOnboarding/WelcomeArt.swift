@@ -34,10 +34,10 @@ enum IntroEase {
     }
 }
 
-/// The welcome illustration (onboarding design spec, section 2): a Mac and an
-/// iPhone drawn as one line, a prompt on the Mac, then one thread that arcs
-/// from the prompt to the phone. A dot rides it across and blooms into the
-/// cmux chevron on the phone's screen; the thread retracts. Nothing moves
+/// The welcome illustration (onboarding design spec, section 2): a Mac and
+/// this device drawn as one line, a prompt on the Mac, then a thread that arcs
+/// from the prompt to this device. A dot rides it across and blooms into the
+/// cmux chevron on its screen; the thread retracts. Nothing moves
 /// outside the two devices and the thread's arc.
 /// `t` is seconds since the intro started (`.infinity` = settled);
 /// `idle` is seconds into the one idle event, or nil. Connect your Mac rests
@@ -130,6 +130,16 @@ struct WelcomeArt: View {
         roundRect(phone, radius: 14, into: &p)
         p.move(to: CGPoint(x: phone.midX - 8, y: phone.minY + 9))
         p.addLine(to: CGPoint(x: phone.midX + 8, y: phone.minY + 9))
+        return p
+    }()
+
+    // Keep the center of the display (and the thread's landing point) unchanged.
+    private static let iPad: Path = {
+        var p = Path()
+        let tablet = phone.insetBy(dx: -11, dy: 0)
+        roundRect(tablet, radius: 9, into: &p)
+        p.move(to: CGPoint(x: tablet.midX - 12, y: tablet.maxY - 7))
+        p.addLine(to: CGPoint(x: tablet.midX + 12, y: tablet.maxY - 7))
         return p
     }()
 
@@ -228,7 +238,10 @@ struct WelcomeArt: View {
         let macDraw = E.inOut(E.seg(t, 0.1, 1.3))
         if macDraw > 0 { context.stroke(Self.mac.trimmedPath(from: 0, to: macDraw), with: .color(ink), style: stroke) }
         let phoneDraw = E.inOut(E.seg(t, 0.7, 1.5))
-        if phoneDraw > 0 { context.stroke(Self.iPhone.trimmedPath(from: 0, to: phoneDraw), with: .color(ink), style: stroke) }
+        if phoneDraw > 0 {
+            let outline = CmuxMobileDevice.isPad ? Self.iPad : Self.iPhone
+            context.stroke(outline.trimmedPath(from: 0, to: phoneDraw), with: .color(ink), style: stroke)
+        }
 
         // 2. The prompt types in on the Mac, in the icon's cyan.
         let promptDraw = E.out(E.seg(t, 1.3, 1.6))

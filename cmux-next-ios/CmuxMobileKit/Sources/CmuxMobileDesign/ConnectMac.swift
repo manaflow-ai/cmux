@@ -73,6 +73,7 @@ public struct MacApproval: Equatable, Identifiable, Sendable {
 /// when the Mac shows up. Used by the Workspaces empty state and the
 /// first-run setup. The Mac's switch lives in its Settings → Mobile.
 public struct ConnectMacSteps: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let email: String?
     /// The first online Mac, once one appears.
     let onlineMac: String?
@@ -126,7 +127,8 @@ public struct ConnectMacSteps: View {
                     .padding(.top, 6)
             }
         }
-        .frame(maxWidth: 340, alignment: showsSteps ? .leading : .center)
+        .frame(maxWidth: CmuxMobileDevice.isPad && typeSize.isAccessibilitySize ? 580 : 340,
+               alignment: showsSteps ? .leading : .center)
     }
 
     /// One row per online Mac, or the wait for one.

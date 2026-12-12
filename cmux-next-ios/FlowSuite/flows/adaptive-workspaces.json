@@ -26,6 +26,8 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/MobileDevice.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileScreenSharing/ScreenSharingOrientation.swift",
     "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/CardInteraction.swift",
     "cmux-next-ios/UITests/AdaptiveWorkspaceUITests.swift",
     "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/WorkspacesSplitTests.swift",
     "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/DrawerWideLayoutTests.swift",

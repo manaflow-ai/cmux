@@ -44,7 +44,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         let app = launch(Self.firstRun)
         defer { app.terminate() }
         var seen: [String] = []
-        let tabBar = app.tabBars.firstMatch
+        let tabBar = app.shellMarker
         for _ in 0..<10 where !tabBar.exists {
             // The tapped page's controls stay in the tree while it slides out: wait for them to
             // leave before looking again, so a second tap never lands mid-push.
@@ -70,7 +70,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         }
         XCTAssertEqual(seen.first, "intro", "setup must open with the intro (pages: \(seen))")
         XCTAssertTrue(tabBar.waitForExistence(timeout: 15), "setup must end on Chief (pages: \(seen))\n\(app.debugDescription)")
-        XCTAssertTrue(app.tabBars.buttons["Chief"].isSelected, "setup ends on the Chief tab\n\(app.debugDescription)")
+        XCTAssertTrue(app.shellTab("Chief").isSelected, "setup ends on the Chief tab\n\(app.debugDescription)")
         XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 15),
                       "the first launch lands in the main Chief's conversation\n\(app.debugDescription)")
         XCTAssertFalse(C.label(app, contains: "Start your first agent").exists, "the first agent page is gone")
@@ -151,6 +151,12 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                       "Skip opens the next planned step\n\(app.debugDescription)")
         // The intro's controls stay in the tree while it slides out.
         XCTAssertTrue(app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5), "the strip left")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let row = app.buttons["setup.teams.personal"].firstMatch
+            XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertEqual(row.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 2)
+            XCTAssertLessThanOrEqual(row.frame.width, 480)
+        }
         attachShot(group: "flow", id: "intro-after-skip", look: .dark, miss: nil)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["setup.intro.continue"].waitForExistence(timeout: 10), "Back returns to the strip")
@@ -375,7 +381,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             Scene(group: g, id: "after-not-now-home", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.notifications.not-now"], "Not now") },
-                    { C.wait(app.tabBars.firstMatch, "Chief tab bar") },
+                    { C.wait(app.shellMarker, "Chief tab bar") },
                 ])
             },
             Scene(group: g, id: "signout-confirm", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
@@ -487,19 +493,19 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             Scene(group: g, id: "after-subscribe-home", args: Self.at("plan", Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(C.any(app, "setup.plans.subscribe"), "Subscribe") },
-                    { C.wait(app.tabBars.firstMatch, "Chief after the purchase") },
+                    { C.wait(app.shellMarker, "Chief after the purchase") },
                 ])
             },
             Scene(group: g, id: "after-not-now-home", args: Self.at("plan", Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(C.any(app, "setup.plans.free"), "Not now") },
-                    { C.wait(app.tabBars.firstMatch, "Chief") },
+                    { C.wait(app.shellMarker, "Chief") },
                 ])
             },
             // Billed on the web: nothing to buy here, so setup moves on by itself.
             Scene(group: g, id: "web-billed-skips", args: Self.at("plan", Self.billingOn), env: Self.mock.merging(["CMUX_MOBILE_BILLING_DEMO": "stripe"]) { $1 },
                   signedIn: false, settle: 3) { app in
-                C.wait(app.tabBars.firstMatch, "Chief")
+                C.wait(app.shellMarker, "Chief")
             },
         ])
     }

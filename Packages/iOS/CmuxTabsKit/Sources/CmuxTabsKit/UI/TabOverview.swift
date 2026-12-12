@@ -172,9 +172,12 @@ struct TabCard<Content: View>: View {
         // One element per card, framed to the card and its title row, with
         // Open and Close actions (no nested images or buttons).
         .accessibilityRepresentation {
-            Button("\(title), tab", action: onOpen)
-                .accessibilityAction(named: "Open", onOpen)
-                .accessibilityAction(named: "Close", onClose)
+            // On iPad the card's interaction view owns this label and its actions.
+            if UIDevice.current.userInterfaceIdiom != .pad {
+                Button("\(title), tab", action: onOpen)
+                    .accessibilityAction(named: "Open", onOpen)
+                    .accessibilityAction(named: "Close", onClose)
+            }
         }
         // The close button is its own "Close" element after the card, as
         // Safari's (it was folded into the card's element).
@@ -528,7 +531,12 @@ struct TabOverview<Source: TabsDataSource>: View {
                     }
                 },
                 onDragStart: { dragging = tab.id },
-                onDragEnd: { dragging = nil })
+                onDragEnd: { dragging = nil },
+                accessibility: UIDevice.current.userInterfaceIdiom == .pad ? .init(
+                    label: "\(tab.title), tab",
+                    selected: selecting ? selection.contains(tab.id) : nil,
+                    close: selecting ? nil : { Task { _ = await closeTapped(tab.id) } }
+                ) : nil)
             .frame(width: r.width, height: r.height + theme.metrics.titleRow)
         }
         .opacity(swipes.opacity(tab.id))
@@ -666,12 +674,14 @@ struct TabOverview<Source: TabsDataSource>: View {
             .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
             .position(x: layout.bandMaxX - 20 - d / 2, y: y)
             .accessibilityLabel("Done")
-            Text(selection.title)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(theme.colors.label)
-                .padding(.horizontal, 12).frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
-                .position(x: layout.bandMidX, y: layout.top + 14)
+            if UIDevice.current.userInterfaceIdiom != .pad {
+                Text(selection.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(theme.colors.label)
+                    .padding(.horizontal, 12).frame(height: 28)
+                    .glassEffect(.regular, in: .capsule)
+                    .position(x: layout.bandMidX, y: layout.top + 14)
+            }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
@@ -728,7 +738,14 @@ struct TabOverview<Source: TabsDataSource>: View {
             }
 
             // One glass shape per control (nested glass reads as a double background).
-            TabCountLabel(swipes: swipes, count: count)
+            // On iPad keep the first row of cards clear and show one count at a time.
+            Group {
+                if selecting, UIDevice.current.userInterfaceIdiom == .pad {
+                    Text(selection.title)
+                } else {
+                    TabCountLabel(swipes: swipes, count: count)
+                }
+            }
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(theme.colors.label)
                 .padding(.horizontal, 22)

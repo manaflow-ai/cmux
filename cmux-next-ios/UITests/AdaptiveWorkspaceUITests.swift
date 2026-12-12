@@ -98,8 +98,15 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
             ready(toggle)
             XCTAssertEqual(more.frame.midY, teams.frame.midY, accuracy: 2)
             XCTAssertEqual(toggle.frame.midY, teams.frame.midY, accuracy: 2)
-            let card = app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'")).firstMatch
+            let cards = app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'"))
+            let card = cards.firstMatch
             ready(card)
+            let next = cards.element(boundBy: 1)
+            ready(next)
+            // A scaled preview used to expose the full page, crossing the sidebar
+            // and its neighbor even though the visible cards did not overlap.
+            XCTAssertGreaterThanOrEqual(card.frame.minX, row.frame.maxX)
+            XCTAssertLessThanOrEqual(card.frame.maxX, next.frame.minX)
             card.press(forDuration: 0.7)
             let select = app.buttons["Select Tabs"].firstMatch
             ready(select)
@@ -108,6 +115,9 @@ final class AdaptiveWorkspaceUITests: XCTestCase {
             ready(finish)
             XCTAssertTrue(title.waitForNonExistence(timeout: 5))
             XCTAssertEqual(finish.frame.midY, teams.frame.midY, accuracy: 2)
+            XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 5))
+            next.tap()
+            XCTAssertTrue(next.wait(for: \.isSelected, toEqual: true, timeout: 5))
             capture("selection")
             finish.tap()
             ready(done)

@@ -79,7 +79,7 @@ final class OnboardingWalkUITests: XCTestCase {
             shot("10-notifications")
             notNow.tap()
         }
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "setup ends on the Chief tab\n\(app.debugDescription)")
+        XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 15), "setup ends on the Chief tab\n\(app.debugDescription)")
         XCTAssertFalse(label(app, "Start your first agent").exists, "no first agent page")
         pause(2.5)
         shot("11-home")
