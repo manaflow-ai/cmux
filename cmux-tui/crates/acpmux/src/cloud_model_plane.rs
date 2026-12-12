@@ -353,6 +353,52 @@ pub fn arrives_within(
     }
 }
 
+/// What the provider wrote about this machine's edge rule (`CMUX_EDGE_RULE` in the delivered
+/// `~/.config/cmux/machine.env`, cmux-platform CoderouterEdge): `none` means no rule is coming
+/// (production gives a route only to gateway-mode teams), so a missing route is asked once, not
+/// waited [`ROUTE_WAIT`] for. Unset, `pending` or any other word keeps today's wait.
+///
+/// Production move-to-cloud probe 2026-12-04 (run 47328022991): the moved chat's first prompt
+/// answered "model route is unavailable" after 22.8 s, 20 s of it this wait for a rule the
+/// machine was never going to get.
+pub fn edge_rule_refused(machine_env: &str) -> bool {
+    machine_env
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("export CMUX_EDGE_RULE="))
+        .filter_map(unquote)
+        .last()
+        .is_some_and(|rule| rule.trim() == "none")
+}
+
+/// [`edge_rule_refused`] for this machine's delivered file; false where it does not read (a
+/// file not owned by the home's owner, or open to others, is not trusted to say anything).
+fn no_edge_rule_coming() -> bool {
+    let Some(home) =
+        std::env::var_os("HOME").map(std::path::PathBuf::from).filter(|path| path.is_absolute())
+    else {
+        return false;
+    };
+    let path = home.join(".config/cmux/machine.env");
+    let Ok(meta) = std::fs::symlink_metadata(&path) else { return false };
+    if !meta.is_file() || meta.len() > 64 * 1024 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let Ok(home_meta) = std::fs::metadata(&home) else { return false };
+        if meta.uid() != home_meta.uid() || meta.mode() & 0o077 != 0 {
+            return false;
+        }
+    }
+    std::fs::read_to_string(&path).is_ok_and(|text| edge_rule_refused(&text))
+}
+
+/// The wait a missing route gets: `wait`, or none once the provider said no rule is coming.
+pub fn wait_unless_refused(wait: Duration, refused: bool) -> Duration {
+    if refused { Duration::ZERO } else { wait }
+}
+
 /// Whether the image's model route resolves now, waiting for it as [`route_wait_for`] says:
 /// fresh lookups ([`lookup_now`]), so a "no" the cache held since the spawn does not answer, and
 /// a "yes" is kept, so the agent's restart gets the route. Blocking: call off the runtime.
@@ -368,7 +414,11 @@ pub fn route_arrives() -> bool {
     }
     let began = Instant::now();
     let since = *missing_since().get_or_insert(began);
-    let wait = wait_left(Some(since), began, route_wait_for(machine_uptime()));
+    let wait = wait_left(
+        Some(since),
+        began,
+        wait_unless_refused(route_wait_for(machine_uptime()), no_edge_rule_coming()),
+    );
     let resolves: fn(&str) -> bool = if wait.is_zero() { plane_host_resolves } else { lookup_now };
     arrives_within(&hosts, wait, resolves, std::thread::sleep, || began.elapsed())
 }
@@ -389,7 +439,8 @@ pub async fn start_host_resolves(host: String) -> bool {
     tokio::task::spawn_blocking(move || {
         let began = Instant::now();
         let since = *missing_since().get_or_insert(began);
-        let wait = wait_left(Some(since), began, ROUTE_WAIT);
+        let wait =
+            wait_left(Some(since), began, wait_unless_refused(ROUTE_WAIT, no_edge_rule_coming()));
         arrives_within(&[host], wait, lookup_now, std::thread::sleep, || began.elapsed())
     })
     .await
