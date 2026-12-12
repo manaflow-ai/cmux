@@ -484,6 +484,7 @@ export function VideoThumbnail({
   /// Its metadata (and so its own size) has loaded: until then it holds the reserved box (chips.css).
   const [sized, setSized] = useState(false);
   const previewAllowed = useMediaPreviewAllowed() && !bar;
+  const interceptFullscreen = Boolean(onFullscreen);
   const { shown, hover: setHover, dismiss } = useHoverIntent<boolean>({ delay: MEDIA_PREVIEW_DWELL });
   const previewing = previewAllowed && shown === true;
 
@@ -492,6 +493,7 @@ export function VideoThumbnail({
   }, [onFullscreen]);
 
   useEffect(() => {
+    if (!interceptFullscreen) return;
     let disposed = false;
     let exitPending = false;
     const fullscreenElement = () =>
@@ -533,7 +535,7 @@ export function VideoThumbnail({
       document.removeEventListener("fullscreenchange", takeOver);
       document.removeEventListener("webkitfullscreenchange", takeOver);
     };
-  }, []);
+  }, [interceptFullscreen]);
 
   useEffect(() => {
     if (!previewAllowed) dismiss();
@@ -631,7 +633,7 @@ export function VideoThumbnail({
         }}
         src={src}
         controls={started && !bar}
-        controlsList="nofullscreen"
+        controlsList={interceptFullscreen ? "nofullscreen" : undefined}
         // Under the viewer's row nothing previews it muted: its Mute shows the sound it will play with.
         muted={!started && !bar}
         playsInline
