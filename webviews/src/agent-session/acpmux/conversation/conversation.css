@@ -4009,11 +4009,15 @@ body {
   overscroll-behavior: auto;
 }
 /* Codex caps an opened activity group at 224px, with 24px edge fades where more is hidden
-   (`data-fade-top`, `data-fade-bottom`, RunScroll.tsx). A short run is its own height, unfaded. */
+   (`data-fade-top`, `data-fade-bottom`, RunScroll.tsx). A short run is its own height, unfaded.
+   The cap grows with the pane (60% of its height, never under 224px): a run that fits the room
+   there draws whole, unfaded and unscrolled; only one taller than that scrolls and fades
+   (Leo, 2026-12-06: "there are lots of cases where we dont need to blur the bottom i.e. when we
+   have enough space"). */
 .cv-run-scroll {
   --cv-run-fade-top: 0px;
   --cv-run-fade-bottom: 0px;
-  max-height: calc(var(--grid-base) * 56);
+  max-height: max(calc(var(--grid-base) * 56), 60vh);
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-mask-image: linear-gradient(

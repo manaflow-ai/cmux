@@ -2366,12 +2366,15 @@ function foldedRunSteps(
 }
 
 /// An opened run line's or group's body (ToolRun.tsx, ToolGroupRow.tsx): the line's gap, held inside the fold
-/// (conversation.css `.cv-tools > * + .cv-fold::before`), over its steps, kept to a 56-unit (224px) scroll box
-/// by the default arm (RunScroll.tsx `.cv-run-scroll`).
+/// (conversation.css `.cv-tools > * + .cv-fold::before`), over its steps, kept by the default arm to a scroll box
+/// (RunScroll.tsx `.cv-run-scroll`) of 56 units (224px) or 60% of the pane's height, whichever is taller.
 const RUN_SCROLL_UNITS = 56;
+const RUN_SCROLL_PANE_SHARE = 0.6;
 export function openRunBody(steps: number): number {
   const base = gridLength("base") * chromeScale;
-  return base + (experimentArm(runScroll) === "box" ? Math.min(steps, RUN_SCROLL_UNITS * base) : steps);
+  if (experimentArm(runScroll) !== "box") return base + steps;
+  const pane = typeof window === "undefined" ? 0 : window.innerHeight * RUN_SCROLL_PANE_SHARE;
+  return base + Math.min(steps, Math.max(RUN_SCROLL_UNITS * base, pane));
 }
 
 /// An opened edits group's body (ToolGroupRow.tsx `kind === "edits"`): the line's gap, a diff card per changed

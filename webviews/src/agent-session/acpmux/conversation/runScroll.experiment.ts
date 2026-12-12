@@ -7,11 +7,13 @@ import { defineExperiment } from "../../../experiments/experiment";
 export const runScroll = defineExperiment({
   id: "run-scroll",
   title: "Opened run scroll",
-  description: "A long opened run: its own scroll box of 14 lines, or every line in the transcript.",
+  description:
+    "A long opened run: its own scroll box (14 lines, or 60% of the pane when taller), or every line in the transcript.",
   arms: {
     box: {
       label: "Scroll box",
-      description: "14 lines, scrolled on their own, faded where more is hidden, as the Codex app does.",
+      description:
+        "14 lines or 60% of the pane, whichever is taller, scrolled on their own, faded where more is hidden.",
     },
     inline: {
       label: "Every line",
