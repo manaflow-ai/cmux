@@ -29,11 +29,11 @@ export function createPaneQueryClient(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
 }
 
+/// v2: entries carry `refusalConfirmed`. A v1 catalog (an older build's) cannot tell a sign-in
+/// refusal from a transient probe failure, so it is not read at all: drawing it as stored would
+/// replay a timeout's Unavailable, and as checking would hide a sign-in refusal. The first pane
+/// after the upgrade fetches, as it does after every launch (the store lasts one app session).
 const CATALOG_KEY = "cmux.acpmux.harnessCatalog.v2";
-/// Written before stored entries carried `refusalConfirmed`: such a catalog cannot tell a sign-in
-/// refusal from a transient probe failure, so it loads as stored (both Unavailable), never as
-/// checking. The next fetch writes `CATALOG_KEY`.
-const LEGACY_CATALOG_KEY = "cmux.acpmux.harnessCatalog.v1";
 
 /// The last catalog the pane fetched, kept per viewer so the model picker opens with real data
 /// before acpmux answers (stale-while-revalidate: the query refetches it in the background).
@@ -50,23 +50,15 @@ export class HarnessCatalogCache {
   read(): { catalog: HarnessCatalog; at: number } | undefined {
     if (this.loaded) return this.memory;
     this.loaded = true;
-    for (const [key, legacy] of [
-      [CATALOG_KEY, false],
-      [LEGACY_CATALOG_KEY, true],
-    ] as const) {
-      try {
-        const value = JSON.parse(this.storage()?.getItem(key) ?? "null") as {
-          catalog?: unknown;
-          at?: unknown;
-        } | null;
-        if (value && Array.isArray(value.catalog) && typeof value.at === "number") {
-          const catalog = value.catalog as HarnessCatalog;
-          this.memory = { catalog: legacy ? catalog : unknownUntilFetched(catalog), at: value.at };
-          return this.memory;
-        }
-      } catch {
-        // A broken entry reads as none; the next fetch writes a good one.
-      }
+    try {
+      const value = JSON.parse(this.storage()?.getItem(CATALOG_KEY) ?? "null") as {
+        catalog?: unknown;
+        at?: unknown;
+      } | null;
+      if (value && Array.isArray(value.catalog) && typeof value.at === "number")
+        this.memory = { catalog: unknownUntilFetched(value.catalog as HarnessCatalog), at: value.at };
+    } catch {
+      // A broken entry reads as none; the next fetch writes a good one.
     }
     return this.memory;
   }

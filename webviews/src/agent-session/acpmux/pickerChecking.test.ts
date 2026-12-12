@@ -46,13 +46,13 @@ test("a stored catalog's failed probe draws as checking until acpmux answers", (
   expect(read?.catalog[0]?.unavailable).toBeUndefined();
 });
 
-test("a catalog stored by an older build keeps its Unavailable: it cannot tell sign-in from timeout", () => {
+test("a catalog stored by an older build is not read: it cannot tell sign-in from timeout", () => {
   const stored = [
-    { id: "opencode", name: "OpenCode", models: [], unavailable: "Authentication required", probeFailed: true },
+    { id: "opencode", name: "OpenCode", models: [], unavailable: "timed out", probeFailed: true },
+    { id: "grok", name: "Grok", models: [], unavailable: "Authentication required", probeFailed: true },
   ];
-  const read = new HarnessCatalogCache(() => storageWith("cmux.acpmux.harnessCatalog.v1", stored)).read();
-  expect(read?.catalog[0]?.unavailable).toBe("Authentication required");
-  expect(read?.catalog[0]?.checking).toBeUndefined();
+  // Neither a stale Unavailable nor a sign-in refusal turned Checking: no stored state until acpmux answers.
+  expect(new HarnessCatalogCache(() => storageWith("cmux.acpmux.harnessCatalog.v1", stored)).read()).toBeUndefined();
 });
 
 function storageWith(key: string, catalog: unknown): Storage {
