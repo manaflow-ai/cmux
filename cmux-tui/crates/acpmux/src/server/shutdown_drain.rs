@@ -119,6 +119,7 @@ pub(crate) async fn drain_in_flight(hub: &Hub, deadline: tokio::time::Instant) -
     let now = tokio::time::Instant::now();
     let finish_by = now + std::cmp::min(FINISH_WITHIN, left() / 4);
     wait_for(finish_by, || hub.requests_in_flight() == 0).await;
+    crate::daemon::hgd(format_args!("drain finish-wait done left={}", hub.requests_in_flight()));
     let mut drained = Drained::default();
     let mut answered_on = Vec::new();
     for conn in conns_of(hub) {
@@ -140,6 +141,7 @@ pub(crate) async fn drain_in_flight(hub: &Hub, deadline: tokio::time::Instant) -
         answered_on.iter().all(|c| c.out.is_closed() || c.out.gauge().bytes == 0)
     })
     .await;
+    crate::daemon::hgd(format_args!("drain flushed answered={}", drained.answered));
     drained.unflushed =
         answered_on.iter().filter(|c| !c.out.is_closed() && c.out.gauge().bytes > 0).count();
     if drained.answered > 0 {

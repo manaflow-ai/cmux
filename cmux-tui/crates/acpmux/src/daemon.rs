@@ -1646,6 +1646,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     hub.stop_idle_reaper();
     let cleanup_took = shutdown_started.elapsed();
+    crate::daemon::hgd(format_args!("cleanup took {cleanup_took:?}"));
     // New clients get "connection refused" instead of a dying daemon. Only the socket this
     // daemon bound: one replaced since is another daemon's.
     recheck_home();
@@ -1703,7 +1704,13 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // connections, within a bound inside the deadline (`server/shutdown_drain.rs`).
     crate::server::shutdown_drain::drain_in_flight(&hub, cleanup_deadline).await;
     // The hub's own tasks after its agents: cancelled and joined, any left named (`hub/shutdown.rs`).
-    hub.close_owned_tasks_until(cleanup_deadline).await;
+    let hgd_reports = hub.close_owned_tasks_until(cleanup_deadline).await;
+    for r in &hgd_reports {
+        if !r.joined() {
+            crate::daemon::hgd(format_args!("closed not joined: {r}"));
+        }
+    }
+    crate::daemon::hgd(format_args!("closed owned tasks"));
     let persistence_started = tokio::time::Instant::now();
     let (cleanup_done, cleanup_finished) = tokio::sync::oneshot::channel::<()>();
     let mut persistence = {
@@ -1714,7 +1721,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             if let Some(sessions) = unfinished_sessions {
                 let _ = sessions.await;
             }
+            crate::daemon::hgd(format_args!("persist start"));
             hub.persist_for_handoff(shutdown_deadline).await;
+            crate::daemon::hgd(format_args!("persist done"));
             // PID and token removal also belongs to this owner, before the next daemon may
             // acquire the lock and write its own files with the same names.
             let _ = cleanup_finished.await;
@@ -1778,6 +1787,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     )
     .await;
     let release_took = release_started.elapsed();
+    crate::daemon::hgd(format_args!("cleanup done sent"));
     let _ = cleanup_done.send(());
     // The CLI exits the process once this returns, which would end a writer mid-write and lose
     // what it had yet to write (recent transcript, metadata, ledger and audit lines). So the
