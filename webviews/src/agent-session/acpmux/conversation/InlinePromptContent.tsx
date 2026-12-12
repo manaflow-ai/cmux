@@ -98,7 +98,7 @@ export const InlinePromptContent = memo(function InlinePromptContent({
       );
     if (part.kind === "image")
       return (
-        <span key={`image-${part.id}-${index}`} className="cv-user__inline-image">
+        <span key={`image-${part.attachmentId ?? part.id}-${index}`} className="cv-user__inline-image">
           {renderImage(part)}
         </span>
       );
