@@ -465,14 +465,10 @@ jobs:
           # poll on github.token (tests/test_ci_no_github_token_polling.py).
           # Shown, not swallowed: run 46287142762's dispatch failed with set -e eating gh's message. One attempt:
           # a retried dispatch can start a second run, and a sleep loop here is github.token polling.
-          # build_space: the tagged app is in the device hub's dev:<tag> space (its tag is its own slug), and
-          # sees only devices there; run 46546421017's target registered in the default space and the viewer
-          # got "device hub 404 not_found: device not found".
           if ! run_id="$(gh api -X POST "repos/$GH_REPO/actions/workflows/machine-vault-e2e.yml/dispatches" \
             -f ref=feat-cmux-next \
             -f 'inputs[suite]=machine-join' -f 'inputs[share]=true' -f 'inputs[bench]=remote-commands-hold' \
             -f "inputs[name]=$RCT_TARGET" \
-            -f "inputs[build_space]=dev:$RCT_TAG" \
             -F return_run_details=true \
             --jq '.workflow_run_id // ""' 2>&1)"; then
             echo "::error::could not dispatch the target's machine-join run: $run_id"

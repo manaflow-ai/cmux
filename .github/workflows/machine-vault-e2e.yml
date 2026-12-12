@@ -78,11 +78,6 @@ on:
         options:
           - build
           - channel
-      build_space:
-        description: "machine-join: a tagged dev build's hub data space (dev:<slug>) for the join, the daemon, its share host and the viewers, so a dev build's viewer (screen-share-remote-commands-timing.yml's tagged app) finds the machine; empty: the default space"
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
@@ -556,13 +551,8 @@ jobs:
           ACPMUX_REF_INPUT: ${{ inputs.acpmux_ref }}
           SHARE: ${{ inputs.share }}
           SHARE_INSTALL: ${{ inputs.share_install }}
-          BUILD_SPACE_INPUT: ${{ inputs.build_space }}
         run: |
           set -euo pipefail
-          if [ -n "$BUILD_SPACE_INPUT" ] && ! printf '%s' "$BUILD_SPACE_INPUT" | grep -Eq '^dev:[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'; then
-            echo "::error::build_space must be dev:<slug>"
-            exit 1
-          fi
           if [ "$SHARE_INSTALL" = channel ] && [ "$SHARE" != true ]; then
             echo "::error::share_install: channel goes with share: true"
             exit 1
@@ -895,7 +885,6 @@ jobs:
           VIEWER_HOME: ${{ steps.share.outputs.viewer_home }}
           SHARE_INSTALL: ${{ inputs.share_install }}
           RD_SHA256: ${{ steps.share.outputs.rd_sha256 }}
-          BUILD_SPACE: ${{ inputs.build_space }}
         # exec: bun is the step's process, so a cancel's SIGINT reaches it and it revokes at once.
         run: |
           bench=()
@@ -903,8 +892,6 @@ jobs:
             deps | deps-slow) bench=(--bench "$JOIN_BASE/bin/deps-bench.sh") ;;
             remote-commands-hold) bench=(--bench "$JOIN_BASE/bin/remote-commands-timing-hold.sh") ;;
           esac
-          space=()
-          if [ -n "$BUILD_SPACE" ]; then space=(--build-space "$BUILD_SPACE"); fi
           share=()
           if [ "$SHARE" = true ]; then
             share=(--share-cmux-rd "$JOIN_BASE/bin/cmux-rd" --viewer-user "$VIEWER_USER" --viewer-home "$VIEWER_HOME" --device-hub "$DEVICE_HUB")
@@ -914,7 +901,7 @@ jobs:
           fi
           exec bun scripts/cmux-next/machine-join-e2e.ts --origin "$HUB_ORIGIN" --acpmux "$JOIN_BASE/bin/acpmux" \
             --user "$JOIN_USER" --home "$JOIN_HOME" --name "$JOIN_NAME" \
-            --evidence "$RUNNER_TEMP/machine-join-e2e/evidence.json" --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" "${bench[@]}" "${share[@]}" "${space[@]}"
+            --evidence "$RUNNER_TEMP/machine-join-e2e/evidence.json" --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" "${bench[@]}" "${share[@]}"
 
       # Fails on a token or credential prefix, a JWT or an auth header in the evidence (nothing is then
       # uploaded or summarized), on missing evidence, and on a joined machine not shown revoked.

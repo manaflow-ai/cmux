@@ -2496,7 +2496,6 @@ dependencies = [
 name = "cmux-hub-host"
 version = "0.1.0"
 dependencies = [
- "cmux-build-space",
  "cmux-device-kind",
  "cmux-file-lock",
  "cmux-process",
