@@ -4,7 +4,7 @@ public import Foundation
 /// The chats the Dock icon's menu lists (Leo 2026-11-03, after Claude's and Codex's Dock menus):
 /// Continue "<last chat>", then an Unread section and a Recent section of up to `shown` chats each,
 /// with the rest of each under More. A pure value built from a copy of the lanes and the Priority
-/// marks, off the main thread (`make`), so `applicationDockMenu(_:)` only reads it.
+/// marks (`make`), so `applicationDockMenu(_:)` only reads it.
 public nonisolated struct DockMenuChats: Equatable, Sendable {
     /// One chat row: the session it opens and its title, already shortened for a menu.
     public struct Chat: Equatable, Sendable {
@@ -43,14 +43,23 @@ public nonisolated struct DockMenuChats: Equatable, Sendable {
     /// mirrors). Left out: archived and snoozed chats (the Priority view's marks) and
     /// agent-started sessions acpmux keeps off the sidebar until a tab opens them. A chat the
     /// person marked read in its current state is not unread. Newest first by last change.
-    public static func make(lanes: some Collection<AgentActivityLane>, marks: AgentPriorityMarks.State, now: Date = Date(),
+    ///
+    /// One pass that keeps only the newest rows the menu can show (at most `1 + 2 * shown + more` listed, `shown + more`
+    /// unread), never a filtered or sorted copy of every lane: it runs on the main thread over the store's own map.
+    public static func make(lanes: some Sequence<AgentActivityLane>, marks: AgentPriorityMarks.State, now: Date = Date(),
                             shown: Int = 3, more: Int = 10) -> DockMenuChats {
-        let listed = lanes.filter { lane in
-            guard !lane.sidebarRequiresOpen, !marks.archived.contains(lane.id) else { return false }
-            return !marks.isSnoozed(lane.id, stamp: AgentPriorityMarks.stamp(lane), now: now)
-        }.sorted(by: newerFirst)
+        // Recent skips the first row and at most `shown` unread rows, then lists `shown + more`.
+        var newest = Newest(limit: 1 + 2 * shown + more)
+        var newestUnread = Newest(limit: shown + more)
+        for lane in lanes {
+            guard !lane.sidebarRequiresOpen, !marks.archived.contains(lane.id) else { continue }
+            if marks.snoozed[lane.id] != nil, marks.isSnoozed(lane.id, stamp: AgentPriorityMarks.stamp(lane), now: now) { continue }
+            newest.offer(lane)
+            if lane.unread, marks.read[lane.id] != AgentPriorityMarks.stamp(lane) { newestUnread.offer(lane) }
+        }
+        let listed = newest.lanes
         guard let first = listed.first else { return .empty }
-        let unreadLanes = listed.filter { $0.unread && marks.read[$0.id] != AgentPriorityMarks.stamp($0) }
+        let unreadLanes = newestUnread.lanes
         let unread = unreadLanes.prefix(shown).map(chat)
         let unreadMore = unreadLanes.dropFirst(shown).prefix(more).map(chat)
         let shownUnread = Set(unread.map(\.id))
@@ -64,9 +73,33 @@ public nonisolated struct DockMenuChats: Equatable, Sendable {
         lane.updatedAt ?? lane.since ?? lane.createdAt ?? .distantPast
     }
 
-    private static func newerFirst(_ a: AgentActivityLane, _ b: AgentActivityLane) -> Bool {
+    static func newerFirst(_ a: AgentActivityLane, _ b: AgentActivityLane) -> Bool {
         let (left, right) = (changed(a), changed(b))
         return left != right ? left > right : a.id < b.id
+    }
+
+    /// The `limit` newest lanes offered, newest first (``newerFirst(_:_:)``): what a sort of every lane would put first.
+    struct Newest {
+        let limit: Int
+        private(set) var lanes: [AgentActivityLane] = []
+
+        init(limit: Int) {
+            self.limit = max(limit, 0)
+            lanes.reserveCapacity(self.limit)
+        }
+
+        mutating func offer(_ lane: AgentActivityLane) {
+            if lanes.count == limit {
+                guard let last = lanes.last, newerFirst(lane, last) else { return }
+                lanes.removeLast()
+            }
+            var low = 0, high = lanes.count
+            while low < high {
+                let mid = (low + high) / 2
+                if newerFirst(lanes[mid], lane) { low = mid + 1 } else { high = mid }
+            }
+            lanes.insert(lane, at: low)
+        }
     }
 
     private static func chat(_ lane: AgentActivityLane) -> Chat {
