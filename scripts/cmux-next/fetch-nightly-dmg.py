@@ -43,7 +43,10 @@ DEFAULT_FEED = "https://files-next.cmux.com/nightly-next/appcast-arm64.xml"
 MAX_DMG_BYTES = 2 << 30
 MAX_IMAGE_BYTES = 8 << 30
 MAX_PLIST_BYTES = 64 << 20
-REFUSED_LINK = "ERROR: Dangerous symbolic link path was ignored : "
+REFUSED_LINK_MESSAGES = {
+    "ERROR: Dangerous symbolic link path was ignored",
+    "ERROR: Dangerous link path was ignored",
+}
 # The file server answers 403 to Python's default User-Agent (Python-urllib/3.x); curl's and this get 200.
 USER_AGENT = "cmux-fetch-nightly-dmg/1 (scripts/cmux-next/fetch-nightly-dmg.py)"
 
@@ -153,11 +156,6 @@ def decode_udif(src: Path, dst: Path, max_image: int = MAX_IMAGE_BYTES) -> None:
             out.truncate(end)
 
 
-def refused_links(output: str) -> list[str]:
-    """The links 7-Zip reports it refused to write (the link and its target, as 7-Zip prints them)."""
-    return [line[len(REFUSED_LINK):] for line in output.splitlines() if line.startswith(REFUSED_LINK)]
-
-
 def check_volume(dest: Path) -> tuple[Path, list[str]]:
     """The one .app in the extracted volume, and the links removed from it: every link that
     resolves outside the volume (the DMG's /Applications drag target, or a hostile one)."""
@@ -187,9 +185,16 @@ def extract(img: Path, dest: Path) -> tuple[Path, list[str], list[str]]:
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
     r = subprocess.run([seven, "x", "-y", f"-o{dest}", str(img)], capture_output=True, text=True)
-    out = r.stdout + r.stderr
-    refused = refused_links(out)
-    errors = [line for line in out.splitlines() if line.startswith("ERROR:") and not line.startswith(REFUSED_LINK)]
+    out = "\n".join((r.stdout, r.stderr))
+    refused = []
+    errors = []
+    for line in out.splitlines():
+        if line.startswith("ERROR:"):
+            message, separator, details = line.partition(" : ")
+            if separator and message in REFUSED_LINK_MESSAGES:
+                refused.append(details)
+            else:
+                errors.append(line)
     # Exit 2 is "errors": accepted only when every error is a refused link (it wrote everything else).
     if r.returncode not in (0, 2) or (r.returncode == 2 and (errors or not refused)):
         raise SystemExit(f"fetch-nightly-dmg: 7-Zip exit {r.returncode}:\n{out[-4000:]}")
