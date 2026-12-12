@@ -47,6 +47,7 @@ ABSOLUTE_TIMING = {
     "scripts/measure/interaction-latency-linux.sh",  # a Linux worker, not a Mac
     "scripts/measure/perf-bench.sh",
     "scripts/measure/rivals.sh",
+    "scripts/measure/screen-share-vs-pair.sh",  # a pinned two-Mac pair measures the presented frame
     "scripts/measure/screen-stream-eval.sh",
 }
 
@@ -56,6 +57,7 @@ WHOLE_HOST_CLAIMS = {
     "cmux-next-web-perf.yml": 1,  # the head side pins --pin-strict to the base side's worker
     "nightly-interaction-latency.yml": 1,
     "rivals-nightly.yml": 1,
+    "screen-share-ultra-presented.yml": 1,
     "screen-stream-eval.yml": 1,
 }
 
