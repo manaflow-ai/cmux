@@ -411,6 +411,32 @@ def test_npm_contract_packs_and_installs_matching_platform(tmp_path: Path) -> No
     assert result.returncode == 0, result.stderr
 
 
+def test_npm_contract_rejects_missing_autocloud_help(tmp_path: Path) -> None:
+    """A valid release must still fail if its installed command lacks either help marker."""
+    for index, (help_output, missing) in enumerate(
+        (
+            (f"cmux {VERSION}", "An agent chat on any machine"),
+            ("An agent chat on any machine", "login"),
+            ("Commands:\n  login", "An agent chat on any machine"),
+        )
+    ):
+        packages = tmp_path / f"npm-packages-{index}"
+        make_npm_packages(packages, autocloud_help=help_output)
+
+        result = run_validator(
+            "--npm-packages",
+            str(packages),
+            "--version",
+            VERSION,
+            "--install-npm-package",
+            host_npm_target(),
+        )
+
+        assert result.returncode != 0, result.stdout
+        assert "cmux autocloud --help" in result.stderr, result.stderr
+        assert f"'{missing}'" in result.stderr, result.stderr
+
+
 def test_npm_relay_contract_installs_and_runs_isolated_smoke(tmp_path: Path) -> None:
     packages = tmp_path / "npm-packages"
     make_npm_packages(packages)
@@ -921,6 +947,7 @@ def test_pypi_contract_rejects_non_executable_hook(tmp_path: Path) -> None:
 def main() -> None:
     tests = (
         test_npm_contract_packs_and_installs_matching_platform,
+        test_npm_contract_rejects_missing_autocloud_help,
         test_npm_relay_contract_installs_and_runs_isolated_smoke,
         lambda _directory: test_host_npm_target_rejects_unknown_architecture(),
         test_npm_contract_rejects_a_binary_that_reports_another_release,
