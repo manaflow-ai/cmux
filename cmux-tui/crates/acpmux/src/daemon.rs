@@ -1569,6 +1569,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             || supervision::handing_over())
     {
         let cause = supervision::cause_label().unwrap_or_else(|| "restart".into());
+        hub.note_pending_dials(&home());
         crate::update_turns::note_at_stop(
             &home(),
             crate::build_info::build(),
