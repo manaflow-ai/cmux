@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AutomationsRouteImport } from './routes/automations'
 import { Route as BillingRouteImport } from './routes/billing'
 import { Route as DevicesRouteImport } from './routes/devices'
+import { Route as MachinesRouteImport } from './routes/machines'
 import { Route as PolicyRouteImport } from './routes/policy'
 import { Route as TeamRouteImport } from './routes/team'
 import { Route as ICodeRouteImport } from './routes/i.$code'
@@ -20,6 +21,7 @@ import { Route as IntegrationsIndexRouteImport } from './routes/integrations/ind
 import { Route as IntegrationsCallbackRouteImport } from './routes/integrations/callback'
 import { Route as PreviewAiUsageRouteImport } from './routes/preview.ai-usage'
 import { Route as PreviewBillingRouteImport } from './routes/preview.billing'
+import { Route as PreviewMachinesRouteImport } from './routes/preview.machines'
 import { Route as OgInviteCodeRouteImport } from './routes/og.invite.$code'
 import { Route as ApiAiGatewayChatCompletionsRouteImport } from './routes/api.ai-gateway.chat.completions'
 import { Route as ApiVertexChatCompletionsRouteImport } from './routes/api.vertex.chat.completions'
@@ -42,6 +44,11 @@ const BillingRoute = BillingRouteImport.update({
 const DevicesRoute = DevicesRouteImport.update({
   id: '/devices',
   path: '/devices',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MachinesRoute = MachinesRouteImport.update({
+  id: '/machines',
+  path: '/machines',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PolicyRoute = PolicyRouteImport.update({
@@ -79,6 +86,11 @@ const PreviewBillingRoute = PreviewBillingRouteImport.update({
   path: '/preview/billing',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PreviewMachinesRoute = PreviewMachinesRouteImport.update({
+  id: '/preview/machines',
+  path: '/preview/machines',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const OgInviteCodeRoute = OgInviteCodeRouteImport.update({
   id: '/og/invite/$code',
   path: '/og/invite/$code',
@@ -102,12 +114,14 @@ export interface FileRoutesByFullPath {
   '/automations': typeof AutomationsRoute
   '/billing': typeof BillingRoute
   '/devices': typeof DevicesRoute
+  '/machines': typeof MachinesRoute
   '/policy': typeof PolicyRoute
   '/team': typeof TeamRoute
   '/i/$code': typeof ICodeRoute
   '/integrations/callback': typeof IntegrationsCallbackRoute
   '/preview/ai-usage': typeof PreviewAiUsageRoute
   '/preview/billing': typeof PreviewBillingRoute
+  '/preview/machines': typeof PreviewMachinesRoute
   '/integrations/': typeof IntegrationsIndexRoute
   '/og/invite/$code': typeof OgInviteCodeRoute
   '/api/ai-gateway/chat/completions': typeof ApiAiGatewayChatCompletionsRoute
@@ -118,12 +132,14 @@ export interface FileRoutesByTo {
   '/automations': typeof AutomationsRoute
   '/billing': typeof BillingRoute
   '/devices': typeof DevicesRoute
+  '/machines': typeof MachinesRoute
   '/policy': typeof PolicyRoute
   '/team': typeof TeamRoute
   '/i/$code': typeof ICodeRoute
   '/integrations/callback': typeof IntegrationsCallbackRoute
   '/preview/ai-usage': typeof PreviewAiUsageRoute
   '/preview/billing': typeof PreviewBillingRoute
+  '/preview/machines': typeof PreviewMachinesRoute
   '/integrations': typeof IntegrationsIndexRoute
   '/og/invite/$code': typeof OgInviteCodeRoute
   '/api/ai-gateway/chat/completions': typeof ApiAiGatewayChatCompletionsRoute
@@ -135,12 +151,14 @@ export interface FileRoutesById {
   '/automations': typeof AutomationsRoute
   '/billing': typeof BillingRoute
   '/devices': typeof DevicesRoute
+  '/machines': typeof MachinesRoute
   '/policy': typeof PolicyRoute
   '/team': typeof TeamRoute
   '/i/$code': typeof ICodeRoute
   '/integrations/callback': typeof IntegrationsCallbackRoute
   '/preview/ai-usage': typeof PreviewAiUsageRoute
   '/preview/billing': typeof PreviewBillingRoute
+  '/preview/machines': typeof PreviewMachinesRoute
   '/integrations/': typeof IntegrationsIndexRoute
   '/og/invite/$code': typeof OgInviteCodeRoute
   '/api/ai-gateway/chat/completions': typeof ApiAiGatewayChatCompletionsRoute
@@ -153,12 +171,14 @@ export interface FileRouteTypes {
     | '/automations'
     | '/billing'
     | '/devices'
+    | '/machines'
     | '/policy'
     | '/team'
     | '/i/$code'
     | '/integrations/callback'
     | '/preview/ai-usage'
     | '/preview/billing'
+    | '/preview/machines'
     | '/integrations/'
     | '/og/invite/$code'
     | '/api/ai-gateway/chat/completions'
@@ -169,12 +189,14 @@ export interface FileRouteTypes {
     | '/automations'
     | '/billing'
     | '/devices'
+    | '/machines'
     | '/policy'
     | '/team'
     | '/i/$code'
     | '/integrations/callback'
     | '/preview/ai-usage'
     | '/preview/billing'
+    | '/preview/machines'
     | '/integrations'
     | '/og/invite/$code'
     | '/api/ai-gateway/chat/completions'
@@ -185,12 +207,14 @@ export interface FileRouteTypes {
     | '/automations'
     | '/billing'
     | '/devices'
+    | '/machines'
     | '/policy'
     | '/team'
     | '/i/$code'
     | '/integrations/callback'
     | '/preview/ai-usage'
     | '/preview/billing'
+    | '/preview/machines'
     | '/integrations/'
     | '/og/invite/$code'
     | '/api/ai-gateway/chat/completions'
@@ -202,12 +226,14 @@ export interface RootRouteChildren {
   AutomationsRoute: typeof AutomationsRoute
   BillingRoute: typeof BillingRoute
   DevicesRoute: typeof DevicesRoute
+  MachinesRoute: typeof MachinesRoute
   PolicyRoute: typeof PolicyRoute
   TeamRoute: typeof TeamRoute
   ICodeRoute: typeof ICodeRoute
   IntegrationsCallbackRoute: typeof IntegrationsCallbackRoute
   PreviewAiUsageRoute: typeof PreviewAiUsageRoute
   PreviewBillingRoute: typeof PreviewBillingRoute
+  PreviewMachinesRoute: typeof PreviewMachinesRoute
   IntegrationsIndexRoute: typeof IntegrationsIndexRoute
   OgInviteCodeRoute: typeof OgInviteCodeRoute
   ApiAiGatewayChatCompletionsRoute: typeof ApiAiGatewayChatCompletionsRoute
@@ -242,6 +268,13 @@ declare module '@tanstack/react-router' {
       path: '/devices'
       fullPath: '/devices'
       preLoaderRoute: typeof DevicesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/machines': {
+      id: '/machines'
+      path: '/machines'
+      fullPath: '/machines'
+      preLoaderRoute: typeof MachinesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/policy': {
@@ -293,6 +326,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PreviewBillingRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/preview/machines': {
+      id: '/preview/machines'
+      path: '/preview/machines'
+      fullPath: '/preview/machines'
+      preLoaderRoute: typeof PreviewMachinesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/og/invite/$code': {
       id: '/og/invite/$code'
       path: '/og/invite/$code'
@@ -322,12 +362,14 @@ const rootRouteChildren: RootRouteChildren = {
   AutomationsRoute: AutomationsRoute,
   BillingRoute: BillingRoute,
   DevicesRoute: DevicesRoute,
+  MachinesRoute: MachinesRoute,
   PolicyRoute: PolicyRoute,
   TeamRoute: TeamRoute,
   ICodeRoute: ICodeRoute,
   IntegrationsCallbackRoute: IntegrationsCallbackRoute,
   PreviewAiUsageRoute: PreviewAiUsageRoute,
   PreviewBillingRoute: PreviewBillingRoute,
+  PreviewMachinesRoute: PreviewMachinesRoute,
   IntegrationsIndexRoute: IntegrationsIndexRoute,
   OgInviteCodeRoute: OgInviteCodeRoute,
   ApiAiGatewayChatCompletionsRoute: ApiAiGatewayChatCompletionsRoute,
