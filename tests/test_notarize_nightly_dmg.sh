@@ -6,6 +6,13 @@ SCRIPT="$ROOT_DIR/scripts/ci/notarize-nightly-dmg.sh"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+# Actions derives a keychain name from the runner and job. The fixture uses
+# build.keychain for both the recorded commands and the password file.
+export CMUX_SIGNING_KEYCHAIN=build.keychain
+export CMUX_KEYCHAIN_DIR="$TMP_DIR/keychains"
+export CMUX_SIGNING_KEYCHAIN_STATE_DIR="$TMP_DIR/keychain-state"
+export CMUX_SIGNING_LEASE_DIR="$TMP_DIR/leases"
+
 if [ ! -x "$SCRIPT" ]; then
   echo "FAIL: executable nightly notarization helper is required" >&2
   exit 1
