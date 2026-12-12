@@ -1728,6 +1728,28 @@ jobs:
           pattern: ci-infra-tests-*
           merge-multiple: true
           path: tests
+      # The SDK generator tests run gofmt. A ctl-linux slot runs these steps on its pool machine, not in the image,
+      # and some pool machines have no Go (2026-12-12: "Go SDK generation requires gofmt on PATH"), so the job sets Go up itself when the machine lacks it, then fails fast if gofmt is still
+      # missing, naming the runner, instead of as 8 generator test errors.
+      - name: Is Go on this machine
+        id: go-present
+        run: |
+          if command -v gofmt >/dev/null 2>&1; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Set up Go (the machine has none)
+        if: steps.go-present.outputs.present != 'true'
+        timeout-minutes: 5
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: cmux-tui/crates/cmux-tailnet/go-version
+          cache: false
+      - name: The spec checks' tools are on PATH
+        run: |
+          missing=()
+          for tool in python3 gofmt; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
+          if (( ${#missing[@]} )); then
+            echo "::error::${RUNNER_NAME:-this runner} has no ${missing[*]} on PATH; the spec checks need them"
+            exit 1
+          fi
       - name: Spec inventory, SDK schema, resource boundary, generated bindings
         timeout-minutes: 10
         env:
