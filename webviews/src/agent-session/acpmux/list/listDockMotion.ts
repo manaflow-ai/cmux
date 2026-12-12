@@ -30,10 +30,11 @@
 
 import {
   FIELD_GROWTH_EVENT,
-  type FieldGrowthDetail,
+  FIELD_GROWTH_LANDED_EVENT,
   type FieldGrowthEvent,
   growthPendingIn,
   growthTranslate,
+  type FieldGrowthDetail,
   shiftTranslate,
 } from "../composer/fieldGrowthEvent";
 import { pageLanes } from "../schedule";
@@ -355,6 +356,27 @@ export function watchDockMotion(
     });
   };
   dock.addEventListener(FIELD_GROWTH_EVENT, grew);
+  // The field's growth landed at once because frames dropped (fieldGrowth.ts): the rows land with it.
+  const landed = (event: Event) => {
+    if (growth && growth.field !== event.target) return;
+    if (!growth) {
+      // A growth that landed in its edit's frame (the page busy, fieldGrowth.ts `busy`) plays nothing:
+      // its room is taken now, so the rows draw over the field in the frame the field does.
+      if (waited) cancelAnimationFrame(waited);
+      waited = 0;
+      takeRoom();
+      ownClockMoved();
+      return measure(toGrow());
+    }
+    growth = undefined;
+    // A rise whose room waits (`riseFirst`) jumps to its end, where the room puts the rows: drawn there
+    // with no render, and its finish takes the room on the idle lane as a played rise does. Cancelled, it
+    // would draw the rows back over the composer until something took the room.
+    if (deferred && rise) return rise.finish();
+    rise?.cancel();
+    rise = undefined;
+  };
+  dock.addEventListener(FIELD_GROWTH_LANDED_EVENT, landed);
   return {
     resized,
     toGrow,
@@ -362,6 +384,7 @@ export function watchDockMotion(
     stop: () => {
       deferred = undefined;
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
+      dock.removeEventListener(FIELD_GROWTH_LANDED_EVENT, landed);
       view.removeEventListener("wheel", wheeled, { capture: true });
       view.removeEventListener("scroll", scrolled);
       clearTimeout(held?.timer);

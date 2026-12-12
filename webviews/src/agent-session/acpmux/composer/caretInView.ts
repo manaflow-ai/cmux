@@ -57,9 +57,19 @@ export function caretInView(margin: number): Plugin {
         scroller.addEventListener("pointerdown", scrollbarPress);
         let width = -1;
         let height = -1;
-        const observer = new ResizeObserver(() => {
-          const nextWidth = view.dom.clientWidth;
-          const nextHeight = scroller.clientHeight;
+        // perf-hot: no layout read in a growth's frames composer-field-growth. The sizes come from the
+        // observer's own entries (the text column's width, the scroller's height, padding left out on
+        // both, which never changes with them): reading clientWidth and clientHeight here forced a
+        // layout in every frame the field grew (about 4 ms a key at a 4x throttle,
+        // composer-shift-enter-load.test.ts SHIFT_ENTER_TRACE), only to find the growth holding the
+        // text below.
+        let nextWidth = -1;
+        let nextHeight = -1;
+        const observer = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            if (entry.target === view.dom) nextWidth = entry.contentRect.width;
+            if (entry.target === scroller) nextHeight = entry.contentRect.height;
+          }
           if (nextWidth === width && nextHeight === height) return;
           const first = width < 0;
           width = nextWidth;

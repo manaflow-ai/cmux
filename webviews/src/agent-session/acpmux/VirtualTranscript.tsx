@@ -120,6 +120,7 @@ import { rowsDrawnNow } from "./liveThought";
 import { followTrace } from "./followTrace";
 import {
   FIELD_GROWTH_EVENT,
+  FIELD_GROWTH_LANDED_EVENT,
   type FieldGrowthDetail,
   growthTranslate,
   shiftTranslate,
@@ -2205,6 +2206,25 @@ function TranscriptView({
       });
     };
     dock.addEventListener(FIELD_GROWTH_EVENT, grew);
+    // The field's growth landed at once because frames dropped (fieldGrowth.ts): the rows land with it, in this task, so both draw home in the same frame.
+    const landed = (event: Event) => {
+      if (growth && growth.field !== event.target) return;
+      if (!growth) {
+        // A growth that landed in its edit's frame (the page busy, fieldGrowth.ts `busy`) plays nothing: its room is taken now, so the rows draw over the field in the frame the field does.
+        if (waitedForGrowth) cancelAnimationFrame(waitedForGrowth);
+        waitedForGrowth = 0;
+        takeRoom();
+        ownClockMoved();
+        take();
+        return;
+      }
+      growth = undefined;
+      // A rise whose room waits jumps to its end, where the room puts the rows: drawn there with no render; its finish takes the room on the idle lane. Cancelled, it would draw the rows back over the composer.
+      if (deferred && rowsMove) return rowsMove.finish();
+      rowsMove?.cancel();
+      rowsMove = undefined;
+    };
+    dock.addEventListener(FIELD_GROWTH_LANDED_EVENT, landed);
     observer.observe(dock);
     noteQueue();
     const space = over();
@@ -2220,6 +2240,7 @@ function TranscriptView({
       observer.disconnect();
       dock.removeEventListener("click", toggled, { capture: true });
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
+      dock.removeEventListener(FIELD_GROWTH_LANDED_EVENT, landed);
       deferred = undefined;
       if (waitedForGrowth) cancelAnimationFrame(waitedForGrowth);
       rowsMove?.cancel();

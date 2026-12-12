@@ -12,6 +12,7 @@ import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import type { ViteDevServer } from "vite";
 import { galleryFiles, SRC } from "../../scripts/gallery/entries";
+import { loadScaledMs } from "./hostLoad";
 
 const ids = new Map<string, string>();
 
@@ -151,7 +152,11 @@ async function withinDeadline<T>(work: Promise<T>, left: () => number, what: str
 export async function warmGalleryFrame(
   server: ViteDevServer | string,
   entries: string | readonly string[],
-  { browser, params, timeoutMs = 100_000 }: { browser?: Browser; params?: Params; timeoutMs?: number } = {},
+  {
+    browser,
+    params,
+    timeoutMs = loadScaledMs(100_000),
+  }: { browser?: Browser; params?: Params; timeoutMs?: number } = {},
 ): Promise<number> {
   const base =
     typeof server === "string" ? server : `http://127.0.0.1:${(server.httpServer!.address() as { port: number }).port}`;
@@ -172,6 +177,10 @@ export async function warmGalleryFrame(
       try {
         let ready: string | undefined;
         let message: string | null = null;
+        // A dynamic import that failed with no reload and no 504 loads once more on a fresh page: under
+        // load the stage's module fetch itself can fail (the dev server busy transforming), and the same
+        // load then mounts. A missing or broken module fails both loads.
+        let importRetried = false;
         // Vite's dependency optimizer can reload the page while it bundles a new dependency, during
         // the navigation or after it, or leave the stage importing a module it has since replaced
         // (a reload it sends, or its 504 Outdated Optimize Dep); each starts the load again, within
@@ -201,7 +210,9 @@ export async function warmGalleryFrame(
             raced = ready === "error" && outdatedOptimizeDep(message);
             // A reload since this load began (the optimizer's own signal), or Vite's 504 for a
             // stale optimized dependency: load again. Any other mount error fails below at once.
-            if (reloadsSent(server) === sent && !raced) break;
+            const retryImport = importFailed && !importRetried;
+            if (retryImport) importRetried = true;
+            if (reloadsSent(server) === sent && !raced && !retryImport) break;
           } catch (error) {
             if (Date.now() >= deadline || !(reloaded(error) || stalled(error)))
               throw new Error(`warmGalleryFrame: ${entry}: ${String(error)}`, { cause: error });

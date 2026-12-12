@@ -11,7 +11,12 @@ import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { declareMove } from "../../../layout/motionContract";
 import { MOTION_SPRINGS, springCurve } from "../../../files-panel-motion";
 import { motionMode } from "../../../ui/motion/motionMode";
-import { FIELD_GROWTH_EVENT, type FieldGrowthEvent, growthPendingIn } from "../composer/fieldGrowthEvent";
+import {
+  FIELD_GROWTH_EVENT,
+  FIELD_GROWTH_LANDED_EVENT,
+  type FieldGrowthEvent,
+  growthPendingIn,
+} from "../composer/fieldGrowthEvent";
 
 /** Minimum breathing room kept under the composer box at 1x zoom (fits gap + suggestions + air). */
 export const COMPOSER_LIFT_MIN_RESERVE_PX = 108;
@@ -640,6 +645,15 @@ export function useComposerLift(
     applyFromLayout(true);
 
     composer.addEventListener(FIELD_GROWTH_EVENT, onFieldGrowth);
+    // The field's growth landed at once because frames dropped (fieldGrowth.ts): the lift lands with it in
+    // this task. The field's cancel event (above) comes a frame later, which drew the lift parted from it.
+    const onFieldLanded = () => {
+      if (disposed || !activeRef.current?.fieldAnimation) return;
+      cancelActive();
+      skippedResize = false;
+      applyFromLayout(true);
+    };
+    composer.addEventListener(FIELD_GROWTH_LANDED_EVENT, onFieldLanded);
 
     const observer =
       typeof view.ResizeObserver === "function"
@@ -656,6 +670,7 @@ export function useComposerLift(
       growthQueued = false;
       pendingGrowthRef.current = null;
       composer.removeEventListener(FIELD_GROWTH_EVENT, onFieldGrowth);
+      composer.removeEventListener(FIELD_GROWTH_LANDED_EVENT, onFieldLanded);
       observer?.disconnect();
       cancelActive();
       syncRef.current = () => undefined;
