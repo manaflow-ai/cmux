@@ -8,7 +8,13 @@
 // Looks (gallery variants, `footer` ships): `footer`, the entry at the foot of the list with the
 // builds behind a disclosure; `header`, a quiet link on the header's line beside What's New; `list`,
 // the builds always open with the previous one marked.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  followShownScrollerFade,
+  markScrolling,
+  MINIMAL_SCROLLER_ATTRIBUTE,
+  SHOWN_SCROLLER_ATTRIBUTE,
+} from "../../scrollers";
 import { intl } from "../../ui/intl";
 import type { Strings } from "../shared/i18n";
 import type { RecentBuildRow, UpdateGoBack, UpdateSurfaceActions } from "./updateHighlights";
@@ -53,6 +59,7 @@ export function GoBack({
   const [open, setOpen] = useState(look === "list");
   const [builds, setBuilds] = useState<RecentBuildRow[] | null>(fixedBuilds ?? null);
   const [state, setState] = useState<State>({ kind: "idle" });
+  const buildsList = useRef<HTMLUListElement | null>(null);
   const shown = fixedOpen ?? open;
   const now = fixedState ?? state;
   useEffect(() => {
@@ -71,6 +78,20 @@ export function GoBack({
   useEffect(() => {
     if (!running) setState((current) => (current.kind === "going" ? { kind: "idle" } : current));
   }, [running]);
+  // Inherit the composer scroller fade/near-widen behavior (MarkdownField.tsx followShownScrollerFade)
+  // so the rollback list reserves its grab lane and widens smoothly when the pointer approaches it.
+  useEffect(() => {
+    const list = shown ? buildsList.current : null;
+    if (!list) return undefined;
+    return followShownScrollerFade(list);
+  }, [shown]);
+  // Briefly reveal the thumb when an overflowing build list opens or finishes loading, matching
+  // the composer length-change cue and macOS flashScrollers.
+  useEffect(() => {
+    const list = shown ? buildsList.current : null;
+    if (!list || !builds?.length) return;
+    if (list.scrollHeight > list.clientHeight + 1) markScrolling(list);
+  }, [shown, builds?.length]);
   if (!actions.goBack || (!goBack && !actions.builds)) return null;
   const go = (build?: string) => {
     setState({ kind: "going", build });
@@ -126,7 +147,12 @@ export function GoBack({
         </p>
       )}
       {shown && (
-        <ul className="wn-goback-builds" aria-label={strings.t("updates.goBack.otherBuilds")}>
+        <ul
+          className="wn-goback-builds"
+          ref={buildsList}
+          aria-label={strings.t("updates.goBack.otherBuilds")}
+          {...{ [SHOWN_SCROLLER_ATTRIBUTE]: "", [MINIMAL_SCROLLER_ATTRIBUTE]: "" }}
+        >
           {builds === null && <li className="wn-goback-loading">{strings.t("updates.goBack.loading")}</li>}
           {builds?.map((row) => (
             <BuildRow
@@ -190,23 +216,36 @@ function BuildRow({
       : row.kept
         ? strings.t("updates.goBack.kept")
         : null;
+  const clickable = row.switchable && !row.installed;
+  const body = (
+    <>
+      <div className="wn-goback-build-head">
+        <span className="wn-goback-build-name">{cardVersion(row.version)}</span>
+        <span className="wn-goback-build-date">{buildDay(row.date, strings.language)}</span>
+        {tag && <span className="wn-goback-build-tag">{tag}</span>}
+        {clickable && (
+          <span className="wn-goback-build-go">
+            {going ? strings.t("updates.goBack.going") : strings.t("updates.goBack.button")}
+          </span>
+        )}
+      </div>
+      {row.titles.length > 0 && <div className="wn-goback-build-change">{row.titles[0]}</div>}
+    </>
+  );
   return (
     <li
       className="wn-goback-build"
       data-installed={row.installed ? "" : undefined}
       data-previous={previous ? "" : undefined}
+      data-clickable={clickable ? "" : undefined}
     >
-      <div className="wn-goback-build-head">
-        <span className="wn-goback-build-name">{cardVersion(row.version)}</span>
-        <span className="wn-goback-build-date">{buildDay(row.date, strings.language)}</span>
-        {tag && <span className="wn-goback-build-tag">{tag}</span>}
-        {row.switchable && !row.installed && (
-          <button type="button" className="wn-goback-build-go" disabled={busy} onClick={onGo}>
-            {going ? strings.t("updates.goBack.going") : strings.t("updates.goBack.button")}
-          </button>
-        )}
-      </div>
-      {row.titles.length > 0 && <div className="wn-goback-build-change">{row.titles[0]}</div>}
+      {clickable ? (
+        <button type="button" className="wn-goback-build-row" disabled={busy} onClick={onGo}>
+          {body}
+        </button>
+      ) : (
+        <div className="wn-goback-build-row">{body}</div>
+      )}
     </li>
   );
 }

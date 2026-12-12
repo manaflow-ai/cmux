@@ -41,7 +41,7 @@ final class SidebarUpdatedNotesPopover {
     let host = SidebarPopoverIslandHost(width: SidebarUpdateCardView.popoverWidth)
     private let parking = SidebarIslandParking()
     private let openTimer = DemandTimer(owner: "sidebar.updated-card.notes-open")
-    private let closeTimer = DemandTimer(owner: "sidebar.updated-card.notes-close")
+    var closeTimer = DemandTimer(owner: "sidebar.updated-card.notes-close")
     private var closeWaited: Duration = .zero
     private weak var card: NSView?
     private var cardHovered = false
@@ -189,11 +189,12 @@ final class SidebarUpdatedNotesPopover {
         closeTimer.schedule(after: Self.closeDelay) { @MainActor [weak self] in self?.closeFired() }
     }
 
-    /// One wait passed: stay (pointer on the card or in the popover), wait again (on its way, under
-    /// the cap), or close.
-    private func closeFired() {
+    /// One wait passed: stay (pointer on the card or in the popover, or a press held for a
+    /// scrollbar thumb drag), wait again (on its way, under the cap), or close.
+    func closeFired() {
         closeWaited += Self.closeDelay
         if cardHovered { return }
+        if hoverCards()?.mouseButtonDown() == true { closeWaited = .zero; return armClose() }
         if let notes = frame, notes.contains(screenPointer()) { return }
         if pointerIsOnTheWay() || pointerIsOverNotes(), closeWaited < Self.corridorLimit { return armClose() }
         hoverCards()?.endOwned(Self.id)

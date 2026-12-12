@@ -1136,48 +1136,77 @@
   cursor: default;
 }
 .wn-goback-entry:hover:not(:disabled) { background: var(--page-hover); }
+.wn-goback-entry:active:not(:disabled) { background: var(--page-selection); }
 .wn-goback-entry:disabled { color: var(--page-text-2); }
 .wn-goback-glyph { flex: none; color: var(--page-text-2); }
 .wn-goback-label { min-width: 0; overflow-wrap: anywhere; }
 .wn-goback-more {
   margin-inline-start: auto;
+  margin-inline-end: calc(-1 * var(--ds-space-1));
   display: inline-flex;
   align-items: center;
   gap: calc(var(--ds-space-1) / 2);
   flex: none;
   border: 0;
-  padding: 0;
+  border-radius: var(--ds-radius-control);
+  padding: var(--ds-space-1);
   background: transparent;
   color: var(--page-text-2);
   font: inherit;
   white-space: nowrap;
   cursor: default;
 }
-.wn-goback-more:hover { color: var(--page-text); }
+.wn-goback-more:hover { background: var(--page-hover); color: var(--page-text); }
+.wn-goback-more:active { background: var(--page-selection); color: var(--page-text); }
 .wn-goback-more svg[data-open] { transform: rotate(180deg); }
 .wn-goback-failure { margin: var(--ds-space-1) 0 0; color: var(--cmux-danger, var(--page-text-2)); }
+/* Rollback build list: inherit the composer shown/minimal scroller lane and the workspace sidebar
+   row spacing so the reserved 8 px thumb lane runs along the popover edge clear of the rows. */
 .wn-goback-builds {
   list-style: none;
-  margin: var(--ds-space-1) 0 0;
-  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--grid-base, 4px) / 2);
+  margin: var(--ds-space-1) calc(-1 * var(--ds-space-2)) 0;
+  padding: var(--ds-space-1) var(--ds-space-1) var(--ds-space-1) 0;
+  border-top: 1px solid var(--page-separator);
   max-height: min(calc(var(--ds-space-2) * 24), 40vh);
-  overflow-y: auto;
+  overscroll-behavior: contain;
+  --cmux-minimal-scroller-inset: var(--ds-space-1);
+  --cmux-scroller-fade-in: var(--cmux-motion-micro, 120ms);
+  --cmux-scroller-fade-out: var(--cmux-motion-small, 180ms);
 }
 .wn-goback-build {
-  padding: var(--ds-space-1) 0;
-  border-top: 1px solid var(--page-separator);
+  margin: 0;
+  padding: 0;
 }
-.wn-goback-build:first-child { border-top: 0; }
+.wn-goback-build-row {
+  box-sizing: border-box;
+  display: grid;
+  gap: calc(var(--grid-base, 4px) / 2);
+  width: 100%;
+  padding: calc(var(--ds-space-1) * 1.5) var(--ds-space-2);
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+button.wn-goback-build-row { cursor: default; }
+button.wn-goback-build-row:hover:not(:disabled) { background: var(--page-hover); }
+button.wn-goback-build-row:active:not(:disabled) { background: var(--page-selection); }
+button.wn-goback-build-row:disabled { color: var(--page-text-2); opacity: 0.7; }
 .wn-goback-build-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--ds-space-2);
   min-width: 0;
 }
 .wn-goback-build-name { color: var(--page-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wn-goback-build-date { color: var(--page-text-3); white-space: nowrap; }
 .wn-goback-build-tag {
-  padding: 0 var(--ds-space-1);
+  padding: calc(var(--grid-base, 4px) / 4) var(--ds-space-1);
   border-radius: var(--ds-radius-full, 999px);
   background: var(--page-hover);
   color: var(--page-text-2);
@@ -1186,16 +1215,13 @@
 .wn-goback-build[data-previous] .wn-goback-build-tag { background: var(--page-selection); color: var(--page-text); }
 .wn-goback-build-go {
   margin-inline-start: auto;
-  border: 0;
   border-radius: var(--ds-radius-control);
-  padding: 0 var(--ds-space-2);
+  padding: calc(var(--grid-base, 4px) / 2) var(--ds-space-2);
   background: var(--page-hover);
   color: var(--page-text);
-  font: inherit;
   white-space: nowrap;
-  cursor: default;
 }
-.wn-goback-build-go:hover:not(:disabled) { background: var(--page-selection); }
+button.wn-goback-build-row:hover:not(:disabled) .wn-goback-build-go { background: var(--page-selection); }
 .wn-goback-build-change,
 .wn-goback-loading {
   color: var(--page-text-2);
@@ -1203,8 +1229,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.wn-goback-loading { padding: var(--ds-space-1) var(--ds-space-2); }
 .wn-notes-links { display: inline-flex; align-items: baseline; gap: var(--ds-space-2); }
-:is(.wn-goback-entry, .wn-goback-more, .wn-goback-build-go):focus-visible {
+:is(.wn-goback-entry, .wn-goback-more):focus-visible {
   outline: 2px solid var(--cmux-accent, currentColor);
   outline-offset: 2px;
+}
+.wn-goback-build-row:focus-visible {
+  outline: 2px solid var(--cmux-accent, currentColor);
+  outline-offset: -2px;
 }
