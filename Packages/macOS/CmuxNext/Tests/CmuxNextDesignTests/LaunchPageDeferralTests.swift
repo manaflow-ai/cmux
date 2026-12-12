@@ -8,7 +8,7 @@ import Testing
 @Suite struct LaunchPageDeferralTests {
     private func gate() -> FirstFrameGate { FirstFrameGate(backstop: DemandTimer(owner: "test", clock: ManualClock())) }
 
-    @Test func pagesWaitForTheFirstFrameThenShowOnceInOrder() {
+    @Test func pagesWaitForTheFirstFrameThenShowOnceInOrder() async {
         let frame = gate(), pages = LaunchPageDeferral()
         var shown: [String] = [], marks: [String] = []
         pages.bind(frame) { marks.append($0) }
@@ -18,10 +18,18 @@ import Testing
         #expect(shown.isEmpty)
         #expect(marks == ["pages.deferred_until_frame"])
         frame.open()
+        await afterFrame()
+        await afterFrame()
         #expect(shown == ["chat", "browser"])
-        #expect(marks == ["pages.deferred_until_frame", "pages.created"])
+        #expect(marks == ["pages.deferred_until_frame", "launch.deferred_pages_resume", "pages.created"])
         #expect(!pages.defers("p3/page") { shown.append("late") }, "after the frame a page is made at once")
         #expect(shown == ["chat", "browser"])
+    }
+
+    private func afterFrame() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            AfterFrameCommit().run { done.resume() }
+        }
     }
 
     @Test func unboundItDefersNothing() {
