@@ -870,12 +870,23 @@ def _workspace_snapshot(value: Any) -> WorkspaceSnapshot:
         **_snapshot_fields(
             payload,
             WorkspaceId,
-            ("session_id", "name", "index", "focused"),
+            (
+                "session_id", "name", "index", "focused",
+                "pinned", "group_id", "group_name", "sidebar_position",
+            ),
         ),
         session_id=_required_id(payload, ("session_id",), SessionId),
         name=_required_string(payload, "name"),
         index=_required_int(payload, "index"),
         focused=_required_bool(payload, "focused"),
+        pinned=_required_bool(payload, "pinned") if "pinned" in payload else None,
+        group_id=_optional_string(payload, "group_id"),
+        group_name=_optional_string(payload, "group_name"),
+        sidebar_position=(
+            _required_int(payload, "sidebar_position")
+            if payload.get("sidebar_position") is not None
+            else None
+        ),
     )
 
 
