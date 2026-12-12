@@ -147,7 +147,13 @@ class BodyChecksTests(unittest.TestCase):
                   "scripts/ci/ci_pool_tokens.py", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",
                   "scripts/ci/gh_budget_wait.sh",
                   # The overflow switch the job reads (#76204, #78543).
-                  "scripts/ci/fleet_config.py"}
+                  "scripts/ci/fleet_config.py",
+                  # What those scripts import, as the sparse-set generator writes it (#80529, --fix), and
+                  # ci_process_tree.py the overlay scripts import since #81465.
+                  "scripts/ci/app_ffi_pin.py", "scripts/ci/cargo_affected.py", "scripts/ci/cmux_next_route.py",
+                  "scripts/ci/gh_expressions.py", "scripts/ci/run_python_test_lane.py",
+                  "scripts/ci/select_package_tests.py", "scripts/ci/test_execution_registry.py",
+                  "scripts/ci/ci_process_tree.py"}
         # The two read maps are built where read (cmux#76175), never committed or checked out.
         self.assertEqual(set(checkout["sparse-checkout"].split()), wanted)
 

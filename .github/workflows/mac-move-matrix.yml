@@ -68,7 +68,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: mac-move-matrix-${{ github.run_id }}
+  # A dispatch keeps its own run (no measure ever waits on another); the registering pushes share one group,
+  # so a burst of them holds to one pending run (tests/test_ci_workflow_concurrency.py).
+  group: mac-move-matrix-${{ github.event_name == 'push' && github.ref || github.run_id }}
   cancel-in-progress: false
 
 env:

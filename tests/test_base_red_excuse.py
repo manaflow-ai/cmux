@@ -18509,7 +18509,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "workflow-file-lint.yml",
             # Simulates nightly.yml's job graph and lints it (scripts/nightly-sim): reads the pull request's own tree,
             # no cmux-infra overlay, so a red is the change's own.
-            "nightly-sim.yml"),
+            "nightly-sim.yml",
+            # The ci-infra lay smoke (#81419): path-gated on .github/actions/ci-infra-lay, it lays ci-infra/stable's
+            # scripts/ci and tests and checks both name one commit; a red is that action's or that ref's.
+            "ci-infra-lay-smoke.yml"),
     }
 
     @classmethod

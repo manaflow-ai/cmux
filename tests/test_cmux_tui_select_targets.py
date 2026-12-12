@@ -27,7 +27,9 @@ import cmux_tui_select_targets as sel  # noqa: E402
 # plan-build's expressions, as linux_runners() reproduces them. Edit one, edit the other and this.
 LINUX_RUNNER_EXPR = (
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
-    "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}"
+    "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
+    # #79603: off nightly-next, the Linux overflow switch moves the legs to its large label.
+    "github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}"
 )
 LINUX_FAT_RUNNER_BEFORE = (
     "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
@@ -44,6 +46,15 @@ LINUX_FAT_RUNNER_EXPR = (
     "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner"
     " || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64'"
     " || fromJSON(vars.RUNNER_POOLS).linux_32 || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}"
+)
+# #79603: the Linux overflow switch, off nightly-next, after the hand-set variable and before the owned default. The
+# form the workflow carries now; linux_runners() reads no variable, so its owned default stands.
+LINUX_FAT_RUNNER_OVERFLOW = (
+    "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
+    "inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && "
+    "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || "
+    "github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || "
+    "'cmux-owned-build-x64') || '' }}"
 )
 INPUT_ENV = {
     "target_set": "TARGET_SET", "package_npm": "PACKAGE_NPM", "package_pypi": "PACKAGE_PYPI",
@@ -78,7 +89,7 @@ class SelectTargets(unittest.TestCase):
         text = BUILD.read_text()
         self.assertIn(f"          LINUX_RUNNER: {LINUX_RUNNER_EXPR}\n", text)
         self.assertTrue(any(f"          LINUX_FAT_RUNNER: {expr}\n" in text
-                            for expr in (LINUX_FAT_RUNNER_EXPR, LINUX_FAT_RUNNER_BEFORE)), "LINUX_FAT_RUNNER changed")
+                            for expr in (LINUX_FAT_RUNNER_EXPR, LINUX_FAT_RUNNER_OVERFLOW, LINUX_FAT_RUNNER_BEFORE)), "LINUX_FAT_RUNNER changed")
         for owner in ("manaflow-ai", "someone"):
             for event, fork in (("push", "false"), ("pull_request", "false"), ("pull_request", "true")):
                 for ref in ("refs/heads/feat-cmux-next", "refs/heads/other"):

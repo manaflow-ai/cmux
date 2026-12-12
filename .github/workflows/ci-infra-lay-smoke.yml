@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # One smoke per pull request: a newer push of the action supersedes the older one.
+  group: ci-infra-lay-smoke-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   smoke:
     name: ci-infra lay action lays scripts/ci and tests
