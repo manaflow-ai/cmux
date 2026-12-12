@@ -117,8 +117,9 @@ export function followShownScrollerFade(
   /// The stylesheet's current look for `element`: none at rest under the fade, else full, near look while near.
   const resting = (): Look => {
     if (element.hasAttribute(NEAR_ATTRIBUTE)) return { ink: ink.near, near: 1 };
+    const fadesAtRest = root.hasAttribute(SCROLLER_FADE_ATTRIBUTE) || element.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE);
     return {
-      ink: root.hasAttribute(SCROLLER_FADE_ATTRIBUTE) && !element.hasAttribute(SCROLLING_ATTRIBUTE) ? 0 : full,
+      ink: fadesAtRest && !element.hasAttribute(SCROLLING_ATTRIBUTE) ? 0 : full,
       near: 0,
     };
   };
@@ -411,8 +412,7 @@ function inResizeHandle(node: EventTarget): boolean {
  */
 export function thumbShown(element: Element): boolean {
   if (element.hasAttribute(SCROLLING_ATTRIBUTE)) return true;
-  if (element.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE) && element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE))
-    return false;
+  if (element.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE)) return false;
   if (element.ownerDocument.documentElement.hasAttribute(SCROLLER_FADE_ATTRIBUTE)) return false;
   return element.hasAttribute(SHOWN_SCROLLER_ATTRIBUTE) || element.hasAttribute(SIDEWAYS_ATTRIBUTE);
 }
@@ -1033,6 +1033,16 @@ export const SETTLING_SCROLLER_ATTRIBUTE = "data-cmux-scroller-settling";
  * text width stay, so nothing rewraps. Comes after `SCROLLER_ROOT_CSS` so it beats the scrolling ink at equal specificity.
  */
 export const MINIMAL_SCROLLER_CSS = `
+:root [${MINIMAL_SCROLLER_ATTRIBUTE}] {
+  --cmux-shown-scroller-ink: 0%;
+}
+:root [${MINIMAL_SCROLLER_ATTRIBUTE}][${SCROLLING_ATTRIBUTE}] {
+  --cmux-shown-scroller-ink: 38%;
+}
+:root [${MINIMAL_SCROLLER_ATTRIBUTE}][${NEAR_ATTRIBUTE}] {
+  --cmux-shown-scroller-ink: 55%;
+  --cmux-shown-scroller-near: 1;
+}
 :root [${MINIMAL_SCROLLER_ATTRIBUTE}]::-webkit-scrollbar-track {
   margin-top: var(--cmux-minimal-scroller-inset, 0px);
   margin-bottom: var(--cmux-minimal-scroller-inset-end, var(--cmux-minimal-scroller-inset, 0px));
