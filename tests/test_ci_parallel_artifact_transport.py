@@ -704,6 +704,87 @@ class LiveCodeOverlayTransportTests(IOSProductTransportTests):
     test_unknown_kind_cannot_choose_a_destination = None
 
 
+class RefusedTokenTests(unittest.TestCase):
+    """Run 47727630581: the artifact metadata read got 403 on github.token's spent shared bucket and the overlay
+    fell back to the stalling single-stream download. A refusal now moves to a CI pool spare token."""
+
+    @staticmethod
+    def refusal(code, remaining="0"):
+        import email.message
+        headers = email.message.Message()
+        headers["X-RateLimit-Remaining"] = remaining
+        return transport.urllib.error.HTTPError("https://api.github.com/x", code, "refused", headers,
+                                                io.BytesIO(b'{"message": "API rate limit exceeded for installation"}'))
+
+    def test_a_spent_job_token_moves_to_the_spare(self):
+        seen = []
+
+        def read(token):
+            seen.append(token)
+            if token == "job":
+                raise self.refusal(403)
+            return {"ok": token}
+
+        tokens = transport.Tokens("job", "pool-1 pool-2")
+        with mock.patch("sys.stderr", io.StringIO()) as log:
+            self.assertEqual(tokens.call(read), {"ok": "pool-1"})
+        self.assertEqual(seen, ["job", "pool-1"])
+        self.assertIn("API rate limit exceeded for installation", log.getvalue())
+        self.assertEqual(tokens.call(read), {"ok": "pool-1"}, "later calls stay on the token that worked")
+
+    def test_a_dead_spare_moves_on_but_a_job_token_404_does_not(self):
+        def dead_spare(token):
+            if token == "job":
+                raise self.refusal(403)
+            if token == "pool-1":
+                raise self.refusal(401, remaining="5000")
+            return token
+
+        with mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(transport.Tokens("job", "pool-1 pool-2").call(dead_spare), "pool-2")
+
+        def missing(token):
+            raise self.refusal(404, remaining="4000")
+
+        with self.assertRaises(transport.urllib.error.HTTPError):
+            transport.Tokens("job", "pool-1").call(missing)
+
+    def test_no_spares_keeps_the_job_token_alone(self):
+        with mock.patch.dict(os.environ, {"GH_TOKEN_SPARES": ""}):
+            tokens = transport.Tokens("job")
+        self.assertEqual(tokens.tokens, ["job"])
+        with self.assertRaises(transport.urllib.error.HTTPError):
+            tokens.call(lambda token: (_ for _ in ()).throw(self.refusal(403)))
+
+    def test_a_refused_redirect_reaches_the_token_ring(self):
+        with mock.patch.object(transport.urllib.request, "build_opener") as opener:
+            opener.return_value.open.side_effect = self.refusal(403)
+            with self.assertRaises(transport.urllib.error.HTTPError):
+                transport.blob_url("manaflow-ai/cmux", 77, "job")
+
+    def test_restore_reads_metadata_and_zip_through_the_spare(self):
+        payload = make_zip("app-host-products.tar.gz", b"x" * 100)
+        digest = hashlib.sha256(payload).hexdigest()
+        used = {}
+
+        def metadata(repository, artifact_id, token):
+            if token == "job":
+                raise self.refusal(403)
+            used["metadata"] = token
+            return {"id": 77, "expired": False, "digest": "sha256:" + digest,
+                    "size_in_bytes": len(payload), "workflow_run": {"id": 9}}
+
+        def fetch(repository, artifact_id, target, size, tokens):
+            used["zip"] = tokens.call(lambda token: token)
+            Path(target).write_bytes(payload)
+
+        with tempfile.TemporaryDirectory() as root, mock.patch("sys.stderr", io.StringIO()), \
+                mock.patch.dict(os.environ, {"GH_TOKEN_SPARES": "pool-1"}):
+            transport.restore_aggregate("manaflow-ai/cmux", "77", "9", digest, Path(root) / "out",
+                                        token="job", metadata=metadata, fetch_zip=fetch)
+        self.assertEqual(used, {"metadata": "pool-1", "zip": "pool-1"})
+
+
 class LiveCodeOverlayWiringTests(unittest.TestCase):
     def test_sign_job_tries_parallel_ranges_then_the_unchanged_download(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
@@ -715,6 +796,7 @@ class LiveCodeOverlayWiringTests(unittest.TestCase):
         fast = steps["Download the live code overlay (parallel ranges)"]
         self.assertTrue(fast["continue-on-error"])
         self.assertEqual(fast["env"]["ARTIFACT_PRODUCT_KIND"], "live-code")
+        self.assertIn("secrets.CI_POOL_TOKEN_1", fast["env"]["GH_TOKEN_SPARES"])
         self.assertIn("parallel_artifact_download.py", fast["run"])
         slow = steps["Download the live code overlay"]
         self.assertEqual(slow["if"], "steps.live-code-parallel.outputs.hit != 'true'")

@@ -8248,6 +8248,7 @@ jobs:
       - name: Refuse stray processes before secrets (deltas)
         id: deltas-stray
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+      # Why: docs/ci/nightly-workflow-notes.md#note-31
       - name: Build the nightly-next deltas after the feed
         id: deltas-build
         timeout-minutes: 20
@@ -8434,6 +8435,8 @@ jobs:
         timeout-minutes: 8
         env:
           GH_TOKEN: ${{ github.token }}
+          # Why: docs/ci/nightly-workflow-notes/2026-12-06-live-code-overlay-pool-tokens.md
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           ARTIFACT_PRODUCT_KIND: live-code
           ARTIFACT_ID: ${{ needs.build-live-code-variant.outputs.overlay_id }}
           ARTIFACT_PROVIDER_DIGEST: ${{ needs.build-live-code-variant.outputs.overlay_digest }}
