@@ -294,7 +294,7 @@ final class BrowserTabService {
     /// `split` the tab opens in a new pane split from `pane` instead
     /// (`frontend-browser-tab-split-v1`, ``PaneBrowserTabSplit``).
     func open(_ choice: BrowserEngineChoice, in pane: PaneModel, url: String, incognito: Bool? = nil, profile explicit: String? = nil,
-              notice: String? = nil, activate: Bool = true, after: SurfaceID? = nil, split: ConversationTabSplit? = nil) async throws -> SurfaceID {
+              notice: String? = nil, activate: Bool = true, after: SurfaceID? = nil, split: ConversationTabSplit? = nil, caller: StaticString = #fileID, line: UInt = #line) async throws -> SurfaceID {
         let daemon = daemonForPane(pane)
         let offTheRecord = incognito ?? isIncognitoPane(pane)
         let profile = offTheRecord ? nil : resolveProfile(pane, explicit)
@@ -303,23 +303,23 @@ final class BrowserTabService {
         let shown = notice ?? (runsHere ? RemoteStrings.browserRunsOnThisMac(
             machineName(daemon), route: localhostRoute(daemon, pane, choice.engine == .cef ? .cef : .webkit)) : nil)
         return try await open(choice, in: pane.handle, on: daemon, url: url, offTheRecord: offTheRecord, profile: profile,
-                              notice: shown, activate: activate, after: after, split: split)
+                              notice: shown, activate: activate, after: after, split: split, caller: caller, line: line)
     }
 
-    /// `open` for a pane of `daemon` that the caller just created (the pane
-    /// model may not be in the store yet). The profile is the explicit one
-    /// or `default`.
+    /// `open` for a pane of `daemon` that the caller just created (the pane model may not be in the store yet).
+    /// The profile is the explicit one or `default`.
     func open(_ choice: BrowserEngineChoice, in pane: PaneID, on daemon: DaemonService, url: String, incognito: Bool = false,
-              profile explicit: String? = nil) async throws -> SurfaceID {
+              profile explicit: String? = nil, caller: StaticString = #fileID, line: UInt = #line) async throws -> SurfaceID {
         let model = daemon.store.pane(pane)
         let profile = incognito ? nil : model.map { resolveProfile($0, explicit) } ?? explicit
         return try await open(choice, in: pane, on: daemon, url: url, offTheRecord: incognito, profile: profile, notice: nil,
-                              activate: true, after: nil, split: nil)
+                              activate: true, after: nil, split: nil, caller: caller, line: line)
     }
 
     private func open(_ choice: BrowserEngineChoice, in pane: PaneID, on daemon: DaemonService, url: String, offTheRecord: Bool,
-                      profile: String?, notice: String?, activate: Bool, after: SurfaceID?, split: ConversationTabSplit?) async throws -> SurfaceID {
+                      profile: String?, notice: String?, activate: Bool, after: SurfaceID?, split: ConversationTabSplit?, caller: StaticString, line: UInt) async throws -> SurfaceID {
         guard BrowserAvailability(enabled: browserEnabled()).allows(url) else { throw ActionFailure(message: MiscHandlerStrings.browserOff) }
+        BrowserTabOpenLog.log(url: url, activate: activate, profile: profile, caller: "\(caller):\(line)")
         let ended = offTheRecord ? nil : split.map { openingSplits.begin($0, on: daemon) } // incognito keeps about:blank until the reply
         defer { ended?() }
         let surface = try await create(daemon, try await daemon.store.daemonTarget(pane), offTheRecord ? Self.incognitoPlaceholderURL : url, choice.engine, profile, activate, after, split) // rule b: a stand-in pane id never leaves for the daemon, as terminal creates
