@@ -1038,6 +1038,7 @@ jobs:
             .github/actions/pr-media-publish
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/pr_media_gate.py
             scripts/ci/pr_media_ocr_tesseract.py
             scripts/ci/pr_media_ocr.swift
@@ -1218,6 +1219,7 @@ jobs:
             scripts/pr-media.py
             scripts/ci/pr_status.py
             scripts/ci/pr_media_privacy.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/pr_media_gate.py
             scripts/ci/pr_media_ocr_tesseract.py
             scripts/ci/pr_media_ocr.swift

@@ -13108,7 +13108,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Import your settings, shortcuts, palette history, terminal configuration and saved workspaces."
+            "value" : "Import your settings, shortcuts, palette history, terminal configuration, saved layouts and workspaces."
           }
         },
         "de" : {
@@ -13239,7 +13239,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opening saved workspaces can reconnect SSH hosts, load pages and resume agent chats."
+            "value" : "Opening saved workspaces restores terminal layouts, reconnects SSH hosts, loads pages and resumes agent terminal sessions."
           }
         },
         "de" : {
@@ -13494,6 +13494,38 @@
             "value" : "Nhập các không gian làm việc từ cmux cổ điển?"
           }
         }
+      }
+    },
+    "classicImport.preview.countTitle" : {
+      "comment" : "The detailed classic import prompt title with the number of workspaces being imported.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import %lld workspaces from classic cmux?"
+          }
+        },
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "%lld Arbeitsbereiche aus dem klassischen cmux importieren?" } },
+        "fr" : { "stringUnit" : { "state" : "translated", "value" : "Importer %lld espaces de travail depuis cmux classique ?" } },
+        "es" : { "stringUnit" : { "state" : "translated", "value" : "¿Importar %lld espacios de trabajo de cmux clásico?" } },
+        "it" : { "stringUnit" : { "state" : "translated", "value" : "Importare %lld spazi di lavoro da cmux classico?" } },
+        "pt-BR" : { "stringUnit" : { "state" : "translated", "value" : "Importar %lld espaços de trabalho do cmux clássico?" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Импортировать %lld рабочих пространств из классического cmux?" } },
+        "uk" : { "stringUnit" : { "state" : "translated", "value" : "Імпортувати %lld робочих просторів із класичного cmux?" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "クラシック cmux から %lld 個のワークスペースをインポートしますか？" } },
+        "ko" : { "stringUnit" : { "state" : "translated", "value" : "클래식 cmux에서 작업 공간 %lld개를 가져오시겠습니까?" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "要从经典版 cmux 导入 %lld 个工作区吗？" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "要從經典版 cmux 匯入 %lld 個工作區嗎？" } },
+        "da" : { "stringUnit" : { "state" : "translated", "value" : "Importér %lld arbejdsområder fra klassisk cmux?" } },
+        "nb" : { "stringUnit" : { "state" : "translated", "value" : "Importere %lld arbeidsområder fra klassisk cmux?" } },
+        "pl" : { "stringUnit" : { "state" : "translated", "value" : "Zaimportować %lld obszarów roboczych z klasycznego cmux?" } },
+        "tr" : { "stringUnit" : { "state" : "translated", "value" : "Klasik cmux'tan %lld çalışma alanı içe aktarılsın mı?" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Nhập %lld không gian làm việc từ cmux cổ điển?" } },
+        "ar" : { "stringUnit" : { "state" : "translated", "value" : "هل تريد استيراد %lld من مساحات العمل من cmux الكلاسيكي؟" } },
+        "th" : { "stringUnit" : { "state" : "translated", "value" : "นำเข้าพื้นที่ทำงาน %lld แห่งจาก cmux คลาสสิกหรือไม่" } },
+        "bs" : { "stringUnit" : { "state" : "translated", "value" : "Uvesti %lld radnih prostora iz klasičnog cmuxa?" } },
+        "km" : { "stringUnit" : { "state" : "translated", "value" : "នាំចូលកន្លែងធ្វើការ %lld ពី cmux បុរាណ?" } }
       }
     },
     "classicImport.preview.button" : {
@@ -14559,7 +14591,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "agent chats resume"
+            "value" : "agent terminal sessions resume"
           }
         },
         "de" : {

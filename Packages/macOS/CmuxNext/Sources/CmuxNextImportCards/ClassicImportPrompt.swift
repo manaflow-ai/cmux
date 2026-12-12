@@ -14,7 +14,10 @@ extension ClassicImportPreview {
     /// The prompt; `atLaunch`, the launch's own ask: it says where the import waits and its Cancel reads Not Now.
     public func dialogSpec(atLaunch: Bool) -> CmuxDialogSpec {
         CmuxDialogSpec(usesTransientMaterial: false,
-            title: counts == nil ? ClassicImportPreviewStrings.consentTitle : ClassicImportPreviewStrings.title,
+            // Once the daemon has read the save, put the concrete scope in the title. This gives the prompt a
+            // clear visual anchor while the sentences below explain what opening the workspaces will do. Keep the
+            // consent title generic because no classic data has been read at that point.
+            title: counts.map { ClassicImportPreviewStrings.countTitle($0.workspaces) } ?? ClassicImportPreviewStrings.consentTitle,
             lines: promptLines(atLaunch: atLaunch),
             buttons: [
                 atLaunch ? .cancel(ClassicImportPreviewStrings.notNow) : .cancel(),

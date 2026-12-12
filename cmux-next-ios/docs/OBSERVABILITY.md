@@ -154,7 +154,8 @@ production.
   at `manaflow.ai` (exactly that domain; not `cmux.com`, not a subdomain, not the agent accounts). The phone and
   the Mac's phone host ask `GET /v1/diagnostics/timeline` and record nothing until it says `granted`; the service
   refuses a `timeline_event` from anyone else (`not_allowed`) whatever the client believes. Production keeps the
-  route off until the Worker var `TIMELINE_ENABLED` is `true`.
+  route off unless the Worker var `TIMELINE_ENABLED` is `true`; it is `true` there since 2026-12-11 (Aziz's
+  decision; `"false"` in `wrangler.jsonc` and a production deploy turns it off again).
 - **Off switch.** Settings → Developer → Session Timeline → Record Session Timeline. A build without a Developer
   section (TestFlight, App Store) draws that section, with this one row, for granted accounts only. Off stops it
   and deletes what the iPhone kept and what waited to be sent.
@@ -357,11 +358,14 @@ background: no timer, no background mode, no signal handler.
 
 - **`resource_window`**: a sampler that exists only while the app is in the foreground (`didBecomeActive` to
   `didEnterBackground`; a `Task` loop cancelled on leaving). Every 30 s it reads `phys_footprint` (`TASK_VM_INFO`),
-  `os_proc_available_memory()`, the thermal state, Low Power Mode, free disk space (at most every 5 min) and
-  `getrusage` CPU time, and folds them into one record per 5 minutes of foreground time and one on background entry
+  `os_proc_available_memory()`, the thermal state, Low Power Mode, free disk space (at most every 5 min, read away
+  from the main thread, so a sample carries the last reading that ended) and `getrusage` CPU time, and folds them
+  into one record per 5 minutes of foreground time and one on background entry
   (skipped under 10 s of foreground unless a memory warning arrived; the window then carries into the next foreground).
   `footprint_mb_max/p50` and `avail_mb_min` come from the window's samples (MiB), `thermal_worst` is the worst state seen,
-  `low_power` is true if it was on at any sample, `disk_free_mb` is the last reading, `mem_warnings` is the
+  `low_power` is true if it was on at any sample, `disk_free_mb` is the last reading that had ended (with the app
+  in the foreground throughout, the one begun at the window's start: readings and windows are both 5 minutes apart
+  and in step; a background entry that itself begins the next reading sends one 300 to 330 s old), `mem_warnings` is the
   `MemoryPressure.warnings` delta since the last record (warnings that arrive in the background land in the next one),
   `cpu_pct_avg` is CPU time over foreground time (cores add up, so 100 is one busy core), `foreground_ms` is the
   foreground time the window holds. **`hangs` and `hang_ms_max` are not sent**: a main-queue ping on a 30 s tick sees a hang
@@ -554,8 +558,8 @@ shapes.
 **Team only.** Everything this section adds (the `ws_list_*` samples, the `workspace_list_fetch` record, and the
 `wg_handshake`, `daemon_channel_open` and `first_daemon_response` ops below) is sent only while the session timeline
 is on for the account (`SessionTimeline.isOn`: a verified manaflow.ai account the service granted, and the person's
-switch). Production grants no one until its Worker runs with `TIMELINE_ENABLED`, so a phone on production sends none
-of it. Opening it to every telemetry-on build is a separate, explicit decision: drop the `team` gate at the three
+switch). Production grants only those accounts (its Worker runs with `TIMELINE_ENABLED` since 2026-12-11), so every
+other phone on production sends none of it. Opening it to every telemetry-on build is a separate, explicit decision: drop the `team` gate at the three
 call sites.
 
 - **`ttu` latency samples**, sent the moment a load ends, keyed by the row shape (`full`, `omit`, `slim`, with `_z`

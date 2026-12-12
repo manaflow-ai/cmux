@@ -820,6 +820,21 @@ fn legacy_cloud_open_port_alias_uses_open_browser() {
             "/docs",
         ])),
     );
+    for flag in ["--json", "--jsonl", "--quiet", "-q"] {
+        assert_eq!(
+            cloud_open_alias(&args(&["cloud", flag, "open", "brave-otter:port/49374"])),
+            Some(args(&[
+                flag,
+                "cloud",
+                "open-browser",
+                "--target",
+                "machine:brave-otter",
+                "--port",
+                "49374",
+            ])),
+            "{flag}",
+        );
+    }
 }
 
 #[test]
@@ -848,6 +863,20 @@ fn legacy_cloud_open_port_alias_keeps_vm_alias_and_current_syntax() {
         ])),
         None
     );
+    for flag in ["--json", "--jsonl", "--quiet", "-q"] {
+        let vm = args(&["vm", flag, "open", "brave-otter:port/49374"]);
+        let cloud = cloud_alias(&vm).expect("vm open is a Cloud action");
+        assert_eq!(
+            cloud,
+            args(&[
+                flag,
+                "cloud",
+                "open",
+                "brave-otter:port/49374",
+            ]),
+            "{flag}",
+        );
+    }
 }
 
 #[test]

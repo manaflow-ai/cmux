@@ -525,6 +525,75 @@
       ]
     },
     {
+      "id": "browser-toolbar-buttons",
+      "title": "A browser tab with every Toolbar Buttons switch on (Settings > Browser > Toolbar Buttons)",
+      "steps": [
+        {
+          "cmux": [
+            "settings",
+            "set",
+            "browser.toolbarButtons",
+            "[\"media\",\"favorites\",\"downloads\",\"devTools\",\"profile\"]"
+          ],
+          "wait": 1
+        },
+        {
+          "cmux": [
+            "workspace",
+            "new",
+            "--focus",
+            "--name",
+            "Browser"
+          ],
+          "wait": 1.5
+        },
+        {
+          "cmux": [
+            "tab",
+            "new-browser",
+            "--url",
+            "https://example.com"
+          ],
+          "wait": 4
+        }
+      ],
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserToolbarButton.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserToolbarButtonsView.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/BrowserToolbarButtonsSetting.swift"
+      ]
+    },
+    {
+      "id": "browser-right-no-url",
+      "title": "A workspace where `cmux browser right snapshot` (a verb with no URL) ran: before cmux#79007 it opened a blank tab, after it opens nothing",
+      "steps": [
+        {
+          "cmux": [
+            "workspace",
+            "new",
+            "--focus",
+            "--name",
+            "Browser"
+          ],
+          "wait": 1.5
+        },
+        {
+          "cmux": [
+            "browser",
+            "right",
+            "snapshot"
+          ],
+          "wait": 3
+        }
+      ],
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserPageRequests.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserTabService.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextControl/Browser/BrowserPageService+Right.swift",
+        "cmux-tui/crates/cmux-tui/src/cli/app/right.rs"
+      ]
+    },
+    {
       "id": "palette",
       "title": "Command palette over a terminal workspace",
       "steps": [

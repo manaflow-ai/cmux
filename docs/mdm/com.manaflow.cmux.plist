@@ -12800,18 +12800,7 @@
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<true/>
-			<key>pfm_description</key>
-			<string>Shows your machines in the sidebar with Add Host and per-host terminal actions.</string>
-			<key>pfm_name</key>
-			<string>labs.hostsSidebar</string>
-			<key>pfm_title</key>
-			<string>Hosts Sidebar</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
+
 		<dict>
 			<key>pfm_default</key>
 			<false/>
@@ -12824,6 +12813,7 @@
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
+
 		<dict>
 			<key>pfm_default</key>
 			<false/>

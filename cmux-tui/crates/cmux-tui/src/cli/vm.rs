@@ -489,7 +489,7 @@ pub(super) fn cloud_alias(args: &[String]) -> Option<Vec<String>> {
     if scope != Scope::Vm {
         return None;
     }
-    let (rest, _) = without_json(after);
+    let (rest, output) = without_output(after);
     let verb = rest.first()?.as_str();
     let targeted = || {
         rest.iter()
@@ -502,8 +502,9 @@ pub(super) fn cloud_alias(args: &[String]) -> Option<Vec<String>> {
     }
     let before = args.get(..args.len().checked_sub(after.len())?.checked_sub(1)?)?;
     let mut rewritten = before.to_vec();
+    rewritten.extend(output.into_iter().map(long_quiet));
     rewritten.push("cloud".to_owned());
-    rewritten.extend(yes_as_confirm(after));
+    rewritten.extend(yes_as_confirm(&rest));
     Some(rewritten)
 }
 
@@ -512,7 +513,8 @@ pub(super) fn cloud_alias(args: &[String]) -> Option<Vec<String>> {
 pub(super) fn cloud_open_alias(args: &[String]) -> Option<Vec<String>> {
     let (_, at) = scope_at(args, |word| word == "cloud")?;
     let after = args.get(at.checked_add(1)?..)?;
-    let [verb, endpoint, rest @ ..] = after else { return None };
+    let (words, output) = without_output(after);
+    let [verb, endpoint, rest @ ..] = words.as_slice() else { return None };
     if verb != "open" {
         return None;
     }
@@ -527,7 +529,9 @@ pub(super) fn cloud_open_alias(args: &[String]) -> Option<Vec<String>> {
     };
     let port = port.parse::<u16>().ok().filter(|port| *port != 0)?;
 
-    let mut rewritten = args.get(..=at)?.to_vec();
+    let mut rewritten = args.get(..at)?.to_vec();
+    rewritten.extend(output.into_iter().map(long_quiet));
+    rewritten.push("cloud".to_owned());
     rewritten.extend([
         "open-browser".to_owned(),
         "--target".to_owned(),

@@ -224,6 +224,15 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         super.init(nibName: nil, bundle: nil)
         list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
         list.reloaded = { [weak self] in self?.keepTopIntent() }
+        list.onReopen = { [weak self] in
+            guard let self else { return }
+            self.endFoldHold(force: true)
+            self.stopChase()
+            self.heldRoomRelease?.cancel()
+            self.heldRoomRelease = nil
+            self.slack = .zero
+            self.positionedInitially = false
+        }
         list.collectionView.willResizeContent = { [weak self] height in self?.transcriptWillResize(to: height) }
         // A tapped disclosure in a row holds its line while it opens or closes (DisclosureReveal).
         list.context.foldHold = TranscriptFoldHold(
@@ -630,9 +639,20 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// The distance from the bottom with the rubber band clamped off: a
     /// pull past either end is not a scroll away from the newest turn.
+    ///
+    /// Against the content as the list has it now, not `contentHeight`. An offset the list writes
+    /// inside its own update (an older page put in above a reader resting at the top, the reader's
+    /// row held by the page's height) arrives before this controller's layout pass, when
+    /// `contentHeight` is still the content before the page. Measured against that, a page about as
+    /// tall as all that was loaded left the reader "within 80 pt of the bottom": the chat took up
+    /// following and the next pass put them on the newest row (Aziz on a phone, 2026-12-08).
     private var scrolledDistanceFromBottom: CGFloat {
-        JumpToBottomVisibility.distance(offsetY: scrollView.contentOffset.y, minOffsetY: -pinnedTop,
-                                        maxOffsetY: bottomOffset.y + (list.endsBeforeNewest ? Self.farFromBottom : 0))
+        var bottom = max(-pinnedTop, list.layout.liveContentHeight + pinnedBottom - view.bounds.height)
+        #if DEBUG
+        if Self.benchStaleBottom { bottom = bottomOffset.y }
+        #endif
+        return JumpToBottomVisibility.distance(offsetY: scrollView.contentOffset.y, minOffsetY: -pinnedTop,
+                                               maxOffsetY: bottom + (list.endsBeforeNewest ? Self.farFromBottom : 0))
     }
 
     /// The finger is pulling a docked keyboard down (an interactive
@@ -731,6 +751,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // While the chat opens, its rows are measured into place: it is drawn where it rests (I36), not
         // risen to. So too with Reduce Motion, and for a page not on screen (another tab).
         let landsAtOnce = reducesMotion() || view.window == nil || CACurrentMediaTime() < landsAtOnceUntil
+            // Mounted beside the tab on screen, or just back from there with two seconds of the
+            // stream to take in: nobody watched those rows come.
+            || surface.pageOffScreen || CACurrentMediaTime() - surface.pageShownAt < 0.25
         if landsAtOnce, chase?.mode != .jump {
             stopChase()
             return target
@@ -1340,6 +1363,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// `CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP=1`: the status bar's tap is UIKit's own scroll again, as
     /// before 2026-12-05 (the scroll bench's `toptap` pass, to show what it catches).
     static let benchUIKitTop = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP"] == "1"
+    /// `CMUX_MOBILE_CHAT_BENCH_STALE_BOTTOM=1`: the distance from the bottom against this controller's
+    /// own `contentHeight`, as before 2026-12-08 (the scroll bench's `topwait` pass, to show what it catches).
+    static let benchStaleBottom = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_STALE_BOTTOM"] == "1"
     #endif
 
     #if DEBUG
@@ -1408,6 +1434,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                                           keyboardDragging: keyboardDragging)
         }
         guard surface.showJump != shown else { return }
+        // SwiftUI observes `showJump`, and this pass can run inside SwiftUI's graph update (the
+        // stack's drawn-height report, `updateUIViewController`): the animated write waits for the
+        // update to end and is worked out again then (`ChatGraphUpdate`). Written here it aborted
+        // the app.
+        guard !ChatGraphUpdate.isRunning else {
+            ChatGraphUpdate.afterUpdate { [weak self] in self?.updateJump() }
+            return
+        }
         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { surface.showJump = shown }
         jumpHost?.view.isUserInteractionEnabled = shown
     }
@@ -1989,8 +2023,12 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
         controller.onUserScroll = onUserScroll
         // Read here so SwiftUI calls update when they change.
         _ = (surface.stackHeight, surface.stackMaxY, surface.composerFocused, surface.showJump)
-        controller.isEmpty = isEmpty
-        controller.update(store: store, empty: empty, dock: dock, jump: jump)
+        // This runs inside SwiftUI's graph update: what the controller tells SwiftUI waits for it
+        // to end (`ChatGraphUpdate`).
+        ChatGraphUpdate.run {
+            controller.isEmpty = isEmpty
+            controller.update(store: store, empty: empty, dock: dock, jump: jump)
+        }
         configureRows(controller.rowContext)
         // Read here so SwiftUI calls update when the chat's Text and Width change.
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))

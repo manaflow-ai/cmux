@@ -4031,6 +4031,8 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/agent_start/*",
   "cmux-tui/crates/cmux-tui/src/cli/agents/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/captures/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/health/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/join/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/live/*",

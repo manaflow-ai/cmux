@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames).union(macRefusalNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-bench", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames).union(macRefusalNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -224,6 +224,17 @@ struct DemoDriver {
         case "chief-open":
             // Opens Chief (the Chief tab's root) and leaves it to real touches (verify/imsg-parity.sh).
             shell.tab = .chief
+        case "chief-bench":
+            // The conversation bench (verify/chief-bench.md). Chief's conversation is the Chief
+            // tab's root, so the bench waits on Workspaces and the runner shows the Chief tab when
+            // the UI test asks: the first time builds the screen (launched with
+            // `-cmux-mobile-tab workspaces`, the app has not built it yet), later ones show the
+            // one the tab kept.
+            shell.tab = .workspaces
+            ChiefBenchRunner.shared.start(
+                open: { [shell] in shell.tab = .chief },
+                close: { [shell] in shell.tab = .workspaces }
+            )
         case "chief-videos":
             // Chief with sample videos in the photo library (ChiefVideoUITests): the app asks for
             // Photos access (the test answers Full or Limited), then saves its samples once.
@@ -485,25 +496,67 @@ struct DemoDriver {
             KeyboardPinTrace.note(label)
             model.toggleKeyboard()
         }
-        let intervals = [0.05, 0.1, 0.15, 0.2, 0.3, 0.45]
+        /// Waits (at most 1 s) until the key row reads the keyboard as `shown`.
+        func until(shown: Bool) async {
+            for _ in 0 ..< 100 where model.keyboardVisible != shown { await pause(0.01) }
+        }
+        // A show starts when the composer takes focus, a SwiftUI update later than the press, so
+        // a second press is timed from the keyboard's will-change notification. On iOS 27.2 a
+        // show pressed away about 0.05 s after it is reversed by a hide posted outside any
+        // animation; 0.1 s and later, inside one.
+        let wills = KeyboardWillCounter()
+        defer { wills.stop() }
+        /// Presses the key and waits (at most 1 s) for the keyboard's will-change it causes.
+        func press(_ label: String) async {
+            let before = wills.count
+            toggle(label)
+            for _ in 0 ..< 100 where wills.count == before { await pause(0.01) }
+        }
+        /// Each pair starts from a settled keyboard in the state it names. A second press that
+        /// came before a slow show began was taken as another show, and every later pair ran
+        /// the other way round (a run that never reversed a show passed while one that did failed).
+        func settle(shown: Bool) async {
+            guard model.keyboardVisible != shown else { return }
+            toggle(shown ? "settle-show" : "settle-hide")
+            await until(shown: shown)
+            await pause(1.5)
+        }
+        let intervals = [0.03, 0.05, 0.1, 0.15, 0.2, 0.3, 0.45]
         // Shown, then hide and show again before the hide ends.
         toggle("show")
         await pause(1.5)
         for interval in intervals {
-            toggle("hide")
+            await settle(shown: true)
+            await press("hide")
             await pause(interval)
             toggle("reshow")
             await pause(1.5)
         }
-        // Hidden, then show and hide again before the show ends.
-        toggle("hide")
-        await pause(1.5)
+        // Hidden, then show and hide again before the show ends (timed from the show's start).
         for interval in intervals {
-            toggle("show")
+            await settle(shown: false)
+            await press("show")
             await pause(interval)
-            toggle("rehide")
+            // A dismiss: the key row reads the keyboard as shown only from its will-show, about
+            // 0.04 s after the will-change, and before that its key would show again.
+            KeyboardPinTrace.note("rehide")
+            model.hideKeyboard()
             await pause(1.5)
         }
+        // Dismissed as the show begins (a tap on the field, then at once away): scheduled from the
+        // show's own will-change, so a busy main thread after it cannot push the dismiss past the
+        // window in which iOS 27.2 reverses the show outside any animation.
+        for delay in [0.0, 0.02, 0.05] {
+            await settle(shown: false)
+            wills.after(next: delay) {
+                KeyboardPinTrace.note("dismiss")
+                model.hideKeyboard()
+            }
+            toggle("show")
+            await pause(1.5)
+            wills.cancel()
+        }
+        await settle(shown: false)
         // Three presses in a row.
         for _ in 0..<2 {
             toggle("burst")
@@ -1473,6 +1526,38 @@ struct DemoDriver {
         shell.editingTeam = shell.store.activeTeam
         await pause(3.0)
     }
+}
+
+/// Counts the keyboard's will-change notifications (the toggle demo times its second press from one).
+@MainActor
+private final class KeyboardWillCounter: NSObject {
+    private(set) var count = 0
+    private var pending: (delay: Double, action: @MainActor @Sendable () -> Void)?
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(will), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+    }
+
+    /// Runs `action` once, `delay` seconds after the next will-change is posted.
+    func after(next delay: Double, _ action: @escaping @MainActor @Sendable () -> Void) {
+        pending = (delay, action)
+    }
+
+    func cancel() { pending = nil }
+
+    @objc private func will() {
+        count += 1
+        guard let next = pending else { return }
+        pending = nil
+        let action = next.action
+        DispatchQueue.main.asyncAfter(deadline: .now() + next.delay) {
+            // main-proof: the main queue runs it
+            MainActor.assumeIsolated { action() }
+        }
+    }
+
+    func stop() { NotificationCenter.default.removeObserver(self) }
 }
 
 /// Awaits display frames.

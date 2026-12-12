@@ -2145,6 +2145,10 @@ name = "swift:CmuxNextFilesUI"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/**"]
 
 [[unit]]
+name = "swift:CmuxNextFirstPartyPages"
+paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFirstPartyPages/**"]
+
+[[unit]]
 name = "swift:CmuxNextFloating"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFloating/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextFloatingTests"]
@@ -2442,6 +2446,10 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextUiLayerPreview/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextUiLayerPreviewTests"]
 
 [[unit]]
+name = "swift:CmuxNextUpdatedCard"
+paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextUpdatedCard/**"]
+
+[[unit]]
 name = "swift:CmuxNextUpdater"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/**"]
 
@@ -2580,6 +2588,11 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextCon
 name = "swift:CmuxNextDaemonTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextDaemonTests"]
+
+[[unit]]
+name = "swift:CmuxNextDesignTestSupport"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextDesignTestSupport/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextDesignTestSupport"]
 
 [[unit]]
 name = "swift:CmuxNextDesignTests"
@@ -4189,6 +4202,12 @@ name = "rust:cmux-kitty-media"
 paths = ["cmux-tui/crates/cmux-kitty-media/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-kitty-media", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-core"]
 dependents = ["cmux-tui-core"]
+
+[[unit]]
+name = "rust:cmux-launch-draft"
+paths = ["cmux-tui/crates/cmux-launch-draft/**"]
+tests = ["cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-launch-draft", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
+dependents = ["cmux-app-ffi"]
 
 [[unit]]
 name = "rust:cmux-launch-image"
@@ -6073,6 +6092,10 @@ name = "scripts:models"
 paths = ["scripts/models/**"]
 
 [[unit]]
+name = "scripts:nightly"
+paths = ["scripts/nightly/**"]
+
+[[unit]]
 name = "scripts:nightly-sim"
 paths = ["scripts/nightly-sim/**"]
 
@@ -6091,6 +6114,10 @@ paths = ["scripts/profanity/**"]
 [[unit]]
 name = "scripts:react-doctor"
 paths = ["scripts/react-doctor/**"]
+
+[[unit]]
+name = "scripts:release"
+paths = ["scripts/release/**"]
 
 [[unit]]
 name = "scripts:release-media"
@@ -6292,6 +6319,10 @@ paths = ["tests/passkeys/**"]
 [[unit]]
 name = "tests:relay_tls"
 paths = ["tests/relay_tls/**"]
+
+[[unit]]
+name = "tests:runs-on-reads-variable.d"
+paths = ["tests/runs-on-reads-variable.d/**"]
 
 [[unit]]
 name = "tests:test-execution.d"

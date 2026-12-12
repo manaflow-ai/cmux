@@ -246,6 +246,14 @@ test("a chat's menu keeps its key hints and More models submenu", async () => {
   expect(disclosure()).toBeNull();
 });
 
+test("the model picker omits the redundant session caption and keeps checks in model rows", async () => {
+  await openMenu(false);
+  expect(list().textContent).not.toContain("Model · this session");
+  const rows = [...list().querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.every((row) => row.querySelector(".ui-menu-check") || row.querySelector(".ui-menu-shortcut"))).toBe(true);
+});
+
 test("on New Tab the menu has no key hints", async () => {
   await openMenu(true);
   expect(list().querySelectorAll(".ui-menu-shortcut").length).toBe(0);
