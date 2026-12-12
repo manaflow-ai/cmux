@@ -37,6 +37,10 @@ class FakeApi:
         self.statuses, self.tips, self.compares, self.text = list(statuses), list(tips), compares or {}, check_paths
         self.run_ids, self.mergeables, self.mergeable_reads = run_ids, list(mergeables), 0
         self.dispatched, self.reads = [], 0
+        self.going = None  # a run already queued or in progress for the pull request (inflight's answer)
+
+    def inflight(self, number):
+        return self.going
 
     def mergeable(self, number):
         """GitHub's mergeable state at the 1st, 2nd... read (the last one repeats)."""
@@ -501,6 +505,35 @@ class CheckPathGate(unittest.TestCase):
         api = FakeApi([status(OLD)], check_paths=gate.Refused("gh api repos/x failed: HTTP 502"))
         with self.assertRaises(gate.Refused):
             run(api)
+
+    def test_a_run_already_going_for_the_pr_is_followed_not_cancelled_by_a_new_dispatch(self):
+        # 2026-12-12 #81507: two gate loops each dispatched, each dispatch cancelled the other's run (the workflow's
+        # per-PR concurrency group), and each dispatched again: 13 cancelled runs, none finished.
+        landed = {(OLD, TIP): {"status": "ahead", "ahead_by": 1, "files": FILES_23365}}
+        api = FakeApi([status(OLD), status(OLD), status(TIP, at="2026-10-21T14:12:00Z")], compares=landed)
+        api.going = 77
+        (checked, _), err = run(api)
+        self.assertEqual(api.dispatched, [])
+        self.assertIn("run 77 is already going for #42", err)
+        self.assertEqual(checked, "check paths (fast gates rerun on the current tip)")
+
+    def test_a_run_still_in_progress_at_its_timeout_is_followed_up_to_the_run_cap(self):
+        # 2026-12-12 #81679: the dispatched run posted success after 24 minutes; the gate had refused at 1200s.
+        landed = {(OLD, TIP): {"status": "ahead", "ahead_by": 1, "files": FILES_23365}}
+        api = FakeApi([status(OLD), status(OLD)] + [status(OLD)] * 80 + [status(TIP, at="2026-10-21T14:12:00Z")],
+                      compares=landed)
+        clock = Clock()
+        with contextlib.redirect_stderr(io.StringIO()):
+            checked, waited = gate.gate(api, "42", HEAD, gate.BRANCH, 1200, 20, clock, clock.sleep, run_cap=3600)
+        self.assertEqual(checked, "check paths (fast gates rerun on the current tip)")
+        self.assertGreater(waited, 1200)
+        self.assertEqual(len(api.dispatched), 1)
+        # Still refused at the cap when the run never reports.
+        api = FakeApi([status(OLD)], compares=landed)
+        clock = Clock()
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(gate.Refused, "posted no result"):
+            gate.gate(api, "42", HEAD, gate.BRANCH, 1200, 20, clock, clock.sleep, run_cap=3600)
+        self.assertGreater(clock.now, 3600)
 
     def test_patterns_and_hits(self):
         pats = gate.patterns(CHECK_PATHS)
