@@ -197,3 +197,23 @@ test("a send waiting for a selected harness starts only in that new chat", async
     client.close();
   }
 });
+
+test("a first send joins the sessionless harness start", async () => {
+  const fixture = await startFixture(false);
+  const { client, requests } = fixture;
+  try {
+    const start = client.startSession("claude", "/tmp/shared-start");
+    const requested = await fixture.requested;
+    const send = client.send("use the selected harness");
+    fixture.resolveStart(await fixture.answer(requested.method, requested.params));
+
+    const [session] = await Promise.all([start, send]);
+    expect(session).toBeDefined();
+    expect(requests.filter((request) => request.method === "session/new")).toHaveLength(1);
+    expect(
+      requests.filter((request) => request.method === "session/prompt").map((request) => request.params.sessionId),
+    ).toEqual([session]);
+  } finally {
+    client.close();
+  }
+});
