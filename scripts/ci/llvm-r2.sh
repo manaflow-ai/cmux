@@ -113,7 +113,11 @@ curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --ma
 got="$(sha256_of "$work/$name.tar.xz")"
 [[ "$got" == "$upstream_sha" ]] || { echo "::error::llvm-r2: $source has SHA-256 $got, not the pinned $upstream_sha; not saved" >&2; exit 1; }
 mkdir -p "$work/tree"
-mapfile -t paths < <(slim_paths)
+paths=()
+# No mapfile: check-bash32-parse.sh --every enforces bash 3.2 across scripts/ci.
+while IFS= read -r path; do
+  paths+=("$path")
+done < <(slim_paths)
 xz -T0 -dc "$work/$name.tar.xz" | tar -x -C "$work/tree" --strip-components=1 "${paths[@]/#/$name/}"
 rm -f "$work/$name.tar.xz"
 got="$(tree_digest "$work/tree")"
