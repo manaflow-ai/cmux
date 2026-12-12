@@ -239,6 +239,8 @@ extension CEFRuntime {
         windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
         windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
         tabsByBrowser[browser] = tab
+        // The profile root's owner gave this launch a copy, a throwaway root or no key: the first tab says so, once.
+        if let notice = profileSession.takeNotice() { tab.emit(.notice(notice)) }
         drawOnInput.addressChanged(browser: browser, url: tab.pendingURL ?? tab.loadAfterAttach ?? tab.state.url)
         tab.attach(browser: browser)
         accessibility.attached(browser)
@@ -403,37 +405,31 @@ extension CEFRuntime {
         shutdownTimeout?.cancel()
         shutdownTimeout = nil
         devToolsCalls.failAll(where: { _ in true }, with: BrowserTabError.closed)
-        // Also when the close timed out and CefShutdown is skipped: the cookies still reach disk.
-        await flushCookieStores(shim, limit: Self.cookieFlushLimit)
+        // Also when the close timed out and CefShutdown is skipped: the cookies still reach disk. Quit and an
+        // update's relaunch are flush events the owner's policy always takes.
+        profileSession.stopFlushes()
+        await flushCookieStores(shim, limit: Self.cookieFlushLimit, reason: stopsEngine ? "quit" : "updateRelaunch")
+        profileSession.lastFlush = .now
         siteReplies.failAll(where: { _ in true }, with: BrowserTabError.closed)
         pump?.stop()
         guard shutdownSequence?.phase == .readyToShutdown else {
             logger.error("CEF shutdown timed out; exiting without CefShutdown")
             state = .shutDown
+            await closeProfile()
             return
         }
         await beforeEngineStop()
         guard stopsEngine else {
             logger.notice("CEF pages closed; exiting without CefShutdown for an update's relaunch")
             state = .shutDown
+            await closeProfile()
             return
         }
         let stopping = ContinuousClock.now
         shim.shutdown()
         state = .shutDown
+        await closeProfile()
         logger.notice("CEF shutdown complete: CefShutdown held the main thread \(ContinuousClock.now - stopping, privacy: .public)")
-    }
-
-    /// Commits every profile's cookie store (`cmux_shim_flush_cookie_stores`) and waits, with the
-    /// main thread free and CEF pumped, for Chromium's answer or `limit`.
-    private func flushCookieStores(_ shim: CEFShimLibrary, limit: Duration) async {
-        let started = ContinuousClock.now
-        do {
-            let reply = try await engineReply(label: "cookie flush", timeout: limit) { shim.flushCookieStores($0) }
-            logger.notice("CEF cookie stores flushed: \(reply.value, privacy: .public) in \(ContinuousClock.now - started, privacy: .public)")
-        } catch {
-            logger.error("CEF cookie flush before shutdown: \(error.localizedDescription, privacy: .public)")
-        }
     }
 
     /// Called after every close/destroy event during shutdown. A pane's browser still being made

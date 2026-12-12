@@ -74,24 +74,34 @@ nonisolated enum CEFKeyTagMigration {
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cef.key-tag")
 
+    /// The re-encryption of one launch, handed to ``prepareKeychain``'s `around`: runs
+    /// ``runIfNeeded(item:outcome:root:target:keychain:)`` and returns its outcome (nil: skipped).
+    typealias Reencryption = () -> Outcome?
+
     /// The keychain step before `CefInitialize`: ``CEFKeychainMigration/prepare(item:profileRoot:keychain:fileManager:)``,
     /// then ``runIfNeeded(item:outcome:root:target:keychain:)`` toward the key `switches` and this app's
-    /// `CrProductDirName` make Chromium use.
+    /// `CrProductDirName` make Chromium use. `around` gets the item's outcome, the key Chromium will use (nil: not
+    /// certain, nothing moves) and the re-encryption, and decides whether and when it runs (the profile root's owner
+    /// runs it inside a migration, `CEFProfileLifecycle`); by default it runs at once.
+    @discardableResult
     static func prepareKeychain(item: CEFKeychainItem, root: URL, switches: [String], keychain: any CEFKeychainAccess,
                                 productDirName: String? = CEFSafeStorageKeyTag.appProductDirName,
-                                applicationSupport: URL? = CEFSafeStorageKeyTag.userApplicationSupport) -> CEFKeychainMigration.Outcome {
+                                applicationSupport: URL? = CEFSafeStorageKeyTag.userApplicationSupport,
+                                around: (CEFKeychainMigration.Outcome, CEFSafeStorageKey?, Reencryption) -> Void = { _, _, rekey in _ = rekey() })
+        -> CEFKeychainMigration.Outcome {
         let outcome = CEFKeychainMigration.prepare(item: item, profileRoot: root, keychain: keychain)
         let target = CEFSafeStorageKeyTag.active(root: root, productDirName: productDirName,
                                                  applicationSupport: applicationSupport, switches: switches)
         guard let target else {
             logger.fault("key tag: a symlink is on the profile root's path; Chromium's key is not certain, so nothing moves")
+            around(outcome, nil, { nil })
             return outcome
         }
         if target != CEFSafeStorageKeyTag.v10 {
             // Every shipped channel's CrProductDirName names its root (scripts/verify-app-bundle-channel-metadata.sh).
             logger.fault("key tag: Chromium will use \(target.description, privacy: .public): CrProductDirName does not name the profile root")
         }
-        runIfNeeded(item: item, outcome: outcome, root: root, target: target, keychain: keychain)
+        around(outcome, target, { runIfNeeded(item: item, outcome: outcome, root: root, target: target, keychain: keychain) })
         return outcome
     }
 

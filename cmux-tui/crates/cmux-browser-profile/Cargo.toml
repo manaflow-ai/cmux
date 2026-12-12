@@ -1,0 +1,22 @@
+[package]
+name = "cmux-browser-profile"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The one owner of a cmux browser (CEF) profile root's on-disk lifecycle: its states, the stamp of the engine and key that last wrote it, the single-writer lock, store snapshots before a migration, the downgrade copy, corrupt-store recovery and the cookie-drop detector (the macOS app asks over the app FFI)"
+
+[lints]
+workspace = true
+
+[dependencies]
+# Reads each store's `meta` table, runs `PRAGMA quick_check` and counts persistent cookies.
+rusqlite.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+# flock(2) for the root's lock, fsync, clonefile(2) on macOS.
+libc.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

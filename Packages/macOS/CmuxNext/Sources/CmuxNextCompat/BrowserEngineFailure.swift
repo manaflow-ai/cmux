@@ -30,6 +30,10 @@ public nonisolated struct BrowserEngineFailure: Hashable, Sendable {
         /// service) ended abnormally. Chromium restarts it, so no sad tab
         /// shows it; a crash loop here shows as broken extensions or pages.
         case helperEnded = "helper_ended"
+        /// A launch lost most of a profile's saved cookies against the last clean close, with no Clear Browsing Data
+        /// between (the profile root owner's detector, `browser.profile.cookie_drop`): ``code`` is the rows lost,
+        /// ``reason`` the counts and versions; never a site or a cookie.
+        case profileCookieDrop = "profile_cookie_drop"
     }
 
     /// Chromium's net error ERR_ABORTED: a cancelled load (Stop, a replacing
@@ -86,6 +90,13 @@ public nonisolated struct BrowserEngineFailure: Hashable, Sendable {
         self.versions = versions
     }
 
+    /// A profile's cookie drop (``Kind/profileCookieDrop``): `before` and `after` persistent rows, and `detail` (the
+    /// app and Chromium versions on both sides).
+    public static func profileCookieDrop(before: Int, after: Int, detail: String) -> BrowserEngineFailure {
+        BrowserEngineFailure(kind: .profileCookieDrop, code: before - after, codeName: "browser.profile.cookie_drop",
+                             reason: "cookies \(before) -> \(after); \(detail)")
+    }
+
     /// CEF's `OnLoadError` for a page's main frame.
     /// - Parameters:
     ///   - code: The net error (`-105`).
@@ -106,7 +117,7 @@ public nonisolated struct BrowserEngineFailure: Hashable, Sendable {
     /// with no error code are not.
     public var isReportable: Bool {
         switch kind {
-        case .rendererTerminated, .helperEnded: true
+        case .rendererTerminated, .helperEnded, .profileCookieDrop: true
         case .loadFailed: code != 0 && code != Self.abortedNetError && codeName != "ERR_ABORTED"
         }
     }

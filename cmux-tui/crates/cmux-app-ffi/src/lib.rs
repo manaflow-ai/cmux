@@ -21,6 +21,8 @@
 //! (include/cmux_action_catalog.h), read once at launch.
 //! `cookie_sync` tells the app which imported Chrome cookie domains changed
 //! (cmux-cookie-sync, include/cmux_cookie_sync.h).
+//! `browser_profile` owns a browser profile root's on-disk lifecycle: lock, stamp, launch plan, snapshots and
+//! the cookie-drop detector (cmux-browser-profile, include/cmux_browser_profile.h).
 //! `daemon_conn` is the control connection's rules (cmux-daemon-conn-core,
 //! include/cmux_daemon_conn.h).
 //! `daemon_launch` is how the app starts and keeps its cmux-tui daemon
@@ -107,6 +109,7 @@ pub use cmux_acpmux_remote_wire::ffi as acpmux_remote_wire;
 pub use cmux_action_catalog::ffi as action_catalog;
 pub use cmux_agent_pane_policy::ffi as agent_pane_policy;
 pub use cmux_background_ready::ffi as background_ready;
+pub use cmux_browser_profile::ffi as browser_profile;
 pub use cmux_chat_markdown::ffi as chat_markdown;
 pub use cmux_cookie_sync::ffi as cookie_sync;
 pub use cmux_daemon_conn_core::ffi as daemon_conn;

@@ -30,7 +30,9 @@ final class CEFRuntime {
     /// The answer for a first-party page file of a tab that is not a page host while ``livePages`` (``CEFPageSchemes/liveFallback``).
     var liveFallback: (@MainActor (URL, String?, Bool) async -> CEFPageResponse)?
     private(set) var layout: CEFRuntimeLayout?
-    private(set) var storage = CEFProfileStorage.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
+    /// Set only before `CefInitialize`: the root's owner may give Chromium another folder (`adopt(profileStep:)`).
+    var storage = CEFProfileStorage.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
+    let profileSession = CEFProfileSession()  // the root's owner and the cookie flush events (CEFRuntime+ProfileLifecycle)
     var pump: CEFMessagePump?
     /// The pump's gate for requests from Chromium threads (read off the main thread).
     nonisolated let pumpGate = CEFPumpCrossThreadGate()
@@ -227,10 +229,11 @@ final class CEFRuntime {
     private var switchStorage: [UnsafeMutablePointer<CChar>?] = []
     /// The off-main library load; every concurrent first tab awaits it.
     private(set) var loadTask: Task<Result<CEFLoadedLibrary, BootError>, Never>?
-    /// The keychain step of the first start (``CEFKeychainMigration``), off the main thread beside the framework load.
-    private var keychainTask: Task<CEFKeychainMigration.Outcome?, Never>?
+    /// The keychain and profile step of the first start (``CEFKeychainMigration``, ``CEFProfileLifecycle``), off the
+    /// main thread beside the framework load.
+    var keychainTask: Task<CEFProfileStep, Never>?
     /// What the keychain step found, read when Chromium's switches are made (``applyNoKeychain(_:to:)``).
-    private var keychainOutcome: CEFKeychainMigration.Outcome?
+    var keychainOutcome: CEFKeychainMigration.Outcome?
     /// Whether the running Chromium keeps its key in the mock keychain (a public constant): set when it starts,
     /// after the keychain item step, so it says what Chromium uses, not what the bundle suggests. Nil before.
     private(set) var chromiumUsesMockKeychain: Bool?
@@ -309,22 +312,6 @@ final class CEFRuntime {
     /// Takes the engine's early load (`CEFEngine.beginEarlyLoad`).
     func adopt(earlyLoad: CEFEarlyLoad) {
         self.earlyLoad = earlyLoad
-    }
-
-    /// Prepares cmux's own Safe Storage item, and moves its data to the key this Chromium will use, before
-    /// `CefInitialize` (``CEFKeyTagMigration``): never a prompt, nothing in a build on the mock keychain or memory-only stores.
-    private func beginKeychainStep(environment: [String: String]) -> Task<CEFKeychainMigration.Outcome?, Never> {
-        let bundle = Bundle.main.bundleIdentifier
-        let item = CEFKeychainItem.forApplication(bundleIdentifier: bundle)
-        let switches = CEFSwitches.current(forkAPIVersion: 0, bundleIdentifier: bundle, environment: environment)
-        let (root, loginKeychain) = (storage.root, stores.loginKeychain)
-        let task = Task.detached(priority: .userInitiated) { () -> CEFKeychainMigration.Outcome? in
-            guard !switches.useMockKeychain, let loginKeychain else { return nil }
-            return CEFKeyTagMigration.prepareKeychain(item: item, root: root, switches: switches.arguments,
-                                                      keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
-        }
-        keychainTask = task
-        return task
     }
 
     /// The load to await for `candidate`: the early load of that layout when one began, else a new load at `priority`.
@@ -438,16 +425,13 @@ final class CEFRuntime {
             loadTask = task
         }
         CEFStartSteps.shared.point("start_called")
-        let keychain = keychainTask ?? beginKeychainStep(environment: environment)
+        let keychain = keychainTask ?? beginKeychainStep(layout: candidate, environment: environment)
         let prep = beginLaunchPrep()
         // A utility-priority preload may still be running; the await below
         // raises its priority to this task's.
         let loaded = await task.value
         CEFStartSteps.shared.point("map_done")
-        if let outcome = await keychain.value {
-            keychainOutcome = outcome
-            logger.notice("keychain item: \(String(describing: outcome), privacy: .public)")
-        }
+        adopt(profileStep: await keychain.value)
         CEFStartSteps.shared.point("keychain_done")
         let read = await prep.value
         CEFStartSteps.shared.point("launch_prep_read")
@@ -518,6 +502,7 @@ final class CEFRuntime {
             let started = clock.now
             try CEFStartSteps.shared.initialize { () throws(BootError) in try initialize(library, prep: prep, environment: environment) }
             state = .ready
+            profileSession.startFlushes(runtime: self)
             // In-tree pages need fork API 39; an older engine keeps child-window pages, and says so in debug.cef.
             InTreePages.shared.engineResolved(CEFInTreeCalls.support(shim: library.shim, apiVersion: library.shim.forkAPIVersion()))
             // The fork cancels an in-tree page's alert, confirm or prompt that no handler takes: cmux asks them
@@ -629,31 +614,6 @@ final class CEFRuntime {
         }
     }
 
-    /// Gives Chromium cmux's own keychain item (`setKeychainItem`, the shim's `cmux_shim_set_keychain_item`) and
-    /// returns whether it took it. Chromium never reads the real keychain without it: when the shim or fork has no
-    /// such call, or refuses the item, `switches` turns to the mock keychain, because the shared default item is
-    /// another app's whenever another Chromium made it first, and reading it shows macOS's keychain prompt. A build
-    /// already on the mock keychain (development bundles) sets nothing.
-    nonisolated static func applyKeychainItem(
-        _ item: CEFKeychainItem, to switches: inout CEFSwitches,
-        set: (@convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32)?
-    ) -> Bool {
-        guard !switches.useMockKeychain else { return false }
-        let accepted = !CEFKeychainItem.isShared(service: item.service, account: item.account)
-            && set.map { set in item.service.withCString { service in item.account.withCString { set(service, $0) } } } == 1
-        if !accepted { switches.useMockKeychain = true }
-        return accepted
-    }
-
-    /// Turns `switches` to the mock keychain when the keychain step found no keychain (``CEFKeychainMigration/Outcome/noKeychain``)
-    /// and returns whether it did. Chromium's first `SecItemAdd` there shows "Keychain Not Found" (Cancel, Help, Reset To
-    /// Defaults) and waits for a person: on a fleet Mac running a throwaway copy in a fresh `HOME`, nobody ever answers.
-    nonisolated static func applyNoKeychain(_ outcome: CEFKeychainMigration.Outcome?, to switches: inout CEFSwitches) -> Bool {
-        guard outcome == .noKeychain, !switches.useMockKeychain else { return false }
-        switches.useMockKeychain = true
-        return true
-    }
-
     /// The main-thread part: NSApp check, message pump, `CefInitialize`.
     private func initialize(_ library: CEFLoadedLibrary, prep: CEFLaunchPrep, environment: [String: String]) throws(BootError) {
         let shim = library.shim
@@ -690,6 +650,8 @@ final class CEFRuntime {
         )
         // Chromium's key in cmux's own keychain item, never the shared "Chromium Safe Storage" one (CEFKeychainItem).
         let keychainItem = CEFKeychainItem.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
+        // The profile root's owner: encryption unavailable when the key changed, no keychain for a throwaway root.
+        Self.apply(profileSession.launch, to: &switchSet)
         if Self.applyNoKeychain(keychainOutcome, to: &switchSet) {
             logger.error("no default keychain: Chromium uses the mock keychain, so nothing asks; cookies are not kept in the keychain")
         }

@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-10",
+  "row": "observer_sites",
+  "allow": 2,
+  "why": "RFD 0125 D12 flush points (Leo 2026-12-10: cookies kept breaking with updates to chromium; good lifecycles and states): the browser's cookie stores flush on NSWorkspace.willSleepNotification and NSApplication.didResignActiveNotification. One CEFProfileSession per process observes the two, from Chromium ready until quit (stopFlushes), and each starts one bounded flush whose policy is Rust's (cmux_browser_profile_flush_due). No app-wide sleep or resign-active adapter exists to subscribe to; routing through CmuxNextApp instead would grow app_lines.",
+  "author": "lane/browser-profile-lifecycle-swift (claude opus)",
+  "owner": "lane/browser-profile-lifecycle-swift (moves both to a shared app-activity adapter when one exists)",
+  "receipt": "Review (independent read-only claude opus reviewer, not the author): SHIP at d469230eb2109d1ebd6c3ad2dcd46409777244ab",
+  "expiry": "2027-03-10"
+}

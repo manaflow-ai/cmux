@@ -33,6 +33,7 @@ public nonisolated struct BrowserFailureEvent: Sendable, Equatable {
         case .rendererTerminated: "RendererProcessTerminated"
         case .loadFailed: "MainFrameLoadFailed"
         case .helperEnded: "HelperProcessEnded"
+        case .profileCookieDrop: "ProfileCookieDrop"
         }
     }
 
@@ -47,6 +48,8 @@ public nonisolated struct BrowserFailureEvent: Sendable, Equatable {
             return "\(name) (\(failure.code))" + (failure.interstitial ? " interstitial" : "")
         case .helperEnded:
             return [failure.processKind ?? "helper", failure.termination ?? "ended", failure.codeName].compactMap { $0 }.joined(separator: " ")
+        case .profileCookieDrop:
+            return "browser.profile.cookie_drop: " + (failure.reason ?? "\(failure.code) cookies")
         }
     }
 
@@ -77,13 +80,14 @@ public nonisolated struct BrowserFailureEvent: Sendable, Equatable {
 
     /// Builds the event.
     public func event() -> Event {
-        let event = Event(level: failure.kind == .loadFailed ? .warning : .error)
+        let event = Event(level: failure.kind == .loadFailed || failure.kind == .profileCookieDrop ? .warning : .error)
         event.platform = "cocoa"
         let exception = Exception(value: summary, type: exceptionType)
         let mechanismType = switch failure.kind {
         case .rendererTerminated: "cef_render_process_terminated"
         case .loadFailed: "cef_load_error"
         case .helperEnded: "cef_helper_process_ended"
+        case .profileCookieDrop: "cmux_profile_cookie_drop"
         }
         let mechanism = Mechanism(type: mechanismType)
         mechanism.handled = true
