@@ -83,13 +83,17 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+mod app_daemon_socket;
 pub mod claude_plugin_dirs;
 mod cmux_mcp;
 mod codex_aliases;
+mod legacy_name;
 pub mod project_mcp;
 #[cfg(unix)]
 pub mod shared_servers;
 mod upstreams;
+
+use app_daemon_socket::current as current_app_daemon_socket;
 
 pub use claude_plugin_dirs::{CLAUDE_PLUGIN_DIRS_ENV, without_cmux_tui_plugins};
 pub use codex_aliases::{
@@ -449,6 +453,7 @@ fn skill_of(path: &str) -> &str {
 
 /// One stdio MCP server.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub struct McpServer {
     pub name: String,
     pub command: PathBuf,
@@ -782,6 +787,7 @@ pub fn acp_servers_for(
     }
     let tools = acp_tools_with(current(), env, session_id, all_tools, codex);
     let tools = if http { tools.via_gateway(session_id, cwd) } else { tools };
+    let tools = legacy_name::for_codex(tools, env, codex);
     let servers = tools.acp_servers();
     // The person's own Codex servers they share run once for every chat (`mcp_pool.rs`).
     #[cfg(unix)]
@@ -1159,6 +1165,8 @@ pub(crate) fn claude_args_and_hooks_for(
     };
     #[cfg(not(unix))]
     let shared = Map::new();
+    let legacy = legacy_name::claude_legacy(env, cwd, remote_origin, strict);
+    let launch_env = legacy_name::off_env(env, legacy.as_deref());
     let mut prompt = None;
     let tools = if left_out(remote_origin, env, args) {
         if project_servers.is_empty() && shared.is_empty() {
@@ -1178,7 +1186,7 @@ pub(crate) fn claude_args_and_hooks_for(
                         claude_lists_all_tools(env, cwd)
                     }),
             )
-            .without_off(env)
+            .without_off(&launch_env)
             .fit_skills()
             .folded();
         if takes_appended_prompt(args) {
@@ -1186,6 +1194,7 @@ pub(crate) fn claude_args_and_hooks_for(
         }
         tools.via_gateway(session_id, cwd)
     };
+    let tools = legacy_name::for_claude(tools, legacy);
     let callbacks = tools.plugin_dir.is_some();
     let mut project_servers = project_servers;
     for (name, entry) in shared {
@@ -1500,7 +1509,7 @@ impl AgentTools {
         let keep = session_env.get(SERVERS_ENV).map(|v| v.trim()).filter(|v| !v.is_empty());
         if let Some(keep) = keep {
             let keep: Vec<&str> = keep.split(',').map(str::trim).collect();
-            self.servers.retain(|s| keep.contains(&s.name.as_str()));
+            self.servers.retain(|s| legacy_name::kept(&keep, &s.name));
         }
         // The chat's chosen hosted MCP servers (`hosted_mcp_select.rs`, the composer's Cloud
         // options): none chosen takes `cmux-hosted` out; else its server filters by the list.
@@ -1644,7 +1653,7 @@ impl AgentTools {
                 let socket = std::env::var_os(crate::computer_use::client::DAEMON_SOCKET_ENV)
                     .filter(|s| !s.is_empty())
                     .map(std::path::PathBuf::from)
-                    .or_else(app_daemon_socket);
+                    .or_else(current_app_daemon_socket);
                 if let Some(socket) = socket {
                     server.env.push((
                         crate::computer_use::client::DAEMON_SOCKET_ENV.to_owned(),
@@ -1799,6 +1808,9 @@ impl AgentTools {
     pub fn without_off(mut self, env: &BTreeMap<String, String>) -> Self {
         if let Some(off) = env.get(OFF_ENV) {
             let off: Vec<&str> = off.split(',').map(str::trim).collect();
+            // These names also include the person's unrelated servers. The inventory
+            // migrates proven builtin aliases before producing OFF_ENV; names alone are
+            // insufficient evidence to disable a second server here.
             self.servers.retain(|s| !off.contains(&s.name.as_str()));
         }
         self
@@ -2010,6 +2022,8 @@ fn home_env() -> String {
     crate::config::home().to_string_lossy().into_owned()
 }
 
+// The struct-literal gate keeps `..Default::default()` so a new field does not break these.
+#[allow(clippy::needless_update)]
 #[cfg(all(test, unix))]
 #[path = "agent_tools_tests.rs"]
 mod tests;
@@ -2019,33 +2033,3 @@ mod tests;
 pub(crate) mod tests_support {
     pub(crate) use super::tests::{codex_answers, fake_codex};
 }
-
-/// The cmux-tui daemon socket of the cmux app that started this acpmux
-/// (`CMUX_BUNDLE_ID`, `CMUX_TAG` in its environment), for an agent chat's
-/// Computer Use bridge when the app named none (`CMUX_TUI_SOCKET`): the app's
-/// daemon runs session [`BuildIdentity::app_session`]
-/// (`cmux-app`, `cmux-app-<tag>`, ...), or the old shared `cmux-app` once the
-/// build adopted it (its legacy marker), in cmux-tui's default runtime folder.
-/// Without it the bridge asked the `main` session, which no app runs, so an
-/// agent chat's Computer Use never reached the worker. `None` outside an app.
-fn app_daemon_socket() -> Option<std::path::PathBuf> {
-    let var = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
-    let build = cmux_agent_pane_policy::build_identity::BuildIdentity::new(
-        var("CMUX_BUNDLE_ID").as_deref(),
-        var("CMUX_TAG").as_deref(),
-    );
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    app_daemon_socket_for(&build, home.as_deref())
-}
-
-fn app_daemon_socket_for(
-    build: &cmux_agent_pane_policy::build_identity::BuildIdentity,
-    home: Option<&std::path::Path>,
-) -> Option<std::path::PathBuf> {
-    let session = crate::computer_use::daemon_socket::app_session(build, home)?;
-    Some(cmux::raw::default_socket_path(&session))
-}
-
-#[cfg(test)]
-#[path = "agent_tools_app_daemon_socket_tests.rs"]
-mod app_daemon_socket_tests;

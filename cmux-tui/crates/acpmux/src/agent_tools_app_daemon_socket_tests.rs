@@ -1,7 +1,7 @@
 #![cfg(acpmux_tests_rest)]
 use cmux_agent_pane_policy::build_identity::BuildIdentity;
 
-use super::app_daemon_socket_for;
+use super::for_build as app_daemon_socket_for;
 
 /// An agent chat's Computer Use bridge reaches its own app's daemon, never `main`.
 #[test]
