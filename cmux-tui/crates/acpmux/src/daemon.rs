@@ -220,7 +220,7 @@ use socket_glue::{
     BoundSocketCleanup, narrow_to_owner, remove_bound_socket, socket_handed, write_ready,
 };
 pub(crate) use socket_glue::{
-    HANDOFF_TIMING, commit_handoff, dev_origins_permitted, handoffs, hgd, keeps_listeners,
+    HANDOFF_TIMING, commit_handoff, dev_origins_permitted, handoffs, hgd, hgd_cut, keeps_listeners,
     prepare_handoff,
 };
 
