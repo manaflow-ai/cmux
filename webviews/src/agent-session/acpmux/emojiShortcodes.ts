@@ -83,9 +83,10 @@ export function loadEmojiShortcodes(): Promise<EmojiShortcodes> {
   table ??= import("../../icon-picker/generated/emoji-data.json")
     .then((module) => {
       const decoded = decodeEmojiTable((module.default ?? module) as unknown as RawEmojiTable);
-      // Names and keywords are folded in idle slices, not on the first keystroke that needs them:
-      // all at once is one ~30 ms task, which would land between the person's keys.
-      warmIdle(decoded.records);
+      // Keep the first send window clear. The table is requested from the first draft edit, and
+      // starting the idle slices immediately can spend the idle gap before the agent's first token
+      // folding every record. Matching still folds a record lazily if the list opens first.
+      setTimeout(() => warmIdle(decoded.records), 2_000);
       return indexEmoji(decoded.records);
     })
     .catch((error: unknown) => {
