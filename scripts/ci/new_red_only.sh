@@ -211,6 +211,52 @@ echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:
 # (python_tests_reading_changes.py) can re-run only the files that failed on the head instead of repeating hundreds
 # of passing tests twice inside one step timeout.
 head="${head:-$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)}"
+# recheck_alone: a failure the head shows and the base lacks may be the head run's own contention (the head runs
+# every selected test together; the base re-run runs only the head's failures, so it is lighter). Run the files that
+# carry the new failures once more at the head, narrowed the way the base pass is, and compare that output with the
+# base's. A failure the head repeats stays new; one that passes alone is not. Only python-tests-reading-changes (its
+# wrapper honours CMUX_NEW_RED_ONLY_RECHECK_PATHS); bounded by the step's time; any line it cannot attribute to a
+# file, or a recheck that does not finish, leaves the verdict as it was.
+# Why: cmux#81157 (land-gates job dfda6729, 2026-12-12): tests/test_ci_signing_owned_mac.py hit a 30 s subprocess
+# timeout beside seven other tests at the head (205 s) and passed alone on the base (160 s); it read as a new red.
+cmd=("$@")
+recheck_alone() {
+  [[ "$name" == python-tests-reading-changes && "${NEW_RED_ONLY_RECHECK:-1}" != 0 ]] || return 0
+  local paths_file recheck_out rleft=0 rbound=() here line text file rc2
+  paths_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-recheck.XXXXXX")"
+  # The file each added line belongs to: its block of the head output, from "==> PATH ..." to the next header.
+  while IFS= read -r line; do
+    text="${line#  }"
+    if [[ "$text" =~ ^FAILED\ ([^\ ]+)\ \(exit ]]; then
+      echo "${BASH_REMATCH[1]}" >> "$paths_file"
+      continue
+    fi
+    file="$(awk -v want="$text" '/^==> [^ ]+ (ok|FAILED)/ { cur = $2; next } $0 == want { print cur; exit }' "$out")"
+    if [[ -z "$file" ]]; then rm -f "$paths_file"; return 0; fi
+    echo "$file" >> "$paths_file"
+  done <<< "$added"
+  sort -u -o "$paths_file" "$paths_file"
+  if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
+    rleft=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
+    if (( rleft < 60 )); then rm -f "$paths_file"; return 0; fi
+    here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    [[ -f "$here/timeout.sh" ]] && rbound=(bash "$here/timeout.sh" --kill-after=5 "$rleft")
+  fi
+  recheck_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-recheck-out.XXXXXX")"
+  echo "$name: $(wc -l < "$paths_file" | tr -d ' ') file(s) carry failures the base lacks; running them once more alone at the head"
+  ( unset CMUX_NEW_RED_ONLY_HEAD_OUT; CMUX_NEW_RED_ONLY_RECHECK_PATHS="$paths_file" \
+      ${rbound[@]+"${rbound[@]}"} "${cmd[@]}" ) 2>&1 | tee "$recheck_out" >&2
+  rc2=${PIPESTATUS[0]}
+  # Every file must have run (a header for it), and the recheck must have ended on its own.
+  if (( ${#rbound[@]} )) && (( rc2 == 124 || rc2 == 137 )); then rm -f "$paths_file" "$recheck_out"; return 0; fi
+  while IFS= read -r file; do
+    grep -Eq "^==> ${file//./\\.} (ok|FAILED)" "$recheck_out" || { rm -f "$paths_file" "$recheck_out"; return 0; }
+  done < "$paths_file"
+  # A recheck that exited 0 has no failure line to compare (new_reds would fall back to free text): all passed alone.
+  if (( rc2 == 0 )); then added=; else added="$(new_reds "$recheck_out" "$tree" "$base_out")"; fi
+  [[ -n "$added" ]] || echo "::notice title=$name::the failures the base lacks passed when the files ran alone at the head: contention in the head run, not this change"
+  rm -f "$paths_file" "$recheck_out"
+}
 base_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-base.XXXXXX")"
 if "$save_head"; then
   { printf '%s\n' "$receipt_key" && cat "$out"; } > "$checkpoint.part" &&
@@ -233,6 +279,7 @@ if (( base_rc != 0 )) && [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]]; then
   echo "::notice title=$name::compared by exit status only: $NEW_RED_ONLY_EXIT_ONLY"
 elif (( base_rc != 0 )); then
   added="$(new_reds "$out" "$tree" "$base_out")"
+  [[ -z "$added" ]] || recheck_alone
   if [[ -n "$added" ]]; then
     echo "::error title=$name::the base ${base:0:12} is red on this check, and this change adds failures the base lacks:"
     echo "$added"

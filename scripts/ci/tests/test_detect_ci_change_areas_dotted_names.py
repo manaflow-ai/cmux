@@ -40,6 +40,11 @@ class DottedNames(unittest.TestCase):
         areas, why = self.walk({SWIFT: 'log.mirrorAppLine("sim.stream state=1 panel=7")\n'})
         self.assertEqual(areas, module.NO_AREAS, why)
 
+    def test_a_swift_fixture_url_host_does_not_name_the_script(self):
+        text = 'URL(string: "http://sim/media/\\(id).png")\nURL(string: "https://sim:8080/x")\n'
+        areas, why = self.walk({SWIFT: text})
+        self.assertEqual(areas, module.NO_AREAS, why)
+
     def test_a_swift_source_that_names_the_script_file_still_fails_open(self):
         for text in (
             'let script = "scripts/nightly-sim/sim.py"\n',
@@ -58,6 +63,8 @@ class DottedNames(unittest.TestCase):
         self.assertEqual(strip("sim.py sim.sh sim.ts", "sim"), "sim.py sim.sh sim.ts")
         self.assertEqual(strip("nightly-sim/sim.stream", "sim"), "nightly-sim/sim.stream")
         self.assertEqual(strip("oversim.stream", "sim"), "oversim.stream")
+        self.assertEqual(strip('"http://sim/media" "https://sim:1/"', "sim"), '"http:///media" "https://:1/"')
+        self.assertEqual(strip("https://host/scripts/nightly-sim/sim.py", "sim"), "https://host/scripts/nightly-sim/sim.py")
 
 
 if __name__ == "__main__":

@@ -685,13 +685,35 @@ def suites_for(need: str) -> tuple[str, ...]:
     return {"web": ("web-flows", "gui-flows", "mac-flows"), "app": ("gui-flows", "mac-flows")}.get(need, ())
 
 
-def new_ui(added: list[str], read=None) -> list[str]:
+# A top-level export of a .tsx file, and a definition of that name in the base text of the files a PR changes.
+TS_EXPORT = re.compile(r"^export\s+(?:default\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|class|const|let)\s+"
+                       r"([A-Za-z_$][\w$]*)", re.M)
+TS_SOURCE_EXT = (".tsx", ".ts", ".jsx", ".js")
+
+
+def moved_component(text: str, before: str) -> bool:
+    """Whether every export of TEXT (a new .tsx) was already defined in BEFORE, the base text of the files the PR
+    changes: a component moved out of a file into its own, not new UI. cmux#81628 (2026-12-12) moved the existing
+    `BeforeCommit` class out of useListFolds.tsx for Fast Refresh, and the gate waited on the author for new UI."""
+    names = set(TS_EXPORT.findall(text or ""))
+    return bool(names and before) and all(
+        re.search(rf"(?:function\*?|class|const|let)\s+{re.escape(n)}(?![\w$])", before) for n in names)
+
+
+def new_ui(added: list[str], read=None, before: str = "") -> list[str]:
     """The ADDED paths that are new visible UI: a new component or stylesheet under webviews/src, or a new Swift file
-    under a visual root that declares a view (READ(path) gives its text; unread Swift counts)."""
+    under a visual root that declares a view (READ(path) gives its text; unread Swift counts). A .tsx whose exports
+    BEFORE (the base text of the PR's changed source files) already defined is a move, not new UI; unread counts."""
     out = []
     for path in added:
         if kind(path) == "" or not path.endswith(NEW_UI_EXT):
             continue
+        if path.endswith(".tsx") and read is not None and before:
+            try:
+                if moved_component(read(path), before):
+                    continue
+            except OSError:
+                pass
         if path.endswith(".swift"):
             text = None
             if read is not None:
@@ -1097,6 +1119,21 @@ def added_files() -> list[str]:
     except (OSError, subprocess.CalledProcessError):
         return []
     return [p for p in out.split("\0") if p]
+
+
+def base_source(added: list[str]) -> str:
+    """The first parent's text of each web source file the merge commit changes or deletes (not ADDED), joined; the
+    place a component a PR moves into its own file came from. "" when unread."""
+    texts = []
+    for path in changed_files() or []:
+        if path in added or not path.startswith("webviews/") or not path.endswith(TS_SOURCE_EXT):
+            continue
+        try:
+            texts.append(run_bounded(["git", "show", f"HEAD^1:{path}"], check=True, capture_output=True, text=True,
+                                     errors="replace", timeout=60).stdout)
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            continue
+    return "\n".join(texts)
 
 
 def changed_files() -> list[str] | None:
@@ -1609,7 +1646,8 @@ def gate_now(repo: str, pr: str, sha: str, token: str, bots: list[str]) -> tuple
     comments = proof_record.pr_comments(repo, pr, token)
     can_write = proof_record.writer_check(repo, proof_record.read_tokens() or [token])
     records = {s: answer_record(comments, s, sha, bots, can_write) for s in suites_for(need)}
-    ui = new_ui(added_files(), read=show)
+    added = added_files()
+    ui = new_ui(added, read=show, before=base_source(added))
     state, desc = verdict(need, body, records, ui, pr, title=title)
     if state == "pending" and desc.startswith(NO_LOOK) and files:
         older, carried = carried_records(repo, sha, comments, suites_for(need), bots, can_write, files, token)

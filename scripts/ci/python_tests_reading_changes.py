@@ -34,6 +34,7 @@ LANE = "linux-guard"
 # function that builds it. --write writes it for a look; nothing reads the file.
 INPUTS = "ci/test-reads.txt"
 HEAD_OUT_ENV = "CMUX_NEW_RED_ONLY_HEAD_OUT"
+RECHECK_ENV = "CMUX_NEW_RED_ONLY_RECHECK_PATHS"
 SHARD_ENV = "CMUX_PYTHON_CHANGED_SHARD"
 # Four duration-balanced shards (python-tests-reading-changes-1..4) run at once in one linux job, beside its other
 # steps, so each takes its share of the CPUs the job may use, at most MAX_JOBS. Each took min(8, os.cpu_count())
@@ -253,6 +254,12 @@ def main(argv: list[str]) -> int:
             print(f"base comparison ({HEAD_OUT_ENV}): narrowing {len(tests)} selected {LANE} test(s) "
                   f"to {len(narrowed)} test(s) failing on head")
             tests = narrowed
+    recheck = os.environ.get(RECHECK_ENV)
+    if recheck and not args.list:
+        # new_red_only.sh's second head run of the files that carry failures the base lacks (see recheck_alone).
+        wanted = set(Path(recheck).read_text(encoding="utf-8").split())
+        tests = [t for t in tests if t["path"] in wanted]
+        print(f"head recheck ({RECHECK_ENV}): running {len(tests)} of the {len(wanted)} file(s) named, alone")
     event = os.environ.get("GITHUB_EVENT_NAME", "pull_request")
     if event != "pull_request" and len(tests) > CAP:
         own = base_push_files(event, files, tests, focused_tests.changed_files(ROOT, "HEAD^1", "HEAD"))

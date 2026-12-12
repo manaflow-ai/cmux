@@ -1123,8 +1123,10 @@ def _without_dotted_uses(text: str, token: str) -> str:
     """`text` without `token.member` where the member is no script extension: a dotted name (a log key, a
     member access) in a Swift, Rust or JavaScript source, not the script `token` is the stem of. The script
     itself stays named as `token.py`, `dir/token` or a bare `token`. AppLogTests.swift's "sim.stream state=1"
-    log line named scripts/nightly-sim/sim.py, which made scripts/ci/owned_build_state.py every area."""
+    log line named scripts/nightly-sim/sim.py, which made scripts/ci/owned_build_state.py every area; so did a URL
+    host, ConversationBackgroundTests.swift's "http://sim/media/1.png", which the first sub drops."""
     extensions = "|".join(re.escape(suffix.lstrip(".")) for suffix in _WALKABLE_SCRIPT_SUFFIXES)
+    text = re.sub(rf"(?<=://){re.escape(token)}(?=[/:?#\"'\s]|$)", "", text)
     return re.sub(rf"(?<![A-Za-z0-9_/.-]){re.escape(token)}\.(?!(?:{extensions})\b)[A-Za-z_]\w*", "", text)
 
 

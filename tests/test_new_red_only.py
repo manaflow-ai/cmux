@@ -331,6 +331,61 @@ class PythonComparisonRetry(unittest.TestCase):
                 self.assertEqual(calls, ["head", "base", "head", "base"])
 
 
+class HeadRecheckAloneTest(unittest.TestCase):
+    """A failure the base lacks reruns once alone at the head: contention in the head run is not the change's red
+    (cmux#81157, land-gates job dfda6729: test_ci_signing_owned_mac.py hit a 30 s in-test timeout beside others)."""
+
+    def run_wrapper(self, alone: str, extra_env=None):
+        with tempfile.TemporaryDirectory(prefix="nro-recheck.") as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "-q")
+            (repo / "check.sh").write_text(
+                'if [[ -n "${CMUX_NEW_RED_ONLY_RECHECK_PATHS:-}" ]]; then\n'
+                '  echo recheck >> "$FIXTURE/calls"\n'
+                '  if [[ "$ALONE" == pass ]]; then echo "==> tests/a.py ok in 2.0s"; exit 0; fi\n'
+                '  echo "==> tests/a.py FAILED (exit 1) in 2.0s"; echo "ERROR: boom (x.Case)"\n'
+                '  echo "==> 1 tests in 2.0s (jobs=1, serial=0); 1 failed"; echo "FAILED: tests/a.py (exit 1)"; exit 1\n'
+                'fi\n'
+                'if [[ -n "${CMUX_GUARDS_HEAD_SHA:-}" ]]; then echo base >> "$FIXTURE/calls"; else echo head >> "$FIXTURE/calls"; fi\n'
+                'echo "==> tests/s.py FAILED (exit 1) in 1.0s"; echo "FAIL: shared (x.Case)"\n'
+                'if [[ -z "${CMUX_GUARDS_HEAD_SHA:-}" ]]; then\n'
+                '  echo "==> tests/a.py FAILED (exit 1) in 9.0s"; echo "ERROR: boom (x.Case)"\n'
+                '  echo "==> 2 tests in 9.0s (jobs=2, serial=0); 2 failed"\n'
+                '  echo "FAILED: tests/s.py (exit 1)"; echo "FAILED: tests/a.py (exit 1)"\n'
+                'else\n'
+                '  echo "==> 1 tests in 1.0s (jobs=1, serial=0); 1 failed"; echo "FAILED: tests/s.py (exit 1)"\n'
+                'fi\n'
+                'exit 1\n')
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "base")
+            git(repo, "commit", "-q", "--allow-empty", "-m", "head")
+            env = {**ENV, "RUNNER_TEMP": str(root), "FIXTURE": str(root), "ALONE": alone, **(extra_env or {})}
+            result = subprocess.run(["bash", str(WRAPPER), "python-tests-reading-changes", "--", "bash", "check.sh"],
+                                    cwd=repo, env=env, capture_output=True, text=True, timeout=30)
+            calls = (root / "calls").read_text().split() if (root / "calls").exists() else []
+        return result, calls
+
+    def test_a_failure_that_passes_alone_at_the_head_is_not_new(self):
+        result, calls = self.run_wrapper("pass")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ["head", "base", "recheck"])
+        self.assertIn("passed when the files ran alone at the head", result.stdout)
+
+    def test_a_failure_that_repeats_alone_stays_the_changes_red(self):
+        result, calls = self.run_wrapper("fail")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(calls, ["head", "base", "recheck"])
+        self.assertIn("adds failures the base lacks", result.stdout)
+        self.assertIn("FAILED tests/a.py", result.stdout)
+
+    def test_the_recheck_opt_out_keeps_the_first_verdict(self):
+        result, calls = self.run_wrapper("pass", {"NEW_RED_ONLY_RECHECK": "0"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(calls, ["head", "base"])
+
+
 class BaseRerunBoundTest(unittest.TestCase):
     """CI_STEP_DEADLINE bounds the base re-run: past it the step has no verdict (exit 75), not a red past its timeout
     (cmux#78558, run 48386417719: python-tests-reading-changes's base re-run of ~40 shared reds ran past 900 s)."""
