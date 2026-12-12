@@ -1047,6 +1047,8 @@ check_no_github_hosted_runners() {
     # queue waits on never queues behind the shared cmux-linux backlog; non-PR callers keep the reserved gate labels.
     "pr-router.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}"
     "ci-infra-overlay.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.runner || startsWith(vars.CI_GATE_LINUX, 'blacksmith-') && fromJSON(vars.RUNNER_POOLS || '{}').linux_owned_small || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+    # Paths-filtered smoke test for .github/actions/ci-infra-lay (public repo, no secrets; runs only when the action changes).
+    "ci-infra-lay-smoke.yml:    runs-on: ubuntu-24.04"
     # npm trusted publishing and --provenance accept only GitHub-hosted runners.
     "tui-publish-npm.yml:    runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner"
     "relay-publish-npm.yml:    runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner"

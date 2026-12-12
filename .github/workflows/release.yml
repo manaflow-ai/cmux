@@ -19,6 +19,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: release
