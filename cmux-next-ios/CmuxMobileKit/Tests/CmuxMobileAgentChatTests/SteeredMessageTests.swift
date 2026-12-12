@@ -53,6 +53,48 @@ import Testing
         #endif
     }
 
+    @MainActor @Test func aLateSteerMovesAboveTheFinalReplyOnlyWhenTheTurnEnds() throws {
+        let store = AgentChatStore(source: Recorder())
+        let start = Date(timeIntervalSince1970: 1_000)
+        let builder = ChatTranscriptBuilder(diffs: ChatDiffCache())
+        store.apply(.userMessage(text: "Fix the grid", promptId: "p-1", turnId: "t-1", attachments: [], at: start))
+        store.apply(.turnStarted(turnId: "t-1", at: start))
+        store.apply(.update(.toolCall(ACPToolCall(id: "c-1", title: "Read Grid.swift", kind: .read, status: .completed))))
+        store.apply(.update(.agentMessageChunk(text: "The grid now fits the window.", messageId: "m-1")))
+        store.apply(.userMessage(text: "Also check the header", promptId: "p-2", turnId: "t-1", attachments: [], at: start.addingTimeInterval(4)))
+
+        func rows() -> [String] {
+            builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false)
+                .flatMap(\.rows).map { $0.id.components(separatedBy: "#")[0] }
+        }
+        let relevant = Set(["worked-u-t-1", "st-p-2", "m-m-1", "a-t-1-st-p-2", "a-t-1"])
+        #expect(rows().filter(relevant.contains) == ["m-m-1", "a-t-1-st-p-2", "st-p-2"])
+
+        store.apply(.turnResult(turnId: "t-1", status: .completed, errorText: nil, at: start.addingTimeInterval(5)))
+        #expect(rows().filter(relevant.contains) == ["worked-u-t-1", "st-p-2", "m-m-1", "a-t-1"])
+        #expect(try #require(store.turns.first).items.map(\.id) == ["c-c-1", "m-m-1", "st-p-2"])
+    }
+
+    @MainActor @Test func workAfterASteerKeepsThePreviousReplyAndItsFooterAboveIt() {
+        let store = AgentChatStore(source: Recorder())
+        let start = Date(timeIntervalSince1970: 1_000)
+        store.apply(.userMessage(text: "Fix the grid", promptId: "p-1", turnId: "t-1", attachments: [], at: start))
+        store.apply(.turnStarted(turnId: "t-1", at: start))
+        store.apply(.update(.agentMessageChunk(text: "The grid now fits the window.", messageId: "m-1")))
+        store.apply(.userMessage(text: "Also check the header", promptId: "p-2", turnId: "t-1", attachments: [], at: start.addingTimeInterval(4)))
+        var read = ACPToolCall(id: "c-1", title: "Read Header.swift", kind: .read, status: .completed)
+        read.startedAt = start.addingTimeInterval(5)
+        store.apply(.update(.toolCall(read)))
+        store.apply(.update(.agentMessageChunk(text: "The header fits too.", messageId: "m-2")))
+        store.apply(.turnResult(turnId: "t-1", status: .completed, errorText: nil, at: start.addingTimeInterval(6)))
+
+        let rows = ChatTranscriptBuilder(diffs: ChatDiffCache()).build(turns: store.turns, pendingPermission: nil, askOpen: false,
+                                                                      permissionBarHidden: false).flatMap(\.rows)
+        let relevant = Set(["m-m-1", "a-t-1-st-p-2", "st-p-2", "worked-st-p-2", "m-m-2"])
+        #expect(rows.map { $0.id.components(separatedBy: "#")[0] }.filter(relevant.contains)
+                == ["m-m-1", "a-t-1-st-p-2", "st-p-2", "worked-st-p-2", "m-m-2"])
+    }
+
     /// A replay (a reattach, the session log again) brings the turn's prompt and its steer again:
     /// neither is added a second time.
     @MainActor @Test func aReplayAddsNoSecondSteer() {
