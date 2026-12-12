@@ -156,7 +156,8 @@ PY
   exit 0
 fi
 if [[ "$name" == file:* ]]; then
-  exec python3 "$proof/${name#file:.sage-proof/}"
+  f="${name#file:}"; [[ "$f" == .sage-proof/* ]] && f="$proof/${f#.sage-proof/}"
+  exec python3 "$f"
 fi
 # From the repository root, as python3 tests/test_ci_change_areas.py runs: classify_files reads the tree at ".".
 python3 -c "import sys; sys.path.insert(0, 'tests'); import test_ci_change_areas as t; t.${name}(); print('PASS ${name}')"
