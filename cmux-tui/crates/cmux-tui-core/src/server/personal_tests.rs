@@ -318,6 +318,32 @@ fn sessions_register_import_once_and_forget() {
     assert_eq!(listed["pins"], json!([]));
 }
 
+/// Forget of a host: a workspace of This Mac pinned to the host's Space (its
+/// default session) is unpinned, so it lists in the Default Space; a pin of
+/// This Mac's to another Space stays.
+#[test]
+fn forget_session_unpins_other_sessions_workspaces_from_its_space() {
+    let mux = personal_mux();
+    run(&mux, json!({"cmd":"create-profile","profile":"prof_host","name":"Host"})).unwrap();
+    run(&mux, json!({"cmd":"create-profile","profile":"prof_mine","name":"Mine"})).unwrap();
+    run(
+        &mux,
+        json!({"cmd":"put-session","session_id":"remote-1","transport":{"kind":"ssh","host":"build-box"}}),
+    )
+    .unwrap();
+    run(&mux, json!({"cmd":"update-profile","profile":"prof_host","default_session_id":"Remote-1"}))
+        .unwrap();
+    for (key, profile) in [("moved", "prof_host"), ("kept", "prof_mine")] {
+        run(&mux, json!({"cmd":"pin-workspace","session_id":"this-mac","workspace_key":key,"profile":profile}))
+            .unwrap();
+    }
+    run(&mux, json!({"cmd":"forget-session","session_id":"remote-1","force":true})).unwrap();
+    let listed = run(&mux, json!({"cmd":"list-personal"})).unwrap();
+    let pins = listed["pins"].as_array().unwrap();
+    assert!(pins.iter().all(|pin| pin["workspace_key"] != "moved"), "{pins:?}");
+    assert!(pins.iter().any(|pin| pin["workspace_key"] == "kept"), "{pins:?}");
+}
+
 #[test]
 fn repeated_session_puts_emit_no_personal_changed() {
     let mux = personal_mux();
