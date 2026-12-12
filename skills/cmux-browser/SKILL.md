@@ -9,6 +9,26 @@ Use this skill to open a page in cmux, read it, and fill or click elements from
 a script or agent. Every command below targets a browser tab by id, so nothing
 depends on which tab is visibly focused.
 
+## The tab the person opened or linked
+
+Start here when the person gives you a tab (a `cmux://tab/tab_ID` link, or "the tab I opened"). Drive that tab by
+id with the per-tab CLI; do not open a second tab for the same page, and do not hunt through the REPL (`tabs.use`)
+or `browser_*` tools first, which may not list it.
+
+```
+cmux browser tab_ID snapshot                       # outline with refs (e1, e2 ...)
+cmux browser tab_ID click 'text=Save'              # CSS, text=, role=button[name="Save"], or a ref
+cmux browser tab_ID type 'role=combobox[name="Channel"]' 'general'   # real per-key events
+cmux browser tab_ID press Enter
+cmux browser tab_ID screenshot --out /tmp/shot.png
+```
+
+- `click` presses, focuses and releases like a person; `type` sends trusted key events, and the field keeps focus
+  between calls, so click then type then press works across separate commands.
+- A ref (`e3`) stays on its element across snapshots and re-resolves by role and name if the element was replaced.
+- `screenshot` works on tabs in the agent profile and tabs you opened; password, card and stored-key fields are
+  hidden in it. On the person's own tabs read with `snapshot`.
+
 ## Pick the surface
 
 For anything beyond one click or fill, use the browser REPL: persistent
