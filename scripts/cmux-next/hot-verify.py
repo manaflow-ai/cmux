@@ -3126,6 +3126,24 @@ def video_refusal(flow: dict | None, no_video: bool) -> str | None:
             "neither: look again with the video (`cmux-ci hot-verify PR --look --record --video`)")
 
 
+def state_flow(path: str, steps: list, kit) -> dict | None:
+    """A --state that sets "compare": true, as a flow: its steps run on NIGHTLY's copy before the change goes in and
+    again after it, each pass recorded as flow/before.mp4 and flow/after.mp4 (flow_pass), so a fix whose settled
+    screen is the same before and after (a bounce, a jump, a shift) still shows as a change in motion. cmux#81320
+    (2026-12-12) took a composer-newline transcript bounce from ~23 px to 0.7 px; its --state steps ran only with the
+    change in, and its look read "the after frames are the same as before". The state's own recording steps are
+    dropped (the pass records the window, and CuaDriver runs one recording at a time); its "cleanup" steps run after
+    each pass. Needs the capture kit (its Recorder records the passes); else None and the state runs once, after."""
+    if kit is None:
+        return None
+    data = json.loads(Path(path).read_text())
+    if not isinstance(data, dict) or data.get("compare") is not True:
+        return None
+    kept = [step for step in steps if not (isinstance(step, dict) and "recording" in step)]
+    cleanup = data.get("cleanup")
+    return {"name": "state", "steps": kept, **({"cleanup": cleanup} if isinstance(cleanup, list) and cleanup else {})}
+
+
 def choose_flow(args, planned: dict, kit, scratch: Path):
     """The look's flow and steps: (flow or None, steps, info), info being the receipt's `flow` record
     {name, matched_paths, steps_source, gif, errors}. --state's steps win; else the flow whose paths match what the
@@ -3134,7 +3152,11 @@ def choose_flow(args, planned: dict, kit, scratch: Path):
     info = {"name": None, "matched_paths": [], "steps_source": "generic walk", "gif": False, "errors": []}
     if args.state:
         info["steps_source"] = "--state"
-        return None, load_steps(args.state, kit), info
+        steps = load_steps(args.state, kit)
+        flow = state_flow(args.state, steps, kit)
+        if flow is not None:
+            info.update(name=flow["name"], steps_source="--state, before and after")
+        return flow, (flow["steps"] if flow else steps), info
     try:
         flows = look_flow.load_flows()
     except look_flow.FlowError as error:

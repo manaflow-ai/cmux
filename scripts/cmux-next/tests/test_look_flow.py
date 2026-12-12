@@ -177,6 +177,30 @@ class Choosing(unittest.TestCase):
         self.assertEqual(info["steps_source"], "--state")
         self.assertEqual([next(iter(s)) for s in steps], ["wait", "shot"])
 
+    def test_a_compare_state_runs_before_and_after(self):
+        # cmux#81320: a motion-only fix (a bounce gone) has the same settled frames before and after; its --state ran
+        # only with the change in, so its look could not show it. "compare": true runs the state as a flow.
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp, "s.json")
+            state.write_text(json.dumps({"compare": True, "cleanup": [{"key": "cmd+a"}],
+                                         "steps": [{"shot": "before"}, {"recording": "start"},
+                                                   {"type": {"text": "one\ntwo"}},
+                                                   {"recording": "stop", "clip": "newlines"}, {"shot": "grown"}]}))
+            flow, steps, info = hv.choose_flow(self.args(str(state)), {"changed": COMPOSER},
+                                               self.validating_kit(), Path(tmp))
+            self.assertEqual(flow["name"], "state")
+            self.assertEqual(flow["cleanup"], [{"key": "cmd+a"}])
+            self.assertEqual([next(iter(s)) for s in steps], ["shot", "type", "shot"])
+            self.assertEqual(steps, flow["steps"])
+            self.assertEqual(info["steps_source"], "--state, before and after")
+            self.assertIsNone(hv.video_refusal(flow, False))
+            # Without the kit (no Recorder for the passes), or without compare, the state runs once, after.
+            for kit, compare in ((None, True), (self.validating_kit(), False)):
+                state.write_text(json.dumps({"compare": compare, "steps": [{"wait": 1}, {"shot": "x"}]}))
+                flow, steps, info = hv.choose_flow(self.args(str(state)), {"changed": COMPOSER}, kit, Path(tmp))
+                self.assertIsNone(flow)
+                self.assertEqual(info["steps_source"], "--state")
+
     def test_without_a_kit_a_flow_that_needs_one_falls_back_and_says_so(self):
         flow, steps, info = self.choose(COMPOSER)
         self.assertIsNone(flow)
