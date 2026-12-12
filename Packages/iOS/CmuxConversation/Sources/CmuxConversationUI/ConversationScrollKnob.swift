@@ -104,7 +104,7 @@ final class ConversationScrollKnob: NSObject {
         bar.isUserInteractionEnabled = false
         // The system indicator's own tones, read off screenshots of it: 128 of 255 on black,
         // 166 on white.
-        bar.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.5) : UIColor(white: 0, alpha: 0.36) }
+        bar.backgroundColor = UIColor.resolving { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.5) : UIColor(white: 0, alpha: 0.36) }
         list.addSubview(touch)
         list.addSubview(bar)
         let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))

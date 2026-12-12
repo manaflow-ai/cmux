@@ -134,4 +134,28 @@ import Testing
         try database.writeScrollKnob("cloud:c1", Self.measured)
         #expect(try database.scrollKnob("cloud:c1") == Self.measured)
     }
+
+    /// A file a newer build wrote need not have this build's table (a cache): nothing is read
+    /// or kept, and forgetting a conversation still forgets its messages. It threw "no such
+    /// table" from all three, and from `forget` that left a reset conversation's rows stored.
+    @Test func aNewerBuildsFileWithoutTheTableStillWorks() throws {
+        let directory = Self.directory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "history.sqlite")
+        do {
+            _ = try ConversationHistoryDatabase(url: url)
+        }
+        var raw: OpaquePointer?
+        try #require(sqlite3_open(url.path(percentEncoded: false), &raw) == SQLITE_OK)
+        let newer = ConversationHistoryDatabase.schemaVersion + 1
+        #expect(sqlite3_exec(raw, "DROP TABLE scroll_knob; PRAGMA user_version = \(newer);", nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(raw)
+        let database = try ConversationHistoryDatabase(url: url)
+        #expect(try database.scrollKnob("cloud:c1") == nil)
+        try database.writeScrollKnob("cloud:c1", Self.measured)
+        #expect(try database.scrollKnob("cloud:c1") == nil)
+        try database.forget("cloud:c1")
+        #expect(try database.count("cloud:c1") == 0)
+    }
 }

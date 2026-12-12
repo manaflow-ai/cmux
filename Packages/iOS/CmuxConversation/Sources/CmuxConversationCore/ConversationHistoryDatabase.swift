@@ -65,6 +65,9 @@ final class ConversationHistoryDatabase {
 
     let url: URL
     private var handle: OpaquePointer?
+    /// Whether the file has the scroll indicator's table. A file a newer build wrote keeps that
+    /// build's tables, and this one is a cache: without it nothing is read, kept or deleted.
+    private var hasScrollKnob = false
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -90,6 +93,7 @@ final class ConversationHistoryDatabase {
         try exec("PRAGMA journal_mode=WAL")
         try exec("PRAGMA synchronous=NORMAL")
         let version = try queryInt("PRAGMA user_version") ?? 0
+        defer { hasScrollKnob = (try? queryInt("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scroll_knob'")) != nil }
         guard version < Self.schemaVersion else { return }
         try transaction {
             try exec("""
@@ -236,6 +240,7 @@ final class ConversationHistoryDatabase {
 
     /// What the transcript measured of `conversation` for its scroll indicator, as last stored.
     func scrollKnob(_ conversation: String) throws -> ConversationStoredScrollKnob? {
+        guard hasScrollKnob else { return nil }
         let statement = try prepare("SELECT layout, base, estimate, heights FROM scroll_knob WHERE conversation = ?", [.text(conversation)])
         defer { sqlite3_finalize(statement) }
         guard sqlite3_step(statement) == SQLITE_ROW, let layout = sqlite3_column_text(statement, 0), let data = blob(statement, 3) else { return nil }
@@ -246,6 +251,7 @@ final class ConversationHistoryDatabase {
     }
 
     func writeScrollKnob(_ conversation: String, _ knob: ConversationStoredScrollKnob) throws {
+        guard hasScrollKnob else { return }
         let data = knob.heights.withUnsafeBytes { Data($0) }
         try exec("INSERT OR REPLACE INTO scroll_knob (conversation, layout, base, estimate, heights) VALUES (?, ?, ?, ?, ?)",
                  [.text(conversation), .text(knob.layout), .integer(Int64(knob.base)), .real(knob.estimate), .blob(data)])
@@ -257,7 +263,7 @@ final class ConversationHistoryDatabase {
         try transaction {
             try exec("DELETE FROM messages WHERE conversation = ?", [.text(conversation)])
             // Measured for messages that are gone.
-            try exec("DELETE FROM scroll_knob WHERE conversation = ?", [.text(conversation)])
+            if hasScrollKnob { try exec("DELETE FROM scroll_knob WHERE conversation = ?", [.text(conversation)]) }
             // The title and participants stay: they still name the conversation.
             try exec("UPDATE conversations SET oldest_seq = NULL, newest_seq = NULL, complete = 0 WHERE conversation = ?",
                      [.text(conversation)])
