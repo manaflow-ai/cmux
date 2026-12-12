@@ -1273,6 +1273,21 @@ jobs:
           # proven non-builder is taken over.
           owner_builds_key() {
             local jobs rc=0
+            # The owner came from the controller's run feed (run_read, cached under RUNNER_TEMP): an active build
+            # leg of its attempt there proves it builds, with no Actions read.
+            if [[ "${owner_json:-}" == *'"source": "controller run feed"'* && -f "${RUNNER_TEMP:-}/cmux-tui-run-feed.json" ]] &&
+                python3 - "$RUNNER_TEMP/cmux-tui-run-feed.json" "$OWNER_RUN_ID" <<'PY' 2>/dev/null; then
+          import json, sys
+          feed = json.load(open(sys.argv[1], encoding="utf-8"))
+          run = next((r for r in feed.get("runs") or () if str(r.get("id")) == sys.argv[2]), None)
+          attempt = (run or {}).get("attempt") or 1
+          legs = [j for j in feed.get("jobs") or () if run is not None and str(j.get("run_id")) == sys.argv[2]
+                  and (j.get("attempt") or 1) == attempt and j.get("status") in ("queued", "in_progress", "waiting", "pending", "requested")
+                  and (j.get("name") in ("build", "build-linux") or str(j.get("name", "")).startswith(("build / ", "build-linux / ")))]
+          raise SystemExit(0 if legs else 1)
+          PY
+              return 0
+            fi
             echo api >> "$reads"
             jobs="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
               -u "x-access-token:$GH_TOKEN" -H 'Accept: application/vnd.github+json' \
