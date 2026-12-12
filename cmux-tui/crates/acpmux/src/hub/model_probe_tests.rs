@@ -1322,7 +1322,7 @@ fn refused(hub: &Hub) {
 }
 
 fn started(hub: &Hub) {
-    hub.probe_answered("acme");
+    hub.probe_answered("acme", None);
 }
 
 fn assert_refusal_stands(row: &Value) {
@@ -1412,7 +1412,9 @@ async fn a_sign_in_refusal_is_not_reprobed_before_fifteen_minutes() {
 /// timeout on the other harness still takes each path.
 #[tokio::test]
 async fn a_sign_in_refusal_takes_no_retry_path() {
-    use super::super::probe_retry::{AfterFailure, FAILED_REPROBE_AGE, PROBE_RETRY_DELAYS};
+    use super::super::probe_retry::{
+        AfterFailure, FAILED_REPROBE_AGE, PROBE_RETRY_DELAYS, ProbeKind,
+    };
     let hub = hub_with_harnesses(json!({
         "antigravity": {"argv": ["agy", "acp"]},
         "opencode": {"argv": ["opencode", "acp"]},
@@ -1423,7 +1425,7 @@ async fn a_sign_in_refusal_takes_no_retry_path() {
     hub.record_start_refusal("opencode", "Authentication required".into()).await;
     for (harness, refused) in [("opencode", true), ("antigravity", false)] {
         for n in 0..=PROBE_RETRY_DELAYS.len() {
-            let after = hub.probe_state().failed(harness, "timed out");
+            let after = hub.probe_state().failed(harness, ProbeKind::Acp, "timed out");
             let retried = matches!(after, AfterFailure::Retry { .. });
             assert_eq!(
                 retried,

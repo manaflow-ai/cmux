@@ -307,6 +307,27 @@ impl Hub {
         wait: bool,
         only: Option<std::collections::BTreeSet<String>>,
     ) {
+        self.probe_models_kinds(force, wait, only, true).await;
+    }
+
+    /// [`Self::probe_models_with`] without Claude Code's and Codex's live lists: an ACP probe's
+    /// retry (`probe_retry.rs`) runs its own kind alone.
+    pub(super) async fn probe_acp_models(
+        self: &Arc<Self>,
+        force: bool,
+        wait: bool,
+        only: Option<std::collections::BTreeSet<String>>,
+    ) {
+        self.probe_models_kinds(force, wait, only, false).await;
+    }
+
+    async fn probe_models_kinds(
+        self: &Arc<Self>,
+        force: bool,
+        wait: bool,
+        only: Option<std::collections::BTreeSet<String>>,
+        with_live: bool,
+    ) {
         // A probe starts the agent: none while launches are off (cx-9ettq).
         if crate::launch_policy::agent_launch_disabled() {
             tracing::info!("agent launch is disabled; model probes skipped");
@@ -329,12 +350,12 @@ impl Hub {
                 .collect()
         };
         // Claude Code's and Codex's own lists, beside the ACP probes.
-        let live = {
+        let mut handles = Vec::new();
+        if with_live {
             let hub = self.clone();
             let only = only.clone();
-            tokio::spawn(async move { hub.probe_live_models(wait, only).await })
-        };
-        let mut handles = vec![live];
+            handles.push(tokio::spawn(async move { hub.probe_live_models(wait, only).await }));
+        }
         for (name, profile) in agents {
             let hub = self.clone();
             handles.push(tokio::spawn(async move {
@@ -357,7 +378,7 @@ impl Hub {
                 {
                     Ok(Ok((reported_models, kept_models))) => {
                         tracing::info!(agent = %name, reported_models, kept_models, "model probe done");
-                        hub.clear_probe_error(&name).await;
+                        hub.clear_probe_error_for(&name, Some(super::probe_retry::ProbeKind::Acp)).await;
                     }
                     Ok(Err(e)) => {
                         tracing::warn!(agent = %name, error = %e, "model probe failed");
@@ -399,8 +420,17 @@ impl Hub {
     /// installed or becomes visible after the daemon starts (for example `agy` in ~/.local/bin).
     /// It answered, so a retry streak (`probe_retry.rs`) ends too, and a checking harness is ready.
     pub(super) async fn clear_probe_error(&self, harness: &str) {
+        self.clear_probe_error_for(harness, None).await;
+    }
+
+    /// `kind`: the probe that answered, whose episode alone ends; None: a chat started.
+    pub(super) async fn clear_probe_error_for(
+        &self,
+        harness: &str,
+        kind: Option<super::probe_retry::ProbeKind>,
+    ) {
         // One locked step (`ProbeState::answered`): streak, retry, reason and confirmation end.
-        let changed = self.probe_answered(harness);
+        let changed = self.probe_answered(harness, kind);
         let launcher_removed = self.config.write().await.unavailable.remove(harness).is_some();
         if changed || launcher_removed {
             self.announce_harnesses().await;

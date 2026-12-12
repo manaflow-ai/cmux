@@ -35,8 +35,9 @@ pub(crate) const PROBE_RETRY_DELAYS: [Duration; 2] =
 /// How old a failed probe may be before a read of the lists (a picker open) probes it again.
 pub(crate) const FAILED_REPROBE_AGE: Duration = Duration::from_secs(60);
 
-/// Which probe a retry runs again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Which probe a retry runs again. Each kind keeps its own streak: one kind's answer never ends
+/// another's, and a retry of one kind runs that kind's probe alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ProbeKind {
     /// An ACP harness's `session/new` model list (`probe_models_with`).
     Acp,
@@ -65,10 +66,12 @@ pub(crate) enum AfterFailure {
 /// method under that lock, so no other transition lands between a decision and its write.
 #[derive(Debug, Default)]
 pub(crate) struct ProbeState {
-    failures: HashMap<String, usize>,
+    /// Each (harness, probe kind)'s run of failed probes: its episode, which only that kind's
+    /// answer (or a chat start) ends.
+    failures: HashMap<(String, ProbeKind), usize>,
     /// Each harness's latest scheduled retry: an answer or a newer retry supersedes a waiting one,
     /// so a timer from an ended streak never spends a try of the next.
-    tokens: HashMap<String, u64>,
+    tokens: HashMap<(String, ProbeKind), u64>,
     /// The base's `probe_errors`: each harness's latest failure or refusal, until an answer.
     errors: HashMap<String, String>,
     /// Harnesses whose chat start was refused (sign-in, auth) since their last answer.
@@ -93,11 +96,11 @@ impl ProbeState {
     /// A background probe of `harness` failed with `reason`: recorded as the base records it; a
     /// transient failure with tries left schedules a retry (the picker shows Checking meanwhile).
     /// `announce`/`changed`: whether the picker's view of it changed.
-    pub(crate) fn failed(&mut self, harness: &str, reason: &str) -> AfterFailure {
+    pub(crate) fn failed(&mut self, harness: &str, kind: ProbeKind, reason: &str) -> AfterFailure {
         let before = self.view(harness);
         let mut retry = None;
         if self.transient(harness) {
-            let count = self.failures.entry(harness.to_owned()).or_insert(0);
+            let count = self.failures.entry((harness.to_owned(), kind)).or_insert(0);
             *count = count.saturating_add(1);
             let n = *count - 1;
             if n < PROBE_RETRY_DELAYS.len() {
@@ -111,18 +114,24 @@ impl ProbeState {
         self.errors.insert(harness.to_owned(), reason.to_owned());
         let changed = before != self.view(harness);
         match retry {
-            Some(n) => AfterFailure::Retry { n, token: self.supersede(harness), announce: changed },
+            Some(n) => {
+                AfterFailure::Retry { n, token: self.supersede(harness, kind), announce: changed }
+            }
             None => AfterFailure::Stands { changed },
         }
     }
 
     /// `harness` answered (a probe listed, a chat started): its reason goes, as on the base, and
     /// its streak, any scheduled retry and its confirmation end. Whether the view changed.
-    pub(crate) fn answered(&mut self, harness: &str) -> bool {
+    /// `kind`: the probe that answered, which ends only its own episode; None: a chat started,
+    /// which ends every kind's.
+    pub(crate) fn answered(&mut self, harness: &str, kind: Option<ProbeKind>) -> bool {
         let before = self.view(harness);
-        self.failures.remove(harness);
+        for k in kind.map_or(vec![ProbeKind::Acp, ProbeKind::Live], |k| vec![k]) {
+            self.failures.remove(&(harness.to_owned(), k));
+            self.supersede(harness, k);
+        }
         self.confirmed.remove(harness);
-        self.supersede(harness);
         self.errors.remove(harness);
         before != self.view(harness)
     }
@@ -132,8 +141,10 @@ impl ProbeState {
     pub(crate) fn refused(&mut self, harness: &str, error: &str) -> bool {
         let before = self.view(harness);
         self.confirmed.insert(harness.to_owned());
-        self.failures.remove(harness);
-        self.supersede(harness);
+        for k in [ProbeKind::Acp, ProbeKind::Live] {
+            self.failures.remove(&(harness.to_owned(), k));
+            self.supersede(harness, k);
+        }
         self.errors.insert(harness.to_owned(), error.to_owned());
         before != self.view(harness)
     }
@@ -146,8 +157,8 @@ impl ProbeState {
     }
 
     /// Whether the retry holding `token` is still `harness`'s latest (no answer, no newer retry).
-    pub(crate) fn current(&self, harness: &str, token: u64) -> bool {
-        self.tokens.get(harness) == Some(&token)
+    pub(crate) fn current(&self, harness: &str, kind: ProbeKind, token: u64) -> bool {
+        self.tokens.get(&(harness.to_owned(), kind)) == Some(&token)
     }
 
     /// The picker's view of `harness`: its reason (the base's, but none while a retry is pending),
@@ -191,7 +202,11 @@ impl ProbeState {
 
     fn checking(&self, harness: &str) -> bool {
         self.transient(harness)
-            && self.failures.get(harness).is_some_and(|n| *n >= 1 && *n <= PROBE_RETRY_DELAYS.len())
+            && [ProbeKind::Acp, ProbeKind::Live].into_iter().any(|k| {
+                self.failures
+                    .get(&(harness.to_owned(), k))
+                    .is_some_and(|n| *n >= 1 && *n <= PROBE_RETRY_DELAYS.len())
+            })
     }
 
     fn between_decide_and_write(&mut self) {
@@ -201,8 +216,8 @@ impl ProbeState {
         }
     }
 
-    fn supersede(&mut self, harness: &str) -> u64 {
-        let token = self.tokens.entry(harness.to_owned()).or_insert(0);
+    fn supersede(&mut self, harness: &str, kind: ProbeKind) -> u64 {
+        let token = self.tokens.entry((harness.to_owned(), kind)).or_insert(0);
         *token = token.wrapping_add(1);
         *token
     }
@@ -227,7 +242,9 @@ fn retry_probe(
     Box::pin(async move {
         let only = Some(std::collections::BTreeSet::from([name]));
         match kind {
-            ProbeKind::Acp => hub.probe_models_with(true, false, only).await,
+            // That kind's probe alone: an ACP retry starts no live probe, so no other kind's
+            // answer lands in this episode.
+            ProbeKind::Acp => hub.probe_acp_models(true, false, only).await,
             ProbeKind::Live => hub.probe_live_models(false, only).await,
         }
     })
@@ -258,7 +275,7 @@ impl Hub {
         delays: [Duration; 2],
     ) {
         // Decided and written in one step (the guard drops at the end of this statement).
-        let after = self.probe_state().failed(harness, &reason);
+        let after = self.probe_state().failed(harness, kind, &reason);
         match after {
             AfterFailure::Stands { changed } => {
                 if changed {
@@ -279,7 +296,7 @@ impl Hub {
                 self.scope.spawn_named("model-probe-retry", async move {
                     tokio::time::sleep(wait).await;
                     // An answer or a newer retry since: this one is stale and spends no try.
-                    let current = hub.probe_state().current(&name, token);
+                    let current = hub.probe_state().current(&name, kind, token);
                     if current {
                         retry_probe(hub, name, kind).await;
                     }
@@ -298,8 +315,9 @@ impl Hub {
     }
 
     /// `harness` answered (a probe listed, a chat started). Whether the views change.
-    pub(crate) fn probe_answered(&self, harness: &str) -> bool {
-        self.probe_state().answered(harness)
+    /// `kind`: the probe that answered (its episode ends); None: a chat started (every episode).
+    pub(crate) fn probe_answered(&self, harness: &str, kind: Option<ProbeKind>) -> bool {
+        self.probe_state().answered(harness, kind)
     }
 
     /// `harness`'s reason, whether it is a confirmed refusal, and whether it is checking.
@@ -353,7 +371,7 @@ mod tests {
     use super::*;
 
     fn retry(state: &mut ProbeState) -> usize {
-        match state.failed("codex", "timed out") {
+        match state.failed("codex", ProbeKind::Acp, "timed out") {
             AfterFailure::Retry { n, .. } => n,
             other => panic!("{other:?}"),
         }
@@ -367,15 +385,21 @@ mod tests {
         assert!(state.view("codex").2, "unknown while a retry is pending, never unavailable");
         assert_eq!(retry(&mut state), 1);
         assert!(state.view("codex").2);
-        assert_eq!(state.failed("codex", "timed out"), AfterFailure::Stands { changed: true });
+        assert_eq!(
+            state.failed("codex", ProbeKind::Acp, "timed out"),
+            AfterFailure::Stands { changed: true }
+        );
         assert_eq!(state.view("codex"), (Some("timed out".into()), false, false));
         // A picker open's reprobe that fails again stands at once: no new retry loop.
-        assert_eq!(state.failed("codex", "timed out"), AfterFailure::Stands { changed: false });
-        assert!(state.answered("codex"), "its reason went");
+        assert_eq!(
+            state.failed("codex", ProbeKind::Acp, "timed out"),
+            AfterFailure::Stands { changed: false }
+        );
+        assert!(state.answered("codex", None), "its reason went");
         assert_eq!(state.view("codex"), (None, false, false));
         assert_eq!(retry(&mut state), 0);
-        assert!(state.answered("codex"), "it was checking");
-        assert!(!state.answered("codex"), "nothing left to change");
+        assert!(state.answered("codex", None), "it was checking");
+        assert!(!state.answered("codex", None), "nothing left to change");
     }
 
     /// A confirmed refusal stands through retries and their exhaustion; only an answer clears it.
@@ -385,12 +409,18 @@ mod tests {
         assert!(state.refused("codex", "Authentication required"));
         // Not transient: no failure schedules a retry or reads as checking; the newest reason shows,
         // as the base publishes it.
-        assert_eq!(state.failed("codex", "timed out"), AfterFailure::Stands { changed: true });
+        assert_eq!(
+            state.failed("codex", ProbeKind::Acp, "timed out"),
+            AfterFailure::Stands { changed: true }
+        );
         for _ in 0..=PROBE_RETRY_DELAYS.len() + 1 {
-            assert_eq!(state.failed("codex", "timed out"), AfterFailure::Stands { changed: false });
+            assert_eq!(
+                state.failed("codex", ProbeKind::Acp, "timed out"),
+                AfterFailure::Stands { changed: false }
+            );
             assert_eq!(state.view("codex"), (Some("timed out".into()), true, false));
         }
-        assert!(state.answered("codex"));
+        assert!(state.answered("codex", None));
         assert_eq!(state.view("codex"), (None, false, false));
     }
 
@@ -399,20 +429,27 @@ mod tests {
     #[test]
     fn a_retry_from_an_ended_streak_is_stale() {
         let mut state = ProbeState::default();
-        let token = |state: &mut ProbeState| match state.failed("codex", "timed out") {
-            AfterFailure::Retry { token, .. } => token,
-            other => panic!("{other:?}"),
-        };
+        let token =
+            |state: &mut ProbeState| match state.failed("codex", ProbeKind::Acp, "timed out") {
+                AfterFailure::Retry { token, .. } => token,
+                other => panic!("{other:?}"),
+            };
         let old = token(&mut state);
-        assert!(state.current("codex", old));
-        state.answered("codex");
-        assert!(!state.current("codex", old), "the answer ended its streak");
+        assert!(state.current("codex", ProbeKind::Acp, old));
+        state.answered("codex", None);
+        assert!(!state.current("codex", ProbeKind::Acp, old), "the answer ended its streak");
         let new = token(&mut state);
-        assert!(!state.current("codex", old), "the old timer spends no try of the new streak");
-        assert!(state.current("codex", new));
+        assert!(
+            !state.current("codex", ProbeKind::Acp, old),
+            "the old timer spends no try of the new streak"
+        );
+        assert!(state.current("codex", ProbeKind::Acp, new));
         let newer = token(&mut state);
-        assert!(!state.current("codex", new) && state.current("codex", newer));
-        assert!(!state.current("gemini", newer), "each harness has its own");
+        assert!(
+            !state.current("codex", ProbeKind::Acp, new)
+                && state.current("codex", ProbeKind::Acp, newer)
+        );
+        assert!(!state.current("gemini", ProbeKind::Acp, newer), "each harness has its own");
     }
 
     /// Every event sequence (sign-in refusals, failures with changing reasons, answers): the base's
@@ -448,7 +485,7 @@ mod tests {
             for event in seq {
                 match *event {
                     Event::Fail(r) => {
-                        state.failed("h", r);
+                        state.failed("h", ProbeKind::Acp, r);
                         base.insert("h".into(), r.into());
                     }
                     Event::Refuse(r) => {
@@ -456,7 +493,7 @@ mod tests {
                         base.insert("h".into(), r.into());
                     }
                     Event::Answer => {
-                        state.answered("h");
+                        state.answered("h", None);
                         base.remove("h");
                     }
                 }
@@ -471,12 +508,49 @@ mod tests {
         }
     }
 
+    /// ACP failures alternating with live successes: the ACP episode takes its tries and no more,
+    /// Checking while they run, then Unavailable at the bound; a live answer ends only its own.
+    #[test]
+    fn acp_failures_between_live_answers_stop_at_the_bound() {
+        let mut state = ProbeState::default();
+        let mut retries = 0;
+        loop {
+            let after = state.failed("codex", ProbeKind::Acp, "timed out");
+            state.answered("codex", Some(ProbeKind::Live));
+            match after {
+                AfterFailure::Retry { .. } => {
+                    retries += 1;
+                    assert!(state.view("codex").2, "Checking while the ACP episode retries");
+                }
+                AfterFailure::Stands { .. } => break,
+            }
+            assert!(retries <= PROBE_RETRY_DELAYS.len(), "past the bound");
+        }
+        assert_eq!(retries, PROBE_RETRY_DELAYS.len());
+        assert!(!state.view("codex").2, "no Checking past the bound");
+        // At the bound the reason stands (Unavailable) until the next answer.
+        assert!(matches!(
+            state.failed("codex", ProbeKind::Acp, "timed out"),
+            AfterFailure::Stands { .. }
+        ));
+        assert_eq!(state.view("codex"), (Some("timed out".into()), false, false));
+        // Only an ACP answer (or a chat start) begins a new ACP episode.
+        state.answered("codex", Some(ProbeKind::Acp));
+        assert!(matches!(
+            state.failed("codex", ProbeKind::Acp, "timed out"),
+            AfterFailure::Retry { n: 0, .. }
+        ));
+    }
+
     #[test]
     fn harnesses_keep_their_own_streaks() {
         let mut state = ProbeState::default();
-        state.failed("opencode", "timed out");
+        state.failed("opencode", ProbeKind::Acp, "timed out");
         assert!(state.view("opencode").2);
         assert!(!state.view("gemini").2);
-        assert!(matches!(state.failed("gemini", "timed out"), AfterFailure::Retry { n: 0, .. }));
+        assert!(matches!(
+            state.failed("gemini", ProbeKind::Acp, "timed out"),
+            AfterFailure::Retry { n: 0, .. }
+        ));
     }
 }

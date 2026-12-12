@@ -469,11 +469,12 @@ impl Hub {
             .await;
         }
         let changed = self.model_lists.put_live(&harness, models, binary, written);
+        let live = Some(super::probe_retry::ProbeKind::Live);
         if changed {
-            self.probe_answered(&harness);
+            self.probe_answered(&harness, live);
             self.announce_harnesses().await;
         } else {
-            self.clear_probe_error(&harness).await;
+            self.clear_probe_error_for(&harness, live).await;
         }
     }
 
