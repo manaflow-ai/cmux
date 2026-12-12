@@ -2854,7 +2854,11 @@ export type ChannelsState = {
 export type SettingsOps = {
   "cmux.settings.list": [{ section?: string }, ListRow[]];
   "cmux.settings.snapshot": [Record<string, never>, SnapshotResult];
-  "cmux.settings.set": [Mutation<{ key: string; value: unknown }>, MutationResult];
+  /** `also` writes more keys with `key` in one write and one reload (a theme with its App Theme). */
+  "cmux.settings.set": [
+    Mutation<{ key: string; value: unknown; also?: readonly { key: string; value: unknown }[] }>,
+    MutationResult,
+  ];
   "cmux.settings.reset": [Mutation<{ key: string }>, MutationResult];
   "cmux.settings.reset_all": [Mutation<object>, MutationResult];
   /** The daemon's durable settings history (settings-history-v1), newest first, forwarded by durableHistory.ts; absent from older hosts. */

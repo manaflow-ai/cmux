@@ -447,7 +447,19 @@ export class MockSettingsProvider {
     const ops: Record<string, (params: Params) => unknown> = {
       "cmux.settings.list": (params) => this.list(params.section as string | undefined),
       "cmux.settings.snapshot": () => this.snapshot(),
-      "cmux.settings.set": (params) => this.keyed(params, () => this.set(params.key as string, params.value)),
+      "cmux.settings.set": (params) =>
+        this.keyed(params, () => {
+          const also = (params.also as { key: string; value: unknown }[] | undefined) ?? [];
+          // Every key is checked before any is written, as the host's one batched write does.
+          for (const edit of [{ key: params.key as string, value: params.value }, ...also])
+            this.check(edit.key, edit.value);
+          for (const edit of also) this.values.set(edit.key, edit.value);
+          return this.set(
+            params.key as string,
+            params.value,
+            also.map((edit) => edit.key),
+          );
+        }),
       "cmux.settings.reset": (params) => this.keyed(params, () => this.reset(params.key as string)),
       "cmux.settings.reset_all": (params) => this.keyed(params, () => this.resetAll()),
       ...(this.durableHistory
@@ -3176,17 +3188,21 @@ export class MockSettingsProvider {
     }
   }
 
-  private set(key: string, value: unknown): MutationResult {
+  private check(key: string, value: unknown): void {
     this.guard(key);
     const refusal = this.refusals[key];
     if (refusal) throw new ProtocolError("cmux.settings.invalid", refusal.message, { details: refusal.details });
     const reason = validate(hostRowsByKey.get(key)!, value, this.domains ?? undefined);
     if (reason) throw new ProtocolError("cmux.settings.invalid", `${key}: ${reason}`, { details: { key, value } });
+  }
+
+  private set(key: string, value: unknown, alsoKeys: readonly string[] = []): MutationResult {
+    this.check(key, value);
     this.values.set(key, value);
     // The host keeps the fonts written lately (RecentFonts.swift).
     if (this.domains && rowsByKey.get(key)?.kind === "font_family" && typeof value === "string")
       this.domains = { ...this.domains, recent_fonts: recentAfterPick(this.domains.recent_fonts, value) };
-    return this.commit([key], "user");
+    return this.commit([key, ...alsoKeys], "user");
   }
 
   /** Custom Sound…: the host copies the picked file into its sounds folder, lists it, and sets `key`. */

@@ -1725,9 +1725,12 @@ export class SettingsStore {
     return () => this.commandListeners.delete(listener);
   }
 
-  set(key: string, value: unknown): Promise<WriteResult> {
-    const write = () => this.write({ kind: "set", key, value });
-    return tracksAppearance(key) ? this.trackAppearance([key], write) : write();
+  /** `also` writes more keys with `key` as one write: one file edit and one reload on the host, so
+   * a look the page previewed as one (a theme with its App Theme) lands as one. */
+  set(key: string, value: unknown, also?: readonly { key: string; value: unknown }[]): Promise<WriteResult> {
+    const write = () => this.write({ kind: "set", key, value, ...(also?.length ? { also } : {}) });
+    const keys = [key, ...(also ?? []).map((edit) => edit.key)];
+    return keys.some(tracksAppearance) ? this.trackAppearance(keys, write) : write();
   }
 
   reset(key: string): Promise<WriteResult> {
@@ -2174,7 +2177,7 @@ export class SettingsStore {
         mutationKey: settingsKeys.write,
         mutationFn: (next) =>
           next.kind === "set"
-            ? this.transport.set(next.key, next.value)
+            ? this.transport.set(next.key, next.value, next.also)
             : this.transport.reset(next.kind === "reset" ? next.key : "all"),
         onMutate: async (next) => {
           await queryClient.cancelQueries({ queryKey: key });

@@ -67,22 +67,23 @@ export function ThemeRowEditor({ row, value, disabled, labelId, syncAppTheme = f
       onToggleFavorite={starred.toggle}
       // A light/dark pair keeps its other side: the pick replaces the side in effect.
       onPick={async (name) => {
-        const result = !name
-          ? await store.reset(row.key)
-          : await store.set(
-              row.key,
-              formatThemeSpec(
-                spec?.kind !== "pair"
-                  ? { kind: "single", name }
-                  : side === "light"
-                    ? { ...spec, light: name }
-                    : { ...spec, dark: name },
-              ),
-            );
-        if (splitAppTheme && result.ok) {
-          return store.set(APP_THEME_KEY, FOLLOW_TERMINAL);
-        }
-        return result;
+        // The theme and the App Theme that follows it go as one write and one reload, so the click
+        // commits the preview already on screen instead of reloading twice (Leo 2026-12-11).
+        const follow = splitAppTheme ? [{ key: APP_THEME_KEY, value: FOLLOW_TERMINAL }] : undefined;
+        if (name)
+          return store.set(
+            row.key,
+            formatThemeSpec(
+              spec?.kind !== "pair"
+                ? { kind: "single", name }
+                : side === "light"
+                  ? { ...spec, light: name }
+                  : { ...spec, dark: name },
+            ),
+            follow,
+          );
+        const result = await store.reset(row.key);
+        return follow && result.ok ? store.set(APP_THEME_KEY, FOLLOW_TERMINAL) : result;
       }}
       onPreview={(name, owner) =>
         name

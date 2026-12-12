@@ -34,7 +34,7 @@ export interface SettingsTransport {
   get(scope: SettingsScope): Promise<ScopeRead>;
   /** Writes one key; resolves to the owner's revision after it, when the owner says.
    * Rejects with a WireError (managed, invalid, revision conflict, unavailable). */
-  set(key: string, value: unknown): Promise<number | void>;
+  set(key: string, value: unknown, also?: readonly { key: string; value: unknown }[]): Promise<number | void>;
   /** Returns one key to its default, or every key (`"all"`, except the ones reset all keeps);
    * resolves to the owner's revision after it, when the owner says. */
   reset(key: string | "all"): Promise<number | void>;
@@ -70,10 +70,9 @@ export function pageTransport(client: SettingsClient): SettingsTransport {
       ]);
       return { rows, snapshot };
     },
-    async set(key, value) {
-      return replyRevision(
-        await call<MutationResult>(client, "cmux.settings.set", { key, value, idempotency_key: newIdempotencyKey() }),
-      );
+    async set(key, value, also) {
+      const params = { key, value, ...(also?.length ? { also } : {}), idempotency_key: newIdempotencyKey() };
+      return replyRevision(await call<MutationResult>(client, "cmux.settings.set", params));
     },
     async reset(key) {
       const reply =

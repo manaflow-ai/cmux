@@ -403,17 +403,18 @@ test("Preview on the Whole App previews a terminal theme on the chrome too, and 
     also: [{ key: "appearance.appTheme", value: "followTerminal" }],
   });
   expect(ops(page.provider, "cmux.settings.set")).toEqual([]);
-  // A pick writes the terminal theme and puts the App Theme back to matching it.
+  // A pick writes the terminal theme and puts the App Theme back to matching it, in one write (one
+  // reload), so the click keeps the preview on screen (Leo 2026-12-11: "when you click, it restarts the
+  // theming cycle").
   await fire(option("Dracula"), "mousedown");
-  await until(() => ops(page!.provider, "cmux.settings.set").length === 2, "the App Theme follow mode");
+  await until(() => ops(page!.provider, "cmux.settings.set").length === 1, "the theme write");
   expect(ops(page.provider, "cmux.settings.set")).toEqual([
-    { key: "appearance.theme", value: "Dracula" },
-    { key: "appearance.appTheme", value: "followTerminal" },
+    { key: "appearance.theme", value: "Dracula", also: [{ key: "appearance.appTheme", value: "followTerminal" }] },
   ]);
   expect(ops(page.provider, "cmux.settings.reset")).toEqual([]);
 });
 
-// A whole-app pick whose terminal write is refused keeps the App Theme: the follow mode waits for the write.
+// A whole-app pick whose write is refused keeps the App Theme: the follow mode goes in the same write.
 test("Preview on the Whole App: a refused terminal pick leaves the App Theme as it was", async () => {
   page = await renderCard(<ThemeStudio />, {
     mock: {
@@ -430,7 +431,9 @@ test("Preview on the Whole App: a refused terminal pick leaves the App Theme as 
   // fixed-wait: proving the follow mode never goes out needs a quiet window after the refused write.
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(ops(page.provider, "cmux.settings.reset")).toEqual([]);
-  expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: "appearance.theme", value: "Dracula" }]);
+  expect(ops(page.provider, "cmux.settings.set")).toEqual([
+    { key: "appearance.theme", value: "Dracula", also: [{ key: "appearance.appTheme", value: "followTerminal" }] },
+  ]);
 });
 
 test("Open Theme File, below the Theme File row, asks the host to open the theme file", async () => {

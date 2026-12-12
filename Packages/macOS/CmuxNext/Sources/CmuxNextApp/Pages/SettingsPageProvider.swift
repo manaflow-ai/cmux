@@ -161,10 +161,9 @@ final class SettingsPageProvider: PageProvider {
         case "cmux.settings.list": return list(section: params["section"]?.stringValue)
         case "cmux.settings.snapshot": return snapshot()
         case "cmux.settings.set":
-            guard let value = params["value"] else { throw PageError.invalidParams("value is required") }
-            let descriptor = try descriptor(params)
-            try requirePerson(context, for: descriptor)
-            return try await mutation(params) { try await self.write(descriptor, value == .null ? nil : value, by: Self.writer(context)); self.sounds?.wrote(descriptor.id, self.settings.snapshot.notifications); return [descriptor.id] }
+            guard params["value"] != nil else { throw PageError.invalidParams("value is required") }
+            let writes = try ([params] + (params["also"]?.arrayValue ?? [])).map { edit in let one = try descriptor(edit); try requirePerson(context, for: one); return (one, edit["value"].flatMap { $0 == .null ? nil : $0 } as JSONValue?) } // `also` ([{key, value}]): more keys in the same write and reload (a theme with its App Theme: the click keeps the preview on screen)
+            return try await mutation(params) { try await self.write(writes, by: Self.writer(context)); for (one, _) in writes { self.sounds?.wrote(one.id, self.settings.snapshot.notifications) }; return writes.map(\.0.id) }
         case "cmux.settings.reset":
             let descriptor = try descriptor(params)
             try requirePerson(context, for: descriptor)
@@ -500,9 +499,11 @@ final class SettingsPageProvider: PageProvider {
 
     static var personOnly: PageError { PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage) } // an agent's person-only op
 
-    func write(_ descriptor: SettingDescriptor, _ value: JSONValue?, by writer: SettingWriter) async throws {
+    func write(_ descriptor: SettingDescriptor, _ value: JSONValue?, by writer: SettingWriter) async throws { try await write([(descriptor, value)], by: writer) }
+    func write(_ writes: [(SettingDescriptor, JSONValue?)], by writer: SettingWriter) async throws { // one file edit and one load for all of them
+        guard let descriptor = writes.first?.0 else { return }
         do {
-            try await settings.setSetting(descriptor, to: value, by: writer)
+            try await settings.setSettings(writes.map { (path: $0.0.path, value: $0.1) }, by: writer)
         } catch let managed as SettingManaged {
             throw PageError(code: "cmux.settings.managed", message: String(describing: managed), details: managed.source.pageInfo)
         } catch let refused as SettingRefused {
@@ -512,7 +513,5 @@ final class SettingsPageProvider: PageProvider {
         } catch let userOnly as SettingUserOnly {
             throw PageError.userOnly(userOnly)
         }
-        // setSetting returns once its own load applied the write (reloadAfterWrite), so the
-        // page's next read is current without a second full load and apply.
     }
 }
