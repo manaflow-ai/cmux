@@ -34,6 +34,7 @@ def evaluate(expr: str, ev: dict, variables: dict[str, str]) -> bool:
     py = py[3:-2]
     py = py.replace("!inputs.defer_web_browser", "true")
     py = py.replace("inputs.jobs == ''", "true")
+    py = py.replace("inputs.only != ''", repr(bool(ev.get("only"))))
     py = re.sub(r"contains\(fromJSON\(inputs\.jobs\), '[^']*'\)", "false", py)
     py = re.sub(r"contains\(github\.event\.pull_request\.labels\.\*\.name, '([^']*)'\)",
                 lambda m: repr(m.group(1) in ev["labels"]), py)
@@ -112,6 +113,26 @@ class FullAtLandTest(unittest.TestCase):
             for value in ("", "1"):
                 with self.subTest(job=job, value=value):
                     self.assertFalse(self.runs(job, push(labels=()), CI_PR_FULL_AT_LAND=value))
+
+    def test_a_ready_head_runs_the_landing_gates_the_router_names(self) -> None:
+        # cmux#78249 (a .github/ change) landed with no ready-to-land pulse; the router named guard-steps-reached as
+        # its landing gate, this job skipped it, and the guard red first showed on feat-cmux-next.
+        gates = "guard-steps-reached"
+        for linux, full in (("", ""), ("1", ""), ("", "1"), ("1", "1")):
+            with self.subTest(linux=linux, full=full):
+                v = {"CI_PR_LINUX_AT_LAND": linux, "CI_PR_FULL_AT_LAND": full}
+                self.assertTrue(self.runs("linux", push(labels=(), action="opened", only=gates), **v))
+                self.assertTrue(self.runs("linux", push(labels=(), only=gates), **v))
+                self.assertTrue(self.runs("linux", push(only=gates), **v))
+                # No gate named: a ready head without the label still waits for land.
+                self.assertFalse(self.runs("linux", push(labels=()), **v))
+                # Neither a draft nor an unrelated label event runs it for the gates.
+                self.assertFalse(self.runs("linux", push(labels=(), draft=True, only=gates), **v))
+                self.assertFalse(self.runs("linux", labeled("perf", ("perf",), only=gates), **v))
+        # The gates are linux steps: the rest of the heavy set still waits for the label.
+        for job in HEAVY[1:]:
+            with self.subTest(job=job):
+                self.assertFalse(self.runs(job, push(labels=(), only=gates)))
 
     def test_no_pull_request_builds_the_iphone_app(self) -> None:
         events = (push(), push(labels=()), labeled(), labeled("full-ci", ("full-ci",)), push(draft=True),

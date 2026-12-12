@@ -160,27 +160,6 @@ path = "tests/test_bead_autoclose.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_bench_baselines.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_bench_control_socket.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_bench_coverage_map.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_bench_hooks_guard.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_bench_hooks_guard.py"
-
-[[test]]
-path = "tests/test_bench_relevance_map.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_browser_host_release_package.py"
 lane = "linux-guard"
 
@@ -354,6 +333,11 @@ path = "tests/test_device_glyph_generator.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_dict_literals_no_repeated_keys.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dict_literals_no_repeated_keys.py"
+
+[[test]]
 path = "tests/test_docs_deploy_auth_guard.py"
 lane = "linux-guard"
 
@@ -525,6 +509,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_github_git_gate.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_github_refs_wasm_sparse.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_github_refs_wasm_sparse.py"
 
 [[test]]
 path = "tests/test_github_release_publication.py"
@@ -1223,19 +1212,6 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks scripts/ci/refuse_stray_processes.py, which nightly-next-one runs before its signing and publication secrets: the runner, the processes of the job hooks its Runner.Worker was started with and the check's own tree pass, a detached process with the job's RUNNER_TRACKING_ID or a cwd under the runner fails; run python3 tests/test_refuse_stray_processes.py yourself after changing it (under 1 s, no Mac)."
 
 [[test]]
-path = "tests/test_reload_build_only_app_path_readers.py"
-lane = "manual"
-reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that every workflow or script that reads reload.sh's App path after --build-only passes --keep-app (without it the bundle is deleted and no App path is printed); run python3 tests/test_reload_build_only_app_path_readers.py yourself after adding such a caller (under 1 s, no build)."
-
-[[test]]
-path = "tests/test_reload_relink_keeps_output.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_reload_tag_lock.py"
-lane = "legacy"
-
-[[test]]
 path = "tests/test_relocate_package_framework_rpaths.py"
 lane = "linux-guard"
 
@@ -1698,6 +1674,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_verify_cmux_tui_hosted.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_verify_final_dmg_staple_modes.py"
 lane = "linux-guard"
 
 [[test]]
