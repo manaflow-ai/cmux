@@ -59,12 +59,15 @@ const QUIET: Duration = Duration::from_millis(400);
 /// Import uses the same empty-prompt and foreground checks as a daemon restart.
 /// A saved session supplies only data for a known CLI, never an executable or arguments.
 fn classic_prefill(agent: &cmux_classic_import::model::Agent, enabled: bool) -> Option<Prefill> {
-    let key = crate::workspace_registry::relaunch_store::account_env_key(&agent.harness)?;
+    if !matches!(agent.harness.as_str(), "claude" | "codex" | "antigravity") {
+        return None;
+    }
     if agent.session_id.starts_with('-') {
         return None;
     }
     let mut launch = AgentLaunch::default();
     if let Some(folder) = &agent.account_directory {
+        let key = crate::workspace_registry::relaunch_store::account_env_key(&agent.harness)?;
         if !folder.starts_with('/') || folder.len() > 4096 {
             return None;
         }

@@ -95,6 +95,46 @@ fn browser_tabs_agents_and_ended_agents_come_over() {
     assert!(tabs[3..].iter().all(|tab| tab.agent.is_none()));
 }
 
+/// The names shown in Classic's sidebar are part of the import contract:
+/// preserve a user workspace title and the title of the group it belongs to.
+#[test]
+fn classic_workspace_and_group_titles_are_preserved_together() {
+    // Groups live beside workspaces in Classic's tab manager, rather than in
+    // each workspace object. Decode the complete save shape to exercise that
+    // boundary too.
+    let snapshot = decode::decode(
+        &serde_json::to_vec(&json!({
+            "version": 1,
+            "windows": [{"tabManager": {
+                "workspaces": [{
+                    "stableId": "titled-workspace",
+                    "customTitle": "Release checklist",
+                    "currentDirectory": "/proj",
+                    "groupId": "group-release",
+                    "panels": [terminal(PANEL_A, json!({"workingDirectory": "/proj"}))],
+                }],
+                "workspaceGroups": [{
+                    "id": "group-release",
+                    "name": "Release work",
+                    "isCollapsed": true,
+                    "isPinned": true,
+                }],
+            }}]
+        }))
+        .unwrap(),
+        None,
+        "/Users/me",
+    )
+    .unwrap();
+
+    let window = &snapshot.windows[0];
+    assert_eq!(window.workspaces[0].name, "Release checklist");
+    assert_eq!(window.workspaces[0].group_id.as_deref(), Some("group-release"));
+    assert_eq!(window.groups[0].name, "Release work");
+    assert!(window.groups[0].collapsed);
+    assert!(window.groups[0].pinned);
+}
+
 #[test]
 fn ssh_and_cloud_vm_workspaces_say_where_they_ran() {
     let snapshot = decode::decode(
@@ -447,4 +487,27 @@ fn classic_terminal_resume_preserves_only_matching_accounts_and_local_liveness()
     assert_eq!(first.account_directory.as_deref(), Some("/account one"));
     assert!(!serde_json::to_string(first).unwrap().contains("ignored"));
     assert!(tabs[1..].iter().all(|tab| !tab.agent.as_ref().unwrap().auto_resume));
+}
+
+#[test]
+fn classic_agy_keeps_the_exact_conversation_and_only_resumes_a_running_local_terminal() {
+    let binding = json!({
+        "source": "agent-hook", "kind": "antigravity", "checkpointId": "saved-id",
+        "launchFlavor": {"kind": "local"}, "environment": {"CLAUDE_CONFIG_DIR": "/ignored"}
+    });
+    let agent = json!({"kind": "antigravity", "sessionId": "saved-id"});
+    let snapshot = decode_one(json!({"panels": [
+        terminal("live", json!({"agent": agent, "resumeBinding": binding, "wasAgentRunning": true})),
+        terminal("ended", json!({"resumeBinding": binding})),
+        terminal("remote", json!({"agent": agent, "isRemoteTerminal": true})),
+    ]}));
+    let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+    assert_eq!(tabs.len(), 3);
+    for (index, tab) in tabs.iter().enumerate() {
+        let saved = tab.agent.as_ref().unwrap();
+        assert_eq!(saved.harness, "antigravity");
+        assert_eq!(saved.session_id, "saved-id");
+        assert_eq!(saved.auto_resume, index == 0);
+        assert_eq!(saved.account_directory, None);
+    }
 }
