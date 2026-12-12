@@ -8,7 +8,6 @@ use std::collections::HashMap;
 
 struct OpenQuestion {
     asked_at: u64,
-    automatic: bool,
 }
 
 #[derive(Default)]
@@ -35,17 +34,17 @@ impl Attention {
             "permission_request" if in_range => match id() {
                 // An id asked twice: the earlier ask is never answered.
                 Some(id) => {
-                    let question = OpenQuestion { asked_at: record.at, automatic: false };
+                    let question = OpenQuestion { asked_at: record.at };
                     if self.open.insert(id.to_owned(), question).is_some() {
                         self.unmatched += 1;
                     }
                 }
                 None => self.unmatched += 1,
             },
-            // A policy switch can answer a question that was already on screen.
+            // An automatic answer is terminal and can answer a question that was already on screen.
             "permission_auto" if in_range => {
-                if let Some(question) = id().and_then(|id| self.open.get_mut(id)) {
-                    question.automatic = true;
+                if let Some(id) = id() {
+                    self.open.remove(id);
                 }
             }
             // A reissued question keeps its id: the wait runs from the first
@@ -56,9 +55,7 @@ impl Attention {
                     self.answered += 1;
                     self.wait_ms += wait;
                     self.wait_max_ms = self.wait_max_ms.max(wait);
-                    if !question.automatic {
-                        self.wait_samples.push(wait);
-                    }
+                    self.wait_samples.push(wait);
                 }
             }
             // Every failed turn writes `turn_error` (older logs only it), so

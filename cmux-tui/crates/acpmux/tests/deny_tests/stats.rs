@@ -192,6 +192,22 @@ fn stats_waiting_on_a_permission_answer() {
 }
 
 #[test]
+fn stats_permission_auto_closes_matching_question_without_interactive_wait() {
+    let store = MemoryStore::default();
+    let mut log = session(&store, meta("a", "claude", "ready", DAY0 + HOUR));
+    log.push(DAY0 + MIN, "mux", "permission_request", json!({"permissionId": "auto"}));
+    log.push(DAY0 + 2 * MIN, "mux", "permission_auto", json!({"permissionId": "auto"}));
+    log.push(DAY0 + 3 * MIN, "mux", "permission_request", json!({"permissionId": "person"}));
+    log.push(DAY0 + 5 * MIN, "mux", "permission_decision", json!({"permissionId": "person"}));
+
+    let s = summarize(&store, &options(DAY0 + HOUR, 1), &live_ids(&[])).unwrap();
+    assert_eq!((s.permission_requests, s.permission_auto), (2, 1));
+    assert_eq!((s.permission_answered, s.permission_unanswered), (1, 0));
+    assert_eq!(s.permission_wait_ms, 2 * MIN);
+    assert_eq!(s.permission_wait_avoided_ms, Some(2 * MIN));
+}
+
+#[test]
 fn stats_a_running_turn_counts_until_now_and_a_dead_one_is_dropped() {
     let store = MemoryStore::default();
     let mut live = session(&store, meta("live", "claude", "running", DAY0 + HOUR));
