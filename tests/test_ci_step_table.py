@@ -605,6 +605,24 @@ class NightlyGateTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(ci_steps.TableError, "land_gate"):
                 table(f'[step.a]\njob = "linux"\n{bad}\nrun = "true"')
 
+    def test_a_landing_head_checks_each_tooling_tests_shard(self) -> None:
+        # #68125 and #68633 changed CI tooling and step-table inputs while tooling-tests-1..5 ran only on
+        # the pull-request head. The merged head therefore reached the post-merge batch without these checks.
+        table = ci_steps.load()
+        paths = ["scripts/ci/ci_steps.py"]
+        expected = [f"tooling-tests-{i}" for i in range(1, 6)]
+        self.assertEqual(
+            [name for name in ci_steps.nightly_gate_steps(table, paths) if name.startswith("tooling-tests-")],
+            expected,
+        )
+        # Each shard keeps its `**` input on a landing head, so even a docs-only merge runs the complete
+        # tooling contract before it reaches the shared branch.
+        self.assertEqual(
+            [name for name in ci_steps.nightly_gate_steps(table, ["docs/README.md"])
+             if name.startswith("tooling-tests-")],
+            expected,
+        )
+
     def test_a_landing_head_that_touches_web_ts_runs_web_typecheck(self) -> None:
         # cmux#61511: a web test file with type errors landed on the affected tier, pr-pipeline.yml never ran, and
         # web-typecheck stayed red on feat-cmux-next until #62788.
