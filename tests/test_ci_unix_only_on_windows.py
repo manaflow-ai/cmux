@@ -199,6 +199,22 @@ class Finds(unittest.TestCase):
         self.assertEqual(sorted(found), sorted([hub] * 4 + [machines] * 2))
 
 class Quiet(unittest.TestCase):
+    def test_if_let_with_turbofish_behind_cfg_unix(self):
+        # startup_env.rs: the turbofish's comma (`Result<Vec<_>, _>`) past `=` ended the
+        # statement early, so the `{ .. }` body read as live code on Windows.
+        self.assertEqual(scan("""
+            fn f() {
+                #[cfg(unix)]
+                if let Ok(args) =
+                    std::env::args_os().map(|a| a.into_string()).collect::<Result<Vec<_>, _>>()
+                {
+                    let _ = (args, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+                }
+                let ok = 1 < 2;
+            }
+            fn g() { let _ = std::os::unix::fs::PermissionsExt::from_mode(0o700); }
+        """), ["`std::os::unix` is unix-only"])
+
     def test_items_behind_cfg_unix(self):
         self.assertEqual(scan("""
             #[cfg(unix)]

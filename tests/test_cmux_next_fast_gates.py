@@ -405,6 +405,7 @@ class WorkflowShape(unittest.TestCase):
                 self.assertTrue(step["if"].replace(" ", "").startswith("${{github.event_name=='pull_request'&&"),
                                 step.get("name"))
             if step.get("id") == "route":
+                # A dispatch for a merged or closed pull request (resolve's gone) routes nothing (#70494).
                 self.assertEqual(step["if"].replace(" ", ""),
                                  "${{(github.event_name=='pull_request'||github.event_name=='workflow_dispatch')&&steps.resolve.outputs.gone!='true'}}")
                 self.assertTrue(step["continue-on-error"])
@@ -550,6 +551,21 @@ class WorkflowShape(unittest.TestCase):
             graphql_fields="merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("gone=true", output)
+
+    def test_dispatch_for_a_merged_or_closed_pr_into_the_branch_is_a_green_no_op(self):
+        """A dispatch queued before its pull request merged or closed has nothing to gate (#70494): a notice,
+        exit 0 and gone=true, no head or base, over REST and over the GraphQL fallback alike."""
+        limited = "gh: API rate limit exceeded for installation (HTTP 403)"
+        for state in ("merged", "closed"):
+            for failures, error in ((0, None), (1, limited)):
+                result, calls, waits, output = self.resolve_dispatch(
+                    error=error, failures=failures,
+                    fields=f"{state}|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x",
+                    graphql_fields=f"{state}|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"is {state} into feat-cmux-next", result.stdout)
+                self.assertEqual(output, "gone=true\n")
+                self.assertEqual(waits, [])
 
     def test_dispatch_empty_owner_is_not_reported_as_a_fork(self):
         result, calls, waits, output = self.resolve_dispatch(fields="open||feat-cmux-next|" + "a" * 40)

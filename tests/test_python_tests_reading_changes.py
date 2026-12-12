@@ -214,6 +214,31 @@ class ShardTests(unittest.TestCase):
         self.assertNotIn(self.step.HEAD_OUT_ENV, run.call_args.kwargs["env"])
 
 
+class BaseTreeSelectionTests(unittest.TestCase):
+    """Outside ShardTests, whose setUp mocks step.changed."""
+
+    def test_the_base_run_selects_what_the_head_run_selected(self) -> None:
+        """new_red_only.sh reruns the step in the base's own tree with CMUX_GUARDS_HEAD_SHA: the paths are the base's
+        diff to that head, not the base's own last commit (which selected none, so the base passed and each red it
+        already had read as the change's own)."""
+        import os
+        from unittest import mock
+        import python_tests_reading_changes as step
+        root = tree({"a.txt": "a\n"})
+        git = lambda *args: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                           check=True, capture_output=True, text=True).stdout.strip()
+        git("commit", "-qm", "one")
+        (root / "base.txt").write_text("b\n"); git("add", "-A"); git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        (root / "head.txt").write_text("h\n"); git("add", "-A"); git("commit", "-qm", "head")
+        head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "--detach", base)
+        with mock.patch.object(step, "ROOT", root), mock.patch.dict(os.environ, {"CMUX_GUARDS_HEAD_SHA": head}):
+            self.assertEqual(step.changed(None), ["head.txt"])
+        with mock.patch.object(step, "ROOT", root), mock.patch.dict(os.environ, {"CMUX_GUARDS_HEAD_SHA": ""}):
+            self.assertEqual(step.changed(None), ["base.txt"])
+
+
 class BasePushSelectionTests(unittest.TestCase):
     """A base push whose since-green paths select more tests than fit the step runs its own merge's readers, so the
     base has a verdict on them (run 47606704451 selected about 800, ran past 900 s and reported 4)."""
