@@ -15,6 +15,7 @@ import {
   blockHeight,
   isFoldable,
   rowLabel,
+  rowStatus,
   sliceRange,
   type SidebarChatsBlock,
   type SidebarChatsSlice,
@@ -50,6 +51,7 @@ function metricVars(block: SidebarChatsBlock): CSSProperties {
     "--sc-header-end": px(m.headerEnd),
     "--sc-chevron-end": px(m.chevronEnd),
     "--sc-chevron": px(m.chevron),
+    "--sc-glyph": px(m.glyph),
     "--sc-title-size": px(m.titleSize),
     "--sc-meta-size": px(m.metaSize),
     "--sc-header-size": px(m.headerSize),
@@ -78,19 +80,42 @@ interface ChatRowProps {
   meta: string | null;
   harness: string | null;
   markColor: string | null;
+  place: SidebarChatRow["place"];
+  home: string | null;
+  progress: number | null;
+  offline: boolean;
+  status: string | null;
   glyph: number;
   onOpen(chat: string): void;
   onMenu(chat: string, point: { x: number; y: number }): void;
 }
 
 /** One chat row, drawn again only when one of its own fields changes. */
-const ChatRow = memo(function ChatRow({ id, title, meta, harness, markColor, glyph, onOpen, onMenu }: ChatRowProps) {
+const ChatRow = memo(function ChatRow({
+  id,
+  title,
+  meta,
+  harness,
+  markColor,
+  place,
+  home,
+  progress,
+  offline,
+  status,
+  glyph,
+  onOpen,
+  onMenu,
+}: ChatRowProps) {
+  const effectivePlace = place ?? "here";
+  const progressValue = Math.max(0, Math.min(1, progress ?? 0));
   return (
     <button
       type="button"
       className="sc-row"
       data-chat={id}
-      aria-label={rowLabel({ id, title, meta, harness })}
+      data-place={effectivePlace === "here" ? undefined : effectivePlace}
+      data-offline={offline || undefined}
+      aria-label={rowLabel({ id, title, meta, harness, place, home, offline })}
       onClick={() => onOpen(id)}
       onContextMenu={(event: MouseEvent) => {
         event.preventDefault();
@@ -100,6 +125,22 @@ const ChatRow = memo(function ChatRow({ id, title, meta, harness, markColor, gly
       {harness ? <Mark harness={harness} markColor={markColor} side={glyph} /> : null}
       <span className={harness ? "sc-title" : "sc-title sc-title-plain"}>{title}</span>
       {meta ? <span className="sc-meta">{meta}</span> : null}
+      {effectivePlace !== "here" ? (
+        <span
+          className={`sc-status sc-status-${effectivePlace}`}
+          title={status ?? undefined}
+          aria-hidden="true"
+          style={
+            effectivePlace === "fetching"
+              ? ({ "--sc-progress": progressValue } as CSSProperties)
+              : undefined
+          }
+        >
+          {effectivePlace === "cloud" ? <Icon name="cloud" size={glyph} row /> : null}
+          {effectivePlace === "fetching" ? <span className="sc-fetching-ring" /> : null}
+          {effectivePlace === "elsewhere" ? <Icon name="machine.remote" size={glyph} row /> : null}
+        </span>
+      ) : null}
     </button>
   );
 });
@@ -153,6 +194,11 @@ export function SidebarChats({ block, slice, strings, onOpen, onFold, onMore, on
               meta={row.meta ?? null}
               harness={row.harness ?? null}
               markColor={row.markColor ?? null}
+              place={row.place}
+              home={row.home ?? null}
+              progress={row.progress ?? null}
+              offline={row.offline ?? false}
+              status={rowStatus(row, strings)}
               glyph={block.metrics.glyph}
               onOpen={onOpen}
               onMenu={onMenu}

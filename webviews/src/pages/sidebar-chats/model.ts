@@ -31,6 +31,9 @@ export const SidebarChatsOps = {
 
 export type SidebarChatsPart = "pinned" | "earlier";
 
+/** Where the transcript lives. `here` is omitted from the wire for compact rows. */
+export type SidebarChatPlace = "here" | "cloud" | "fetching" | "elsewhere";
+
 export const SIDEBAR_CHATS_PARTS: readonly SidebarChatsPart[] = ["pinned", "earlier"];
 
 /** A block's surface on `cmux.page.visibleSlice` (the host's `SidebarChatHistoryHost.surface`). */
@@ -46,6 +49,10 @@ export interface SidebarChatRow {
   meta?: string | null;
   harness?: string | null;
   markColor?: string | null;
+  place?: SidebarChatPlace;
+  home?: string | null;
+  progress?: number | null;
+  offline?: boolean;
 }
 
 /** The sidebar's grid in CSS px (one px is one point: the page keeps the sidebar's scale). */
@@ -94,6 +101,10 @@ export interface SidebarChatsStrings {
   earlier: string;
   showMore: string;
   loading: string;
+  inCloud: string;
+  downloading: string;
+  onMachine: string;
+  offline: string;
 }
 
 /** The block drawn before the host's first event: nothing (height 0). */
@@ -113,9 +124,27 @@ export function blockHeight(block: SidebarChatsBlock): number {
   return header + rows * (row + spacing);
 }
 
-/** A row's spoken name: its title, its harness and its age, as the AppKit row read. */
+/** A row's spoken name, including transcript placement when the host supplied it. */
 export function rowLabel(row: SidebarChatRow): string {
-  return [row.title, row.harness, row.meta].filter((part): part is string => !!part).join(", ");
+  const place = row.place ?? "here";
+  const status =
+    place === "cloud"
+      ? "in the cloud"
+      : place === "fetching"
+        ? "downloading"
+        : place === "elsewhere"
+          ? `on ${row.home ?? "another machine"}${row.offline ? ", offline" : ""}`
+          : null;
+  return [row.title, row.harness, row.meta, status].filter((part): part is string => !!part).join(", ");
+}
+
+export function rowStatus(row: SidebarChatRow, strings: SidebarChatsStrings): string | null {
+  const place = row.place ?? "here";
+  if (place === "cloud") return strings.inCloud;
+  if (place === "fetching") return strings.downloading;
+  if (place !== "elsewhere") return null;
+  const machine = strings.onMachine.replace("{machine}", row.home ?? "another machine");
+  return row.offline ? `${machine} · ${strings.offline}` : machine;
 }
 
 /** The visible part of the block's page, in CSS px from its top (`SidebarChatsOps.slice`). */
@@ -168,7 +197,11 @@ export function parseBlock(data: unknown): SidebarChatsBlock | null {
   if (!Array.isArray(value.rows) || !value.metrics || typeof value.metrics !== "object") return null;
   const rows = value.rows.filter(
     (row): row is SidebarChatRow =>
-      !!row && typeof row === "object" && typeof row.id === "string" && typeof row.title === "string",
+      !!row &&
+      typeof row === "object" &&
+      typeof row.id === "string" &&
+      typeof row.title === "string" &&
+      (row.place === undefined || row.place === "here" || row.place === "cloud" || row.place === "fetching" || row.place === "elsewhere"),
   );
   const tail = value.tail === "more" || value.tail === "loading" ? value.tail : null;
   return { revision: value.revision, part: value.part, folded: !!value.folded, rows, tail, metrics: value.metrics };

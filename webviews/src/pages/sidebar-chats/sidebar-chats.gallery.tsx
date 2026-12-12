@@ -67,6 +67,10 @@ export default componentEntry<Props>({
       note: "Pinned: titles in primary ink, a header that does not fold, no Show More.",
       props: { block: fixtureBlock({ part: "pinned", rows: fixtureRows(2), tail: null }) },
     },
+    "cloud-states": {
+      note: "Cloud session history states: local, cloud, two download fractions, and a remote machine with offline treatment.",
+      props: { block: fixtureBlock({ rows: fixtureRows(8), tail: null }) },
+    },
     "many-rows": {
       note: "A second page of Earlier (20 rows of the 20-row page size, then Show More); every fifth harness is unknown.",
       props: { block: fixtureBlock({ rows: fixtureRows(20) }) },
