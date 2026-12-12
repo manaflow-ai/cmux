@@ -95,6 +95,46 @@ fn browser_tabs_agents_and_ended_agents_come_over() {
     assert!(tabs[3..].iter().all(|tab| tab.agent.is_none()));
 }
 
+/// The names shown in Classic's sidebar are part of the import contract:
+/// preserve a user workspace title and the title of the group it belongs to.
+#[test]
+fn classic_workspace_and_group_titles_are_preserved_together() {
+    // Groups live beside workspaces in Classic's tab manager, rather than in
+    // each workspace object. Decode the complete save shape to exercise that
+    // boundary too.
+    let snapshot = decode::decode(
+        &serde_json::to_vec(&json!({
+            "version": 1,
+            "windows": [{"tabManager": {
+                "workspaces": [{
+                    "stableId": "titled-workspace",
+                    "customTitle": "Release checklist",
+                    "currentDirectory": "/proj",
+                    "groupId": "group-release",
+                    "panels": [terminal(PANEL_A, json!({"workingDirectory": "/proj"}))],
+                }],
+                "workspaceGroups": [{
+                    "id": "group-release",
+                    "name": "Release work",
+                    "isCollapsed": true,
+                    "isPinned": true,
+                }],
+            }}]
+        }))
+        .unwrap(),
+        None,
+        "/Users/me",
+    )
+    .unwrap();
+
+    let window = &snapshot.windows[0];
+    assert_eq!(window.workspaces[0].name, "Release checklist");
+    assert_eq!(window.workspaces[0].group_id.as_deref(), Some("group-release"));
+    assert_eq!(window.groups[0].name, "Release work");
+    assert!(window.groups[0].collapsed);
+    assert!(window.groups[0].pinned);
+}
+
 #[test]
 fn ssh_and_cloud_vm_workspaces_say_where_they_ran() {
     let snapshot = decode::decode(

@@ -322,6 +322,15 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None, codex_se
             # Keep this in the lab fixture so an import cannot silently turn an
             # agent terminal into a generic GUI/chat surface.
             term["agent"] = agent
+            session_id = agent["sessionId"]
+            term["wasAgentRunning"] = True
+            term["resumeBinding"] = {
+                "kind": "codex", "source": "agent-hook", "checkpointId": session_id,
+                "command": f"codex resume {session_id}", "cwd": str(folder),
+                "launchFlavor": {"kind": "local"}, "autoResume": True,
+                "environment": {"CODEX_HOME": str(Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser().resolve())},
+                "updatedAt": time.time() if now is None else now,
+            }
         return {
             **panel(pid, "terminal"),
             "directory": str(folder),
@@ -346,7 +355,7 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None, codex_se
     # A resume ID is only meaningful when it belongs to a real Codex session in
     # the same CODEX_HOME. Never manufacture one: that creates a terminal that
     # looks resumable but can only print "No saved session found".
-    agent_session = codex_session_id
+    agent_session = str(uuid.UUID(codex_session_id)) if codex_session_id else None
 
     ws_terminals = {
         "stableId": fixture_id("classic-lab-ws-terminals"),

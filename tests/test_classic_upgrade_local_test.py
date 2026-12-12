@@ -174,7 +174,11 @@ class MigrationVerificationTests(unittest.TestCase):
             root = Path(tmp)
             _, ledger, daemon, info = self._fixture_and_matching_daemon(mod, root)
             sid = str(uuid.uuid4())
-            expected = mod.extract_expected_from_classic_session(mod.build_seed_session(root, codex_session_id=sid))
+            seed = mod.build_seed_session(root, codex_session_id=sid)
+            worker = seed["windows"][0]["tabManager"]["workspaces"][0]["panels"][1]["terminal"]
+            self.assertEqual(worker["resumeBinding"]["checkpointId"], sid)
+            self.assertTrue(worker["wasAgentRunning"])
+            expected = mod.extract_expected_from_classic_session(seed)
             ws = daemon["data"]["workspaces"][0]
             ws["screens"][0]["panes"][0]["tabs"][1]["terminal_id"] = "worker"
             agent = {"surface": 2, "agent_session_id": sid, "source": "hook", "state": "idle"}
