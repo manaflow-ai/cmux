@@ -10,6 +10,7 @@
 //! link the phone may open a WebRTC media session for browser video
 //! (`media_session.rs`).
 
+pub mod acpmux_lean;
 pub mod acpmux_policy;
 pub mod acpmux_row_pace;
 pub mod activity;
@@ -19,6 +20,7 @@ pub mod browser;
 pub mod browser_guard;
 pub mod browser_policy;
 pub mod browser_track;
+pub mod chat_traffic;
 pub mod chief_answers;
 pub mod chief_policy;
 pub(crate) mod cloud_acp;
@@ -26,8 +28,10 @@ pub mod config;
 pub mod control;
 pub(crate) mod creation_log;
 pub mod daemon_ready;
+pub mod file_range;
 pub mod folders;
 pub mod host;
+mod lane_buffer;
 pub(crate) mod lane_guard;
 pub mod lane_mark;
 pub mod link_board;
@@ -62,8 +66,10 @@ pub mod standby_helper;
 pub mod standby_setup;
 pub mod surface;
 pub mod surface_input;
+pub mod timeline;
 pub mod traffic;
 pub mod upload;
+mod upload_resume;
 
 mod side_completion;
 mod workspace_cache;

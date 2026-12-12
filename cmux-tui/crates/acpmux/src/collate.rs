@@ -85,6 +85,9 @@ pub const KILL_ENV: &str = "ACPMUX_COLLATE";
 pub const DONE_ENV: &str = "CMUX_COLLATED";
 /// Seconds a successful fetch is shared with a later caller (`0`: only one that began after it asked).
 pub const FETCH_TTL_ENV: &str = "ACPMUX_COLLATE_FETCH_TTL_S";
+/// Milliseconds a fetch or list waits, from its own ask, before it runs, so callers asking at
+/// nearly the same moment share it (`0`: none).
+pub const GATHER_ENV: &str = "ACPMUX_COLLATE_GATHER_MS";
 /// Seconds a successful `ls-remote` answer is kept.
 pub const LS_REMOTE_TTL_ENV: &str = "ACPMUX_COLLATE_LS_REMOTE_TTL_S";
 /// How many scans may run at once on this machine.
@@ -103,6 +106,9 @@ pub const GIT_WORDS: &[&str] = &["fetch", "ls-remote", "log", "rev-list", "whatc
 
 const DEFAULT_FETCH_TTL_S: u64 = 0;
 const DEFAULT_LS_REMOTE_TTL_S: u64 = 0;
+/// Agents polling together ask within tens of milliseconds of each other; a network read takes
+/// hundreds.
+const DEFAULT_GATHER_MS: u64 = 100;
 const DEFAULT_SCAN_CPU_S: u64 = 1800;
 /// The longest a caller waits for another's fetch or list before it runs its own beside it.
 const LOCK_WAIT: Duration = Duration::from_secs(900);

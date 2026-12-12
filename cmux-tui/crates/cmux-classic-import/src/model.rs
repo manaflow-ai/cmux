@@ -166,12 +166,52 @@ impl Remote {
     }
 }
 
-/// A Claude Code or Codex session classic recorded on a terminal, to resume as a chat.
+/// Classic's built-in ID-based resume dialects (CMUXAgentLaunch/AgentResumeArgv).
+/// Native uses NEXT's existing account/model-aware terminal restart path. Other
+/// CLIs get only fixed words and the validated ID, never a command from disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalResume {
+    Native,
+    Prefix(&'static str),
+}
+
+/// An unknown or command-only launcher still imports as a plain terminal.
+pub fn terminal_resume(kind: &str) -> Option<TerminalResume> {
+    use TerminalResume::{Native, Prefix};
+    Some(match kind {
+        "claude" | "codex" | "antigravity" | "muse" => Native,
+        "grok" => Prefix("grok -r"),
+        "pi" => Prefix("pi --session"),
+        "omp" => Prefix("omp --session"),
+        "campfire" => Prefix("campfire --session"),
+        "amp" => Prefix("amp threads continue"),
+        "cursor" => Prefix("cursor-agent --resume"),
+        "gemini" => Prefix("gemini --resume"),
+        "kiro" => Prefix("kiro-cli chat --resume-id"),
+        "opencode" => Prefix("opencode --session"),
+        "rovodev" => Prefix("acli rovodev run --restore"),
+        "hermes-agent" => Prefix("hermes --resume"),
+        "copilot" => Prefix("copilot --resume"),
+        "codebuddy" => Prefix("codebuddy --resume"),
+        "factory" => Prefix("droid --resume"),
+        "qoder" => Prefix("qodercli --resume"),
+        "kimi" => Prefix("kimi --resume"),
+        _ => return None,
+    })
+}
+
+/// An agent session classic recorded on a terminal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Agent {
-    /// The acpmux harness: `claude` or `codex`.
+    /// Classic’s provider identifier, which can differ from the executable name.
     pub harness: String,
     pub session_id: String,
+    /// A running local agent may resume automatically. A past session waits for Return.
+    #[serde(default)]
+    pub auto_resume: bool,
+    /// Only the provider's account directory, never the launch command or other environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_directory: Option<String>,
     pub working_directory: Option<String>,
 }
 
