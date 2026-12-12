@@ -837,6 +837,7 @@ type BenchWindow = {
     asks: number[];
     rowsOpens: number;
     rowsTaken: number;
+    teardowns: Teardowns;
   };
   __cmuxChatSnapshotMiss?: string;
   __cmuxChatSnapshotShown?: {
@@ -850,6 +851,13 @@ type BenchWindow = {
 };
 
 /// Answers the page's host actions as the app's host would, installed before page scripts: `chat.tail.get` (the kept tail; null on the warm load) and `chat.scrollAnchor.get` (null: opens at the newest message). The page's own `window.cmuxAcpmuxActions` (App.tsx) is assigned beside these. Runs in the page, so it closes over nothing.
+/// What the page's flicker log (src/agent-session/acpmux/flickerLog.ts) reported tearing down, from its
+/// `diag.flicker` batches: `remount` (a row or tool row drew again from nothing), `replace` (the chat drew a
+/// frame with none of its rows from before: direct.ts `noteReplace`), `mounts` (the transcript's root mounted;
+/// over 1 is a remount), and each replace's cause. Leo, 2026-12-01, on the relaunch after Restart to Update:
+/// "Why are you re-rendering so much stuff? Like, why are you tearing it down unnecessarily?"
+type Teardowns = { remount: number; replace: number; mounts: number; causes: string[]; what: string[] };
+
 function installHost({
   tail,
   readyDelayMs,
@@ -868,7 +876,35 @@ function installHost({
   rows: { window: string; delayMs: number; ended: string | null; endedMs: number } | null;
 }) {
   /// `asks`: ms from navigation of each socket request to acpmux (`transport.open` over the bridge, `new WebSocket` on the dev slot).
-  const asked = { tailAskedAt: 0, tailCalls: 0, readyAnsweredAt: 0, asks: [] as number[], rowsOpens: 0, rowsTaken: 0 };
+  const teardowns: Teardowns = { remount: 0, replace: 0, mounts: 0, causes: [], what: [] };
+  const asked = {
+    tailAskedAt: 0,
+    tailCalls: 0,
+    readyAnsweredAt: 0,
+    asks: [] as number[],
+    rowsOpens: 0,
+    rowsTaken: 0,
+    teardowns,
+  };
+  /// Counts one `diag.flicker` batch's teardowns (`Teardowns`).
+  const noteFlicker = (params: Record<string, unknown> | undefined) => {
+    const events = (params?.events ?? []) as {
+      kind?: string;
+      n?: number;
+      cause?: string;
+      what?: string;
+      kind2?: string;
+    }[];
+    for (const event of events) {
+      if (event.kind === "remount") {
+        teardowns.remount += 1;
+        if (teardowns.what.length < 20) teardowns.what.push(String(event.what ?? "?"));
+      } else if (event.kind === "transcript-replace") {
+        teardowns.replace += 1;
+        if (teardowns.causes.length < 20) teardowns.causes.push(String(event.cause ?? "?"));
+      } else if (event.kind === "transcript-mount") teardowns.mounts = Math.max(teardowns.mounts, Number(event.n ?? 1));
+    }
+  };
   (window as unknown as { __benchHost: typeof asked }).__benchHost = asked;
   if (!bridge) {
     const Native = window.WebSocket;
@@ -915,9 +951,23 @@ function installHost({
     set: (next) => {
       for (const name of ["agentSession", "cmuxPage"]) {
         const handler = next?.messageHandlers?.[name];
-        if (!handler || (readyDelayMs <= 0 && refuseUntilMs <= 0 && !bridge && !rows)) continue;
+        if (!handler) continue;
         const post = handler.postMessage.bind(handler);
         const envelope = name === "cmuxPage";
+        if (readyDelayMs <= 0 && refuseUntilMs <= 0 && !bridge && !rows) {
+          // Only the flicker log's batches are read; the rest goes to the dev host as it is.
+          handler.postMessage = (request: {
+            t?: string;
+            method?: string;
+            op?: string;
+            params?: Record<string, unknown>;
+          }) => {
+            if ((request.method ?? request.op ?? "").replace(/^cmux\.agent\./, "") === "diag.flicker")
+              noteFlicker(request.params);
+            return post(request);
+          };
+          continue;
+        }
         type HostRequest = {
           t?: string;
           id?: unknown;
@@ -936,6 +986,7 @@ function installHost({
         const answerHost = async (request: HostRequest) => {
           if (envelope && request.t !== "call") return post(request);
           const method = (request.method ?? request.op ?? "").replace(/^cmux\.agent\./, "");
+          if (method === "diag.flicker") noteFlicker(request.params);
           const own = rowsCall(method, request.params) ?? transport(method, request.params);
           if (own) {
             const reply = await own;
@@ -1462,6 +1513,8 @@ type Round = {
   wireDown: number;
   /// ROWS_WINDOW: row-store batches the page took (0: it drew the chat by v1).
   rowsTaken: number;
+  /// The page's flicker log's teardowns this round (`Teardowns`); null where the round reads none (reopen-spare).
+  teardowns: Teardowns | null;
   /// SIM with RUNNING=1: the transcript's records the daemon streamed this round (absent without SIM).
   simStreamed?: number;
 };
@@ -2256,6 +2309,7 @@ try {
         bytesDown: 0,
         wireDown: 0,
         rowsTaken: 0,
+        teardowns: null,
         ...(simulated ? { simStreamed: simStream.sent } : {}),
       };
     } finally {
@@ -2403,6 +2457,7 @@ try {
           liveLatestAt: w.__firstLoad.liveLatestAt,
           asks: w.__benchHost.asks,
           rowsTaken: w.__benchHost.rowsTaken,
+          teardowns: w.__benchHost.teardowns,
         };
       });
       if (cdp) {
@@ -2475,6 +2530,7 @@ try {
         bytesDown: load.bytesDown,
         wireDown: load.wireDown,
         rowsTaken: got.rowsTaken,
+        teardowns: got.teardowns,
         ...(simulated ? { simStreamed: simStream.sent } : {}),
         lastAskMs: (() => {
           const opened = since(load.socketOpenedAt);
@@ -2790,8 +2846,17 @@ try {
       hostStealPctMax: max(loads.map((one) => one.stealPct).filter((v): v is number => v !== null)),
       spinMsEach: loads.map((one) => Math.round(one.spinMs * 10) / 10),
       loadedRounds: loadedRounds(loads, os.cpus().length),
+      // What the relaunch tore down and drew again from nothing (`Teardowns`), per round: Leo, 2026-12-01, "just
+      // preserve the thing that was there before". 0 remounts, 0 replaces and one transcript mount is the bar.
+      teardownsEach: rounds.map((r) => r.teardowns),
+      remountsMax: max(rounds.map((r) => r.teardowns?.remount ?? 0)),
+      replacesMax: max(rounds.map((r) => r.teardowns?.replace ?? 0)),
+      transcriptMountsMax: max(rounds.map((r) => r.teardowns?.mounts ?? 0)),
     };
     console.log(`RESTART_SETTLED_JSON ${JSON.stringify(settledRow)}`);
+    console.log(
+      `teardowns [${mode}]: remounts max ${settledRow.remountsMax}, transcript replaces max ${settledRow.replacesMax}, transcript mounts max ${settledRow.transcriptMountsMax}`,
+    );
     json[`${mode}.settled`] = settledRow;
     // How each round's draft wait ended: a composer that never matches the copy's holds it to the 2 s cap,
     // the wait cmux#45669 removed (cmux#45994 review).
