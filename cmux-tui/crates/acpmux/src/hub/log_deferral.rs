@@ -60,6 +60,19 @@ impl Hub {
                 .unwrap_or_else(|e| e.into_inner())
                 .trim_delta(kind, &msg, keep.stored.take());
         }
+        // A call past its budget of bare updates (`Deferral::is_noise`): clients hear it, the log
+        // does not keep it.
+        if at.is_none()
+            && dir == "in"
+            && !session.purged.load(Ordering::SeqCst)
+            && session.log_deferral.lock().unwrap_or_else(|e| e.into_inner()).is_noise(
+                kind,
+                &msg,
+                keep.stored.as_ref(),
+            )
+        {
+            return self.publish_unlogged(session, dir, kind, msg, host_seq, notify);
+        }
         let kept = keep.stored.map_or(Kept::Sent, Kept::Stub);
         let (record, stored) = self.append_record_locked(
             session,
@@ -88,6 +101,37 @@ impl Hub {
             self.remove_held(session, settled);
         }
         (record, stored)
+    }
+
+    /// Sends a record to the chat's clients with the next seq and keeps it out of the log: the
+    /// seq is a gap every reader skips, as one of a record the store refused. True: nothing is
+    /// to be stored again.
+    fn publish_unlogged(
+        &self,
+        session: &Session,
+        dir: &str,
+        kind: &str,
+        msg: Value,
+        host_seq: Option<u64>,
+        notify: bool,
+    ) -> (EventRecord, bool) {
+        let seq = session.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let record =
+            EventRecord { seq, at: now_ms(), dir: dir.into(), kind: kind.into(), msg, host_seq };
+        if notify {
+            let event = HubEvent {
+                session_id: session.id.clone(),
+                record: Arc::new(record.clone()),
+                remote: None,
+                update_line: Default::default(),
+                event_params: Default::default(),
+                row: Default::default(),
+                list_seq: 0,
+                peer_batch: false,
+            };
+            let _ = self.events.send_row(session, event);
+        }
+        (record, true)
     }
 
     /// Writes `msg`, a record of kind `kind` the session holds back, beside the log as its slot's

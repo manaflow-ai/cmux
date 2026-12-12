@@ -166,7 +166,8 @@ fn a_long_commands_increments_stay_in_its_log_up_to_the_budget() {
         .iter()
         .filter(|r| r.msg.pointer("/params/update/_meta/acpmux/droppedOutputDelta").is_some())
         .count();
-    assert!(noted > 2 * 3000, "{noted} updates noted");
+    // The bare ones past a call's budget are heard live, not logged.
+    assert!(noted >= 2 * 512, "{noted} updates noted");
     assert_eq!(transcript(&logged), transcript(&heard));
     // A fork's copy keeps every increment.
     let f = session(&hub, "e");
@@ -636,4 +637,31 @@ fn a_snapshot_whose_file_fails_is_stored_whole() {
     assert_eq!(stubs, 0, "{logged:#?}");
     assert_eq!(ranks(&logged), ranks(&heard));
     assert!(inner.kept_held("k").unwrap().is_empty());
+}
+
+/// A command that prints without end costs its log a fixed number of records: its bare updates
+/// past the budget are heard live and left out of the log, and the chat folds the same.
+#[test]
+fn a_command_that_prints_without_end_logs_a_bounded_number_of_updates() {
+    let hub = hub();
+    let s = session(&hub, "n");
+    let mut live = hub.events.subscribe();
+    let chat = codex_chat(1, 6000);
+    let mut heard = Vec::new();
+    for (dir, kind, msg) in &chat {
+        hub.append(&s, dir, kind, msg.clone());
+        while let Ok(event) = live.try_recv() {
+            heard.push((*event.record).clone());
+        }
+    }
+    hub.store_deferred(&s);
+    let logged = hub.store.events("n", 0, usize::MAX).unwrap();
+    let updates =
+        |records: &[EventRecord]| records.iter().filter(|r| r.kind == "tool_call_update").count();
+    assert_eq!(updates(&heard), 6000);
+    // 64 KiB of increments at 88 bytes, 512 bare ones, and the snapshots every fourth update.
+    assert!(updates(&logged) < 6000 / 4 + 1000, "{} logged", updates(&logged));
+    assert_eq!(transcript(&logged), transcript(&heard));
+    let seqs: Vec<u64> = logged.iter().map(|r| r.seq).collect();
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]));
 }

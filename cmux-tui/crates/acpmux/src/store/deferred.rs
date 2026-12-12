@@ -74,6 +74,11 @@ pub const DELTA_BUDGET: usize = 64 << 10;
 const DELTA_KEY: &str = "terminal_output_delta";
 /// The note an update stored without its increment carries in `_meta.acpmux`: the increment's bytes.
 const DELTA_NOTE: &str = "droppedOutputDelta";
+/// The updates of one call that may be stored with nothing in them but the note of a dropped
+/// increment; past them the next ones are heard live and left out of the log
+/// ([`Deferral::is_noise`]). So a command that prints without end costs its log a fixed number
+/// of records: on one host (2026-12-09) one such command logged 1.9 GB in 2 h, 8 KB an update.
+pub const BARE_BUDGET: usize = 512;
 
 /// One chat's snapshots held back from its log while newer ones may replace them.
 #[derive(Default)]
@@ -90,6 +95,9 @@ pub struct Deferral {
     /// Each running call's increment bytes stored so far ([`Deferral::trim_delta`]); a call's entry
     /// goes at its end, its id's next start, and a prompt's start.
     deltas: HashMap<String, usize>,
+    /// Each running call's updates stored with nothing left in them but a note that an increment
+    /// was dropped ([`Deferral::is_noise`]); cleared where `deltas` is.
+    bare: HashMap<String, usize>,
 }
 
 /// What a held body is the body of: a call ([`call_of_msg`]'s key), or a turn's diff (as
@@ -145,6 +153,7 @@ impl Deferral {
                 // A call id names a call within one prompt (cx-jzhka).
                 self.calls.clear();
                 self.deltas.clear();
+                self.bare.clear();
             }
             return keep;
         }
@@ -154,6 +163,7 @@ impl Deferral {
         let Some((key, plain)) = call_of_msg(msg) else { return keep };
         if kind == "tool_call" {
             self.deltas.remove(&key);
+            self.bare.remove(&key);
             if let Some((held, _)) = self.calls.remove(&key).and_then(|call| call.held) {
                 keep.before.push((UPDATE_KIND, late(held)));
             }
@@ -231,6 +241,7 @@ impl Deferral {
             Some("completed" | "failed")
         );
         let used = if ends {
+            self.bare.remove(&key);
             self.deltas.remove(&key).unwrap_or_default().saturating_add(bytes)
         } else {
             let used = self.deltas.entry(key).or_default();
@@ -249,6 +260,35 @@ impl Deferral {
             }
         }
         Some(out)
+    }
+
+    /// Whether the record (`kind`, `msg` as sent; `stored` what [`Deferral::keep`] and
+    /// [`Deferral::trim_delta`] gave) is an update of a running call that, stored, would carry
+    /// nothing a reader folds: no content, no field but an `in_progress` status, only the note
+    /// that its increment was dropped; and the call has stored [`BARE_BUDGET`] such already.
+    /// Such a record is left out of the log: every reader's fold of the call is the same
+    /// without it, since the call's newest output is held or stored whole beside it. Called once
+    /// per live record, after [`Deferral::trim_delta`].
+    pub fn is_noise(&mut self, kind: &str, msg: &Value, stored: Option<&Value>) -> bool {
+        if kind != UPDATE_KIND {
+            return false;
+        }
+        let Some(update) =
+            stored.unwrap_or(msg).pointer("/params/update").and_then(Value::as_object)
+        else {
+            return false;
+        };
+        let mut left = fields(update);
+        let noted = left.remove(&format!("_meta.acpmux.{DELTA_NOTE}"));
+        left.remove("status");
+        let running = update.get("status").is_none_or(|s| s == "in_progress");
+        if !noted || !running || !left.is_empty() || update.get("content").is_some() {
+            return false;
+        }
+        let Some((key, _)) = call_of_msg(msg) else { return false };
+        let n = self.bare.entry(key).or_default();
+        *n += 1;
+        *n > BARE_BUDGET
     }
 
     /// Every held snapshot and turn diff, to be stored now.

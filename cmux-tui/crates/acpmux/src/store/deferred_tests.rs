@@ -594,3 +594,45 @@ fn held_bodies_a_killed_run_left_are_stored_unless_the_log_replaced_them() {
     assert_eq!(deferral.slot(UPDATE_KIND, &snapshot("n", "n's")).as_deref(), Some("2"));
     assert_eq!(deferral.slot(UPDATE_KIND, &a).as_deref(), Some("0"), "a's own, until stored");
 }
+
+/// Past its budget of bare updates (a status, no content, only the note of a dropped increment) a
+/// running call's updates are noise: left out of the log, never one that ends it or carries output.
+#[test]
+fn a_call_past_its_bare_updates_budget_is_noise() {
+    let piece = "o".repeat(1000);
+    let delta = |id: &str, content: Option<&str>, status: Option<&str>| {
+        let mut u = json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "_meta": {"terminal_output_delta": {"data": piece}}});
+        if let Some(text) = content {
+            u["content"] = json!([{"type": "content", "content": {"type": "text", "text": text}}]);
+        }
+        if let Some(status) = status {
+            u["status"] = json!(status);
+        }
+        update(u)
+    };
+    let mut deferral = Deferral::default();
+    let _ = deferral.keep("in", "tool_call", &start("c"), 0, true);
+    // Spend the increment budget, so each next update is stored without its increment.
+    let mut noise = |deferral: &mut Deferral, msg: &Value| {
+        let stored = deferral.trim_delta("tool_call_update", msg, None);
+        deferral.is_noise("tool_call_update", msg, stored.as_ref())
+    };
+    for _ in 0..DELTA_BUDGET / 1000 {
+        assert!(!noise(&mut deferral, &delta("c", None, None)));
+    }
+    for _ in 0..BARE_BUDGET {
+        assert!(!noise(&mut deferral, &delta("c", None, Some("in_progress"))));
+    }
+    // Past the budget: bare updates are noise, output and the end never are.
+    assert!(noise(&mut deferral, &delta("c", None, None)));
+    assert!(noise(&mut deferral, &delta("c", None, Some("in_progress"))));
+    assert!(!noise(&mut deferral, &delta("c", Some("out"), None)));
+    assert!(!noise(&mut deferral, &delta("c", None, Some("completed"))));
+    // Another call, and the id's next start, have their own budget.
+    let _ = deferral.keep("in", "tool_call", &start("d"), 1, true);
+    assert!(!noise(&mut deferral, &delta("d", None, None)));
+    let _ = deferral.keep("in", "tool_call", &start("c"), 2, true);
+    for _ in 0..DELTA_BUDGET / 1000 + BARE_BUDGET {
+        assert!(!noise(&mut deferral, &delta("c", None, None)));
+    }
+}
