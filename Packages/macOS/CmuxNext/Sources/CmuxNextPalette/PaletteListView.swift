@@ -241,6 +241,15 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         contentView.layoutSubtreeIfNeeded()
         documentView?.layoutSubtreeIfNeeded()
 
+        // A windowless table does not ask its delegate for cells during `tile()`. Materialize the
+        // rows explicitly so `cacheDisplay` has the same view hierarchy the window server paints.
+        for row in 0..<table.numberOfRows {
+            _ = table.view(atColumn: 0, row: row, makeIfNecessary: true)
+            _ = table.rowView(atRow: row, makeIfNecessary: true)
+        }
+        tile()
+        layoutSubtreeIfNeeded()
+
         let views: [NSView] = [self, contentView, documentView].compactMap { $0 }
         for view in views {
             view.needsDisplay = true
@@ -249,7 +258,7 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         table.enumerateAvailableRowViews { rowView, row in
             rowView.needsDisplay = true
             rowView.displayIfNeeded()
-            if let cell = self.table.view(atColumn: 0, row: row, makeIfNecessary: false) {
+            if let cell = self.table.view(atColumn: 0, row: row, makeIfNecessary: true) {
                 cell.needsDisplay = true
                 cell.displayIfNeeded()
             }
