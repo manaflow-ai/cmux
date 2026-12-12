@@ -314,10 +314,20 @@ pub(super) async fn run_daemon(
             tokio::select! {
                 () = &mut run => {}
                 () = wait_for_shutdown(&mut owner_stop) => {
+                    // No new link from here on: a client told its session ended reaches the
+                    // next daemon, not this one.
+                    let stopping = daemon.stop_taking_links();
+                    #[cfg(test)]
+                    pause_daemon_cleanup(&state_dir, DaemonCleanupPausePhase::BeforeSessionsEnd);
                     // The services keep running while the sessions end: a handler that holds a
                     // session's control lane finishes its send, so the notice is not held up.
+                    #[cfg(test)]
+                    let notice_within = session_end_notice_bound(&state_dir)
+                        .unwrap_or(SESSION_END_NOTICE_WITHIN);
+                    #[cfg(not(test))]
+                    let notice_within = SESSION_END_NOTICE_WITHIN;
                     let ending = async {
-                        daemon.end_sessions(SESSION_END_NOTICE_WITHIN).await;
+                        stopping.end_sessions(notice_within).await;
                         let _ = services_stop.send(true);
                     };
                     tokio::join!(ending, &mut run);

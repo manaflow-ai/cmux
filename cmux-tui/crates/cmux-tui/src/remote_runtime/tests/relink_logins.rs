@@ -191,7 +191,10 @@ gate = os.path.join(here, "daemon-gate")
 if os.path.exists(gate):
     with open(gate) as opened:
         opened.read(1)
-    os.unlink(gate)
+    try:
+        os.unlink(gate)
+    except FileNotFoundError:
+        pass
 # A slow host: the link's start takes longer than a redial wave and the old 2 s freshness.
 if os.path.exists(os.path.join(here, "slow")):
     time.sleep(3)
@@ -618,18 +621,28 @@ async fn a_stopping_daemon_costs_no_resume_attempt() {
 
     // The first daemon stops: it ends its sessions as a stopping runtime does, then goes, and
     // the next daemon serves on the same state folder.
-    first_daemon.end_sessions(Duration::from_secs(1)).await;
+    first_daemon.stop_taking_links().end_sessions(Duration::from_secs(1)).await;
     drop(first_clients);
     first.shutdown().await.unwrap();
     drop(first_daemon);
     let (second, _second_clients) = host.serve("daemon-b.sock", lease).await;
-    let opened = tokio::task::spawn_blocking(move || {
-        use std::io::Write;
-        fs::OpenOptions::new().write(true).open(&gate)?.write_all(b"1")
+    let opened = tokio::task::spawn_blocking({
+        let gate = gate.clone();
+        move || {
+            use std::io::Write;
+            OpenOptions::new().write(true).open(&gate)?.write_all(b"1")
+        }
     });
     match tokio::time::timeout(HANG_GUARD, opened).await {
         Ok(joined) => joined.unwrap().unwrap(),
-        Err(_) => panic!("no link start after the daemon stopped; ssh runs: {:?}", host.log()),
+        Err(_) => {
+            // Open the gate's read end here, so the blocked open above returns and the test
+            // fails instead of hanging on its blocking task.
+            use std::os::unix::fs::OpenOptionsExt;
+            let _unblock =
+                OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&gate);
+            panic!("no link start after the daemon stopped; ssh runs: {:?}", host.log())
+        }
     }
     if tokio::time::timeout(HANG_GUARD, sessions.changed()).await.is_err() {
         panic!("no new session after the daemon stopped; ssh runs: {:?}", host.log());

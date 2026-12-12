@@ -49,6 +49,10 @@ async fn on_path(group: &Arc<dyn LinkGroup>, path: Option<&str>) -> bool {
 
 const TERMINAL_CLOSE_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 const TERMINAL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+/// After the daemon's notice that it ends a session (`crate::session_close_notice`), how long the
+/// client keeps reading what the daemon sent before it: the daemon closes the carrier right after
+/// the notice, so this bounds only a carrier whose close never arrives (a half-open path).
+const NOTICED_DRAIN_WITHIN: Duration = Duration::from_secs(2);
 /// How long a probe sent because the network changed may take, write and answer, before the
 /// link is redialed. A route that survived the change answers well within it.
 const NETWORK_CHANGE_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -324,9 +328,10 @@ pub struct ClientConnection {
     /// Reconnect attempts do not hold this gate while dialing or replaying.
     shutdown_gate: Mutex<()>,
     deferred_receive: StdMutex<Option<Result<ReceivedFrame, ConnectionError>>>,
-    /// The daemon said it ends this session (`crate::session_close_notice`): frames it sent
-    /// before still arrive, and the end of this carrier is the session's end, not a cut.
-    close_noticed: AtomicBool,
+    /// The daemon said it ends this session (`crate::session_close_notice`), and by when the
+    /// session ends here at the latest ([`NOTICED_DRAIN_WITHIN`] after the notice): frames it
+    /// sent before still arrive, and the end of this carrier is the session's end, not a cut.
+    session_ends_by: std::sync::OnceLock<tokio::time::Instant>,
     last_received: StdMutex<Instant>,
     /// Woken on every received frame, so a heartbeat whose answer an
     /// application reader consumed sees it at once.
@@ -549,7 +554,7 @@ impl ClientConnection {
             receiving: Mutex::new(()),
             shutdown_gate: Mutex::new(()),
             deferred_receive: StdMutex::new(None),
-            close_noticed: AtomicBool::new(false),
+            session_ends_by: std::sync::OnceLock::new(),
             last_received: StdMutex::new(Instant::now()),
             received: Notify::new(),
             closed: AtomicBool::new(false),
@@ -948,12 +953,24 @@ impl ClientConnection {
             }
             let session = self.session.read().await.clone();
             let generation = session.generation();
-            match session.receive().await {
+            // After the notice the carrier's end is the session's end, but a carrier whose far
+            // end's close does not reach this side (a half-open path, no heartbeat) never ends:
+            // the session ends here at the notice's deadline, whatever is still unread.
+            let received = match self.session_ends_by.get() {
+                None => session.receive().await,
+                Some(deadline) => {
+                    match tokio::time::timeout_at(*deadline, session.receive()).await {
+                        Ok(received) => received,
+                        Err(_) => return Err(self.end_closed_session().await),
+                    }
+                }
+            };
+            match received {
                 Ok(Some(frame)) => {
                     self.mark_received();
                     if crate::session_close_notice::is_notice(frame.lane, frame.stream, frame.flags)
                     {
-                        self.close_noticed.store(true, Ordering::Release);
+                        self.note_close();
                         continue;
                     }
                     if frame.flags.contains(FrameFlags::HEARTBEAT_RESPONSE) {
@@ -971,6 +988,8 @@ impl ClientConnection {
                 Err(error) if reconnectable_session_error(&error) => {
                     self.recover(generation).await?;
                 }
+                // Any end of a session the daemon said it ended is that end.
+                Err(_) if self.close_noticed() => return Err(self.end_closed_session().await),
                 Err(error) => return Err(error.into()),
             }
         }
@@ -1014,7 +1033,7 @@ impl ClientConnection {
             Ok(Some(frame)) => {
                 self.mark_received();
                 if crate::session_close_notice::is_notice(frame.lane, frame.stream, frame.flags) {
-                    self.close_noticed.store(true, Ordering::Release);
+                    self.note_close();
                     return true;
                 }
                 if frame.flags.contains(FrameFlags::HEARTBEAT_RESPONSE) {
@@ -1217,7 +1236,7 @@ impl ClientConnection {
         if self.session_unavailable() {
             return Err(ConnectionError::SessionUnavailable);
         }
-        if self.close_noticed.load(Ordering::Acquire) {
+        if self.close_noticed() {
             return Err(self.end_closed_session().await);
         }
         let mut close_state = self.close_state.subscribe();
@@ -1267,6 +1286,17 @@ impl ClientConnection {
             self.retire_gone_session().await;
         }
         result
+    }
+
+    /// The daemon's notice that it ends this session arrived: the session ends at the latest
+    /// [`NOTICED_DRAIN_WITHIN`] from now. A second notice keeps the first deadline.
+    fn note_close(&self) {
+        let _ = self.session_ends_by.set(tokio::time::Instant::now() + NOTICED_DRAIN_WITHIN);
+    }
+
+    /// Whether the daemon said it ends this session (`crate::session_close_notice`).
+    fn close_noticed(&self) -> bool {
+        self.session_ends_by.get().is_some()
     }
 
     /// The daemon said it ended this session (`crate::session_close_notice`) and its carrier
@@ -1395,7 +1425,7 @@ impl ClientConnection {
             }
             // A reader took the daemon's notice that the session ended
             // (`crate::session_close_notice`) after this recovery began: dial no resume.
-            if self.session_unavailable() || self.close_noticed.load(Ordering::Acquire) {
+            if self.session_unavailable() || self.close_noticed() {
                 return Err(ConnectionError::SessionUnavailable);
             }
             if recovery_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {

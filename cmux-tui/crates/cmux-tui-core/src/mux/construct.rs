@@ -442,7 +442,7 @@ impl Mux {
             startup_adoption_gate: Default::default(),
             respawn_gate: Arc::new(terminal_respawn::respawn_gate()),
             terminal_adoption_ended: Condvar::new(),
-            terminal_adoptions_now: Mutex::new(HashSet::new()),
+            terminal_adoptions_now: Mutex::new(HashMap::new()),
             restored_tab_names: Mutex::new(HashMap::new()),
             startup_adoptions_released: AtomicBool::new(false),
             late_holder_terminals: Mutex::new(HashSet::new()),

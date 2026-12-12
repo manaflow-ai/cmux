@@ -914,9 +914,30 @@ pub struct RemoteDaemon {
     handshakes: Semaphore,
     approvals: Semaphore,
     revocation_monitor: StdMutex<Option<tokio::task::AbortHandle>>,
-    /// The daemon is ending ([`Self::end_sessions`]): it takes no new link, so a client it told
-    /// its session ended opens the new one on the next daemon, not on this one.
+    /// The daemon is ending ([`Self::stop_taking_links`]): it takes no new link, so a client it
+    /// told its session ended opens the new one on the next daemon, not on this one.
     stopping: AtomicBool,
+}
+
+/// A daemon that stopped taking links ([`RemoteDaemon::stop_taking_links`]) and now ends its
+/// sessions.
+#[must_use = "a stopping daemon ends its sessions with `end_sessions`"]
+pub struct StoppingDaemon<'a> {
+    daemon: &'a RemoteDaemon,
+}
+
+impl StoppingDaemon<'_> {
+    /// Ends every session, telling each connected client whose hello asked that its session
+    /// ended (`crate::session_close_notice`), so it opens a new session at once instead of a
+    /// resume the next daemon must refuse. Each session gets at most `within` for its notice
+    /// and again for its close; they end side by side.
+    pub async fn end_sessions(self, within: Duration) {
+        let mut ending = JoinSet::new();
+        for connection in self.daemon.connections().await {
+            ending.spawn(async move { connection.end_with_notice(within).await });
+        }
+        while ending.join_next().await.is_some() {}
+    }
 }
 
 struct DaemonState {
@@ -1020,9 +1041,11 @@ impl RemoteDaemon {
     pub async fn accept(self: &Arc<Self>, inbound: InboundLink) -> Result<(), DaemonError> {
         let (raw, evidence) = inbound.into_parts();
         if self.stopping.load(Ordering::Acquire) {
-            // A retryable refusal: the client dials again and reaches the next daemon.
+            // A retryable refusal: the client dials again and reaches the next daemon. Drained
+            // (bounded): a close with the client's first message unread resets the socket, and
+            // the client would read a closed link, not the refusal.
             let refusal = HandshakeRefusal::retryable(DaemonError::Stopping.to_string());
-            refuse_handshake(raw, &refusal, &refusal.reason, false).await;
+            refuse_handshake(raw, &refusal, &refusal.reason, true).await;
             return Err(DaemonError::Stopping);
         }
         let Ok(permit) = self.handshakes.try_acquire() else {
@@ -1190,6 +1213,14 @@ impl RemoteDaemon {
         .await?;
 
         let mut state = self.state.lock().await;
+        // A link whose handshake began before the stop: read under the state lock, which the
+        // stop's session list also takes, so the link either is in that list (its session gets
+        // the notice) or sees the stop here. Closed before link-ready, the client dials again.
+        if self.stopping.load(Ordering::Acquire) {
+            drop(state);
+            let _ = accepted.link.close().await;
+            return Err(DaemonError::Stopping);
+        }
         let registry_matches = match (&existing, state.clients.get(&key)) {
             (Some(expected), Some(actual)) => {
                 Arc::ptr_eq(expected, actual)
@@ -1341,6 +1372,12 @@ impl RemoteDaemon {
                 pending.close_notice,
             );
             let mut state = self.state.lock().await;
+            // As above: a new session registers only while the daemon takes links.
+            if self.stopping.load(Ordering::Acquire) {
+                drop(state);
+                let _ = connection.close().await;
+                return Err(DaemonError::Stopping);
+            }
             if state.clients.contains_key(&key) {
                 drop(state);
                 let _ = connection.close().await;
@@ -1525,18 +1562,14 @@ impl RemoteDaemon {
         self.state.lock().await.clients.values().cloned().collect()
     }
 
-    /// This daemon ends for good (its process exits; no session it holds outlives it): end
-    /// every session, telling each connected client whose hello asked that its session ended
-    /// (`crate::session_close_notice`), so it opens a new session at once instead of a
-    /// resume the next daemon must refuse. Each session gets at most `within` for its notice
-    /// and its close; they end side by side.
-    pub async fn end_sessions(&self, within: Duration) {
+    /// This daemon ends for good (its process exits; no session it holds outlives it): from now
+    /// on it refuses every new link with a retryable refusal, so a client it tells its session
+    /// ended opens the new one on the next daemon, not on this one. The returned
+    /// [`StoppingDaemon`] is the only way to end the sessions, so they end only after the
+    /// daemon stopped taking links.
+    pub fn stop_taking_links(&self) -> StoppingDaemon<'_> {
         self.stopping.store(true, Ordering::Release);
-        let mut ending = JoinSet::new();
-        for connection in self.connections().await {
-            ending.spawn(async move { connection.end_with_notice(within).await });
-        }
-        while ending.join_next().await.is_some() {}
+        StoppingDaemon { daemon: self }
     }
 
     pub async fn connection_snapshots(&self) -> Vec<ServerConnectionSnapshot> {
@@ -2042,7 +2075,7 @@ pub enum DaemonError {
     },
     GenerationExhausted,
     HandshakeBusy,
-    /// The daemon is ending ([`RemoteDaemon::end_sessions`]) and takes no new link.
+    /// The daemon is ending ([`RemoteDaemon::stop_taking_links`]) and takes no new link.
     Stopping,
     ApprovalBusy,
     HandshakeTimeout,
