@@ -18322,7 +18322,7 @@ export class AcpmuxDirectClient {
   loadOlder(through?: number, fill = false, rising = false, ahead = false): Promise<void> {
     // A chat on the store pages from it.
     if (this.selectedSessionId && this.chatRows.holds(this.selectedSessionId))
-      return Promise.resolve(void this.chatRows.page(this.selectedSessionId));
+      return this.chatRows.page(this.selectedSessionId);
     if (!this.canPageOlder()) return Promise.resolve();
     // A following view declines read-ahead of shed records: each page refolded the held window and the
     // next record shed it again (~7/s at 60 chunks, 2,000 lines/s: a third of the main thread). Scrolling

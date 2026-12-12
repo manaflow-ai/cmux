@@ -11,7 +11,14 @@ import {
   type ChatRowsPost,
   chatRowsNamer,
 } from "./host";
-import { STORE_MAX_BYTES, STORE_MAX_ROWS, type ChatFall, ChatRowStore, type ChatRowsSnapshot } from "./store";
+import {
+  STORE_MAX_BYTES,
+  STORE_MAX_ROWS,
+  type ChatFall,
+  ChatRowStore,
+  type ChatRowsSnapshot,
+  StorePart,
+} from "./store";
 import type { ChatRow } from "./wire";
 
 type Call = { method: string; params: Record<string, unknown> };
@@ -318,6 +325,47 @@ describe("a resume", () => {
 });
 
 describe("chatPage", () => {
+  test("an older read waits for the published rows even when the native answer and a batch slice arrived", async () => {
+    const { send, store, host, calls } = await opened();
+    send(window(range(3, 10), { hasBefore: true }));
+    let published: number[] | undefined;
+    const waiting = host.pageBefore("c").then(() => (published = ids(store.snapshot("c"))));
+    const part = new StorePart();
+    store.applyPart(part, [
+      {
+        kind: "chatPage",
+        page: { sid: "c", edition: 1, rows: [row(8), row(9)], hasBefore: true, hasAfter: true },
+      },
+    ]);
+    await Promise.resolve();
+    expect(published).toBeUndefined();
+    expect(host.page("c", "before")).toBe(false);
+    store.commit(part);
+    expect(await waiting).toEqual([8, 9, 10, 11, 12]);
+    const next = host.pageBefore("c");
+    expect(calls.at(-1)!.params).toEqual({ sid: "c", before: 8 });
+    host.close("c");
+    await next;
+  });
+
+  test("reading older queues behind a fold, and a page refusal lets the next read proceed", async () => {
+    const { send, host, calls } = await opened();
+    send(window(range(3, 10), { hasBefore: true }));
+    expect(host.page("c", "after", { fold: 11 })).toBe(true);
+    const older = host.pageBefore("c");
+    expect(calls.at(-1)!.params).toEqual({ sid: "c", after: 12, fold: 11 });
+    const refused = { kind: "chatError", sid: "c", method: "page", id: null, code: "stale_edition" } as const;
+    send(refused);
+    await Promise.resolve();
+    expect(calls.at(-1)!.params).toEqual({ sid: "c", before: 10 });
+    send(refused);
+    await older;
+    const next = host.pageBefore("c");
+    expect(calls.filter((call) => call.method === "chat.rows.page")).toHaveLength(3);
+    host.close("c");
+    await next;
+  });
+
   test("a page merges at the edge it was asked from, refused rows stay holes", async () => {
     const { send, store, host, calls } = await opened();
     send(window(range(3, 10), { hasBefore: true }));

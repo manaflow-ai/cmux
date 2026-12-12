@@ -76,7 +76,14 @@ export type BlobTarget = { rowId: number } | { prompt: string };
 export const blobKey = (target: BlobTarget): string =>
   "rowId" in target ? `row:${target.rowId}` : `prompt:${target.prompt}`;
 
-type PageAsk = { side: "before" | "after"; rowId: number; fold?: number };
+type PageAsk = {
+  side: "before" | "after";
+  rowId: number;
+  fold?: number;
+  received: boolean;
+  done: Promise<void>;
+  finish: () => void;
+};
 type Assembly = { parts: string[]; nextStart: number; gen?: string };
 type BlobAsk = { key: string; rowId?: number };
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -182,8 +189,27 @@ class SidRows {
     this.page = ask;
   }
 
-  pageOut(): boolean {
-    return this.page !== null;
+  pageRequest(): PageAsk | null {
+    return this.page;
+  }
+
+  /// Keep the request out until the batch that answered it publishes its rows.
+  private receivePage(part: StorePart): PageAsk | null {
+    const ask = this.page;
+    if (!ask || ask.received) return null;
+    ask.received = true;
+    part.pages.add(this);
+    return ask;
+  }
+
+  finishPage(): void {
+    const ask = this.page;
+    this.page = null;
+    ask?.finish();
+  }
+
+  refusePage(ask: PageAsk): void {
+    if (this.page === ask && !ask.received) this.finishPage();
   }
 
   blobAsked(id: string, target: BlobTarget): void {
@@ -194,10 +220,10 @@ class SidRows {
     this.blobAsks.delete(id);
   }
 
-  apply(change: ChatChange): void {
+  apply(change: ChatChange, part: StorePart): void {
     switch (change.kind) {
       case "chatWindow":
-        return this.window(change.replaces, change.window);
+        return this.window(change.replaces, change.window, part);
       case "chatOp":
         if (change.replay) this.replayed.push(change.op);
         else this.op(change.op);
@@ -209,14 +235,14 @@ class SidRows {
         return;
       }
       case "chatPage":
-        return this.merge(change.page);
+        return this.merge(change.page, this.receivePage(part));
       case "chatBlob":
         return this.blob(change);
       case "chatDropped":
         // The core subscribed again under the same sid; what follows is a resume or a window.
         return;
       case "chatError":
-        if (change.method === "page") this.page = null;
+        if (change.method === "page") this.receivePage(part);
         else if (change.method === "blob" && change.id) this.blobFailed(change.id);
         return;
     }
@@ -307,7 +333,7 @@ class SidRows {
     }
   }
 
-  private window(replaces: boolean, window: ChatWindow): void {
+  private window(replaces: boolean, window: ChatWindow, part: StorePart): void {
     // A window in place of a resume: the ops held for it are behind what it holds.
     this.replayed = [];
     const incoming: ChatRowEntry[] = window.rows.map((row) => entryOf(row));
@@ -328,7 +354,7 @@ class SidRows {
       this.apart.clear();
       this.hasBefore = window.hasBefore;
       this.hasAfter = window.hasAfter;
-      this.page = null;
+      this.receivePage(part);
     } else {
       const ids = incoming.map((entry) => entry.id);
       const lo = ids.length ? Math.min(...ids) : Infinity;
@@ -433,9 +459,7 @@ class SidRows {
     }
   }
 
-  private merge(page: ChatPageResult): void {
-    const ask = this.page;
-    this.page = null;
+  private merge(page: ChatPageResult, ask: PageAsk | null): void {
     if (!ask || !this.ready) return;
     const given = [...page.rows.map((row) => row.id), ...(page.refused ?? [])];
     const reaches = given.some((id) => this.entries.has(id));
@@ -626,6 +650,7 @@ type Listener = (snapshot: ChatRowsSnapshot) => void;
 /// The sids a batch applied in parts has changed, until its `commit`.
 export class StorePart {
   readonly touched = new Set<SidRows>();
+  readonly pages = new Set<SidRows>();
 }
 
 /// Every chat sub of a page, by sid. The host client hands it each batch's changes; it applies
@@ -644,6 +669,7 @@ export class ChatRowStore {
   }
 
   close(sid: string): void {
+    this.sids.get(sid)?.finishPage();
     this.sids.delete(sid);
   }
 
@@ -671,11 +697,25 @@ export class ChatRowStore {
   }
 
   pageOut(sid: string): boolean {
-    return this.sids.get(sid)?.pageOut() ?? false;
+    return this.pageRequest(sid) !== null;
   }
 
-  pageAsked(sid: string, side: "before" | "after", rowId: number, fold?: number): void {
-    this.sids.get(sid)?.pageAsked({ side, rowId, fold });
+  pageRequest(sid: string): PageAsk | null {
+    return this.sids.get(sid)?.pageRequest() ?? null;
+  }
+
+  pageAsked(sid: string, side: "before" | "after", rowId: number, fold?: number): PageAsk | undefined {
+    const rows = this.sids.get(sid);
+    if (!rows || rows.pageRequest()) return;
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => (finish = resolve));
+    const ask = { side, rowId, fold, received: false, done, finish };
+    rows.pageAsked(ask);
+    return ask;
+  }
+
+  pageRefused(sid: string, ask: PageAsk): void {
+    this.sids.get(sid)?.refusePage(ask);
   }
 
   /// A blob read the page named, recorded before it is posted: its reply may come before the
@@ -705,7 +745,7 @@ export class ChatRowStore {
 
   /// Falls `sid` to v1 for a reason the page found itself (an `open` the host refused).
   fall(sid: string, code: string): void {
-    this.sids.delete(sid);
+    this.close(sid);
     this.onFall({ sid, code });
   }
 
@@ -729,23 +769,28 @@ export class ChatRowStore {
       // A change for a sid the page does not hold is dropped unread.
       if (!rows) continue;
       if (change.kind === "chatError" && change.method === "sub" && change.code !== "not_ready") {
-        this.sids.delete(sid);
+        this.close(sid);
         touched.delete(rows);
         this.onFall({ sid, code: change.code });
         continue;
       }
-      rows.apply(change);
+      rows.apply(change, part);
       touched.add(rows);
     }
   }
 
   /// Tells each sid `part` changed, once, with its new snapshot.
   commit(part: StorePart): void {
-    if (!part.touched.size) return;
+    if (!part.touched.size && !part.pages.size) return;
     const touched = [...part.touched];
     part.touched.clear();
     // A sid closed between a part and the commit (a batch spans slices) tells no one.
-    for (const rows of touched) if (this.sids.get(rows.sid) === rows) this.notify(rows);
+    try {
+      for (const rows of touched) if (this.sids.get(rows.sid) === rows) this.notify(rows);
+    } finally {
+      for (const rows of part.pages) rows.finishPage();
+      part.pages.clear();
+    }
   }
 
   private notify(rows: SidRows): void {

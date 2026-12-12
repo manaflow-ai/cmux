@@ -124,17 +124,33 @@ export class ChatRowsHost {
     side: "before" | "after",
     options: { from?: number; fold?: number; maxBytes?: number } = {},
   ): boolean {
+    return this.askPage(sid, side, options) !== undefined;
+  }
+
+  /// Read-ahead learns from when rows publish, and can ask again from the newly published edge.
+  async pageBefore(sid: string): Promise<void> {
+    const pending = this.store.pageRequest(sid);
+    if (pending?.side === "before") return pending.done;
+    if (pending) {
+      await pending.done;
+      return this.pageBefore(sid);
+    }
+    if (this.store.snapshot(sid)?.hasBefore) return this.askPage(sid, "before", {})?.done;
+  }
+
+  private askPage(sid: string, side: "before" | "after", options: { from?: number; fold?: number; maxBytes?: number }) {
     const rowId = options.from ?? this.store.edge(sid, side);
-    if (rowId === null || this.store.pageOut(sid)) return false;
-    this.store.pageAsked(sid, side, rowId, options.fold);
+    if (rowId === null) return;
+    const ask = this.store.pageAsked(sid, side, rowId, options.fold);
+    if (!ask) return;
     const params: Record<string, unknown> = { sid, [side]: rowId };
     if (options.fold !== undefined) params.fold = options.fold;
     if (options.maxBytes !== undefined) params.maxBytes = options.maxBytes;
     this.post("chat.rows.page", params).catch(() => {
       // Refused (`chat.rows.busy`, or the sub is gone): the ask is not out.
-      this.store.applyBatch([{ kind: "chatError", sid, method: "page", code: "refused" }]);
+      this.store.pageRefused(sid, ask);
     });
-    return true;
+    return ask;
   }
 
   /// Reads a range of a row's body or a waiting prompt's text under an id the page names; the

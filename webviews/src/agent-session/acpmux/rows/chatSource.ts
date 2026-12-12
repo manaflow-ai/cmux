@@ -237,10 +237,10 @@ export class ChatSource {
     return drawing.kept.view;
   }
 
-  /// Asks for the page before the rows held: false when there is none to ask or one is out.
-  page(chat: string): boolean {
+  /// Reads the page before the rows held and settles once the new snapshot is published.
+  page(chat: string): Promise<void> {
     const shown = this.shown;
-    return shown?.chat === chat && shown.view !== undefined && this.host.page(shown.sid, "before");
+    return shown?.chat === chat && shown.view !== undefined ? this.host.pageBefore(shown.sid) : Promise.resolve();
   }
 
   /// Opens one closed row-store fold after its disclosure is clicked.
