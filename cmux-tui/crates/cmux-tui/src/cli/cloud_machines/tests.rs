@@ -8,7 +8,8 @@ const LOCAL: &str = "machine_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 /// `read` then `apply`, as `machine list` runs them (`machine_list_reads`).
 fn merge(global: &GlobalArgs, result: Value) -> Value {
-    match read(global) {
+    // No daemon copy: these tests are the app's read. The daemon's has its own below.
+    match read_with(global, |_| None) {
         Some(cloud) => apply(global, result, cloud),
         None => result,
     }
@@ -181,4 +182,99 @@ fn an_app_that_trickles_its_reply_costs_machine_list_at_most_the_deadline() {
     let waited = started.elapsed();
     assert_eq!(merged, json!([local_row()]));
     assert!(waited < CLOUD_READ_TIMEOUT * 2, "machine list waited {waited:?}");
+}
+
+/// The daemon's `apps-run cmux/cloud cloud.machine.watch` answer with a listed copy.
+fn daemon_answer(listed: bool) -> Value {
+    json!({"id": "cloud-machines-1", "ok": true, "data": {"revision": 4, "listed": listed,
+    "machines": [
+        {"id": "vm-brave-otter", "name": "brave-otter", "status": "running"},
+        {"id": "vm-calm-heron", "name": null, "status": "paused"},
+    ]}})
+}
+
+#[test]
+fn with_the_app_closed_the_daemons_copy_lists_the_cloud_machines() {
+    // A named app socket that nothing listens on: the app is closed.
+    let dir = cmux_unix_socket::short_test_dir("cmux-cloud");
+    let global = global_for(dir.path().join("missing.sock"));
+    let read = read_with(&global, |_| daemon_rows(&daemon_answer(true)));
+    let merged = apply(&global, json!([local_row()]), read.expect("a read").expect("rows"));
+    let rows = merged.as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{merged}");
+    assert_eq!(rows[1]["id"], "vm-brave-otter");
+    assert_eq!(rows[1]["name"], "brave-otter");
+    assert_eq!(rows[1]["status"], "running");
+    assert_eq!(rows[1]["kind"], "cloud");
+    // Only the app knows a machine's daemon link.
+    assert_eq!(rows[1]["daemon"], "unknown");
+    assert_eq!(rows[1]["connectable"], false);
+    assert_eq!(rows[2]["name"], "vm-calm-heron", "a machine with no name is listed by its id");
+    assert_eq!(rows[2]["status"], "paused");
+}
+
+#[test]
+fn a_daemon_copy_no_listing_filled_is_not_a_list() {
+    assert_eq!(daemon_rows(&daemon_answer(false)), None);
+    assert_eq!(daemon_rows(&json!({"ok": false, "error_code": "apps.not_installed"})), None);
+    assert_eq!(daemon_rows(&json!({"ok": true, "data": {"revision": 0}})), None);
+    // So with the app closed too, the note still says why the machines are missing.
+    let dir = cmux_unix_socket::short_test_dir("cmux-cloud");
+    let global = global_for(dir.path().join("missing.sock"));
+    let read = read_with(&global, |_| daemon_rows(&daemon_answer(false)));
+    assert!(matches!(read, Some(Err(_))), "{read:?}");
+}
+
+#[test]
+fn an_app_that_answers_is_never_second_guessed_from_the_daemon() {
+    let refusal = json!({"ok": false, "error": {"code": "policy.disabled",
+                                                "message": "Cloud is turned off"}});
+    let dir = cmux_unix_socket::short_test_dir("cmux-cloud");
+    let socket = dir.path().join("app.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let app = std::thread::spawn(move || {
+        // The reachability connect, then the read itself.
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut writer = stream;
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() == 0 {
+                continue;
+            }
+            let request: Value = serde_json::from_str(&line).unwrap();
+            let mut reply = refusal.clone();
+            reply["id"] = request["id"].clone();
+            writeln!(writer, "{reply}").unwrap();
+        }
+    });
+    let read = read_with(&global_for(socket), |_| panic!("the daemon is not asked"));
+    assert_eq!(read, Some(Err("Cloud is turned off".to_owned())));
+    app.join().unwrap();
+}
+
+#[test]
+fn the_daemon_copy_is_one_apps_run_read_of_the_watch_op() {
+    let dir = cmux_unix_socket::short_test_dir("cmux-cloud");
+    let socket = dir.path().join("daemon.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let daemon = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut writer = stream;
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        // An event line of another id first: skipped.
+        writeln!(writer, "{}", json!({"id": "other", "ok": true})).unwrap();
+        writeln!(writer, "{}", daemon_answer(true)).unwrap();
+        request
+    });
+    let answer = daemon_reply(&socket).expect("an answer");
+    let request = daemon.join().unwrap();
+    assert_eq!(request["cmd"], "apps-run");
+    assert_eq!(request["app"], "cmux/cloud");
+    assert_eq!(request["op"], "cloud.machine.watch");
+    assert!(request.get("idempotency_key").is_none(), "a read carries no key");
+    assert_eq!(daemon_rows(&answer).map(|rows| rows.len()), Some(2));
 }
