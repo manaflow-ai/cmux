@@ -37,7 +37,8 @@
 # peer-token=HEX (64 hex) runs the pair with no ssh between the Macs (fleet Macs hold no key to each other) as
 #             the two halves of one `--pair KEY` job, as screen-stream-eval.sh stage-table= does: the viewing
 #             Mac's step (role=viewer) serves `screen-share-vs.py peer-serve` on its LAN address, port 4181, and
-#             this one drives it with --via peer, so it needs partner-ip= (the viewer's LAN address):
+#             this one drives it with --via peer, so it needs partner-ip= (the viewer's LAN address, or up to 4
+#             comma-separated: the host tries each and keeps the first that answers):
 #   cmux-ci run ... --label screen-eval-granted --pair KEY --target-worker HOST_MAC --pin-strict --arg=mode=run --arg=partner=VIEWER_MAC \
 #     --arg=partner-ip=VIEWER_IP --arg=peer-token=$token [the run args]
 #   cmux-ci run ... --label screen-eval-granted --pair KEY --target-worker VIEWER_MAC --pin-strict --arg=role=viewer --arg=peer-token=$token \
@@ -174,7 +175,19 @@ fi
 # partner_short, and the ssh tries add .local only to a name without it.
 [[ "$partner" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "screen-share-vs-pair.sh: partner= is a fleet Mac name" >&2; exit 2; }
 partner_short=${partner%.local}
-[[ -z "$partner_ip" || "$partner_ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "partner-ip= is an IPv4 address" >&2; exit 2; }
+# partner-ip=A[,B...]: the viewer's LAN addresses, at most 4. A Mac can hold several on one LAN, and the viewer
+# half serves on only one of them (en0's or en1's), so the host tries each and keeps the first that answers
+# (2026-12-12: the workflow sent the first of a viewer's two addresses while peer-serve bound the other, and the
+# host dialed "Connection refused" until it gave up). partner_ip is the first until one answers, then that one.
+partner_ips=()
+if [[ -n "$partner_ip" ]]; then
+  IFS=, read -r -a partner_ips <<<"$partner_ip"
+  [[ "${#partner_ips[@]}" -le 4 && "$partner_ip" != *, ]] || { echo "partner-ip= is 1 to 4 comma-separated IPv4 addresses" >&2; exit 2; }
+  for ip in "${partner_ips[@]}"; do
+    [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "partner-ip= is 1 to 4 comma-separated IPv4 addresses" >&2; exit 2; }
+  done
+  partner_ip="${partner_ips[0]}"
+fi
 [[ "$loss" =~ ^[0-9]{1,2}([.][0-9]{1,3})?$ ]] || { echo "loss= is a percentage below 100" >&2; exit 2; }
 [[ "$fps_trials" =~ ^[0-9]{1,2}$ && "$trials" =~ ^[0-9]{1,3}$ && "$samples" =~ ^[0-9]{1,3}$ ]] \
   || { echo "fps-trials=, trials= and samples= are counts" >&2; exit 2; }
@@ -421,26 +434,25 @@ if [[ -n "$peer_token" && "$source" == screen ]]; then
 fi
 if [[ -n "$peer_token" ]]; then
   # The viewer half starts with its step: wait for its server up to 30 min (it may queue behind the host's).
-  url="http://$partner_ip:$peer_port"
+  # partner-ip= may name several of the viewer's addresses; every round tries each, and the first that answers
+  # with the viewer's hostname is partner_ip from here on (--peer-lan-ip, viewer_ip).
   # The step's own sockets to the LAN get EHOSTUNREACH where macOS Local Network privacy denies this step's
   # python (2026-11-29: the host half "SSVP peer ... [Errno 65] No route to host" while its viewer served, and
   # the same host's launcher-held rig reached the LAN). With the rig up, every /run and /done goes through its
-  # peer_relay child on 127.0.0.1, which dials the viewer with the launcher's Local Network grant.
-  if [[ -n "$rig_pid" ]]; then
-    relay=$(python3 -I "$vs" rig-call --root "$rig_root" "{\"cmd\": \"peer_relay\", \"to\": \"$url\"}" 2>&1)
-    echo "SSVP relay ${relay:0:300}" | tee -a "$work/probe.txt"
+  # peer_relay child on 127.0.0.1, which dials the viewer with the launcher's Local Network grant. The rig holds
+  # one relay at a time, so with several candidates each try points it at that candidate first.
+  relay_to="" url="" got=""
+  peer_relay_for() {  # $1 the viewer's peer-serve URL: point the rig's relay at it; sets url, or returns 1
+    if [[ "$relay_to" == "$1" ]]; then return 0; fi
+    relay=$(python3 -I "$vs" rig-call --root "$rig_root" "{\"cmd\": \"peer_relay\", \"to\": \"$1\"}" 2>&1)
+    echo "SSVP relay $1 ${relay:0:300}" >>"$work/probe.txt"
     relay_port=$(printf '%s' "$relay" | python3 -I -c 'import json, sys; r = json.load(sys.stdin); print(r["port"] if r.get("ok") else "")' 2>/dev/null)
-    [[ "$relay_port" =~ ^[0-9]+$ ]] || { echo "SSVP no peer relay from the rig" | tee -a "$work/probe.txt"; pack; exit 3; }
-    url="http://127.0.0.1:$relay_port"
-  fi
-  # Each try's last line names its error (`URLError ... [Errno 65] No route to host` is macOS Local Network
-  # privacy refusing this step the LAN; a refused or timed-out connect is a viewer not up yet).
-  echo "SSVP tcp $partner_ip:22 $(tcp_check "$partner_ip" 22) (this step's own socket)" | tee -a "$work/probe.txt"
-  echo "SSVP route $(route -n get "$partner_ip" 2>&1 | awk '/gateway|interface/ {printf "%s ", $0}' | tr -s ' ')" \
-    | tee -a "$work/probe.txt"
-  unreach=0
-  for _ in $(seq 1 360); do
-    got=$(python3 -I - "$url" "$work/peer-token" <<'PY' 2>&1 | tail -1
+    relay_to=""
+    [[ "$relay_port" =~ ^[0-9]+$ ]] || return 1
+    relay_to="$1" url="http://127.0.0.1:$relay_port"
+  }
+  peer_try() {  # $1 URL: the last line of one POST /run hostname -s (the hostname, or the try's error)
+    python3 -I - "$1" "$work/peer-token" <<'PY' 2>&1 | tail -1
 import json, sys, urllib.error, urllib.request
 token = open(sys.argv[2]).read().strip()
 req = urllib.request.Request(sys.argv[1] + "/run", method="POST", headers={"X-Eval-Token": token},
@@ -451,18 +463,52 @@ except urllib.error.HTTPError as e:  # the relay's 502 carries the dial's own er
     sys.exit("HTTP %s %s" % (e.code, e.read().decode(errors="replace")[-300:]))
 print(res["out"].strip() if res.get("rc") == 0 else "rc=%s" % res.get("rc"))
 PY
-    )
-    [[ "$got" == "$partner_short"* ]] && break
-    # EHOSTUNREACH a minute running is not a viewer still queued: the dial itself is refused, every try alike.
-    if [[ "$got" == *"Errno 65"* ]]; then unreach=$((unreach + 1)); else unreach=0; fi
+  }
+  # Each try's last line names its error (`URLError ... [Errno 65] No route to host` is macOS Local Network
+  # privacy refusing this step the LAN; a refused or timed-out connect is a viewer not up yet, or an address
+  # of the viewer's that its peer-serve does not listen on).
+  for ip in "${partner_ips[@]}"; do
+    echo "SSVP tcp $ip:22 $(tcp_check "$ip" 22) (this step's own socket)" | tee -a "$work/probe.txt"
+    echo "SSVP route $ip $(route -n get "$ip" 2>&1 | awk '/gateway|interface/ {printf "%s ", $0}' | tr -s ' ')" \
+      | tee -a "$work/probe.txt"
+  done
+  unreach=0 found="" last_got=()
+  for _ in $(seq 1 360); do
+    round_unreach=1 relayed=0
+    for i in "${!partner_ips[@]}"; do
+      ip="${partner_ips[$i]}"
+      direct="http://$ip:$peer_port"
+      if [[ -n "$rig_pid" ]]; then
+        if ! peer_relay_for "$direct"; then last_got[$i]="no peer relay from the rig"; round_unreach=0; continue; fi
+        relayed=1
+      else
+        url="$direct"
+      fi
+      got=$(peer_try "$url")
+      last_got[$i]="$got"
+      if [[ "$got" == "$partner_short"* ]]; then found="$ip"; break 2; fi
+      [[ "$got" == *"Errno 65"* ]] || round_unreach=0
+    done
+    if [[ -n "$rig_pid" && "$relayed" == 0 ]]; then
+      echo "SSVP no peer relay from the rig" | tee -a "$work/probe.txt"; pack; exit 3
+    fi
+    # EHOSTUNREACH a minute running on every candidate is not a viewer still queued: the dial itself is refused.
+    if [[ "$round_unreach" == 1 ]]; then unreach=$((unreach + 1)); else unreach=0; fi
     [[ "$unreach" -ge 12 ]] && break
     sleep 5
   done
-  echo "SSVP peer $url out=${got:0:300}" | tee -a "$work/probe.txt"
-  [[ "$got" == "$partner_short"* ]] && target="$partner" viewer_url="$url" \
-    via_args=(--via peer --peer-url "$url" --peer-token-file "$work/peer-token" --peer-lan-ip "$partner_ip")
+  for i in "${!partner_ips[@]}"; do
+    last="${last_got[$i]:-(not tried)}"
+    echo "SSVP peer http://${partner_ips[$i]}:$peer_port out=${last:0:300}" | tee -a "$work/probe.txt"
+  done
+  if [[ -n "$found" ]]; then
+    partner_ip="$found"
+    echo "SSVP peer answered on $partner_ip via $url" | tee -a "$work/probe.txt"
+    target="$partner" viewer_url="$url" \
+      via_args=(--via peer --peer-url "$url" --peer-token-file "$work/peer-token" --peer-lan-ip "$partner_ip")
+  fi
 fi
-[[ -n "$peer_token" || "$partner" == self ]] || for t in "$partner_short" "$partner_short.local" ${partner_ip:+"$partner_ip"}; do
+[[ -n "$peer_token" || "$partner" == self ]] || for t in "$partner_short" "$partner_short.local" ${partner_ips[@]+"${partner_ips[@]}"}; do
   got=$(ssh -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new "$t" 'hostname -s' 2>&1 | tail -1)
   rc=$?
   echo "SSVP ssh $t rc=$rc out=${got:0:160}" | tee -a "$work/probe.txt"
