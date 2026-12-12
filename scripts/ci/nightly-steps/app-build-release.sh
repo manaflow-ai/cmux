@@ -68,9 +68,18 @@ if [[ -n "$SWIFT_IMPORT_FLAGS" ]]; then
   [[ "$SWIFT_IMPORT_FLAGS" =~ ^(-DCMUX_NO_[A-Z_]+ ?)+$ ]] || { echo "unexpected import flags: $SWIFT_IMPORT_FLAGS" >&2; exit 1; }
   swift_defines="$SWIFT_IMPORT_FLAGS"
 fi
+enable_blocking_checks=0
 if [[ "${BUILD_TRACK:-}" == nightly-next ]]; then
-  # cmux NEXT Nightly carries the main-thread blocking detector, record only
-  # (scripts/cmux-next/lib/nightly-swift-defines.sh, plans/cmux-next/threading-model.md).
+  enable_blocking_checks=1
+elif [[ "${BUILD_TRACK:-}" == rc ]]; then
+  if [[ -n "${RC_ARM64_REUSE_DIR:-}" ]] || grep -q 'isEnabledForReleaseChecks' Packages/macOS/CmuxNext/Sources/CmuxNextCompat/Threading/BlockingViolationTable.swift 2>/dev/null; then
+    enable_blocking_checks=1
+  fi
+fi
+if [[ "$enable_blocking_checks" == 1 ]]; then
+  # cmux NEXT Nightly and RC compile with the main-thread blocking detector so both tracks produce
+  # identical arm64 binaries (scripts/cmux-next/lib/nightly-swift-defines.sh, plans/cmux-next/threading-model.md);
+  # BlockingViolationTable gates runtime activation on bundle identity so RC stays quiet.
   # shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh
   source scripts/cmux-next/lib/nightly-swift-defines.sh
   swift_defines="${swift_defines:+$swift_defines }$CMUX_NIGHTLY_NEXT_SWIFT_DEFINES"
@@ -120,9 +129,18 @@ if [[ ("${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc) && "${CMU
   while IFS= read -r setting; do size_opt_args+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
 fi
 notary_test_flags=(${size_opt_args[@]+"${size_opt_args[@]}"} ${live_code_args[@]+"${live_code_args[@]}"} "${notary_test_flags[@]}")
+rc_arm64_reuse=0
 if [[ "$NIGHTLY_COMPILE_ARCHS" == "arm64" ]]; then
   archs="arm64"
   only_active="YES"
+elif [[ "${BUILD_TRACK:-}" == rc && -n "${RC_ARM64_REUSE_DIR:-}" && -f "${RC_ARM64_REUSE_DIR}/cmux.app/Contents/MacOS/cmux" ]]; then
+  # Packaging-only RC reuse: nightly-next already compiled an identical-input arm64 cmux.app.
+  # Compile only the x86_64 slice here, then lipo-merge with the reused arm64 bundle before
+  # finish_host_build (falling back to a full universal build if the merge hits any mismatch).
+  rc_arm64_reuse=1
+  archs="x86_64"
+  only_active="NO"
+  echo "::notice title=RC arm64 reuse::compiling x86_64 only and lipo-merging reused arm64 cmux.app from $RC_ARM64_REUSE_DIR"
 else
   archs="arm64 x86_64"
   only_active="NO"
@@ -244,7 +262,11 @@ if ! spm_artifact_preflight 2>&1 | tee "$spm_preflight_log" >&2; then
   spm_artifact_preflight >&2
 fi
 rm -f "$spm_preflight_log"
-nightly_phase "package preflight (xcodebuild -resolvePackageDependencies)"
+# shellcheck source=scripts/ci/lib/compile-output-cache.sh
+source scripts/ci/lib/compile-output-cache.sh
+if declare -F nightly_phase >/dev/null 2>&1; then
+  nightly_phase "package preflight (xcodebuild -resolvePackageDependencies)"
+fi
 # run_release_build 0: the fleet cache; 1: Xcode's local cache; 2: no compilation cache at all.
 run_release_build() (
   local disable_fleet_cache="${1:-0}"
@@ -258,6 +280,7 @@ run_release_build() (
     settings=("${local_cache_settings[@]}")
   fi
   cd "$build_root"
+  cmux_compile_cache_run root-nightly "$PWD" "$derived_data/Build/Products/Release" cmux.app -- \
   python3 scripts/ci/run-with-helper-prebuild.py \
     --derived-data "$derived_data" --configuration Release --archs "$archs" \
     --log "$RUNNER_TEMP/helper-prebuild.log" -- \
@@ -284,6 +307,36 @@ summarize_release_build() {
 # The host root's products go to this workspace while the lock is still held.
 finish_host_build() {
   [[ -z "$host_root" ]] || python3 scripts/ci/nightly_build_state.py finish-host "$host_root"
+}
+# When RC compiled x86_64 only against a reused arm64 cmux.app, lipo-merge the two into a
+# universal bundle in $derived_data/Build/Products/Release while the host lock is still held.
+# Any unexpected mismatch falls back cleanly to a full universal build.
+finalize_release_products() {
+  if [[ "$rc_arm64_reuse" == 1 ]]; then
+    local x86_products="$derived_data/Build/Products/Release"
+    if [[ "$x86_products" != /* ]]; then
+      x86_products="$build_root/$x86_products"
+    fi
+    if python3 scripts/ci/lipo_merge_app_bundles.py \
+        --arm64-products "$RC_ARM64_REUSE_DIR" \
+        --x86-64-products "$x86_products"; then
+      nightly_phase "lipo merge arm64 + x86_64"
+    else
+      echo "::warning title=RC arm64 reuse fallback::lipo merge with reused arm64 app failed; falling back to a full universal build"
+      rm -rf "$x86_products/cmux.app"
+      rc_arm64_reuse=0
+      archs="arm64 x86_64"
+      only_active="NO"
+      set +e
+      run_release_build 0 2>&1 | tee "$RUNNER_TEMP/nightly-release-build-universal-fallback.log"
+      local fallback_status=${PIPESTATUS[0]}
+      nightly_phase "universal fallback xcodebuild (status $fallback_status)"
+      set -e
+      [[ "$fallback_status" -eq 0 ]] || { fail_host_build "$fallback_status"; exit "$fallback_status"; }
+      summarize_release_build "$RUNNER_TEMP/nightly-release-build-universal-fallback.log" "$build_cache"
+    fi
+  fi
+  finish_host_build
 }
 # A build xcodebuild ended with a failure (status 65) lets the next one build on what it finished, once
 # (nightly_build_state.py fail_host); any other status leaves the build unfinished, so the next one is clean.
@@ -353,10 +406,10 @@ if [[ -n "$release_retry" ]]; then
   fi
   [[ "$retry_status" -eq 0 ]] || { fail_host_build "$retry_status"; exit "$retry_status"; }
   summarize_release_build "$RUNNER_TEMP/nightly-release-build-retry.log" "$([[ $build_cache == fleet ]] && echo fallback || echo "$build_cache")"
-  finish_host_build
+  finalize_release_products
 elif [[ "$release_status" -eq 0 ]]; then
   summarize_release_build "$RUNNER_TEMP/nightly-release-build.log" "$build_cache"
-  finish_host_build
+  finalize_release_products
 else
   fail_host_build "$release_status"
   exit "$release_status"
