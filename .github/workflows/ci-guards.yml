@@ -825,6 +825,7 @@ jobs:
         run: |
           bash tests/test_ci_fleet_compilation_cache.sh
           python3 tests/test_ci_fleet_compilation_cache.py
+          python3 tests/test_ci_compile_output_cache.py
 
       - name: Validate the VM runner guest Bun cache marker check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -894,6 +895,10 @@ jobs:
       - name: Validate reload relinks preserve caller output
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_reload_relink_keeps_output.py
+
+      - name: Validate Linux-listed Swift packages import outside their #if gates
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: python3 tests/test_swift_linux_gated_imports.py
 
       - name: Validate reload's /tmp compat link never fails a built reload
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -3436,7 +3441,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_never_blacksmith.py
 
-      - name: Validate light nightly gates stay off cmux-need-xl
+      - name: Validate light nightly gates stay off the reserved XL label
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_light_jobs_not_xl.py
 

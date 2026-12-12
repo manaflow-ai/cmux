@@ -1533,6 +1533,7 @@ jobs:
             Packages/macOS/CmuxNext/Sources
             scripts/cmux-next/check-objc-selectors.py
             scripts/cmux-next/objc-selector-table.json
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Probe the keys the table lacks
@@ -1546,7 +1547,7 @@ jobs:
         with:
           name: objc-probe
           path: ${{ runner.temp }}/objc-probe/answers.json
-          retention-days: 3  # retention-class: report
+          retention-days: 1  # retention-class: handoff
 
   autofix:
     name: autofix feat-cmux-next
