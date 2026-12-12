@@ -52,17 +52,78 @@ def expand_step_aliases(source: str) -> str:
 text = expand_step_aliases(text)
 
 
-def expand_checkout_aliases(source: str) -> str:
-    """Expand checkout action and ref aliases for the text checks below."""
-    key = r"^([ ]+(?:- )?(?:uses|ref): )"
-    anchored = re.compile(key + r"&([\w-]+) (.+)$", re.MULTILINE)
-    alias = re.compile(key + r"\*([\w-]+)[ \t]*$", re.MULTILINE)
-    values = {match[2]: match[3] for match in anchored.finditer(source)}
-    source = anchored.sub(lambda match: match[1] + match[3], source)
-    return alias.sub(lambda match: match[1] + values.get(match[2], "*" + match[2]), source)
+def expand_key_aliases(source: str) -> str:
+    """Resolve `key: &name` anchors and `key: *name` aliases as YAML (and so GitHub) does, so every
+    checkout's `ref:` is read as the value it runs with. A scalar anchor (`ref: &tui-build-sha-ref ${{ ... }}`,
+    #25948) loses its `&name` marker and each `ref: *tui-build-sha-ref` becomes that value; a mapping anchor
+    (`with: &build-ref-no-submodules` and its deeper block) is written out under each `with: *name`, re-indented,
+    with the aliases inside it already resolved. An alias of a name not anchored above it is left as written."""
+    key_anchor = re.compile(r"^( *)((?:- )?[A-Za-z0-9_.-]+): &([A-Za-z0-9_-]+)(?: (.*))?$")
+    key_alias = re.compile(r"^( *)((?:- )?[A-Za-z0-9_.-]+): \*([A-Za-z0-9_-]+)\s*$")
+    anchors: dict[str, tuple["str | None", "str | list[str]"]] = {}
+    open_blocks: list[tuple[str, str, int, int]] = []  # (name, header, key column, out index of its body)
+    out: list[str] = []
+    # An alias inside a flow collection (`env: {KEY: *zig-key}`) stays an alias, so its anchor keeps its marker
+    # there; only block aliases (`key: *name`, a whole value) are written out.
+    flow_names = {name for line in source.split("\n") if not key_alias.match(line) and not re.match(r"^ *- \*", line)
+                  for name in re.findall(r"(?<![\w&*])\*([A-Za-z0-9_-]+)", line.split(" #")[0])}
+
+    def close(upto_indent: int) -> None:
+        # A block ends at the first non-blank line indented no deeper than its key.
+        while open_blocks and open_blocks[-1][2] >= upto_indent:
+            name, header, base, start = open_blocks.pop()
+            end = len(out)
+            while end > start and not out[end - 1].strip():
+                end -= 1
+            anchors[name] = (header, [line[base:] if line.strip() else "" for line in out[start:end]])
+
+    for line in source.split("\n"):
+        if line.strip():
+            close(len(line) - len(line.lstrip(" ")))
+        anchor = key_anchor.match(line)
+        if anchor:
+            indent, key, name, value = anchor.groups()
+            value = (value or "").rstrip()
+            if value and not re.fullmatch(r"[|>][-+]?", value):
+                anchors[name] = (None, value)
+                out.append(f"{indent}{key}: &{name} {value}" if name in flow_names else f"{indent}{key}: {value}")
+            else:
+                # A mapping, or a `|`/`>` block scalar: its body is the deeper lines below.
+                out.append(f"{indent}{key}:" + (f" {value}" if value else ""))
+                open_blocks.append((name, value, len(indent) + (2 if key.startswith("- ") else 0), len(out)))
+            continue
+        alias = key_alias.match(line)
+        if alias and alias.group(3) in anchors:
+            indent, key, name = alias.groups()
+            header, value = anchors[name]
+            if header is None:
+                out.append(f"{indent}{key}: {value}")
+            else:
+                base = indent + ("  " if key.startswith("- ") else "")
+                out.append(f"{indent}{key}:" + (f" {header}" if header else ""))
+                # A copy carries no anchors of its own (YAML anchors name one node; an alias copies its value).
+                out.extend(re.sub(r"^( *(?:- )?(?:[A-Za-z0-9_.-]+: )?)&[A-Za-z0-9_-]+(?: |$)", r"\1", f"{base}{body}").rstrip()
+                           if body else "" for body in value)
+            continue
+        out.append(line)
+    close(-1)
+    return "\n".join(out)
 
 
-text = expand_checkout_aliases(text)
+text = expand_key_aliases(text)
+_raw = (ROOT / ".github/workflows/nightly.yml").read_text()
+check(yaml.safe_load(expand_key_aliases(_raw)) == yaml.safe_load(_raw),
+      "nightly.yml with its anchors written out must load as the same workflow")
+# Self-checks: the expansion reads aliases as YAML does.
+_sample = ("    steps:\n      - uses: actions/checkout@x\n        with: &pinned\n          ref: &build-ref ${{ b }}\n"
+           "          submodules: false\n      - uses: actions/checkout@x\n        with: *pinned\n"
+           "      - uses: actions/checkout@x\n        with:\n          ref: *build-ref\n"
+           "      - run: &script |\n          echo one\n\n          echo two\n      - run: *script\n")
+_expanded = expand_key_aliases(_sample)
+check(yaml.safe_load(_expanded) == yaml.safe_load(_sample) and not re.search(r"[&*][a-z]", _expanded),
+      f"expand_key_aliases must write out scalar and mapping aliases as YAML reads them:\n{_expanded}")
+check(re.findall(r"^\s+ref: (.*)$", _expanded, re.MULTILINE) == ["${{ b }}"] * 3,
+      "every aliased checkout ref must read as its anchored value")
 # The job block: from its key to the next job key (two-space indent), no YAML module needed.
 match = re.search(r"^  resolve-nightly-cmux-tui-client:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)", text, re.MULTILINE | re.DOTALL)
 job = match.group(1) if match else ""
@@ -133,10 +194,11 @@ workflow_sha = "${{ github.sha }}"
 matrix_tools = {
     ".gitmodules", "scripts/ci/macos_matrix_gate.py", "scripts/ci/github_refusal.py",
     "scripts/ci/nightly-steps/macos-matrix-gate.sh", "scripts/ci/nightly-steps/toolchain-verify.sh",
-    "scripts/ci/lib/signing-runtime-guard.sh", "scripts/fuzz/macos-matrix", "rust-toolchain.toml",
+    "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",
+    "scripts/fuzz/macos-matrix", "rust-toolchain.toml",
     "**/rust-toolchain.toml", ".node-version", ".node-version-22",
-    "scripts/ci/deadline_http.py", "scripts/ci/gh_http.py",
 }
+# Each job's tooling checkouts, in order, with the exact sparse paths of each.
 admission_tools = {"scripts/ci", ".github/scripts/nightly"}
 reel_tools = {"scripts", ".github/actions/pr-media-publish"}
 tool_checkouts = {
@@ -165,7 +227,7 @@ for name, expected_paths in tool_checkouts.items():
             ref = "${{ needs.published-build.outputs.resolve_build_sha }}"
         check(checkout.get("ref") == ref, f"{name} must pin its tooling checkout to {ref}")
         sparse = checkout.get("sparse-checkout", checkout.get("sparse", ""))
-        check(set(sparse.split()) == sparse_paths, f"{name} must check out its expected tooling paths")
+        check(set(sparse.split()) == sparse_paths, f"{name} must check out its expected tooling paths: {sorted(sparse_paths)}")
 exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-variant","republish-nightly-next", "attest-nightly-remote-daemon", "decide", "runner-preflight", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
           "find-nightly-next-recovery", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
           "sign-nightly-identity-legacy", "verify-nightly-identity-legacy", "verify-nightly-identity-legacy-pool",
@@ -315,6 +377,13 @@ for name in shipping:
                 check("path: .nightly-signing-control" in control.group(0),
                       "signing controls must not replace the original source checkout")
             body = body.replace(control.group(0), "")
+    # The fleet signer shadow (RFD 0265) signs a copy beside the real signer and ships nothing: its `ref` input
+    # names the workflow commit for its own submit script and entitlements. It stays continue-on-error, so it
+    # can never gate or replace what ships; any other step's ref still has to be the resolved build commit.
+    for shadow in re.findall(r"^      - name: [^\n]*\n(?:        [^\n]*\n)*?        uses: \./\.github/actions/nightly-sign-shadow\n"
+                             r"(?:        [^\n]*\n)*", body, re.MULTILINE):
+        if "continue-on-error: true" in shadow and re.search(r"^          ref: \$\{\{ github\.sha \}\}$", shadow, re.MULTILINE):
+            body = body.replace(shadow, "")
     for ref in re.findall(r"^\s+ref: (.*)$", body, re.MULTILINE):
         check(ref.strip() in allowed, f"{name} checks out {ref.strip()}, not the resolved build commit")
     # hq#26225's app-input manifest step reads the tip only to compare: app_build_manifest.py writes nothing unless
