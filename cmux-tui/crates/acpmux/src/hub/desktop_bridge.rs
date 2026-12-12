@@ -220,6 +220,15 @@ impl Hub {
             for (app, seen) in APPS.iter().copied().zip(seen.iter_mut()) {
                 pending |= h.scan_desktop_app(app, &homes, seen).await;
             }
+            since_revive = since_revive.saturating_add(1);
+            if since_revive >= super::live_chat::REVIVE_EVERY_SCANS {
+                let claude = homes.claude.clone();
+                let live = tokio::task::spawn_blocking(move || crate::claude_peers::live(&claude))
+                    .await
+                    .unwrap_or_default();
+                h.revive_live_chats(&live);
+                since_revive = 0;
+            }
             drop(h);
             if !pending {
                 retry = SCAN;
