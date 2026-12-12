@@ -3435,6 +3435,14 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_step_coverage.py
 
+      # .github/nightly-publish-gates.json: a new nightly publish gate lands advisory and blocks only after 10 green
+      # real nightly-next runs, counted by scripts/ci/nightly_gate_record.py (the hourly nightly-next watchdog).
+      - name: Validate nightly publish gates land advisory until their record holds
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: |
+          python3 tests/test_nightly_publish_gates.py
+          python3 tests/test_nightly_gate_record.py
+
       - name: Dry-run the nightly's tested-DMG gate for the old feed
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: bash tests/test_nightly_next_legacy_tested_digest.sh

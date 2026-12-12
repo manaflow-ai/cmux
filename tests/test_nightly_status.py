@@ -85,6 +85,42 @@ class NotifyTest(unittest.TestCase):
         # A publication clears the record: the same cause after a new build is news again.
         self.assertTrue(ns.notify(self.status(4.0, published="d" * 40), state, 3, send, run).startswith("sent"))
 
+    def test_stale_with_no_failed_run_and_none_running_is_a_stalled_cause(self) -> None:
+        """Nothing failed and nothing runs, yet feat-cmux-next is hours ahead: nobody asked for a build. Before, the
+        watchdog said nothing in this case ("no failed run to name yet") however long it lasted."""
+        state = Path(self.enterContext(tempfile.TemporaryDirectory())) / "s.json"
+        sent = []
+        run = lambda argv, check=False: sent.append(argv)  # noqa: E731
+        s = self.status(5.0)
+        s["blocker"] = None
+        s["running"] = [{"run": "r", "sha": "e" * 12}]
+        self.assertIn("a run is on its way", ns.notify(s, state, 3, ["x", "{}"], run))
+        s["running"] = []
+        self.assertEqual(ns.notify(s, state, 3, ["x", "{}"], run), "sent stalled|" + "a" * 12)
+        self.assertIn("nothing asked for a build", sent[0][-1])
+
+    def test_github_delivery_comments_once_per_cause_on_the_incident(self) -> None:
+        """The hourly workflow's path: the marker report-nightly-failure.cjs writes, so either side says a cause once."""
+        posts: list[tuple[str, dict]] = []
+        comments: list[dict] = []
+
+        def gh(path: str):
+            if "/issues?labels=nightly-next-failure" in path:
+                return [{"number": 9}] if posts or comments else []
+            return comments if "page=1" in path else []
+
+        post = lambda path, fields: posts.append((path, fields))  # noqa: E731
+        deliver = lambda key, text: ns.github_deliver("o/r", key, text, gh, post)  # noqa: E731
+        s = self.status(4.0)
+        self.assertTrue(ns.notify(s, Path("/nonexistent"), 3, [], deliver=deliver).startswith("sent"))
+        self.assertEqual(posts[0][0], "repos/o/r/issues", "no open incident: it opens one")
+        self.assertIn("<!-- nightly-cause: pin-drift|nightly-next-one|Build nightly app (Release) -->", posts[0][1]["body"])
+        comments.append({"body": posts[0][1]["body"]})
+        self.assertIn("already said", ns.notify(s, Path("/nonexistent"), 3, [], deliver=deliver))
+        self.assertTrue(ns.notify(self.status(4.0, key="other|j|s"), Path("/nonexistent"), 3, [],
+                                  deliver=deliver).startswith("sent"))
+        self.assertEqual(posts[-1][0], "repos/o/r/issues/9/comments")
+
 
 if __name__ == "__main__":
     unittest.main()

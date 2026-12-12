@@ -103,6 +103,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_ffi_promotion.py"
 
 [[test]]
+path = "tests/test_nightly_gate_record.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_ghostty_helper_cache.py"
 lane = "linux-guard"
 

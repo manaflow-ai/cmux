@@ -10,10 +10,13 @@ first failed job and step, the cause class (scripts/ci/nightly-steps/nightly-cau
 (for an app FFI pin drift: the commit that last changed the FFI inputs; else the commits between the published build
 and the failed one) with author.
 
-notify is the staleness watchdog's Chief side: when the published build is more than --stale-hours older than the
-feat-cmux-next tip, it sends one notice per distinct cause (job, step and cause class) with --send (default
-`cmux chief -p TEXT --no-wait --from "nightly watchdog"`), and never again for the same cause; a publication clears
-the record. The CI side (report-nightly-failure.cjs) keeps one comment per distinct cause on the fix-it issue.
+notify is the staleness watchdog: when the published build is more than --stale-hours older than the feat-cmux-next
+tip, it sends one notice per distinct cause (job, step and cause class; or `stalled` when no run failed and none runs:
+nothing asked for a build) and never again for the same cause. `--send github` (the hourly
+.github/workflows/nightly-next-watchdog.yml) comments on the open nightly-next-failure incident, or opens it, with the
+same `<!-- nightly-cause: KEY -->` marker report-nightly-failure.cjs writes, so a cause is said once whichever side saw
+it first; the next publication closes the incident. Any other --send is a command that takes the text (`{}` marks
+where), with its record in --state; a publication clears the record.
 
 GitHub reads go through `gh api` (about 6 calls); nothing is written to GitHub.
 """
@@ -108,7 +111,7 @@ def git(*args: str) -> str:
     return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True).stdout.strip()
 
 
-def culprit(klass: str, published: str, failed_sha: str) -> dict:
+def culprit(klass: str, published: str, failed_sha: str, gh: Gh | None = None, repo: str = "") -> dict:
     """The commit that caused it, when the class names one: the last FFI-input change for a pin drift; else the
     first-parent range from the published build to the failed one (authors listed)."""
     if klass == FFI_DRIFT and (ROOT / "scripts/cmux-next/check-app-ffi-pin.sh").exists():
@@ -120,6 +123,13 @@ def culprit(klass: str, published: str, failed_sha: str) -> dict:
             return {"sha": sha, "short": line[0], "author": line[1], "date": line[2], "subject": line[3][:90],
                     "why": "the newest change to the app FFI inputs, whose release the build needs"}
     rows = git("log", "--first-parent", "--format=%h|%an|%cI|%s", f"{published}..{failed_sha}").splitlines()
+    if not rows and gh is not None and repo:
+        # A checkout without that history (the watchdog's sparse one): GitHub's compare (at most 250 commits).
+        try:
+            commits = gh(f"repos/{repo}/compare/{published}...{failed_sha}").get("commits") or []
+        except (subprocess.CalledProcessError, KeyError, ValueError):
+            commits = []
+        rows = [f"{c['sha'][:12]}|{(c.get('commit') or {}).get('author', {}).get('name', '?')}||" for c in commits]
     authors = sorted({r.split("|")[1] for r in rows if "|" in r})
     return {"range": f"{published[:12]}..{failed_sha[:12]}", "commits": len(rows), "authors": authors,
             "why": "the commits between the published build and the failed one"}
@@ -163,7 +173,7 @@ def status(repo: str, gh: Gh = gh_json, text: Gh = gh_text, now: datetime | None
                           "job": job["name"], "step": step,
                           "runner": job.get("runner_name") or "", "class": klass, "errors": lines,
                           "key": cause_key(job["name"], step, klass),
-                          "culprit": culprit(klass, published, run["head_sha"]) if published else {}}
+                          "culprit": culprit(klass, published, run["head_sha"], gh, repo) if published else {}}
         break
     return out
 
@@ -191,26 +201,74 @@ def render(s: dict) -> str:
     return "\n".join(lines)
 
 
-def notify(s: dict, state: Path, stale_hours: float, send: list[str], runner=subprocess.run) -> str:
+def stale_cause(s: dict, stale_hours: float) -> str | None:
+    """The key of what keeps a stale nightly stale, or None when it is not stale or a run is still on its way."""
+    if s["stale_h"] is None or s["stale_h"] <= stale_hours:
+        return None
+    if s["blocker"]:
+        return s["blocker"]["key"]
+    if s["running"]:
+        return None  # a run is building it; a failure names its own cause
+    # Stale, nothing failed and nothing runs: nobody asked for a build (the tick found no buildable commit, or stopped).
+    return f"stalled|{s['published']['sha'][:12]}"
+
+
+def notice(s: dict) -> str:
+    head = f"nightly watchdog: cmux NEXT nightly is {s['stale_h']} h behind feat-cmux-next."
+    if not s["blocker"]:
+        head += (" No nightly-next run failed since the publication and none runs: nothing asked for a build"
+                 " (scripts/cmux-next/request-nightly-next.sh finds no buildable commit, or the tick stopped).")
+    return f"{head}\n{render(s)}"
+
+
+def github_deliver(repo: str, key: str, text: str, gh: Gh = gh_json, post=None) -> bool:
+    """Comment once per cause on the open nightly-next-failure incident (or open it); False when it already says it."""
+    post = post or (lambda path, fields: subprocess.run(
+        ["gh", "api", "-X", "POST", path, *[a for k, v in fields.items() for a in ("-f", f"{k}={v}")]],
+        capture_output=True, text=True, check=True))
+    marker = f"<!-- nightly-cause: {key} -->"
+    body = f"{text}\n{marker}"
+    issues = gh(f"repos/{repo}/issues?labels=nightly-next-failure&state=open&per_page=1")
+    if not issues:
+        post(f"repos/{repo}/issues", {"title": "cmux NEXT nightly is stale", "body": body, "labels[]": "nightly-next-failure"})
+        return True
+    number = issues[0]["number"]
+    page = 1
+    while True:
+        comments = gh(f"repos/{repo}/issues/{number}/comments?per_page=100&page={page}")
+        if any(marker in (c.get("body") or "") for c in comments):
+            return False
+        if len(comments) < 100:
+            break
+        page += 1
+    post(f"repos/{repo}/issues/{number}/comments", {"body": body})
+    return True
+
+
+def notify(s: dict, state: Path, stale_hours: float, send: list[str], runner=subprocess.run,
+           deliver: Callable[[str, str], bool] | None = None) -> str:
     """Send one notice per distinct cause while the nightly is stale; a publication clears the record."""
+    key = stale_cause(s, stale_hours)
+    if deliver is not None:
+        if not key:
+            return "quiet: not stale" if s["stale_h"] is None or s["stale_h"] <= stale_hours else "quiet: stale, a run is on its way"
+        return f"sent {key}" if deliver(key, notice(s)) else f"quiet: already said {key}"
     record = json.loads(state.read_text()) if state.exists() else {}
     published = s["published"]["sha"]
     if record.get("published") != published:
         record = {"published": published, "sent": []}
-    stale = s["stale_h"] is not None and s["stale_h"] > stale_hours
-    b = s["blocker"]
-    if not stale or not b:
+    if not key or key in record["sent"]:
         state.parent.mkdir(parents=True, exist_ok=True)
         state.write_text(json.dumps(record))
-        return "quiet: not stale" if not stale else "quiet: stale, no failed run to name yet"
-    if b["key"] in record["sent"]:
-        return f"quiet: already sent {b['key']}"
-    text = f"nightly watchdog: cmux NEXT nightly is {s['stale_h']} h behind feat-cmux-next.\n{render(s)}"
+        if key:
+            return f"quiet: already sent {key}"
+        return "quiet: not stale" if s["stale_h"] is None or s["stale_h"] <= stale_hours else "quiet: stale, a run is on its way"
+    text = notice(s)
     runner([*send, text] if "{}" not in send else [a.replace("{}", text) for a in send], check=False)
-    record["sent"].append(b["key"])
+    record["sent"].append(key)
     state.parent.mkdir(parents=True, exist_ok=True)
     state.write_text(json.dumps(record))
-    return f"sent {b['key']}"
+    return f"sent {key}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -220,11 +278,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--stale-hours", type=float, default=3.0)
     parser.add_argument("--state", type=Path, default=STATE)
-    parser.add_argument("--send", default='cmux chief --no-wait --from "nightly watchdog" -p {}')
+    parser.add_argument("--send", default='cmux chief --no-wait --from "nightly watchdog" -p {}',
+                        help="`github`: one comment per cause on the nightly-next-failure incident; else a command")
     args = parser.parse_args(argv)
     s = status(args.repo)
     if args.command == "notify":
-        print(notify(s, args.state, args.stale_hours, shlex.split(args.send)))
+        deliver = (lambda key, text: github_deliver(args.repo, key, text)) if args.send == "github" else None
+        print(notify(s, args.state, args.stale_hours, shlex.split(args.send), deliver=deliver))
         return 0
     print(json.dumps(s, indent=1) if args.json else render(s))
     return 0
