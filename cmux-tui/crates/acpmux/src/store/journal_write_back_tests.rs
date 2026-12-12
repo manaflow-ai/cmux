@@ -375,3 +375,68 @@ fn the_write_back_at_the_open_keeps_the_logs_modified_time() {
         "the open's write-back of the bytes the log already held changed its modified time"
     );
 }
+
+/// The shutdown's last checkpoint (`Store::seal`) of a daemon that inherited chats from a replay
+/// syncs none of the segments the open wrote back: the next daemon waited for a sync of each, one
+/// after another, every chat the short-lived daemon inherited (11 chats, 209-234 ms of a take-over
+/// on a Mac; RFD 0082's handoff gap). Nothing is lost: the seal writes no LSN past those lines, the
+/// journal keeps their records, and the next open, after an OS crash too, has every line.
+#[test]
+fn the_seal_syncs_no_segment_the_open_wrote_back() {
+    use super::log_sync::ALL_SYNCS;
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    assert!(
+        mode_stops_writes(home.path()),
+        "this test needs a user that a folder's mode stops (not root)"
+    );
+    let chats: Vec<String> = (0..12).map(|n| format!("chat-{n}")).collect();
+    let journal = SimStorage::new(117);
+    let store = open(home.path(), &journal);
+    for chat in &chats {
+        store.append(chat, &record(1, "created")).unwrap_or_else(|e| panic!("{e:#}"));
+    }
+    assert!(store.wait_durable(WAIT).unwrap_or_else(|e| panic!("{e:#}")), "never durable");
+    store.flush().unwrap_or_else(|e| panic!("{e:#}"));
+    for chat in &chats {
+        for seq in 2..=5 {
+            store.append(chat, &record(seq, "queued")).unwrap_or_else(|e| panic!("{e:#}"));
+        }
+    }
+    store.save(&meta("chat-b", "renamed")).unwrap_or_else(|e| panic!("{e:#}"));
+    assert!(store.wait_durable(WAIT).unwrap_or_else(|e| panic!("{e:#}")), "never durable");
+    let killed = journal.restart(Crash::Process);
+    drop(store);
+    // chat-b's folder takes no new file: the open's checkpoint fails before it syncs the
+    // segments it wrote back, as one the seal cuts short does, so the seal finds them listed.
+    let folder_b = home.path().join("sessions").join("chat-b");
+    set_mode(&folder_b, 0o500);
+    let guard = Writable(folder_b);
+    let store = open(home.path(), &killed);
+    assert!(
+        store.flush().is_err(),
+        "the checkpoint went on although chat-b's image cannot be written"
+    );
+    drop(guard);
+    let before = ALL_SYNCS.with(std::cell::Cell::get);
+    store.seal();
+    let syncs = ALL_SYNCS.with(std::cell::Cell::get).saturating_sub(before);
+    assert!(
+        syncs < 4,
+        "the seal made {syncs} syncs for {} chats: it synced each segment the open wrote back",
+        chats.len()
+    );
+    store.flush().unwrap_or_else(|e| panic!("the flush after the seal failed: {e:#}"));
+    let crashed = killed.restart(Crash::Os);
+    drop(store);
+    sync_model::os_crash(&home.path().join("sessions"));
+    let store = open(home.path(), &crashed);
+    for chat in &chats {
+        assert_eq!(
+            seqs(store.as_ref(), chat),
+            (1..=5).collect::<Vec<_>>(),
+            "{chat} lost a line the seal left to the replay"
+        );
+    }
+    let name = store.load("chat-b").unwrap_or_else(|e| panic!("{e:#}")).map(|meta| meta.name);
+    assert_eq!(name.as_deref(), Some("renamed"), "chat-b lost the change the seal left");
+}
