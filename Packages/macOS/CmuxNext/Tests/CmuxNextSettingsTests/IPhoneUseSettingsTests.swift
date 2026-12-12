@@ -70,14 +70,17 @@ import Testing
 
     // MARK: iphoneUse.driver
 
-    /// Automatic by default (xctest, then bluetooth, then mirroring: cmux-phone-core `iphone_use_driver_order`).
-    @Test func theDriverDefaultsToAutomatic() throws {
-        #expect(iphoneUse(.object([:])).iphoneUse.driver == .auto)
+    /// Bluetooth by default: iPhone Use's way (cmux-phone-core `iphone_use_driver_order`). The row is off the Settings
+    /// page (the other drivers are for development) but stays in the palette, the CLI and MCP.
+    @Test func theDriverDefaultsToBluetoothAndStaysOffThePage() throws {
+        #expect(iphoneUse(.object([:])).iphoneUse.driver == .bluetooth)
         let row = try #require(SettingsSchema.descriptor(for: IPhoneUseSettings.driverPath))
         #expect(row.id == "iphoneUse.driver")
-        #expect(row.defaultValue == .string("auto"))
+        #expect(row.defaultValue == .string("bluetooth"))
         guard case .choice(let choices) = row.kind else { Issue.record("iphoneUse.driver is a choice row"); return }
-        #expect(choices.map(\.value) == ["auto", "xctest", "bluetooth", "mirroring"])
+        #expect(choices.map(\.value) == ["bluetooth", "auto", "xctest", "mirroring"])
+        #expect(row.isPaletteExposed)
+        #expect(!row.isShownOnSettingsPage)
     }
 
     @Test(arguments: IPhoneUseDriver.allCases)
@@ -87,9 +90,9 @@ import Testing
         #expect(!snapshot.diagnostics.contains { $0.path.hasPrefix("iphoneUse") })
     }
 
-    @Test func anUnknownDriverWarnsAndStaysAutomatic() {
+    @Test func anUnknownDriverWarnsAndStaysBluetooth() {
         let snapshot = iphoneUse(.object(["iphoneUse": .object(["driver": .string("usb")])]))
-        #expect(snapshot.iphoneUse.driver == .auto)
+        #expect(snapshot.iphoneUse.driver == .bluetooth)
         #expect(snapshot.diagnostics.contains { $0.path == "iphoneUse.driver" })
     }
 
@@ -101,8 +104,8 @@ import Testing
         defer { try? FileManager.default.removeItem(at: home) }
         await settings.reload()
         let row = try #require(SettingsSchema.descriptor(for: IPhoneUseSettings.driverPath))
-        try await settings.setSetting(row, to: .string("bluetooth"), by: .caller("mcp"))
+        try await settings.setSetting(row, to: .string("xctest"), by: .caller("mcp"))
         await settings.reload()
-        #expect(settings.snapshot.iphoneUse.driver == .bluetooth)
+        #expect(settings.snapshot.iphoneUse.driver == .xctest)
     }
 }

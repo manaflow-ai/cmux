@@ -2,7 +2,7 @@ public import CmuxNextPhone
 public import Foundation
 
 /// Registers the real-iPhone drivers on the app's one registry (``PhoneService/drivers``), once at launch
-/// (plans/cmux-next/iphone-use.md). The registry keeps ``IPhoneDriverKind`` order (xctest, bluetooth, mirroring)
+/// (plans/cmux-next/iphone-use.md). The registry keeps ``IPhoneDriverKind`` order (bluetooth, xctest, mirroring)
 /// whatever order they register in. The two drivers that need a system grant (bluetooth: Bluetooth and Camera;
 /// mirroring: Screen Recording and Accessibility) reach the Computer Use helper through cmux Remote (the app passes
 /// `CmuxRemoteService.iphoneBluetooth` and `.iphoneMirroring`), so the person grants each permission once, to the

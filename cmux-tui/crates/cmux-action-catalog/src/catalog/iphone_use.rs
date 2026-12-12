@@ -2,8 +2,8 @@
 //! The `IPhoneUseActionCatalog` actions: the person's controls over agents using phones (iPhone
 //! Use). Stop Agents Using Phones is a safety control, so every surface may run it; Forget an
 //! iPhone Use Approval drops a phone's saved approval (Settings > iPhone Use), like
-//! `computerUse.approval.forget` does for an app. Set Up iPhone Use opens the guide to the ways a
-//! real iPhone can be driven and what each still needs.
+//! `computerUse.approval.forget` does for an app. Set Up iPhone opens the Bluetooth onboarding for a
+//! real iPhone.
 
 use super::args;
 use crate::model::*;
@@ -34,9 +34,9 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "phone.setupGuide",
         group: GROUP,
-        title: t("PhoneActions", "action.phone.setupGuide", "Set Up iPhone Use…"),
-        description: Some("Open the iPhone Use setup guide: the ways cmux can drive a real iPhone (iPhone Mirroring, Bluetooth, Developer), what each still needs on the phone shown (`device`, dev:<udid>), and which one to use. The steps on the phone are the person's."),
-        keywords: &["iphone use", "setup", "set up", "driver", "developer mode", "bluetooth", "mirroring", "phone"],
+        title: t("PhoneActions", "action.phone.setupGuide", "Set Up iPhone…"),
+        description: Some("Open Set Up iPhone: the Bluetooth onboarding for a real iPhone (`device`, dev:<udid>): the Mac's Bluetooth, the helper's Bluetooth permission, cable and Trust, one Pair, AssistiveTouch, each shown done or next, then Try It. The steps on the phone are the person's."),
+        keywords: &["iphone use", "setup", "set up", "pair", "bluetooth", "assistivetouch", "phone"],
         category: "agents",
         symbol: "iphone.gen3",
         surfaces: PALETTE | KEYBOARD,

@@ -145,14 +145,14 @@
         {
           "key": "iphoneUse.driver",
           "name": "iphoneUseDriver",
-          "note": "Which driver drives a real iPhone when an agent names none (iPhone Use); the raw values are cmux-phone-core's (iphone_use::DriverSetting). Auto takes the first ready one in the judged order xctest, bluetooth, mirroring; an agent's `driver` argument still wins.",
+          "note": "Which driver drives a real iPhone when an agent names none (iPhone Use); the raw values are cmux-phone-core's (iphone_use::DriverSetting). Bluetooth is iPhone Use's way (the owner, 2026-12-11) and the default; Automatic tries bluetooth, xctest, mirroring; xctest and mirroring are for development. An agent's `driver` argument still wins.",
           "title": {
             "key": "settings.iphoneUse.driver",
             "text": "iPhone Driver"
           },
           "help": {
             "key": "settings.iphoneUse.driver.help",
-            "text": "How cmux drives a real iPhone. Automatic uses the first one that is set up: Developer, then Bluetooth, then iPhone Mirroring."
+            "text": "How cmux drives a real iPhone. Bluetooth is the supported way; the others are for development."
           },
           "summary": {
             "key": "settings.iphoneUse.driver.summary",
@@ -160,6 +160,13 @@
           },
           "kind": "choice",
           "choices": [
+            {
+              "value": "bluetooth",
+              "title": {
+                "key": "settings.iphoneUse.driver.bluetooth",
+                "text": "Bluetooth"
+              }
+            },
             {
               "value": "auto",
               "title": {
@@ -175,13 +182,6 @@
               }
             },
             {
-              "value": "bluetooth",
-              "title": {
-                "key": "settings.iphoneUse.driver.bluetooth",
-                "text": "Bluetooth"
-              }
-            },
-            {
               "value": "mirroring",
               "title": {
                 "key": "settings.iphoneUse.driver.mirroring",
@@ -189,7 +189,9 @@
               }
             }
           ],
-          "default": "auto",
+          "default": "bluetooth",
+          "page_hidden": "Bluetooth is iPhone Use's way; the other drivers are for development, set from the palette, cmux settings or MCP",
+          "palette_shown": true,
           "swift_enum": {
             "name": "IPhoneUseDriver",
             "generated": true

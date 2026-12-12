@@ -1,108 +1,82 @@
 import Foundation
 
-/// The setup guide's words (Localizable.xcstrings in this module): one short line each.
+/// Set Up iPhone's words (Localizable.xcstrings in this module): one short line each.
 public struct IPhoneSetupStrings {
-    // The guide.
-    public static var title: String { t("phone.setup.title", "Set Up iPhone Use") }
+    public static var title: String { t("phone.setup.title", "Set Up iPhone") }
     public static var intro: String {
-        t("phone.setup.intro", "Pick any one way. For a real iPhone, cmux uses the first one that’s ready, or the one you choose.")
+        t("phone.setup.intro", "cmux drives your iPhone as a Bluetooth keyboard and pointer. Nothing is installed on the iPhone.")
     }
     public static func forPhone(_ name: String) -> String { String(format: t("phone.setup.forPhone", "For %@"), name) }
-    public static var noPhone: String {
-        t("phone.setup.noPhone", "Connect an iPhone with a cable to see what each way still needs.")
+    public static var noPhone: String { t("phone.setup.noPhone", "Connect an iPhone with a cable to start.") }
+    public static var readyTitle: String { t("phone.setup.readyTitle", "Your iPhone is ready") }
+    public static var readyBody: String {
+        t("phone.setup.readyBody", "Click its screen in the phone tab: the iPhone’s pointer moves and taps. If no pointer shows, turn on AssistiveTouch.")
+    }
+    public static func otherDriver(_ driver: String) -> String {
+        String(format: t("phone.setup.otherDriver", "The iphoneUse.driver setting uses %@ instead of Bluetooth."), driver)
     }
     public static var simulatorFootnote: String {
         t("phone.setup.simulatorFootnote", "To try with a simulator, ask an agent to use Computer Use.")
     }
-    public static var or: String { t("phone.setup.or", "or") }
-    public static var useThis: String { t("phone.setup.useThis", "Use This") }
-    public static var using: String { t("phone.setup.using", "Chosen") }
-    public static var useAutomatic: String { t("phone.setup.useAutomatic", "Use Automatic") }
-    public static var automaticLine: String {
-        t("phone.setup.automaticLine", "Automatic: Developer, then Bluetooth, then iPhone Mirroring.")
-    }
-    public static func chosenLine(_ way: String) -> String {
-        String(format: t("phone.setup.chosenLine", "cmux uses %@ for real iPhones."), way)
-    }
     public static var checkAgain: String { t("phone.setup.checkAgain", "Check Again") }
     public static var done: String { t("phone.setup.done", "Done") }
 
-    // Ways.
-    public static func name(_ way: IPhoneSetupGuide.Way) -> String {
-        switch way {
-        case .mirroring: t("phone.setup.mirroring", "iPhone Mirroring")
-        case .bluetooth: t("phone.setup.bluetooth", "Bluetooth")
-        case .xctest: t("phone.setup.developer", "Developer")
-        }
-    }
-    public static func summary(_ way: IPhoneSetupGuide.Way) -> String {
-        switch way {
-        case .mirroring:
-            t("phone.setup.mirroring.summary", "Apple’s iPhone Mirroring window. A one-time setup, one iPhone at a time.")
-        case .bluetooth:
-            t("phone.setup.bluetooth.summary", "This Mac acts as a keyboard and pointer. No Developer Mode, nothing installed.")
-        case .xctest:
-            t("phone.setup.developer.summary", "cmux installs its driver app on the iPhone. The fastest and most reliable way.")
+    // Step states.
+    public static var stepDone: String { t("phone.setup.stepDone", "Done") }
+    public static var stepNow: String { t("phone.setup.stepNow", "Next") }
+
+    // Steps: a title, and a line that says what to do.
+    public static func title(_ step: IPhoneSetupGuide.StepID) -> String {
+        switch step {
+        case .bluetoothOn: t("phone.setup.step.bluetoothOn", "Turn on Bluetooth on this Mac")
+        case .allowBluetooth: t("phone.setup.step.allowBluetooth", "Allow Bluetooth for cmux")
+        case .cableAndTrust: t("phone.setup.step.cableAndTrust", "Plug in the iPhone and tap Trust")
+        case .pair: t("phone.setup.step.pair", "Pair the iPhone once")
+        case .assistiveTouch: t("phone.setup.step.assistiveTouch", "Turn on AssistiveTouch")
         }
     }
 
-    // States.
-    public static var ready: String { t("phone.setup.ready", "Ready") }
-    public static var active: String { t("phone.setup.active", "In Use") }
-    public static var needsSetup: String { t("phone.setup.needsSetup", "Needs Setup") }
-    public static var unavailable: String { t("phone.setup.unavailable", "Not Available") }
-    public static var connectPhone: String { t("phone.setup.connectPhone", "No iPhone") }
-    static var notInThisBuild: String { t("phone.setup.notInThisBuild", "This build of cmux can’t drive iPhones this way.") }
+    public static func detail(_ step: IPhoneSetupGuide.StepID, macName: String) -> String {
+        switch step {
+        case .bluetoothOn: t("phone.setup.step.bluetoothOn.detail", "System Settings > Bluetooth.")
+        case .allowBluetooth:
+            t("phone.setup.step.allowBluetooth.detail", "cmux Remote, the Computer Use helper, is the keyboard and pointer. macOS asks once.")
+        case .cableAndTrust:
+            t("phone.setup.step.cableAndTrust.detail", "Once, with a cable. Unlock the iPhone and tap Trust. cmux takes screenshots over the cable.")
+        case .pair:
+            String(format: t("phone.setup.step.pair.detail",
+                             "On the iPhone, open Settings > Bluetooth, tap “%@” under Other Devices, then Pair. After this the Mac reconnects by itself."),
+                   macName)
+        case .assistiveTouch:
+            t("phone.setup.step.assistiveTouch.detail",
+              "On the iPhone: Settings > Accessibility > Touch > AssistiveTouch. Turning on Show Onscreen Keyboard there is recommended.")
+        }
+    }
 
-    // Steps.
-    static var computerUse: String { t("phone.setup.step.computerUse", "Turn on Computer Use in cmux") }
-    static var mirroringPermission: String {
-        t("phone.setup.step.mirroringPermission", "Allow cmux Remote Screen Recording and Accessibility")
-    }
-    static var mirroringConnect: String {
-        t("phone.setup.step.mirroringConnect", "Set up iPhone Mirroring on this Mac with this iPhone")
-    }
-    static var mirroringNote: String {
-        t("phone.setup.note.mirroring", "The iPhone stays locked while it’s mirrored.")
-    }
-    static var bluetoothPermission: String { t("phone.setup.step.bluetoothPermission", "Allow cmux Remote to use Bluetooth") }
-    static var cableAndTrust: String {
-        t("phone.setup.step.cableAndTrust", "Connect the iPhone with a cable, unlock it and tap Trust")
-    }
-    static var bluetoothPair: String {
-        t("phone.setup.step.bluetoothPair", "On the iPhone, open Settings > Bluetooth and tap Pair")
-    }
-    static var assistiveTouch: String {
-        t("phone.setup.note.assistiveTouch", "Turn on AssistiveTouch: Settings > Accessibility > Touch.")
-    }
-    static var cable: String { t("phone.setup.step.cable", "Connect the iPhone with a cable") }
-    static var developerMode: String {
-        t("phone.setup.step.developerMode", "Turn on Developer Mode in Settings > Privacy & Security, then restart")
-    }
-    static var trustMac: String { t("phone.setup.step.trustMac", "Unlock the iPhone and tap Trust") }
-    static var installDriver: String { t("phone.setup.step.installDriver", "Install the cmux driver on the iPhone") }
-    static var trustDeveloper: String {
-        t("phone.setup.step.trustDeveloper", "Trust the cmux developer in Settings > General > VPN & Device Management")
-    }
-    static var uiAutomation: String {
-        t("phone.setup.step.uiAutomation", "Turn on Settings > Developer > Enable UI Automation")
-    }
+    public static var unavailableTitle: String { t("phone.setup.unavailableTitle", "This Mac can’t drive an iPhone over Bluetooth") }
 
     // Mac-side buttons.
     public static func button(_ step: IPhoneSetupGuide.MacStep) -> String {
         switch step {
+        case .openBluetooth: t("phone.setup.action.openBluetooth", "Open Bluetooth Settings")
         case .setUpComputerUse: t("phone.setup.action.computerUse", "Set Up Computer Use…")
-        case .openScreenRecording, .openBluetoothPrivacy: t("phone.setup.action.privacy", "Open Privacy Settings")
-        case .openMirroring: t("phone.setup.action.mirroring", "Open iPhone Mirroring")
+        case .allowBluetooth: t("phone.setup.action.allowBluetooth", "Allow Bluetooth")
         case .startPairing: t("phone.setup.action.pair", "Start Pairing")
-        case .installDriver: t("phone.setup.action.install", "Install Driver")
+        case .tryIt: t("phone.setup.action.tryIt", "Try It")
         }
     }
 
     // The phone tab.
-    public static var tabLink: String { t("phone.setup.tabLink", "Set up iPhone Use…") }
-    public static var tabNeedsSetup: String { t("phone.setup.tabNeedsSetup", "No way to drive this iPhone is set up yet.") }
+    public static var tabLink: String { t("phone.setup.tabLink", "Set up iPhone…") }
+    public static var tabNeedsSetup: String { t("phone.setup.tabNeedsSetup", "This iPhone isn’t set up for agents yet.") }
     public static func tabDriver(_ way: String) -> String { String(format: t("phone.setup.tabDriver", "Driven by %@"), way) }
+    public static func driverName(_ kind: IPhoneDriverKind) -> String {
+        switch kind {
+        case .bluetooth: t("phone.setup.driver.bluetooth", "Bluetooth")
+        case .xctest: t("phone.setup.driver.developer", "Developer")
+        case .mirroring: t("phone.setup.driver.mirroring", "iPhone Mirroring")
+        }
+    }
     public static var dismiss: String { t("phone.setup.dismiss", "Dismiss") }
 
     private static func t(_ key: StaticString, _ english: String.LocalizationValue) -> String {

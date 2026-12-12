@@ -122,8 +122,8 @@ function Approvals({
   );
 }
 
-/** Set Up a Phone…: opens the iPhone Use setup guide (the app action `phone.setupGuide`): the ways a real iPhone
- * can be driven and what each still needs. */
+/** Set up iPhone…: opens Set Up iPhone (the app action `phone.setupGuide`), the Bluetooth onboarding for a real
+ * iPhone. */
 function SetupRow({ disabled }: { disabled: boolean }) {
   const store = useStore();
   const labelId = useId();

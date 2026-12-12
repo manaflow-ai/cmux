@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Set Up a Phone…"
+            "value" : "Set up iPhone…"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "إعداد هاتف…"
+            "value" : "إعداد iPhone…"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Postavi telefon…"
+            "value" : "Postavi iPhone…"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Konfigurer en telefon…"
+            "value" : "Indstil iPhone…"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Telefon einrichten …"
+            "value" : "iPhone einrichten …"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurar un teléfono…"
+            "value" : "Configurar iPhone…"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurer un téléphone…"
+            "value" : "Configurer l’iPhone…"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configura un telefono…"
+            "value" : "Configura iPhone…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "電話を設定…"
+            "value" : "iPhoneを設定…"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "រៀបចំទូរស័ព្ទ…"
+            "value" : "រៀបចំ iPhone…"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "전화 설정…"
+            "value" : "iPhone 설정…"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Konfigurer en telefon…"
+            "value" : "Konfigurer iPhone …"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skonfiguruj telefon…"
+            "value" : "Skonfiguruj iPhone’a…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurar um telefone…"
+            "value" : "Configurar iPhone…"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Настроить телефон…"
+            "value" : "Настроить iPhone…"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ตั้งค่าโทรศัพท์…"
+            "value" : "ตั้งค่า iPhone…"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Telefon kur…"
+            "value" : "iPhone’u ayarla…"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Налаштувати телефон…"
+            "value" : "Налаштувати iPhone…"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Thiết lập điện thoại…"
+            "value" : "Thiết lập iPhone…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设置手机…"
+            "value" : "设置 iPhone…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "設定手機…"
+            "value" : "設定 iPhone…"
           }
         }
       }

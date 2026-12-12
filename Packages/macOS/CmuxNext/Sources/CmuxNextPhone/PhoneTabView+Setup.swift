@@ -1,9 +1,9 @@
 import AppKit
 
-/// The phone tab's quiet way into Set Up iPhone Use: while a real iPhone is shown and none of its drivers is ready,
+/// The phone tab's quiet way into Set Up iPhone: while a real iPhone is shown and none of its drivers is ready,
 /// one small glass row over the bottom of the screen says so with a link to the guide and a Dismiss (per phone,
 /// for this run of the app). It is never a sheet and never opens by itself. With a driver ready, the status line
-/// names the one in use instead ("Driven by Developer").
+/// names a development driver when one is in use instead of Bluetooth ("Driven by Developer").
 @MainActor
 final class PhoneSetupLink {
     let label = NSTextField(labelWithString: IPhoneSetupStrings.tabNeedsSetup)
@@ -71,9 +71,8 @@ extension PhoneTabView {
     /// The status line's quiet driver note for a real iPhone with a driver in use (empty otherwise).
     var driverHint: String {
         guard let device = selected, device.mode == .device,
-              let kind = service.drivers.activeDriver(device.id.raw),
-              let way = IPhoneSetupGuide.Way(rawValue: kind.rawValue) else { return "" }
-        return IPhoneSetupStrings.tabDriver(IPhoneSetupStrings.name(way))
+              let kind = service.drivers.activeDriver(device.id.raw), kind != .bluetooth else { return "" }
+        return IPhoneSetupStrings.tabDriver(IPhoneSetupStrings.driverName(kind))
     }
 
     @objc func openSetupGuide() {

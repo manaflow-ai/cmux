@@ -37,11 +37,11 @@ through the Mac's keyboard.
    taken a moment after it (`observe: false` skips it). `ip_wait` waits up
    to 10 s.
 
-`driver` picks how a real phone is driven (`xctest`, `bluetooth`,
-`mirroring`); leave it out and cmux uses the person's setting
-`iphoneUse.driver` (`auto`: the first ready of xctest, bluetooth,
-mirroring). When `ip_status` shows no driver ready, ask the person to open
-**Set Up iPhone Use** (the phone tab's link, Settings > Computer Use >
+A real phone is driven over Bluetooth: the Mac is its keyboard and
+pointer. Leave `driver` out; cmux uses the setting `iphoneUse.driver`
+(`bluetooth` by default; `xctest` and `mirroring` are for development
+only). When `ip_status` shows no driver ready, ask the person to open
+**Set Up iPhone** (the phone tab's link, Settings > Computer Use >
 iPhone Use, or `cmux phone setup`); the phone steps are theirs.
 
 ## Scripting it in one call

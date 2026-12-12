@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import CmuxNextPhone
 
-/// Set Up iPhone Use: the guide's three real-iPhone ways in order (no simulator section: Computer Use drives those), each section's state and steps from the drivers' readiness,
-/// the Mac-side step it offers, the driver in use, and when the phone tab offers it.
+/// Set Up iPhone: the Bluetooth onboarding's checklist from the Bluetooth driver's readiness and this Mac's Bluetooth,
+/// the current step and the Mac-side button it offers, Try It when ready, and when the phone tab offers the guide.
 @Suite struct IPhoneSetupGuideTests {
     static let phone = PhoneDevice(id: PhoneDeviceID(mode: .device, raw: "DEV-1"), name: "Aziz’s iPhone", model: "iPhone17,4",
                                    osVersion: "27.2", state: .ready)
@@ -15,112 +15,126 @@ import Testing
         .mirroring: .needsSetup(MirroringStrings.open),
     ]
 
-    func section(_ guide: IPhoneSetupGuide, _ way: IPhoneSetupGuide.Way) throws -> IPhoneSetupGuide.Section {
-        try #require(guide.sections.first { $0.way == way })
+    static func guide(_ readiness: IPhoneDriverReadiness?, mac: Bool? = true, phone: PhoneDevice? = phone,
+                      setting: IPhoneDriverSetting = .default) -> IPhoneSetupGuide {
+        IPhoneSetupGuide.make(phone: phone, readiness: readiness, macBluetoothOn: mac, setting: setting, macName: "Aziz’s MacBook Pro")
     }
 
-    @Test func theWaysGoLeastSetupFirst() {
-        let guide = IPhoneSetupGuide.make(phone: Self.phone, readiness: Self.noneReady, setting: .auto)
-        #expect(guide.sections.map(\.way) == [.mirroring, .bluetooth, .xctest])
-        #expect(guide.phoneName == "Aziz’s iPhone")
-    }
+    static func current(_ guide: IPhoneSetupGuide) -> IPhoneSetupGuide.Step? { guide.steps.first { $0.state == .current } }
 
-    @Test func noneReadyShowsEachWaysCurrentStepWithTheStepsBeforeItDone() throws {
-        let guide = IPhoneSetupGuide.make(phone: Self.phone, readiness: Self.noneReady, setting: .auto)
-        let developer = try section(guide, .xctest)
-        #expect(developer.state == .needsSetup)
-        #expect(developer.steps.map(\.state) == [.done, .current, .todo, .todo, .todo, .todo])
-        #expect(developer.action == nil, "Developer Mode is a step on the phone")
-        let bluetooth = try section(guide, .bluetooth)
-        #expect(bluetooth.steps.map(\.state) == [.done, .done, .done, .current])
-        #expect(bluetooth.action == .startPairing)
-        #expect(bluetooth.note != nil, "AssistiveTouch")
-        let mirroring = try section(guide, .mirroring)
-        #expect(mirroring.steps.map(\.state) == [.done, .done, .current])
-        #expect(mirroring.action == .openMirroring)
+    @Test func theStepsFollowTheDriversChecks() {
+        let guide = Self.guide(nil)
+        #expect(guide.steps.map(\.id) == [.bluetoothOn, .allowBluetooth, .cableAndTrust, .pair, .assistiveTouch])
+        #expect(guide.phoneName == "Aziz’s iPhone" && guide.macName == "Aziz’s MacBook Pro")
+        #expect(guide.otherDriver == nil)
     }
 
     @Test(arguments: [
-        (XCTestSetupStep.notConnected, 0, nil),
-        (XCTestSetupStep.trustMac, 2, nil),
-        (XCTestSetupStep.installDriver, 3, IPhoneSetupGuide.MacStep.installDriver),
-        (XCTestSetupStep.trustDeveloper, 4, IPhoneSetupGuide.MacStep.installDriver),
-        (XCTestSetupStep.automation, 5, IPhoneSetupGuide.MacStep.installDriver),
-    ] as [(String, Int, IPhoneSetupGuide.MacStep?)])
-    func eachDeveloperStepMapsToItsLine(_ step: String, _ index: Int, _ action: IPhoneSetupGuide.MacStep?) throws {
-        let guide = IPhoneSetupGuide.make(phone: Self.phone, readiness: [.xctest: .needsSetup(step)], setting: .auto)
-        let developer = try section(guide, .xctest)
-        #expect(developer.steps.firstIndex { $0.state == .current } == index)
-        #expect(developer.action == action)
+        (.needsSetup(BluetoothStrings.permission), .allowBluetooth, .allowBluetooth),
+        (.unavailable(BluetoothStrings.helperOff), .allowBluetooth, .setUpComputerUse),
+        (.needsSetup(BluetoothStrings.connectCable), .cableAndTrust, nil),
+        (.needsSetup(BluetoothStrings.pair), .pair, .startPairing),
+    ] as [(IPhoneDriverReadiness, IPhoneSetupGuide.StepID, IPhoneSetupGuide.MacStep?)])
+    func eachReadinessIsItsStepWithTheStepsBeforeItDone(_ readiness: IPhoneDriverReadiness, _ id: IPhoneSetupGuide.StepID,
+                                                       _ action: IPhoneSetupGuide.MacStep?) throws {
+        let guide = Self.guide(readiness)
+        #expect(guide.overall == .settingUp)
+        let step = try #require(Self.current(guide))
+        #expect(step.id == id)
+        #expect(step.action == action)
+        let index = try #require(guide.steps.firstIndex { $0.id == id })
+        #expect(guide.steps[..<index].allSatisfy { $0.state == .done })
+        #expect(guide.steps[(index + 1)...].allSatisfy { $0.state == .todo && $0.action == nil })
     }
 
-    @Test func aHelperThatIsOffIsAMacStepNotADeadEnd() throws {
-        let guide = IPhoneSetupGuide.make(phone: Self.phone, readiness: [
-            .bluetooth: .unavailable(BluetoothStrings.helperOff), .mirroring: .needsSetup(MirroringStrings.permission),
-        ], setting: .auto)
-        let bluetooth = try section(guide, .bluetooth)
-        #expect(bluetooth.state == .needsSetup)
-        #expect(bluetooth.action == .setUpComputerUse)
-        #expect(try section(guide, .mirroring).action == .openScreenRecording)
+    @Test func readyIsTryItWithAssistiveTouchLeftToCheck() throws {
+        let guide = Self.guide(.ready)
+        #expect(guide.overall == .ready)
+        let step = try #require(Self.current(guide))
+        #expect(step.id == .assistiveTouch && step.action == .tryIt)
+        #expect(guide.steps.dropLast().allSatisfy { $0.state == .done })
     }
 
-    @Test func aWayThatCanNeverWorkSaysWhy() throws {
-        let guide = IPhoneSetupGuide.make(phone: Self.phone, readiness: [
-            .bluetooth: .unavailable(BluetoothStrings.unavailable), .mirroring: .unavailable(MirroringStrings.otherPhone),
-        ], setting: .auto)
-        #expect(try section(guide, .bluetooth).state == .unavailable(BluetoothStrings.unavailable))
-        #expect(try section(guide, .mirroring).state == .unavailable(MirroringStrings.otherPhone))
-        #expect(try section(guide, .bluetooth).steps.isEmpty)
-    }
-
-    @Test func aStepTheGuideDoesNotKnowIsShownAsTheDriverSaidIt() throws {
-        let guide = IPhoneSetupGuide.make(phone: Self.phone, readiness: [.mirroring: .needsSetup("Something new.")], setting: .auto)
-        let mirroring = try section(guide, .mirroring)
-        #expect(mirroring.steps.first == IPhoneSetupGuide.Step(text: "Something new.", state: .current))
-    }
-
-    @Test func allReadyMarksTheFirstReadyInOrderAsInUse() throws {
-        let all: [IPhoneDriverKind: IPhoneDriverReadiness] = [.xctest: .ready, .bluetooth: .ready, .mirroring: .ready]
-        let guide = IPhoneSetupGuide.make(phone: Self.phone, readiness: all, setting: .auto)
-        #expect(try section(guide, .xctest).state == .active)
-        #expect(try section(guide, .bluetooth).state == .ready)
-        #expect(try section(guide, .mirroring).state == .ready)
-        #expect(guide.sections.allSatisfy { $0.isReady })
-    }
-
-    @Test func aChosenDriverIsInUseOnlyWhenItIsReady() throws {
-        let some: [IPhoneDriverKind: IPhoneDriverReadiness] = [.xctest: .ready, .bluetooth: .needsSetup(BluetoothStrings.pair), .mirroring: .ready]
-        let guide = IPhoneSetupGuide.make(phone: Self.phone, readiness: some, setting: .mirroring)
-        #expect(try section(guide, .mirroring).state == .active)
-        #expect(try section(guide, .mirroring).chosen)
-        #expect(try section(guide, .xctest).state == .ready)
-        let pinnedNotReady = IPhoneSetupGuide.make(phone: Self.phone, readiness: some, setting: .bluetooth)
-        #expect(!pinnedNotReady.sections.contains { $0.state == .active }, "a chosen driver that is not ready drives nothing")
-    }
-
-    @Test func withNoRealPhoneEveryRealWayWaitsForOne() {
-        for device in [nil, Self.simulator] as [PhoneDevice?] {
-            let guide = IPhoneSetupGuide.make(phone: device, readiness: Self.noneReady, setting: .auto)
-            #expect(guide.phoneName == nil)
-            #expect(guide.sections.count == 3)
-            #expect(guide.sections.allSatisfy { $0.state == .noPhone && $0.action == nil })
+    @Test func aMacWithBluetoothOffStartsThere() throws {
+        for readiness in [nil, .ready, .needsSetup(BluetoothStrings.pair)] as [IPhoneDriverReadiness?] {
+            let step = try #require(Self.current(Self.guide(readiness, mac: false)))
+            #expect(step.id == .bluetoothOn && step.action == .openBluetooth)
         }
+    }
+
+    @Test func notReadYetWaitsOnTheFirstStepItCantKnowDone() throws {
+        #expect(try #require(Self.current(Self.guide(nil, mac: true))).id == .allowBluetooth)
+        #expect(try #require(Self.current(Self.guide(nil, mac: nil))).id == .bluetoothOn)
+    }
+
+    @Test func aMacThatCantDoBluetoothSaysWhy() throws {
+        let guide = Self.guide(.unavailable(BluetoothStrings.unavailable), mac: true)
+        #expect(guide.overall == .unavailable(BluetoothStrings.unavailable))
+        // With the Mac's Bluetooth unknown, the same sentence most likely means it is off: the first step, not a dead end.
+        let unknown = Self.guide(.unavailable(BluetoothStrings.unavailable), mac: nil)
+        #expect(unknown.overall == .settingUp)
+        #expect(try #require(Self.current(unknown)).action == .openBluetooth)
+    }
+
+    @Test func withNoRealPhoneTheGuideWaitsForOne() {
+        for device in [nil, Self.simulator] as [PhoneDevice?] {
+            let guide = Self.guide(nil, phone: device)
+            #expect(guide.phoneName == nil)
+            #expect(guide.overall == .noPhone)
+        }
+    }
+
+    @Test func aDevelopmentDriverInTheSettingIsNamed() {
+        #expect(Self.guide(nil, setting: .xctest).otherDriver == .xctest)
+        #expect(Self.guide(nil, setting: .mirroring).otherDriver == .mirroring)
+        #expect(Self.guide(nil, setting: .auto).otherDriver == nil)
+        #expect(Self.guide(nil, setting: .bluetooth).otherDriver == nil)
+    }
+
+    @Test func anUnknownReadinessSentenceIsTheFirstStep() {
+        #expect(IPhoneSetupGuide.stepID("Something new.") == .bluetoothOn)
+    }
+
+    @Test func theMacsBluetoothIsReadFromItsPreferences() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func write(_ plist: [String: Any]) throws -> URL {
+            let url = dir.appending(path: "\(UUID().uuidString).plist")
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: url)
+            return url
+        }
+        #expect(IPhoneSetupGuide.readMacBluetoothOn(file: try write(["ControllerPowerState": 1])) == true)
+        #expect(IPhoneSetupGuide.readMacBluetoothOn(file: try write(["ControllerPowerState": 0])) == false)
+        #expect(IPhoneSetupGuide.readMacBluetoothOn(file: try write([:])) == nil)
+        #expect(IPhoneSetupGuide.readMacBluetoothOn(file: dir.appending(path: "missing.plist")) == nil)
     }
 
     @Test func theTabOffersTheGuideOnlyForARealPhoneNoDriverDrives() {
         #expect(IPhoneSetupGuide.offers(phone: Self.phone, readiness: Self.noneReady))
         #expect(!IPhoneSetupGuide.offers(phone: Self.phone, readiness: [:]), "not read yet")
-        #expect(!IPhoneSetupGuide.offers(phone: Self.phone, readiness: [.mirroring: .ready]))
+        #expect(!IPhoneSetupGuide.offers(phone: Self.phone, readiness: [.bluetooth: .ready]))
         #expect(!IPhoneSetupGuide.offers(phone: Self.simulator, readiness: Self.noneReady))
         #expect(!IPhoneSetupGuide.offers(phone: nil, readiness: Self.noneReady))
+    }
+
+    @Test func agentsAreToldWhereThePersonSetsItUp() {
+        #expect(IPhoneSetupGuide.agentPointer.contains("Set Up iPhone"))
+        #expect(IPhoneSetupGuide.agentPointer.contains("cmux phone setup"))
     }
 }
 
 /// `iphoneUse.driver` on the registry: an agent's named driver wins, then the setting, else the first ready one.
 @Suite struct IPhoneDriverPlanTests {
-    @Test func automaticTriesEveryDriverInOrder() {
+    @Test func bluetoothIsTheDefault() {
+        #expect(IPhoneDriverSetting.default == .bluetooth)
+        let plan = IPhoneDriverPlan.make(named: nil, setting: .default)
+        #expect(plan.order == [.bluetooth] && plan.pinned && plan.source == .setting)
+    }
+
+    @Test func automaticTriesBluetoothThenTheDevelopmentDrivers() {
         let plan = IPhoneDriverPlan.make(named: nil, setting: .auto)
-        #expect(plan.order == [.xctest, .bluetooth, .mirroring])
+        #expect(plan.order == [.bluetooth, .xctest, .mirroring])
         #expect(!plan.pinned && plan.kind == nil && plan.source == .auto)
     }
 
@@ -154,7 +168,7 @@ import Testing
         #expect(xctest.sent.count == 1)
         registry.prefer(nil, for: "DEV-1")
         registry.setting = .auto
-        #expect(registry.activeDriver("DEV-1") == .xctest)
+        #expect(registry.activeDriver("DEV-1") == .xctest, "no Bluetooth driver here: auto takes the next ready one")
     }
 
     @Test func aPinnedDriverThatIsNotReadyNamesItsStepAndTheGuide() async {
@@ -168,7 +182,7 @@ import Testing
             Issue.record("a pinned driver that is not ready must not fall back")
         } catch let error as PhoneError {
             #expect(error == .driverNotReady(kind: .bluetooth, why: .needsSetup("Pair it.")))
-            #expect(error.description.contains("Set Up iPhone Use"))
+            #expect(error.description.contains("Set Up iPhone"))
         } catch {
             Issue.record("unexpected \(error)")
         }

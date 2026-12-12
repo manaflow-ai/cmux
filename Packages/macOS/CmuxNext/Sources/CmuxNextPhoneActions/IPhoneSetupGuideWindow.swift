@@ -4,23 +4,31 @@ import CmuxNextCompat
 public import CmuxNextPhone
 public import CmuxNextSettings
 
-/// Set Up iPhone Use (`phone.setupGuide`, plans/cmux-next/iphone-use.md): one small window with the guide
+/// Set Up iPhone (`phone.setupGuide`, plans/cmux-next/iphone-use.md): one small window with the Bluetooth onboarding
 /// (``IPhoneSetupGuideView``) for one real iPhone, opened from the phone tab's link, Settings > Computer Use >
-/// iPhone Use, the palette or `cmux phone setup`. Never on its own: nothing pops it at launch. Its buttons do the
-/// Mac-side steps; "Use This" writes `iphoneUse.driver`.
+/// iPhone Use, the palette or `cmux phone setup`. Never on its own: nothing pops it at launch. While it is open it
+/// reads the steps again every few seconds, so each one turns done as the person does it.
 @MainActor
 public final class IPhoneSetupGuideWindow: NSObject, NSWindowDelegate {
-    /// What the guide does on the Mac, from the app (settings, Computer Use setup, opening System Settings).
+    /// What the guide does on the Mac, from the app.
     public struct Host {
-        public var setDriver: @MainActor (IPhoneDriverSetting) async throws -> Void
         public var setUpComputerUse: @MainActor () -> Void
-        /// Opens System Settings or an app without bringing it forward over the person's work (tests record it).
+        /// Asks the Computer Use helper for Bluetooth through the existing grant path (macOS asks the helper once).
+        public var allowBluetooth: @MainActor () -> Void
+        /// Shows the phone in its tab.
+        public var showPhone: @MainActor (PhoneDeviceID) -> Void
+        /// Whether this Mac's Bluetooth is on (``IPhoneSetupGuide/macBluetoothOn(on:)`` on the app's work lanes).
+        public var macBluetoothOn: @MainActor () async -> Bool?
+        /// Opens System Settings without bringing it over the person's work (tests record it).
         public var open: (@MainActor (URL) -> Void)?
 
-        public init(setDriver: @escaping @MainActor (IPhoneDriverSetting) async throws -> Void,
-                    setUpComputerUse: @escaping @MainActor () -> Void, open: (@MainActor (URL) -> Void)? = nil) {
-            self.setDriver = setDriver
+        public init(setUpComputerUse: @escaping @MainActor () -> Void, allowBluetooth: @escaping @MainActor () -> Void,
+                    showPhone: @escaping @MainActor (PhoneDeviceID) -> Void, macBluetoothOn: @escaping @MainActor () async -> Bool?,
+                    open: (@MainActor (URL) -> Void)? = nil) {
             self.setUpComputerUse = setUpComputerUse
+            self.allowBluetooth = allowBluetooth
+            self.showPhone = showPhone
+            self.macBluetoothOn = macBluetoothOn
             self.open = open
         }
 
@@ -29,12 +37,18 @@ public final class IPhoneSetupGuideWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    /// How often an open guide reads the steps again.
+    static let refreshEvery: Duration = .seconds(5)
+
     private let phones: PhoneService
     private let host: Host
     private var window: NSPanel?
     private var view: IPhoneSetupGuideView?
     private var phone: PhoneDeviceID?
+    private var macBluetoothOn: Bool?
     private var refresh: Task<Void, Never>?
+    /// This Mac's name as the phone lists it under Bluetooth (read off the main actor on the first check).
+    private var macName = "Mac"
 
     public init(phones: PhoneService, host: Host) {
         self.phones = phones
@@ -47,36 +61,49 @@ public final class IPhoneSetupGuideWindow: NSObject, NSWindowDelegate {
         self.phone = phone ?? phones.devices.first { $0.mode == .device }?.id
         let view = self.view ?? makeWindow()
         view.notice = nil
-        view.show(guide(fresh: false))
+        view.show(guide())
         guard let window else { return }
         if key { window.makeKeyAndOrderFront(nil) } else { window.orderFront(nil) }
-        check()
+        follow()
     }
 
-    /// The guide from the readiness last read (`fresh`: false) for the phone shown.
-    func guide(fresh: Bool) -> IPhoneSetupGuide {
-        let device = phone.flatMap { id in phones.devices.first { $0.id == id } }
-        let readiness = device.map { phones.drivers.lastReadiness($0.id.raw) } ?? [:]
-        return IPhoneSetupGuide.make(phone: device, readiness: readiness, setting: phones.drivers.setting)
+    /// The guide from the readiness last read for the phone shown.
+    func guide() -> IPhoneSetupGuide {
+        let device = phone.flatMap { id in phones.devices.first { $0.id == id } } ?? phones.devices.first { $0.mode == .device }
+        let readiness = device.flatMap { phones.drivers.lastReadiness($0.id.raw)[.bluetooth] }
+        return IPhoneSetupGuide.make(phone: device, readiness: readiness, macBluetoothOn: macBluetoothOn,
+                                     setting: phones.drivers.setting, macName: macName)
     }
 
-    /// Lists phones and asks every driver again, then redraws.
-    func check() {
+    /// Reads the steps now and then every ``refreshEvery`` while the window is open.
+    func follow() {
         refresh?.cancel()
         refresh = Task { [weak self] in
-            guard let self else { return }
-            _ = try? await phones.reload()
-            if let id = phone, id.mode == .device { await phones.drivers.refreshReadiness(id.raw) }
-            guard !Task.isCancelled else { return }
-            view?.show(guide(fresh: true))
+            // wakeup-allow: only while the guide is open; the phone's Trust and Pair taps send cmux no event.
+            while !Task.isCancelled {
+                await self?.check()
+                // wakeup-allow: the same open-window poll, cancelled when the window closes.
+                try? await Task.sleep(for: Self.refreshEvery)
+            }
         }
+    }
+
+    /// Lists phones, reads this Mac's Bluetooth and asks the driver again (the Bluetooth driver's readiness starts the
+    /// Mac's keyboard and pointer, so a phone can pair with it), then redraws.
+    func check() async {
+        _ = try? await phones.reload()
+        macBluetoothOn = await host.macBluetoothOn()
+        if macName == "Mac" { macName = await MacName().computerName() }
+        if phone == nil { phone = phones.devices.first { $0.mode == .device }?.id }
+        if let id = phone, id.mode == .device { await phones.drivers.refreshReadiness(id.raw) }
+        guard !Task.isCancelled else { return }
+        view?.show(guide())
     }
 
     private func makeWindow() -> IPhoneSetupGuideView {
         let view = IPhoneSetupGuideView()
         view.onDone = { [weak self] in self?.window?.close() }
-        view.onCheckAgain = { [weak self] in self?.view?.notice = nil; self?.check() }
-        view.onUse = { [weak self] setting in self?.use(setting) }
+        view.onCheckAgain = { [weak self] in self?.view?.notice = nil; self?.follow() }
         view.onStep = { [weak self] step in self?.run(step) }
         let scroll = NSScrollView()
         scroll.drawsBackground = false
@@ -84,8 +111,7 @@ public final class IPhoneSetupGuideWindow: NSObject, NSWindowDelegate {
         scroll.autohidesScrollers = true
         scroll.documentView = view
         view.translatesAutoresizingMaskIntoConstraints = false
-        let height: CGFloat = 640
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: IPhoneSetupGuideView.width, height: height),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: IPhoneSetupGuideView.width, height: 620),
                             styleMask: [.titled, .closable, .fullSizeContentView, .utilityWindow], backing: .buffered, defer: false)
         panel.title = IPhoneSetupStrings.title
         panel.titlebarAppearsTransparent = true
@@ -107,47 +133,20 @@ public final class IPhoneSetupGuideWindow: NSObject, NSWindowDelegate {
 
     public func windowWillClose(_ notification: Notification) {
         refresh?.cancel()
-    }
-
-    // MARK: buttons
-
-    private func use(_ setting: IPhoneDriverSetting) {
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await host.setDriver(setting)
-                phones.drivers.setting = setting
-            } catch {
-                view?.notice = IPhoneSetupGuide.sentence(for: error)
-            }
-            view?.show(guide(fresh: false))
-        }
+        refresh = nil
     }
 
     private func run(_ step: IPhoneSetupGuide.MacStep) {
         switch step {
+        case .openBluetooth: host.openURL(Self.bluetoothSettings)
         case .setUpComputerUse: host.setUpComputerUse()
-        case .openScreenRecording: host.openURL(Self.privacy("Privacy_ScreenCapture"))
-        case .openBluetoothPrivacy: host.openURL(Self.privacy("Privacy_Bluetooth"))
-        case .openMirroring: host.openURL(Self.mirroringApp)
-        case .startPairing:
-            // The Bluetooth driver's readiness starts this Mac's keyboard and pointer, so the phone can pair with it.
-            check()
-        case .installDriver:
-            guard let id = phone, id.mode == .device,
-                  let driver = phones.drivers.drivers.all.first(where: { $0.kind == .xctest }) as? XCTestIPhoneDriver else { return }
-            Task { [weak self] in
-                do { try await driver.start(id.raw) } catch { self?.view?.notice = IPhoneSetupGuide.sentence(for: error) }
-                self?.check()
-            }
+        case .allowBluetooth: host.allowBluetooth()
+        case .startPairing: follow()
+        case .tryIt: if let phone { host.showPhone(phone) }
         }
     }
 
-    static func privacy(_ anchor: String) -> URL {
-        URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
-    }
-
-    static let mirroringApp = URL(fileURLWithPath: "/System/Applications/iPhone Mirroring.app")
+    static let bluetoothSettings = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!
 }
 
 /// Binds `phone.setupGuide` (shows the guide for `device`, or the first real iPhone) and keeps the real-phone drivers
@@ -155,14 +154,17 @@ public final class IPhoneSetupGuideWindow: NSObject, NSWindowDelegate {
 @MainActor
 public struct IPhoneSetupGuideActions {
     public init() {}
-    public static func wire(into registry: ActionRegistry, phones: PhoneService, settings: @escaping @MainActor () -> SettingsController?) {
+    public static func wire(into registry: ActionRegistry, phones: PhoneService, settings: @escaping @MainActor () -> SettingsController?,
+                            requestBluetooth: @escaping @MainActor () -> Void, macBluetoothOn: @escaping @MainActor () async -> Bool?) {
         let guide = IPhoneSetupGuideWindow(phones: phones, host: .init(
-            setDriver: { setting in
-                try await settings()?.setSetting(at: IPhoneUseSettings.driverPath, to: CmuxNextSettings.JSONValue.string(setting.rawValue), by: .user)
-            },
             setUpComputerUse: { [weak registry] in
                 _ = registry?.perform("palette.computerUse.setup", invocation: ActionInvocation(origin: .user))
-            }))
+            },
+            allowBluetooth: requestBluetooth,
+            showPhone: { [weak registry] id in
+                _ = registry?.perform("phone.show", invocation: ActionInvocation(arguments: ["device": .string(id.description)], origin: .user))
+            },
+            macBluetoothOn: macBluetoothOn))
         registry.bindEffect("phone.setupGuide", effect: { invocation in
             let device = invocation["device"]?.stringValue.flatMap(PhoneDeviceID.init)
             guide.show(device, key: invocation.origin == .user)
@@ -171,8 +173,8 @@ public struct IPhoneSetupGuideActions {
         phones.openSetupGuide = { id in guide.show(id, key: true) }
         // task-owner: the app's life; the drivers read the person's choice on every call.
         Task {
-            for await raw in ObservationStream({ settings()?.snapshot.iphoneUse.driver.rawValue ?? "auto" }) {
-                phones.drivers.setting = IPhoneDriverSetting(rawValue: raw) ?? .auto
+            for await raw in ObservationStream({ settings()?.snapshot.iphoneUse.driver.rawValue ?? IPhoneDriverSetting.default.rawValue }) {
+                phones.drivers.setting = IPhoneDriverSetting(rawValue: raw) ?? .default
             }
         }
     }

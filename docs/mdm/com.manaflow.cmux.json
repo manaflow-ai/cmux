@@ -5448,12 +5448,12 @@
       "type" : "boolean"
     },
     "iphoneUse.driver" : {
-      "default" : "auto",
-      "description" : "How cmux drives a real iPhone. Automatic uses the first one that is set up: Developer, then Bluetooth, then iPhone Mirroring.",
+      "default" : "bluetooth",
+      "description" : "How cmux drives a real iPhone. Bluetooth is the supported way; the others are for development.",
       "enum" : [
+        "bluetooth",
         "auto",
         "xctest",
-        "bluetooth",
         "mirroring"
       ],
       "title" : "iPhone Driver",

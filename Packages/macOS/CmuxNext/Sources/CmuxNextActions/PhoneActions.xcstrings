@@ -11142,127 +11142,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Set Up iPhone Use…"
+            "value": "Set Up iPhone…"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "إعداد استخدام iPhone…"
+            "value": "إعداد iPhone…"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Postavi iPhone Use…"
+            "value": "Postavi iPhone…"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Konfigurer iPhone Use…"
+            "value": "Indstil iPhone…"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone Use einrichten …"
+            "value": "iPhone einrichten …"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Configurar iPhone Use…"
+            "value": "Configurar iPhone…"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Configurer iPhone Use…"
+            "value": "Configurer l’iPhone…"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Configura iPhone Use…"
+            "value": "Configura iPhone…"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone Useを設定…"
+            "value": "iPhoneを設定…"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "រៀបចំ iPhone Use…"
+            "value": "រៀបចំ iPhone…"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone Use 설정…"
+            "value": "iPhone 설정…"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Konfigurer iPhone Use…"
+            "value": "Konfigurer iPhone …"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skonfiguruj iPhone Use…"
+            "value": "Skonfiguruj iPhone’a…"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Configurar o iPhone Use…"
+            "value": "Configurar iPhone…"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Настроить iPhone Use…"
+            "value": "Настроить iPhone…"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ตั้งค่า iPhone Use…"
+            "value": "ตั้งค่า iPhone…"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone Use’u Kur…"
+            "value": "iPhone’u Ayarla…"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Налаштувати iPhone Use…"
+            "value": "Налаштувати iPhone…"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thiết lập iPhone Use…"
+            "value": "Thiết lập iPhone…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "设置 iPhone Use…"
+            "value": "设置 iPhone…"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "設定 iPhone Use…"
+            "value": "設定 iPhone…"
           }
         }
       }

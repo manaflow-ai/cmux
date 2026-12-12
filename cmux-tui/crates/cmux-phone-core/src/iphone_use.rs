@@ -59,22 +59,23 @@ impl Mode {
     }
 }
 
-/// A real-iPhone driver (`IPhoneDriverKind` in the app), in the judged default
-/// order (plans/cmux-next/iphone-use.md "Judging").
+/// A real-iPhone driver (`IPhoneDriverKind` in the app), in the order `auto`
+/// tries them. Bluetooth is iPhone Use's way (owner, 2026-12-11); xctest and
+/// mirroring stay for development, reached by the setting or a `driver`.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Driver {
-    /// A UI-test runner on a phone in Developer Mode: fastest, most reliable.
-    Xctest,
     /// A Bluetooth keyboard and pointer (AssistiveTouch), screen over the cable.
     Bluetooth,
+    /// A UI-test runner on a phone in Developer Mode.
+    Xctest,
     /// The Mac's iPhone Mirroring window.
     Mirroring,
 }
 
 impl Driver {
     /// The order `auto` tries them in.
-    pub const ORDER: [Driver; 3] = [Driver::Xctest, Driver::Bluetooth, Driver::Mirroring];
+    pub const ORDER: [Driver; 3] = [Driver::Bluetooth, Driver::Xctest, Driver::Mirroring];
 
     pub fn parse(text: &str) -> Option<Self> {
         Some(match text.trim().to_ascii_lowercase().as_str() {
@@ -95,23 +96,24 @@ impl Driver {
 }
 
 /// The setting `iphoneUse.driver`: which driver drives a real iPhone when an
-/// agent names none. `Auto` (the default) takes the first ready one in
-/// [`Driver::ORDER`]; a named driver is the only one used.
+/// agent names none. `Bluetooth` (the default) is the only one the app shows;
+/// `Auto` takes the first ready one in [`Driver::ORDER`]; a named driver is the
+/// only one used.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum DriverSetting {
     #[default]
+    Bluetooth,
     Auto,
     Xctest,
-    Bluetooth,
     Mirroring,
 }
 
 impl DriverSetting {
     pub const ALL: [DriverSetting; 4] = [
+        DriverSetting::Bluetooth,
         DriverSetting::Auto,
         DriverSetting::Xctest,
-        DriverSetting::Bluetooth,
         DriverSetting::Mirroring,
     ];
 

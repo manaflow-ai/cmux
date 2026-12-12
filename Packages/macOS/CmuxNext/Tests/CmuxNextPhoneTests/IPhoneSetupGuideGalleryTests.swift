@@ -4,8 +4,8 @@ import ImageIO
 import Testing
 @testable import CmuxNextPhone
 
-/// Set Up iPhone Use's stills, light and dark, for every state: no phone, none ready, each way partly set up, all
-/// ready, a chosen driver, an unavailable way and a failed step. Written as PNGs under
+/// Set Up iPhone's stills, light and dark, for every state: no phone, the Mac's Bluetooth off, the helper off, each
+/// Bluetooth step current, ready (Try It), a Mac that can't, a development driver set, and a failed step. Written as PNGs under
 /// `iphone-setup-guide-gallery/` in the package and bundled to `iphone-setup-guide-gallery.tar` for
 /// `cmux-ci run --artifact`. Runs only with `CMUX_TEST_REQUIRE_GUI` set (the fleet's opt-in for drawing tests).
 @MainActor @Suite(.serialized) struct IPhoneSetupGuideGalleryTests {
@@ -14,40 +14,33 @@ import Testing
 
     struct Variant {
         var name: String
-        var phone: PhoneDevice?
-        var readiness: [IPhoneDriverKind: IPhoneDriverReadiness]
-        var setting: IPhoneDriverSetting = .auto
+        var phone: PhoneDevice? = IPhoneSetupGuideTests.phone
+        var readiness: IPhoneDriverReadiness?
+        var mac: Bool? = true
+        var setting: IPhoneDriverSetting = .default
         var notice: String?
     }
 
     static var variants: [Variant] {
-        let phone = IPhoneSetupGuideTests.phone
-        let none = IPhoneSetupGuideTests.noneReady
-        return [
-            Variant(name: "no-phone", phone: nil, readiness: [:]),
-            Variant(name: "none-ready", phone: phone, readiness: none),
-            Variant(name: "helper-off", phone: phone, readiness: [
-                .xctest: .needsSetup(XCTestSetupStep.notConnected), .bluetooth: .unavailable(BluetoothStrings.helperOff),
-                .mirroring: .unavailable(MirroringStrings.helperOff)]),
-            Variant(name: "mirroring-ready", phone: phone, readiness: none.merging([.mirroring: .ready]) { $1 }),
-            Variant(name: "bluetooth-ready", phone: phone, readiness: none.merging([.bluetooth: .ready]) { $1 }),
-            Variant(name: "developer-install", phone: phone, readiness: none.merging([.xctest: .needsSetup(XCTestSetupStep.installDriver)]) { $1 }),
-            Variant(name: "developer-ready", phone: phone, readiness: none.merging([.xctest: .ready]) { $1 }),
-            Variant(name: "all-ready", phone: phone, readiness: [.xctest: .ready, .bluetooth: .ready, .mirroring: .ready]),
-            Variant(name: "chosen-bluetooth", phone: phone, readiness: [.xctest: .ready, .bluetooth: .ready, .mirroring: .ready],
-                    setting: .bluetooth),
-            Variant(name: "chosen-not-ready", phone: phone, readiness: none.merging([.xctest: .ready]) { $1 }, setting: .mirroring),
-            Variant(name: "unavailable", phone: phone, readiness: [
-                .xctest: .needsSetup(XCTestSetupStep.automation), .bluetooth: .unavailable(BluetoothStrings.unavailable),
-                .mirroring: .unavailable(MirroringStrings.otherPhone)]),
-            Variant(name: "step-failed", phone: phone, readiness: none.merging([.xctest: .needsSetup(XCTestSetupStep.installDriver)]) { $1 },
+        [
+            Variant(name: "no-phone", phone: nil, readiness: nil),
+            Variant(name: "mac-bluetooth-off", readiness: nil, mac: false),
+            Variant(name: "helper-off", readiness: .unavailable(BluetoothStrings.helperOff)),
+            Variant(name: "allow-bluetooth", readiness: .needsSetup(BluetoothStrings.permission)),
+            Variant(name: "cable-and-trust", readiness: .needsSetup(BluetoothStrings.connectCable)),
+            Variant(name: "pair", readiness: .needsSetup(BluetoothStrings.pair)),
+            Variant(name: "ready-try-it", readiness: .ready),
+            Variant(name: "unavailable", readiness: .unavailable(BluetoothStrings.unavailable)),
+            Variant(name: "other-driver-set", readiness: .needsSetup(BluetoothStrings.pair), setting: .xctest),
+            Variant(name: "step-failed", readiness: .needsSetup(BluetoothStrings.pair),
                     notice: "Couldn’t reach the iPhone. Check that it’s connected."),
         ]
     }
 
     static func render(_ variant: Variant, dark: Bool) throws -> CGImage {
         _ = NSApplication.shared
-        let guide = IPhoneSetupGuide.make(phone: variant.phone, readiness: variant.readiness, setting: variant.setting)
+        let guide = IPhoneSetupGuide.make(phone: variant.phone, readiness: variant.readiness, macBluetoothOn: variant.mac,
+                                          setting: variant.setting, macName: "Aziz’s MacBook Pro")
         let view = IPhoneSetupGuideView()
         view.notice = variant.notice
         view.show(guide)

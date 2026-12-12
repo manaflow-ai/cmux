@@ -23,13 +23,20 @@ final class FakeIPhoneDriver: IPhoneDeviceDriver {
     }
 }
 
-/// A real iPhone's input, screen size, tree and screenshot go to the driver the run named, else the first ready one;
-/// with none ready a screenshot still comes from devicectl.
+/// A real iPhone's input, screen size, tree and screenshot go to the driver the run named, else (setting `auto`) the
+/// first ready one; with none ready a screenshot still comes from devicectl.
 @Suite struct IPhoneDriverRoutingTests {
     let phone = PhoneDeviceID(mode: .device, raw: "DEV-1")
 
-    @Test func inputGoesToTheFirstReadyDriverInTheJudgedOrder() async throws {
+    /// A registry on `iphoneUse.driver` `auto` (the default is Bluetooth alone).
+    static func automatic() -> IPhoneDriverRegistry {
         let registry = IPhoneDriverRegistry()
+        registry.setting = .auto
+        return registry
+    }
+
+    @Test func inputGoesToTheFirstReadyDriverInOrder() async throws {
+        let registry = Self.automatic()
         let mirroring = FakeIPhoneDriver(.mirroring)
         let xctest = FakeIPhoneDriver(.xctest, readiness: .needsSetup("Turn on Developer Mode"))
         registry.register(mirroring)
@@ -44,7 +51,7 @@ final class FakeIPhoneDriver: IPhoneDeviceDriver {
     }
 
     @Test func aNamedDriverIsUsedOrRefusedWithItsSetupStep() async throws {
-        let registry = IPhoneDriverRegistry()
+        let registry = Self.automatic()
         let bluetooth = FakeIPhoneDriver(.bluetooth)
         let xctest = FakeIPhoneDriver(.xctest, readiness: .needsSetup("Turn on Developer Mode"))
         registry.register(bluetooth)
@@ -61,7 +68,7 @@ final class FakeIPhoneDriver: IPhoneDeviceDriver {
 
     @Test func aScreenshotUsesAReadyDriverElseDevicectl() async throws {
         let runner = FakePhoneRunner()
-        let registry = IPhoneDriverRegistry()
+        let registry = Self.automatic()
         let backend = XcodePhoneBackend(runner: runner, drivers: registry)
         let file = URL(fileURLWithPath: "/tmp/iphone-use-shot.png")
         try await backend.screenshot(phone, to: file)
@@ -80,7 +87,7 @@ final class FakeIPhoneDriver: IPhoneDeviceDriver {
     }
 
     @Test func readinessIsKeptPerPhoneForTheCapabilityCheck() async {
-        let registry = IPhoneDriverRegistry()
+        let registry = Self.automatic()
         registry.register(FakeIPhoneDriver(.mirroring))
         #expect(!registry.hasReadyDriver("DEV-1"), "nothing read yet")
         await registry.refreshReadiness("DEV-1")

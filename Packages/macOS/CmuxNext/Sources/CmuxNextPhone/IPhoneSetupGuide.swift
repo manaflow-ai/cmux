@@ -1,110 +1,124 @@
-import Foundation
+public import CmuxNextWakeups
+import CmuxNextCompat
+public import Foundation
 
-/// The iPhone Use setup guide (Set Up iPhone Use, `phone.setupGuide`): the three ways cmux can drive a real iPhone
-/// as alternatives, lowest setup first (iPhone Mirroring, Bluetooth, Developer), each with its live
-/// readiness for the phone shown, the steps that remain, and the Mac-side step the guide can do itself. Built from
-/// the drivers' own readiness (``IPhoneDriverRegistry/refreshReadiness(_:)``): the step a driver reports is the
-/// current one, the steps before it are done. The view only draws this.
+/// Set Up iPhone (`phone.setupGuide`): the Bluetooth onboarding for one real iPhone (Bluetooth is iPhone Use's way,
+/// the owner 2026-12-11; xctest and mirroring stay for development and are not shown). One checklist with live
+/// state, built from the Bluetooth driver's own readiness (``IPhoneDriverRegistry/refreshReadiness(_:)``): the step it
+/// reports is the current one, the steps before it are done. Then Try It. The view only draws this.
+///
+/// The order follows the driver's checks (it asks the helper for Bluetooth before it looks for the phone):
+/// Bluetooth on (Mac), Bluetooth for cmux (the helper's grant), cable and Trust, Pair, AssistiveTouch.
 public struct IPhoneSetupGuide: Sendable, Hashable {
-    /// One way to drive a real iPhone, in the guide's order (least setup first). Simulators are not iPhone Use's:
-    /// Computer Use drives them (the guide's footnote says so).
-    public enum Way: String, Sendable, Hashable, CaseIterable {
-        case mirroring, bluetooth, xctest
-
-        /// The real-iPhone driver behind this way.
-        public var driver: IPhoneDriverKind { IPhoneDriverKind(rawValue: rawValue)! }
-    }
-
-    public enum State: Sendable, Hashable {
-        /// Set up for this phone.
-        case ready
-        /// Set up, and the driver cmux uses for this phone now.
-        case active
-        case needsSetup
-        /// It can't drive this phone on this Mac (why, one sentence).
-        case unavailable(String)
-        /// No real iPhone is connected, so there is nothing to check yet.
-        case noPhone
+    public enum StepID: String, Sendable, Hashable, CaseIterable {
+        case bluetoothOn, allowBluetooth, cableAndTrust, pair, assistiveTouch
     }
 
     public struct Step: Sendable, Hashable {
         public enum State: Sendable, Hashable { case done, current, todo }
-        public let text: String
+        public let id: StepID
         public let state: State
-    }
-
-    /// A step the guide can do on the Mac for the person (a button).
-    public enum MacStep: String, Sendable, Hashable {
-        /// Opens Computer Use setup: the helper that holds the grants these drivers use.
-        case setUpComputerUse
-        case openScreenRecording
-        case openBluetoothPrivacy
-        /// Opens Apple's iPhone Mirroring app (its one-time setup).
-        case openMirroring
-        /// Starts this Mac's Bluetooth keyboard and pointer, so the iPhone can pair with it.
-        case startPairing
-        /// Installs and starts the cmux driver app on the iPhone (the xctest driver's own start).
-        case installDriver
-    }
-
-    public struct Section: Sendable, Hashable {
-        public let way: Way
-        public let state: State
-        public let steps: [Step]
-        /// A note that is always true of this way (Mirroring keeps the phone locked; Bluetooth needs AssistiveTouch).
-        public let note: String?
-        /// The Mac-side step for the current step, when there is one.
+        /// The Mac-side step the guide does for the person, offered on the current step.
         public let action: MacStep?
-        /// The person picked this driver (`iphoneUse.driver`).
-        public let chosen: Bool
+    }
 
-        public var isReady: Bool { state == .ready || state == .active }
+    /// A step the guide can do on the Mac (a button).
+    public enum MacStep: String, Sendable, Hashable {
+        /// Opens System Settings > Bluetooth.
+        case openBluetooth
+        /// Opens Computer Use setup: the helper that is the Mac's keyboard and pointer is off.
+        case setUpComputerUse
+        /// Asks the Computer Use helper for Bluetooth (macOS asks once, for the helper; never a second prompt).
+        case allowBluetooth
+        /// Makes this Mac connectable as a keyboard and pointer (the helper's HID link) and checks again.
+        case startPairing
+        /// Opens the phone's tab, where a click moves the iPhone's pointer.
+        case tryIt
+    }
+
+    public enum Overall: Sendable, Hashable {
+        /// Set up: Try It.
+        case ready
+        case settingUp
+        /// This Mac can't drive an iPhone over Bluetooth (why, one sentence).
+        case unavailable(String)
+        /// No real iPhone is connected.
+        case noPhone
     }
 
     /// The real iPhone the guide is for; nil when none is connected.
     public let phoneName: String?
-    public let setting: IPhoneDriverSetting
-    public let sections: [Section]
+    /// This Mac's name, as the iPhone lists it under Bluetooth > Other Devices.
+    public let macName: String
+    public let overall: Overall
+    public let steps: [Step]
+    /// A development driver the setting picked instead of Bluetooth (`iphoneUse.driver`), for one quiet line.
+    public let otherDriver: IPhoneDriverKind?
 
-    public init(phoneName: String?, setting: IPhoneDriverSetting, sections: [Section]) {
+    public init(phoneName: String?, macName: String, overall: Overall, steps: [Step], otherDriver: IPhoneDriverKind?) {
         self.phoneName = phoneName
-        self.setting = setting
-        self.sections = sections
+        self.macName = macName
+        self.overall = overall
+        self.steps = steps
+        self.otherDriver = otherDriver
     }
 
-    /// For agents (tool errors, `phone.status`): where the person sets a driver up. Not localized: agents read it.
+    /// For agents (tool errors, `phone.status`): where the person sets the phone up. Not localized: agents read it.
     public static let agentPointer =
-        "The person can set one up in cmux with Set Up iPhone Use (the phone tab's link, Settings > Computer Use > iPhone Use, or `cmux phone setup`); the steps on the phone are theirs."
+        "The person can set it up in cmux with Set Up iPhone (the phone tab's link, Settings > Computer Use > iPhone Use, or `cmux phone setup`); the steps on the phone are theirs."
 
-    /// The guide for `phone` (nil: no real iPhone) from its drivers' `readiness` and the person's `setting`.
-    public static func make(phone: PhoneDevice?, readiness: [IPhoneDriverKind: IPhoneDriverReadiness],
-                            setting: IPhoneDriverSetting) -> IPhoneSetupGuide {
+    /// The guide for `phone` (nil: no real iPhone) from the Bluetooth driver's `readiness`. `macBluetoothOn`: whether
+    /// this Mac's Bluetooth is on, nil when unknown. `setting`: the person's `iphoneUse.driver`.
+    public static func make(phone: PhoneDevice?, readiness: IPhoneDriverReadiness?, macBluetoothOn: Bool?,
+                            setting: IPhoneDriverSetting = .default, macName: String) -> IPhoneSetupGuide {
         let real = phone?.mode == .device ? phone : nil
-        let active = real == nil ? nil : IPhoneDriverPlan.make(named: nil, setting: setting).active(readiness)
-        let sections = Way.allCases.map { way -> Section in
-            let driver = way.driver
-            let chosen = setting.pinned == driver
-            let list = steps(driver)
-            guard real != nil else {
-                return Section(way: way, state: .noPhone, steps: list.map { Step(text: $0.text, state: .todo) },
-                               note: note(driver), action: nil, chosen: chosen)
+        let other = setting.pinned.flatMap { $0 == .bluetooth ? nil : $0 }
+        func guide(_ overall: Overall, current: StepID?) -> IPhoneSetupGuide {
+            let index = current.flatMap(StepID.allCases.firstIndex(of:)) ?? StepID.allCases.count
+            let steps = StepID.allCases.enumerated().map { offset, id in
+                let state: Step.State = offset < index ? .done : offset == index ? .current : .todo
+                return Step(id: id, state: state, action: state == .current ? action(id, readiness) : nil)
             }
-            switch readiness[driver] {
-            case .ready?:
-                return Section(way: way, state: active == driver ? .active : .ready,
-                               steps: list.map { Step(text: $0.text, state: .done) }, note: note(driver), action: nil, chosen: chosen)
-            case .needsSetup(let step)?:
-                return blocked(way, driver, list, at: step, chosen: chosen)
-            case .unavailable(let why)?:
-                // A helper that is off is a Mac-side step, not a dead end.
-                if list.contains(where: { $0.matches.contains(why) }) { return blocked(way, driver, list, at: why, chosen: chosen) }
-                return Section(way: way, state: .unavailable(why), steps: [], note: nil, action: nil, chosen: chosen)
-            case nil:
-                return Section(way: way, state: .unavailable(IPhoneSetupStrings.notInThisBuild), steps: [], note: nil,
-                               action: nil, chosen: chosen)
-            }
+            return IPhoneSetupGuide(phoneName: real?.name, macName: macName, overall: overall, steps: steps, otherDriver: other)
         }
-        return IPhoneSetupGuide(phoneName: real?.name, setting: setting, sections: sections)
+        if macBluetoothOn == false { return guide(real == nil ? .noPhone : .settingUp, current: .bluetoothOn) }
+        switch readiness {
+        case .ready?:
+            // Ready means the Mac's pointer reaches the phone; AssistiveTouch is the phone's own switch, which
+            // cmux can't read: it stays the last step to check while trying it.
+            return guide(.ready, current: .assistiveTouch)
+        case .needsSetup(let step)?:
+            let id = stepID(step)
+            return guide(real == nil ? .noPhone : .settingUp, current: id)
+        case .unavailable(let why)?:
+            if why == BluetoothStrings.helperOff { return guide(real == nil ? .noPhone : .settingUp, current: .allowBluetooth) }
+            // The driver's "can't act as a keyboard" is what an off Bluetooth looks like when the Mac's state is unknown.
+            if why == BluetoothStrings.unavailable, macBluetoothOn == nil { return guide(.settingUp, current: .bluetoothOn) }
+            return guide(.unavailable(why), current: .bluetoothOn)
+        case nil:
+            // Not read yet: the first step that can't be known done.
+            return guide(real == nil ? .noPhone : .settingUp, current: macBluetoothOn == true ? .allowBluetooth : .bluetoothOn)
+        }
+    }
+
+    /// The checklist step a Bluetooth readiness sentence stands for.
+    static func stepID(_ step: String) -> StepID {
+        switch step {
+        case BluetoothStrings.permission: .allowBluetooth
+        case BluetoothStrings.connectCable: .cableAndTrust
+        case BluetoothStrings.pair: .pair
+        default: .bluetoothOn
+        }
+    }
+
+    static func action(_ id: StepID, _ readiness: IPhoneDriverReadiness?) -> MacStep? {
+        switch id {
+        case .bluetoothOn: .openBluetooth
+        case .allowBluetooth: readiness == .unavailable(BluetoothStrings.helperOff) ? .setUpComputerUse : .allowBluetooth
+        case .cableAndTrust: nil
+        case .pair: .startPairing
+        case .assistiveTouch: readiness == .ready ? .tryIt : nil
+        }
     }
 
     /// A failed step as one short sentence for the person (``PhoneErrorCopy``); the detail goes to the log.
@@ -116,64 +130,17 @@ public struct IPhoneSetupGuide: Sendable, Hashable {
         phone?.mode == .device && !readiness.isEmpty && !readiness.values.contains(.ready)
     }
 
-    /// One step of a driver's setup: the guide's words, the driver's readiness sentences it stands for, and the
-    /// Mac-side step for it.
-    struct Known {
-        let text: String
-        let matches: Set<String>
-        let action: MacStep?
+    /// ``readMacBluetoothOn(file:)`` on `work`'s files lane, off the main actor and the cooperative pool.
+    public static func macBluetoothOn(on work: BackgroundWork) async -> Bool? {
+        (try? await work.run(.userVisible, mayBlock: .files) { readMacBluetoothOn() }) ?? nil
     }
 
-    static func blocked(_ way: Way, _ driver: IPhoneDriverKind, _ list: [Known], at step: String, chosen: Bool) -> Section {
-        var shown: [Step]
-        var action: MacStep?
-        if let index = list.firstIndex(where: { $0.matches.contains(step) }) {
-            shown = list.enumerated().map { offset, known in
-                Step(text: known.text, state: offset < index ? .done : offset == index ? .current : .todo)
-            }
-            action = list[index].action
-        } else {
-            // A step this guide has no line for: shown as the driver said it, first.
-            shown = [Step(text: step, state: .current)] + list.map { Step(text: $0.text, state: .todo) }
-        }
-        return Section(way: way, state: .needsSetup, steps: shown, note: note(driver), action: action, chosen: chosen)
-    }
-
-    /// Each driver's setup in the order its readiness checks it.
-    static func steps(_ driver: IPhoneDriverKind) -> [Known] {
-        typealias S = IPhoneSetupStrings
-        switch driver {
-        case .mirroring:
-            return [
-                Known(text: S.computerUse, matches: [MirroringStrings.helperOff], action: .setUpComputerUse),
-                Known(text: S.mirroringPermission, matches: [MirroringStrings.permission], action: .openScreenRecording),
-                Known(text: S.mirroringConnect, matches: [MirroringStrings.open, MirroringStrings.connect], action: .openMirroring),
-            ]
-        case .bluetooth:
-            return [
-                Known(text: S.computerUse, matches: [BluetoothStrings.helperOff], action: .setUpComputerUse),
-                Known(text: S.bluetoothPermission, matches: [BluetoothStrings.permission], action: .openBluetoothPrivacy),
-                Known(text: S.cableAndTrust, matches: [BluetoothStrings.connectCable], action: nil),
-                Known(text: S.bluetoothPair, matches: [BluetoothStrings.pair], action: .startPairing),
-            ]
-        case .xctest:
-            return [
-                Known(text: S.cable, matches: [XCTestSetupStep.notConnected], action: nil),
-                Known(text: S.developerMode, matches: [XCTestSetupStep.developerMode], action: nil),
-                Known(text: S.trustMac, matches: [XCTestSetupStep.trustMac], action: nil),
-                Known(text: S.installDriver, matches: [XCTestSetupStep.installDriver], action: .installDriver),
-                // Starting the driver again is how these are checked (they come from its last start).
-                Known(text: S.trustDeveloper, matches: [XCTestSetupStep.trustDeveloper], action: .installDriver),
-                Known(text: S.uiAutomation, matches: [XCTestSetupStep.automation, XCTestSetupStep.unlock], action: .installDriver),
-            ]
-        }
-    }
-
-    static func note(_ driver: IPhoneDriverKind) -> String? {
-        switch driver {
-        case .mirroring: IPhoneSetupStrings.mirroringNote
-        case .bluetooth: IPhoneSetupStrings.assistiveTouch
-        case .xctest: nil
-        }
+    /// Whether this Mac's Bluetooth is on, read from the system's Bluetooth preferences without asking for any
+    /// permission; nil when it can't be read. Blocking (reads a file): ``macBluetoothOn(on:)`` runs it on a files lane.
+    public static func readMacBluetoothOn(file: URL = URL(fileURLWithPath: "/Library/Preferences/com.apple.Bluetooth.plist")) -> Bool? {
+        guard let data = try? Data(blockingContentsOf: file),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let state = plist["ControllerPowerState"] as? Int else { return nil }
+        return state != 0
     }
 }

@@ -318,13 +318,21 @@ fn driver_order(driver: Option<&str>, setting: Option<&str>) -> Value {
 }
 
 #[test]
-fn auto_tries_xctest_then_bluetooth_then_mirroring() {
-    for setting in [None, Some("auto"), Some("not-a-driver")] {
+fn bluetooth_is_the_default_driver() {
+    for setting in [None, Some("bluetooth"), Some("not-a-driver")] {
         let plan = driver_order(None, setting);
-        assert_eq!(plan["order"], json!(["xctest", "bluetooth", "mirroring"]), "{setting:?}");
-        assert_eq!(plan["pinned"], false);
-        assert_eq!(plan["source"], "auto");
+        assert_eq!(plan["order"], json!(["bluetooth"]), "{setting:?}");
+        assert_eq!(plan["pinned"], true);
+        assert_eq!(plan["source"], "setting");
     }
+}
+
+#[test]
+fn auto_tries_bluetooth_then_xctest_then_mirroring() {
+    let plan = driver_order(None, Some("auto"));
+    assert_eq!(plan["order"], json!(["bluetooth", "xctest", "mirroring"]));
+    assert_eq!(plan["pinned"], false);
+    assert_eq!(plan["source"], "auto");
 }
 
 #[test]
@@ -344,7 +352,7 @@ fn an_agents_named_driver_wins_over_the_setting() {
     assert_eq!(plan["pinned"], true);
     assert_eq!(plan["source"], "named");
     // An empty name is no name.
-    assert_eq!(driver_order(Some(" "), Some("bluetooth"))["source"], "setting");
+    assert_eq!(driver_order(Some(" "), Some("xctest"))["order"], json!(["xctest"]));
     assert_eq!(driver_order(Some("usb"), None)["error"], "unknown_driver");
 }
 
@@ -354,5 +362,5 @@ fn driver_setting_values_round_trip() {
     for setting in DriverSetting::ALL {
         assert_eq!(DriverSetting::parse(setting.as_str()), Some(setting));
     }
-    assert_eq!(DriverSetting::default(), DriverSetting::Auto);
+    assert_eq!(DriverSetting::default(), DriverSetting::Bluetooth);
 }

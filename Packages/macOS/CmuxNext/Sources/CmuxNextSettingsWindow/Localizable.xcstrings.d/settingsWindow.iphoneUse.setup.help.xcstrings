@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pick how cmux drives a real iPhone: iPhone Mirroring, Bluetooth or Developer, and see what each still needs."
+            "value" : "Pair this Mac with your iPhone over Bluetooth, one step at a time."
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "اختر كيف يتحكم cmux في iPhone حقيقي: «انعكاس iPhone» أو Bluetooth أو المطوّر، وانظر ما يحتاجه كل منها."
+            "value" : "أقرِن هذا الـ Mac مع iPhone عبر Bluetooth خطوة بخطوة."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odaberite kako cmux upravlja stvarnim iPhoneom: iPhone Mirroring, Bluetooth ili Developer, i pogledajte šta svakom još treba."
+            "value" : "Uparite ovaj Mac s iPhoneom preko Bluetootha, korak po korak."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vælg, hvordan cmux styrer en rigtig iPhone: iPhone-spejling, Bluetooth eller Udvikler, og se, hvad hver stadig mangler."
+            "value" : "Par denne Mac med din iPhone via Bluetooth, et trin ad gangen."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wähle, wie cmux ein echtes iPhone steuert: iPhone-Synchronisierung, Bluetooth oder Entwickler, und sieh, was jeweils noch fehlt."
+            "value" : "Koppel diesen Mac Schritt für Schritt per Bluetooth mit deinem iPhone."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Elige cómo cmux controla un iPhone real: Duplicación del iPhone, Bluetooth o Desarrollador, y mira qué le falta a cada uno."
+            "value" : "Enlaza este Mac con tu iPhone por Bluetooth, paso a paso."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choisissez comment cmux pilote un vrai iPhone : Recopie de l’iPhone, Bluetooth ou Développeur, et voyez ce qu’il manque à chacun."
+            "value" : "Jumelez ce Mac avec votre iPhone via Bluetooth, étape par étape."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scegli come cmux controlla un iPhone reale: Duplicazione iPhone, Bluetooth o Sviluppatore, e vedi cosa manca a ciascuno."
+            "value" : "Abbina questo Mac al tuo iPhone tramite Bluetooth, un passo alla volta."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmuxが実機のiPhoneを操作する方法（iPhoneミラーリング、Bluetooth、デベロッパ）を選び、それぞれに残っている設定を確認します。"
+            "value" : "Bluetooth経由でこのMacとiPhoneを順番にペアリングします。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ជ្រើសរបៀបដែល cmux បញ្ជា iPhone ពិត៖ iPhone Mirroring, Bluetooth ឬ អ្នកអភិវឌ្ឍ ហើយមើលអ្វីដែលនៅខ្វះ។"
+            "value" : "ផ្គូផ្គង Mac នេះជាមួយ iPhone របស់អ្នកតាម Bluetooth ម្ដងមួយជំហាន។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux가 실제 iPhone을 조작하는 방식(iPhone 미러링, Bluetooth, 개발자)을 고르고 각각 남은 설정을 확인하세요."
+            "value" : "Bluetooth로 이 Mac과 iPhone을 한 단계씩 페어링합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Velg hvordan cmux styrer en ekte iPhone: iPhone-speiling, Bluetooth eller Utvikler, og se hva hver fortsatt trenger."
+            "value" : "Par denne Macen med iPhonen over Bluetooth, ett trinn om gangen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wybierz, jak cmux steruje prawdziwym iPhone’em: Odbicie iPhone’a, Bluetooth lub Deweloper, i zobacz, czego każdemu brakuje."
+            "value" : "Sparuj ten Mac z iPhone’em przez Bluetooth, krok po kroku."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escolha como o cmux controla um iPhone real: Espelhamento do iPhone, Bluetooth ou Desenvolvedor, e veja o que falta em cada um."
+            "value" : "Pareie este Mac com seu iPhone via Bluetooth, um passo de cada vez."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Выберите, как cmux управляет настоящим iPhone: «Повтор экрана iPhone», Bluetooth или «Разработчик», и посмотрите, чего не хватает каждому."
+            "value" : "Пошаговое создание пары между этим Mac и iPhone по Bluetooth."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เลือกวิธีที่ cmux ควบคุม iPhone จริง: การสะท้อน iPhone, Bluetooth หรือนักพัฒนา และดูว่าแต่ละวิธียังขาดอะไร"
+            "value" : "จับคู่ Mac เครื่องนี้กับ iPhone ของคุณผ่าน Bluetooth ทีละขั้นตอน"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux’un gerçek bir iPhone’u nasıl yöneteceğini seçin: iPhone Yansıtma, Bluetooth veya Geliştirici; her birinin neye ihtiyacı olduğunu görün."
+            "value" : "Bu Mac’i iPhone’unuzla Bluetooth üzerinden adım adım eşleyin."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Виберіть, як cmux керує справжнім iPhone: «Дублювання iPhone», Bluetooth або «Розробник», і подивіться, чого бракує кожному."
+            "value" : "Покрокове створення пари між цим Mac та iPhone через Bluetooth."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chọn cách cmux điều khiển iPhone thật: Phản chiếu iPhone, Bluetooth hoặc Nhà phát triển, và xem mỗi cách còn cần gì."
+            "value" : "Ghép đôi máy Mac này với iPhone qua Bluetooth, từng bước một."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "选择 cmux 驱动真实 iPhone 的方式：iPhone 镜像、蓝牙或开发者，并查看每种方式还需要什么。"
+            "value" : "通过蓝牙将这台 Mac 与你的 iPhone 逐步配对。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "選擇 cmux 驅動真實 iPhone 的方式：iPhone 鏡像輸出、藍牙或開發者，並查看每種方式還需要什麼。"
+            "value" : "透過藍牙將這台 Mac 與你的 iPhone 逐步配對。"
           }
         }
       }

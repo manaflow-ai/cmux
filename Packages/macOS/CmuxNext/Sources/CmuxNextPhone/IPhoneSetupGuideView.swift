@@ -1,13 +1,12 @@
 public import AppKit
 
-/// Draws an ``IPhoneSetupGuide``: a title, then the three ways as alternatives ("or" between them), each with its
-/// state, what it is, the steps left (done, now, later), the Mac-side button and Use This; a footer with the
-/// driver setting, Check Again and Done. It holds no state of its own: ``show(_:)`` redraws from the model.
+/// Draws an ``IPhoneSetupGuide``: a title, one numbered checklist (done, next, later), the Mac-side button on the
+/// next step, and when every step is done a Try It state; Check Again and Done at the bottom. No state of its own:
+/// ``show(_:)`` redraws from the model.
 @MainActor
 public final class IPhoneSetupGuideView: NSView {
     public static let width: CGFloat = 440
 
-    public var onUse: (IPhoneDriverSetting) -> Void = { _ in }
     public var onStep: (IPhoneSetupGuide.MacStep) -> Void = { _ in }
     public var onCheckAgain: () -> Void = {}
     public var onDone: () -> Void = {}
@@ -25,8 +24,8 @@ public final class IPhoneSetupGuideView: NSView {
         setAccessibilityIdentifier("phone.setupGuide")
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 18, right: 20)
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 22, left: 22, bottom: 18, right: 22)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -48,18 +47,49 @@ public final class IPhoneSetupGuideView: NSView {
         self.guide = guide
         buttonActions = [:]
         for view in stack.arrangedSubviews { stack.removeArrangedSubview(view); view.removeFromSuperview() }
-        let inner = Self.width - 40
-        add(label(IPhoneSetupStrings.title, size: 17, weight: .bold), width: inner)
+        let inner = Self.width - 44
+        let header = NSStackView(views: [symbol("dot.radiowaves.left.and.right", size: 22, tint: .controlAccentColor),
+                                         label(IPhoneSetupStrings.title, size: 17, weight: .bold, width: inner - 40)])
+        header.orientation = .horizontal
+        header.spacing = 10
+        add(header, width: inner)
         let subtitle = guide.phoneName.map(IPhoneSetupStrings.forPhone) ?? IPhoneSetupStrings.noPhone
-        add(label(subtitle, size: 12, color: .secondaryLabelColor), width: inner)
-        add(label(IPhoneSetupStrings.intro, size: 12, color: .secondaryLabelColor), width: inner)
-        if let notice { add(label(notice, size: 12, color: .systemOrange), width: inner) }
-        for (index, section) in guide.sections.enumerated() {
-            if index > 0 { add(orDivider(width: inner), width: inner) }
-            add(card(section, guide: guide, width: inner), width: inner)
+        add(label(subtitle, size: 12, weight: .medium, color: .secondaryLabelColor, width: inner), width: inner)
+        add(label(IPhoneSetupStrings.intro, size: 12, color: .secondaryLabelColor, width: inner), width: inner)
+        if let notice { add(label(notice, size: 12, color: .systemOrange, width: inner), width: inner) }
+        switch guide.overall {
+        case .ready: add(readyCard(width: inner), width: inner)
+        case .unavailable(let why): add(unavailableCard(why, width: inner), width: inner)
+        case .settingUp, .noPhone: break
+        }
+        let list = NSStackView()
+        list.orientation = .vertical
+        list.alignment = .leading
+        list.spacing = 0
+        list.wantsLayer = true
+        list.layer?.cornerRadius = 10
+        list.layer?.cornerCurve = .continuous
+        list.layer?.borderWidth = 1
+        list.layer?.borderColor = NSColor.separatorColor.cgColor
+        list.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.06).cgColor
+        for (index, step) in guide.steps.enumerated() {
+            if index > 0 {
+                let line = NSBox()
+                line.boxType = .separator
+                list.addArrangedSubview(line)
+                line.widthAnchor.constraint(equalToConstant: inner).isActive = true
+            }
+            let row = stepRow(step, number: index + 1, macName: guide.macName, width: inner)
+            list.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalToConstant: inner).isActive = true
+        }
+        add(list, width: inner)
+        if let other = guide.otherDriver {
+            add(label(IPhoneSetupStrings.otherDriver(IPhoneSetupStrings.driverName(other)), size: 11, color: .secondaryLabelColor, width: inner),
+                width: inner)
         }
         add(footer(guide, width: inner), width: inner)
-        add(label(IPhoneSetupStrings.simulatorFootnote, size: 11, color: .tertiaryLabelColor), width: inner)
+        add(label(IPhoneSetupStrings.simulatorFootnote, size: 11, color: .tertiaryLabelColor, width: inner), width: inner)
     }
 
     private func add(_ view: NSView, width: CGFloat) {
@@ -69,157 +99,131 @@ public final class IPhoneSetupGuideView: NSView {
 
     // MARK: pieces
 
-    private func card(_ section: IPhoneSetupGuide.Section, guide: IPhoneSetupGuide, width: CGFloat) -> NSView {
-        let box = NSStackView()
-        box.orientation = .vertical
-        box.alignment = .leading
-        box.spacing = 6
-        box.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
-        box.wantsLayer = true
-        box.layer?.cornerRadius = 10
-        box.layer?.cornerCurve = .continuous
-        box.layer?.borderWidth = 1
-        box.setAccessibilityIdentifier("phone.setupGuide.\(section.way.rawValue)")
-        let textWidth = width - 28
-        let icon = NSImageView(image: NSImage(systemSymbolName: Self.symbol(section.way), accessibilityDescription: nil) ?? NSImage())
-        icon.symbolConfiguration = .init(pointSize: 15, weight: .medium)
-        icon.contentTintColor = .labelColor
-        let name = label(IPhoneSetupStrings.name(section.way), size: 14, weight: .semibold)
-        let badge = self.badge(section.state)
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let header = NSStackView(views: [icon, name, spacer, badge])
-        header.orientation = .horizontal
-        header.spacing = 8
-        box.addArrangedSubview(header)
-        header.widthAnchor.constraint(equalToConstant: textWidth).isActive = true
-        let summary = label(IPhoneSetupStrings.summary(section.way), size: 12, color: .secondaryLabelColor)
-        summary.preferredMaxLayoutWidth = textWidth
-        box.addArrangedSubview(summary)
-        if case .unavailable(let why) = section.state {
-            let line = label(why, size: 12, color: .secondaryLabelColor)
-            line.preferredMaxLayoutWidth = textWidth
-            box.addArrangedSubview(line)
+    private func stepRow(_ step: IPhoneSetupGuide.Step, number: Int, macName: String, width: CGFloat) -> NSView {
+        let mark: NSView
+        switch step.state {
+        case .done: mark = symbol("checkmark.circle.fill", size: 16, tint: .systemGreen)
+        case .current: mark = numberBadge(number, filled: true)
+        case .todo: mark = numberBadge(number, filled: false)
         }
-        for step in section.steps where !(section.isReady && step.state == .done) {
-            box.addArrangedSubview(stepRow(step, width: textWidth))
+        mark.setAccessibilityIdentifier("phone.setupGuide.step.\(step.id.rawValue).\(step.state)")
+        // VoiceOver hears the step's state with its title (the mark is only a checkmark or a number).
+        switch step.state {
+        case .done: mark.setAccessibilityLabel(IPhoneSetupStrings.stepDone)
+        case .current: mark.setAccessibilityLabel(IPhoneSetupStrings.stepNow)
+        case .todo: mark.setAccessibilityElement(false)
         }
-        if let note = section.note, !section.isReady {
-            let line = label(note, size: 11, color: .tertiaryLabelColor)
-            line.preferredMaxLayoutWidth = textWidth
-            box.addArrangedSubview(line)
+        let textWidth = width - 28 - 28
+        let title = label(IPhoneSetupStrings.title(step.id), size: 13, weight: step.state == .current ? .semibold : .regular,
+                          color: step.state == .done ? .secondaryLabelColor : .labelColor, width: textWidth)
+        let column = NSStackView(views: [title])
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 4
+        if step.state != .done {
+            column.addArrangedSubview(label(IPhoneSetupStrings.detail(step.id, macName: macName), size: 11.5,
+                                            color: step.state == .current ? .secondaryLabelColor : .tertiaryLabelColor, width: textWidth))
         }
-        var buttons: [NSView] = []
-        if let step = section.action {
-            buttons.append(button(IPhoneSetupStrings.button(step), primary: true, id: "step.\(step.rawValue)") { [weak self] in self?.onStep(step) })
+        if let action = step.action {
+            let button = self.button(IPhoneSetupStrings.button(action), primary: true, id: "step.\(action.rawValue)") { [weak self] in
+                self?.onStep(action)
+            }
+            column.setCustomSpacing(8, after: column.arrangedSubviews.last ?? title)
+            column.addArrangedSubview(button)
         }
-        let driver = section.way.driver
-        let pick = button(section.chosen ? IPhoneSetupStrings.using : IPhoneSetupStrings.useThis, primary: false,
-                          id: "use.\(driver.rawValue)") { [weak self] in self?.onUse(IPhoneDriverSetting(driver)) }
-        (pick as? NSButton)?.isEnabled = !section.chosen
-        buttons.append(pick)
-        if !buttons.isEmpty {
-            let row = NSStackView(views: buttons)
-            row.orientation = .horizontal
-            row.spacing = 8
-            box.setCustomSpacing(10, after: box.arrangedSubviews.last ?? header)
-            box.addArrangedSubview(row)
-        }
-        let accent = section.chosen || section.state == .active
-        box.layer?.borderColor = (accent ? NSColor.controlAccentColor.withAlphaComponent(0.7) : NSColor.separatorColor).cgColor
-        box.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.06).cgColor
-        return box
-    }
-
-    private func stepRow(_ step: IPhoneSetupGuide.Step, width: CGFloat) -> NSView {
-        let (symbol, tint): (String, NSColor) = switch step.state {
-        case .done: ("checkmark.circle.fill", .systemGreen)
-        case .current: ("arrow.right.circle.fill", .systemOrange)
-        case .todo: ("circle", .tertiaryLabelColor)
-        }
-        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
-        icon.symbolConfiguration = .init(pointSize: 12, weight: .regular)
-        icon.contentTintColor = tint
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-        let text = label(step.text, size: 12, weight: step.state == .current ? .medium : .regular,
-                         color: step.state == .done ? .secondaryLabelColor : .labelColor)
-        text.preferredMaxLayoutWidth = width - 22
-        let row = NSStackView(views: [icon, text])
+        let row = NSStackView(views: [mark, column])
         row.orientation = .horizontal
-        row.alignment = .firstBaseline
-        row.spacing = 6
+        row.alignment = .top
+        row.spacing = 10
+        row.edgeInsets = NSEdgeInsets(top: 11, left: 14, bottom: 11, right: 14)
+        row.setAccessibilityIdentifier("phone.setupGuide.step.\(step.id.rawValue)")
         return row
     }
 
-    private func badge(_ state: IPhoneSetupGuide.State) -> NSView {
-        let (text, color): (String, NSColor) = switch state {
-        case .ready: (IPhoneSetupStrings.ready, .systemGreen)
-        case .active: (IPhoneSetupStrings.active, .systemGreen)
-        case .needsSetup: (IPhoneSetupStrings.needsSetup, .systemOrange)
-        case .unavailable: (IPhoneSetupStrings.unavailable, .secondaryLabelColor)
-        case .noPhone: (IPhoneSetupStrings.connectPhone, .secondaryLabelColor)
-        }
-        let field = label(text, size: 11, weight: .semibold, color: color)
-        field.setContentHuggingPriority(.required, for: .horizontal)
-        field.setContentCompressionResistancePriority(.required, for: .horizontal)
-        field.setAccessibilityIdentifier("phone.setupGuide.state")
-        return field
+    private func readyCard(width: CGFloat) -> NSView {
+        card(symbol: "checkmark.seal.fill", tint: .systemGreen, title: IPhoneSetupStrings.readyTitle, body: IPhoneSetupStrings.readyBody,
+             width: width, id: "ready")
     }
 
-    private func orDivider(width: CGFloat) -> NSView {
-        let left = NSBox(), right = NSBox()
-        left.boxType = .separator
-        right.boxType = .separator
-        let word = label(IPhoneSetupStrings.or.uppercased(with: .current), size: 10, weight: .semibold, color: .tertiaryLabelColor)
-        word.setContentHuggingPriority(.required, for: .horizontal)
-        let row = NSStackView(views: [left, word, right])
+    private func unavailableCard(_ why: String, width: CGFloat) -> NSView {
+        card(symbol: "exclamationmark.triangle.fill", tint: .systemOrange, title: IPhoneSetupStrings.unavailableTitle, body: why,
+             width: width, id: "unavailable")
+    }
+
+    private func card(symbol name: String, tint: NSColor, title: String, body: String, width: CGFloat, id: String) -> NSView {
+        let text = NSStackView(views: [label(title, size: 13, weight: .semibold, width: width - 60),
+                                       label(body, size: 11.5, color: .secondaryLabelColor, width: width - 60)])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 3
+        let row = NSStackView(views: [symbol(name, size: 18, tint: tint), text])
         row.orientation = .horizontal
-        row.spacing = 8
-        row.distribution = .fill
-        left.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true
+        row.alignment = .top
+        row.spacing = 10
+        row.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+        row.wantsLayer = true
+        row.layer?.cornerRadius = 10
+        row.layer?.cornerCurve = .continuous
+        row.layer?.backgroundColor = tint.withAlphaComponent(0.12).cgColor
+        row.setAccessibilityIdentifier("phone.setupGuide.\(id)")
         return row
     }
 
     private func footer(_ guide: IPhoneSetupGuide, width: CGFloat) -> NSView {
-        let way = guide.setting.pinned.flatMap { kind in IPhoneSetupGuide.Way(rawValue: kind.rawValue) }
-        let line = label(way.map { IPhoneSetupStrings.chosenLine(IPhoneSetupStrings.name($0)) } ?? IPhoneSetupStrings.automaticLine,
-                         size: 11, color: .secondaryLabelColor)
-        line.preferredMaxLayoutWidth = width
-        var buttons: [NSView] = []
-        if way != nil {
-            buttons.append(button(IPhoneSetupStrings.useAutomatic, primary: false, id: "use.auto") { [weak self] in self?.onUse(.auto) })
-        }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        buttons.append(spacer)
-        if guide.phoneName != nil {
-            buttons.append(button(IPhoneSetupStrings.checkAgain, primary: false, id: "checkAgain") { [weak self] in self?.onCheckAgain() })
-        }
-        buttons.append(button(IPhoneSetupStrings.done, primary: true, id: "done") { [weak self] in self?.onDone() })
-        let row = NSStackView(views: buttons)
+        var views: [NSView] = [spacer]
+        views.append(button(IPhoneSetupStrings.checkAgain, primary: false, id: "checkAgain") { [weak self] in self?.onCheckAgain() })
+        views.append(button(IPhoneSetupStrings.done, primary: false, id: "done") { [weak self] in self?.onDone() })
+        let row = NSStackView(views: views)
         row.orientation = .horizontal
         row.spacing = 8
-        let column = NSStackView(views: [line, row])
-        column.orientation = .vertical
-        column.alignment = .leading
-        column.spacing = 10
-        row.widthAnchor.constraint(equalToConstant: width).isActive = true
-        return column
+        return row
     }
 
-    private func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
+    private func numberBadge(_ number: Int, filled: Bool) -> NSView {
+        let text = NSTextField(labelWithString: "\(number)")
+        text.font = .monospacedDigitSystemFont(ofSize: 11, weight: .bold)
+        text.textColor = filled ? .white : .secondaryLabelColor
+        text.alignment = .center
+        let badge = NSView()
+        badge.wantsLayer = true
+        badge.layer?.cornerRadius = 9
+        badge.layer?.backgroundColor = filled ? NSColor.controlAccentColor.cgColor : NSColor.clear.cgColor
+        badge.layer?.borderWidth = filled ? 0 : 1.2
+        badge.layer?.borderColor = NSColor.tertiaryLabelColor.cgColor
+        text.translatesAutoresizingMaskIntoConstraints = false
+        badge.addSubview(text)
+        NSLayoutConstraint.activate([
+            badge.widthAnchor.constraint(equalToConstant: 18), badge.heightAnchor.constraint(equalToConstant: 18),
+            text.centerXAnchor.constraint(equalTo: badge.centerXAnchor), text.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
+        ])
+        return badge
+    }
+
+    private func symbol(_ name: String, size: CGFloat, tint: NSColor) -> NSImageView {
+        let view = NSImageView(image: NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage())
+        view.symbolConfiguration = .init(pointSize: size, weight: .medium)
+        view.contentTintColor = tint
+        view.setContentHuggingPriority(.required, for: .horizontal)
+        return view
+    }
+
+    private func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor,
+                       width: CGFloat) -> NSTextField {
         let field = NSTextField(wrappingLabelWithString: text)
         field.font = .systemFont(ofSize: size, weight: weight)
         field.textColor = color
         field.isSelectable = false
+        field.preferredMaxLayoutWidth = width
         return field
     }
 
     private func button(_ title: String, primary: Bool, id: String, _ action: @escaping () -> Void) -> NSView {
         let button = NSButton(title: title, target: self, action: #selector(pressed(_:)))
         button.bezelStyle = .push
-        button.controlSize = .small
-        if primary { button.keyEquivalent = id == "done" ? "\r" : "" }
+        button.controlSize = .regular
+        if primary { button.bezelColor = .controlAccentColor; button.keyEquivalent = "\r" }
         button.setAccessibilityIdentifier("phone.setupGuide.\(id)")
         buttonActions[ObjectIdentifier(button)] = action
         return button
@@ -227,13 +231,5 @@ public final class IPhoneSetupGuideView: NSView {
 
     @objc private func pressed(_ sender: NSButton) {
         buttonActions[ObjectIdentifier(sender)]?()
-    }
-
-    static func symbol(_ way: IPhoneSetupGuide.Way) -> String {
-        switch way {
-        case .mirroring: "rectangle.on.rectangle"
-        case .bluetooth: "dot.radiowaves.left.and.right"
-        case .xctest: "hammer"
-        }
     }
 }

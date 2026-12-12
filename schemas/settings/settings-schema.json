@@ -2419,7 +2419,6 @@
             "rows" : [
               "computerUse.mode",
               "iphoneUse.mode",
-              "iphoneUse.driver",
               "computerUse.deniedApps",
               "computerUse.allowOwnMachines",
               "computerUse.pauseOnTakeover",
@@ -14806,14 +14805,21 @@
     },
     {
       "accepts" : [
+        "bluetooth",
         "auto",
         "xctest",
-        "bluetooth",
         "mirroring"
       ],
       "agent_refusal" : null,
       "agent_settable" : true,
       "choices" : [
+        {
+          "title" : {
+            "key" : "settings.iphoneUse.driver.bluetooth",
+            "text" : "Bluetooth"
+          },
+          "value" : "bluetooth"
+        },
         {
           "title" : {
             "key" : "settings.iphoneUse.driver.auto",
@@ -14830,13 +14836,6 @@
         },
         {
           "title" : {
-            "key" : "settings.iphoneUse.driver.bluetooth",
-            "text" : "Bluetooth"
-          },
-          "value" : "bluetooth"
-        },
-        {
-          "title" : {
             "key" : "settings.iphoneUse.driver.mirroring",
             "text" : "iPhone Mirroring"
           },
@@ -14846,7 +14845,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "auto",
+      "default" : "bluetooth",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.computerUse",
@@ -14854,7 +14853,7 @@
       },
       "help" : {
         "key" : "settings.iphoneUse.driver.help",
-        "text" : "How cmux drives a real iPhone. Automatic uses the first one that is set up: Developer, then Bluetooth, then iPhone Mirroring."
+        "text" : "How cmux drives a real iPhone. Bluetooth is the supported way; the others are for development."
       },
       "kept_on_reset_all" : false,
       "key" : "iphoneUse.driver",
@@ -14869,7 +14868,7 @@
         "real phone"
       ],
       "kind" : "choice",
-      "page_hidden" : false,
+      "page_hidden" : true,
       "path" : [
         "iphoneUse",
         "driver"

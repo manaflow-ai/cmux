@@ -11,7 +11,7 @@ import Testing
                                   scratch: URL(fileURLWithPath: "/tmp/cmux-wiring-test/scratch"))
         let off: IPhoneDriverWiring.HelperCall = { _ in throw BluetoothHostError(code: BluetoothHostError.unavailable, message: "off") }
         IPhoneDriverWiring.register(phones, bluetooth: off, mirroring: off)
-        #expect(phones.drivers.drivers.all.map(\.kind) == [.xctest, .bluetooth, .mirroring])
+        #expect(phones.drivers.drivers.all.map(\.kind) == [.bluetooth, .xctest, .mirroring])
     }
 
     @Test func mirroringIsForTheOnlyRealPhone() {
