@@ -68,8 +68,14 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             A host reboot (the tab comes back with its name and scrollback) is the `host-reboot` row of
             scripts/cmux-next/remote-host-matrix.py (`--reboot`, a disposable host), not this script: this script never
             reboots the shared test host, where another tag's proof may run at the same time.
-            `--lanes reconnect` runs only the setup (T1-T4) and R1-R15, for repeat runs of the reconnect checks. R14 and
-            R15 run after R3 (the host connected again) and before R13, which ends with the host disconnected.
+            R16 a window in the Space of a host the person removed never waits with no end. A Forget removes the host's
+            record and the Space's follow of it, and also the GUI Mac's peers that reach the host, so the run makes the
+            same state without one: it binds the host's Space to a session no record names (`room update
+            --default-session`, `room follow`). With the window waiting in that Space (the host offline after R13), the
+            window leaves for a Space that shows a workspace within 30 s, with the app running and again after a relaunch
+            (the bind made while the app is down)
+            `--lanes reconnect` runs only the setup (T1-T4) and R1-R16, for repeat runs of the reconnect checks. R14 and
+            R15 run after R3 (the host connected again) and before R13, which ends with the host disconnected; R16 last.
             `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C8, and judges
             C1-C8 and T8-T11 only.
 
@@ -89,7 +95,7 @@ check passes. The app quits and the tag's daemons stop at the end (the tag's hos
 session does: a session that starts again lists its workspaces late, and a count would read them as new); the host's server, the
 harness profile and the test folder are removed by exact path or pid.
 """
-import argparse, hashlib, json, os, plistlib, random, re, shlex, signal, socket, statistics, subprocess, sys, tempfile, threading, time, traceback
+import argparse, hashlib, json, os, plistlib, random, re, shlex, signal, socket, statistics, subprocess, sys, tempfile, threading, time, traceback, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
@@ -104,7 +110,7 @@ parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.
 parser.add_argument("--keep-host-files", action="store_true", help="leave the host's test folder (for a look after)")
 parser.add_argument("--port", type=int, default=0, help="dev server port (default: random 41000-48999)")
 parser.add_argument("--lanes", choices=("all", "reconnect", "chat"), default="all",
-                    help="reconnect: only the setup (T1-T4) and R1-R15; chat: the steps C1-C8 stand on, judging C1-C8 and T8-T11")
+                    help="reconnect: only the setup (T1-T4) and R1-R16; chat: the steps C1-C8 stand on, judging C1-C8 and T8-T11")
 parser.add_argument("--host-session", help="the host's cmux-tui session this run uses (default: rs-proof-<tag>): another run "
                     "against the same host, on its own session, never adds to this run's workspace counts")
 opts = parser.parse_args()
@@ -166,7 +172,8 @@ LANES = {
                   "R12": "a window waiting in an empty Space of the host draws no workspace of another Space (the waiting view)",
                   "R13": "a launch with the window in the host's Space and the host offline draws no workspace of This Mac",
                   "R14": "a launch with the window in the host's Space and the host connected stays in that Space; no This Mac workspace shows",
-                  "R15": "the host daemon restarts with output in flight: same terminal and tab name, no line lost or doubled, the dev server kept"},
+                  "R15": "the host daemon restarts with output in flight: same terminal and tab name, no line lost or doubled, the dev server kept",
+                  "R16": "a window in the Space of a removed host leaves it for a Space with a workspace (running and at launch)"},
 }
 NOT_CONNECTED = "the machine is not connected"
 results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
@@ -1900,10 +1907,11 @@ def this_mac_keys():
     return {(w or {}).get("key") for w in workspaces().values() if not (w or {}).get("machine")}
 
 
-def relaunch(log_name, windows):
-    """R13's and R14's relaunch: the app quits keeping its sessions and launches again (logging to `log_name`), and the
-    socket answers. None then (after a wait for `windows`, whose ids survive a relaunch: the socket answers before the
-    windows are restored), else why not."""
+def relaunch(log_name, windows, between=None):
+    """R13's, R14's and R16's relaunch: the app quits keeping its sessions, `between()` runs while it is down (its
+    daemon keeps running), and the app launches again (logging to `log_name`), and the socket answers. None then
+    (after a wait for `windows`, whose ids survive a relaunch: the socket answers before the windows are restored),
+    else why not."""
     global app
     rpc("action.run", {"action": "quitKeepSessions"})
     try:
@@ -1911,6 +1919,8 @@ def relaunch(log_name, windows):
     except subprocess.TimeoutExpired:
         return "the app did not quit in 60 s"
     APP_PIDS.append(app.pid)
+    if between:
+        between()
     app = launch_app(log_name)
     APP_PIDS.append(app.pid)
     S["app_log"] = log_name
@@ -2032,6 +2042,70 @@ def relaunch_connected():
     if not bad and not evidence["waiting"] and not waited_line:
         return record("reconnect", "R14", "UNVERIFIED", why="the host was listed before the window could wait: the rule was not exercised", **evidence)
     check("reconnect", "R14", not bad, **evidence)
+
+
+def bind_space(session):
+    """The host's Space bound to `session` (its default session and its one follow), as the Create a Space page binds it."""
+    return cli(["room", S["space"], "update", "--default-session", session])[0] == 0 \
+        and cli(["room", S["space"], "follow", "--sessions", session])[0] == 0
+
+
+def left_space(windows, seconds):
+    """Samples `windows` until each is out of the host's Space and selects a workspace (`seconds` at most): the samples,
+    and whether the last sample of each window is so."""
+    def gone(samples):
+        last = {x["window"]: x for x in samples}
+        return all(w in last and last[w]["space"] != S["space"] and last[w]["selected"] for w in windows)
+    samples = drawn_samples(S["space"], seconds, windows=windows, until=gone, tail=1.0)
+    return samples, gone(samples)
+
+
+@owns("R16")
+def removed_host():
+    """R16, the reviewer's case: a window in the Space of a host that was removed waits with no end (no connect can come).
+    The state a Forget leaves (no record of the host's session, no follow of it), made by binding the host's Space to a
+    session no record names; a Forget is not used, as it also removes the GUI Mac's peers that reach the host. First
+    with the app running and the window waiting in the Space (the host offline after R13), then at a launch: the Space
+    bound to the real session again, the window waiting in it, the app quits keeping its sessions, the bind to the
+    unknown session is made while the app is down, the app launches. Each time every window in the Space leaves it
+    for a Space that shows a workspace within 30 s. Ends with the Space bound to the real session."""
+    real = S.get("host_session_id") or (machine() or {}).get("session_id")
+    unknown = str(uuid.uuid4())
+    if not real:
+        return record("reconnect", "R16", "UNVERIFIED", why="the host's session id is not known")
+    if linked():
+        act("remote.disconnect", target={"kind": "machine", "id": (machine() or {}).get("id")})
+        wait(lambda: not linked(), "offline before R16", 30)
+
+    def waiting_windows():
+        act("space.switch", {"space": S["space"]})
+        wait(lambda: any(w.get("space") == S["space"] for w in rpc("debug.windows").get("windows") or []), "a window in the host's Space", 30)
+        return [w.get("id") for w in rpc("debug.windows").get("windows") or [] if w.get("space") == S["space"]]
+
+    evidence = {"unknown_session": unknown}
+    try:
+        windows = waiting_windows()
+        if not windows:
+            return record("reconnect", "R16", "UNVERIFIED", why="no window entered the host's Space", **evidence)
+        if not bind_space(unknown):
+            return record("reconnect", "R16", "UNVERIFIED", why="the Space could not be bound to an unknown session", **evidence)
+        samples, ok = left_space(windows, 30.0)
+        evidence.update(running_ok=ok, running_first=samples[:3], running_last=samples[-3:])
+        if not bind_space(real):
+            return record("reconnect", "R16", "UNVERIFIED", why="the Space could not be bound to its host again", **evidence)
+        windows = waiting_windows()
+        if not windows:
+            return record("reconnect", "R16", "UNVERIFIED", why="no window entered the host's Space again", **evidence)
+        bound = []
+        why = relaunch("app-relaunch-removed.log", windows, between=lambda: bound.append(bind_space(unknown)))
+        if why or not all(bound):
+            return record("reconnect", "R16", "UNVERIFIED", why=why or "the bind while the app was down failed", **evidence)
+        samples, launch_ok = left_space(windows, 30.0)
+        evidence.update(launch_ok=launch_ok, launch_first=samples[:3], launch_last=samples[-3:],
+                        waiting=sum(1 for x in samples if x["shows"] == "connecting"))
+        check("reconnect", "R16", ok and launch_ok, **evidence)
+    finally:
+        bind_space(real)
 
 
 R15_AFTER = 10  # the numbered lines the program prints once the link is back
@@ -2213,7 +2287,7 @@ try:
     # stays on), R14 first (a relaunch that ends with the host connected), then R15 (a host daemon restart: a failed
     # one leaves the link down, which R13 does on purpose anyway), and R13 last (it ends with the host disconnected).
     reconnect_steps = (carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,
-                       two_windows_one_waits, offline, relaunch_connected, daemon_restart, relaunch_offline)
+                       two_windows_one_waits, offline, relaunch_connected, daemon_restart, relaunch_offline, removed_host)
     for step in ((setup_and_terminal,) + reconnect_steps if only_reconnect else
                  chat_steps if opts.lanes == "chat" else
                  chat_steps + reconnect_steps):

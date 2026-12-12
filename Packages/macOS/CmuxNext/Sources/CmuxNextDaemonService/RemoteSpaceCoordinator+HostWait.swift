@@ -8,9 +8,10 @@ extension RemoteSpaceCoordinator {
     /// Cloud Space, whose new workspace shows its own creation view). Such a window draws no workspace its Space does
     /// not show: entering the Space clears the previous selection, the drawn workspace of another Space is parked, and
     /// a launch never lands This Mac's Home, its first workspace, a revealed workspace or a saved selection the Space
-    /// does not show there. It shows the waiting view until the Space's own workspace comes.
+    /// does not show there. It shows the waiting view until the Space's own workspace comes. A host the person forgot
+    /// (``hostForgotten(_:)``) keeps no window: its Space falls back as any other, or the window would wait with no end.
     public func keepsWindows(in space: ProfileID) -> Bool {
-        resolution(for: space).isHost
+        resolution(for: space).isHost && !hostForgotten(space)
     }
 
     /// Whether a window in `space`, which shows no workspace there, stays in it instead of falling back to another
