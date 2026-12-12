@@ -144,6 +144,9 @@ struct Store {
     seq: u64,
     files: BTreeMap<(String, String), Vec<Version>>,
     puts: u64,
+    /// 503s a file get answers before it serves the path (the store under load).
+    unavailable: BTreeMap<String, u32>,
+    gets: u64,
 }
 
 type Shared = Arc<Mutex<Store>>;
@@ -185,7 +188,16 @@ async fn file_get(
     AxState(store): AxState<Shared>,
     UrlPath((scope, path)): UrlPath<(String, String)>,
 ) -> Response {
-    let store = store.lock().unwrap();
+    let mut store = store.lock().unwrap();
+    store.gets += 1;
+    if let Some(left) = store.unavailable.get_mut(&path).filter(|left| **left > 0) {
+        *left -= 1;
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(json!({"code": "memory.unavailable"})),
+        )
+            .into_response();
+    }
     match store.files.get(&(scope, path)).and_then(|v| v.last()) {
         Some(v) if !v.deleted => v.bytes.clone().into_response(),
         _ => {
@@ -832,4 +844,49 @@ fn watcher_events_name_folder_relative_paths_or_ask_for_a_full_pass() {
         ),
         Some(Change::Rescan)
     );
+}
+
+// ---- a new host's first pull ----
+
+#[tokio::test]
+async fn a_first_pull_of_many_files_rides_out_503s_and_resumes_where_it_stopped() {
+    let (client, store) = fake().await;
+    let (a_root, b_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = machine(&client, a_root.path(), "a");
+    for i in 0..600 {
+        put_file(a_root.path(), &format!("notes/n{i:03}.md"), &format!("note {i}\n"));
+    }
+    a.pass().await.unwrap();
+
+    // A store that answers 503 twice on one file: retried, the pull completes.
+    store.lock().unwrap().unavailable.insert("notes/n010.md".into(), 2);
+    let mut b = machine(&client, b_root.path(), "b");
+    b.pass().await.unwrap();
+    assert_eq!(read(b_root.path(), "notes/n599.md").as_deref(), Some("note 599\n"));
+    assert!(b.pending().is_empty());
+    drop(b);
+
+    // A file the store will not serve: passed over, everything after it still lands, the place
+    // is kept just before it, and the next pass fetches only that file.
+    let c_root = tempfile::tempdir().unwrap();
+    let stuck = "notes/n400.md";
+    let stuck_seq = {
+        let mut s = store.lock().unwrap();
+        s.unavailable.insert(stuck.into(), u32::MAX);
+        s.files.get(&("team".to_owned(), stuck.to_owned())).unwrap().last().unwrap().seq
+    };
+    let mut c = machine(&client, c_root.path(), "c");
+    assert!(c.pass().await.is_err());
+    assert_eq!(c.state.last_seq, stuck_seq - 1);
+    assert_eq!(read(c_root.path(), "notes/n000.md").as_deref(), Some("note 0\n"));
+    assert_eq!(read(c_root.path(), "notes/n599.md").as_deref(), Some("note 599\n"));
+    assert_eq!(read(c_root.path(), stuck), None);
+    {
+        let mut s = store.lock().unwrap();
+        s.unavailable.clear();
+        s.gets = 0;
+    }
+    c.pass().await.unwrap();
+    assert_eq!(read(c_root.path(), stuck).as_deref(), Some("note 400\n"));
+    assert_eq!(store.lock().unwrap().gets, 1, "the second pass fetched more than the one left");
 }
