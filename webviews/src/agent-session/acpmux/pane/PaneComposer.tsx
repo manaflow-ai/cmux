@@ -83,6 +83,8 @@ import { giveBackUnlessRecorded } from "../handedBack";
 import { guestMention } from "../mentionItems";
 import { clearHeldFork, sendHeldFork, heldFork } from "../forkHold";
 import { CloudChatHint } from "../CloudChatHint";
+import { CloudGitHubHint } from "../CloudGitHubHint";
+import type { CloudGitHubHintController } from "../cloudGitHubHintModel";
 import { AutoArrival, AutoAddingMachineLine } from "../AutoWhere";
 import { AUTO_LOOK, type AutoLanding } from "../autoWhereModel";
 import type { StringKey } from "../i18n";
@@ -159,6 +161,7 @@ export type PaneComposerDeps = {
   snapshot: AcpmuxSnapshot;
   dictation: Dictation;
   cloudHintShown: boolean;
+  cloudGitHubHintShown: boolean;
   /// The zero data retention hint (includedZdrHintModel.ts): its multiplier while it shows, else undefined.
   includedZdrTimes: number | undefined;
   showNewTab: boolean;
@@ -183,6 +186,7 @@ export type PaneComposerDeps = {
     once: <A extends unknown[], R>(send: (...args: A) => R) => (...args: A) => R;
   };
   cloudHint: CloudChatHintState;
+  cloudGitHubHint: CloudGitHubHintController;
   machineCheck: MachineHarnessCheck;
   machinePeer: string | undefined;
   catalog: HarnessCatalog;
@@ -463,6 +467,7 @@ export function drawPaneComposer({
   snapshot,
   dictation,
   cloudHintShown,
+  cloudGitHubHintShown,
   includedZdrTimes,
   showNewTab,
   composerModeRows,
@@ -472,6 +477,7 @@ export function drawPaneComposer({
   onAutoArrivalDismiss,
   autoSendGate,
   cloudHint,
+  cloudGitHubHint,
   machineCheck,
   machinePeer,
   catalog,
@@ -754,6 +760,9 @@ export function drawPaneComposer({
             </Notice>
             <Notice id="cloud-hint" tier="hint" when={cloudHintShown && !showNewTab}>
               <CloudChatHint onUse={() => composerModeRows.onMode("cloud")} onClose={cloudHint.close} />
+            </Notice>
+            <Notice id="cloud-github-hint" tier="hint" when={cloudGitHubHintShown && !showNewTab}>
+              <CloudGitHubHint onSetUp={cloudGitHubHint.openSettings} onClose={cloudGitHubHint.dismiss} />
             </Notice>
             {/* A Cloud chat on the plan's included model, in zero data retention: shared-data mode gives more
               included usage, and See how opens the sheet that explains it. Closed for good by its X. */}

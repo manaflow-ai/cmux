@@ -122,6 +122,7 @@ import type { TrayHandleSide } from "../chatDisplay";
 import type { CmuxCommand, CmuxCommandResult } from "../cmuxCommands";
 import type { SendGesture } from "../heldPrompt";
 import type { CloudChatHintState } from "../cloudChatHintModel";
+import type { CloudGitHubHintController } from "../cloudGitHubHintModel";
 import type { CloudStartProgress } from "../cloudStartProgress";
 import type { SendToCloud } from "./useCloudSend";
 import type { UploadProgressReport, UploadResult } from "../cloudUploads";
@@ -248,6 +249,8 @@ export type PaneBodyDeps = NewTabShown &
     takeCloudPick: () => void;
     cloudHintShown: boolean;
     cloudHint: CloudChatHintState;
+    cloudGitHubHintShown: boolean;
+    cloudGitHubHint: CloudGitHubHintController;
     newTabRunMode: RunModeRows | undefined;
     /// The project the New Tab page shows (its Cloud options are remembered per project).
     onNewTabProject: (project: string | undefined) => void;
@@ -591,6 +594,8 @@ export function drawPaneBody({
   takeCloudPick,
   cloudHintShown,
   cloudHint,
+  cloudGitHubHintShown,
+  cloudGitHubHint,
   newTabRunMode,
   onNewTabProject,
   cloudStart,
@@ -992,6 +997,14 @@ export function drawPaneBody({
                       initialNewProject={initialNewProject}
                       {...(cloudPickPending ? { cloudPick: takeCloudPick } : {})}
                       {...(cloudHintShown ? { cloudHint: { onClose: cloudHint.close } } : {})}
+                      {...(cloudGitHubHintShown
+                        ? {
+                            cloudGitHubHint: {
+                              onSetUp: cloudGitHubHint.openSettings,
+                              onClose: cloudGitHubHint.dismiss,
+                            },
+                          }
+                        : {})}
                       onProjectShown={onNewTabProject}
                       {...(newTabRunMode
                         ? {

@@ -547,6 +547,17 @@ export function routeGitHubPicker(call: Call | undefined): void {
   routedHost = call;
 }
 
+/// Reads `github.status` through the page's active GitHub host (Cloud v2 bridge routing when active, else `postNative`).
+export function readGitHubStatus(
+  call: Call = (method, params) => (routedHost ?? postNative)(method, params),
+): Promise<GitHubStatus> {
+  return call("github.status", {}).then(githubStatusFromReply, () => ({
+    state: "unavailable" as const,
+    reposScope: null,
+    reason: "unreachable" as const,
+  }));
+}
+
 function pagePicker(): GitHubPickerStore {
   if (!pageStore) pageStore = createGitHubPicker((method, params) => (routedHost ?? postNative)(method, params));
   return pageStore;

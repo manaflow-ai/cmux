@@ -30,6 +30,7 @@ import { cloudRepositoryPick, cloudV2ChipFolder } from "../sourcePickerModel";
 import type { CloudMachine } from "../cloudMachines";
 import { cloudStartEnvironment } from "../cloudEnvironmentChoice";
 import { CloudChatHint } from "../CloudChatHint";
+import { CloudGitHubHint } from "../CloudGitHubHint";
 import { isActive, type Dictation, type DictationField } from "../dictation";
 import { FOCUS_LOCATION_EVENT, type NewTabHost } from "../newTabModel";
 import { acpmuxPerf } from "../perf";
@@ -319,6 +320,9 @@ export type NewTabScreenActions = NewTabCommandActions & {
   /// The one-time Cloud hint (cloudChatHintModel.ts) is due: shown over the strip while Cloud isn't
   /// the mode; its Use Cloud is this page's Cloud pick.
   cloudHint?: { onClose(): void };
+  /// The one-time Cloud GitHub setup strip (cloudGitHubHint.ts): shown right above the composer while
+  /// Cloud is selected and GitHub is not yet set up.
+  cloudGitHubHint?: { onSetUp(): void; onClose(): void };
 };
 
 /// The agent's model, effort and speed chip (App's composer chips) for the prompt's agent and project.
@@ -3136,6 +3140,9 @@ export function NewTabScreen(props: Props) {
             up so much space"; the quiet row under the box keeps the mode and the model. */}
         {props.cloudHint && props.runMode && props.runMode.mode !== "cloud" && (
           <CloudChatHint onUse={() => pickRunMode("cloud")} onClose={props.cloudHint.onClose} />
+        )}
+        {props.cloudGitHubHint && props.runMode?.mode === "cloud" && (
+          <CloudGitHubHint onSetUp={props.cloudGitHubHint.onSetUp} onClose={props.cloudGitHubHint.onClose} />
         )}
         {heldClone && <LocalCloneStart draft={heldClone} />}
         {!pill && <div className="nt-above">{folderStrip}</div>}
