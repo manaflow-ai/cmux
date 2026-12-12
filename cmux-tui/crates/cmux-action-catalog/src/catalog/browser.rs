@@ -44,7 +44,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "browser.goToHistoryEntry",
         group: GROUP,
-        title: t("ActionCatalog", "action.browser.goToHistoryEntry", "Go Back or Forward to…"),
+        title: t("ActionCatalog", "action.browser.goToHistoryEntry", "Go Back/Forward To…"),
         keywords: &["browser", "history", "back", "forward", "page", "earlier page", "navigate", "back list", "forward list"],
         category: "browser",
         symbol: "clock.arrow.circlepath",

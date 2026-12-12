@@ -451,7 +451,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "new.newTabPage",
         group: GROUP,
-        title: t("ActionCatalog", "action.new.newTabPage", "New Tab Page"),
+        title: t("ActionCatalog", "action.new.newTabPage", "Tab Page"),
         keywords: &["new", "new tab page", "page"],
         category: "pane",
         symbol: "square.grid.2x2",
