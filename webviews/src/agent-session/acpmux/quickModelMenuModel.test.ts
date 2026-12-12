@@ -26,3 +26,30 @@ test("a refused switch onto the account the chat already runs on is not a failur
   }
   expect(await applySessionAccountPick(accounts(undefined, false), "chat-1", "codex-3", "codex")).toBe(true);
 });
+
+test("uniqueHarnesses keeps gemini and antigravity separate when both share the Antigravity name", async () => {
+  const { uniqueHarnesses } = await import("./modelPickerModel");
+  const { isEffortOption } = await import("./heldOptions");
+  const list = uniqueHarnesses([
+    {
+      id: "gemini",
+      name: "Antigravity",
+      family: "gemini",
+      unavailable: "unavailable",
+      models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
+    },
+    {
+      id: "antigravity",
+      name: "Antigravity",
+      family: "antigravity",
+      models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] }],
+    },
+  ]);
+  expect(list.map((entry) => entry.id)).toEqual(["gemini", "antigravity"]);
+  const agy = list.find((entry) => entry.id === "antigravity")!;
+  expect(agy.unavailable).toBeUndefined();
+  expect(agy.models.find((m) => m.id === "gemini-4-neon")?.efforts).toEqual(["low", "medium", "high", "xhigh"]);
+  // Antigravity's thinking_level option is recognized even without a thought_level category.
+  expect(isEffortOption({ id: "thinking_level" })).toBe(true);
+  expect(isEffortOption({ id: "thought_level" })).toBe(true);
+});
