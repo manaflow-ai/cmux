@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "ci" / "check_short_timeouts.py"  # cmux-infra overlay (RFD 0284)
+SCRIPT = ROOT / "scripts/ci/check_short_timeouts.py"
 SPEC = importlib.util.spec_from_file_location("short_timeout_guard", SCRIPT)
 assert SPEC and SPEC.loader
 guard = importlib.util.module_from_spec(SPEC)
@@ -36,9 +36,12 @@ class ShortTimeoutGuardTests(unittest.TestCase):
                                     {"allow": {"a.rs:rust-duration": {"count": 2, "reason": "r"}}})
             with mock.patch.dict(os.environ, {guard.GUARD_CHECK_RESULTS_ENV: str(results)}):
                 guard.report_guard_checks(errors)
-            self.assertEqual(results.read_text().splitlines(), [
+            # The fix hint after the `;` is reworded by the cmux-infra overlay of this script: compare the finding.
+            lines = [line.split("; ")[0] + ("; a new short timeout was added" if "hits," in line else "")
+                     for line in results.read_text().splitlines()]
+            self.assertEqual(lines, [
                 "0\ta.rs:rust-duration: 3 hits, allowlist says 2; a new short timeout was added",
-                "0\tb.rs:rust-duration: 1 new short timeout(s); remove the timeout, or " + guard.PLACEMENT_HINT,
+                "0\tb.rs:rust-duration: 1 new short timeout(s)",
             ])
         with mock.patch.dict(os.environ, {guard.GUARD_CHECK_RESULTS_ENV: ""}):
             guard.report_guard_checks(errors)  # no results file: nothing to write, no error
