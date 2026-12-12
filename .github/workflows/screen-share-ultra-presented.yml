@@ -33,7 +33,7 @@ on:
         default: ""
         type: string
       viewer_ip:
-        description: "the viewer's LAN address; empty = read from cmux-ci workers"
+        description: "the viewer's LAN address, or up to 4 comma-separated; empty = read from cmux-ci workers"
         required: false
         default: ""
         type: string
@@ -100,8 +100,8 @@ jobs:
           if [ -n "$BUILD" ] && ! printf '%s' "$BUILD" | grep -Eqx '[0-9]{1,20}'; then
             echo "::error::build must be a NIGHTLY build number (digits only)"; exit 1
           fi
-          if [ -n "$VIEWER_IP" ] && ! printf '%s' "$VIEWER_IP" | grep -Eqx '[0-9]{1,3}(\.[0-9]{1,3}){3}'; then
-            echo "::error::viewer_ip is an IPv4 address"; exit 1
+          if [ -n "$VIEWER_IP" ] && ! printf '%s' "$VIEWER_IP" | grep -Eqx '[0-9]{1,3}(\.[0-9]{1,3}){3}(,[0-9]{1,3}(\.[0-9]{1,3}){3}){0,3}'; then
+            echo "::error::viewer_ip is 1 to 4 comma-separated IPv4 addresses"; exit 1
           fi
           if [ -z "$CMUX_UITEST_STACK_EMAIL" ] || [ -z "$CMUX_UITEST_STACK_PASSWORD" ]; then
             echo "::error::the production agent Stack pair is missing from this job's environment"; exit 1
@@ -118,7 +118,9 @@ jobs:
               | grep -oE -- '-macos-arm64-[0-9]+\.dmg' | head -1 | grep -oE '[0-9]+' | tail -1 || true)"
           fi
           [ -n "$BUILD" ] || { echo "::error::no NIGHTLY build in the NEXT feed"; exit 3; }
-          # The viewer's office-LAN address (private, not the tailnet's 100.64.0.0/10), as the controller lists it.
+          # The viewer's office-LAN addresses (private, not the tailnet's 100.64.0.0/10), as the controller lists
+          # them, comma-joined (at most 4): a Mac can hold two on one LAN and its peer-serve listens on only one,
+          # so the host half tries each and keeps the one that answers (2026-12-12: the first of two was refused).
           if [ -z "$VIEWER_IP" ]; then
             "$client" workers >"$out/workers.json" 2>/dev/null || true
             VIEWER_IP="$(python3 -I - "$out/workers.json" "$VIEWER_WORKER" <<'PY'
@@ -128,14 +130,15 @@ jobs:
           except (OSError, ValueError):
               rows = {}
           tailnet = ipaddress.ip_network("100.64.0.0/10")
+          lan = []
           for a in (rows.get(sys.argv[2], {}).get("addrs") or []):
               try:
                   ip = ipaddress.ip_address(a)
               except ValueError:
                   continue
-              if ip.version == 4 and ip.is_private and ip not in tailnet:
-                  print(a)
-                  break
+              if ip.version == 4 and ip.is_private and ip not in tailnet and str(ip) not in lan:
+                  lan.append(str(ip))
+          print(",".join(lan[:4]))
           PY
             )"
           fi
