@@ -3942,30 +3942,46 @@ def owner_route(repo: Path, ranges: list, listing=None, coordinator: str | None 
     # Only an `owns=` tag holds an area (owner_live.holder): no commit history is read, no name is matched.
     out = []
     for area, (cell, doc, files, head) in hits.items():
-        who, how = live.holder(cell, rows, coordinator, area, pusher, branch)
-        if not who:
-            out.append(f"owner: {area}: {how}. Tag a holder: `acpmux session tag SESSION owns={live.tag_hint(area, cell)}`.")
-            continue
-        if live.is_self(how):
-            out.append(f"owner: {area} is held by {who} ({how}); you hold it, nobody told")
-            continue
-        fallback = live.is_fallback(how, who)
-        if fallback:
-            # No live holder: the pushing lane is the area's owner (Leo: "there are no boundaries"), so the
-            # coordinator standing in hears nothing (the 2026-12-03 cmux34/fix-red-compile-verify-1203 sidebar flood).
-            out.append(f"owner: {area} has no live holder ({how}); you own this push, nobody told")
-            continue
-        text = live.notice(area, cell, files, head, branch, doc)
-        # A fallback hears of an unheld area once a UTC day, not every push into it (the coordinator flood of
-        # 2026-11-20); a holder hears of each branch once a UTC day, not each pushed head: on 2026-11-24 one
-        # branch's rebases sent its holder seven notices in 35 s and 20 branches sent 30. The notice names the
-        # branch, so the later heads are a `git log` away. A detached push (no branch) keys on its head.
-        day = time.strftime("day %Y-%m-%d", time.gmtime())
-        key = day if fallback else (f"{branch} {day}" if branch and branch != "HEAD" else head)
-        failed = live.notify(who, area, key, text)
-        out.append(f"owner: {area} is held by {who} ({how}); "
-                   + (f"not told: {failed}" if failed else "told of this push"))
+        # A holder the send finds gone (its host shut down while another host still lists it) is skipped and the
+        # chain asked again, so the notice reaches the next owner or the coordinator, never the dead letters
+        # (owner_live.is_gone, 2026-12-04).
+        area_rows, gone = rows, []
+        for _ in range(getattr(live, "GONE_TRIES", 1)):
+            who, how = live.holder(cell, area_rows, coordinator, area, pusher, branch)
+            if not who:
+                out.append(f"owner: {area}: {how}{gone_note(gone)}. Tag a holder: "
+                           f"`acpmux session tag SESSION owns={live.tag_hint(area, cell)}`.")
+                break
+            if live.is_self(how):
+                out.append(f"owner: {area} is held by {who} ({how}); you hold it, nobody told")
+                break
+            if live.is_fallback(how, who):
+                # No live holder: the pushing lane is the area's owner (Leo: "there are no boundaries"), so the
+                # coordinator standing in hears nothing (the 2026-12-03 cmux34/fix-red-compile-verify-1203 sidebar flood).
+                out.append(f"owner: {area} has no live holder ({how}){gone_note(gone)}; you own this push, nobody told")
+                break
+            text = live.notice(area, cell, files, head, branch, doc)
+            # A holder hears of each branch once a UTC day, not each pushed head: on 2026-11-24 one branch's rebases
+            # sent its holder seven notices in 35 s and 20 branches sent 30. The notice names the branch, so the later
+            # heads are a `git log` away. A detached push (no branch) keys on its head.
+            day = time.strftime("day %Y-%m-%d", time.gmtime())
+            key = f"{branch} {day}" if branch and branch != "HEAD" else head
+            failed = live.notify(who, area, key, text)
+            if failed and getattr(live, "is_gone", lambda _: False)(failed):
+                gone.append(who)
+                area_rows = live.drop_gone(area_rows, who)
+                continue
+            out.append(f"owner: {area} is held by {who} ({how}){gone_note(gone)}; "
+                       + (f"not told: {failed}" if failed else "told of this push"))
+            break
+        else:
+            out.append(f"owner: {area}: not told: every holder asked was gone{gone_note(gone)}")
     return out
+
+
+def gone_note(gone: list[str]) -> str:
+    """The holders owner_route skipped because their send said they were not there."""
+    return f" (skipped gone: {', '.join(gone)})" if gone else ""
 
 
 # ---------------------------------------------------------------- run
