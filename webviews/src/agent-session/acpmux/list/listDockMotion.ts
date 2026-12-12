@@ -36,6 +36,7 @@ import {
   growthTranslate,
   shiftTranslate,
 } from "../composer/fieldGrowthEvent";
+import { deferFieldGrowth } from "../composer/fieldGrowthFrame";
 import { pageLanes } from "../schedule";
 import { TRAY_GHOST } from "../subagents/trayMotionModel";
 import { TRANSCRIPT_ROW } from "../transcriptSelectors";
@@ -177,6 +178,7 @@ export function watchDockMotion(
   const asksFolding = () => dock.querySelector(":scope > .acpmux-asks-stack [data-fold-clip]") !== null;
   let waited = 0;
   const resized = () => {
+    if (growthFrames.holdResize()) return;
     // An edit's growth is still to start: its event takes this change, on the field's curve. One no
     // growth claims by the next frame is taken then.
     if (!growth && growthPendingIn(dock)) {
@@ -305,6 +307,40 @@ export function watchDockMotion(
     const box = view.getBoundingClientRect();
     return stack.height > 0 && stack.top - rise >= box.top && stack.top < box.bottom;
   };
+  const growthFrames = deferFieldGrowth(({ target, detail }) => {
+    const rows = thread();
+    if (!rows || growth?.field !== target) return;
+    // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
+    release(false);
+    const top = drawnAt(rows);
+    const before = top();
+    // perf-hot: no render in the key's frame composer-field-growth. The room under the rows takes the
+    // field's end height once, as the field lands, not in the frame the key draws: the rows ride the
+    // field's curve up to where that room puts them on the compositor meanwhile, so every frame of
+    // the growth draws them where the room-first render did (chat-render-pipeline.md stage 7: a key
+    // renders nothing in the transcript; R6: the move on `translate`, one clock). The render was
+    // about 23 ms of the key's frame at a 4x throttle (composer-shift-enter-load.test.ts).
+    const start = deferred?.from ?? detail.from;
+    const whole = detail.to - start;
+    // A retarget of a growth whose room is still to take rides on from where the rows are drawn.
+    if (typeof rows.animate === "function" && (!rise || deferred) && riseFirst(whole)) {
+      const drawn = rise ? before - (rise.cancel(), top()) : 0;
+      rise = undefined;
+      deferred = { detail, from: start };
+      playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
+      return;
+    }
+    // Else as it always played: the room takes the end height now and the rows go home from where
+    // they are drawn.
+    takeRoom();
+    const from = top();
+    rise?.cancel();
+    rise = undefined;
+    measure(toGrow());
+    const delta = from - top();
+    if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
+    playRise(rows, detail, growthTranslate(detail, delta), "none");
+  }, resized);
   const grew = (event: Event) => {
     const { detail, target } = event as FieldGrowthEvent;
     if (!(target instanceof HTMLElement)) return;
@@ -312,41 +348,7 @@ export function watchDockMotion(
     // lines it gives back stay under the rows for the prompt's row (listStackRoom.ts `cleared`).
     if (detail.outside) return;
     growth = { field: target, to: detail.to };
-    // After the edit's own task (the editor's update, the composer's render), before the frame.
-    queueMicrotask(() => {
-      const rows = thread();
-      if (!rows || growth?.field !== target) return;
-      // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
-      release(false);
-      const top = drawnAt(rows);
-      const before = top();
-      // perf-hot: no render in the key's frame composer-field-growth. The room under the rows takes the
-      // field's end height once, as the field lands, not in the frame the key draws: the rows ride the
-      // field's curve up to where that room puts them on the compositor meanwhile, so every frame of
-      // the growth draws them where the room-first render did (chat-render-pipeline.md stage 7: a key
-      // renders nothing in the transcript; R6: the move on `translate`, one clock). The render was
-      // about 23 ms of the key's frame at a 4x throttle (composer-shift-enter-load.test.ts).
-      const start = deferred?.from ?? target.getBoundingClientRect().height;
-      const whole = detail.to - start;
-      // A retarget of a growth whose room is still to take rides on from where the rows are drawn.
-      if (typeof rows.animate === "function" && (!rise || deferred) && riseFirst(whole)) {
-        const drawn = rise ? before - (rise.cancel(), top()) : 0;
-        rise = undefined;
-        deferred = { detail, from: start };
-        playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
-        return;
-      }
-      // Else as it always played: the room takes the end height now and the rows go home from where
-      // they are drawn.
-      takeRoom();
-      const from = top();
-      rise?.cancel();
-      rise = undefined;
-      measure(toGrow());
-      const delta = from - top();
-      if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
-      playRise(rows, detail, growthTranslate(detail, delta), "none");
-    });
+    growthFrames.schedule({ target, detail });
   };
   dock.addEventListener(FIELD_GROWTH_EVENT, grew);
   return {
@@ -354,6 +356,7 @@ export function watchDockMotion(
     toGrow,
     settle: () => takeRoom(),
     stop: () => {
+      growthFrames.stop();
       deferred = undefined;
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
       view.removeEventListener("wheel", wheeled, { capture: true });
