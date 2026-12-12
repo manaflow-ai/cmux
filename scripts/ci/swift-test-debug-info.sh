@@ -15,6 +15,14 @@
 # reports need source lines. Set dwarf to debug a test in lldb.
 # Returns 2 on any other value.
 #
+# CMUX_SWIFT_TEST_INDEX_STORE:
+#   off    --disable-index-store: skip SwiftPM index-while-building in headless
+#          CI and fleet test runs (default). Avoids emitting thousands of IDE
+#          index unit/record files into .build/<triple>/debug/index/store.
+#   on     --enable-index-store: force index store emission.
+#   auto   leave SwiftPM's default (--auto-index-store).
+# Returns 2 on any other value.
+#
 # CMUX_CI_CPU_BUDGET (set by the hq build fleet on a ci-step: the cores the
 # worker granted it) adds --jobs with that count, so the step's builds use its
 # grant and not every core of a host it shares (2026-10-10: two suite steps
@@ -28,6 +36,15 @@ case "${CMUX_SWIFT_TEST_DEBUG_INFO:-$swift_test_debug_info_default}" in
   none) swift_test_debug_info_args=(-debug-info-format none) ;;
   *)
     echo "CMUX_SWIFT_TEST_DEBUG_INFO must be dwarf or none (got '${CMUX_SWIFT_TEST_DEBUG_INFO}')" >&2
+    return 2
+    ;;
+esac
+case "${CMUX_SWIFT_TEST_INDEX_STORE:-off}" in
+  off) swift_test_debug_info_args+=(--disable-index-store) ;;
+  on) swift_test_debug_info_args+=(--enable-index-store) ;;
+  auto) ;;
+  *)
+    echo "CMUX_SWIFT_TEST_INDEX_STORE must be off, on, or auto (got '${CMUX_SWIFT_TEST_INDEX_STORE}')" >&2
     return 2
     ;;
 esac
