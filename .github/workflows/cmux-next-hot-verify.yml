@@ -1216,12 +1216,10 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null)
-      - name: Check, upload and comment
+      - name: Check and upload the look
         if: ${{ steps.stage.outputs.needs_build == 'false' }}
         uses: ./.github/actions/pr-media-publish
         env:
-          # hot-verify-ci.py retries timed-out reads with these identities. The action's Publish step
-          # overwrites GH_TOKEN from github-token, so pass the alternates explicitly through this step.
           GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
           GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           PR: ${{ inputs.pr }}
@@ -1260,10 +1258,8 @@ jobs:
             python3 scripts/cmux-next/hot-verify-ci.py render "$OUT" --pr "$PR" --head "$HEAD_SHA" \
               --repo "$GITHUB_REPOSITORY" --stage-json "$hv/stage.json" --run-url "$RUN_URL" \
               ${uploaded[@]+"${uploaded[@]}"} ${gallery[@]+"${gallery[@]}"} ${event[@]+"${event[@]}"} > "$hv/comment.md"
-            python3 scripts/cmux-next/hot-verify-ci.py post "$hv/comment.md" --pr "$PR" --head "$HEAD_SHA" \
-              --repo "$GITHUB_REPOSITORY" | tee -a "$GITHUB_STEP_SUMMARY"
-      # The look above is only pictures in a comment; cmux/ui-proof (pr-router.yml, scripts/ci/ui_proof_verdict.py)
-      # passes on a proof record at the head, and only `hot-verify.py look --record` run by hand posted one: on
+      # The media check and upload above prepare the look comment. Post the proof first so a comment timeout
+      # cannot leave cmux/ui-proof pending. The gate passes on a proof record at the head: on
       # 2026-11-27 cmux#61956 sat pending with this workflow's look already done until a lane posted the record by
       # hand. The record is built from the same out/ (after/ against the NIGHTLY's before/), posted as a pool app
       # (quota-goblin-N[bot], which the gate trusts; github-actions[bot] it does not), and the gate job rerun.
@@ -1319,6 +1315,19 @@ jobs:
           [[ -s "$OUT/proof-record.md" ]] || { echo "::warning title=hot verify::no proof record was built"; exit 0; }
           python3 scripts/ci/ui_proof_verdict.py post-record --file "$OUT/proof-record.md" --pr "$PR" \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Post the look comment
+        if: ${{ steps.stage.outputs.needs_build == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token || env.CI_POOL_GH_TOKEN }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.head }}
+        run: |
+          set -euo pipefail
+          python3 scripts/cmux-next/hot-verify-ci.py post "$RUNNER_TEMP/hv/comment.md" --pr "$PR" --head "$HEAD_SHA" \
+            --repo "$GITHUB_REPOSITORY" | tee -a "$GITHUB_STEP_SUMMARY"
       # A look that made no record left cmux/ui-proof pending with nothing coming to answer it: on 2026-11-27
       # cmux#61289, #61543 and #61546 sat pending 4 h+ while each look was cancelled ("no fleet Mac took the look
       # within 3h0m0s"), started once more and cancelled or late again, and no status said so. Leo, 2026-11-27: "we

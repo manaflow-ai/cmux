@@ -39,7 +39,14 @@ class PostsProofRecord(unittest.TestCase):
         self.assertIn("ui_proof_verdict.py record", s["run"])
         self.assertIn("ui_proof_verdict.py post-record", s["run"])
         names = list(self.steps)
-        self.assertGreater(names.index("Post the proof record"), names.index("Check, upload and comment"))
+        self.assertIn("Post the look comment", names)
+        self.assertLess(names.index("Post the proof record"), names.index("Post the look comment"))
+        comment = self.steps["Post the look comment"]
+        self.assertIn("cmux-bot-token", comment["env"]["GH_READ_TOKEN"])
+        self.assertEqual(comment["env"]["GH_TOKEN"], "${{ github.token }}")
+        publishers = [step for step in self.steps.values() if step.get("uses") == "./.github/actions/pr-media-publish"]
+        self.assertEqual(len(publishers), 1)
+        self.assertLess(names.index(publishers[0]["name"]), names.index("Post the proof record"))
 
     def test_every_publisher_checkout_carries_the_record_scripts(self):
         sparse = [s["with"]["sparse-checkout"] for s in self.jobs["publish"]["steps"]
