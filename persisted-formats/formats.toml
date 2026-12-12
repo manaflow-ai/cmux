@@ -188,6 +188,12 @@ policy = "rebuild"
 why = "which session-info sections are folded; another shape falls back to the default folds (sectionsOf), no work"
 
 [[storage_key]]
+key = "cmux.accountEmails.v1"
+
+[[storage_key]]
+key = "cmux.accountLabels.v1"
+
+[[storage_key]]
 key = "cmux.acpmux.addedGitHubRepos.v1"
 
 [[storage_key]]
@@ -204,12 +210,16 @@ key = "cmux.acpmux.detail"
 
 [[storage_key]]
 key = "cmux.acpmux.cloud.signedIn"
+retired = "This cached sign-in hint could be stale. The composer reads the current Cloud account on each page load. No credentials or work were stored here."
 
 [[storage_key]]
 key = "cmux.acpmux.cloudLastPick"
 
 [[storage_key]]
 key = "cmux.acpmux.cloudIncluded.last"
+
+[[storage_key]]
+key = "cmux.acpmux.cloudOptionsByProject"
 
 [[storage_key]]
 key = "cmux.acpmux.composer-draft."
@@ -487,6 +497,9 @@ key = "cmux.acpmux.chatModes"
 
 [[storage_key]]
 key = "cmux.settings.lastWallpaperOpacity"
+
+[[storage_key]]
+key = "cmux.settings.recentWallpapers"
 
 [[storage_key]]
 key = "cmux.settings.cloud.snapshot.v1"
