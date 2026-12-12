@@ -19,6 +19,13 @@
 //! 2. when pressure rises, cold-archives closed chats oldest first (`store/cold.rs`: one zstd
 //!    file, rehydrated byte for byte on the next read), with a cooldown between attempts.
 //!
+//! A wake (every chat that closes wakes the worker) costs one `statvfs`, no walk, while the store is
+//! clearly under its cap ([`Hub::relieve_store_pressure`]): the last walk, at most [`CHECK_EVERY`]
+//! old, plus what the disk filled since, bounds the store from above (and the disk's used bytes,
+//! when those are under the relief line). Only a bound over the cap, or no walk in [`CHECK_EVERY`],
+//! walks again. Before (NIGHTLY 4619889819901, 2026-11-28), each measurement walked the whole
+//! store: a daemon taking over 646 chats spent most of a core walking 20 000 files.
+//!
 //! Nothing is deleted: every chat still opens, lists and resumes. Open and idle chats are never
 //! touched. It stops when the store is back under [`RELIEF`] of its cap and the disk has the
 //! floor plus [`MARGIN_PERCENT`] free (no pass every check at the edge), or when no chat is left
@@ -268,6 +275,28 @@ impl Hub {
         Some(pressure)
     }
 
+    /// A wake's measure (module docs): one `statvfs`, and the store's bytes bounded from above
+    /// with no walk: by the disk's used bytes when those are under the relief line, else by the
+    /// last walk (at most [`CHECK_EVERY`] old) plus what the disk filled since. None: no store to
+    /// measure, or the bound needs a walk (none recent, or it is over the cap).
+    fn store_pressure_bound(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
+        let mut space = self.store_space(store, None)?;
+        let Some(cap) = space.cap else { return Some(space) };
+        let used = space.total.saturating_sub(space.free);
+        let walked = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner()).walk;
+        // A walk at least every CHECK_EVERY, whatever the bound: on a compressing filesystem
+        // (btrfs zstd, ZFS lz4) or with clones the store's logical bytes can pass the disk's
+        // used bytes.
+        let (_, bytes, free) = walked.filter(|w| w.0.elapsed() < CHECK_EVERY)?;
+        let grown = bytes.saturating_add(free.saturating_sub(space.free));
+        let bound = if used <= cap / 10 * RELIEF { grown.min(used) } else { grown };
+        if bound > cap {
+            return None;
+        }
+        space.store_bytes = Some(bound);
+        Some(space)
+    }
+
     /// The disk's room now (one `statvfs`) with `store_bytes` as given: no walk.
     fn store_space(
         &self,
@@ -293,6 +322,15 @@ impl Hub {
         store: &crate::config::StoreConfig,
         archive: &mut ArchivePressure,
     ) -> Option<Value> {
+        // Under its limits by a bound from the last walk: no walk (module docs). A bound over
+        // the real bytes that is still under the cap leaves no excess, as a walk would.
+        if let Some(bound) = self.store_pressure_bound(store)
+            && !bound.over()
+        {
+            archive.expire_attempts(Instant::now());
+            archive.observe(bound, false);
+            return None;
+        }
         let before = self.store_pressure(store)?;
         archive.expire_attempts(Instant::now());
         archive.observe(before, false);
