@@ -101,6 +101,7 @@ async fn watch() -> std::io::Result<()> {
             continue;
         }
         tracing::info!(from = ?primary, to = ?next, "the Mac's network changed; refreshing signaling and endpoints");
+        crate::timeline::Event::new("net", "path_changed").emit();
         primary = next;
         changed();
     }

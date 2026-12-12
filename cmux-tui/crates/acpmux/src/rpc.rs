@@ -497,6 +497,9 @@ pub mod method {
     /// it had not synced yet, `store/durability.rs`). A client drops its records above `lastSeq`
     /// and reads the chat from there: the new records reuse those seqs (`peer.rs` `replay_chat`).
     pub const MUX_REWOUND: &str = "_acpmux/rewound";
+    /// `{sessionId, harness, agentSessionId}`: an adopting `session/new` wrote the chat's past
+    /// (`hub/new_request.rs` `AdoptShown`).
+    pub const MUX_ADOPT_SHOWN: &str = "_acpmux/adopt_shown";
     pub const MUX_PRESETS: &str = "_acpmux/presets";
     /// Read or update the effective prompt context for a session.
     pub const MUX_CONTEXT: &str = "_acpmux/context";
@@ -1011,6 +1014,17 @@ pub mod method {
     pub const MUX_ACCOUNT_SIGN_OUT: &str = "_acpmux/account/sign_out";
     /// Whether GitHub, Codex and Claude are each installed and signed in, for onboarding.
     pub const MUX_ACCOUNT_READINESS: &str = "_acpmux/account/readiness";
+    /// Every provider's accounts with their lifecycle state, for the composer and the new tab
+    /// page (server/account_sign_in/state.rs, account_lifecycle.rs). Who may ask: as sign_in.
+    pub const MUX_ACCOUNTS_STATE: &str = "_acpmux/accounts/state";
+    /// The models one account offers (server/account_sign_in/state.rs). Who may ask: as sign_in.
+    pub const MUX_ACCOUNTS_MODELS: &str = "_acpmux/accounts/models";
+    /// An account's lifecycle change, pushed to local connections that list
+    /// `accounts-events-v1` (account_lifecycle.rs `Change`).
+    pub const MUX_ACCOUNTS_CHANGED: &str = "_acpmux/accounts_changed";
+    /// A chat's account, model and reasoning level in one call (server/account_sign_in/state.rs).
+    /// Who may ask: as sign_in.
+    pub const MUX_CHAT_SELECT: &str = "_acpmux/chat/select";
     // Model connections: the person's ordered ways to pay for a model, for Settings > Models and
     // the inference gateway (server/connections.rs, cmux-tui/docs/model-connections.md). The list:
     // also the local app; every change and every ChatGPT call: the unix socket only.
