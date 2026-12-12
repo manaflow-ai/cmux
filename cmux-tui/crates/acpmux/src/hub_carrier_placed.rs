@@ -5,7 +5,11 @@
 //! for the answer's own slot and permission, each ticket signed with that relay's own key (never
 //! the Cloud carrier's, so a placed VM cannot mint a ticket for any other relay). The carrier:
 //! - measures each placed relay's round trip (one TCP connect, at most [`PROBE_WAIT`], kept
-//!   [`MEASURED_FOR`]), and ranks them, unreachable ones out ([`rank`]);
+//!   [`MEASURED_FOR`]), and ranks them, unreachable ones out ([`rank`]). A relay whose public
+//!   name lands on this machine's own address counts as unreachable ([`same_host`]): that connect
+//!   never leaves the host, so it says nothing about whether anyone else can reach the relay,
+//!   and the carrier registers on the next one (the fleet's gate is its outside check, cmuxterm-hq
+//!   docs/design/autocloud-hub.md and RFD 0061);
 //! - registers its own slot on the nearest one, beside its registration on the platform's
 //!   `relay` (which stays, the fallback and all an older dialer knows);
 //! - dials the nearest placed relay first, with that relay's own ticket ([`ticket_on`]), then the
@@ -86,13 +90,30 @@ fn address(relay: &str) -> Option<(String, u16)> {
     Some((url.host_str()?.to_owned(), url.port().unwrap_or(default)))
 }
 
-/// One round trip to `relay`: a TCP connect, timed. None: no answer within `wait`, or a relay
-/// this carrier would not dial.
+/// The connect from `local` to `peer` never left this machine: the relay's address is one of
+/// this host's own (the kernel picks the destination itself as the source). A loopback address
+/// is a relay named as local on purpose (a test, a dev relay), so it still counts.
+///
+/// 2026-12-09: the placed relay `hub-lax` ran on the same server as one daemon. Its firewall
+/// dropped 80 and 443 from outside, but the daemon's own connect answered at once, so it
+/// registered there alone (`daemon_slots` 1) and every Mac's circuit to it went the long way.
+pub(crate) fn same_host(local: std::net::SocketAddr, peer: std::net::SocketAddr) -> bool {
+    !peer.ip().is_loopback() && local.ip() == peer.ip()
+}
+
+/// One round trip to `relay`: a TCP connect, timed. None: no answer within `wait`, a relay
+/// this carrier would not dial, or one only this machine can reach ([`same_host`]).
 pub(crate) async fn probe(relay: &str, wait: Duration) -> Option<Duration> {
     let (host, port) = address(relay)?;
     let started = Instant::now();
     match tokio::time::timeout(wait, tokio::net::TcpStream::connect((host.as_str(), port))).await {
-        Ok(Ok(_stream)) => Some(started.elapsed()),
+        Ok(Ok(stream)) => {
+            let rtt = started.elapsed();
+            match (stream.local_addr(), stream.peer_addr()) {
+                (Ok(local), Ok(peer)) if same_host(local, peer) => None,
+                _ => Some(rtt),
+            }
+        }
         _ => None,
     }
 }
