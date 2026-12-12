@@ -81,6 +81,56 @@ final class FakeOpener: BrowserStreamOpening, @unchecked Sendable {
         #expect(second.tabs == ["s2", "s1"])
     }
 
+    /// A redial that wins over the link kept beside it (2026-12-12, the Mac silent for 6 s):
+    /// the new link is up before the old one closes, so the page hears of the new link while
+    /// its stream is still open and of the old link's close after. It opens on the new link
+    /// then; it waited for a link that had already come, on a frozen frame, until the next
+    /// redial (phone rows: link up 10:30:49.875, link down 49.883, stream closed 49.945).
+    @Test func aStreamThatClosesAfterTheNewLinkIsUpOpensOnIt() async throws {
+        let directory = StreamedBrowserDirectory()
+        let first = FakeOpener()
+        directory.opener = { first }
+        let a = try #require(directory.model(tab: "s1", url: URL(string: "https://example.com/a")))
+        await show(a, on: first)
+
+        let second = FakeOpener()
+        directory.opener = { second }
+        directory.linkChanged()
+        await settle()
+        #expect(second.tabs.isEmpty, "the stream on the old link is still open")
+        await dropLink(first, ["s1"])
+        await until { !second.tabs.isEmpty }
+        #expect(second.tabs == ["s1"], "the page opens on the link that is already up")
+
+        // A link that only dropped still waits for the next one.
+        await dropLink(second, ["s1"])
+        let third = FakeOpener()
+        directory.opener = { third }
+        await settle()
+        #expect(third.tabs.isEmpty)
+        directory.linkChanged()
+        await until { !third.tabs.isEmpty }
+        #expect(third.tabs == ["s1"])
+    }
+
+    /// A hidden page whose stream closes after the new link is up stays closed until shown.
+    @Test func aHiddenStreamThatClosesAfterTheNewLinkIsUpWaitsToBeShown() async throws {
+        let directory = StreamedBrowserDirectory()
+        let first = FakeOpener()
+        directory.opener = { first }
+        let a = try #require(directory.model(tab: "s1", url: nil))
+        await show(a, on: first)
+        a.setVisible(false)
+        let second = FakeOpener()
+        directory.opener = { second }
+        directory.linkChanged()
+        await dropLink(first, ["s1"])
+        #expect(second.tabs.isEmpty)
+        a.setVisible(true)
+        await until { !second.tabs.isEmpty }
+        #expect(second.tabs == ["s1"])
+    }
+
     /// A link that came up while the app was in the background opens the
     /// shown tab when the app comes back.
     @Test func theShownTabOpensWhenTheAppComesBack() async throws {
