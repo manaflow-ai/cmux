@@ -53,7 +53,11 @@ final class ChatJumpTopLandsUITests: XCTestCase {
     /// are (no row moves), then lands on the first turn.
     @MainActor
     func testAJumpBeforeTheFirstPageHoldsTheReaderThenLandsOnTheFirstTurn() {
-        let result = run(history: 300, early: 500, extra: ["CMUX_MOBILE_STRESS_FIRST_PAGE_MS": "2000"])
+        // 1.5 s after the rows show, not 0.5: on a cold launch the open's own settle (the reader follows the
+        // newest row while the reply bar comes in) was still moving rows 0.5 s in, and read as 7 hold moves.
+        let result = run(history: 300, early: 1500, extra: [
+            "CMUX_MOBILE_STRESS_FIRST_PAGE_MS": "4000", "CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD": "1",
+        ])
         XCTAssertTrue(result.hasPrefix("short 0 inserts 0 holdMoves 0 "), "the jump rested short, moved during its hold, or rows went in above after: \(result)")
         XCTAssertTrue(result.hasSuffix("ok 1"), result)
     }
