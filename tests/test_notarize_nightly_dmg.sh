@@ -33,7 +33,9 @@ fi
 printf 'create-dmg-tmpdir %s\n' "$TMPDIR" >> "$CMUX_TEST_CALL_LOG"
 printf 'scratch\n' > "${TMPDIR%/}/scratch.dmg"
 # CMUX_TEST_CREATE_DMG_FAILS=N: the first N runs fail the way hdiutil did in run 48981756705.
-if [ -n "${CMUX_TEST_CREATE_DMG_FAILS:-}" ]; then
+if [ -n "${CMUX_TEST_CREATE_DMG_FAILS:-}" ] \
+  && { [ "${CMUX_TEST_CREATE_DMG_STAPLED_ONLY:-}" != true ] || [ -f "$2/Contents/CodeResources" ]; }; then
+  [ ! -e "${@: -1}/partial.dmg" ] || exit 90
   n="$(cat "$CMUX_TEST_CREATE_DMG_COUNT" 2>/dev/null || echo 0)"
   printf '%s\n' "$((n + 1))" > "$CMUX_TEST_CREATE_DMG_COUNT"
   if [ "$n" -lt "$CMUX_TEST_CREATE_DMG_FAILS" ]; then
@@ -174,10 +176,11 @@ case "${1:-}" in
     ;;
   attach)
     mount_dir="${@: -1}"
+    # Mounting an image preserves the packaged modes even under umask 077.
     if [ -n "${CMUX_TEST_DMG_APP_SNAPSHOT:-}" ] && [ -d "$CMUX_TEST_DMG_APP_SNAPSHOT" ]; then
-      cp -R "$CMUX_TEST_DMG_APP_SNAPSHOT" "$mount_dir/cmux NIGHTLY.app"
+      cp -pR "$CMUX_TEST_DMG_APP_SNAPSHOT" "$mount_dir/cmux NIGHTLY.app"
     else
-      cp -R "$CMUX_TEST_SOURCE_APP" "$mount_dir/cmux NIGHTLY.app"
+      cp -pR "$CMUX_TEST_SOURCE_APP" "$mount_dir/cmux NIGHTLY.app"
     fi
     ;;
   detach)
@@ -497,7 +500,7 @@ echo "PASS: accepted first-round submission survives exhausted staple retries"
 
 # Run 48981756705: hdiutil inside create-dmg failed with "Directory not empty" on the
 # stapled-app DMG. Each attempt gets its own new, empty TMPDIR, not the runner's shared one,
-# and a failed attempt is retried once on an emptied work dir.
+# and a failed attempt is retried once in a fresh output directory.
 : > "$LOG"
 rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state" "$TMP_DIR/create-dmg-count"
 if ! CMUX_TEST_CREATE_DMG_FAILS=1 CMUX_TEST_CREATE_DMG_COUNT="$TMP_DIR/create-dmg-count" CMUX_CREATE_DMG_RETRY_SECONDS=0 \
@@ -571,6 +574,57 @@ if [ ! -f "$DMG" ] || [ ! -f "$IMMUTABLE" ] || ! cmp -s "$DMG" "$IMMUTABLE" || [
   exit 1
 fi
 echo "PASS: the shipped DMG carries the stapled app and its own ticket"
+
+# Replay nightly-next-one job 150663662385 at the workflow entry point.
+for failures in 1 2; do
+  : > "$LOG"
+  rm -f "$IMMUTABLE" "$DMG.notarization.state" "$DMG.notarization.log"
+  rm -f "$TMP_DIR/create-dmg-count"
+  rc=0
+  CMUX_CHANNEL=next CMUX_DEFER_LAUNCH_SMOKES=true CMUX_CREATE_DMG_RETRY_SECONDS=0 \
+    CMUX_TEST_CREATE_DMG_STAPLED_ONLY=true CMUX_TEST_CREATE_DMG_FAILS="$failures" \
+    CMUX_TEST_CREATE_DMG_COUNT="$TMP_DIR/create-dmg-count" \
+    run_stapled >"$TMP_DIR/create.log" 2>&1 || rc=$?
+  if [ "$(cat "$TMP_DIR/create-dmg-count")" != 2 ] \
+    || [ "$(grep -c '^create-dmg --no-code-sign ' "$LOG")" != 3 ] \
+    || [ "$(grep -cF "xcrun notarytool submit $DMG " "$LOG")" != 1 ] \
+    || [ "$(grep -cFx "xcrun stapler staple $APP" "$LOG")" != 1 ] \
+    || ! grep -Fq "hdiutil: create failed - Directory not empty" "$TMP_DIR/create.log"; then
+    echo "FAIL: retry only the rebuild around the stapled app and retain diagnostics" >&2
+    cat "$LOG" "$TMP_DIR/create.log" >&2
+    exit 1
+  fi
+  if [ "$failures" = 1 ]; then
+    if [ "$rc" != 0 ] || ! cmp -s "$DMG" "$IMMUTABLE" || [ -e "$DMG.notarization.state" ] \
+      || [ "$(grep -c '^xcrun notarytool submit ' "$LOG")" != 2 ] \
+      || [ "$(grep -c '^codesign --force ' "$LOG")" != 2 ] \
+      || ! grep -Fxq "xcrun stapler validate $TMP_DIR/cmux-nightly-mount/cmux NIGHTLY.app" "$LOG"; then
+      echo "FAIL: one retry must still sign, submit and verify the rebuilt image" >&2
+      cat "$LOG" "$TMP_DIR/create.log" >&2
+      exit 1
+    fi
+  elif [ "$rc" != 1 ] || [ -e "$IMMUTABLE" ] || [ ! -s "$DMG.notarization.log" ] \
+    || ! grep -Fxq 'submission_id=fixture-id' "$DMG.notarization.state" \
+    || ! grep -Fxq 'status=Accepted' "$DMG.notarization.state" \
+    || ! grep -Fxq "dmg_sha256=$(shasum -a 256 "$DMG" | awk '{print $1}')" "$DMG.notarization.state" \
+    || grep -q '^keychain create' "$LOG" || [ "$(grep -c '^xcrun notarytool submit ' "$LOG")" != 1 ]; then
+    echo "FAIL: persistent packaging error must preserve the first accepted DMG and stop" >&2
+    cat "$LOG" "$TMP_DIR/create.log" >&2
+    exit 1
+  fi
+done
+# Continue the actual checkpoint left by the persistent failure.
+: > "$LOG"
+if ! CMUX_NOTARY_CONTINUE_STATE="$DMG.notarization.state" CMUX_CHANNEL=next CMUX_DEFER_LAUNCH_SMOKES=true \
+  run_stapled >"$TMP_DIR/resume.log" 2>&1 \
+  || ! grep -Fq "xcrun notarytool info fixture-id " "$LOG" \
+  || [ "$(grep -c '^xcrun notarytool submit ' "$LOG")" != 1 ] \
+  || ! grep -q '^xcrun notarytool submit .*/stapled-app/' "$LOG" || ! cmp -s "$DMG" "$IMMUTABLE"; then
+  echo "FAIL: a saved first ticket must resume with only the rebuilt DMG submitted" >&2
+  cat "$LOG" "$TMP_DIR/resume.log" >&2
+  exit 1
+fi
+echo "PASS: a stapled-app packaging retry preserves the accepted ticket and can resume after exhaustion"
 
 : > "$LOG"
 rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state" "$DMG.notarization.log"

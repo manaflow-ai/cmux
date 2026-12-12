@@ -200,7 +200,7 @@ fi
 # of its own; on failure, print that dir and the attached images, then fail.
 create_dmg_attempt() {
   local app="$1" work="$2" tmp status=0
-  tmp="$(mktemp -d "$DMG_TMP_DIR/create-dmg-tmp.XXXXXX")"
+  tmp="$(mktemp -d "$DMG_TMP_DIR/create-dmg-tmp.XXXXXX")" || return 1
   TMPDIR="$tmp/" "$CREATE_DMG_TOOL" --no-code-sign "$app" "$work" || status=$?
   if [ "$status" -ne 0 ]; then
     echo "create-dmg exited $status; its TMPDIR $tmp held:" >&2
@@ -240,7 +240,9 @@ package_signed_dmg() {
   # writer.
   if ! create_dmg_attempt "$app" "$work"; then
     echo "::warning title=nightly DMG::create-dmg failed once for $app; trying again on an empty work dir and a new TMPDIR"
-    find "$work" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+    # The first work dir also holds notary/ and the submission inputs.
+    # Leave it intact and never select an image from the failed attempt.
+    work="$(mktemp -d "$DMG_TMP_DIR/create-dmg-output.XXXXXX")"
     sleep "${CMUX_CREATE_DMG_RETRY_SECONDS:-5}"
     create_dmg_attempt "$app" "$work"
   fi

@@ -1140,6 +1140,12 @@ def _assertion_only_strings(tree: ast.AST) -> set[int]:
     return checked
 
 
+# A name followed by a data file's suffix names that file, not the script: compile_preflight.py reads
+# "scripts/ci/pr_router.json", which is no run of pr_router.py. The walk took it for one, reached
+# cmux-next-compile-preflight.yml's web job and made scripts/ci/owned_build_state.py every area.
+_OTHER_FILE_SUFFIX_LOOKAHEAD = r"(?!\.(?:json|jsonl|toml|ya?ml|md|txt|lock|csv|reads)(?![A-Za-z0-9_-]))"
+
+
 def _python_names(text: str, token: str, *, imports_only: bool = False, modules_only: bool = False,
                   runs_only: bool = False) -> Optional[bool]:
     """Whether Python source imports `token` or names it in a string that is not
@@ -1160,7 +1166,7 @@ def _python_names(text: str, token: str, *, imports_only: bool = False, modules_
                 docstrings.add(id(body[0].value))
     whole_name = re.compile(
         rf"(?<![A-Za-z0-9_-]){re.escape(token)}\.py(?![A-Za-z0-9_-])" if modules_only
-        else rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])"
+        else rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-]){_OTHER_FILE_SUFFIX_LOOKAHEAD}"
     )
     for node in ast.walk(tree):
         if isinstance(node, ast.Import) and any(alias.name.split(".")[-1] == token for alias in node.names):
