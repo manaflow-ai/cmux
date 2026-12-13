@@ -98,6 +98,7 @@ async fn run_once(
     let address: SocketAddr = ([127, 0, 0, 1], port).into();
     let up = async {
         loop {
+            // bounded: a loopback connect; the whole loop runs under UP_BOUND below.
             if tokio::net::TcpStream::connect(address).await.is_ok() {
                 return;
             }
@@ -115,6 +116,8 @@ async fn run_once(
                 entry.host
             );
         }
+        // bounded: the forward lives as long as ssh; ServerAliveInterval=10 x CountMax=3 ends a
+        // dead link in 30 s, and kill_on_drop ends it with the carrier.
         let _ = child.wait().await;
         if let Some(carrier) = weak.upgrade() {
             carrier.remove_direct_route(&daemon, address);
