@@ -1560,27 +1560,23 @@ impl Mirrors {
     }
 }
 
-/// CPU % (user+system, iowait left out) above which background git (a fill of a filled mirror, a
-/// repack) waits. A load average cannot say which resource is short, so the gate reads the two
-/// it can name: CPU busy, and the disk (iowait).
+/// CPU % (user+system, no iowait) above which background git waits; never a load average.
 const BUSY_CPU_PCT: f64 = 90.0;
 /// iowait % above which background git waits: the disk is the short resource, not the CPU.
 const BUSY_IOWAIT_PCT: f64 = 30.0;
 /// The shortest span a CPU reading covers; a call inside it reuses the last verdict.
-const BUSY_WINDOW: Duration = Duration::from_secs(2);
+pub(crate) const BUSY_WINDOW: Duration = Duration::from_secs(2);
 
-fn is_busy(cpu_pct: f64, iowait_pct: f64) -> bool {
+pub(crate) fn is_busy(cpu_pct: f64, iowait_pct: f64) -> bool {
     cpu_pct >= BUSY_CPU_PCT || iowait_pct >= BUSY_IOWAIT_PCT
 }
 
-/// How long the very first reading waits for a second one. Without it the first call has nothing to
-/// compare with and says "not busy", so a Mac already pinned starts its first background fetch.
+/// How long the first reading waits for a second, so it judges a real span.
 const BUSY_FIRST_SETTLE: Duration = Duration::from_millis(200);
 
 type BusyState = Option<(std::time::Instant, crate::cpu::Ticks, bool)>;
 
-/// The busy verdict from the kept reading and a new one: a call inside `BUSY_WINDOW` reuses the last
-/// verdict; the first call (nothing kept) reads once more after `settle` so it judges a real span.
+/// The verdict from the kept reading and a new one; a call inside `BUSY_WINDOW` reuses the last.
 fn busy_step(
     last: &mut BusyState,
     at: std::time::Instant,
@@ -1608,13 +1604,16 @@ fn busy_step(
     }
 }
 
-/// Whether the CPU or the disk is the short resource right now (false when unreadable). Compares with
-/// the reading the previous call kept; the first call takes its own short second reading.
+/// Whether CPU, disk or RAM is short now (false when unreadable).
 pub(crate) fn busy() -> bool {
     use std::sync::Mutex;
+    if cfg!(target_os = "macos") {
+        return crate::busy_mac::busy();
+    }
     static LAST: Mutex<BusyState> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     busy_step(&mut last, std::time::Instant::now(), &mut crate::cpu::ticks, BUSY_FIRST_SETTLE)
+        || crate::busy_mac::short_of_memory(crate::cpu::free_memory_pct())
 }
 
 #[cfg(test)]
