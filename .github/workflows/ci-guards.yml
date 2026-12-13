@@ -679,6 +679,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_web_bundle_matrix.py
 
+      # Replays the web bundle publish build's sparse checkout in a worktree and checks the wasm crate and every
+      # cargo workspace member are on disk (run 48499994555: the crate was outside the sparse set).
+      - name: Validate the web bundle publish sparse checkout carries the wasm build's inputs
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: bash tests/test_web_bundle_publish_sparse_replay.sh
+
       - name: Validate the What's New gallery heal
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_whats_new_gallery_heal.py
