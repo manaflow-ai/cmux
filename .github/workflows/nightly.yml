@@ -6819,7 +6819,7 @@ jobs:
         run: ./scripts/ci/signing-keychain.sh create
       - name: Build, sign, notarize and upload the pre-warming .pkg
         timeout-minutes: 50
-        env: &next-pkg-env
+        env:
           NEXT_PKG_KEYCHAIN_READY: "1"
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
