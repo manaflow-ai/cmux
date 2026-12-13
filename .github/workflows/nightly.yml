@@ -1331,7 +1331,7 @@ jobs:
       - name: Checkout the runner picker at the workflow commit
         if: github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')
         uses: *a-checkout
-        with: &publish-tooling-scripts-ci
+        with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           path: .publish-tooling
@@ -6823,7 +6823,12 @@ jobs:
       - *github-token-for-git
       - name: Checkout pick tooling at the workflow commit
         uses: *a-checkout
-        with: *publish-tooling-scripts-ci
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse-checkout: /scripts/ci/language_boundaries.py
+          sparse-checkout-cone-mode: false
 
       # Why: 2026-11-26-pick-nightly-next-signer-1.md
       - *ci-infra-scripts
