@@ -159,7 +159,8 @@ import Testing
             }
         }
         defer { reading.cancel() }
-        await ReattachCatchUpLiveTests.waitUntil { !heard.reported.isEmpty && heard.said.last != nil }
+        // The first refusal is said too; the last word is that the chat is gone.
+        await ReattachCatchUpLiveTests.waitUntil { !heard.reported.isEmpty && heard.said.last == "This chat is no longer on Studio." }
         #expect(heard.reported.map(\.0) == ["sess-gone"])
         #expect(heard.reported.first?.1 == true)
         #expect(heard.said.last == "This chat is no longer on Studio.")
