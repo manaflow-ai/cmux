@@ -69,9 +69,6 @@
     "browser.hibernation": [
       "moderate"
     ],
-    "browser.links.cmdClick": [
-      "backgroundTab"
-    ],
     "browser.omnibar.glass": [
       "transparent"
     ],
@@ -90,9 +87,6 @@
     "layout.newColumnWidth": [
       "matchCurrent"
     ],
-    "notifications.attention.moveToTop": [
-      true
-    ],
     "notifications.attention.style": [
       "blink"
     ],
@@ -101,7 +95,6 @@
       "click"
     ],
     "sidebar.hoverCards.delay": [
-      1300,
       250
     ],
     "sidebar.hoverCards.groups.delay": [
@@ -140,9 +133,6 @@
     ],
     "workspaces.autoArchive.style": [
       "suggest"
-    ],
-    "workspaces.newPlacement": [
-      "top"
     ]
   }
 }

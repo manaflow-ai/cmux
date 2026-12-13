@@ -6,7 +6,7 @@ protocol for that, so these rules are ours, and every fold follows them.
 
 Leo, 2026-11-21: "i rather dislike the folding right now bc the text is still visible as it gets
 folded/"collapsed" / we are folding more than what claude code does, aka we're doing it like chatgpt,
-but we're donig it for claude. but they dont have a protocol for that. so we're figuring shit out on
+but we're donig it for claude. but they dont have a protocol for that. so we're figuring stuff out on
 our own. in these cases, we must be meticulous. there are guidelines and best practices we're not
 following. anyways, that text hiding as it travels so it doesnt show weird overlays is the big one. we
 prev dealt with this when collapsing groups. we must hide text faster and sooner"

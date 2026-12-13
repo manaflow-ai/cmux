@@ -9,6 +9,7 @@
     "browserRowHeight": 30,
     "browserRowGap": 5,
     "tabStripHeight": 40,
+    "omnibarRowGap": 6,
     "tabTitleSize": 14,
     "sidebarTitleSize": 14,
     "chatEditorMin": 35,

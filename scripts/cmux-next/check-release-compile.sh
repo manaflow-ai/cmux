@@ -19,7 +19,8 @@
 # legacy-app rule in skills/cmux-architecture/references/swift-6-0-compatibility.md)
 # does not apply to this package.
 #
-# Usage: scripts/cmux-next/check-release-compile.sh [--archs arm64|x86_64] [--bench-hooks | --nightly] [derived-data-path]
+# Usage: scripts/cmux-next/check-release-compile.sh [--archs arm64|x86_64] [--debug] [--bench-hooks | --nightly] [derived-data-path]
+#   --debug: the Debug configuration instead of Release (after --archs).
 #   --nightly: compile what a cmux NEXT Nightly compiles: Release with lib/nightly-swift-defines.sh
 #   (-DCMUX_BLOCKING_CHECKS), the defines .github/workflows/nightly.yml adds for track nightly-next,
 #   and its -Osize with hot targets at -O (lib/swift-size-opt.sh).
@@ -64,6 +65,12 @@ if [[ "${1:-}" == --archs ]]; then
   esac
   shift 2
 fi
+configuration=Release
+if [[ "${1:-}" == --debug ]]; then
+  # The Debug configuration (what a dogfood build compiles); `cmux-ci compile-check --mac` without --release.
+  configuration=Debug
+  shift
+fi
 swift_other_flags='$(inherited)'
 bench_label=''
 size_opt_settings=()
@@ -104,7 +111,7 @@ if [[ "${CMUX_SWIFT_TYPECHECK_DIAGNOSTICS:-0}" == "1" ]]; then
 fi
 # --archs and --bench-hooks come first; anything else after the path would be ignored silently.
 if (( $# > 1 )); then
-  echo "check-release-compile: usage: check-release-compile.sh [--archs arm64|x86_64] [--bench-hooks | --nightly] [derived-data-path]" >&2
+  echo "check-release-compile: usage: check-release-compile.sh [--archs arm64|x86_64] [--debug] [--bench-hooks | --nightly] [derived-data-path]" >&2
   exit 2
 fi
 # shellcheck source=lib/build-scratch.sh
@@ -142,6 +149,13 @@ else
     trap 'rm -f "$log"; rm -rf -- "$derived_data"' EXIT
   fi
 fi
+compile_command=("$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" --)
+compile_cache_adapter="$repo_root/scripts/ci/lib/compile-output-cache.sh"
+if [[ -f "$compile_cache_adapter" ]]; then
+  # shellcheck source=scripts/ci/lib/compile-output-cache.sh
+  source "$compile_cache_adapter"
+  compile_command=(cmux_compile_cache_run next-pr "$repo_root" "$derived_data/Build/Products/$configuration" . -- "${compile_command[@]}")
+fi
 build_attempt=0
 extra_settings=()
 while IFS= read -r setting; do
@@ -151,7 +165,7 @@ while IFS= read -r setting; do
     exit 2
   fi
   extra_settings+=("$setting")
-done <<< "${CMUX_NEXT_RELEASE_XCODE_SETTINGS:-}"
+done < <(printf '%s\n' "${CMUX_NEXT_RELEASE_XCODE_SETTINGS:-}")
 
 if [[ -z "${DEVELOPER_DIR:-}" ]]; then
   xcode_app="${CMUX_RELEASE_COMPILE_XCODE:-}"
@@ -166,15 +180,15 @@ if [[ -z "${DEVELOPER_DIR:-}" ]]; then
   export DEVELOPER_DIR="$xcode_app/Contents/Developer"
 fi
 
-echo "check-release-compile: $(xcodebuild -version | tr '\n' ' ')(ARCHS=$archs$bench_label)"
+echo "check-release-compile: $(xcodebuild -version | tr '\n' ' ')(ARCHS=$archs, $configuration$bench_label)"
 cd "$repo_root/Packages/macOS/CmuxNext"
 build() {
   build_attempt=$((build_attempt + 1))
   if [[ -n "$metrics_dir" ]]; then
     log="$metrics_dir/xcodebuild-attempt-${build_attempt}.log"
   fi
-  "$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" -- \
-    xcodebuild -skipPackagePluginValidation -scheme CmuxNextApp -configuration Release \
+  "${compile_command[@]}" \
+    xcodebuild -skipPackagePluginValidation -scheme CmuxNextApp -configuration "$configuration" \
     -destination 'generic/platform=macOS' \
     -derivedDataPath "$derived_data" \
     ${package_update_args[@]+"${package_update_args[@]}"} \

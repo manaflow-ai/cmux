@@ -63,8 +63,23 @@ fi
 namespace="v1/$platform"
 set_output() { if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "$1=$2" >> "$GITHUB_OUTPUT"; fi; }
 
-lan_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lan_cache_fetch.py"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+lan_cache="$script_dir/lan_cache_fetch.py"
+restore_fetch_deadline=0
+run_fetch() {
+  # The same deadline covers all candidates, transports and curl's retries.
+  # Let this shell keep ownership of temporary files and archive promotion.
+  if (( restore_fetch_deadline == 0 )); then
+    "$@"
+    return
+  fi
+  local remaining=$((restore_fetch_deadline - SECONDS))
+  (( remaining > 0 )) || return 124
+  python3 "$script_dir/run_with_timeout.py" --timeout-seconds "$remaining" -- "$@"
+}
+
 fetch() { # <relative object path> <destination file>
+  if (( restore_fetch_deadline > 0 && SECONDS >= restore_fetch_deadline )); then return 124; fi
   # An archive comes from the site's LAN cache host first, through the mini's glaeda broker: the minis
   # share one slow uplink, and the host fetches each object over it once. A miss there means the bucket
   # has none; anything else (no broker, host down) falls through to the bucket.
@@ -75,7 +90,7 @@ fetch() { # <relative object path> <destination file>
     local lan_status=1 lan_dir
     if lan_dir="$(mktemp -d "${TMPDIR:-/tmp}/r2-cache-lan.XXXXXX")"; then
       lan_status=0
-      python3 "$lan_cache" "${CI_CACHE_R2_PUBLIC_URL%/}" "$1" "$lan_dir/object" || lan_status=$?
+      run_fetch python3 "$lan_cache" "${CI_CACHE_R2_PUBLIC_URL%/}" "$1" "$lan_dir/object" || lan_status=$?
       if [[ "$lan_status" == 0 ]] && mv -f "$lan_dir/object" "$2"; then
         rm -rf "$lan_dir"
         return 0
@@ -97,7 +112,7 @@ bucket_fetch() { # <relative object path> <destination file>
   # other run stalled on job 141276173202 (2026-11-29 08:05Z), held the caller's 420 s bound to its end, and the cold
   # build after it ran past the job's 65 minutes; the feat-cmux-next channel held another hour. Under 256 KiB/s for
   # R2_CACHE_STALL_S seconds (30) is a stall; curl's --retry treats the cut as transient and starts the object over.
-  curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
+  run_fetch curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
     --speed-limit 262144 --speed-time "${R2_CACHE_STALL_S:-30}" \
     --connect-timeout 15 --max-time 900 -o "$2" "${CI_CACHE_R2_PUBLIC_URL%/}/$1"
 }
@@ -124,7 +139,11 @@ host_fetch() { # <relative object path> <destination file>
   [[ -f "$path" && ! -s "$path" ]] && rm -f "$path"
   if [[ ! -s "$path" ]]; then
     exec {lock}>"$path.lock" 2>/dev/null || return 1  # bash32-parse: ok (the Linux runner pool's host store)
-    if ! flock -w 900 "$lock"; then exec {lock}>&-; return 1; fi  # bash32-parse: ok (the Linux runner pool's host store)
+    local lock_wait=900
+    if (( restore_fetch_deadline > 0 && restore_fetch_deadline - SECONDS < lock_wait )); then
+      lock_wait=$((restore_fetch_deadline - SECONDS))
+    fi
+    if (( lock_wait <= 0 )) || ! flock -w "$lock_wait" "$lock"; then exec {lock}>&-; return 1; fi  # bash32-parse: ok (the Linux runner pool's host store)
     if [[ ! -s "$path" ]]; then
       local part="$path.part.$$"
       if bucket_fetch "$1" "$part" && [[ -s "$part" ]]; then
@@ -254,6 +273,14 @@ restore() {
     echo "r2-cache: CI_CACHE_R2_PUBLIC_URL is not set; treating as a miss"
     return 0
   fi
+  local fetch_budget="${CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS:-}"
+  if [[ -n "$fetch_budget" ]]; then
+    if [[ ! "$fetch_budget" =~ ^[1-9][0-9]{0,4}$ ]]; then
+      echo "r2-cache: invalid CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS; treating as a miss"
+      return 0
+    fi
+    restore_fetch_deadline=$((SECONDS + fetch_budget))
+  fi
   if restore_key "$key"; then
     echo "r2-cache: restored $key"
     set_output cache-hit true
@@ -277,7 +304,11 @@ restore() {
       rm -f "$pointer"
     fi
   done
-  echo "r2-cache: no entry for $key"
+  if (( restore_fetch_deadline > 0 && SECONDS >= restore_fetch_deadline )); then
+    echo "r2-cache: restore fetch budget of ${fetch_budget}s exhausted; treating as a miss"
+  else
+    echo "r2-cache: no entry for $key"
+  fi
 }
 
 # Authenticated S3 metadata reads avoid CDN state when publishing pointers.
@@ -314,17 +345,44 @@ request_to() { # <body file> <curl args...>
 # as a multipart upload instead; the object, its key and every restore stay the same. Parts go up
 # CI_CACHE_R2_PART_JOBS at a time: one stream moved the 5853 MB delta in 3 min 18 s (machine channel run
 # 45998862249, x86_64, 2026-11-27), all of it before the channel could point at the new build.
-multipart_bytes="${CI_CACHE_R2_MULTIPART_BYTES:-4294967296}"
-part_bytes="${CI_CACHE_R2_PART_BYTES:-536870912}"
+# One PUT is one stream: the cmux-tui darwin leg's 1942 MB workspace delta took 115-235 s as a single PUT
+# (~9 MB/s from one Linux host's runners, 2026-12-03), on the nightly's critical path because publish waits
+# on the whole build job. Anything above 256 MiB now goes up in 128 MiB parts, six at a time.
+multipart_bytes="${CI_CACHE_R2_MULTIPART_BYTES:-268435456}"
+part_bytes="${CI_CACHE_R2_PART_BYTES:-134217728}"
 part_jobs="${CI_CACHE_R2_PART_JOBS:-6}"
-[[ "$multipart_bytes" =~ ^[0-9]+$ ]] || multipart_bytes=4294967296
-[[ "$part_bytes" =~ ^[0-9]+$ ]] && ((part_bytes >= 5242880)) || part_bytes=536870912
+[[ "$multipart_bytes" =~ ^[0-9]+$ ]] || multipart_bytes=268435456
+[[ "$part_bytes" =~ ^[0-9]+$ ]] && ((part_bytes >= 5242880)) || part_bytes=134217728
 [[ "$part_jobs" =~ ^[0-9]+$ ]] && ((part_jobs >= 1)) || part_jobs=6
 
 # Uploads one part and writes "<status> <etag>" to <work>/part.<n>.result.
-upload_part() { # <archive> <url> <query> <work> <part number> <offset>
-  local archive="$1" url="$2" query="$3" work="$4" n="$5" offset="$6" status attempt
-  tail -c "+$((offset + 1))" "$archive" | head -c "$part_bytes" > "$work/part.$n"
+upload_part() { # <archive> <url> <query> <work> <part number> <offset> <archive size>
+  local archive="$1" url="$2" query="$3" work="$4" n="$5" offset="$6" size="$7" status attempt length
+  length=$((size - offset))
+  if (( length > part_bytes )); then length=$part_bytes; fi
+  # Seek directly and require the expected bytes. tail | head can exit with
+  # SIGPIPE under pipefail and a short read can silently upload a partial part.
+  if ! python3 - "$archive" "$work/part.$n" "$offset" "$length" <<'PY'
+import sys
+source, dest, offset, length = sys.argv[1:]
+remaining = int(length)
+if remaining <= 0:
+    raise SystemExit("invalid multipart range")
+with open(source, "rb") as inp, open(dest, "wb") as out:
+    inp.seek(int(offset))
+    while remaining:
+        chunk = inp.read(min(remaining, 1024 * 1024))
+        if not chunk:
+            raise SystemExit("short multipart archive read")
+        out.write(chunk)
+        remaining -= len(chunk)
+PY
+  then
+    echo "r2-cache: failed to extract part $n" >&2
+    rm -f "$work/part.$n"
+    printf '000\n' > "$work/part.$n.result"
+    return 0
+  fi
   for attempt in 1 2 3; do
     status="$(request --dump-header "$work/part.$n.headers" -T "$work/part.$n" \
       "$url?partNumber=$n&$query")" || status=000
@@ -353,26 +411,31 @@ multipart_upload() { # <archive> <url> <generation> <work dir>
   # The id is opaque and may hold base64's + / =, which a query string must escape.
   local query
   query="uploadId=$(printf '%s' "$upload_id" | sed -e 's/%/%25/g' -e 's/+/%2B/g' -e 's:/:%2F:g' -e 's/=/%3D/g')"
-  local parts=$(((size + part_bytes - 1) / part_bytes)) result
-  # Batches of part_jobs, each waited on whole: plain wait, so macOS's bash 3.2 runs it too.
+  local parts=$(((size + part_bytes - 1) / part_bytes)) result first finished
+  printf '<CompleteMultipartUpload>' > "$work/complete.xml"
+  # Wait for every worker in a batch before checking its result, so no worker
+  # races the abort. Never schedule another batch after an exhausted failure.
+  # Plain wait also works with the system Bash on macOS.
   while ((number <= parts)); do
+    first=$number
     for ((offset = 0; offset < part_jobs && number <= parts; offset++, number++)); do
-      upload_part "$archive" "$url" "$query" "$work" "$number" "$(((number - 1) * part_bytes))" &
+      upload_part "$archive" "$url" "$query" "$work" "$number" "$(((number - 1) * part_bytes))" "$size" &
     done
     wait
-  done
-  printf '<CompleteMultipartUpload>' > "$work/complete.xml"
-  for ((number = 1; number <= parts; number++)); do
-    result="$(cat "$work/part.$number.result" 2>/dev/null || echo 000)"
-    status="${result%% *}" etag="${result#* }"
-    [[ "$result" == *' '* ]] || etag=""
-    if [[ "$status" != 200 || -z "$etag" ]]; then
-      echo "r2-cache: part $number got HTTP $status; aborting the upload" >&2
-      request -X DELETE "$url?$query" >/dev/null 2>&1 || true
-      echo "$status"
-      return 0
-    fi
-    printf '<Part><PartNumber>%d</PartNumber><ETag>%s</ETag></Part>' "$number" "$etag" >> "$work/complete.xml"
+    for ((finished = first; finished < number; finished++)); do
+      result="$(cat "$work/part.$finished.result" 2>/dev/null || echo 000)"
+      status="${result%% *}" etag="${result#* }"
+      [[ "$result" == *' '* ]] || etag=""
+      if [[ "$status" != 200 || -z "$etag" ]]; then
+        echo "r2-cache: part $finished got HTTP $status (etag=${etag:+present}); aborting before later batches" >&2
+        request -X DELETE "$url?$query" >/dev/null 2>&1 || true
+        # HTTP 200 without an ETag is an incomplete receipt, not a saved object.
+        [[ "$status" != 200 ]] || status=000
+        echo "$status"
+        return 0
+      fi
+      printf '<Part><PartNumber>%d</PartNumber><ETag>%s</ETag></Part>' "$finished" "$etag" >> "$work/complete.xml"
+    done
   done
   printf '</CompleteMultipartUpload>' >> "$work/complete.xml"
   status="$(request_to "$work/completed.xml" -X POST -H 'content-type: application/xml' \
@@ -482,6 +545,21 @@ save() {
   work="$(mktemp -d)"
   url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/objects/$key.$extension"
   status="$(request --head --dump-header "$work/headers" "$url")" || status=000
+  # CI_CACHE_R2_SKIP_SUPERSEDED=1: a newer run already saved under this key's deepest prefix, so every
+  # pointer would be "left as is" and the archive would never be restored by prefix. Skip archiving and
+  # uploading it (the cmux-tui workspace delta: minutes on the publish path for an orphan object).
+  if [[ "$status" == 404 && "${CI_CACHE_R2_SKIP_SUPERSEDED:-}" == 1 && "$key" == *-* ]]; then
+    local newest
+    if [[ "$(request --head --dump-header "$work/latest" \
+      "${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/latest/${key%-*}-")" == 200 ]]; then
+      newest="$(header x-amz-meta-generation "$work/latest")"
+      if valid_generation "${newest:-0}" && (( 10#${newest:-0} > 10#$generation )); then
+        rm -rf "$work"
+        echo "r2-cache: ${key%-*}- already names a newer save (generation $newest > $generation); nothing to save"
+        return 0
+      fi
+    fi
+  fi
   local room_short=""
   if [[ "$status" == 404 ]] && ! room_for_archive "$work"; then
     rm -rf "$work"

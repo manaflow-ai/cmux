@@ -42,8 +42,7 @@ fn the_terminal_revision_read_does_not_wait_for_the_registry_lock() {
         Some(Some(expected)),
         "the terminal revision read waited for the held registry lock"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -138,8 +137,7 @@ fn a_committed_read_during_an_open_write_transaction_sees_only_committed_data() 
         "a committed read returned uncommitted data or no reader exists"
     );
     assert_eq!(mux.terminal_registry_revision().unwrap(), committed + 1000, "the commit is read");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -332,8 +330,7 @@ fn list_reads_answer_while_a_writer_holds_the_registry_lock() {
             assert_eq!(ids(&response["result"]), ids(expected), "{operation} listed the same rows");
         }
     }
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -419,8 +416,7 @@ fn a_committed_read_does_not_wait_for_another_committed_read() {
     release.send(()).unwrap();
     assert_eq!(holder.join().unwrap(), expected);
     assert_eq!(during.expect("a committed read waited for another committed read"), expected);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -460,8 +456,7 @@ fn committed_reads_past_the_pool_wait_for_a_connection_and_open_no_more() {
         assert_eq!(holder.join().unwrap(), expected);
     }
     assert_eq!(mux.registry_connection.committed_readers_open(), COMMITTED_READERS);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -486,8 +481,7 @@ fn a_committed_read_that_panics_frees_its_connection() {
         expected
     );
     assert_eq!(mux.registry_connection.committed_readers_open(), 1);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -546,7 +540,6 @@ fn point_reads_do_not_wait_for_a_full_reader_pool() {
     assert_eq!(during_cursor, Some(cursor));
     assert_eq!(mux.registry_connection.committed_readers_open(), COMMITTED_READERS);
     drop(publisher);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }

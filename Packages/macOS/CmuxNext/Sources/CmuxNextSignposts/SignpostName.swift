@@ -7,7 +7,7 @@
 ///
 /// ``actionPerform``, ``actionCommit``, ``actionGate``, ``keyToFrame``, ``keyFlow``, ``scrollToFrame``,
 /// ``stallMainTask``, ``stallOverBudget``, ``stallSidebarRows``, and in DEBUG and bench builds the flight recorder's
-/// ``motionResizeStep``, ``motionResizeGesture``, ``stallBusyTurn`` and ``switchActivation`` have an emitter today. The
+/// ``motionResizeStep``, ``motionResizeGesture``, ``stallBusyTurn``, ``switchActivation``, ``actionStages`` and ``actionStage`` have an emitter today. The
 /// other cases are **reserved**: the lane named on each adds the emitter (plans/cmux-next/architecture-refactor-DESIGN.md
 /// section 7). Until then no build records them, and no bench or report may quote them.
 ///
@@ -37,6 +37,12 @@ public nonisolated enum SignpostName: Sendable, Hashable, CaseIterable, CustomSt
     /// started it, so readers keep gates out of the action's rows. Same begin message as
     /// ``actionPerform``.
     case actionGate
+    /// One staged run of an action (`debug.action_stages`, bench builds): from the main thread taking the run
+    /// to its last stage (content ready, focus landed) or the run's deadline. Message: `id=<run id>`.
+    case actionStages
+    /// One stage of a staged run reached (an event inside ``actionStages``): `id=<run id> stage=<dispatched|
+    /// handler|local|commit|chrome|work_done|ack|content|focus|live> ms=<milliseconds after the run began>`.
+    case actionStage
 
     // MARK: motion (reserved: PL-motion-core, DisplayLinkDriver)
 
@@ -142,6 +148,8 @@ public nonisolated enum SignpostName: Sendable, Hashable, CaseIterable, CustomSt
         case .actionPerform: "action.perform"
         case .actionCommit: "action.commit"
         case .actionGate: "action.gate"
+        case .actionStages: "action.stages"
+        case .actionStage: "action.stage"
         case .motionFrame: "motion.frame"
         case .motionRun: "motion.run"
         case .motionResizeStep: "motion.resize_step"

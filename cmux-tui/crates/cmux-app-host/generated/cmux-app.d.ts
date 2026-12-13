@@ -47,8 +47,11 @@ declare namespace Cmux {
   type Budget = { wall_clock_seconds?: number; vm_minutes?: number; model_spend_usd?: unknown; tool_calls?: number }
   type CatchUp = "latest" | "all" | "none"
   type CellPixelsResult = { width_px: number; height_px: number; resized_terminals: Array<string /* terminal_… */>; failures: Record<string, string> }
+  type ChatLimits = { plan: string | null; windows: Array<Cmux.ChatLimitWindow> }
+  type ChatLimitWindow = { id: string; used_percent: number; resets_at: number | null }
   type ChatState = "working" | "input" | "idle" | "failed" | "lost"
-  type ChatSummary = { id: string; title: string; harness: string | null; state: Cmux.ChatState; unread: boolean; unread_turns: number; pinned: boolean; ci_failing: boolean | null; machine: string | null; cwd: string | null; project: string | null; workspace: string /* workspace_… */ | null; parent: string | null; step: string | null; error: string | null; since_ms: string | null; updated_ms: string | null; created_ms: string | null; pull_requests: Array<string>; branch: string | null; preview?: string | null }
+  type ChatSummary = { id: string; title: string; harness: string | null; state: Cmux.ChatState; unread: boolean; unread_turns: number; pinned: boolean; ci_failing: boolean | null; machine: string | null; cwd: string | null; project: string | null; workspace: string /* workspace_… */ | null; parent: string | null; step: string | null; error: string | null; since_ms: string | null; updated_ms: string | null; created_ms: string | null; pull_requests: Array<string>; branch: string | null; preview?: string | null; family?: string | null; usage?: Cmux.ChatUsage | null; limits?: Cmux.ChatLimits | null }
+  type ChatUsage = { tokens_24h: number | null; cost_usd_24h: number | null; calls_24h: number | null; context_tokens: number | null; context_window: number | null }
   type ChiefAvatarImage = { sha256: string; media_type: "image/gif" | "image/jpeg" | "image/png" | "image/webp"; bytes: number; data: string }
   type ChiefAvatarPage = { chief: string; avatar: Cmux.ChiefAvatarImage | null }
   type ChiefAvatarRef = { sha256: string; media_type: "image/gif" | "image/jpeg" | "image/png" | "image/webp"; bytes: number }
@@ -101,13 +104,6 @@ declare namespace Cmux {
   type CloudRetentionNotice = { kind: "heads_up" | "last_note"; at: number; delete_at: number }
   type CloudRetentionOverrides = { failed_create_hours?: number; never_used_hours?: number; idle_pause_minutes?: number; worked_in_days?: number; heads_up_days?: number; last_note_days?: number; archive_days?: number }
   type CloudRetentionSettings = { tier: string; failed_create_hours: number; never_used_hours: number; idle_pause_minutes: number; worked_in_days: number | null; heads_up_days: number; last_note_days: number; archive_days: number }
-  type CloudSessionActivity = "working" | "needs_attention" | "idle"
-  type CloudSessionId = string
-  type CloudSessionKind = "workspace" | "chat"
-  type CloudSessionMachineState = "running" | "asleep" | "waking" | "unresponsive" | "gone"
-  type CloudSessionScope = "mine" | "team" | "following"
-  type CloudSessionView = { key: string; team: Cmux.TeamId; vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; kind: Cmux.CloudSessionKind; workspace?: Cmux.CloudSessionId; title: string; harness?: string; owner: Cmux.UserId; owner_name: string | null; assignee: Cmux.UserId; assignee_name: string | null; machine_state: Cmux.CloudSessionMachineState; activity: Cmux.CloudSessionActivity; last_activity_at: number; created_at: number; archived: boolean; followers: Array<Cmux.UserId>; follower_count: number; following: boolean; assigned_to_you: boolean; viewers: Array<Cmux.UserId>; can_reassign: boolean; can_archive: boolean; link: string }
-  type CloudSessionVm = string
   type CloudSnapshot = { id: Cmux.SnapshotId; machine: Cmux.MachineId; name: string | null; size_mb: number; status: "creating" | "ready" | "deleting" | "failed"; created_at: number; archive_of?: { machine: Cmux.MachineId; name: string | null; until: number } | null; revision: Cmux.Revision }
   type CloudSurgePreview = { count: number; ttl_seconds: number; provider: string | null; available: boolean; reason: string; estimated_cost_usd: unknown | null }
   type CloudSurgeReceipt = { count: number; ttl_seconds: number; slots: Array<Cmux.CloudSurgeSlot> }
@@ -385,7 +381,7 @@ declare namespace Cmux {
   type PixelSize = { width_px: number; height_px: number }
   type Platform = "macos" | "ios" | "linux" | "windows" | "web"
   type PolicyChange = { key: Cmux.PolicyKey; value: { value: string; mode: Cmux.PolicyMode } | null }
-  type PolicyKey = "github.repoScope" | "github.requireOrgAdmin" | "github.repoAllowList" | "github.allowWorkflows" | "integrations.allowedProviders" | "mcp.server" | "mcp.remoteTransport" | "apps.install" | "apps.allowedTiers" | "apps.allowList" | "apps.forcedInstalls" | "computerUse.allowed" | "browserAutomation.rawCdp" | "cloud.sandboxes" | "cloud.connectServices" | "cloud.idlePause" | "cloud.providers" | "cloud.regions" | "cloud.egress" | "agents.harnesses" | "agents.models" | "projection.folders" | "projection.readOnly" | "projection.syncBack" | "sandbox.local" | "telemetry.level" | "updates.channel" | "updates.minimumVersion" | "retention.cuaEventsDays" | "retention.cuaFramesDays" | "retention.transcriptDays" | "retention.auditDays" | "sso.enforce" | "sso.enforceForOwners" | "sso.allowGuests" | "sso.sessionMaxAgeHours" | "sso.idleTimeoutHours" | "agents.allowedClasses" | "device.settings"
+  type PolicyKey = "github.repoScope" | "github.requireOrgAdmin" | "github.repoAllowList" | "github.allowWorkflows" | "github.allowPersonalLoginProxy" | "integrations.allowedProviders" | "mcp.server" | "mcp.remoteTransport" | "apps.install" | "apps.allowedTiers" | "apps.allowList" | "apps.forcedInstalls" | "computerUse.allowed" | "browserAutomation.rawCdp" | "cloud.sandboxes" | "cloud.connectServices" | "cloud.idlePause" | "cloud.providers" | "cloud.regions" | "cloud.egress" | "agents.harnesses" | "agents.models" | "projection.folders" | "projection.readOnly" | "projection.syncBack" | "sandbox.local" | "telemetry.level" | "updates.channel" | "updates.minimumVersion" | "retention.cuaEventsDays" | "retention.cuaFramesDays" | "retention.transcriptDays" | "retention.auditDays" | "sso.enforce" | "sso.enforceForOwners" | "sso.allowGuests" | "sso.sessionMaxAgeHours" | "sso.idleTimeoutHours" | "agents.allowedClasses" | "device.settings"
   type PolicyMode = "enforced" | "default"
   type ProcessInfoResult = { pid: number; executable?: string; argv: Array<string>; cwd?: string; foreground_cwd: string | null; foreground_executable: string | null; children: Array<number> }
   type ProjectAction = { name: string; source: "project" | "global"; title: string; tooltip?: string; command: string; icon?: unknown; target: "newTabInCurrentPane" | "currentTerminal"; cwd?: string; file?: string; shadows?: boolean }
@@ -517,12 +513,12 @@ declare namespace Cmux {
   type TeamDomain = { domain: Cmux.EmailDomain; state: "pending" | "verified" | "lost" | "lapsed"; record_name: string; record_value: string; requested_at: number; expires_at: number; verified_at: number | null; last_checked_at?: number; check_failures?: number }
   type TeamEgress = { mode: "full" | "allowlist" | "none"; presets?: Array<"anthropic" | "openai" | "openrouter" | "opencode" | "github" | "npm" | "pypi" | "rust">; domains?: Array<string> }
   type TeamId = string
-  type TeamIntegrationPolicy = { allowed_providers: Array<Cmux.IntegrationProvider> | null; github: { scope: "linking_user_repos" | "installation"; require_org_admin: boolean; repo_allowlist: Array<Cmux.RepoPattern> | null; allow_workflows?: boolean }; source: "default" | "admin" | "sso" | "mdm" | "team_policy"; locked: boolean; updated_at: number | null; updated_by: string | null }
+  type TeamIntegrationPolicy = { allowed_providers: Array<Cmux.IntegrationProvider> | null; github: { scope: "linking_user_repos" | "installation"; require_org_admin: boolean; repo_allowlist: Array<Cmux.RepoPattern> | null; allow_workflows?: boolean; allow_personal_login_proxy?: boolean }; source: "default" | "admin" | "sso" | "mdm" | "team_policy"; locked: boolean; updated_at: number | null; updated_by: string | null }
   type TeamJournalStream = "tasks" | "mail" | "memory" | "files"
   type TeamMember = { user: Cmux.UserId; role: Cmux.TeamRole; display_name: string }
   type TeamModelsPolicyState = { team: Cmux.TeamId; can_edit: boolean; own_connections: boolean; choose_runout: boolean; revision: number; updated_at: number | null; updated_by: Cmux.UserId | null }
   type TeamPolicy = { version: number; values: Cmux.TeamPolicyValues; updated_at: number | null; updated_by: string | null }
-  type TeamPolicyValues = { "github.repoScope"?: { value: "linking_user_repos" | "installation"; mode: Cmux.PolicyMode }; "github.requireOrgAdmin"?: { value: boolean; mode: Cmux.PolicyMode }; "github.repoAllowList"?: { value: unknown; mode: Cmux.PolicyMode }; "github.allowWorkflows"?: { value: boolean; mode: Cmux.PolicyMode }; "integrations.allowedProviders"?: { value: unknown; mode: Cmux.PolicyMode }; "mcp.server"?: { value: "user_choice" | "disabled"; mode: Cmux.PolicyMode }; "mcp.remoteTransport"?: { value: boolean; mode: Cmux.PolicyMode }; "apps.install"?: { value: "any" | "allow_list" | "disabled"; mode: Cmux.PolicyMode }; "apps.allowedTiers"?: { value: Array<"first-party" | "verified" | "community" | "unverified">; mode: Cmux.PolicyMode }; "apps.allowList"?: { value: Array<string>; mode: Cmux.PolicyMode }; "apps.forcedInstalls"?: { value: Array<string>; mode: Cmux.PolicyMode }; "computerUse.allowed"?: { value: boolean; mode: Cmux.PolicyMode }; "browserAutomation.rawCdp"?: { value: boolean; mode: Cmux.PolicyMode }; "cloud.sandboxes"?: { value: boolean; mode: Cmux.PolicyMode }; "cloud.connectServices"?: { value: Cmux.CloudConnectServices; mode: Cmux.PolicyMode }; "cloud.idlePause"?: { value: boolean; mode: Cmux.PolicyMode }; "cloud.providers"?: { value: Array<string>; mode: Cmux.PolicyMode }; "cloud.regions"?: { value: Array<string>; mode: Cmux.PolicyMode }; "cloud.egress"?: { value: Cmux.TeamEgress; mode: Cmux.PolicyMode }; "agents.harnesses"?: { value: Array<string>; mode: Cmux.PolicyMode }; "agents.models"?: { value: Array<string>; mode: Cmux.PolicyMode }; "projection.folders"?: { value: Array<string>; mode: Cmux.PolicyMode }; "projection.readOnly"?: { value: boolean; mode: Cmux.PolicyMode }; "projection.syncBack"?: { value: boolean; mode: Cmux.PolicyMode }; "sandbox.local"?: { value: "on" | "required"; mode: Cmux.PolicyMode }; "telemetry.level"?: { value: "full" | "crash_only" | "off"; mode: Cmux.PolicyMode }; "updates.channel"?: { value: "stable" | "nightly"; mode: Cmux.PolicyMode }; "updates.minimumVersion"?: { value: string; mode: Cmux.PolicyMode }; "retention.cuaEventsDays"?: { value: number; mode: Cmux.PolicyMode }; "retention.cuaFramesDays"?: { value: number; mode: Cmux.PolicyMode }; "retention.transcriptDays"?: { value: number; mode: Cmux.PolicyMode }; "retention.auditDays"?: { value: number; mode: Cmux.PolicyMode }; "sso.enforce"?: { value: boolean; mode: Cmux.PolicyMode }; "sso.enforceForOwners"?: { value: boolean; mode: Cmux.PolicyMode }; "sso.allowGuests"?: { value: boolean; mode: Cmux.PolicyMode }; "sso.sessionMaxAgeHours"?: { value: number; mode: Cmux.PolicyMode }; "sso.idleTimeoutHours"?: { value: number; mode: Cmux.PolicyMode }; "agents.allowedClasses"?: { value: Array<"mux" | "agent" | "run">; mode: Cmux.PolicyMode }; "device.settings"?: { value: Record<string, never>; mode: Cmux.PolicyMode } }
+  type TeamPolicyValues = { "github.repoScope"?: { value: "linking_user_repos" | "installation"; mode: Cmux.PolicyMode }; "github.requireOrgAdmin"?: { value: boolean; mode: Cmux.PolicyMode }; "github.repoAllowList"?: { value: unknown; mode: Cmux.PolicyMode }; "github.allowWorkflows"?: { value: boolean; mode: Cmux.PolicyMode }; "github.allowPersonalLoginProxy"?: { value: boolean; mode: Cmux.PolicyMode }; "integrations.allowedProviders"?: { value: unknown; mode: Cmux.PolicyMode }; "mcp.server"?: { value: "user_choice" | "disabled"; mode: Cmux.PolicyMode }; "mcp.remoteTransport"?: { value: boolean; mode: Cmux.PolicyMode }; "apps.install"?: { value: "any" | "allow_list" | "disabled"; mode: Cmux.PolicyMode }; "apps.allowedTiers"?: { value: Array<"first-party" | "verified" | "community" | "unverified">; mode: Cmux.PolicyMode }; "apps.allowList"?: { value: Array<string>; mode: Cmux.PolicyMode }; "apps.forcedInstalls"?: { value: Array<string>; mode: Cmux.PolicyMode }; "computerUse.allowed"?: { value: boolean; mode: Cmux.PolicyMode }; "browserAutomation.rawCdp"?: { value: boolean; mode: Cmux.PolicyMode }; "cloud.sandboxes"?: { value: boolean; mode: Cmux.PolicyMode }; "cloud.connectServices"?: { value: Cmux.CloudConnectServices; mode: Cmux.PolicyMode }; "cloud.idlePause"?: { value: boolean; mode: Cmux.PolicyMode }; "cloud.providers"?: { value: Array<string>; mode: Cmux.PolicyMode }; "cloud.regions"?: { value: Array<string>; mode: Cmux.PolicyMode }; "cloud.egress"?: { value: Cmux.TeamEgress; mode: Cmux.PolicyMode }; "agents.harnesses"?: { value: Array<string>; mode: Cmux.PolicyMode }; "agents.models"?: { value: Array<string>; mode: Cmux.PolicyMode }; "projection.folders"?: { value: Array<string>; mode: Cmux.PolicyMode }; "projection.readOnly"?: { value: boolean; mode: Cmux.PolicyMode }; "projection.syncBack"?: { value: boolean; mode: Cmux.PolicyMode }; "sandbox.local"?: { value: "on" | "required"; mode: Cmux.PolicyMode }; "telemetry.level"?: { value: "full" | "crash_only" | "off"; mode: Cmux.PolicyMode }; "updates.channel"?: { value: "stable" | "nightly"; mode: Cmux.PolicyMode }; "updates.minimumVersion"?: { value: string; mode: Cmux.PolicyMode }; "retention.cuaEventsDays"?: { value: number; mode: Cmux.PolicyMode }; "retention.cuaFramesDays"?: { value: number; mode: Cmux.PolicyMode }; "retention.transcriptDays"?: { value: number; mode: Cmux.PolicyMode }; "retention.auditDays"?: { value: number; mode: Cmux.PolicyMode }; "sso.enforce"?: { value: boolean; mode: Cmux.PolicyMode }; "sso.enforceForOwners"?: { value: boolean; mode: Cmux.PolicyMode }; "sso.allowGuests"?: { value: boolean; mode: Cmux.PolicyMode }; "sso.sessionMaxAgeHours"?: { value: number; mode: Cmux.PolicyMode }; "sso.idleTimeoutHours"?: { value: number; mode: Cmux.PolicyMode }; "agents.allowedClasses"?: { value: Array<"mux" | "agent" | "run">; mode: Cmux.PolicyMode }; "device.settings"?: { value: Record<string, never>; mode: Cmux.PolicyMode } }
   type TeamPolicyVersion = { version: number; values: Cmux.TeamPolicyValues; changed: Array<Cmux.PolicyKey>; actor: string | null; at: number; reason: string | null; rollback_of: number | null }
   type TeamProviderKeyProvider = "e2b" | "daytona" | "freestyle"
   type TeamProviderKeyState = { provider: Cmux.TeamProviderKeyProvider; set: boolean; generation: number; updated_at: number | null; updated_by: Cmux.UserId | null; hint: string | null }
@@ -547,9 +543,9 @@ declare namespace Cmux {
   type TerminalExitUnknown = { kind: "unknown"; reason: string }
   type TerminalHistoryResult = { start: string; next?: string | null; rows: Array<Cmux.RenderRow> }
   type TerminalLifecycle = "launching" | "running" | "exited"
-  type TerminalOutputReadResult = { text: string; start_offset: string; next_offset: string; complete: boolean; snapshot?: boolean; recovery?: string }
+  type TerminalOutputReadResult = { text: string; start_offset: string; next_offset: string; complete: boolean; end_offset?: string; gap?: boolean; snapshot?: boolean; recovery?: string }
   type TerminalScreenResult = { text: string; revision?: string | null; osc_progress?: string | null; cols: number; rows: number; cursor_row: number; cursor_col: number; cursor_visible: boolean; extra?: Record<string, Cmux.JsonValue> }
-  type TerminalSnapshot = { id: string /* terminal_… */; tab_id: string /* tab_… */ | null; tab_ids: Array<string /* tab_… */>; title: string; cwd?: string; cols: number; rows: number; running: boolean; lifecycle: Cmux.TerminalLifecycle; stream_revision?: string; exit?: Cmux.TerminalExit; extra?: Record<string, Cmux.JsonValue> }
+  type TerminalSnapshot = { id: string /* terminal_… */; tab_id: string /* tab_… */ | null; tab_ids: Array<string /* tab_… */>; title: string; cwd?: string; cols: number; rows: number; running: boolean; lifecycle: Cmux.TerminalLifecycle; stream_revision?: string; output_end_offset?: string; exit?: Cmux.TerminalExit; extra?: Record<string, Cmux.JsonValue> }
   type TerminalStateResult = { state_base64: string; cols: number; rows: number }
   type TerminalWaitExitExited = { state: "exited"; terminal_id: string /* terminal_… */; lifecycle: "exited"; outcome: Cmux.TerminalExitOutcome; exited_at: string; revision: string }
   type TerminalWaitExitPending = { state: "pending"; terminal_id: string /* terminal_… */; lifecycle: "launching" | "running"; revision: string }
@@ -596,7 +592,7 @@ declare namespace Cmux {
   type WorkspacePlacementSnapshot = { workspace: Cmux.WorkspaceRef; index: number; group_id: Cmux.StateId | null; room_id: Cmux.StateId | null }
   type WorkspaceProgress = { value: number | null; label: string | null; updated_at_ms: string }
   type WorkspaceRef = { session_id: string; workspace_ref: string; workspace_id: string /* workspace_… */ | null }
-  type WorkspaceSnapshot = { id: string /* workspace_… */; session_id: string /* session_… */; name: string; index: number; focused: boolean; extra?: Record<string, Cmux.JsonValue> }
+  type WorkspaceSnapshot = { id: string /* workspace_… */; session_id: string /* session_… */; name: string; index: number; focused: boolean; pinned?: boolean; group_id?: string | null; group_name?: string | null; sidebar_position?: number | null; extra?: Record<string, Cmux.JsonValue> }
   type WorkspaceStatusEntry = { key: string; text: string; icon: string | null; color: string | null; updated_at_ms: string; state?: Cmux.WorkspaceStatusState; progress?: number | null; style?: Cmux.WorkspaceStatusStyle | null; expires_at_ms?: string | null; owner?: Cmux.WorkspaceStatusOwner | null; target_terminal?: string /* terminal_… */ | null; exit_code?: number | null; duration_ms?: string | null }
   type WorkspaceStatusOwner = { pid?: number; machine?: string; terminal?: string /* terminal_… */; agent_session?: string }
   type WorkspaceStatusSnapshot = { workspace_id: string /* workspace_… */; entries: Array<Cmux.WorkspaceStatusEntry>; progress: Cmux.WorkspaceProgress | null; log_count: number; last_log: Cmux.WorkspaceLogLine | null }
@@ -609,6 +605,12 @@ declare namespace Cmux {
 interface CmuxAbortSignal { readonly aborted: boolean; readonly reason: unknown; onabort: ((ev: { type: "abort" }) => void) | null; addEventListener(type: "abort", fn: () => void): void; removeEventListener(type: "abort", fn: () => void): void; throwIfAborted(): void }
 interface CmuxCallOptions { idempotencyKey?: string; expectedRevision?: string; gesture?: string; /** Rejects the call with `aborted` when the signal fires. */ signal?: CmuxAbortSignal }
 type CmuxOp<P, R> = ((params?: P, options?: CmuxCallOptions) => Promise<R>) & { readonly opName: string }
+/** How a stream ended (`StreamEnd`): `canceled` after `close()`; `error` carries the error. */
+interface CmuxStreamEnd { reason: "completed" | "canceled" | "closed" | "gap" | "error" | (string & {}); error?: { code: string; message: string; details?: unknown; retryable?: boolean } }
+/** An open stream: the open's answer, its end (settles once), and close (also when the mount or effect that opened it ends). */
+interface CmuxStream<T = { stream_id: string }> { readonly value: T; readonly ended: Promise<CmuxStreamEnd>; close(): void }
+/** A stream op (`stream_open`): resolves once open, then `onItem` gets each item in order, at the pace the app handles them (a render stream skips to its newest frame). */
+type CmuxStreamOp<P, I> = ((params: P, onItem: (item: I) => void, options?: CmuxCallOptions) => Promise<CmuxStream>) & { readonly opName: string }
 type CmuxSignal<T> = () => T
 interface CmuxLive<T> { (): T | undefined; error(): CmuxError | null; loading(): boolean; refresh(): void }
 declare class CmuxError extends Error { readonly code: string; readonly details?: unknown; readonly retryable: boolean }
@@ -640,6 +642,8 @@ type CmuxCalendarAccess = "granted" | "denied" | "restricted" | "notDetermined" 
 interface CmuxCalendarEvent { id: string; title: string; start: number; end: number; allDay: boolean; calendar: string; location?: string; url?: string; color?: string }
 /** `system_calendar.events`' answer: the access status, and the events (empty unless `access` is `granted`). */
 interface CmuxCalendarEvents { access: CmuxCalendarAccess; events: CmuxCalendarEvent[] }
+/** An `effect.*` answer: whether it played, and why not (`reduce_motion`: Reduce Motion, calm mode or the animation settings off; `rate_limited`; `not_visible`: no window shows the terminal; `inactive`: cmux is not the active app). */
+interface CmuxEffectShown { shown: boolean; reason?: "reduce_motion" | "rate_limited" | "not_visible" | "inactive" }
 
 interface CmuxGlobal {
   agent: {
@@ -1783,26 +1787,6 @@ interface CmuxGlobal {
       /** `team.ai_limit.get` (read, scope `team:read`): Monthly AI spending limits: the team default, your own limit and spend this month, and when they reset. Team admins and billing members also get every member's limit and spend, and the team's usage this period against its included amount. */
       get: CmuxOp<{ cursor?: string }, { team: string; default_usd: unknown; is_default: boolean; resets_at: number; me: Cmux.TeamAiLimitMember; members?: Array<Cmux.TeamAiLimitMember>; team_usage?: Cmux.TeamAiUsageLine; next_cursor?: string | null }>
     }
-    cloud: {
-      session: {
-        /** `team.cloud.session.archive` (mutation, scope `team:write`): Archive (or restore) a Cloud workspace or chat on the team's list (its assignee, its owner, or a team owner or admin). Archived sessions show only under Archived. */
-        archive: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; archived: boolean; expected_revision?: string }, Cmux.MutationResult<Cmux.CloudSessionView>>
-        /** `team.cloud.session.follow` (mutation, scope `team:write`): Follow (or stop following) a teammate's Cloud workspace or chat: it shows under Following in your sidebar. A session assigned to you cannot be followed. */
-        follow: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; follow: boolean; expected_revision?: string }, Cmux.MutationResult<Cmux.CloudSessionView>>
-        /** `team.cloud.session.get` (read, scope `team:read`): One Cloud workspace or chat of the team, for a member opening its link. A person outside the team is refused auth.forbidden (or team.not_member); a closed or removed one is selector.not_found. */
-        get: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId }, { session: Cmux.CloudSessionView }>
-        /** `team.cloud.session.list` (read, scope `team:read`): The team's Cloud workspaces and chats, most recently active first: yours (mine), everyone's (team, optionally by one member) or the ones you follow (following); archived only with archived=true. */
-        list: CmuxOp<{ scope?: Cmux.CloudSessionScope; by?: Cmux.UserId; archived?: boolean; cursor?: string; limit?: number }, { team: Cmux.TeamId; sessions: Array<Cmux.CloudSessionView>; next_cursor: string | null }>
-        /** `team.cloud.session.publish` (mutation, scope `team:write`): Publish one of your Cloud workspaces or chats to your team (title, machine state, activity). The first publish makes you its owner and assignee; later ones by its owner or assignee update it. A publish never changes the assignee, followers or archived. */
-        publish: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; kind: Cmux.CloudSessionKind; title: string; workspace?: Cmux.CloudSessionId; harness?: string; machine_state: Cmux.CloudSessionMachineState; activity: Cmux.CloudSessionActivity; last_activity_at: number; expected_revision?: string }, Cmux.MutationResult<Cmux.CloudSessionView>>
-        /** `team.cloud.session.reassign` (mutation, scope `team:write`): Reassign a Cloud workspace or chat to another member of the team (its assignee, its owner, or a team owner or admin). Followers keep following; the previous assignee follows it; turns still spend the owner's plan. */
-        reassign: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; to: Cmux.UserId; expected_revision?: string }, Cmux.MutationResult<Cmux.CloudSessionView>>
-        /** `team.cloud.session.remove` (mutation, scope `team:write`): Take a closed Cloud workspace or chat off the team's list (its owner or assignee, or a team owner or admin). Its followers stop following it. */
-        remove: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; expected_revision?: string }, Cmux.MutationResult<{ removed: boolean }>>
-        /** `team.cloud.session.viewing` (mutation, scope `team:write`): Say you have a Cloud workspace or chat open (or closed it). Teammates see you among its viewers for 90 s after the last call; the app repeats it every 60 s while it shows. */
-        viewing: CmuxOp<{ vm: Cmux.CloudSessionVm; session: Cmux.CloudSessionId; viewing: boolean; expected_revision?: string }, Cmux.MutationResult<{ viewing: boolean; viewers: Array<Cmux.UserId> }>>
-      }
-    }
     device: {
       /** `team.device.compliance` (read, scope `team:read`): Per managed device: the last status report and whether it is compliant (applied the current policy version, no MDM conflicts). Owners and admins; readable by a customer dashboard through an admin's session or install token. */
       compliance: CmuxOp<Record<string, never>, { team: Cmux.TeamId; policy_version: number; devices: Array<{ device: Cmux.ManagedDevice; status: Cmux.DeviceStatus | null; compliant: boolean; reasons: Array<string> }>; revision: string }>
@@ -1865,7 +1849,7 @@ interface CmuxGlobal {
   }
   terminal: {
     /** `terminal.attach` (stream_open, scope `terminal:execute`) */
-    attach: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; stream_id: string /* stream_… */; cols?: number; rows?: number; read_only?: boolean }, Cmux.ViewAttachmentStreamOpened>
+    attach: CmuxStreamOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; stream_id?: string /* stream_… */; cols?: number; rows?: number; read_only?: boolean }, Cmux.TerminalAttachSnapshot | Cmux.TerminalAttachPatch | Cmux.TerminalAttachScroll>
     /** `terminal.copy` (read, scope `terminal:read`) */
     copy: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; mode?: "screen" | "selection" | "scrollback"; unwrap?: boolean }, Cmux.TerminalCopyResult>
     /** `terminal.get` (read, scope `terminal:read`) */
@@ -1889,7 +1873,7 @@ interface CmuxGlobal {
     /** `terminal.move` (mutation, scope `terminal:write`) */
     move: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; destination_workspace: unknown; destination_screen: unknown; destination_pane: unknown; index: number; expected_revision?: string }, Cmux.MutationResult<Cmux.TerminalSnapshot>>
     /** `terminal.output_read` (read, scope `terminal:read`) */
-    output_read: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; after?: string; max_bytes?: number; recovery?: string }, Cmux.TerminalOutputReadResult>
+    output_read: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; after?: string | "end"; max_bytes?: number; recovery?: string }, Cmux.TerminalOutputReadResult>
     process: {
       /** `terminal.process.get` (read, scope `terminal:read`) */
       get: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string }, Cmux.ProcessInfoResult>
@@ -1939,9 +1923,9 @@ interface CmuxGlobal {
     /** `window_record.delete` (mutation, scope `window_record:write`) */
     delete: CmuxOp<{ machine?: string; session?: string; install_id: string; window_id: string; expected_revision?: string }, Cmux.MutationResult<Cmux.WindowRecordDeleteResult>>
     /** `window_record.list` (read, scope `window_record:read`) */
-    list: CmuxOp<{ machine?: string; session?: string }, Array<Cmux.WindowRecordSnapshot>>
+    list: CmuxOp<{ machine?: string; session?: string; part?: string; install_id?: string; window_id?: string; after?: string; limit?: number }, Array<Cmux.WindowRecordSnapshot>>
     /** `window_record.put` (mutation, scope `window_record:write`) */
-    put: CmuxOp<{ machine?: string; session?: string; install_id: string; window_id: string; record: Cmux.JsonValue; expected_revision?: string }, Cmux.MutationResult<Cmux.WindowRecordSnapshot>>
+    put: CmuxOp<{ machine?: string; session?: string; install_id: string; window_id: string; record?: Cmux.JsonValue; patch?: Cmux.JsonValue; expected_revision?: string }, Cmux.MutationResult<Cmux.WindowRecordSnapshot>>
   }
   workspace: {
     /** `workspace.create` (mutation, scope `workspace:write`) */
@@ -1959,7 +1943,7 @@ interface CmuxGlobal {
       apply: CmuxOp<{ machine?: string; session?: string; workspace: string; layout: Cmux.LayoutDocument; expected_revision?: string }, Cmux.MutationResult<Cmux.WorkspaceSnapshot>>
     }
     /** `workspace.list` (read, scope `workspace:read`) */
-    list: CmuxOp<{ machine?: string; session?: string; order?: "session" | "personal" }, Array<Cmux.WorkspaceSnapshot>>
+    list: CmuxOp<{ machine?: string; session?: string; order?: "session" | "personal"; pinned?: boolean }, Array<Cmux.WorkspaceSnapshot>>
     /** `workspace.move` (mutation, scope `workspace:write`) */
     move: CmuxOp<{ machine?: string; session?: string; workspace: string; index: number; expected_revision?: string }, Cmux.MutationResult<Cmux.WorkspaceSnapshot>>
     /** `workspace.place` (mutation, scope `workspace:write`) */
@@ -1973,7 +1957,7 @@ interface CmuxGlobal {
     /** `workspace.run` (mutation, scope `workspace:execute`) */
     run: CmuxOp<{ machine?: string; session?: string; workspace: string; correlation_key?: string; argv?: Array<string>; shell?: string; cwd?: string; name?: string; on_exit?: "close" | "keep" | "shell"; cols?: number; rows?: number; expected_revision?: string }, Cmux.MutationResult<Cmux.CreatedTerminalPath>>
     /** `workspace.update` (mutation, scope `workspace:write`) */
-    update: CmuxOp<{ machine?: string; session?: string; workspace: string; title?: string | null; color?: string | null; icon?: string | null; description?: string | null; task_status?: "todo" | "working" | "needs-attention" | "review" | "done" | null; expected_revision?: string }, Cmux.MutationResult<Cmux.WorkspaceSnapshot>>
+    update: CmuxOp<{ machine?: string; session?: string; workspace: string; title?: string | null; color?: string | null; icon?: string | null; description?: string | null; task_status?: "todo" | "working" | "needs-attention" | "review" | "done" | null; pinned?: boolean; expected_revision?: string }, Cmux.MutationResult<Cmux.WorkspaceSnapshot>>
   }
   workspace_checklist: {
     /** `workspace_checklist.add` (mutation, scope `workspace_checklist:write`) */
@@ -2020,6 +2004,8 @@ interface CmuxGlobal {
     set: CmuxOp<{ machine?: string; session?: string; workspace: string; key: string; text: string; icon?: string; color?: string; state?: Cmux.WorkspaceStatusState; progress?: number; style?: Cmux.WorkspaceStatusStyle; ttl_ms?: number; owner?: Cmux.WorkspaceStatusOwner; target_terminal?: string /* terminal_… */; exit_code?: number; duration_ms?: number; expected_revision?: string }, Cmux.MutationResult<Cmux.WorkspaceStatusSnapshot>>
   }
   call<T = unknown>(name: string, params?: unknown, options?: CmuxCallOptions): Promise<T>
+  /** Opens a stream op by name: `cmux.stream("terminal.attach", {terminal}, onItem)` is `cmux.terminal.attach({terminal}, onItem)`. */
+  stream<I = unknown>(name: string, params: unknown, onItem: (item: I) => void, options?: CmuxCallOptions): Promise<CmuxStream>
   live<T = unknown>(op: string | { opName: string }, params?: unknown, options?: { events?: string[]; select?: (v: unknown) => T }): CmuxLive<T>
   /** A live, cached read of a signal source (schema/v2/signals.json): one upstream read per (name, params) however many sections watch it, pushed re-reads, polling only at the source's floor, stale-while-revalidate. See CmuxSignalMap for the sources. */
   watch: CmuxWatchFn
@@ -2065,6 +2051,13 @@ interface CmuxGlobal {
     /** `system_calendar.request_access` (mutation, scope `system_calendar:read`, needs a gesture): shows the system calendar prompt when the person has not answered it yet, and answers the access status. */
     request_access: CmuxOp<{}, { access: CmuxCalendarAccess }>
   }
+  /** Short visual effects the cmux app plays for the extension on the render server: nothing per frame is the extension's, nothing stays running once one ends, none under Reduce Motion. */
+  effect: {
+    /** `effect.sparks` (mutation, scope `effect:write`): a burst of sparks at the cursor of `terminal` (a `term_…` id, as `terminal.input` names it; without it, the focused terminal of the front window), `intensity` 0-1 (default 0.5), `color` `#RRGGBB`. At most 30 a second per app. */
+    sparks: CmuxOp<{ terminal?: string; intensity?: number; color?: string }, CmuxEffectShown>
+    /** `effect.shake` (mutation, scope `effect:write`): nudges the front window's content (sidebar and title bar too) a few points and back in about a quarter second, only while cmux is the active app; `intensity` 0-1 (default 0.5). One at a time, at most 4 a second for every app together. */
+    shake: CmuxOp<{ intensity?: number }, CmuxEffectShown>
+  }
   palette: CmuxPalette
   act: typeof act
   log(...parts: unknown[]): void
@@ -2087,6 +2080,8 @@ interface CmuxSignalMap {
   "media.now_playing": { params: {  }; value: { /** What plays, or null while nothing does. */ track: null | { title: string; artist: string; artwork?: string; playing: boolean; position?: number; duration?: number; rate: number; position_ms: number; can_previous: boolean; can_next: boolean; source?: string } } }
   /** `system_calendar.events`: The next events in the calendars on this Mac (system_calendar.events): the access status, and the events from now through params.days once access is granted. The Mac app pushes system_calendar.changed when EventKit says a calendar changed, so the runtime never polls it; the daemon shares one read among every watcher for 30 s. Scope: any of `system_calendar:read`; pushed by `system_calendar.changed`. */
   "system_calendar.events": { params: { days?: number; limit?: number }; value: { access: "granted" | "denied" | "restricted" | "notDetermined" | "unavailable"; events: Array<{ id: string; title: string; /** Unix ms */ start: number; /** Unix ms */ end: number; allDay: boolean; /** The calendar's title */ calendar: string; /** The calendar's color, #rrggbb */ color?: string; location?: string; url?: string }> } }
+  /** `usage.meter`: Usage per provider (claude, codex, ...) over every chat acpmux lists, here and on peers: tokens, list-price dollars and model calls of the last 24 hours as the harnesses recorded them, and the 5-hour and weekly windows of the account the newest reporting chat runs on. Folded from chat.list, so chat.changed pushes it; never polled. No credential, email or account label. Closed and archived chats are not counted; harnesses other than Claude Code and Codex record no usage (null counts). Scope: any of `chat:read`; pushed by `chat.changed`. */
+  "usage.meter": { params: {  }; value: { providers: Array<{ /** The agent family (claude, codex, gemini, ...), else the harness name. */ provider: string; /** Listed chats of this provider. */ chats: number; /** Of those, the ones working now. */ working: number; /** Tokens of the last 24 hours (input, output, cache read and write); null when no chat recorded any. */ tokens24h: number | null; /** Those tokens at the model catalog's list prices, USD; null when none is priced. */ costUsd24h: number | null; /** Model calls of the last 24 hours. */ calls24h: number | null; /** The plan limits the newest reporting chat carries; null before any chat of this provider reported them (an API key reports none). */ limits: { plan: string | null; windows: Array<{ id: string; usedPercent: number; resetsAtMs: number | null }>; chat: string; reportedAtMs: number | null } | null }>; totals: { chats: number; working: number; tokens24h: number | null; costUsd24h: number | null; calls24h: number | null } } }
   /** `workspace.list`: The workspaces of the current session in sidebar order (workspace.list). The daemon pushes workspace.changed on every tree change, so the runtime never polls it. Scope: any of `workspace:read`; pushed by `workspace.changed`. */
   "workspace.list": { params: { order?: "session" | "personal" }; value: Array<Cmux.WorkspaceSnapshot> }
 }

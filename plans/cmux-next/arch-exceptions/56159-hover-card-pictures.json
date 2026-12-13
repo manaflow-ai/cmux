@@ -6,5 +6,6 @@
   "author": "issue-56159 agent (claude opus)",
   "owner": "issue-56159 agent (claude opus)",
   "receipt": "Review (claude opus subagent ab6da79f082be8a79): SHIP at f492d496fcba1a12d61728c35c87ea0d108a9f59",
-  "expiry": "2026-12-25"
+  "expiry": "2026-12-25",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

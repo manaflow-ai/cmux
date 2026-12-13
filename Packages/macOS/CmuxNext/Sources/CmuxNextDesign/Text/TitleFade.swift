@@ -19,6 +19,8 @@ public final class TitleFade {
     /// A marquee started and the pointer has not left since. Stays true
     /// after its single pass ends, until `stopMarquee()`.
     public private(set) var isMarqueeActive = false
+    /// Re-hover timestamp while a return spring still owns `Self.keyPath`; attached when it finishes.
+    private var pendingMarqueeStart: CFTimeInterval?
     /// The motion gate of the title's owner (tabs or sidebar): its marquee
     /// and mask fades obey that category's switch.
     public let gate: MotionGate
@@ -31,7 +33,6 @@ public final class TitleFade {
     }
 
     static let keyPath = "transform.translation.x"
-    static let key = "marquee"
     /// The leading fade that follows the marquee (`MotionGate.marqueeEdgeAnimation`).
     static let edgeKey = "marquee.edge"
 
@@ -107,7 +108,7 @@ public final class TitleFade {
             // A title that was not clipped starts fully visible.
             let from: [NSNumber]? = wasMasked ? nil : [0, locations[1], 1, 1, 1]
             gate.set(mask, "locations", to: locations, fade: .hover, from: from)
-        } else {
+        } else if !animated {
             mask.removeAnimation(forKey: "locations")
             mask.locations = locations
         }
@@ -189,27 +190,40 @@ public final class TitleFade {
     @discardableResult
     public func startMarquee() -> Bool {
         guard !isMarqueeActive, let geometry, geometry.isTruncated, textLayer.mask === mask else { return false }
-        let travel = geometry.marqueeTravel
         let now = CACurrentMediaTime()
-        let policy = policy()
-        guard let text = gate.marqueeAnimation(keyPath: Self.keyPath, travel: travel, sign: -1,
-                                                 now: textLayer.convertTime(now, from: nil), policy: policy),
-              let counter = gate.marqueeAnimation(keyPath: Self.keyPath, travel: travel, sign: 1,
-                                                    now: mask.convertTime(now, from: nil), policy: policy)
-        else { return false }
+        guard let animations = marqueeAnimations(for: geometry, now: now, policy: policy()) else { return false }
         isMarqueeActive = true
         setWidth(geometry.layerWidth(marquee: true))
-        textLayer.add(text, forKey: Self.key)
-        mask.add(counter, forKey: Self.key)
+        if textLayer.animation(forKey: Self.keyPath) != nil || mask.animation(forKey: Self.keyPath) != nil {
+            pendingMarqueeStart = now
+            return true
+        }
+        attachMarquee(animations)
+        return true
+    }
+
+    private func marqueeAnimations(for geometry: TitleFadeGeometry, now: CFTimeInterval,
+                                   policy: MotionPolicy) -> (text: CAAnimation, counter: CAAnimation, edge: CAAnimation?)? {
+        let travel = geometry.marqueeTravel
+        let maskNow = mask.convertTime(now, from: nil)
+        guard let text = gate.marqueeAnimation(keyPath: Self.keyPath, travel: travel, sign: -1,
+                                               now: textLayer.convertTime(now, from: nil), policy: policy),
+              let counter = gate.marqueeAnimation(keyPath: Self.keyPath, travel: travel, sign: 1,
+                                                  now: maskNow, policy: policy)
+        else { return nil }
         // The glyphs that leave on the left fade out over a whole fade length, never cut at the text's edge.
         let rest = geometry.maskLocations.map { NSNumber(value: Double($0)) }
         let scrolled = geometry.scrolledMaskLocations.map { NSNumber(value: Double($0)) }
-        if scrolled != rest, let edge = gate.marqueeEdgeAnimation(
+        let edge = scrolled == rest ? nil : gate.marqueeEdgeAnimation(
             keyPath: "locations", rest: rest, scrolled: scrolled, travel: travel,
-            reach: max(geometry.fadeWidth, geometry.leadingPadding), now: mask.convertTime(now, from: nil), policy: policy) {
-            mask.add(edge, forKey: Self.edgeKey)
-        }
-        return true
+            reach: max(geometry.fadeWidth, geometry.leadingPadding), now: maskNow, policy: policy)
+        return (text, counter, edge)
+    }
+
+    private func attachMarquee(_ animations: (text: CAAnimation, counter: CAAnimation, edge: CAAnimation?)) {
+        textLayer.add(animations.text, forKey: Self.keyPath)
+        mask.add(animations.counter, forKey: Self.keyPath)
+        if let edge = animations.edge { mask.add(edge, forKey: Self.edgeKey) }
     }
 
     /// Stops the marquee at once. A title caught mid-scroll springs back
@@ -218,28 +232,54 @@ public final class TitleFade {
     public func stopMarquee(animated: Bool = true) {
         guard isMarqueeActive else { return }
         isMarqueeActive = false
+        let wasPending = pendingMarqueeStart != nil
+        pendingMarqueeStart = nil
+        if wasPending, animated, policy().animatesMovement,
+           textLayer.animation(forKey: Self.keyPath) != nil || mask.animation(forKey: Self.keyPath) != nil {
+            return
+        }
         let shown = shownTranslation()
         // The leading fade as drawn now, so it eases back with the text instead of snapping to a hard edge.
         let shownStops = mask.animation(forKey: Self.edgeKey) == nil ? nil : mask.presentation()?.locations
-        textLayer.removeAnimation(forKey: Self.key)
-        mask.removeAnimation(forKey: Self.key)
+        textLayer.removeAnimation(forKey: Self.keyPath)
+        mask.removeAnimation(forKey: Self.keyPath)
         mask.removeAnimation(forKey: Self.edgeKey)
         guard animated, abs(shown) > 0.5, policy().animatesMovement else {
-            textLayer.removeAnimation(forKey: Self.keyPath)
-            mask.removeAnimation(forKey: Self.keyPath)
             return restoreWidth()
         }
         CATransaction.begin()
         // The title keeps its full width until it is back at rest, so its
         // end is never cut while it slides back.
         // Home, a title that no longer clips drops its mask (`apply` keeps it for the slide).
-        CATransaction.setMainCompletion { [weak self] in self?.restoreWidth(); self?.dropOpenMask() }
+        CATransaction.setMainCompletion { [weak self] in self?.finishReturn() }
         gate.set(textLayer, Self.keyPath, to: CGFloat(0), spring: .disappear, from: shown)
         gate.set(mask, Self.keyPath, to: CGFloat(0), spring: .disappear, from: -shown)
         if let shownStops, let rest = mask.locations, shownStops != rest {
             gate.set(mask, "locations", to: rest, fade: .hover, from: shownStops)
         }
         CATransaction.commit()
+    }
+
+    private func finishReturn() {
+        guard textLayer.animation(forKey: Self.keyPath) == nil, mask.animation(forKey: Self.keyPath) == nil else { return }
+        if let startedAt = pendingMarqueeStart {
+            pendingMarqueeStart = nil
+            let now = CACurrentMediaTime()
+            if isMarqueeActive, let geometry, geometry.isTruncated, textLayer.mask === mask,
+               let animations = marqueeAnimations(for: geometry, now: now, policy: policy()) {
+                let elapsed = max(0, now - startedAt)
+                let textNow = textLayer.convertTime(now, from: nil)
+                let maskNow = mask.convertTime(now, from: nil)
+                animations.text.beginTime = max(textNow, animations.text.beginTime - elapsed)
+                animations.counter.beginTime = max(maskNow, animations.counter.beginTime - elapsed)
+                if let edge = animations.edge { edge.beginTime = max(maskNow, edge.beginTime - elapsed) }
+                attachMarquee(animations)
+                return
+            }
+            isMarqueeActive = false
+        }
+        restoreWidth()
+        dropOpenMask()
     }
 
     /// Drops the mask an unclipped title eased open, unless it clips again or still moves under it: the
@@ -251,7 +291,7 @@ public final class TitleFade {
     }
 
     private func restoreWidth() {
-        guard !isMarqueeActive, let geometry else { return }
+        guard !isMarqueeActive, textLayer.animation(forKey: Self.keyPath) == nil, let geometry else { return }
         setWidth(geometry.layerWidth(marquee: false))
     }
 

@@ -19,23 +19,6 @@ import Testing
         #expect(records.map(other).isEmpty)
     }
 
-    /// Leo, 2026-11-30, on "Paused after an error: the agent showed no sign of work for 10m": "we
-    /// don't need to show this message". A turn acpmux ended as stalled reads as a stop with no
-    /// error, in the chat (so "Paused after an error" never names it) and in the Feed.
-    @Test func stalledTurnReadsAsAStopWithNoError() throws {
-        let records = AcpmuxRecords(sessionID: "s1")
-        let error = "the agent showed no sign of work for 10m; acpmux ended the turn (stalledTurnEndMs)"
-        let line = json(#"{"seq":9,"at":1700000000000,"dir":"mux","kind":"turn_result","msg":{"status":"failed","turnId":"t1","error":"\#(error)","errorText":"\#(error)","detail":"stalled","errorSource":"acpmux","stalledMs":600001}}"#)
-        guard case .turnResult(_, let status, let errorText, _)? = records.map(line).first else {
-            Issue.record("no turn result"); return
-        }
-        #expect(status == .cancelled)
-        #expect(errorText == nil)
-        let session = try #require(AcpmuxSession(json(#"{"sessionId":"s1","name":"","harness":"claude","cwd":"/tmp/w","status":"ready","pendingPermissions":0,"lastSeq":12,"lastTurn":{"status":"failed","turnId":"t1","detail":"stalled","errorText":"\#(error)"}}"#)))
-        #expect(session.lastTurnStatus == "cancelled")
-        #expect(session.lastTurnError == nil)
-    }
-
     @Test func failedTurnFeedItemSaysWhy() throws {
         let forbidden = #"API Error: 403 {\"error\":{\"code\":\"auth.forbidden\",\"message\":\"this team cannot use the model router on this deployment yet\"}}"#
         let session = try #require(AcpmuxSession(json(#"{"sessionId":"s1","name":"","harness":"cmux","cwd":"/tmp/w","status":"ready","pendingPermissions":0,"lastSeq":12,"preview":"An earlier reply","lastTurn":{"status":"failed","turnId":"t2","errorText":"\#(forbidden)"}}"#)))

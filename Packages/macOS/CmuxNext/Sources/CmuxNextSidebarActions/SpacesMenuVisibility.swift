@@ -7,8 +7,8 @@ import CmuxNextSidebar
 /// should only be hidden by default in the bottom center of the sidebar. but user should still be able to make spaces
 /// via cmd shift p". While `sidebar.showSpaces` is off (the default) every space row leaves the menu bar and the
 /// right-click menus. With fewer than two spaces (``ProfileBarLogic/isVisible(profileCount:)``) the Window menu shows
-/// no New, Previous or Next Space, the sidebar's menu no New Space or New Incognito Space, and the workspace and group
-/// menus no Move or Duplicate to Space. The command palette, the keys (the key router runs them before any menu), the
+/// no New, Previous or Next Space, and the workspace and group menus no Move or Duplicate to Space (the sidebar's own
+/// menu lists no space row at all since cmux#50116). The command palette, the keys (the key router runs them before any menu), the
 /// CLI and MCP keep every space action either way, so New Space is one Cmd-Shift-P away, and Show Spaces brings the
 /// switcher back.
 ///

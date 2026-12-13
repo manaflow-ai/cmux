@@ -44,6 +44,32 @@ fn a_disk_list_is_stale_and_never_replaces_a_reported_one() {
 }
 
 #[test]
+fn a_profile_change_resets_the_fallback_warning() {
+    let lists = ModelLists::default();
+    let refuse_fallback = |harness| {
+        lists.put_acp_with(
+            harness,
+            AcpModelList {
+                models: pairs(&["configured"]),
+                from_model_option: true,
+                ..Default::default()
+            },
+            None,
+            1,
+            true,
+            lists.stamp(),
+        );
+        assert!(!lists.put_acp(harness, pairs(&["fallback"]), lists.stamp()));
+    };
+    refuse_fallback("acme");
+    refuse_fallback("other");
+    lists.profile_changed("acme");
+    let logged = lists.logged_fallbacks.lock().unwrap();
+    assert!(!logged.contains("acme"));
+    assert!(logged.contains("other"));
+}
+
+#[test]
 fn a_changed_binary_turns_only_its_live_list_stale() {
     let lists = ModelLists::default();
     let key = |len| CacheKey { program: "/bin/claude".into(), len, modified_ns: 1 };
@@ -75,4 +101,110 @@ fn each_update_of_a_cli_is_claimed_once() {
     assert!(!lists.claim_binary_change("codex", &key(1), Some(key(2))));
     assert!(lists.claim_binary_change("codex", &key(1), Some(key(3))), "another update");
     assert!(lists.claim_binary_change("codex", &key(1), None), "the program is gone");
+}
+
+fn levels(pairs: &[(&str, &[&str])]) -> std::collections::HashMap<String, Vec<String>> {
+    pairs
+        .iter()
+        .map(|(m, l)| ((*m).to_owned(), l.iter().map(|s| (*s).to_owned()).collect()))
+        .collect()
+}
+
+#[test]
+fn a_report_from_the_same_binary_keeps_its_levels_and_adds_missing_ones() {
+    let kept = levels(&[("neon", &["low", "high"]), ("flash", &[])]);
+    let reported =
+        levels(&[("neon", &["low", "medium", "high", "xhigh"]), ("flash", &["low", "high"])]);
+    let merged = merge_efforts(&kept, reported, true);
+    assert_eq!(merged["neon"], ["low", "high"], "the kept levels do not flip");
+    assert_eq!(merged["flash"], ["low", "high"], "a model with no levels gets the reported ones");
+}
+
+#[test]
+fn a_report_from_an_updated_binary_shows_its_own_levels() {
+    let kept = levels(&[("neon", &["low", "high"]), ("carbon", &["low"])]);
+    let reported = levels(&[("neon", &["low", "medium", "high", "xhigh"])]);
+    let merged = merge_efforts(&kept, reported, false);
+    assert_eq!(merged["neon"], ["low", "medium", "high", "xhigh"]);
+    assert_eq!(merged["carbon"], ["low"], "a model the report named no levels for keeps its own");
+}
+
+#[test]
+fn an_updated_binary_s_resumed_report_replaces_the_kept_levels() {
+    let lists = ModelLists::default();
+    let key = |len| CacheKey { program: "/bin/agy".into(), len, ..Default::default() };
+    let put = |efforts, binary, replace| {
+        lists.put_acp_with(
+            "antigravity",
+            AcpModelList {
+                models: pairs(&["neon"]),
+                efforts,
+                from_model_option: true,
+                ..Default::default()
+            },
+            Some((Some(binary), None)),
+            1,
+            replace,
+            lists.stamp(),
+        )
+    };
+    put(levels(&[("neon", &[])]), key(1), true);
+    // The same binary's resumed report (no availableModels) keeps what it had.
+    put(levels(&[("neon", &["low", "high"])]), key(1), false);
+    assert_eq!(
+        lists.acp_list("antigravity").unwrap().efforts["neon"],
+        ["low", "high"],
+        "none kept: filled in"
+    );
+    put(levels(&[("neon", &["low"])]), key(1), false);
+    assert_eq!(lists.acp_list("antigravity").unwrap().efforts["neon"], ["low", "high"]);
+    // After the update its own levels show at once, no restart.
+    let update =
+        put(levels(&[("neon", &["low", "medium", "high", "xhigh"])]), key(2), false).unwrap();
+    assert!(update.changed);
+    assert_eq!(
+        lists.acp_list("antigravity").unwrap().efforts["neon"],
+        ["low", "medium", "high", "xhigh"]
+    );
+    assert_eq!(lists.acp_fingerprint("antigravity"), Some((Some(key(2)), None)));
+}
+
+#[test]
+fn a_same_binary_full_report_preserves_learned_option_efforts_for_still_listed_models() {
+    let lists = ModelLists::default();
+    let bin = CacheKey { program: "/bin/agy".into(), len: 100, ..Default::default() };
+    lists.put_acp_with(
+        "antigravity",
+        AcpModelList {
+            models: pairs(&["gemini-4-neon", "gemini-3.8-flash"]),
+            efforts: levels(&[
+                ("gemini-4-neon", &["low", "medium", "high", "xhigh"]),
+                ("gemini-3.8-flash", &["low", "medium", "high"]),
+            ]),
+            from_model_option: true,
+            ..Default::default()
+        },
+        Some((Some(bin.clone()), None)),
+        2,
+        true,
+        lists.stamp(),
+    );
+    // A probe or session opening on gemini-3.8-flash reports availableModels without level
+    // suffixes for gemini-4-neon: keep gemini-4-neon's previously learned levels on the same binary.
+    lists.put_acp_with(
+        "antigravity",
+        AcpModelList {
+            models: pairs(&["gemini-4-neon", "gemini-3.8-flash"]),
+            efforts: levels(&[("gemini-3.8-flash", &["low", "medium", "high"])]),
+            from_model_option: true,
+            ..Default::default()
+        },
+        Some((Some(bin), None)),
+        2,
+        true,
+        lists.stamp(),
+    );
+    let kept = lists.acp_list("antigravity").unwrap();
+    assert_eq!(kept.efforts["gemini-4-neon"], ["low", "medium", "high", "xhigh"]);
+    assert_eq!(kept.efforts["gemini-3.8-flash"], ["low", "medium", "high"]);
 }

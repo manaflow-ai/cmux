@@ -21,7 +21,7 @@ import Testing
 /// (`WebContents::Focus`: the page's current RenderWidgetHostViewCocoa, if it has one, becomes first responder of the
 /// window it is in), and that move meets the window's in-tree gate as `ShellWindow.makeFirstResponder` judges it
 /// outside any input event.
-@MainActor @Suite(.serialized, .closesItsWindows) struct CEFInTreeFirstLoadFocusTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesHeld) struct CEFInTreeFirstLoadFocusTests {
     /// A view that takes the keyboard, as Chromium's views, the omnibar's field and a terminal do.
     final class KeyView: NSView {
         override var acceptsFirstResponder: Bool { true }

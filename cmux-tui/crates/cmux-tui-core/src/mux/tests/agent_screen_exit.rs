@@ -382,7 +382,7 @@ fn a_guarded_send_waits_for_the_replays_reconcile_writes() {
 #[test]
 fn a_failed_reconcile_read_is_retried_without_another_request() {
     use crate::mux::agent_roster_fold::rebuild_faults;
-    let mux = test_mux();
+    let mux = unique_test_mux("reconcile-read-retry");
     put_plugin_manifest(&mux);
     let surface = mux.new_workspace(None, None).unwrap();
     let terminal_id = surface.terminal_public_id().cloned().expect("workspace terminal");
@@ -562,7 +562,7 @@ fn a_direct_completion_during_the_replay_leaves_the_row_the_roster_folded() {
 #[test]
 fn a_direct_report_whose_echo_failed_keeps_its_row_through_the_reconcile() {
     use crate::mux::agent_roster_fold::rebuild_faults;
-    let mux = test_mux();
+    let mux = unique_test_mux("echo-failed-row");
     put_plugin_manifest(&mux);
     let surface = mux.new_workspace(None, None).unwrap();
     let terminal_id = surface.terminal_public_id().cloned().expect("workspace terminal");
@@ -758,7 +758,10 @@ fn overlapping_direct_reports_are_all_folded_in_commit_order() {
 /// that.
 #[test]
 fn a_lost_echos_guard_outlasts_the_older_records_a_replay_folds() {
-    let mux = test_mux();
+    // Its own session: a million failing echoes on the shared one failed every concurrent test's
+    // direct reports (`an_expect_agent_send_waits_for_the_roster_to_fold_a_direct_reports_echo`
+    // read `idle` for `working`).
+    let mux = unique_test_mux("lost-echo-guard");
     put_plugin_manifest(&mux);
     let surface = mux.new_workspace(None, None).unwrap();
     let terminal_id = surface.terminal_public_id().cloned().expect("workspace terminal");
@@ -793,9 +796,12 @@ fn a_lost_echos_guard_outlasts_the_older_records_a_replay_folds() {
     mux.fail_agent_report_echoes_for_test(0);
     assert!(slices_after_give_up >= 3, "the replay folded slices after the give-up");
     assert!(unsettled, "older records the replay folded cleared the lost echo's guard");
-    // A record after the give-up does clear it.
+    // A record after the give-up does clear it. It must change the entry: the last folded record
+    // already said `idle`, and an `idle` again is no new record (the journal head stays).
     tick();
-    screen(&mux, &terminal_id, "idle", crate::workspace_registry::unix_epoch_ms().unwrap());
+    let head = mux.session_journal_head().unwrap();
+    screen(&mux, &terminal_id, "working", crate::workspace_registry::unix_epoch_ms().unwrap());
+    assert!(mux.session_journal_head().unwrap() > head, "the newer record is journaled");
     for _ in 0..3 {
         assert!(mux.settle_agent_roster_for_test());
     }
@@ -841,4 +847,13 @@ fn a_plugin_fold_before_a_direct_reports_echo_keeps_the_reports_row() {
         Some("working")
     );
     assert_eq!(public_row(&mux, &terminal_id), row("working", "hook"), "the report's row stays");
+}
+
+/// A roster fault set on the session every `test_mux()` shares would reach every concurrent
+/// test's daemon (it is keyed by session name); setting one there is refused.
+#[test]
+#[should_panic(expected = "shared test session")]
+fn a_roster_fault_on_the_shared_test_session_is_refused() {
+    use crate::mux::agent_roster_fold::rebuild_faults;
+    rebuild_faults::fail_report_echoes(&test_mux().session, 1);
 }

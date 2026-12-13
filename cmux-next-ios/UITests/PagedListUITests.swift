@@ -223,15 +223,16 @@ final class PagedListUITests: XCTestCase {
 
     // MARK: States
 
-    /// A first page that keeps failing says why past the quiet bound (10 s), with no button, and the
-    /// list reads it again on its own (AutoRetry, #50367) until the rows come.
-    @MainActor func testFirstPageFailureRetriesOnItsOwn() {
+    /// A first page that failed says why, with Try Again, which reads it again.
+    @MainActor func testFirstPageFailureThenTryAgain() {
         let app = launch("down:firstfail")
         let failed = app.descendants(matching: .any)["lab.list.failed"]
-        XCTAssertTrue(failed.waitForExistence(timeout: 20), "no first-page failure state past the quiet bound")
-        XCTAssertFalse(failed.buttons.firstMatch.exists, "the first-page failure offers a button to tap")
+        XCTAssertTrue(failed.waitForExistence(timeout: 10), "no first-page failure state")
+        let tryAgain = failed.buttons.firstMatch
+        XCTAssertTrue(tryAgain.exists, "the first-page failure offers no Try Again")
         attach(app, "down-firstfail")
-        XCTAssertTrue(app.descendants(matching: .any)["lab.row.0"].waitForExistence(timeout: 45), "the list did not read the first page again on its own")
+        tryAgain.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["lab.row.0"].waitForExistence(timeout: 10), "Try Again did not read the first page")
         attach(app, "down-firstfail-recovered")
     }
 
@@ -277,129 +278,6 @@ final class PagedListUITests: XCTestCase {
             attach(app, lab.replacingOccurrences(of: ":", with: "-"))
             app.terminate()
         }
-    }
-
-    // MARK: Agent Chats (migrated screen)
-
-    @MainActor func testAgentChatsLoadsOlderChatsAsYouScroll() {
-        let app = launch("agentchats:pages")
-        let list = app.collectionViews["agentChats.list"]
-        XCTAssertTrue(app.descendants(matching: .any)["agentChats.row.chat-0"].waitForExistence(timeout: 10), "no chats")
-        attach(app, "agentchats-first-page")
-        XCTAssertFalse(app.buttons["agentChats.more"].exists, "Show Older Chats is still there")
-        let last = app.descendants(matching: .any)["agentChats.row.chat-59"]
-        for _ in 0..<15 where !(last.exists && last.isHittable) { list.swipeUp(velocity: .slow) }
-        XCTAssertTrue(last.waitForExistence(timeout: 10), "older chats did not load as the list scrolled")
-        XCTAssertTrue(app.descendants(matching: .any)["agentChats.list.edge.end"].exists || !app.descendants(matching: .any)["agentChats.list.edge.more"].exists,
-                      "the list did not end after the last page")
-        attach(app, "agentchats-end")
-    }
-
-    @MainActor func testAgentChatsEdgeFailureThenTryAgain() {
-        let app = launch("agentchats:edgefail")
-        let list = app.collectionViews["agentChats.list"]
-        XCTAssertTrue(app.descendants(matching: .any)["agentChats.row.chat-0"].waitForExistence(timeout: 10), "no chats")
-        let failed = app.descendants(matching: .any)["agentChats.list.edge.failed"]
-        for _ in 0..<12 where !failed.exists { list.swipeUp(velocity: .fast) }
-        XCTAssertTrue(failed.waitForExistence(timeout: 10), "the edge did not show the failure")
-        XCTAssertFalse(app.alerts.firstMatch.exists, "a failed page still shows an alert")
-        attach(app, "agentchats-edge-failed")
-        app.buttons["agentChats.list.retry"].tap()
-        // The page lands below the edge, out of view: scroll to it.
-        let landed = app.descendants(matching: .any)["agentChats.row.chat-25"]
-        for _ in 0..<6 where !landed.waitForExistence(timeout: 2) { list.swipeUp(velocity: .slow) }
-        XCTAssertTrue(landed.exists, "Try Again did not load the page")
-        attach(app, "agentchats-edge-recovered")
-    }
-
-    @MainActor func testAgentChatsLoadingEdgeAndEmpty() {
-        let slow = launch("agentchats:slow")
-        let list = slow.collectionViews["agentChats.list"]
-        XCTAssertTrue(slow.descendants(matching: .any)["agentChats.row.chat-0"].waitForExistence(timeout: 10))
-        let loading = slow.descendants(matching: .any)["agentChats.list.edge.loading"]
-        for _ in 0..<4 where !loading.exists { list.swipeUp(velocity: .fast) }
-        XCTAssertTrue(loading.waitForExistence(timeout: 5), "no loading edge")
-        attach(slow, "agentchats-edge-loading")
-        slow.terminate()
-        let empty = launch("agentchats:empty")
-        XCTAssertTrue(empty.descendants(matching: .any)["agentChats.list.empty"].waitForExistence(timeout: 10), "no empty state")
-        attach(empty, "agentchats-empty")
-    }
-
-    /// A page that repeats a chat id shows it once instead of crashing the diffable data source.
-    @MainActor func testAgentChatsPageWithARepeatedChatShowsItOnce() {
-        let app = launch("agentchats:dupes")
-        let list = app.collectionViews["agentChats.list"]
-        XCTAssertTrue(app.descendants(matching: .any)["agentChats.row.chat-0"].waitForExistence(timeout: 10), "no chats")
-        let next = app.descendants(matching: .any)["agentChats.row.chat-25"]
-        for _ in 0..<10 where !next.exists { list.swipeUp(velocity: .fast) }
-        XCTAssertTrue(next.waitForExistence(timeout: 10), "the next page did not load")
-        XCTAssertEqual(app.state, .runningForeground, "the app crashed on a repeated id")
-        attach(app, "agentchats-repeated-id")
-    }
-
-    /// An empty list still refreshes: pulling down on its empty state reads again.
-    @MainActor func testAgentChatsEmptyListPullsToRefresh() {
-        let app = launch("agentchats:emptythenone")
-        let empty = app.descendants(matching: .any)["agentChats.list.empty"]
-        XCTAssertTrue(empty.waitForExistence(timeout: 10), "no empty state")
-        attach(app, "agentchats-empty-before-pull")
-        let start = empty.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 360)))
-        XCTAssertTrue(app.descendants(matching: .any)["agentChats.row.chat-0"].waitForExistence(timeout: 10),
-                      "pulling the empty list did not refresh it")
-        attach(app, "agentchats-empty-after-pull")
-    }
-
-    /// CHATS-LIVE: the list follows the Mac while it is open. A chat that starts working shows its
-    /// Working dot, then Needs you, without a pull; chats started on the Mac above a reader who
-    /// scrolled down are counted on the "N new" pill, and the rows being read stay where they are
-    /// (SH-11); the pill takes the reader to them.
-    @MainActor func testAgentChatsFollowsTheMacWhileOpen() {
-        let app = launch("agentchats:live")
-        let list = app.collectionViews["agentChats.list"]
-        let first = app.descendants(matching: .any)["agentChats.row.chat-0"]
-        XCTAssertTrue(first.waitForExistence(timeout: 10), "no chats")
-        settle(first)
-        attach(app, "agentchats-live-before")
-        app.buttons["agentChats.gallery.work"].tap()
-        waitFor("chat-0's Working dot", timeout: 5) { first.label.contains("Working") }
-        attach(app, "agentchats-live-working")
-        app.buttons["agentChats.gallery.work"].tap()
-        waitFor("chat-0's Needs you dot", timeout: 5) { first.label.contains("Needs you") }
-        attach(app, "agentchats-live-needs-you")
-
-        // Away from the top: chats started on the Mac land above, counted.
-        for _ in 0..<2 { drag(app, list: list, by: -420) }
-        settle(list.cells.firstMatch)
-        // A row in the middle of the screen, from one snapshot.
-        var middle: String?
-        if let snapshot = try? list.snapshot() {
-            let band = list.frame.insetBy(dx: 0, dy: 120)
-            func walk(_ element: XCUIElementSnapshot) {
-                if middle == nil, element.identifier.hasPrefix("agentChats.row."), band.contains(element.frame) { middle = element.identifier }
-                element.children.forEach(walk)
-            }
-            walk(snapshot)
-        }
-        guard let middle else { return XCTFail("no chat row in the middle of the screen") }
-        let reading = app.descendants(matching: .any)[middle]
-        settle(reading)
-        let top = reading.frame.minY
-        for _ in 0..<3 { app.buttons["agentChats.gallery.new"].tap() }
-        let pill = app.buttons["agentChats.newPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 10), "no new-chats pill")
-        waitFor("3 new chats", timeout: 10) { pill.label == "3 new chats" }
-        settle(reading)
-        XCTAssertEqual(reading.frame.minY, top, accuracy: 0.5, "chats started on the Mac moved the row being read")
-        record("agentchats-live", "{\"readerShift\":\(abs(reading.frame.minY - top))}")
-        attach(app, "agentchats-live-pill")
-        pill.tap()
-        let newest = app.descendants(matching: .any)["agentChats.row.chat-new-3"]
-        waitFor("the newest chat", timeout: 5) { newest.exists && newest.isHittable }
-        settle(newest)
-        attach(app, "agentchats-live-jumped")
-        waitFor("the pill to go", timeout: 3) { !pill.exists }
     }
 
     // MARK: Changes while the reader holds still mid-list

@@ -78,6 +78,8 @@ import {
   scrub,
   sleep,
   stubRouteVerdict,
+  stubManagedRouteDetail,
+  stubManagedRouteProgram,
   stubSettingsKeepDetail,
   stubSettingsKeepProgram,
   validLogin,
@@ -515,6 +517,10 @@ async function chatOp(ctx: Ctx): Promise<OpResult> {
     harnessMs += Date.now() - k0;
     if (!kept.ok) throw new Error(kept.detail);
     if (!kept.detail.startsWith("settings.json still")) stubNote += `; ${kept.detail}`;
+    // The image's managed route outranks settings.json wherever the edge resolves (prod journey run 46594030523).
+    const managed = stubManagedRouteDetail((await ctx.exec(stubManagedRouteProgram(ctx.stubPort), 60_000)).stdout, ctx.stubPort);
+    if (!managed.ok) throw new Error(managed.detail ?? "managed settings check failed");
+    if (managed.detail) stubNote += `; ${managed.detail}`;
   }
   const a0 = Date.now();
   // A machine can answer its first exec before its agent daemon listens: that start says so and is asked again,

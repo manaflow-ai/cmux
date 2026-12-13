@@ -43,10 +43,14 @@ public nonisolated struct AgentHome: Sendable, Equatable {
     /// `base` with its leading anchor (``anchors``) in canonical form, else as given.
     static func anchored(_ base: String, anchors: [String] = AgentHome.anchors) -> String {
         for anchor in anchors {
-            let root = (anchor as NSString).standardizingPath
-            guard root.hasPrefix("/"), root != "/", base == root || base.hasPrefix(root + "/"),
-                  let canonical = AcpmuxPathPolicy.canonical(root) else { continue }
-            return canonical + base.dropFirst(root.count)
+            // The anchor as typed and standardized: standardizingPath drops a leading /private only when the
+            // result exists, so a base under /private/var (not made yet) still reads /private (d37163d4).
+            let typed = anchor.count > 1 && anchor.hasSuffix("/") ? String(anchor.dropLast()) : anchor
+            for root in [typed, (anchor as NSString).standardizingPath] {
+                guard root.hasPrefix("/"), root != "/", base == root || base.hasPrefix(root + "/"),
+                      let canonical = AcpmuxPathPolicy.stableCanonical(root) else { continue }
+                return canonical + base.dropFirst(root.count)
+            }
         }
         return base
     }
@@ -177,11 +181,20 @@ public nonisolated struct AgentHome: Sendable, Equatable {
     /// ``standard``'s ``emptyTrashPending(using:)`` with `FileManager.trashItem`, off the main
     /// thread (at launch and after each closed-history delete).
     public static func emptyStandardTrashPendingInBackground() {
-        guard let home = standard else { return }
         // task-owner: one sweep of the trash-pending folder; nothing waits for it
         Task.detached(priority: .utility) {
-            home.emptyTrashPending { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+            // ``standard`` itself reads the disk the first time (its anchors), so it is read here too.
+            standard?.emptyTrashPending { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
         }
+    }
+
+    /// Reads the account's folders (``AccountFolders``: the home folder, ``anchors``, the home folder's
+    /// sensitive folders) off the main thread, at launch: after it, ``standard``,
+    /// ``AgentPanePrimaryRoot/resolve()`` and a chat's roots read no disk on the main actor
+    /// (https://github.com/manaflow-ai/cmux/issues/79960).
+    public static func warmInBackground() {
+        // task-owner: one read of a few folders at launch; nothing waits for it
+        Task.detached(priority: .userInitiated) { _ = AccountFolders.current }
     }
 
     /// Whether `path` is a folder itself (lstat: a symlink is not), owned by this user.
