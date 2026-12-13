@@ -76,11 +76,11 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-beta-testflight
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # First, before anything builds or reads a secret: who started the run, and what it builds.
   guard:

@@ -176,7 +176,7 @@ WALK_TIMEOUT_MS = 8000
 # A tree_markdown line: "- [12] AXButton "Runs On" ..." (the index only on rows CuaDriver can click). Run 46164486946
 # (NIGHTLY 4614691423701) got an empty `elements` and every row from the markdown, the composer "- [N] AXTextArea" among
 # them; dropping its [N] left nothing clickable, so it failed "no composer field in the tree" with the field on screen.
-MARKDOWN_ROW = re.compile(r'^\s*- (?:\[(\d+)\] )?(AX\w+)((?: "[^"]*")*)')
+MARKDOWN_ROW = re.compile(r'^\s*- (?:\[(\d+)\] )?(AX\w+)((?: "[^"]*")*)(?: = "([^"]*)")?(?: \(([^)]*)\))?')
 LAST_READ: dict = {}
 CUA_DRIVER = None
 
@@ -201,6 +201,10 @@ def markdown_nodes(markdown: str, window_id) -> list:
             words = [w for w in re.findall(r'"([^"]*)"', match.group(3)) if w.strip()]
             node = {"role": match.group(2), "label": " ".join(dict.fromkeys(words)), "_window": window_id,
                     "_markdown": True}
+            if match.group(4):
+                node["value"] = match.group(4)
+            if match.group(5):
+                node["description"] = match.group(5)
             if match.group(1) is not None:
                 node["element_index"] = int(match.group(1))
             found.append(node)
@@ -239,19 +243,22 @@ def nodes(pid: int, window_id=None) -> list:
         if state.get("error"):
             read["errors"].append(f"window {window['window_id']}: {str(state['error'])[:200]}")
             continue
-        if state.get("truncated") or state.get("elements_complete") is False:
+        markdown = state.get("tree_markdown") or state.get("markdown")
+        rows = markdown_nodes(markdown, window["window_id"]) if isinstance(markdown, str) else []
+        pending = state.get("nodes_pending")
+        partial_elements_only = state.get("elements_complete") is False and not rows
+        if state.get("truncated") or (isinstance(pending, int) and pending > 0) or partial_elements_only:
             read["truncated"].append(window["window_id"])
+            read["cut_reason"] = ("truncated" if state.get("truncated") else
+                                  "partial elements without Markdown" if partial_elements_only else f"{pending} pending")
         before = len(found)
         visit(state.get("elements") or [], window["window_id"])
         read["elements"] += len(found) - before
         structured = {(str(row.get("role")), text_of(row)) for row in found[before:]}
         indexed = {(str(row.get("role")), text_of(row)) for row in found[before:] if clickable(row)}
-        markdown = state.get("tree_markdown") or state.get("markdown")
-        if isinstance(markdown, str):
-            extra = [row for row in markdown_nodes(markdown, window["window_id"])
-                     if (row["role"], row["label"]) not in (indexed if clickable(row) else structured)]
-            found.extend(extra)
-            read["markdown"] += len(extra)
+        extra = [row for row in rows if (row["role"], text_of(row)) not in (indexed if clickable(row) else structured)]
+        found.extend(extra)
+        read["markdown"] += len(extra)
         if window_id is not None and (snapshot_id := state.get("snapshot_id")):
             for row in found[before:]:
                 if "element_token" not in row and "element_index" in row:
@@ -806,7 +813,8 @@ def click_control(pid: int, window_id, label: str, role: str = "") -> None:
     if item is None:
         require_tree(seen, label)
         if LAST_READ.get("truncated"):
-            raise RigFailure(f"the driver returned an incomplete tree while looking for {label}")
+            raise RigFailure(f"the driver returned an incomplete tree while looking for {label} "
+                             f"({len(seen)} AX nodes; {LAST_READ['cut_reason']})")
         if any(role.lower() in str(row.get("role", "")).lower() and label in texts(row) for row in seen):
             raise RigFailure(f"the driver showed {label} without a click target")
         markers = ("This Mac", "Other devices", "Cloud", "Sign in", "Upgrade")
@@ -889,7 +897,8 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
         raise ProductFailure("New Tab did not show the run picker")
     if not reconnect:
         proof["new_tab_s"] = round(time.monotonic() - setup_started, 1)
-        proof["initial_run_picker"] = text_of(current)
+        known = {f"{label} {place}" for label in run_labels for place in ("This Mac", "Cloud", "AutoCloud", "Sandboxed")}
+        proof["initial_run_picker"] = next((text for text in texts(current) if text in known), "Other")
     pick_started = time.monotonic()
     if not cloud_labels.intersection(texts(current)):
         selected = press(pid, current)
@@ -911,19 +920,58 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
     click_control(pid, wid, f"Use {target}")
 
     def folder_is_visible(seen):
-        return any(text in (target.name, f"Folder: {target.name}") for item in seen for text in texts(item))
+        for item in seen:
+            fields = texts(item)
+            if target.name in fields or f"Folder: {target.name}" in fields:
+                return True
+            if str(item.get("role", "")).lower() in ("button", "axbutton") and (
+                ("Folder" in fields and str(target) in fields) or f"Folder: {target}" in fields
+            ):
+                return True
+        return False
 
-    def picked():
-        seen = nodes(pid, wid)
-        if has_text(seen, "Search folders or type a path", exact=True):
+    def redact(text):
+        text = text.replace(str(target), "<target>").replace(str(folder), "<seed>").replace(target.name, "<target-name>")
+        return re.sub(r"(?<![>\w])/(?:[^/\s]+/)+", "<path>/", text)[:120]
+
+    def folder_controls(seen):
+        # What the composer drew where the folder should be: the Folder button and any row with a path or the
+        # folder's name. Runs 49053933893..49065691762 failed folder=False with nothing more to go on.
+        shown = []
+        for item in seen:
+            fields = texts(item)
+            button = str(item.get("role", "")).lower() in ("button", "axbutton")
+            if (button and any(f.startswith("Folder") for f in fields)) or any(
+                    "/" in f or target.name in f for f in fields):
+                shown.append([redact(f) for f in dict.fromkeys(fields)])
+        return shown[:6]
+
+    def wait_for_folder(timeout, *, before_send):
+        failure = RigFailure("no accessibility read for the Cloud folder")
+
+        def picked():
+            nonlocal failure
+            seen = nodes(pid, wid)
+            if LAST_READ.get("truncated") or LAST_READ.get("errors") or not any(texts(item) for item in seen):
+                failure = RigFailure(f"incomplete accessibility read for the Cloud folder ({len(seen)} AX nodes)")
+                return None
+            picker_open = bool(has_text(seen, "Search folders or type a path", exact=True))
+            folder_visible = folder_is_visible(seen)
+            cloud_selected = find(seen, cloud_labels.__contains__, "button") is not None
+            if not picker_open and folder_visible and (cloud_selected or not before_send):
+                return seen
+            phase = "before send" if before_send else "after reply"
+            proof["folder_shown"] = folder_controls(seen)
+            failure = ProductFailure(f"could not verify the Cloud folder {phase} ({len(seen)} AX nodes; "
+                                     f"cloud={cloud_selected}, folder={folder_visible}, picker_open={picker_open})")
             return None
-        if folder_is_visible(seen) and any(has_text(seen, label, exact=True) for label in cloud_labels):
-            return seen
-        return None
 
-    seen = lkr.wait_for(picked, 25, step=0.5)
-    if not seen:
-        raise ProductFailure("the Cloud composer did not show the explicitly selected folder")
+        selected = lkr.wait_for(picked, timeout, step=0.5)
+        if not selected:
+            raise failure
+        return selected
+
+    seen = wait_for_folder(25, before_send=True)
     if reconnect:
         proof["folder_before_disconnect"] = True
     else:
@@ -1002,8 +1050,7 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
             raise ProductFailure("the first Cloud reply did not match in the composer and the Cloud chat")
         if reconnect:
             proof["folder_readback"] = True
-        if not lkr.wait_for(lambda: folder_is_visible(nodes(pid, wid)), 20, step=0.5):
-            raise ProductFailure("the selected folder disappeared from the composer after the Cloud reply")
+        wait_for_folder(20, before_send=False)
         proof["folder_after_reply"] = True
         if reconnect:
             code, reconnected, _ = move.call(str(acpmux), bridge_env, ["--json", "daemon", "status"], timeout=10)
