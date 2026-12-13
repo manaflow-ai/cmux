@@ -60,6 +60,12 @@ import UIKit
         // Another tab is selected: the list is alive and off screen, and a tick rebuilds nothing of it.
         tabs.selectedIndex = 1
         settle()
+        let visibleWindows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).filter { !$0.isHidden }.count
+        let held = SurfaceMinuteClock.workspaces.isShowing
+        SurfaceMinuteClock.workspaces.hideAll()
+        settle()
+        Issue.record("DIAG held=\(held) listInWindow=\(list.viewIfLoaded?.window != nil) superview=\(list.viewIfLoaded?.superview != nil) visibleWindows=\(visibleWindows) reheldAfterHideAll=\(SurfaceMinuteClock.workspaces.isShowing) selected=\(tabs.selectedIndex)")
+        if held { SurfaceMinuteClock.workspaces.setShowing(true, by: "diag") }
         #expect(!SurfaceMinuteClock.workspaces.isShowing, "a list in a tab that is not selected still holds its clock")
         _ = probe.takeCounts()
         tick()
