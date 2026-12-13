@@ -454,40 +454,14 @@ class Comment(unittest.TestCase):
             self.assertEqual(hr.main(["--pr", "7"]), 1)
         self.assertEqual(run.call_count, 1)
 
-    def test_a_call_out_of_quota_waits_for_the_reset_then_retries(self) -> None:
-        # Run 43790108433 (cmux#44086, 2026-11-16): the look passed, then "post the look" died on
-        # "API rate limit exceeded for installation" and the finished look was never posted.
-        limited = subprocess.CompletedProcess([], 1, "", "gh: API rate limit exceeded for installation. If you ...")
-        answers, calls, slept = [], [], []
-
-        def run(argv, **kw):
-            calls.append(argv)
-            if argv[1:3] == ["api", "rate_limit"]:
-                return subprocess.CompletedProcess(argv, 0, "0 1000300\n", "")
-            return answers.pop(0)
-
-        with mock.patch.object(hv.subprocess, "run", side_effect=run), \
-                mock.patch.object(hv.time, "time", return_value=1000000.0), \
-                mock.patch.object(hv.time, "sleep", side_effect=slept.append), redirect_stderr(io.StringIO()):
-            answers[:] = [limited, subprocess.CompletedProcess([], 0, "ok\n", "")]
-            self.assertEqual(hv.gh("api", "repos/manaflow-ai/cmux/pulls/7"), "ok\n")
-            self.assertEqual(slept, [305.0])  # the core reset, 300 s on, plus 5
-            self.assertEqual([c[1:3] for c in calls], [["api", "repos/manaflow-ai/cmux/pulls/7"],
-                                                       ["api", "rate_limit"],
-                                                       ["api", "repos/manaflow-ai/cmux/pulls/7"]])
-            # Past QUOTA_WAIT_SECONDS in all, it stops waiting and says why.
-            slept.clear()
-            answers[:] = [limited] * 20
-            with self.assertRaises(hv.Refused) as refused:
-                hv.gh("api", "repos/manaflow-ai/cmux/pulls/7")
-            self.assertLessEqual(sum(slept), hv.QUOTA_WAIT_SECONDS)
-            self.assertIn("rate limit", str(refused.exception))
-            # Any other failure is not retried.
-            slept.clear()
-            answers[:] = [subprocess.CompletedProcess([], 1, "", "HTTP 404: Not Found")]
-            with self.assertRaises(hv.Refused):
-                hv.gh("api", "repos/manaflow-ai/cmux/pulls/7")
-            self.assertEqual(slept, [])
+    def test_a_failure_from_the_budget_wrapper_is_reported_once(self) -> None:
+        for error in ("HTTP 403: API rate limit exceeded", "HTTP 404: Not Found"):
+            with self.subTest(error=error):
+                failed = subprocess.CompletedProcess([], 1, "", error)
+                with mock.patch.object(hv.subprocess, "run", return_value=failed) as run:
+                    with self.assertRaisesRegex(hv.Refused, error):
+                        hv.gh("api", "repos/manaflow-ai/cmux/pulls/7")
+                self.assertEqual(run.call_count, 1)
 
     def test_a_read_timeout_retries_with_an_alternate_token(self) -> None:
         calls = []
@@ -513,6 +487,34 @@ class Comment(unittest.TestCase):
             with self.assertRaisesRegex(hv.Refused, "timed out"):
                 hv.gh("api", "-X", "POST", "repos/manaflow-ai/cmux/issues/7/comments", body="{}")
         self.assertEqual(run.call_count, 1)
+
+    def test_post_starts_reads_on_the_read_token_and_writes_as_the_actions_bot(self) -> None:
+        calls = []
+
+        def run(argv, **kw):
+            env = kw["env"] if kw["env"] is not None else hv.os.environ
+            calls.append((argv[2], env["GH_TOKEN"]))
+            if argv[2].endswith("/pulls/7"):
+                answer = HEAD + "\n"
+            elif "/comments?per_page=100" in argv[2]:
+                answer = json.dumps({"id": 99, "login": "github-actions[bot]", "head": MARKER[:40]}) + "\n"
+            else:
+                answer = "{}"
+            return subprocess.CompletedProcess(argv, 0, answer, "")
+
+        with mock.patch.dict(hv.os.environ, {"GH_TOKEN": "writer", "GH_READ_TOKEN": "reader",
+                                              "GH_TOKEN_SPARE": "spare", "GH_TOKEN_SPARES": "pool"}, clear=True), \
+                mock.patch.object(hv.subprocess, "run", side_effect=run) as github:
+            self.assertEqual(hv.post("body", 7, HEAD), "edited comment 99")
+
+        write_env = github.call_args.kwargs["env"]
+        self.assertEqual(write_env["GH_TOKEN_SPARE"], "")
+        self.assertEqual(write_env["GH_TOKEN_SPARES"], "")
+        self.assertEqual(calls, [
+            ("repos/manaflow-ai/cmux/pulls/7", "reader"),
+            ("repos/manaflow-ai/cmux/issues/7/comments?per_page=100&page=1", "reader"),
+            ("-X", "writer"),
+        ])
 
 
 class Workflow(unittest.TestCase):
@@ -1127,7 +1129,7 @@ class PullRequestRead(unittest.TestCase):
         self.assertEqual(text.count("- name: Mint the pull request read's spare token"), 2)
         # plan's dispatch, web layer's dispatch, the two pull request reads, and publish's gallery read and
         # one-more-look dispatch.
-        self.assertEqual(text.count("GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}"), 7)
+        self.assertEqual(text.count("GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}"), 8)
         target = text.split("  target:", 1)[1].split("\n  web:", 1)[0]
         self.assertIn("GH_BUDGET_WAIT_MAX_SECONDS: 120", target)
         self.assertIn("permission-pull-requests: read", target)

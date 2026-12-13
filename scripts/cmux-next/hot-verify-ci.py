@@ -34,25 +34,6 @@ it) comes from the engine's receipt.json and must name the head this run tested:
     <!-- cmux-hot-verify sha=<PR head 40> app=<CMUXCommit> layers=<web,rust,customize> source=<worktree|pr> -->
 """
 from __future__ import annotations
-import os as _jd_os, sys as _jd_sys  # noqa: E402
-_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__)), '../ci'))
-try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
-    import job_deadline  # noqa: E402
-except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
-    class job_deadline:  # noqa: N801
-        _real = __import__("time").sleep
-
-        @staticmethod
-        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
-            import time as t
-            fn = sleep or t.sleep
-            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
-            if fn is job_deadline._real and end and t.time() + want > end - 90:
-                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
-                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
-                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
-                raise SystemExit(1)
-            fn(want)
 
 import argparse
 import base64
@@ -471,26 +452,9 @@ def render(out: Path, pr: int, head: str, repo: str = REPO, uploaded: list[str] 
 # ---------------------------------------------------------------- posting
 
 
-# A look that finished is posted even when the job's token is out of quota (run 43790108433, cmux#44086,
-# 2026-11-16: "API rate limit exceeded for installation" threw the finished look away): a call refused for its
-# rate limit waits for the reset GitHub's rate_limit endpoint names (which costs no quota) and is tried again, for
-# at most QUOTA_WAIT_SECONDS in all (the publish job's timeout-minutes leaves room for it).
-QUOTA_WAIT_SECONDS = 1800
-QUOTA_RETRY_SECONDS = 60  # a secondary limit, or the reset unreadable: try again after this
-RATE_LIMITED = re.compile(r"rate limit", re.IGNORECASE)
+# The publishing job installs gh_budget_wait.sh to handle quota refusals.
 GH_TIMEOUT_SECONDS = 120
 GH_TIMEOUT_ATTEMPTS = 3  # one initial call and at most two retries for an idempotent read
-
-
-def quota_wait() -> float:
-    """Seconds until the core quota resets, plus 5; QUOTA_RETRY_SECONDS when quota remains (a secondary limit)."""
-    done = subprocess.run(["gh", "api", "rate_limit", "--jq", ".resources.core | \"\\(.remaining) \\(.reset)\""],
-                          capture_output=True, text=True, timeout=60)
-    try:
-        remaining, reset = (int(part) for part in done.stdout.split())
-    except ValueError:
-        return QUOTA_RETRY_SECONDS
-    return max(5.0, reset - time.time() + 5) if remaining == 0 else QUOTA_RETRY_SECONDS
 
 
 def gh_read_only(args: tuple[str, ...], body: str | None) -> bool:
@@ -500,48 +464,45 @@ def gh_read_only(args: tuple[str, ...], body: str | None) -> bool:
     return not any(arg in {"-X", "--method", "--input", "--field", "--raw-field", "-f"} for arg in args)
 
 
-def gh_timeout_tokens() -> list[str]:
+def gh_timeout_tokens(current: str) -> list[str]:
     """The alternate identities a timed-out read may try, without exposing tokens in logs."""
-    current = os.environ.get("GH_TOKEN", "")
     return list(dict.fromkeys(token for token in (
-        os.environ.get("GH_TOKEN_SPARE", ""), *os.environ.get("GH_TOKEN_SPARES", "").split()
+        os.environ.get("GH_TOKEN_SPARE", ""), *os.environ.get("GH_TOKEN_SPARES", "").split(),
+        os.environ.get("GH_TOKEN", ""),
     ) if token and token != current))
 
 
 def gh(*args: str, body: str | None = None) -> str:
-    waited = 0.0
     timed_out = 0
-    alternate_tokens = gh_timeout_tokens()
-    retry_env = None
     read_only = gh_read_only(args, body)
+    read_token = os.environ.get("GH_READ_TOKEN", "") if read_only else ""
+    initial_env = {**os.environ, "GH_TOKEN": read_token} if read_token else None
+    if not read_only:
+        # A spare that can write would create a comment the Actions bot cannot edit.
+        initial_env = {**os.environ, "GH_TOKEN_SPARE": "", "GH_TOKEN_SPARES": ""}
+    alternate_tokens = gh_timeout_tokens(read_token or os.environ.get("GH_TOKEN", "")) if read_only else []
+    retry_env = initial_env
+    what = f"gh {args[0]} {args[1] if len(args) > 1 else ''}"
     while True:
         try:
             done = subprocess.run(["gh", *args], input=body, capture_output=True, text=True,
                                   timeout=GH_TIMEOUT_SECONDS, env=retry_env)
         except subprocess.TimeoutExpired as error:
-            what = f"gh {args[0]} {args[1] if len(args) > 1 else ''}"
             timed_out += 1
             if not read_only or timed_out >= GH_TIMEOUT_ATTEMPTS:
                 raise Refused(f"{what} timed out after {GH_TIMEOUT_SECONDS}s on attempt {timed_out}") from error
             if timed_out <= len(alternate_tokens):
-                retry_env = os.environ.copy()
-                retry_env["GH_TOKEN"] = alternate_tokens[timed_out - 1]
+                retry_env = {**os.environ, "GH_TOKEN": alternate_tokens[timed_out - 1]}
                 identity = "an alternate GitHub token"
             else:
-                retry_env = None
+                retry_env = initial_env
                 identity = "the original GitHub token"
             print(f"hot-verify-ci: {what} timed out; retrying the read with {identity}", file=sys.stderr)
             continue
-        if done.returncode == 0:
-            return done.stdout
-        why = (done.stderr or "").strip()[:300]
-        what = f"gh {args[0]} {args[1] if len(args) > 1 else ''}"
-        wait = quota_wait() if RATE_LIMITED.search(why) else None
-        if wait is None or waited + wait > QUOTA_WAIT_SECONDS:
-            raise Refused(f"{what} failed: {why}" + (f" (after {int(waited)}s waiting for quota)" if waited else ""))
-        print(f"hot-verify-ci: {what} is out of quota; trying again in {int(wait)}s", file=sys.stderr)
-        job_deadline.sleep(wait, "GitHub read (rate limit)")
-        waited += wait
+        if done.returncode:
+            why = (done.stderr or "").strip()[:300]
+            raise Refused(f"{what} failed: {why}")
+        return done.stdout
 
 
 def our_comment(listing: str, login: str = BOT) -> int | None:
