@@ -189,6 +189,18 @@ class AuditFixtureTests(unittest.TestCase):
                        "docs/settings.json merge=cmux-export-v1\n")
         self.assertEqual(self.audit(self.routed()), [])
 
+    def test_paths_lays_the_ci_overlay_in_a_fresh_local_checkout(self):
+        self.write("src/widgets.generated.ts")
+        (self.repo / "scripts/ci").rename(self.repo / "overlay-fixture")
+        (self.repo / "scripts/ci-infra-overlay").write_text(
+            "mkdir -p scripts/ci\ncp overlay-fixture/* scripts/ci/\necho 'laid the overlay'\n")
+        self.env.pop("GITHUB_ACTIONS", None)
+
+        result = self.subprocess(sys.executable, "scripts/cmux-next/generated_merge.py", "paths")
+
+        self.assertEqual(result.stdout, "src/widgets.generated.ts\twidgets\t?\t?\n")
+        self.assertIn("laid the overlay", result.stderr)
+
     def test_a_generated_file_that_merges_by_line_fails(self):
         self.base_tree("docs/settings.json merge=cmux-export-v1\n")
         problems = self.audit(self.routed())
