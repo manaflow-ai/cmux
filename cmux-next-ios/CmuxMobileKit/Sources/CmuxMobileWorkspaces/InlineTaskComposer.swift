@@ -174,7 +174,10 @@ struct InlineTaskComposer: View {
             // Prompts are code-like: no autocorrect, no capitals (full verify D5).
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
-            .disabled(unavailable != nil || sending)
+            // Not disabled while sending: a disabled field gives its focus up and takes it back once
+            // enabled again, which reopened the composer after a start (UI test, 2026-12-12). Edits
+            // made while a start is on its way are ignored in `promptBinding` instead.
+            .disabled(unavailable != nil)
             // At rest the capsule takes the tap (see `card`), so the field is not a second target.
             .allowsHitTesting(expanded)
             .accessibilityLabel(expanded ? "Task" : "New task")
@@ -184,6 +187,7 @@ struct InlineTaskComposer: View {
 
     private var promptBinding: Binding<String> {
         Binding(get: { creator.taskDraft.prompt }, set: { text in
+            guard !sending else { return }
             creator.taskDraft.prompt = text
             if failure != nil { failure = nil }
             if creator.taskRefusal != nil { creator.taskRefusal = nil }
@@ -493,6 +497,7 @@ struct InlineTaskComposer: View {
         theme.haptics.impactLight()
         failure = nil
         focused = false
+        expanded = false
         flashStarted(where_.map { "Started on \($0)" } ?? "Task started")
     }
 
