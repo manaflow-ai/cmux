@@ -187,7 +187,9 @@ struct InlineTaskComposer: View {
 
     private var promptBinding: Binding<String> {
         Binding(get: { creator.taskDraft.prompt }, set: { text in
-            guard !sending else { return }
+            // A focused vertical field writes its text back unchanged: only a real edit clears a
+            // refusal (reopening the composer wiped the Mac's reason, UI test 2026-12-12).
+            guard !sending, text != creator.taskDraft.prompt else { return }
             creator.taskDraft.prompt = text
             if failure != nil { failure = nil }
             if creator.taskRefusal != nil { creator.taskRefusal = nil }
