@@ -125,6 +125,15 @@ describe("scrollWarmWindow", () => {
     expect(scrollWarmWindow(flat, 3000, 400, 1000)).toEqual(scrollWarmWindow(flat, 3000, 400, 10000));
   });
 
+  test("grows a directional lead incrementally after the first mounted window", () => {
+    const initial = scrollWarmWindow(flat, 3000, 400);
+    const next = scrollWarmWindow(flat, 3000, 400, 10000, initial);
+
+    expect(next.first).toBe(initial.first);
+    expect(next.last).toBeGreaterThan(initial.last);
+    expect(next.last - initial.last).toBeLessThanOrEqual(3);
+  });
+
   test("mounts nothing without rows or a viewport", () => {
     expect(scrollWarmWindow(geometryFromHeights([]), 0, 400)).toEqual({ first: 0, last: 0 });
     expect(scrollWarmWindow(flat, 0, 0)).toEqual({ first: 0, last: 0 });
