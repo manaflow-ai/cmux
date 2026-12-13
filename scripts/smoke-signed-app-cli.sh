@@ -138,6 +138,7 @@ trap cleanup EXIT
 # crash reports to the console account even when the app has its own home.
 if [[ "$CANARY" == 1 ]]; then
   REPORT_DIR="$HOME/Library/Logs/DiagnosticReports"
+  unset CMUX_NEXT_STATE_ROOT CMUX_TUI_STATE_DIR
   export HOME="$WORK_DIR/home" CFFIXED_USER_HOME="$WORK_DIR/home" TMPDIR="$WORK_DIR/tmp/"
   mkdir -p "$HOME/Library/Application Support" "$HOME/Library/Preferences" "$HOME/Library/Caches" "$HOME/Library/Logs" "$TMPDIR"
 fi

@@ -43,7 +43,7 @@ class SignedSmokeProfile(unittest.TestCase):
             (scripts / "cmux-next").mkdir()
             (scripts / "cmux-next/signed-app-canary-checks.py").write_text("pass\n")
             record = """test -z "${GITHUB_TOKEN:-}"
-echo "$HOME|${CFFIXED_USER_HOME:-}|$TMPDIR" >>"$TRACE"
+echo "$HOME|${CFFIXED_USER_HOME:-}|$TMPDIR|${CMUX_NEXT_STATE_ROOT:-}|${CMUX_TUI_STATE_DIR:-}" >>"$TRACE"
 """
             executable(bin_dir / "cmux", record + """
 case "$*" in
@@ -64,6 +64,7 @@ exec python3 -c 'import os, socket, time; s=socket.socket(socket.AF_UNIX); s.bin
             reports.mkdir(parents=True)
             trace = root / "trace"
             env = dict(PATH=f"{tmp}:{os.environ['PATH']}", HOME=tmp, TMPDIR=tmp, TRACE=str(trace),
+                       CMUX_NEXT_STATE_ROOT=tmp, CMUX_TUI_STATE_DIR=tmp,
                        GITHUB_TOKEN="fixture", CMUX_CLI_SMOKE_CANARY_SECONDS="0",
                        CMUX_CLI_SMOKE_SOCKET_TIMEOUT_SECONDS="3")
             for flags in ([], ["--canary"]):
@@ -75,9 +76,10 @@ exec python3 -c 'import os, socket, time; s=socket.socket(socket.AF_UNIX); s.bin
                 log = result.stdout + result.stderr
                 profiles = set(trace.read_text().splitlines())
                 self.assertEqual(len(profiles), 1, log)
-                home, fixed, scratch = profiles.pop().split("|")
+                home, fixed, scratch, state, owner = profiles.pop().split("|")
                 if flags:
                     self.assertNotEqual(home, tmp, log)
+                    self.assertEqual((state, owner), ("", ""))
                     self.assertEqual(home, fixed)
                     self.assertNotEqual(scratch, tmp)
                     self.assertEqual(Path(home).parent, Path(scratch).parent)
@@ -85,7 +87,7 @@ exec python3 -c 'import os, socket, time; s=socket.socket(socket.AF_UNIX); s.bin
                     self.assertIn("a crash report was written", log)
                     self.assertEqual(result.returncode, 1, log)
                 else:
-                    self.assertEqual([home, fixed, scratch], [tmp, "", tmp])
+                    self.assertEqual([home, fixed, scratch, state, owner], [tmp, "", tmp, tmp, tmp])
                     self.assertEqual(result.returncode, 0, log)
 
 
