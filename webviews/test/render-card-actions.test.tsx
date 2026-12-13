@@ -558,7 +558,7 @@ test("file-backed renders wait for Run and load the selected file instead of sta
   }
 });
 
-test("on cmux.agent a render tool call runs inline with no Run, a draft chip's text reaches the chat, and a page past the cap stays in the side panel", async () => {
+test("on cmux.agent a render runs inline, drafts a reply and scrolls tall pages without an Expand button", async () => {
   const { RenderInlineToolCall } = await import("../src/agent-session/acpmux/conversation/RenderInline");
   const { RenderActionContext } = await import("../src/agent-session/acpmux/conversation/renderFrame");
   const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
@@ -623,15 +623,22 @@ test("on cmux.agent a render tool call runs inline with no Run, a draft chip's t
     await Promise.resolve();
   });
 
-  // A page that grows with its frame (100vh): past the cap it folds and offers only Open preview, and
-  // it stays there when its next report is shorter, so it never grows without end.
-  const buttons = () => [...host.querySelectorAll(".acpmux-render-inline-more")].map((b) => b.textContent);
+  const viewport = iframe.closest(".cv-scroll-box") as HTMLElement;
+  expect(viewport.tabIndex).toBe(0);
+  Object.defineProperties(viewport, {
+    clientHeight: { value: 480 },
+    scrollHeight: { get: () => Number.parseInt(iframe.style.height, 10) },
+  });
   send({ type: "cmux-render-size", height: 3000 });
-  expect(buttons()).toEqual(["Expand", "Open preview"]);
+  expect(iframe.style.height).toBe("3000px");
+  expect(viewport.hasAttribute("data-more-below")).toBe(true);
+  viewport.scrollTop = 2520;
+  viewport.dispatchEvent(new dom.window.Event("scroll"));
+  expect(viewport.hasAttribute("data-more-below")).toBe(false);
   send({ type: "cmux-render-size", height: 9000 });
-  expect(buttons()).toEqual(["Open preview"]);
-  expect(iframe.style.height).toBe("2400px");
-  send({ type: "cmux-render-size", height: 3000 });
-  expect(buttons()).toEqual(["Open preview"]);
-  expect(iframe.style.height).toBe("2400px");
+  expect(iframe.style.height).toBe("6000px");
+  expect(viewport.hasAttribute("data-more-below")).toBe(true);
+  expect(host.textContent).not.toContain("Expand");
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Open preview"]')!.click());
+  expect(opened).toEqual([{ kind: "html", lang: "html", code: html }]);
 });

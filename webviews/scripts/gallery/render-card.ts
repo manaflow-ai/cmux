@@ -563,6 +563,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
     root: webviewsRoot,
     base: "./",
     logLevel: "error",
+    oxc: { jsx: { development: false } },
     define: {
       ...base.define,
       "process.env.NODE_ENV": JSON.stringify("production"),

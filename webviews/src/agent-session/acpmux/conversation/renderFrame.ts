@@ -6,8 +6,6 @@ import { RENDER_FRAME_MIN_HEIGHT } from "./renderCall";
 /// The tallest a frame draws unless its caller passes `maxHeight` (RenderInline.tsx passes 6000).
 const EXPANDED_MAX_HEIGHT = 4000;
 const RENDER_FRAME_REPORTED_MIN_HEIGHT = 40;
-/// The page's own height is kept up to this, so a caller can tell a page past its drawn cap.
-const MEASURED_MAX_HEIGHT = 50_000;
 
 export type RenderActionPayload =
   | { action: "run-command"; command: string; cwd?: string }
@@ -116,7 +114,6 @@ export function useRenderFrame(
 ) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [reportedHeight, setHeight] = useState<number>();
-  const [rawHeight, setRawHeight] = useState<number>();
   const onAction = options?.onAction;
   const onActionRef = useRef(onAction);
   useLayoutEffect(() => {
@@ -158,7 +155,6 @@ export function useRenderFrame(
       ) {
         if (actionPending.current) return;
         const measured = Math.max(RENDER_FRAME_REPORTED_MIN_HEIGHT, Math.ceil(message.height));
-        setRawHeight(Math.min(MEASURED_MAX_HEIGHT, measured));
         setHeight(Math.min(maxHeight, measured));
       } else if (message.type === "cmux-render-action") {
         const handler = onActionRef.current;
@@ -180,7 +176,6 @@ export function useRenderFrame(
   return {
     frame,
     height: reportedHeight ?? RENDER_FRAME_MIN_HEIGHT,
-    rawHeight: rawHeight ?? reportedHeight ?? RENDER_FRAME_MIN_HEIGHT,
     reported: reportedHeight !== undefined,
   };
 }
