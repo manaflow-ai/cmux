@@ -583,6 +583,7 @@ pub mod transfer_preflight;
 /// A hub move's pages over the hub carrier (`transfer_service.rs`, `hub/transfer_pull.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod transfer_service;
+pub mod unattended_credentials;
 pub mod usage_limit;
 pub(crate) mod worker_lock;
 // The shadow admission verdict beside each placement and create (cmuxterm-hq#7342).
@@ -673,9 +674,11 @@ pub mod web_tailnet;
 pub mod wire_size;
 pub mod wireguard;
 pub(crate) mod wireguard_config;
+pub(crate) mod worker_term;
 pub mod workflow_journal;
 pub mod workflow_reply;
 pub mod workflow_runs;
+pub(crate) mod workspace_roster;
 pub mod worktree_sessions;
 pub mod wrap_up_suggestion;
 pub mod write_behind;

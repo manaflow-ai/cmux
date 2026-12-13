@@ -21753,7 +21753,7 @@
               },
               "max_items": 256
             },
-            "description": "With workspace done, local terminal surfaces and their planned agent sessions. A replay never resumes them again."
+            "description": "With workspace done, local terminals and their planned agent sessions. A replay never resumes them again."
           },
           "next_workspace": {
             "required": false,
