@@ -5860,6 +5860,25 @@ def fast_gates_job_red(name: str, job: dict, log: str | None = None) -> str | No
 FAST_GATES_WORKFLOW = "cmux-next-fast-gates.yml"
 FAST_GATES_SHARED_RUNS = 4  # other runs' logs read at most, newest first
 FAST_GATE_NOISE = re.compile(r"^(?:real|user|sys) [\d.]+$")
+# cmux#81947 (2026-12-13, run 49062503378, the land executor on datapacket-1): the fast gates ran on the merge with base
+# 01a54257, whose `measure bash 3.2 arrays` gate was red (fixed by #81990 at c15ba93b at 03:52Z), and every other
+# PR's run that failed the same gate was at 5517250b, its parent. By the time the PR was judged the base had moved 13
+# commits on, so the base's BASE_STATUS_COMMITS newest commits held neither 01a54257 nor 5517250b, and the base's red
+# read as the PR's own (own_red, a merge held). The runs compared with now also include those on the base commit the
+# run tested (its `... on the merge with base SHA` line; a dispatch's head_sha) and the BASE_STATUS_COMMITS commits at
+# or before it, listed up to the run's own start, nearest first: a red the base had there is the base's, and a red the
+# base fixed after it is never counted against the PR. Detector: tests/test_base_red_fast_gates_base_shared.py.
+FAST_GATES_TESTED_BASE = re.compile(r"\bon the merge with base (?P<sha>[0-9a-f]{40})\b")
+
+
+def fast_gates_tested_base(log: str | None, run: dict) -> str | None:
+    """The base commit a fast gates RUN merged its head with: LOG's `... on the merge with base SHA` line, else a
+    dispatch's head_sha (the base tip it was dispatched on); None when neither names one."""
+    if (found := FAST_GATES_TESTED_BASE.search(log or "")) is not None:
+        return found["sha"]
+    if run.get("event") == "workflow_dispatch" and re.fullmatch(r"[0-9a-f]{40}", str(run.get("head_sha") or "")):
+        return str(run["head_sha"])
+    return None
 
 
 def _fast_gate_sections(log: str) -> dict[str, set[str]]:
@@ -5882,8 +5901,9 @@ def fast_gates_base_shared(repo: str, run_id: int, log: str | None, github, evid
                            name: str = "fast gates") -> str | None:
     """The audit line excusing NAME, the red that run RUN_ID's failed `fast gates` job gave (the job itself, or the
     FAST_GATES_STATUS it posted), when every gate the job failed (its LOG, read here when None) also failed, with each
-    line it printed, in another run of FAST_GATES_WORKFLOW on one of the base's newest commits
-    (Evidence.status_commits) that gated another PR or the base itself; None otherwise."""
+    line it printed, in another run of FAST_GATES_WORKFLOW that gated another PR or the base itself, on one of the
+    base's newest commits (Evidence.status_commits) or on the base commit RUN_ID tested or one before it
+    (fast_gates_tested_base); None otherwise."""
     if evidence.parent is not None:
         return None
     if log is None:
@@ -5900,12 +5920,27 @@ def fast_gates_base_shared(repo: str, run_id: int, log: str | None, github, evid
     commits = set(evidence.status_commits())
     listed = {run.get("id"): run for run in [*evidence.dispatches(FAST_GATES_WORKFLOW), *evidence.runs(FAST_GATES_WORKFLOW)]
               if isinstance(run, dict)}
-    own_title = (listed.get(run_id) or github.json(f"repos/{repo}/actions/runs/{run_id}") or {}).get("display_title")
+    own_run = listed.get(run_id) or github.json(f"repos/{repo}/actions/runs/{run_id}") or {}
+    own_title = own_run.get("display_title")
+    # The base the run tested and the commits at or before it (cmux#81947 above), nearest first.
+    tested: list[str] = []
+    if (tested_base := fast_gates_tested_base(log, own_run)) is not None:
+        found = github.json(f"repos/{repo}/commits?sha={tested_base}&per_page={BASE_STATUS_COMMITS}") or []
+        tested = [commit["sha"] for commit in found if isinstance(commit, dict) and isinstance(commit.get("sha"), str)]
+        tested = tested if tested_base in tested else [tested_base, *tested]
+        if (started := own_run.get("created_at")):
+            for run in evidence.queried(FAST_GATES_WORKFLOW,
+                                        f"created=%3C%3D{urllib.parse.quote(str(started), safe='')}", BASE_RUNS_PAGE):
+                if isinstance(run, dict):
+                    listed.setdefault(run.get("id"), run)
+    commits |= set(tested)
+    nearest = {commit: index for index, commit in enumerate(tested)}
     others = sorted((run for run in listed.values()
                      if run.get("id") != run_id and run.get("head_sha") in commits
                      and run.get("status") == "completed" and run.get("conclusion") == "failure"
                      and (run.get("event") != "workflow_dispatch" or run.get("display_title") != own_title)),
-                    key=lambda run: run.get("created_at") or "", reverse=True)[:FAST_GATES_SHARED_RUNS]
+                    key=lambda run: run.get("created_at") or "", reverse=True)
+    others = sorted(others, key=lambda run: nearest.get(run.get("head_sha"), len(nearest)))[:FAST_GATES_SHARED_RUNS]
     left = list(failed)
     proof: list[str] = []
     for run in others:
