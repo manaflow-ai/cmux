@@ -24,14 +24,19 @@ const S: &str = "mini";
 /// machine section, Pinned, and custom sections), every section's
 /// workspaces in groups of `group_size` (0: loose), and `unplaced` live
 /// workspaces with no item yet (they draw at the end of the machine section).
-struct Sidebar {
-    doc: Doc,
-    live: Vec<LiveWorkspace>,
-    sections: Vec<SectionId>,
+pub(super) struct Sidebar {
+    pub(super) doc: Doc,
+    pub(super) live: Vec<LiveWorkspace>,
+    pub(super) sections: Vec<SectionId>,
 }
 
-fn sidebar(workspaces: usize, sections: usize, group_size: usize, unplaced: usize) -> Sidebar {
-    assert!((2..=MAX_SECTIONS).contains(&sections));
+pub(super) fn sidebar(
+    workspaces: usize,
+    sections: usize,
+    group_size: usize,
+    unplaced: usize,
+) -> Sidebar {
+    assert!(sections >= 2);
     let mut all = vec![Section::machine(S), Section::pinned()];
     for n in 2..sections {
         let mut section = Section::new(&format!("custom{n}"), SectionKind::Custom, Region::Middle);
@@ -174,6 +179,9 @@ const SHAPES: &[(usize, usize, usize, usize)] = &[
     (2000, 10, 10, 0),
     (2000, 64, 100, 0),
     (5000, 64, 10, 0),
+    // Past the old cap of 64 sections and 20,000 items (issue 74711).
+    (5000, 1000, 10, 0),
+    (30000, 64, 10, 0),
     (500, 2, 0, 250),
     (2000, 2, 0, 1000),
 ];
@@ -221,6 +229,26 @@ fn scale_bench() {
                 apply_in_place(&mut s.doc, &[to(&home)], &mut mint).expect("move back");
             }),
         );
+        // The same move and back, each followed by the kept view's refresh
+        // and projection: what a drop costs the window's rows.
+        s.doc.record_touched(true);
+        let mut cache = view_cache::ViewCache::default();
+        let touched = s.doc.take_touched();
+        cache.refresh(&s.doc, request.clone(), touched);
+        report(
+            "move_view",
+            &shape,
+            time(runs, || {
+                for section in [&away, &home] {
+                    let to = Op::Move { items: vec![item.clone()], to: Target::end(section) };
+                    apply_in_place(&mut s.doc, &[to], &mut mint).expect("move");
+                    let touched = s.doc.take_touched();
+                    cache.refresh(&s.doc, request.clone(), touched);
+                    drop(cache.projection_json(&s.doc));
+                }
+            }),
+        );
+        s.doc.record_touched(false);
         report(
             "pin_unpin",
             &shape,

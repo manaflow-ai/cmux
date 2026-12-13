@@ -136,8 +136,16 @@ pub(super) fn stalled_once(session: &Session, error: &str) -> bool {
 
 /// [`cut_cause`] and [`stalled_once`] of a cut turn's `error`, for `auto_resume.rs`
 /// `schedule_auto_resume` (read before the mark's lock: the chat's meta is never taken under it).
+///
+/// An Antigravity chat's cut turn is never continued by itself: agents sending prompts to `agy`
+/// on a person's consumer Google sign-in "is not supported... and can trigger automated 403
+/// restrictions" (Google support, discuss.ai.google.dev/t/200310). Leo, 2026-12-03: "people have
+/// been getting banned... i dont wanna risk too much". It stays stranded until a person acts.
 pub(super) fn cut_plan(session: &Session, error: Option<&str>) -> (Option<&'static str>, bool) {
     let Some(error) = error else { return (None, false) };
+    if session.read_meta(super::stream::is_antigravity_meta) {
+        return (None, false);
+    }
     (cut_cause(session, error), stalled_once(session, error))
 }
 

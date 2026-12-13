@@ -1,7 +1,7 @@
 {
   "about": "Workflows a push to feat-cmux-next starts that no pull request into it can reach (tests/test_ci_post_merge_checks.py). kind check: a verdict about the code, to move onto pull requests. kind publish: a deploy, a publish, a bot or a probe of a live system.",
   "merge_tier": {
-    "about": "CI v2 merge tiers (cmuxterm-hq docs/rfd/0013-ci-v2.md). With switch on, merge_hold and next-autoland do not wait for a queued or running check of a post_merge workflow on a pull request into feat-cmux-next; a finished red of one still holds the merge. Each one also runs after the merge (after_merge), where the base-red watch names the owner of a red, who reverts or fixes forward. switch off: every check holds the merge until it finishes, as before. Switched on 2026-11-21 under Leo's \"id rather we simply cut shit now and revisit later\"; revert that one line to switch off.",
+    "about": "CI v2 merge tiers (cmuxterm-hq docs/rfd/0013-ci-v2.md). With switch on, merge_hold and next-autoland do not wait for a queued or running check of a post_merge workflow on a pull request into feat-cmux-next; a finished red of one still holds the merge. Each one also runs after the merge (after_merge), where the base-red watch names the owner of a red, who reverts or fixes forward. switch off: every check holds the merge until it finishes, as before. Switched on 2026-11-21 under Leo's \"id rather we simply cut stuff now and revisit later\"; revert that one line to switch off.",
     "switch": "on",
     "post_merge": {
       "cmux-tui-spec.yml": {
@@ -68,6 +68,22 @@
     }
   },
   "workflows": {
+    "app-pointer-shadow.yml": {
+      "kind": "publish",
+      "why": "writes the post-landing shadow NIGHTLY feed and timing row to R2; advisory publication of live build manifests, with no PR verdict"
+    },
+    "cloud-vm-image-qcow2.yml": {
+      "kind": "publish",
+      "why": "exports a promoted Cloud VM image on dispatch; a push registers the workflow without running its export jobs"
+    },
+    "cmux-tui-tree-loop.yml": {
+      "kind": "publish",
+      "why": "a scheduler that dispatches publication of the newest landed cmux-tui tree and waits for its published receipt; PR compilation and tests run separately"
+    },
+    "agent-pane-acpmux-cache.yml": {
+      "kind": "publish",
+      "why": "saves the base's acpmux cargo build under the rust-cache key that pr-pipeline.yml's web-browser job restores for the agent-pane-real-acpmux step (#54935); it only builds, no verdict on a change"
+    },
     "app-ffi-release.yml": {
       "kind": "publish",
       "why": "publishes the app FFI release from the base"
@@ -88,21 +104,21 @@
       "kind": "publish",
       "why": "rebakes the Cloud devbox image after its inputs land"
     },
-    "cloud-harness-matrix.yml": {
-      "kind": "publish",
-      "why": "a start matrix on live staging machines, run by its request file, not of the change"
-    },
     "cloud-probes.yml": {
       "kind": "publish",
       "why": "request-file probes of live staging and development machines, not checks of the change"
+    },
+    "cloud-selftest.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only Cloud self-test, so a dispatch of it does not answer 404; its job skips a push"
     },
     "cloud-staging-test-sweep.yml": {
       "kind": "publish",
       "why": "deletes the staging test account's leftover machines, not a check of the change"
     },
-    "cloud-journey-teammate.yml": {
+    "cloud-prod-test-sweep.yml": {
       "kind": "publish",
-      "why": "push-only teammate cloud journey publication/probe; no pull-request verdict"
+      "why": "deletes the production probe account's leftover machines so journey-production has quota room (#70854), not a check of the change"
     },
     "cmux-machine-channel-cargo-seed.yml": {
       "kind": "publish",
@@ -111,6 +127,10 @@
     "cmux-next-hourly-full-tier.yml": {
       "kind": "publish",
       "why": "dispatches full-tier suites on merged commits and reports failures to their owners"
+    },
+    "cmux-next-live-code-seed.yml": {
+      "kind": "publish",
+      "why": "saves the base commit's live code DerivedData seed to the NEXT cache bucket (scripts/live-code/seed.sh); a publish to a live store, no verdict on a change"
     },
     "pinned-files-mirror.yml": {
       "kind": "publish",
@@ -156,6 +176,10 @@
       "kind": "check",
       "why": "reruns the step table's linux and web-browser jobs, which pr-pipeline.yml already runs on each pull request, on the base tip to name a red landing (#51391) and give base_red_excuse.py their base verdicts; report-only"
     },
+    "cmux-next-degenerate-lab-seed.yml": {
+      "kind": "publish",
+      "why": "publishes the degenerate lab's release cargo build to R2 (next-cache-writer) on a base push, at most once per 12 h window; a cache seed, not a verdict"
+    },
     "cmux-next-tip-compile.yml": {
       "kind": "check",
       "why": "compiles the whole cmux-tui workspace at the merged tip, which a pull request's compile (that pull request merged with the base it saw) cannot judge, names the first merge that does not compile and tells its pull request; report-only"
@@ -171,6 +195,10 @@
     "cmux-next-dev-kick.yml": {
       "kind": "publish",
       "why": "starts the DEV build for a landing"
+    },
+    "cmux-next-live-code-seed.yml": {
+      "kind": "publish",
+      "why": "publishes the live code DerivedData seed of the base tip to R2 (next-cache-writer), at most once per 60 min window; a cache seed, not a verdict"
     },
     "cmux-next-fast-tier-seed.yml": {
       "kind": "publish",
@@ -208,13 +236,13 @@
       "kind": "publish",
       "why": "saves the lint-tool and Bun caches pull requests restore; its hook tests and whole-tree typecheck run on the pull request (ci/steps.toml web-lint-hook-tests and webviews-typecheck), its lint verdict is cmux-next-fast-gates.yml's"
     },
+    "cmux-projection-publish.yml": {
+      "kind": "publish",
+      "why": "publishes one checked Linux cmux-projection binary for the pinned commit to files.cmux.com (R2) from the base (#68327)"
+    },
     "cmux-rd-release.yml": {
       "kind": "publish",
       "why": "publishes the cmux-rd GitHub release (tag, archive, checksums, attestation) when the base's cmux-rd-host version changes; a publish, not a verdict on a change"
-    },
-    "cmux-rd-windows.yml": {
-      "kind": "check",
-      "why": "cmux-rd Windows build on the base only: Leo cut its advisory pull request run on 2026-11-24 (#54661, goal ci-runner-min-per-day-50k); a red shows on base"
     },
     "cmux-tui-artifacts.yml": {
       "kind": "publish",
@@ -250,11 +278,15 @@
     },
     "ios-link-ffi-cache-seed.yml": {
       "kind": "publish",
-      "why": "publishes the base's CmuxMobileLinkFFI.xcframework Actions cache entry that pull request runs read (Actions caches only flow from the base branch); no verdict on a change: the kit's bindings drift check runs on the pull request (cmux-next-ios-kit.yml kit-tests)"
+      "why": "publishes the base's CmuxMobileLinkFFI.xcframework cache entry and runs its seed job to publish hosted verdict DerivedData; the kit's bindings drift check runs on the pull request (cmux-next-ios-kit.yml kit-tests)"
     },
     "ios-internal-nightly-trigger.yml": {
       "kind": "publish",
       "why": "starts the iPhone internal build for a landing"
+    },
+    "key-glass-probe.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only key-to-glass probe (#69598); its job skips"
     },
     "mobile-worker-dev-deploy.yml": {
       "kind": "publish",
@@ -272,6 +304,26 @@
       "kind": "publish",
       "why": "puts the Stripe test key and reported teams on the cmux-platform Workers; a deploy of secrets, no verdict about a change"
     },
+    "pq-crypto-watch.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only post-quantum deadline and pin watch (#78427); its job skips, and pull requests run its no-new-classical check in ci-guards.yml"
+    },
+    "punch-pair-staging.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only punch measurement against live staging (#69598); its job skips"
+    },
+    "screen-share-remote-commands-timing.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only timing of a pull request's app against live staging (#67817); every job skips"
+    },
+    "source-cas-cache.yml": {
+      "kind": "publish",
+      "why": "fills the source CAS cache bucket from the base (scripts/ci/source-cas-cache-bucket.py): a publish to a live store, no verdict on a change"
+    },
+    "vm-image-rootfs-export.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only export of a recorded dev VM image (#67575); its job skips"
+    },
     "whats-new-gallery.yml": {
       "kind": "publish",
       "why": "publishes the What's New gallery pictures"
@@ -280,10 +332,6 @@
       "kind": "publish",
       "why": "records the bench baselines from the base and uploads them to R2; a measurement, not a verdict on a change"
     },
-    "cloud-mvp-nightly-readback.yml": {
-      "kind": "publish",
-      "why": "a probe of a published NIGHTLY: reads the Auto/Cloud MVP back in the app on the build fleet"
-    },
     "acpmux-harness-parity-nightly.yml": {
       "kind": "publish",
       "why": "the daily acpmux harness parity gate (cmux#65869): each harness raw and through acpmux on a quiet fleet Mac; the push on its own path only re-measures"
@@ -291,6 +339,10 @@
     "chat-move-nightly-readback.yml": {
       "kind": "publish",
       "why": "a probe of a published NIGHTLY: moves a chat Local/Cloud/AutoCloud by the CLI on the build fleet and times it"
+    },
+    "screen-share-ultra-presented.yml": {
+      "kind": "publish",
+      "why": "a probe of a published NIGHTLY: times a key press to the presented frame with the ultra profile on a wired fleet Mac pair; the push on its own path only registers it for dispatch"
     },
     "cmux-next-web-perf.yml": {
       "kind": "publish",
@@ -303,10 +355,6 @@
     "ios-fast-verdict-dispatch.yml": {
       "kind": "publish",
       "why": "a recovery bot that re-answers a stale cmux/ios-fast pending; the push only registers it for dispatch"
-    },
-    "ios-fast-verdict-seed.yml": {
-      "kind": "publish",
-      "why": "publishes the warm DerivedData seed for the iOS fast verdict from the base"
     },
     "leo-session-archive-bucket.yml": {
       "kind": "publish",
@@ -327,6 +375,10 @@
     "vault-edge-e2e.yml": {
       "kind": "publish",
       "why": "an end-to-end probe of live vault edge grants on a real Cloud VM; the push only registers it for dispatch"
+    },
+    "static-analysis-daily.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only issue filer (a person dispatches it; main's nightly dispatcher is #47406); its job skips a push"
     },
     "web-bundle-matrix.yml": {
       "kind": "check",
@@ -387,6 +439,30 @@
     "cmux-patch-bundle.yml": {
       "kind": "publish",
       "why": "signs and publishes the patch bundles hosts apply (RFD 0224 phase 5)"
+    },
+    "cloud-move-matrix.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only signed-in Cloud move matrix (#74997), so a dispatch of it does not answer 404; its job skips a push"
+    },
+    "mac-move-matrix.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only stub Mac to Mac move matrix (#78527), as cloud-move-matrix.yml, so a dispatch of it does not answer 404; its job skips a push"
+    },
+    "cmux-next-objc-probe-heal.yml": {
+      "kind": "publish",
+      "why": "a bot: on a base push whose objc selector check says probe needed, a fleet Mac probes and the cmux bot opens the table pull request (#73797); the check itself runs on pull requests"
+    },
+    "kache-store.yml": {
+      "kind": "publish",
+      "why": "provisions the kache compile cache R2 bucket and its tokens (#75430); a push only reads the bucket's state"
+    },
+    "nightly-golden-compile.yml": {
+      "kind": "check",
+      "why": "the Release compile on the nightly's own Xcode of each base push, which records nightly-golden/compile and moves refs/golden/compile so the promote takes only a commit that compiles (#74202); a pull request's compile runs in its own pipeline"
+    },
+    "publish-extension-examples.yml": {
+      "kind": "publish",
+      "why": "publishes the built example extensions to the extension-examples branch so their folder links install"
     }
   }
 }

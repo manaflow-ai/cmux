@@ -30,18 +30,11 @@ public final class MacFilterMemo {
         public var connection: [String: MacConnection]
         public var linkStatus: [String: String]
         public var live: Bool
-        /// The last failed try at each Mac and whether this iPhone is offline: with `connection`,
-        /// each row's dot (``MacReachability/resolve(mac:connection:failure:live:phoneOffline:)``).
-        public var failure: [String: MacLinkFailure] = [:]
-        public var phoneOffline = false
         public var minute: Int
 
         public init(macs: [MacDevice], accountMacs: [MacDevice]? = nil, connection: [String: MacConnection],
-                    linkStatus: [String: String], live: Bool, now: Date = Date(),
-                    failure: [String: MacLinkFailure] = [:], phoneOffline: Bool = false) {
+                    linkStatus: [String: String], live: Bool, now: Date = Date()) {
             self.macs = macs
-            self.failure = failure
-            self.phoneOffline = phoneOffline
             self.accountMacs = accountMacs ?? macs
             self.connection = connection
             self.linkStatus = linkStatus
@@ -53,7 +46,6 @@ public final class MacFilterMemo {
         public static func == (lhs: Input, rhs: Input) -> Bool {
             lhs.macs == rhs.macs && lhs.accountMacs == rhs.accountMacs && lhs.connection == rhs.connection
                 && lhs.linkStatus == rhs.linkStatus && lhs.live == rhs.live && lhs.minute == rhs.minute
-                && lhs.failure == rhs.failure && lhs.phoneOffline == rhs.phoneOffline
         }
     }
 
@@ -72,9 +64,16 @@ public final class MacFilterMemo {
     private var cachedRoster = MacRoster([])
 
     /// ``MacRoster`` of `team`'s Macs, its picked build listed for its computer (``Team/pickedMacID``),
-    /// as the coordinator focuses it; recomputed only when a Mac or the pick changed.
-    public func roster(_ team: Team?) -> MacRoster {
-        let macs = team?.macs ?? [], pick = team?.pickedMacID
+    /// as the coordinator focuses it; recomputed only when a Mac, its link or the pick changed.
+    /// `connection` (``AppStore/macConnection``): a Mac this phone holds a live link to is listed
+    /// online (``MacDevice/following(link:)``).
+    public func roster(_ team: Team?, connection: [String: MacConnection] = [:]) -> MacRoster {
+        var macs = team?.macs ?? []
+        let pick = team?.pickedMacID
+        // Most passes change nothing: only a Mac presence calls offline while its link is up is rewritten.
+        for index in macs.indices where !macs[index].isOnline && connection[macs[index].id] == .connected {
+            macs[index] = macs[index].following(link: .connected)
+        }
         if rosterKey == macs, rosterPick == pick { return cachedRoster }
         rosterKey = macs
         rosterPick = pick
@@ -100,7 +99,7 @@ public final class MacFilterMemo {
         let names = names(input.accountMacs)
         let stamp = RelativeStamp(now: input.now)
         cachedEntries = MacScope.menuOrder(input.macs).map { mac in
-            let presence = stamp.presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt)
+            let presence = stamp.presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt, reason: mac.offlineReason)
             let status = MacStatusLine.make(mac: mac, connection: input.connection[mac.id], live: input.live, presence: presence).text
             let detail = input.linkStatus[mac.id] ?? status
             return Entry(id: mac.id, title: names.displayName(mac), detail: detail)

@@ -130,6 +130,12 @@ pub(super) fn status(mux: &Mux, client: u64) -> anyhow::Result<Value> {
     {
         fields.insert("computer_use".into(), computer_use.status());
     }
+    // The sessions the menu bar may list: never one whose owner is gone (computer_use_reaper.rs).
+    for pointer in ["/host/workers/computer-use/activity", "/computer_use/activity"] {
+        if let Some(rows) = status.pointer_mut(pointer) {
+            *rows = mux.listed_computer_use(rows);
+        }
+    }
     if !caller.verified_app
         && let Some(screen) = status.pointer_mut("/host/screen").and_then(Value::as_object_mut)
     {

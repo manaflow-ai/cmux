@@ -9,8 +9,8 @@ import {
   ACCENT_KEY,
   APP_THEME_KEY,
   BACKDROP_ROWS,
-  CHIEF_PET_ROWS,
   CHIEFS_ROWS,
+  CLOUD_SECTION_ROWS,
   COMPUTER_USE_ROWS,
   FAVORITE_THEMES_KEY,
   HIGHLIGHT_COLOR_KEY,
@@ -31,6 +31,8 @@ import { PHASE1_CARDS } from "../phase1Overhaul";
 import { Card } from "./cardModules";
 import { LinkMissing } from "./LinkLanding";
 import { useLinkLanding } from "./linkLandingModel";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
+import { releasedCard } from "../releaseCards";
 
 /** One category: its title, the cards before its groups, the groups, the cards after, actions. */
 export function SectionView({
@@ -41,6 +43,7 @@ export function SectionView({
   target = null,
   targetRequired = false,
   missing = null,
+  landingKey,
 }: {
   section: string;
   focus: string | null;
@@ -53,13 +56,19 @@ export function SectionView({
   targetRequired?: boolean;
   /** The part of the link nothing matched, named at the top of the page. */
   missing?: string | null;
+  /** Per-navigation key so jumping to the same setting twice replays the spotlight. */
+  landingKey?: string;
 }) {
-  const absent = useLinkLanding(target, targetRequired);
+  const absent = useLinkLanding(target, targetRequired, targetRequired, landingKey);
   const unmatched = missing ?? (absent && target ? linkName(target) : null);
   const category = categoryById(section);
   const phase1Cards = PHASE1_CARDS[category.id];
-  const lead = phase1Cards ? phase1Cards.lead : category.lead;
-  const trail = phase1Cards ? phase1Cards.trail : category.trail;
+  // Cards behind a release flag (pricing's Billing, cmux Cloud's cards) are left out while it is off.
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const pricingOn = useReleaseFlag("pricingRelease");
+  const released = (card: CategoryCard) => releasedCard(card, { cloudOn, pricingOn });
+  const lead = (phase1Cards ? phase1Cards.lead : category.lead).filter(released);
+  const trail = (phase1Cards ? phase1Cards.trail : category.trail).filter(released);
   const actions = phase1Cards ? phase1Cards.actions : category.actions;
   // The theme studio draws appearance.mode, appearance.theme, appearance.appTheme, appearance.accent,
   // appearance.selection, appearance.highlightColor, appearance.rotateFavoriteThemes,
@@ -83,14 +92,14 @@ export function SectionView({
   );
   // The background picker draws appearance.background and its Opacity while it shows.
   const picker = useBackdropsShown() && [...lead, ...trail].includes("backdrops");
-  // The Chief Pet card draws home.chiefPetEnabled and home.chiefPetMascot.
-  const pet = lead.includes("chiefPet");
   // The Chiefs card draws its Engine row (home.chiefEngine).
   const chiefsCard = [...lead, ...trail].includes("chiefs");
   // The density card draws appearance.density, the custom density keys and Text Size.
   const densityCard = [...lead, ...trail].includes("density");
   // The Computer Use card draws every computerUse.* row (mode, denied apps, switches) itself.
   const computerUseCard = [...lead, ...trail].includes("computerUse");
+  // CloudSectionCards draws cloud.useMyGitHubLogin inside its GitHub card.
+  const cloudSectionCard = [...lead, ...trail].includes("cloudModels");
   // The Machines card draws appearance.machineColors: a color well on each machine's row.
   const machinesCard = [...lead, ...trail].includes("machines");
   // With one space no row names spaces (Hide Spaces); a second space brings them back.
@@ -106,17 +115,19 @@ export function SectionView({
           row.key !== FAVORITE_THEMES_KEY &&
           !drawn.has(row.key) &&
           !(picker && BACKDROP_ROWS.has(row.key)) &&
-          !(pet && CHIEF_PET_ROWS.has(row.key)) &&
           !(chiefsCard && CHIEFS_ROWS.has(row.key)) &&
           !(machinesCard && row.key === MACHINE_COLORS_KEY) &&
           !(!severalSpaces && SPACE_ROWS.has(row.key)) &&
           !(computerUseCard && COMPUTER_USE_ROWS.has(row.key)) &&
+          !(cloudSectionCard && CLOUD_SECTION_ROWS.has(row.key)) &&
           !(densityCard && DENSITY_CARD_ROWS.has(row.key)),
       ),
     }))
     .filter((group) => group.rows.length > 0);
   // Each row's level and the merged cards (rowLevels.ts).
   const cards = arrangeGroups(category.id, groups, focus);
+  // Keyboard renders its Open Keyboard Shortcuts action inline as the first row of Shortcuts and Layout.
+  const trailingActions = category.id === "keyboard" ? [] : actions;
   return (
     <div className="section" data-section={category.id}>
       <h1 className="section-title">{text(category.title)}</h1>
@@ -142,7 +153,7 @@ export function SectionView({
       {trail.map((card) => (
         <CardSlot key={card} card={card} focus={focus} workspace={workspace} reveal={reveal === card} />
       ))}
-      {actions.map((id) => (
+      {trailingActions.map((id) => (
         <SectionActions key={id} section={id} />
       ))}
       {APPEARANCE_CATEGORIES.includes(category.id) && !phase1Cards?.hideAppearanceBar && (

@@ -37,6 +37,12 @@ pub(crate) fn trust_cwd(request: &Value) -> Option<&str> {
     request.pointer("/toolCall/_meta/acpmux/trust/cwd").and_then(Value::as_str)
 }
 
+/// A card the daemon raises for the person alone (folder trust): answered by its picked option
+/// with no `answers`, never by a policy, full access, a parent agent or a remote browser.
+pub(crate) fn person_card(request: &Value) -> bool {
+    trust_cwd(request).is_some()
+}
+
 /// True when policy and batches must not answer the request: a question.
 /// Other interactive requests (plan approval) keep their policy behavior.
 pub(crate) fn needs_person(request: &Value) -> bool {
@@ -59,7 +65,7 @@ pub(crate) fn needs_person(request: &Value) -> bool {
 /// shape is unverified) and the folder-trust card (`trust_cwd`) stay the person's.
 pub(crate) fn ancestor_answerable(request: &Value, from_agent: bool) -> bool {
     let asks = question(request).is_some()
-        && trust_cwd(request).is_none()
+        && !person_card(request)
         && (!from_agent
             || request.pointer("/toolCall/_meta/claude/tool").and_then(Value::as_str)
                 == Some("AskUserQuestion"));
@@ -84,7 +90,7 @@ pub(crate) fn check_reply(
     match answers {
         Some(_) if !allows => Err(RpcError::invalid_params("answers go only with an allow option")),
         Some(answers) => check_answers(request, answers),
-        None if allows && needs_person(request) && trust_cwd(request).is_none() => {
+        None if allows && needs_person(request) && !person_card(request) => {
             Err(RpcError::invalid_params(
                 "this is a question: answer it with `acpmux answer <session> --answer \"<question or id>=<choice>\"` (one --answer per question), in the agent tab or Home card, or decline it with `acpmux deny <session>`",
             ))
@@ -425,3 +431,9 @@ pub(crate) fn question_prompt(request: &Value) -> Option<&str> {
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "questions_tests.rs"]
 mod tests;
+
+/// True when a permission request is an agent's question: what tells the person about it says
+/// the agent asks, never that it needs a permission.
+pub(crate) fn is_question(request: &Value) -> bool {
+    needs_person(request)
+}

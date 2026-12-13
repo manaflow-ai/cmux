@@ -10,8 +10,8 @@ public import CmuxNextActions
 /// keybinds for window, tab and split actions. In a
 /// browser context that fallback is refused for every chord listed here,
 /// because browsers give it a meaning users expect in a page:
-/// Ghostty's default `super+[` (`goto_split:previous`) must not replace
-/// Back. Chords cmux itself binds (Cmd-D split, Cmd-T new tab, Cmd-W close,
+/// a user's own Ghostty `super+[` (`goto_split:previous`; cmux unbinds
+/// Ghostty's default) must not replace Back. Chords cmux itself binds (Cmd-D split, Cmd-T new tab, Cmd-W close,
 /// Cmd-1..9 tab select) are resolved by the registry before this table is
 /// consulted, so cmux keeps them.
 public struct BrowserChordTable {
@@ -75,14 +75,6 @@ public struct BrowserChordTable {
     public static func isBrowserOnlyChord(_ event: NSEvent, registry: ActionRegistry) -> Bool {
         let chords = browserOnlyActions.compactMap(registry.effectiveShortcut(for:))
         return shortcuts(of: event).contains { chords.contains($0) }
-    }
-
-    /// The page-history action (`focusHistoryBack` / `focusHistoryForward`) of a browser-only
-    /// chord, for a page with its own history (history.md 4.2b); nil for any other key.
-    public static func pageHistoryAction(for event: NSEvent, registry: ActionRegistry) -> ActionID? {
-        let typed = shortcuts(of: event)
-        let pairs: [(ActionID, ActionID)] = [("browserBack", "focusHistoryBack"), ("browserForward", "focusHistoryForward")]
-        return pairs.first { pair in registry.effectiveShortcut(for: pair.0).map(typed.contains) ?? false }?.1
     }
 
     /// Like `ActionRegistry.resolveShortcut`: the key as typed and its

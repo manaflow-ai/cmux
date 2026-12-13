@@ -1,6 +1,7 @@
 import CmuxNextCodeRouter
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// The inline paste field for a key. A secure field: the value is never
 /// shown, logged or kept after the action. Keys go to the Keychain.
@@ -12,6 +13,7 @@ struct PasteField: View {
     @State private var error: String?
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space3) {
             Text(AccountsStrings.pasteKeyTitle(provider.displayName))
                 .font(palette.emphasized)

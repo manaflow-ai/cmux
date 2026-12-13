@@ -7,7 +7,7 @@ use anyhow::Result;
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 
-use crate::cli::output::{arg_or_stdin, print_json};
+use crate::output::{arg_or_stdin, print_json};
 use crate::rpc::method;
 use cmux_json::JsonSet as _;
 
@@ -110,7 +110,7 @@ pub async fn run(cmd: TaskCmd, json_out: bool) -> Result<()> {
             if !brief.is_empty() {
                 params.set("brief", json!(arg_or_stdin(&brief)?));
             }
-            if let Some(from) = crate::cli::sender::of_this_process() {
+            if let Some(from) = crate::sender::of_this_process() {
                 params.set("_meta", json!({"acpmux": {"fromAgent": from}}));
             }
             (method::MUX_TASK_NEW, params)

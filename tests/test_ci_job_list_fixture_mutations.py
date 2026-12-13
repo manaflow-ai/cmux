@@ -29,20 +29,20 @@ go red with it, so the fixture is shown to need the guard.
 The first 22 fixtures: 11 from the nightly, signing and routing groups (tests/test_nightly_trusted_routing.py,
 tests/test_nightly_sign_runner.py, tests/test_seed_derived_data.py, tests/test_ci_signing_owned_mac.py,
 tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py's GATED_SECRET_JOBS,
-tests/test_ci_fork_runner_routing.py, tests/test_publish_app_token_workflow.py) and the four keychain lists
+the retired tests/test_ci_fork_runner_routing.py, tests/test_publish_app_token_workflow.py) and the four keychain lists
 (KeychainListFixtures below), and six for the readers' last gaps, one or more per field the resolve step reads: runs-on
 (a matrix Linux control with issues: write, a matrix Mac job calling notarytool), env (a secret in the workflow-level
 env), environment (a release environment in another case, for the release and App-token lists) and name (a required
 check named by an expression, and a runner passed to a reusable workflow's input from the caller's matrix, in
 bracket form). Secrets are the bracket, case and toJSON fixtures above. This branch merges the three list branches, so every module is importable here.
 
-Six more (ResolverGaps) close the fail-opens review found after that: a guard that read runs-on raw (the keychain
-rule on a signing matrix's Linux leg), a fromJSON matrix (a literal one read cell by cell, in the expression or in
+Five more (ResolverGaps) close the fail-opens review found after that (a sixth, the keychain rule on a signing
+matrix's Linux leg, went with that rule: keychain guard rule 7, #53754): a fromJSON matrix (a literal one read cell by cell, in the expression or in
 the output a sibling step echoes; a computed one fails unless workflow_jobs.UNRESOLVED_MATRICES names why, where
 guards used to fall back to the raw string), a job copy that dropped the workflow env (copy_job), and a
 `secrets: inherit` call followed into the workflow it calls (or named when it cannot be). Where the fix is one new
 reader, PRE_FIX_ONLY swaps back only that reader, so the fixture is shown to need exactly that fix. One more: a
-keychain-making script only named as text (a step name, a comment, an env value) makes no keychain: 29 fixtures.
+keychain-making script only named as text (a step name, a comment, an env value) makes no keychain: 26 fixtures.
 Two more (Codex, #40846 F2): a release-signer script, or `signing-keychain.sh create`, only named as text (a comment,
 an echo or printf, a quoted string, a heredoc body) is no invocation; both read through the keychain guard's one
 invocation detector (must_run()): 31 fixtures.
@@ -76,7 +76,6 @@ sys.path.insert(0, str(TESTS))
 import workflow_jobs  # noqa: E402
 # Every test module a fixture runs or patches, imported by literal name: tests/test_script_module_loads.py reads
 # these to keep one module object per file, and the tables below look them up in sys.modules.
-import test_ci_fork_runner_routing  # noqa: E402,F401
 import test_ci_signing_keychain_is_deleted_before_bundle_code  # noqa: E402,F401
 import test_ci_signing_owned_mac  # noqa: E402,F401
 import test_nightly_sign_runner  # noqa: E402,F401
@@ -281,8 +280,8 @@ class EffectiveEnv(unittest.TestCase):
 
 
 class ResolverGaps(unittest.TestCase):
-    """The four fail-opens the resolve step closed after review, one guard fixture each (rows in FIXTURES):
-    a raw runs-on read (the keychain guard read `${{ matrix.runner }}` as one string), a fromJSON matrix (read as the
+    """The fail-opens the resolve step closed after review, one guard fixture each (rows in FIXTURES): a fromJSON
+    matrix (the raw runs-on read's keychain fixture went with keychain rule 4, #53754) (read as the
     raw string, or skipped), a job copy that dropped the workflow env, and a `secrets: inherit` nothing followed."""
 
     @classmethod
@@ -291,20 +290,6 @@ class ResolverGaps(unittest.TestCase):
         cls.keychain = sys.modules[KEYCHAIN]
         cls.routing = importlib.import_module("test_nightly_trusted_routing")
         cls.overflow = importlib.import_module("test_ci_overflow_pick_reads_pool")
-
-    def test_a_signing_job_whose_matrix_linux_leg_reads_a_runner_variable_first_is_named(self) -> None:
-        """Rule 4 per matrix cell: the Linux leg of a signing matrix may not pick its runner from vars.LINUX_RUNNER
-        before an ephemeral label. Read as the raw `${{ matrix.runner }}`, the leg had no variable to check."""
-        job = {"runs-on": "${{ matrix.runner }}",
-               "strategy": {"matrix": {"runner": [
-                   "macos-26", "${{ vars.LINUX_RUNNER && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"]}},
-               "steps": [{"run": "sign", "env": {"K": "${{ secrets['APPLE_CERTIFICATE_PASSWORD'] }}"}}]}
-        failures: list[str] = []
-        self.keychain.check_job("matrix-fixture.yml sign", job, failures)
-        # LINUX_RUNNER no longer resolves to an ephemeral label once the pickers are frozen, so the guard names the
-        # read as a shared-runner pick; either refusal names the leg.
-        self.assertTrue(any(f.startswith("matrix-fixture.yml sign: holds a signing secret")
-                            and "vars.LINUX_RUNNER" in f for f in failures), failures)
 
     def _control_doc(self, matrix: str, producer: dict | None = None) -> dict:
         doc = copy.deepcopy(self.routing.DOC)
@@ -389,29 +374,18 @@ class ResolverGaps(unittest.TestCase):
 
 class MatrixReadsNothingResolves(unittest.TestCase):
     """A matrix read that is not a whole `${{ matrix.KEY }}` is a value nothing resolves, never a known cell (#40784
-    review F1): `${{ matrix[inputs.axis] }}` was kept as one literal cell, so a signing job whose matrix picks
-    vars.LINUX_RUNNER failed the keychain guard written `matrix.runner` and passed written with a computed index.
-    One row per form; each also checks the dotted twin still fails, so the row is about the form alone."""
-
-    SECRET = {"run": "sign", "env": {"K": "${{ secrets['APPLE_CERTIFICATE_PASSWORD'] }}"}}
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.keychain = sys.modules[KEYCHAIN]
-
-    def _failures(self, runs_on: str, matrix: dict) -> list[str]:
-        job = {"runs-on": runs_on, "strategy": {"matrix": matrix}, "steps": [self.SECRET]}
-        failures: list[str] = []
-        self.keychain.check_job("matrix-read-fixture.yml sign", job, failures)
-        return failures
+    review F1): `${{ matrix[inputs.axis] }}` was kept as one literal cell, so every guard that reads runs-on per cell
+    saw a label the job never runs on. One row per form; each also checks the dotted twin still resolves, so the row
+    is about the form alone. The rows once also ran the keychain guard's rule that a signing job may not pick
+    vars.LINUX_RUNNER; that rule is gone (its rule 7, Leo 2026-11-19, #53754), so they assert the resolver only."""
 
     def _assert_unresolved(self, runs_on: str, key: str = "runner") -> None:
         matrix = {key: ["${{ vars.LINUX_RUNNER }}"], "axis": [key]}
-        self.assertTrue(self._failures("${{ matrix.runner }}", {"runner": matrix[key]}), "the dotted twin passes")
+        twin = {"runs-on": "${{ matrix.runner }}", "strategy": {"matrix": {"runner": matrix[key]}}}
+        self.assertIsNotNone(workflow_jobs.runs_on_cells(twin), "the dotted twin resolves nothing")
         job = {"runs-on": runs_on, "strategy": {"matrix": matrix}}
         self.assertIsNone(workflow_jobs.runs_on_cells(job), f"{runs_on} read as a known cell")
         self.assertIsNone(workflow_jobs.expand_matrix(job, runs_on))
-        self.assertTrue(self._failures(runs_on, matrix), f"{runs_on} passes the keychain guard")
 
     def test_a_computed_index(self) -> None:
         self._assert_unresolved("${{ matrix[inputs.axis] }}")
@@ -447,13 +421,12 @@ class MatrixReadsNothingResolves(unittest.TestCase):
     def test_a_matrix_reference_inside_a_string_literal(self) -> None:
         # cmux#41768 follow-up F1: expand_matrix replaced `${{ matrix.note }}` by text, also inside the outer
         # expression's string literal. The value `' }}` then closed the literal and the expression, and
-        # matrix[inputs.axis] after it read as plain text, so a signing job on vars.LINUX_RUNNER passed.
+        # matrix[inputs.axis] after it read as plain text, so the cell read as a known label.
         runs_on = "${{ '${{ matrix.note }}' && matrix[inputs.axis] }}"
         matrix = {"runner": ["${{ vars.LINUX_RUNNER }}"], "note": ["' }}"], "axis": ["runner"]}
         job = {"runs-on": runs_on, "strategy": {"matrix": matrix}}
         self.assertIsNone(workflow_jobs.expand_matrix(job, runs_on))
         self.assertIsNone(workflow_jobs.runs_on_cells(job), f"{runs_on} read as a known cell")
-        self.assertTrue(self._failures(runs_on, matrix), f"{runs_on} passes the keychain guard")
 
     def test_a_whole_matrix_reference_beside_a_literal_that_spells_one(self) -> None:
         # Negative twin: the whole `${{ matrix.runner }}` is replaced; the same text inside another expression's
@@ -485,6 +458,37 @@ class MatrixReadsNothingResolves(unittest.TestCase):
     def test_a_brace_literal_resolves_as_its_value(self) -> None:
         job = {"runs-on": "${{ vars.LINUX_RUNNER || '}}' }}"}
         self.assertEqual(workflow_jobs.runs_on_values(job), ({"}}"}, {"vars.LINUX_RUNNER"}))
+
+
+class EmbeddedMatrixReads(unittest.TestCase):
+    """A dot-form `matrix.KEY` inside a runs-on expression resolves per cell (cmux#73944's macos-matrix-vm picks
+    `matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || ...`; never_blacksmith read `vm_host_N` without
+    a cell). A literal matrix gives the cells; a fromJSON matrix whose key is only compared with literals takes those
+    literals plus MATRIX_OTHER, so the fall-through is a cell too. Any other read of such a key stays unresolved."""
+
+    def test_a_literal_matrix_read_inside_an_expression_is_one_cell_per_value(self) -> None:
+        runs_on = "${{ matrix.os == 'mac' && 'macos-26' || 'cmux-linux' }}"
+        job = {"runs-on": runs_on, "strategy": {"matrix": {"os": ["mac", "linux"]}}}
+        self.assertEqual(workflow_jobs.expand_matrix(job, runs_on),
+                         ["${{ 'mac' == 'mac' && 'macos-26' || 'cmux-linux' }}",
+                          "${{ 'linux' == 'mac' && 'macos-26' || 'cmux-linux' }}"])
+        self.assertEqual(workflow_jobs.runs_on_values(job)[0], {"macos-26", "cmux-linux"})
+
+    def test_a_fromjson_key_compared_with_literals_takes_them_and_any_other(self) -> None:
+        runs_on = "${{ matrix.i == 0 && needs.a.outputs.h0 || matrix.i == 1 && needs.a.outputs.h1 }}"
+        job = {"runs-on": runs_on, "strategy": {"matrix": {"include": "${{ fromJSON(needs.a.outputs.route) }}"}}}
+        cells = workflow_jobs.expand_matrix(job, runs_on)
+        self.assertEqual(len(cells), 3)
+        self.assertTrue(cells[0].startswith("${{ 0 == 0 && "), cells)
+        self.assertTrue(cells[1].startswith("${{ 1 == 0 && "), cells)
+        self.assertIn(workflow_jobs.MATRIX_OTHER, cells[2])
+
+    def test_a_fromjson_key_read_any_other_way_stays_unresolved(self) -> None:
+        job = {"strategy": {"matrix": {"include": "${{ fromJSON(needs.a.outputs.route) }}"}}}
+        for runs_on in ("${{ matrix.i == 0 && 'a' || format('x-{0}', matrix.i) }}", "${{ matrix.i }}",
+                        "${{ matrix.i.label == 'a' && 'a' || 'b' }}"):
+            with self.subTest(runs_on=runs_on):
+                self.assertIsNone(workflow_jobs.expand_matrix({**job, "runs-on": runs_on}, runs_on))
 
 
 HERE = __name__
@@ -556,12 +560,6 @@ FIXTURES = (
     ("SIGNING_JOBS (signing_runner)", "test_ci_signing_owned_mac", "ClassificationTests",
      "test_an_unlisted_job_reading_the_owned_pick_and_its_secrets_by_index_is_named", None),
     ("GATED_SECRET_JOBS", HERE, "KeychainListFixtures", "test_gated_secret_jobs", None),
-    ("TRUSTED_RUNNER_JOBS", "test_ci_fork_runner_routing", "ForkRunnerRoutingTests",
-     "test_a_merge_gating_job_whose_header_carries_a_comment_is_checked",
-     "test_a_listed_merge_gating_job_on_the_trusted_route_stays_green"),
-    ("RELEASE_PUBLICATION_JOBS", "test_ci_fork_runner_routing", "ForkRunnerRoutingTests",
-     "test_a_release_environment_from_a_matrix_or_an_unknown_expression_is_unclassified",
-     "test_a_listed_release_job_with_a_matrix_environment_stays_green"),
     ("APP_JOBS", "test_publish_app_token_workflow", "WorkflowTests",
      "test_a_new_release_app_job_must_be_classified",
      "test_a_listed_release_app_job_reading_the_key_by_bracket_stays_green"),
@@ -573,12 +571,6 @@ FIXTURES = (
     ("GLAEDA_EXCLUSIVE_JOBS (workflow env)", "test_ci_signing_owned_mac", "ClassificationTests",
      "test_an_unlisted_job_inheriting_a_workflow_env_secret_is_named",
      "test_a_listed_job_inheriting_a_workflow_env_secret_stays_green"),
-    ("TRUSTED_RUNNER_JOBS (name expression)", "test_ci_fork_runner_routing", "ForkRunnerRoutingTests",
-     "test_a_merge_gating_job_whose_name_is_an_expression_is_checked",
-     "test_a_merge_gating_job_named_by_an_expression_on_the_trusted_route_stays_green"),
-    ("RELEASE_PUBLICATION_JOBS (environment case)", "test_ci_fork_runner_routing", "ForkRunnerRoutingTests",
-     "test_a_release_environment_in_another_case_is_unclassified",
-     "test_a_listed_release_job_in_another_case_stays_green"),
     ("APP_JOBS (environment case)", "test_publish_app_token_workflow", "WorkflowTests",
      "test_a_release_app_job_whose_environment_differs_in_case_must_be_classified",
      "test_a_listed_release_app_job_in_another_case_stays_green"),
@@ -595,8 +587,6 @@ FIXTURES = (
      "test_release_pool_signers_need_an_invocation", None),
     ("MANAGED_KEYCHAINS (a mention is no invocation)", HERE, "KeychainListFixtures",
      "test_managed_keychains_need_an_invocation", None),
-    ("runs-on per matrix cell (keychain rule 4)", HERE, "ResolverGaps",
-     "test_a_signing_job_whose_matrix_linux_leg_reads_a_runner_variable_first_is_named", None),
     ("fromJSON literal matrix (a credentialed control)", HERE, "ResolverGaps",
      "test_a_control_whose_matrix_is_literal_json_is_checked_per_cell", None),
     ("fromJSON literal matrix (a control on the nightly pool)", HERE, "ResolverGaps",
@@ -625,8 +615,10 @@ def outcome(result: unittest.TestResult) -> str:
 
 
 class PreFixMutation(unittest.TestCase):
-    def test_there_are_thirty_one_fixtures(self) -> None:
-        self.assertEqual(len({row[3] for row in FIXTURES}), 31)
+    def test_there_are_twenty_six_fixtures(self) -> None:
+        # 31 until the fork runner routing guard's four went with it (Leo asked to remove that guard, 2026-12-08).
+        # 26 since the keychain rule 4 matrix fixture went with the rule (keychain guard rule 7, #53754).
+        self.assertEqual(len({row[3] for row in FIXTURES}), 26)
         self.assertLessEqual(set(PRE_FIX_ONLY), {row[0] for row in FIXTURES})
 
     def test_each_fixture_is_green_with_the_shared_reader(self) -> None:
@@ -659,6 +651,36 @@ class PreFixMutation(unittest.TestCase):
         inherited = workflow_jobs.inheriting({"env": {"K": "${{ secrets.S }}"}, "jobs": {"a": {"steps": []}}})
         self.assertEqual(workflow_jobs.secret_names(inherited["jobs"]["a"]), {"S"})
         self.assertEqual(PreFixReader.secret_names(inherited["jobs"]["a"]), set())
+
+
+class ExpressionTokenCacheTests(unittest.TestCase):
+    def test_repeated_expression_reuses_tokens_without_sharing_mutable_lists(self):
+        workflow_jobs._cached_token_spans.cache_clear()
+        self.addCleanup(workflow_jobs._cached_token_spans.cache_clear)
+        expression = "  format('it''s }} {0}', vars.NAME) && inputs.runner  "
+        original = workflow_jobs._token_spans(expression)
+        self.assertEqual(workflow_jobs.context_reads(expression, "vars"), ["NAME"])
+        self.assertEqual(workflow_jobs.context_reads(expression, "inputs"), ["runner"])
+        for token in original:
+            self.assertEqual(expression[token.start:token.end], token.text)
+        expected = original[:]
+        original.clear()
+        self.assertEqual(workflow_jobs._token_spans(expression), expected)
+        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().misses, 1)
+        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().hits, 3)
+        changed = expression.replace("vars.NAME", "vars.OTHER")
+        self.assertEqual(workflow_jobs.context_reads(changed, "vars"), ["OTHER"])
+        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().misses, 2)
+
+    def test_malformed_expressions_keep_raising_without_cached_verdicts(self):
+        workflow_jobs._cached_token_spans.cache_clear()
+        self.addCleanup(workflow_jobs._cached_token_spans.cache_clear)
+        for expression in ("vars.NAME + 1", "'unterminated"):
+            for _ in range(2):
+                with self.assertRaises(workflow_jobs.Unreadable):
+                    workflow_jobs.context_reads(expression, "vars")
+        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().currsize, 0)
+        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().misses, 4)
 
 
 if __name__ == "__main__":

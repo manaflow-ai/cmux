@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-05",
+  "row": "app_lines",
+  "allow": 25,
+  "why": "Markdown viewer annotations: Add to chat picks its chat (held chat, opener, the chat a person messaged last in the workspace, then anywhere, the workspace agent chat, Chief). ChatQuoteDelivery.chat(for:) and lastPromptedChat walk AppServices, AgentTabStore, workspaceAgentChat and locateTabOnAnyMachine, which live in CmuxNextApp. Net +25 after the RemoteImagePolicy move out of the App (-42).",
+  "author": "annotate pages session (claude opus)",
+  "owner": "lucas/viewer-annotations",
+  "receipt": "Review (independent subagent opus, correctness first): SHIP at 4e8db48cfd46483bd233e33e8abb158b9bb01a87",
+  "expiry": "2026-12-19",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}

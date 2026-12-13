@@ -118,22 +118,17 @@ enum NotificationHandlers {
         }
     }
 
-    /// The tabs with an unread marker, in tree order; a workspace whose kept unread count is zero is skipped unread.
-    static func unreadTabs(_ context: AppActionContext) -> [LocatedTab] {
-        context.daemon.store.workspaces.filter { $0.unreadCount > 0 }.flatMap { workspace in
-            workspace.screens.flatMap(\.panes).flatMap { pane in pane.tabs.filter(\.hasUnread).map { LocatedTab(tab: $0, pane: pane, workspace: workspace) } }
-        }
-    }
-
-    /// Runs an unread verb: `notifications::plan` names the unread tabs it acknowledges and the one it opens.
+    /// Runs an unread verb: `notifications::plan` names the unread tabs it acknowledges and the one it opens. Jump to Latest
+    /// Unread picks from the sidebar's dots past the one shown now (`DaemonStore.unreadDotPlaces`); a workspace's own mark shows it as left.
     static func run(_ verb: WindowRules.UnreadVerb, _ context: AppActionContext) throws {
-        let tabs = unreadTabs(context)
-        guard let plan = WindowRules().unreadPlan(verb, createdAt: tabs.map { $0.tab.notification?.createdAtMs }), plan.refusal == nil else {
+        let window = context.services.windows.active, places = verb != .jumpToUnread ? context.daemon.store.unreadNotificationPlaces() : context.daemon.store.unreadDotPlaces(shownTab: window?.focusedPane?.stripModel.selectedID?.rawValue, shownWorkspace: window?.state.workspaceID)
+        guard let plan = WindowRules().unreadPlan(verb, createdAt: places.map(\.createdAtMs)), plan.refusal == nil else {
             throw ActionFailure(message: MiscHandlerStrings.noUnread)
         }
-        let acknowledged = plan.acknowledge.filter(tabs.indices.contains).map { tabs[$0].tab.surface }
+        let acknowledged = plan.acknowledge.filter(places.indices.contains).compactMap { places[$0].tab?.tab.surface }
         if !acknowledged.isEmpty { try acknowledge(acknowledged, context) }
-        if let index = plan.open, tabs.indices.contains(index) { try open(tabs[index], context) }
+        guard let place = plan.open.flatMap({ places.indices.contains($0) ? places[$0] : nil }) else { return }
+        if let (pane, tab) = place.tab { try open(LocatedTab(tab: tab, pane: pane, workspace: place.workspace), context) } else if ActionRunScope.viewChangeAllowed() { context.window(showing: place.workspace.id) }
     }
 
     /// Shows the tab and opens its notification: it is read unless

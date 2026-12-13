@@ -8,8 +8,8 @@ import CmuxNextDesign
 /// - the displayed panes' views post no frame notices (``FrameNoticeHold``): a tick's commit skips AppKit's titlebar
 ///   drag-shape walk, and the Chromium fork's page tracker runs once a page, not once more for each of its ancestors;
 ///   each moved view posts once at the end;
-/// - a Chromium page joins the window's resize fence (`CEFHostView.paneResizeGestureDidChange`): the render server shows
-///   each tick with the page's frame at its new size and the main thread waits for nothing;
+/// - a Chromium page trails its pane and nothing waits for it (`CEFHostView.paneResizeGestureDidChange`): it joins the
+///   window's resize fence only when `CMUX_CEF_RESIZE_FENCE=1` turns the fence on, as a measured arm;
 /// - a terminal asks the grid its new size fits and sends it at most once a refresh (`TerminalHostView+PaneMotion`), the
 ///   newest at the end.
 ///
@@ -30,13 +30,19 @@ extension ScreenContentView {
     /// `followers`: the pane contents follow it as a divider drag (a person's resize). Off for the chrome's own motion
     /// (``contentAreaMotionBegan()``), whose contents already do what they do in a spring (`NSView.isInPaneMotion`).
     func windowLiveResizeBegan(followers: Bool = true) {
-        guard windowResizeListeners == nil, window != nil, !isHiddenOrHasHiddenAncestor, !isParkedOrHasParkedAncestor
+        guard windowResizeListeners == nil, let window, !isHiddenOrHasHiddenAncestor, !isParkedOrHasParkedAncestor
         else { return }
         // A divider drag's release still landing hands its contents over to this resize: they hear its end at the end.
         if resizeGesture != .idle { finishResizeGesture() }
         paneFrameNotices.hold(displayedHosts)
-        let listeners = followers ? displayedHosts.flatMap { $0.content.paneResizeGestureFollowers() }
+        // The window's listed followers inside the displayed panes (``PaneResizeGestureFollowers``): no other view is read.
+        var examined = 0
+        let listeners = followers ? (PaneResizeGestureFollowers.listed(in: window)?
+            .followers(under: displayedHosts.map(\.content), examined: &examined) ?? [])
             .map { PaneResizeGestureListener(view: $0) } : []
+        #if DEBUG
+        context.resizeStartExamined = examined
+        #endif
         windowResizeListeners = listeners
         for listener in listeners { listener.view?.paneResizeGestureDidChange(active: true) }
     }
