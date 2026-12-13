@@ -68,7 +68,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: mac-move-matrix-${{ github.run_id }}
+  # A dispatch keeps its own run (no measure ever waits on another); the registering pushes share one group,
+  # so a burst of them holds to one pending run (tests/test_ci_workflow_concurrency.py).
+  group: mac-move-matrix-${{ github.event_name == 'push' && github.ref || github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -80,7 +82,11 @@ jobs:
   # client, named so (cloud-move-matrix.yml).
   matrix-fleet:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     timeout-minutes: 220
     steps:
       - name: Start from a clean checkout

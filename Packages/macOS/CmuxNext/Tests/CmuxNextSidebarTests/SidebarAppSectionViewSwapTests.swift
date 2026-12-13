@@ -10,10 +10,10 @@ import Testing
 /// ("init: main: Error: expecting ';' …", "no such app") over a script that loads.
 @MainActor @Suite struct SidebarAppSectionViewSwapTests {
     private static let id = LayoutSectionID("sec_app_customize")
-    private static let section = LayoutSection(id: id, region: .top, content: .app, contribution: "local/customize#cmux.section/1")
+    private static let section = LayoutSection(id: id, title: "Customize", region: .top, content: .app, contribution: "local/customize#cmux.section/1")
 
-    private static func content(height: CGFloat = 24) -> SidebarRegionView.Content {
-        SidebarRegionView.Content(sections: [section], infos: [:], collapsed: [], look: SidebarSectionTunables.currentLook,
+    private static func content(height: CGFloat = 24, collapsed: Bool = false) -> SidebarRegionView.Content {
+        SidebarRegionView.Content(sections: [section], infos: [:], collapsed: collapsed ? [id] : [], look: .quiet,
                                   metrics: .standard, drawsLines: false, appHeights: [id: height])
     }
 
@@ -49,6 +49,69 @@ import Testing
 
         #expect(loaded.superview === region, "the band still draws the dead mount's view")
         #expect(failed.superview == nil)
+    }
+
+    @Test func aViewReturnsAfterTheProviderWasUnavailableAtTheSameHeight() {
+        let region = SidebarRegionView(region: .top)
+        let old = NSView(), recovered = NSView()
+        var current: NSView? = old
+        region.appView = { _ in current }
+        region.frame = NSRect(x: 0, y: 0, width: 240, height: 200)
+        let content = Self.content()
+        region.update(content, width: 240)
+        #expect(old.superview === region)
+
+        current = nil
+        region.update(content, width: 240)
+        #expect(old.superview == nil)
+        #expect(region.appViews[Self.id] == nil)
+
+        current = recovered
+        region.update(content, width: 240)
+        #expect(recovered.superview === region)
+        #expect(region.appViews[Self.id] === recovered)
+    }
+
+    @Test func anInitiallyUnavailableViewAppearsWithoutALayoutChange() {
+        let region = SidebarRegionView(region: .top)
+        let loaded = NSView()
+        var current: NSView?
+        region.appView = { _ in current }
+        region.frame = NSRect(x: 0, y: 0, width: 240, height: 200)
+        let content = Self.content()
+        region.update(content, width: 240)
+        #expect(region.appViews[Self.id] == nil)
+
+        current = loaded
+        region.update(content, width: 240)
+        #expect(loaded.superview === region)
+        #expect(region.appViews[Self.id] === loaded)
+    }
+
+    @Test func anUnavailableViewDoesNotForceRepeatedApply() {
+        let region = SidebarRegionView(region: .top)
+        var reads = 0
+        region.appView = { _ in reads += 1; return nil }
+        let content = Self.content()
+        region.update(content, width: 240)
+        reads = 0
+        region.update(content, width: 240)
+        #expect(reads <= 1)
+        #expect(region.appViews[Self.id] == nil)
+    }
+
+    @Test func sectionsWithoutAnAppRowDoNotQueryTheProviderOnRefresh() {
+        for content in [Self.content(height: 0), Self.content(collapsed: true)] {
+            let region = SidebarRegionView(region: .top)
+            let view = NSView()
+            var reads = 0
+            region.appView = { _ in reads += 1; return view }
+            region.update(content, width: 240)
+            reads = 0
+            region.update(content, width: 240)
+            #expect(reads == 0)
+            #expect(view.superview == nil)
+        }
     }
 
 }

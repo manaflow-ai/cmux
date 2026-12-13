@@ -44,12 +44,10 @@ CALLEE = ROOT / ".github/workflows/cmux-next-compile-preflight.yml"
 ROUTER = ROOT / ".github/workflows/pr-router.yml"
 MANIFEST = ROOT / "scripts/ci/pr_router.json"
 
-spec = importlib.util.spec_from_file_location("compile_preflight", SCRIPT)
-cp = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cp)
-router_spec = importlib.util.spec_from_file_location("pr_router", ROOT / "scripts/ci/pr_router.py")
-router = importlib.util.module_from_spec(router_spec)
-router_spec.loader.exec_module(router)
+sys.path.insert(0, os.path.dirname(str(SCRIPT)))
+import compile_preflight as cp  # by name: one module object per file (tests/test_script_module_loads.py)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/pr_router.py")))
+import pr_router as router  # by name: one module object per file (tests/test_script_module_loads.py)
 
 # NIGHTLY run 45907763450 (feat-cmux-next 0b7f5de6, after cmux#57269), the web bundle build's own lines.
 NIGHTLY_57269 = """\
@@ -517,7 +515,7 @@ class SharedWebArtifact(unittest.TestCase):
         import yaml
         steps = yaml.safe_load(CALLEE.read_text())["jobs"]["web"]["steps"]
         stage_at, stage = next((i, step) for i, step in enumerate(steps)
-                               if step.get("name") == "Stage ci-stable scripts/ci outside checkout for live-base reset")
+                               if step.get("name") == "Stage the ci-stable overlay outside the checkout for the live-base reset")
         merge_at, merge = next((i, step) for i, step in enumerate(steps)
                                if step.get("name") == "Merge the head onto the live base")
         lay_at, lay = next((i, step) for i, step in enumerate(steps)

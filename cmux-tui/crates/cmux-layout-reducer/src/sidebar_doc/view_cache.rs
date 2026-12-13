@@ -34,6 +34,9 @@ use super::view::{self, Context, Live, LiveIndex, Row, ViewRequest, WindowFilter
 pub struct Part {
     pub nodes: Vec<Node>,
     pub band_items: Vec<BandItem>,
+    /// Its band section's top-level items and groups, in document order
+    /// ([`ProjectedSection::Band`]'s `order`).
+    pub band_order: Vec<ItemId>,
     pub band_groups: Vec<Group>,
     pub items: Vec<Member>,
     pub archived: Vec<ItemId>,
@@ -45,16 +48,18 @@ impl Part {
             return Part::default();
         }
         let out = project::project_rows(doc, rows);
+        let mut band_items = Vec::new();
+        let mut band_order = Vec::new();
+        for section in out.sections {
+            if let ProjectedSection::Band { items, order, .. } = section {
+                band_items.extend(items);
+                band_order.extend(order);
+            }
+        }
         Part {
             nodes: out.machines.into_values().flatten().collect(),
-            band_items: out
-                .sections
-                .into_iter()
-                .flat_map(|section| match section {
-                    ProjectedSection::Band { items, .. } => items,
-                    ProjectedSection::Workspaces { .. } => Vec::new(),
-                })
-                .collect(),
+            band_items,
+            band_order,
             band_groups: out.band_groups,
             items: out.items,
             archived: out.archived,
@@ -512,11 +517,13 @@ impl ViewCache {
                 continue;
             }
             let mut items = Chain::default();
+            let mut order = Chain::default();
             for part in &parts {
                 items.push(&part.band_items);
+                order.push(&part.band_order);
                 out.band_groups.push(&part.band_groups);
             }
-            out.sections.push(SectionRef::Band { section, items });
+            out.sections.push(SectionRef::Band { section, items, order });
         }
         if !placed_list {
             out.sections.push(SectionRef::Workspaces { like: None });
@@ -540,6 +547,11 @@ impl<'a, T> Chain<'a, T> {
             self.0.push(slice);
         }
     }
+
+    /// No element (`push` keeps no empty slice).
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 impl<T: Serialize> Serialize for Chain<'_, T> {
@@ -559,6 +571,8 @@ enum SectionRef<'a> {
     Band {
         section: &'a Section,
         items: Chain<'a, BandItem>,
+        #[serde(skip_serializing_if = "Chain::is_empty")]
+        order: Chain<'a, ItemId>,
     },
 }
 
