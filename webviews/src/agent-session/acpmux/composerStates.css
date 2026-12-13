@@ -1518,5 +1518,5 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
 .acpmux-queued-annotations {
   grid-column: 1;
   min-width: 0;
-  padding-block: 2px;
+  padding-block: var(--grid-half-step);
 }

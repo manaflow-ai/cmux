@@ -5600,8 +5600,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => cloudInference.connect(undefined);
   }, []);
   const cloudIncluded = useCloudInference();
-  const cloudIncludedOffer = cloudPicked && cloudV2On(snapshot.catalog) ? includedOffer(cloudIncluded) : undefined;
   const cloudV2Picked = cloudPicked && cloudV2On(snapshot.catalog);
+  const cloudIncludedOffer = useMemo(
+    () => (cloudV2Picked ? includedOffer(cloudIncluded) : undefined),
+    [cloudV2Picked, cloudIncluded],
+  );
   useEffect(() => {
     if (!cloudV2Picked) return;
     // Cloud was just picked (a press): the status is asked while that press still stands. With none (a page that
@@ -5617,7 +5620,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       return;
     includedPreselectedHere.current = true;
     holdCloudAgentPick({ harness: cloudIncludedOffer.agent, model: cloudIncludedOffer.model }, { remember: false });
-  }, [includedOfferId]);
+  }, [cloudIncludedOffer]);
   /// The person picked the included model themselves and it runs in shared-data mode they have not agreed to: the
   /// consent sheet asks at the pick. (The backend's own default is not their pick: its start asks instead.)
   const includedPreselectedHere = useRef(false);
