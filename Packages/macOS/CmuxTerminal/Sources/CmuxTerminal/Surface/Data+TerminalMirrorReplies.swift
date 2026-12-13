@@ -22,15 +22,26 @@ public struct TerminalMirrorReplyFilter: Sendable {
     private static let osc: UInt8 = 0x9D
     private static let dcs: UInt8 = 0x90
     private static let apc: UInt8 = 0x9F
+    private static let stringTerminator: UInt8 = 0x9C
     private static let pasteStart = Array("200".utf8)
     private static let pasteEndMarker = Array("\u{1B}[201~".utf8)
 
     private var pending = Data()
+    private var pendingSequence: PendingSequence?
+
+    private enum PendingSequence {
+        case paste
+        case string
+    }
 
     public init() {}
 
     public var hasPendingInput: Bool {
-        !pending.isEmpty
+        !pending.isEmpty || pendingSequence != nil
+    }
+
+    public var hasStandaloneEscape: Bool {
+        pendingSequence == nil && pending.count == 1 && pending.first == Self.escape
     }
 
     /// Removes recognized emulator replies while retaining a partial sequence
@@ -42,13 +53,18 @@ public struct TerminalMirrorReplyFilter: Sendable {
 
     /// Flushes an incomplete sequence as user input when the mirror closes.
     public mutating func flush() -> Data {
-        defer { pending.removeAll(keepingCapacity: true) }
+        defer {
+            pending.removeAll(keepingCapacity: true)
+            pendingSequence = nil
+        }
+        guard pendingSequence != .string else { return Data() }
         return pending
     }
 
     /// Discards an incomplete sequence when the mirror is detached or reset.
     public mutating func discard() {
         pending.removeAll(keepingCapacity: true)
+        pendingSequence = nil
     }
 
     private mutating func consumePending() -> Data {
@@ -58,6 +74,30 @@ public struct TerminalMirrorReplyFilter: Sendable {
         var index = 0
 
         parseLoop: while index < bytes.count {
+            if let pendingSequence {
+                switch pendingSequence {
+                case .paste:
+                    guard let end = Self.pasteEnd(bytes, from: index) else {
+                        let keep = Self.pasteSuffixLength(bytes, from: index)
+                        let outputEnd = bytes.count - keep
+                        output.append(contentsOf: bytes[index..<outputEnd])
+                        index = outputEnd
+                        break parseLoop
+                    }
+                    output.append(contentsOf: bytes[index..<end])
+                    index = end
+                    self.pendingSequence = nil
+                case .string:
+                    guard let end = Self.stringEnd(bytes, from: index) else {
+                        index = bytes.last == Self.escape ? max(index, bytes.count - 1) : bytes.count
+                        break parseLoop
+                    }
+                    index = end
+                    self.pendingSequence = nil
+                }
+                continue
+            }
+
             if let utf8Length = Self.utf8SequenceLength(for: bytes[index]) {
                 guard index + utf8Length <= bytes.count else { break }
                 let sequenceEnd = index + utf8Length
@@ -80,29 +120,61 @@ public struct TerminalMirrorReplyFilter: Sendable {
                 guard index + 1 < bytes.count else { break }
                 switch bytes[index + 1] {
                 case UInt8(ascii: "["):
+                    if let end = Self.pasteStartEnd(bytes, from: index + 2) {
+                        output.append(contentsOf: bytes[index..<end])
+                        index = end
+                        pendingSequence = .paste
+                        continue
+                    }
                     guard let end = Self.consumeCSI(bytes, from: index + 2, output: &output, start: index) else {
                         break parseLoop
                     }
                     index = end
                 case UInt8(ascii: "]"), UInt8(ascii: "P"), UInt8(ascii: "_"):
-                    guard let end = Self.consumeString(bytes, from: index + 2, output: &output, start: index, introducer: bytes[index + 1]) else {
+                    let bodyStart = index + 2
+                    if Self.stringKind(bytes, from: bodyStart, introducer: bytes[index + 1]) != nil {
+                        guard let end = Self.stringEnd(bytes, from: bodyStart) else {
+                            pendingSequence = .string
+                            index = bodyStart
+                            continue
+                        }
+                        index = end
+                    } else if Self.couldBeStringKind(bytes, from: bodyStart, introducer: bytes[index + 1]) {
                         break parseLoop
+                    } else {
+                        output.append(bytes[index])
+                        index += 1
                     }
-                    index = end
                 default:
                     output.append(bytes[index])
                     index += 1
                 }
             } else if bytes[index] == Self.csi {
+                if let end = Self.pasteStartEnd(bytes, from: index + 1) {
+                    output.append(contentsOf: bytes[index..<end])
+                    index = end
+                    pendingSequence = .paste
+                    continue
+                }
                 guard let end = Self.consumeCSI(bytes, from: index + 1, output: &output, start: index) else {
                     break
                 }
                 index = end
             } else {
-                guard let end = Self.consumeString(bytes, from: index + 1, output: &output, start: index, introducer: bytes[index]) else {
+                let bodyStart = index + 1
+                if Self.stringKind(bytes, from: bodyStart, introducer: bytes[index]) != nil {
+                    guard let end = Self.stringEnd(bytes, from: bodyStart) else {
+                        pendingSequence = .string
+                        index = bodyStart
+                        continue
+                    }
+                    index = end
+                } else if Self.couldBeStringKind(bytes, from: bodyStart, introducer: bytes[index]) {
                     break
+                } else {
+                    output.append(bytes[index])
+                    index += 1
                 }
-                index = end
             }
         }
 
@@ -114,33 +186,10 @@ public struct TerminalMirrorReplyFilter: Sendable {
         guard let final = csiFinalIndex(bytes, from: bodyStart) else {
             return nil
         }
-        if bytes[bodyStart..<final].elementsEqual(pasteStart), bytes[final] == UInt8(ascii: "~") {
-            guard let end = pasteEnd(bytes, from: final + 1) else { return nil }
-            output.append(contentsOf: bytes[start..<end])
-            return end
-        }
         if !isReplyCSI(final: bytes[final], body: bytes[bodyStart..<final]) {
             output.append(contentsOf: bytes[start...final])
         }
         return final + 1
-    }
-
-    private static func consumeString(
-        _ bytes: [UInt8],
-        from bodyStart: Int,
-        output: inout Data,
-        start: Int,
-        introducer: UInt8
-    ) -> Int? {
-        guard stringKind(bytes, from: bodyStart, introducer: introducer) != nil else {
-            guard couldBeStringKind(bytes, from: bodyStart, introducer: introducer) else {
-                output.append(bytes[start])
-                return start + 1
-            }
-            return nil
-        }
-        guard let end = stringEnd(bytes, from: bodyStart) else { return nil }
-        return end
     }
 
     private enum StringKind {
@@ -257,12 +306,31 @@ public struct TerminalMirrorReplyFilter: Sendable {
         var cursor = start
         while cursor < bytes.count {
             if bytes[cursor] == 0x07 { return cursor + 1 }
+            if bytes[cursor] == Self.stringTerminator { return cursor + 1 }
             if bytes[cursor] == Self.escape, cursor + 1 < bytes.count, bytes[cursor + 1] == UInt8(ascii: "\\") {
                 return cursor + 2
             }
             cursor += 1
         }
         return nil
+    }
+
+    private static func pasteStartEnd(_ bytes: [UInt8], from start: Int) -> Int? {
+        guard let final = csiFinalIndex(bytes, from: start), bytes[final] == UInt8(ascii: "~") else {
+            return nil
+        }
+        guard bytes[start..<final].elementsEqual(pasteStart) else { return nil }
+        return final + 1
+    }
+
+    private static func pasteSuffixLength(_ bytes: [UInt8], from start: Int) -> Int {
+        let available = bytes.count - start
+        for length in stride(from: min(available, pasteEndMarker.count - 1), through: 1, by: -1) {
+            if bytes[(bytes.count - length)..<bytes.count].elementsEqual(pasteEndMarker[..<length]) {
+                return length
+            }
+        }
+        return 0
     }
 }
 
