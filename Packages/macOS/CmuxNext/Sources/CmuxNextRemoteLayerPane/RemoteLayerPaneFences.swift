@@ -251,6 +251,14 @@ final class RemoteLayerPaneFences {
 final class RemoteLayerPaneResizing {
     /// Off only for a comparison (`debug.remote_layer {op: "resize"}` in DEV builds): new sizes go without fences.
     var inStep = true
+    /// A window live resize (the person dragging the window's edge) goes without fences: each of the window's frames
+    /// would wait for every helper pane's commit, the slowest of them: with eight panes (and no frame nudges) the drag
+    /// missed 31% of its frames with fences, 16% without, 7% with the helpers stopped (2026-12-13, cmux21). A
+    /// helper's picture then follows the pane's size by a frame, its top left in place, the canvas's background beyond
+    /// it. True only for a comparison (`debug.remote_layer {op: "resize", live_fences}` in DEV builds).
+    var fencesInLiveResize = false
+    /// New sizes sent without a fence because the window was in a live resize (`remoteLayer.state`).
+    private(set) var liveResizeSizes = 0
     private var answers = RemoteLayerFenceAnswers()
     private var fences: RemoteLayerPaneFences?
     private let clock: any Clock<Duration>
@@ -281,10 +289,21 @@ final class RemoteLayerPaneResizing {
     /// (`debug.remote_layer {op: "resize", budget_ms}` in DEV builds, to compare).
     var budget: Duration?
 
+    /// Whether a new size goes with a fence, when the pane's window is in a live resize (`liveResize`) or not.
+    func sendsFences(liveResize: Bool) -> Bool {
+        inStep && (!liveResize || fencesInLiveResize)
+    }
+
     /// The fence for a new pane size, made from `source` (the pane's window context), for the helper to draw by
-    /// `deadline` (``RemoteLayerPaneFences/vsyncDeadline(now:last:period:)``); nil when it goes without one.
-    func fence(from source: @autoclosure () -> (any RemoteLayerFenceSource)?, deadline: UInt64) -> UInt64? {
-        guard inStep, let fences, let source = source() else { return nil }
+    /// `deadline` (``RemoteLayerPaneFences/vsyncDeadline(now:last:period:)``); nil when it goes without one, as in a
+    /// live resize of the window (`liveResize`).
+    func fence(from source: @autoclosure () -> (any RemoteLayerFenceSource)?, deadline: UInt64, liveResize: Bool = false) -> UInt64? {
+        guard let fences else { return nil }
+        guard sendsFences(liveResize: liveResize) else {
+            if inStep { liveResizeSizes += 1 }
+            return nil
+        }
+        guard let source = source() else { return nil }
         var deadline = deadline
         if let budget {
             let (seconds, attoseconds) = budget.components
@@ -311,6 +330,7 @@ final class RemoteLayerPaneResizing {
         return ["fences": fences != nil, "fences_sent": Int(truncatingIfNeeded: fences?.sent ?? 0),
                 "fences_answered": Int(truncatingIfNeeded: answers.latest), "fences_carried": fences?.carried ?? 0,
                 "fences_released": answers.released, "fence_missed": fences?.missed != nil, "resizes_in_step": inStep,
+                "fences_in_live_resize": fencesInLiveResize, "live_resize_sizes": liveResizeSizes,
                 // 0: the screen's next vsync.
                 "fence_budget_ms": budget.map { Double($0.components.seconds) * 1000 + Double($0.components.attoseconds) / 1e15 } ?? 0,
                 "helper_lag_ms": ["p50": percentile(0.5), "p95": percentile(0.95), "max": percentile(1), "count": lag.count]]

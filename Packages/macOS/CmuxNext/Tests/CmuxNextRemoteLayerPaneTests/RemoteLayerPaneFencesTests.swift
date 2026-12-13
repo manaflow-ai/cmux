@@ -50,11 +50,36 @@ struct RemoteLayerPaneFencesTests {
         return (inbox, try #require(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid())))
     }
 
+    /// A live resize of the window sends no fence: each of the window's frames would wait for the slowest of its
+    /// helpers (eight panes missed 31% of the drag's frames with fences, 16% without, 2026-12-13). A split moved does.
+    @Test func aLiveResizeOfTheWindowGoesWithoutFences() throws {
+        let (inbox, _) = try Self.helperEnd()
+        let resizing = RemoteLayerPaneResizing(clock: ManualClock())
+        _ = resizing.started()
+        resizing.ready(fenceInbox: inbox.name, peer: getpid())
+        let context = StandInContext()
+        #expect(resizing.fence(from: context, deadline: Self.deadline(), liveResize: true) == nil)
+        #expect(resizing.fence(from: context, deadline: Self.deadline(), liveResize: true) == nil)
+        #expect(context.made.isEmpty)  // no fence port, so nothing holds the window's commit
+        #expect(resizing.liveResizeSizes == 2)
+        #expect(resizing.report["fences_sent"] as? Int == 0)
+        #expect(resizing.fence(from: context, deadline: Self.deadline(), liveResize: false) == 1)  // a split moved
+        #expect(context.made.count == 1)
+        resizing.fencesInLiveResize = true  // the DEV comparison
+        #expect(resizing.fence(from: context, deadline: Self.deadline(), liveResize: true) == 2)
+        resizing.inStep = false
+        #expect(!resizing.sendsFences(liveResize: false))
+        #expect(resizing.fence(from: context, deadline: Self.deadline(), liveResize: false) == nil)
+        #expect(resizing.liveResizeSizes == 2)
+        resizing.end()
+        _ = inbox
+    }
+
     @Test func everyNewSizeGetsAFenceAtOnceWithoutWaitingForTheHelper() throws {
         let (inbox, outbox) = try Self.helperEnd()
         let fences = RemoteLayerPaneFences(sink: outbox, answers: RemoteLayerFenceAnswers(), clock: ManualClock())
         let context = StandInContext()
-        // Three frames of a live resize before the helper draws once: cmux sends each its fence and never blocks.
+        // Three frames of a resize before the helper draws once: cmux sends each its fence and never blocks.
         #expect(fences.fence(from: context, deadline: Self.deadline()) == 1)
         #expect(fences.fence(from: context, deadline: Self.deadline()) == 2)
         #expect(fences.fence(from: context, deadline: Self.deadline()) == 3)

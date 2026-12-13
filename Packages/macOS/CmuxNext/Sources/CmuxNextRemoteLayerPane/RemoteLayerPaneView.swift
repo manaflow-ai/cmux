@@ -238,7 +238,8 @@ public final class RemoteLayerPaneView: NSView {
         let screen = window?.screen
         let deadline = RemoteLayerPaneFences.vsyncDeadline(now: DispatchTime.now().uptimeNanoseconds, last: screen?.lastDisplayUpdateTimestamp ?? 0,
                                                            period: screen?.displayUpdateGranularity ?? 0)
-        session?.sendGeometry(geometry, sizeChanged: sizeChanged, deadline: deadline, fenceSource: RemoteLayerCoreAnimationContext(layer: root))
+        session?.sendGeometry(geometry, sizeChanged: sizeChanged, deadline: deadline, liveResize: inLiveResize,
+                              fenceSource: RemoteLayerCoreAnimationContext(layer: root))
     }
 
     func reportActivation() {

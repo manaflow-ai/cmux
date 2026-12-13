@@ -123,8 +123,8 @@ public final class RemoteLayerPanes {
 
     #if DEBUG
     /// `debug.remote_layer {tab?, op}`: `kill`, `stop`, `cont`, `start`, `ax`, `press {id}`, `input {event, ...}`,
-    /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, pin_top, budget_ms, frame_waits}`. The reply is the
-    /// tab's state with the pane's `screen_rect`.
+    /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, live_fences, pin_top, budget_ms, frame_waits}`. The
+    /// reply is the tab's state with the pane's `screen_rect`.
     public func debug(_ params: [String: Any]) -> [String: Any] {
         guard let session = (params["tab"] as? String).flatMap({ sessions[$0] }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
             return ["error": "pass tab (one of \(sessions.keys.sorted()))"]
@@ -148,6 +148,8 @@ public final class RemoteLayerPanes {
         case "resize":
             // Each part of resizing in step on or off, to compare them on screen.
             if let fences = params["fences"] as? Bool { session.resizing.inStep = fences }
+            // true: a live resize of the window fences each new size too, as a split moved does.
+            if let fences = params["live_fences"] as? Bool { session.resizing.fencesInLiveResize = fences }
             if let top = params["pin_top"] as? Bool { session.view.pinsPictureTop = top }
             // false: a `frame` in a live resize steps at once, as outside one.
             if let waits = params["frame_waits"] as? Bool { session.view.frameNudge.waitsInLiveResize = waits }

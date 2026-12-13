@@ -195,6 +195,10 @@ fence never makes cmux's frame late:
   too). cmux then sends no fence until the helper has answered it and the pane's size has held still for 300 ms.
 - A helper without `fenceInbox`, with a name that is not its own (step 1), or one that cannot check a name in (a
   sandboxed app), gets no fences. cmux then keeps its picture's top-left corner in place while it catches up.
+- cmux sends no fences while its window is in a live resize (the person dragging the window's edge): each of the
+  window's frames would wait for every helper pane in it, the slowest of them, and with eight panes the drag missed
+  about twice the frames. Your picture then follows the pane's size by a frame, its top-left corner in place. A split
+  moved and the window's other resizes keep fences.
 
 While cmux resizes the pane, the SDK puts the helper's window in AppKit's live resize: every view gets
 `viewWillStartLiveResize`, reads `inLiveResize` true, and gets `viewDidEndLiveResize` once the size has held still for
