@@ -17,6 +17,13 @@ inputs:
 runs:
   using: composite
   steps:
+    # A sparse `filter: blob:none` checkout leaves the root .gitignore unfetched; Cargo's package walk then
+    # fails "Failed to update the excludes stack" on every fresh checkout (sparse-gitignore-blobs.sh says why).
+    - name: Fetch the .gitignore blobs a sparse checkout skipped
+      shell: bash
+      continue-on-error: true
+      run: bash "$GITHUB_ACTION_PATH/sparse-gitignore-blobs.sh" "$GITHUB_ACTION_PATH/../../.."
+
     # A Freestyle runner reads static.rust-lang.org and sh.rustup.rs at about 0.3-1 MB/s: this step took 522 s
     # (p50) and 1,357 s (p90) over 24 h on 2026-11-23. The pinned toolchain and rustup come from the CI cache
     # bucket instead (scripts/ci/toolchain-r2.sh); the install below then finds it installed. A miss, or any
