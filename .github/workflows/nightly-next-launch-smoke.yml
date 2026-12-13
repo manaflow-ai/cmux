@@ -38,6 +38,7 @@ name: nightly-next launch smoke
 # tooling from feat-cmux-next (a pull request into feat-cmux-next, from its own
 # head). A pull request's run smokes the newest Nightly feed build and never rolls back
 # or files.
+# This scheduled copy is mirrored to main by #81870 because GitHub runs schedules from the default branch.
 on:
   schedule:
     - cron: "1,11,21,31,41,51 * * * *"
