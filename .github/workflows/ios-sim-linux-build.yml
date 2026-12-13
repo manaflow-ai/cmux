@@ -351,10 +351,15 @@ jobs:
           sparse-checkout: |
             cmux-next-ios/verify/screen-parity
             .gitmodules
+            .github/actions/ci-infra-stable
             .github/actions/fleet-client
             /scripts/ci/fleet_client_fetch.py
             scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       # shots.sh fleet runs the client; the packed slot's pool machine has none installed (see build-fleet).
       - uses: ./.github/actions/fleet-client
         with:

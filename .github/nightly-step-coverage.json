@@ -2142,6 +2142,9 @@
         "Build nightly app (Release)": {
           "nightly_only": "xcodebuild Release of the cmux scheme with the CMUX_NEXT_REQUIRE_* helpers and both architectures on a Mac; PR CI covers parts of it in cmux-next.yml release-compile (CmuxNextApp Release) and cmux-scheme-compile (cmux scheme, Debug)"
         },
+        "Hold the whole Mac before any credential": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
+        },
         "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
           "plumbing": true,
           "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
@@ -2151,9 +2154,6 @@
         },
         "Restore the published iPhone host": {
           "plumbing": true
-        },
-        "Hold the whole Mac before any credential": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
         }
       },
       "nightly-next-build": {
