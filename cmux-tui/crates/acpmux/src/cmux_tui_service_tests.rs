@@ -165,6 +165,25 @@ async fn a_plain_pipe_lives_through_its_far_daemon_swapping() {
     serving.abort();
 }
 
+/// A broker call in flight lives through the broker host's acpmux updating: this daemon holds
+/// it, as it holds a plain pipe. Before, a broker pipe was plain and every update of the broker
+/// host (a carrier owner every Mac dials) cut every call in flight.
+#[test]
+fn a_broker_pipe_is_held_here() {
+    let broker = json!({"service": crate::hub_carrier::LANE_GH_BROKER_SERVICE});
+    let ping = b"{\"op\":\"ping\"}\n";
+    let (_, held) = pipe_service(&broker, 0, ping);
+    assert!(held, "a broker call is not held across the broker host's update");
+    let push = b"{\"op\":\"call\",\"tool\":\"push\"}\n";
+    let (service, held) = pipe_service(&broker, 0, push);
+    assert!(held, "a bulk broker call is not held across the broker host's update");
+    assert_eq!(
+        crate::hub_carrier::CircuitLane::of(service),
+        crate::hub_carrier::CircuitLane::Bulk,
+        "a held bulk broker call rides the cheap circuit"
+    );
+}
+
 fn consent(required: bool, control: &str) -> Value {
     json!({"consentRequired": required, "consent": {"screen": "none", "control": control}})
 }
