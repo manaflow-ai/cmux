@@ -72,6 +72,16 @@ def runtime_key_version(identifier: str):
     return (version_key({"version": tail[4:].replace("-", ".")}) + (0,))[:2]
 
 
+def supported_types(runtime) -> set[str]:
+    return {device["identifier"] for device in runtime.get("supportedDeviceTypes", []) if device.get("identifier")}
+
+
+def is_variant(runtime) -> bool:
+    """A device-specific runtime build, like iOS-27-2-iPhone19-4: same version, runs only its own devices."""
+    tail = str(runtime.get("identifier", "")).rsplit(".", 1)[-1]
+    return not re.fullmatch(r"iOS(-\d+)+", tail)
+
+
 def simctl(*args: str) -> str:
     return subprocess.check_output(["xcrun", "simctl", *args], text=True).strip()
 
@@ -199,11 +209,17 @@ def main() -> None:
                 if candidate.get("version") == requested_version
                 or candidate.get("version", "").startswith(requested_version + ".")
             ]
-        runtime = max(runtimes, key=version_key, default=None)
+        # A runtime that lists its device types must run one of this family. Xcode can also ship a
+        # device-specific variant (iOS-27-2-iPhone19-4) at the same version as the general runtime: it runs only
+        # its own devices, so the general one wins a tie.
+        family_types = {device_type["identifier"] for device_type in device_types}
+        runtimes = [candidate for candidate in runtimes
+                    if not supported_types(candidate) or supported_types(candidate) & family_types]
+        runtime = max(runtimes, key=lambda candidate: (version_key(candidate), not is_variant(candidate)),
+                      default=None)
+        if runtime and supported_types(runtime):
+            device_types = [device for device in device_types if device["identifier"] in supported_types(runtime)]
         if requested_version and runtime:
-            supported = {device["identifier"] for device in runtime.get("supportedDeviceTypes", [])}
-            if supported:
-                device_types = [device for device in device_types if device["identifier"] in supported]
             # These devices also run on iOS 17; newer hardware may not.
             preferred = (
                 ["iPad Pro (11-inch) (4th generation)"]
