@@ -314,61 +314,8 @@ jobs:
         shell: bash
         env:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: |
-          set -euo pipefail
-          work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-local.XXXXXXXX") || exit 0
-          trap 'rm -rf "$work"' EXIT
-          find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune > "$work/checkouts" 2>/dev/null || exit 0
-          [ -s "$work/checkouts" ] || { echo "cmux-infra local overlay: no scripts/ci checkout yet"; exit 0; }
-          src="" sha="" how="" pin="${CI_INFRA_PIN:-}"
-          if [[ -n "$pin" && ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::warning::vars.CI_INFRA_PIN is not a full commit sha: this job runs its in-tree scripts/ci"; exit 0
-          fi
-          cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra"
-          m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
-          if [[ "$pin" =~ ^[0-9a-f]{40}$ ]]; then
-            if [ -f "$cache/$pin/.complete" ] && [ -d "$cache/$pin/scripts/ci" ]; then
-              src="$cache/$pin/scripts/ci"; sha=$(cat "$cache/$pin/.cmux-infra-sha" 2>/dev/null || true); how="local tool-cache (pin)"
-            fi
-          else
-            for base in "${CMUX_INFRA_LOCAL_DIR:-/Users/cmux/.local/share/cmux-infra/current}" /Users/Shared/cmux-build-fleet/cmux-infra/current; do
-              for sub in cmux/scripts/ci scripts/ci; do
-                if [ -d "$base/$sub" ]; then
-                  src="$base/$sub"; sha=$(cat "$base/.cmux-infra-sha" 2>/dev/null || true); how="host install ($base)"; break 2
-                fi
-              done
-            done
-          fi
-          if [ -z "$src" ]; then
-            ref=refs/heads/ci-infra/stable; [[ "$pin" =~ ^[0-9a-f]{40}$ ]] && ref=$pin
-            if [ -d "$m" ] && git --git-dir="$m" cat-file -e "${ref}^{tree}" 2>/dev/null; then
-              mkdir -p "$work/mirror"
-              if git --git-dir="$m" archive "$ref" scripts/ci 2>/dev/null | tar -x -C "$work/mirror" && [ -d "$work/mirror/scripts/ci" ]; then
-                src="$work/mirror/scripts/ci"; sha=$(git --git-dir="$m" show "$ref:.cmux-infra-sha" 2>/dev/null | tr -d '[:space:]' || true); how="local git mirror"
-              fi
-            fi
-          fi
-          if [ -z "$src" ] && [ -z "$pin" ] && [ -d "$cache" ]; then
-            best=""
-            for entry in "$cache"/*; do
-              name="${entry##*/}"
-              [[ "$name" =~ ^[0-9a-f]{40}$ ]] && [ -f "$entry/.complete" ] && [ -d "$entry/scripts/ci" ] || continue
-              if [ -z "$best" ] || [ "$entry/.complete" -nt "$best/.complete" ]; then best="$entry"; fi
-            done
-            if [ -n "$best" ]; then
-              src="$best/scripts/ci"; sha=$(cat "$best/.cmux-infra-sha" 2>/dev/null || true); how="local tool-cache"
-            fi
-          fi
-          [ -n "$src" ] || { echo "cmux-infra local overlay: no local copy present; using in-tree scripts/ci (zero network)"; exit 0; }
-          n=0
-          while IFS= read -r d; do
-            hit=""
-            for f in "$d"/*; do [ -e "$src/${f##*/}" ] && { hit=1; break; }; done
-            [ -n "$hit" ] || continue
-            cp -R "$src/." "$d/" && n=$((n + 1)) || true
-          done < "$work/checkouts"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
-          echo "cmux-infra local overlay (${sha:+${sha:0:12}, }$how, zero network): laid over $n checkout(s)"
+        run: bash -e scripts/ci/nightly-steps/use-local-cmux-infra.sh
+
       - name: Every routing label has an online runner
         id: census
         if: github.repository == 'manaflow-ai/cmux'
@@ -387,6 +334,8 @@ jobs:
   nightly-handoff-gate:
     permissions: {}
     # Why: 2026-12-11-rc-no-cancel-zero-network-early-gates.md
+    # A post-publish, promotion or restore dispatch publishes nothing classic: the gate is skipped with decide.
+    if: *nightly-decision
     uses: ./.github/workflows/nightly-classic-handoff.yml
     with:
       runner_label: *nightly-control-runner
@@ -1435,6 +1384,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
+          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
           ROUTE_TOKEN: ${{ steps.rc-route-token.outputs.token }}
         run: python3 .publish-tooling/scripts/ci/nightly_build_runner.py rc-xl
 
@@ -2128,18 +2078,6 @@ jobs:
         if: *same-if-26
         run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh join
 
-      # Why: 2026-11-26-build-nightly-app-7.md
-      - name: Stop when the run can no longer publish (before the compile)
-        if: *same-if-1
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: &check-publish-peers |
-          # An older resolved build_sha may predate the check: fail open.
-          check=scripts/ci/stop_if_publish_doomed.py
-          if [ ! -f "$check" ]; then echo "::notice::$check is not at this build_sha; carrying on"; exit 0; fi
-          read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
-          python3 "$check" "${peers[@]}"
-
       # Why: 2026-12-09-golden-shadow-read-token.md
       - name: Take a CI pool token over the routing App (golden-shadow-token)
         id: golden-shadow-token-pool
@@ -2168,6 +2106,18 @@ jobs:
           POOL: ${{ steps.golden-shadow-token-pool.outputs.token }}
           MINT: ${{ steps.golden-shadow-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+
+      # Why: 2026-11-26-build-nightly-app-7.md
+      - name: Stop when the run can no longer publish (before the compile)
+        if: *same-if-1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: &check-publish-peers |
+          # An older resolved build_sha may predate the check: fail open.
+          check=scripts/ci/stop_if_publish_doomed.py
+          if [ ! -f "$check" ]; then echo "::notice::$check is not at this build_sha; carrying on"; exit 0; fi
+          read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
+          python3 "$check" "${peers[@]}"
 
       - name: Build nightly app (Release)
         if: *same-if-1
@@ -2215,7 +2165,7 @@ jobs:
           key: ${{ steps.chief-cache-key.outputs.save_key }}
 
       - &mobile-host-save
-        name: Publish the iPhone host for unchanged inputs
+        name: Cache the iPhone host for unchanged inputs
         if: steps.mobile-host-key.outputs.key != '' && steps.mobile-host-cache.outputs.cache-hit != 'true' && hashFiles('.nightly-mobile-host/manifest.json') != '' && github.event_name == 'push' && (github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')) && !env.LEFT_SLOT
         continue-on-error: true
         uses: *a-cache-save
@@ -4126,6 +4076,10 @@ jobs:
       - *select-xcode
       - *select-xcode-sdk
 
+      # A persistent Mac keeps the workspace between jobs: start both download directories empty, so a file an
+      # earlier job left there is never verified or published as this run's.
+      - name: Empty the signed app and daemon asset download directories
+        run: rm -rf signed-app-handoff remote-daemon-assets
       - name: Download signed app (parallel ranges)
         id: fetch-signed-app
         continue-on-error: true
@@ -4259,6 +4213,10 @@ jobs:
       - *select-xcode
       - *select-xcode-sdk
       # Why: 2026-11-26-verify-final-dmg-nightly-download-final-dmg-parallel-ranges.md
+      # A persistent Mac keeps the workspace between jobs: start the DMG download directory empty, so a DMG an
+      # earlier job left there is never verified or handed on as this run's.
+      - name: Empty the final DMG download directory
+        run: rm -rf final-dmg
       - name: Download final DMG (parallel ranges)
         id: fetch-final-dmg
         if: &shared-if-12 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'
@@ -5401,13 +5359,13 @@ jobs:
         if: needs.decide.outputs.manual_source_admission == 'true' && steps.source.outputs.source == 'own'
         env:
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
-          EXPECTED_BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          OWN_BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
           set -euo pipefail
-          test "$BUILD_SHA" = "$EXPECTED_BUILD_SHA"
+          test "$BUILD_SHA" = "$OWN_BUILD_SHA"
           python3 .publish-tooling/scripts/ci/nightly_next_signer_admission.py acquire --public-owner-status --wait-seconds 0
 
       # Why: 2026-11-26-publish-nightly-checkout-publish-ref-2.md
@@ -7605,15 +7563,6 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-tag-outcome.sh
       - *x101
       - *release-the-nightly-next-publi
-      - name: "Shadow: compare the fresh unsigned manifest with the golden Release compile"
-        if: steps.upload_next_appcasts.outputs.feed_written == 'true' && steps.golden-shadow-capture.outputs.manifest != '' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_SHA: ${{ steps.source.outputs.build_sha }}
-          SHADOW_FRESH_MANIFEST: ${{ steps.golden-shadow-capture.outputs.manifest }}
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh"
       # Why: 2026-11-27-variant-from-r2.md
       - name: Upload nightly variant artifacts
         if: ${{ !env.LEFT_SLOT }}
@@ -7665,6 +7614,15 @@ jobs:
           TIP_SHA: *same-tip-sha-12
           REPOSITORY: ${{ github.repository }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/newer-push-waiting.sh"
+      - name: "Shadow: compare the fresh unsigned manifest with the golden Release compile"
+        if: steps.upload_next_appcasts.outputs.feed_written == 'true' && steps.golden-shadow-capture.outputs.manifest != '' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_SHA: ${{ steps.source.outputs.build_sha }}
+          SHADOW_FRESH_MANIFEST: ${{ steps.golden-shadow-capture.outputs.manifest }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh"
       # Why: refuse-stray-processes-before-the-notary-key.md
       - name: Refuse stray processes before the notary key
         id: one-pkg-fence
@@ -7703,8 +7661,9 @@ jobs:
         run: python3 "$PUBLISH_TOOLING/ci/nightly_next_signer_admission.py" release --job-id "$SIGNER_JOB_ID"
       # Why: 2026-12-13-nightly-next-one-l7710.md
       # Why: 2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md
+      # Why: 2026-12-13-bundle-size-report-runs-on-a-busy-train.md
       - name: Bundle size budget
-        if: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
+        if: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT }}
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -8034,6 +7993,9 @@ jobs:
     continue-on-error: true
     runs-on: *need-secret-runner
     timeout-minutes: 50
+    # The pool tokens stay behind the routing environment, as this file's other routing jobs keep them
+    # (tests/test_supplychain_security.py).
+    environment: *routing-agent-environment
     permissions:
       actions: read
       contents: read
@@ -8513,7 +8475,7 @@ jobs:
 
   nightly-shipping-summary:
     needs: [decide, runner-preflight, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, nightly-next-build, nightly-next-one, publish-nightly]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.nightly_next_post_publish == '' }}
     runs-on: *nightly-control-runner
     timeout-minutes: 5
     permissions: {}
@@ -9252,6 +9214,9 @@ jobs:
     # Why: 2026-11-26-report-nightly-failure-3.md
     runs-on: *shared-runs-on-1
     timeout-minutes: 55
+    # The cmux-bot App key stays behind the routing environment, as this file's other routing jobs keep it
+    # (tests/test_supplychain_security.py).
+    environment: *routing-agent-environment
     permissions:
       contents: read
       issues: write

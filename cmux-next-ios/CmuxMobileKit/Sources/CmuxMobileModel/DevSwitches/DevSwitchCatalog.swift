@@ -56,6 +56,7 @@ extension DevSwitches {
         .onboardingPermissions,
         .paletteStyle,
         .workspacesKnob,
+        .conversationKnob,
         .tabsPageMenu,
         .chatJumpTop,
         .debugCaretTrace,
