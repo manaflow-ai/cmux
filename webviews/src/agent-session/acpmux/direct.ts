@@ -9073,22 +9073,25 @@ export class AcpmuxDirectClient {
     const extraSteers = new Set<string>();
     for (const head of left.prompts) if (head.steer && head.promptId) extraSteers.add(head.promptId);
     let list = mergeWithoutDuplicateSteers(base, left.prompts, extraSteers, from, Infinity);
-    // When no prompt index is available, the retained newer tail still stands for every prompt
-    // left above the window. Keep that omitted prefix as count-only rail geometry.
-    if (left.promptTotal > list.length) {
-      const omitted = left.promptTotal - list.length;
-      let others = left.omittedOthers;
-      if (index && list.length > left.prompts.length) {
-        const indexedOthers = list.length - PromptHeads.persons(list).length;
-        others += left.prompts.filter((head) => head.others).length - indexedOthers;
-      }
-      list = PromptHeads.withPrefix(list, omitted, Math.max(0, Math.min(omitted, others)));
-    }
     const heldSteers = this.rows.heldSteerPromptIds();
+    let retained = left.prompts;
     if (heldSteers.size > 0 || this.withdrawnSteerIds.size > 0) {
       const omitIds = new Set<string>(this.withdrawnSteerIds);
       for (const pid of heldSteers.keys()) omitIds.add(pid);
       list = omitPromptIds(list, omitIds);
+      retained = retained.filter((head) => !head.promptId || !omitIds.has(head.promptId));
+    }
+    // When no prompt index is available, the retained newer tail still stands for every prompt
+    // left above the window. Keep that omitted prefix as count-only rail geometry.
+    const indexed = list.length - retained.length;
+    const omitted = left.promptTotal - left.prompts.length - indexed;
+    if (omitted > 0) {
+      let others = left.omittedOthers;
+      if (indexed > 0) {
+        const indexedOthers = list.length - PromptHeads.persons(list).length;
+        others += retained.filter((head) => head.others).length - indexedOthers;
+      }
+      list = PromptHeads.withPrefix(list, omitted, Math.max(0, Math.min(omitted, others)));
     }
     this.laterShown = {
       left,
