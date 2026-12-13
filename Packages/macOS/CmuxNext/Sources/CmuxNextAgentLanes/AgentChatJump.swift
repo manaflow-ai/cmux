@@ -1,4 +1,4 @@
-import CmuxNextAgentActivity
+package import CmuxNextAgentActivity
 
 /// Where picking a lane in the sidebar's Priority view puts its chat. It is a
 /// value so the choice can be read without the app's services.
