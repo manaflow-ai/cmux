@@ -2381,7 +2381,7 @@ jobs:
               while IFS=$'\t' read -r job conclusion failures failed build_step failed_name; do
                 if [[ "$conclusion" == failure && ( "$failures" == 0 || ( "$failed" -ge 0 && "$build_step" -gt 0 && "$failed" -lt "$build_step" ) ) ]]; then
                   # COLD_DARWIN_REROUTE (RFD 0021): stopped before a cold owned build; rebuild on the warm route.
-                  [[ "$failed_name" == "Hand a cold owned macOS leg to the warm route" ]] && cold=1
+                  [[ "$failed_name" == "Hand a cold owned macOS leg to the warm route" || "$failed_name" == "Hand a crowded owned macOS leg to the warm route" ]] && cold=1
                   # ENOSPC on a full owned runner: route off the owned host onto the warm fat runner.
                   if [[ -z "$cold" && "$failures" != 0 ]]; then
                     setup_log="$(gh api "repos/$REPOSITORY/actions/jobs/$job/logs" 2>/dev/null || true)"
