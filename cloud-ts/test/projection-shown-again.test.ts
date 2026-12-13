@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MachineFolderProjectRequest } from "@cloud-ts/protocol/ext/folder";
 import { folder } from "../apps/machine/src/ext/folder.ts";
-import { projectFolder, projectionRecords, showAgain } from "../apps/machine/src/ext/projection.ts";
+import { projectFolder, projectionRecords, showAgain, startProjectionRemounts } from "../apps/machine/src/ext/projection.ts";
 import type { MachineApi } from "../apps/machine/src/ext/types.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
@@ -48,6 +48,38 @@ test("every folder the agent showed is shown again; one whose chat is gone, or w
   expect(asked.sort()).toEqual([a.id, b.id].sort());
   expect(shown).toBe(1);
   expect(said).toEqual([`projection ${a.id}: not shown again: mount failed`]);
+});
+
+test("projection remounts run in parallel and only hold their owning session", async () => {
+  const isolatedHome = tempDir("projection-remount-ready");
+  const isolatedApi = { home: isolatedHome, chatsDir: join(isolatedHome, "chats") } as MachineApi;
+  const a = (() => {
+    const b: MachineFolderProjectRequest = { sessionId: "s_a", id: "fd_ready000001", projection: { v: 1, name: "a", root: { n: "", t: "d", m: 0o755, s: 0, mt: 0 } } };
+    mkdirSync(join(isolatedHome, ".cloud-ts", "projection", b.id), { recursive: true });
+    writeFileSync(join(isolatedHome, ".cloud-ts", "projection", b.id, "request.json"), JSON.stringify(b));
+    mkdirSync(join(isolatedHome, "chats", "folders", b.sessionId), { recursive: true });
+    return b;
+  })();
+  const b = (() => {
+    const req: MachineFolderProjectRequest = { sessionId: "s_b", id: "fd_ready000002", projection: { v: 1, name: "b", root: { n: "", t: "d", m: 0o755, s: 0, mt: 0 } } };
+    mkdirSync(join(isolatedHome, ".cloud-ts", "projection", req.id), { recursive: true });
+    writeFileSync(join(isolatedHome, ".cloud-ts", "projection", req.id, "request.json"), JSON.stringify(req));
+    mkdirSync(join(isolatedHome, "chats", "folders", req.sessionId), { recursive: true });
+    return req;
+  })();
+  let releaseA!: () => void;
+  const remounts = startProjectionRemounts(isolatedApi, async (req) => {
+    if (req.id === a.id) await new Promise<void>((resolve) => (releaseA = resolve));
+  });
+
+  await remounts.ready(b.sessionId);
+  let aReady = false;
+  void remounts.ready(a.sessionId).then(() => (aReady = true));
+  expect(aReady).toBe(false);
+  releaseA();
+  await remounts.ready(a.sessionId);
+  expect(aReady).toBe(true);
+  removeDir(isolatedHome);
 });
 
 test("projectFolder(again) detaches stale dest and lower mounts before mkdir, drops old cache, preserves upper, and shutdown awaits both unmounts", async () => {
