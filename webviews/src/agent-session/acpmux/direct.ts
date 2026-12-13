@@ -9074,7 +9074,7 @@ export class AcpmuxDirectClient {
     let list = mergeWithoutDuplicateSteers(base, left.prompts, extraSteers, from, Infinity);
     // When no prompt index is available, the retained newer tail still stands for every prompt
     // left above the window. Keep that omitted prefix as count-only rail geometry.
-    if (!index && left.promptTotal > list.length) list = { ...list, totalLength: left.promptTotal };
+    if (left.promptTotal > list.length) list = { ...list, totalLength: left.promptTotal };
     const heldSteers = this.rows.heldSteerPromptIds();
     if (heldSteers.size > 0 || this.withdrawnSteerIds.size > 0) {
       const omitIds = new Set<string>(this.withdrawnSteerIds);

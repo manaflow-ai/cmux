@@ -1027,15 +1027,18 @@ test("jumpWindow handles far unloaded person steers, keeps withdrawnSteerIds acr
     await client.returnToLatest();
     expect(client.hasNewerLeft()).toBe(false);
 
-    // A far jump after an earlier bounded newer rail must retain its count-only prefix.
+    // A far jump after an earlier bounded newer rail must retain its count-only prefix and add
+    // the four prompt heads displaced from the held window.
     const internal = client as unknown as {
+      firstSeq?: number;
       newerLeft?: { after: number; live: number; prompts: never[]; promptTotal: number };
       jumpWindow: (page: readonly EventRecord[], seq: number) => boolean;
     };
+    internal.firstSeq = 12_000;
     internal.newerLeft = { after: 12_005, live: 12_005, prompts: [], promptTotal: 5_000 };
     expect(internal.jumpWindow(allEvents, 105)).toBe(true);
     expect(PromptHeads.total((latestSnapshot.laterPrompts as typeof PromptHeads.EMPTY) ?? PromptHeads.EMPTY)).toBe(
-      5_000,
+      5_004,
     );
   } finally {
     client.close?.();
