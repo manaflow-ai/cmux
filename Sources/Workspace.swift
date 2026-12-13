@@ -5811,11 +5811,11 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         let next: String? = trimmed.isEmpty ? nil : trimmed
         guard panelAutomationLabels[panelId] != next else { return }
         panelAutomationLabels[panelId] = next
-        publishCustomSidebarChange()
         _ = applyFocusedPanelTitle(panelId: panelId)
         guard let tabId = surfaceIdFromPanelId(panelId) else { return }
         let baseTitle = panelTitles[panelId] ?? panel.displayTitle
         bonsplitController.updateTab(tabId, title: resolvedPanelTitle(panelId: panelId, fallback: baseTitle))
+        publishCustomSidebarChange()
     }
 
     private func syncPinnedStateForTab(_ tabId: TabID, panelId: UUID) {
