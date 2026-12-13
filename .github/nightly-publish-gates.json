@@ -4,8 +4,8 @@
  "gates": [
   {
    "id": "webview-checks",
-   "job": "nightly-next-one",
-   "step": "Finish the webview checks before any signing secret",
+   "job": "nightly-next-one-presign",
+   "step": "Webview checks on the build commit",
    "mode": "grandfathered",
    "since": "before 2026-12-04"
   },
