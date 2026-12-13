@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49145684391",
+  "recorded_at": "2026-12-13T18:32:54Z",
+  "reason": "cmux-tui c357dd303e9b changes the image's cmux-tui (pinned 434fe8004b62)",
+  "dry_run": false,
+  "cmux_tui": "c357dd303e9b96aa28dd935be1fc2f488f17c972",
+  "fixes": [
+    {
+      "sha": "c357dd303e9b96aa28dd935be1fc2f488f17c972",
+      "mergedAt": "2026-12-13T10:01:32-08:00",
+      "subject": "test(acpmux): the daemon-skew lint lists session_tmp's browser host probe (#82441)"
+    },
+    {
+      "sha": "e6e40c4a1d2c22db9f70cfa335e901b8522c082c",
+      "mergedAt": "2026-12-13T10:00:30-08:00",
+      "subject": "acpmux: a quick bg task is ended, not lost, and its start warns of a masked exit (#82396)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T18:32:54Z",
+    "snapshot_id": "sh-49012c5b30074ecfbd4574b7f203d91e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49145684391): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7d0b2162018910aa9ebbe97b8730e7237f0b2d64",
+    "image": "cloud-native-auto-c357dd30-49145684391-1",
+    "revision": "ci-49145684391-1",
+    "at": "2026-12-13T18:32:54Z"
+  },
+  "rolled_back": false
+}
