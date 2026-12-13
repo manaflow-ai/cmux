@@ -4999,9 +4999,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       move: (kind, session) =>
         shownIs(session) ? cloudV2Offload(kind, cloudV2MovePortLatest.current()) : Promise.resolve(false),
       policy: async (session, policy) => {
-        if (!shownIs(session)) return;
+        if (!shownIs(session)) return undefined;
         const meta = await cloudV2SetPolicy(policy, cloudV2MovePortLatest.current());
         if (meta?.moved) setCloudV2Chat(session, { onBridge: true, moved: meta.moved });
+        return meta;
       },
     });
     return () => setCloudV2Mover(undefined);
@@ -5225,8 +5226,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [newTabGeneration, newTabAdoptions],
   );
   const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
-  // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts, default off): off, the Where menu has no
-  // Auto row and a remembered Auto pick falls back to the chat's own Where.
+  // AutoCloud is a normal Cloud placement choice. The Cloud release flag and Cloud v2 rules below
+  // still decide whether this page can offer it.
   const autoCloudLab = useAutoCloudLab();
   // Cloud v2 has no Auto start: its AutoCloud is a moved chat's own choice on its machine row (cloudV2Place.ts),
   // and the Where menu's Auto would start the first Cloud's hybrid chat. With Cloud v2 on it is not offered.

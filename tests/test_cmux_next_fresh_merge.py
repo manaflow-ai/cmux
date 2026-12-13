@@ -8,7 +8,7 @@ a local bare origin and a fake gh that serves pull request state and the
 canary result, and records merges: the test never reaches GitHub.
 
 The fake gh can lag like GitHub does after a push: for state["lag"] reads it
-keeps showing the head it showed last (state["shown"]). A fake glaeda-gh and a
+keeps showing the head it showed last (state["shown"]). A fake cmux-gh and a
 git wrapper that fails a fetch the way a racing worktree does cover
 --wait-checks and the fetch retry.
 """
@@ -62,9 +62,9 @@ else:
     sys.exit("unexpected gh call: %%r" %% args)
 """
 
-FAKE_GLAEDA = """#!/usr/bin/env python3
+FAKE_CMUX_GH = """#!/usr/bin/env python3
 import json, sys
-open(%(log)r, "a").write(json.dumps(["glaeda-gh", *sys.argv[1:]]) + "\\n")
+open(%(log)r, "a").write(json.dumps(["cmux-gh", *sys.argv[1:]]) + "\\n")
 """
 
 # Fails the first fetch the way a fetch racing another worktree's does.
@@ -103,9 +103,9 @@ class FreshMergeTests(unittest.TestCase):
         gh.write_text(FAKE_GH % {"state": str(self.state), "log": str(self.log), "origin": str(self.origin)})
         gh.chmod(0o755)
         self.env = git_fixture_env.fixture_env({key: value for key, value in os.environ.items() if not key.startswith("GIT_")})
-        glaeda = bin_dir / "glaeda-gh"
-        glaeda.write_text(FAKE_GLAEDA % {"log": str(self.log)})
-        glaeda.chmod(0o755)
+        client = bin_dir / "cmux-gh"
+        client.write_text(FAKE_CMUX_GH % {"log": str(self.log)})
+        client.chmod(0o755)
         self.bin_dir = bin_dir
         self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FRESH_MERGE_POLL_SECONDS="0",
                         FRESH_MERGE_GRACE_SECONDS="0", FRESH_MERGE_HEAD_POLL_SECONDS="0",
@@ -149,8 +149,8 @@ class FreshMergeTests(unittest.TestCase):
     def merges(self):
         return [call for call in self.calls() if call[:2] == ["pr", "merge"]]
 
-    def glaeda_waits(self):
-        return [call for call in self.calls() if call[:1] == ["glaeda-gh"]]
+    def client_waits(self):
+        return [call for call in self.calls() if call[:1] == ["cmux-gh"]]
 
     def update_state(self, **changes):
         state = json.loads(self.state.read_text())
@@ -285,7 +285,7 @@ class FreshMergeTests(unittest.TestCase):
         self.assertEqual(self.merges(), [])
         self.assertIn("react-apps-check", result.stderr)
         self.assertNotIn("Tour the app", result.stderr)
-        self.assertEqual(len(self.glaeda_waits()), 1)
+        self.assertEqual(len(self.client_waits()), 1)
 
     def test_wait_checks_merges_when_only_waived_checks_are_red(self):
         head = self.open_pull_request("docs/c.md")
@@ -300,7 +300,7 @@ class FreshMergeTests(unittest.TestCase):
         result = self.run_script("--wait-checks")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(head, self.merges()[0])
-        wait = self.glaeda_waits()[0]
+        wait = self.client_waits()[0]
         self.assertEqual(wait[1:6], ["wait", "pr", "manaflow-ai/cmux#7", "--until", "done"])
         self.assertEqual(wait[wait.index("--sha") + 1], head)
 
@@ -336,11 +336,11 @@ class FreshMergeTests(unittest.TestCase):
     def test_wait_checks_refuses_a_head_with_no_checks(self):
         self.assert_wait_checks_refuses([])
 
-    def test_without_wait_checks_it_never_calls_glaeda(self):
+    def test_without_wait_checks_it_never_calls_wait_client(self):
         self.open_pull_request("docs/c.md")
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.glaeda_waits(), [])
+        self.assertEqual(self.client_waits(), [])
 
 
 if __name__ == "__main__":
