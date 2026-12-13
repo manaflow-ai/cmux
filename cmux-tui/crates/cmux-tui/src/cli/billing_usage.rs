@@ -270,7 +270,7 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
 /// src/server/inference/PlanInclusion.ts).
 pub(super) const INCLUDED_PATH: &str = "/v1/inference/included";
 /// The included read is one meter of the page: it never holds the summary up for long.
-const INCLUDED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const INCLUDED_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10); // timeout: the usage meter must yield when its network read stalls
 
 /// The `ai_models` meter of the router's `/v1/inference/included` answer: this month's use of the
 /// models the plan includes against the plan's monthly amount, in plan credits (`*_credits`) when

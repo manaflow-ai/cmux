@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Body of check-version-surfaces.sh: check-version-surfaces.py <app> <expected version>."""
-import concurrent.futures, os, plistlib, re, subprocess, sys
+import concurrent.futures, errno, os, plistlib, re, subprocess, sys
 
 app, expected = sys.argv[1], sys.argv[2]
 bad = []
@@ -49,6 +49,11 @@ for name, program, required in surfaces:
 with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(present))) as pool:
     results = list(pool.map(lambda entry: version_of(entry[2]), present))
 for (name, program, path), (out, error) in zip(present, results):
+    # Thin cross-arch variant (e.g. x86_64 verified on an arm64 runner without Rosetta): the matching
+    # and universal variants verify --version on the same binary.
+    if isinstance(error, OSError) and error.errno == getattr(errno, "EBADARCH", 86):
+        checked.append(f"bin/{name} skipped (non-host arch)")
+        continue
     if error is not None:
         bad.append(f"Contents/Resources/bin/{name} --version: {error}")
         continue

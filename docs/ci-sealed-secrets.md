@@ -38,6 +38,11 @@ gh run download RUN_ID -R manaflow-ai/cmux -n sealed-secrets -D "$(mktemp -d)"
 python3 scripts/ci/sealed_secrets.py put DIR/sealed-secrets
 ```
 
+The `accounts-probe` target (in `cloud-vm-production`) makes the Accounts NIGHTLY probe's own production account
+and stores it in `cmux-next-cloud-journey` as `CMUX_ACCOUNTS_PROBE_STACK_EMAIL/PASSWORD`, which
+`accounts-nightly-probe.yml` reads; pass `-f target=accounts-probe`. A bot-dispatched rotation is refused, so a
+person with secrets write dispatches it and runs `put` in the same sitting.
+
 Rerun it to rotate the password. The capture job reads only the two secrets. It never sees the
 staging server key and never creates users.
 

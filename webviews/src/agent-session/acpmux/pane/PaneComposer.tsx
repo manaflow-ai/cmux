@@ -293,6 +293,7 @@ export type PaneComposerDeps = {
   /// Return during a Cloud start queues the message for the started chat; false: it waits.
   onCloudStartQueue?: (text: string) => boolean;
   composerDrawn: AcpmuxSnapshot;
+  queueTranscriptTarget?: HTMLElement | null;
   guestsHere: boolean;
   composerSnapshot: AcpmuxSnapshot;
   isSideSession: boolean;
@@ -559,6 +560,7 @@ export function drawPaneComposer({
   cloudStarting,
   onCloudStartQueue,
   composerDrawn,
+  queueTranscriptTarget,
   guestsHere,
   composerSnapshot,
   isSideSession,
@@ -854,7 +856,12 @@ export function drawPaneComposer({
             )}
             {!harnessCard && (
               <HarnessHealthNotice
-                health={targetSignInHealth ?? harnessHealth}
+                // Keep CLI update offers in HarnessHealthNotice while sign-in prompts live in the fused composer top strip.
+                health={
+                  (targetSignInHealth ?? harnessHealth)
+                    ? { ...(targetSignInHealth ?? harnessHealth)!, auth: undefined, login: undefined }
+                    : undefined
+                }
                 harness={healthHarness}
                 name={catalog.find((entry) => entry.id === healthHarness)?.name ?? healthHarness ?? ""}
                 {...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {})}
@@ -1100,6 +1107,7 @@ export function drawPaneComposer({
             cloudStarting={cloudStarting}
             {...(onCloudStartQueue ? { onCloudStartQueue } : {})}
             snapshot={composerDrawn}
+            queueTranscriptTarget={queueTranscriptTarget}
             guestHarnesses={guestsHere ? composerSnapshot.catalog : undefined}
             headerCwd={snapshot.summary?.cwd ?? ""}
             turnQueue={composerTurnQueue}
@@ -1687,6 +1695,10 @@ export function drawPaneComposer({
                 ? Promise.resolve(startingSends.remove(promptId))
                 : removeQueued(promptId);
             }}
+            readLocalQueueDraft={(promptId) =>
+              trustHeld.get(promptId) ?? startingSends.rows.find((row) => row.id === promptId)
+            }
+            onQueueRestoreUnavailable={(message) => directClient.current?.notice(message)}
             onQueueCancelEdit={async (promptId, text, attachments) => {
               const own = trustHeld.get(promptId);
               if (own) {
@@ -1694,9 +1706,14 @@ export function drawPaneComposer({
                 restoreComposerDraft(composerHandle, heldBack, own.text, own.attachments);
                 return true;
               }
-              const removed = startingSends.owns(promptId)
-                ? startingSends.remove(promptId)
-                : await removeQueued(promptId);
+              if (startingSends.owns(promptId)) {
+                const row = startingSends.rows.find((each) => each.id === promptId);
+                const removed = startingSends.remove(promptId);
+                if (removed)
+                  restoreComposerDraft(composerHandle, heldBack, row?.text ?? text, row?.attachments ?? attachments);
+                return removed;
+              }
+              const removed = await removeQueued(promptId);
               if (removed) restoreComposerDraft(composerHandle, heldBack, text, attachments);
               return removed;
             }}

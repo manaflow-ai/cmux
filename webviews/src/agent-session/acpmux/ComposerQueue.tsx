@@ -1,4 +1,4 @@
-// Prompts waiting for the running turn, as compact rows over the composer: one muted line each, cut
+// Prompts waiting for the running turn, listed in the chat transcript. Standalone composers use compact rows: one muted line each, cut
 // with an ellipsis, with no header and no number (Leo, 2026-10-21, as ChatGPT and Codex draw them);
 // the list's own name ("Queued prompts") says what they are. The list takes its own
 // place at the top of the composer form, over its location strip, so the transcript, a question
@@ -47,18 +47,19 @@
 // prompts sent now always show.
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "./icons/Icon";
 import { QueuedImages } from "./QueuedImages";
-import type { QueuedVideo } from "./queuedImagesModel";
+import { queuedFileAttachments, queuedTiles, type QueuedVideo } from "./queuedImagesModel";
 import { framesNoteVideo } from "./composer/videoPrompt";
 import type { AcpmuxSnapshot, QueueEdit } from "./model";
 import { resumePausedQueue } from "./queuePause";
-import type { ComposerAttachment } from "./attachments";
+import { withoutAttachedFileNotes, type ComposerAttachment } from "./attachments";
 import { usePaneLanguage, type Translate } from "./i18n";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { KeyHint } from "../../ui/KeyHint";
 
-import { lacksImageBytes, ownQueue, queuedAttachments } from "./conversation/queuedMessages";
+import { lacksImageBytes, ownQueue, queuedPromptRestore } from "./conversation/queuedMessages";
 import { setQueueing, useQueueing } from "./queueing";
 import { AuthorChip } from "./multiplayer/Faces";
 import { pickedSkillsOf, withSkillDollars, withoutSkillDollars, type SlashCommand } from "./slashCommands";
@@ -67,7 +68,8 @@ import { answerPreview } from "./conversation/nextStepAsk";
 import { withSkillWords } from "./conversation/withSkillWords";
 import { claimedReply } from "./conversation/waitingAskStore";
 import { type QueuedEntry, shownText, heldReason, uniqueById } from "./composerQueueModel";
-import { withRequest, withoutAnnotationsBlock } from "./annotations/annotationModel";
+import { parseAnnotatedPrompt, withRequest, withoutAnnotationsBlock } from "./annotations/annotationModel";
+import { AnnotationChip } from "./annotations/AnnotationChip";
 import { acpmuxPerf } from "./perf";
 import { rovingTabStopProps } from "../../ui/listRowKeyboard";
 import { isEditableTarget } from "../../ui/keyStyle";
@@ -264,7 +266,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   onLost,
   onLeave,
   onList,
+  transcriptTarget,
   readImage,
+  readLocalDraft,
+  onRestoreUnavailable,
   onSideChat,
   commands,
   handle,
@@ -312,8 +317,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   onLeave?(): void;
   /// Hears the list mount (element) and leave (null): the composer marks its form `data-queue` from it, never `:has(> .acpmux-composer-queue)` (transcript-motion-model step 7).
   onList?(list: HTMLOListElement | null): void;
+  /** The transcript owns the list’s scroll and height. Null while its row is offscreen. */
+  transcriptTarget?: HTMLElement | null;
   /// Reads a queued prompt's image by acpmux id as a data URL (`_acpmux/attachment`).
   readImage?(id: string): Promise<string | undefined>;
+  /// The pane still owns the complete draft while it waits for trust or an agent start.
+  readLocalDraft?(id: string): { text: string; attachments: ComposerAttachment[] } | undefined;
+  onRestoreUnavailable?(message: string): void;
   /// Opens a side chat asking this prompt (as `/btw`) and withdraws it; false when it already started. Absent where no side chat opens.
   onSideChat?(id: string, prompt: string): Promise<boolean>;
   /// The chat's commands: queued prompts read Codex skills `/name`; an edit saves them as `/$name` (slashCommands.ts), including skills added in the edit.
@@ -322,6 +332,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   handle?: React.RefObject<ComposerQueueHandle | null>;
 }) {
   acpmuxPerf.render("composer:queue");
+  const inTranscript = transcriptTarget !== undefined;
   const skills = useSkillWords(commands);
   // A row leaves once removed; it returns only if acpmux kept it waiting.
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
@@ -458,6 +469,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     dropped,
     open,
     unfolded,
+    inTranscript,
     paused,
     pauseReason,
     pauseSaid,
@@ -473,7 +485,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // both disconnect when the hold or list ends.
   useLayoutEffect(() => {
     const current = list.current;
-    if (!held.current || !current) {
+    if (inTranscript || !held.current || !current) {
       holding.current?.disconnect();
       holding.current = undefined;
       return;
@@ -630,6 +642,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // own fold, edit and keyboard toggles keep the move token.
   const drawnIds = useRef<string>(undefined);
   useLayoutEffect(() => {
+    if (inTranscript) return;
     const current = list.current;
     // A hold belongs to the list the pointer was on: if it leaves (queue emptied) no pointerleave
     // comes, so a later list starts unheld.
@@ -694,6 +707,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     dropped,
     open,
     unfolded,
+    inTranscript,
     paused,
     pauseReason,
     pauseSaid,
@@ -731,6 +745,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     dropped,
     open,
     unfolded,
+    inTranscript,
     paused,
     pauseReason,
     pauseSaid,
@@ -805,11 +820,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     view.addEventListener("keydown", onKey);
     return () => view.removeEventListener("keydown", onKey);
   }, [canShortcutStopAndSend]);
-  if (shown.length === 0 && !(note && queue.length > 0)) return null;
   // Prompts sent now come first; queued prompts count after them.
   const steering = shown.filter((entry) => entry.next).length;
   // A long queue folds to its next prompts; shown rows are always the first, in order.
-  const foldable = shown.length - steering > FOLD_AT;
+  const foldable = !inTranscript && shown.length - steering > FOLD_AT;
   const folded = foldable && !unfolded;
   const visible = folded ? shown.slice(0, steering + FOLD_SHOWS) : shown;
 
@@ -847,6 +861,22 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       },
     }));
   };
+  // Use the original draft when the pane still holds it. For a daemon-owned
+  // row, a missing attachment must leave the entire prompt queued.
+  const restoreEntry = async (entry: QueuedEntry) => {
+    const local = readLocalDraft?.(entry.id);
+    if (local) return local;
+    try {
+      const restored = await queuedPromptRestore(entry, readImage);
+      if (restored.unavailable !== undefined) {
+        if (mounted.current) onRestoreUnavailable?.(t("attachment.unavailable", { name: restored.unavailable }));
+        return undefined;
+      }
+      return lacksImageBytes(restored.attachments) ? undefined : restored;
+    } catch {
+      return undefined;
+    }
+  };
   const cancelEdit =
     onCancelEdit &&
     (async (entry: QueuedEntry) => {
@@ -854,22 +884,28 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       // editor), so the row is taken back after the answer.
       if (savesPending.current.has(entry.id)) return;
       const began = saveGeneration.current.get(entry.id);
-      const attachments = await queuedAttachments(entry.images, readImage);
-      // An unreadable image would be lost with the row: it stays queued.
-      if (lacksImageBytes(attachments)) return;
+      const restored = await restoreEntry(entry);
+      if (!restored || !mounted.current) return;
       // After images are read the row may be a teammate's or gone: then nothing leaves the queue.
       const now = drawnRows.current.find((row) => row.id === entry.id);
       // A Save begun while images were read changed the row or its editor: don't act on the old text.
       if (!now || theirs(now) || saveGeneration.current.get(entry.id) !== began) return;
       // The un-pop: words return to the composer from where the row draws them (unpopMorph.ts).
       noteUnpopOrigin(rowOf(list.current, entry.id));
-      await act(entry.id, () => onCancelEdit(entry.id, entry.prompt, attachments));
+      await act(entry.id, () => onCancelEdit(entry.id, restored.text, restored.attachments));
     });
-  // A side chat takes only text, so a prompt with images stays queued.
+  const hasAttachments = (entry: QueuedEntry) => {
+    const videos = promptVideos(entry);
+    return (
+      queuedTiles(entry.images ?? [], videos, entry.inlineParts).length > 0 ||
+      queuedFileAttachments(entry.inlineParts, videos, entry.images).length > 0
+    );
+  };
+  // A side chat takes only text, so a prompt with images or file attachments stays queued.
   const sideChat =
     onSideChat &&
     ((entry: QueuedEntry) =>
-      entry.images?.length || entry.held ? undefined : () => act(entry.id, () => onSideChat(entry.id, entry.prompt)));
+      hasAttachments(entry) || entry.held ? undefined : () => act(entry.id, () => onSideChat(entry.id, entry.prompt)));
   // A prompt sent now stays until acpmux takes it: an agent that steers dequeues it once the turn
   // reads it (`dequeued`); otherwise the turn stops and it runs next (`steer`, decided on the agent's
   // `steering`). Hiding it as leaving showed nothing until it ran (live run 2026-10-14). An acpmux
@@ -889,7 +925,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !sentNow.has(entry.id));
   queueActions.current = {
     stopAndSend: () => {
-      if (!willStopTurn || !firstSendable || !canSendNow(firstSendable) || hasOpenAsk(list.current)) return false;
+      if (!willStopTurn || !firstSendable || !canSendNow(firstSendable) || hasOpenAsk(list.current, document))
+        return false;
       sendNow?.(firstSendable);
       return true;
     },
@@ -906,24 +943,27 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           const loaded = await Promise.all(
             targets.map(async (entry) => {
               try {
-                return { entry, attachments: await queuedAttachments(entry.images, readImage) };
+                const restored = await restoreEntry(entry);
+                return restored ? { entry, text: restored.text, attachments: restored.attachments } : undefined;
               } catch {
                 return undefined;
               }
             }),
           );
           if (!mounted.current) return;
-          const ready = loaded.filter((item): item is { entry: QueuedEntry; attachments: ComposerAttachment[] } => {
-            if (!item || lacksImageBytes(item.attachments)) return false;
-            const { entry } = item;
-            const now = drawnRows.current.find((row) => row.id === entry.id);
-            return Boolean(
-              now &&
-              !theirs(now) &&
-              !leavingNow.current.has(entry.id) &&
-              saveGeneration.current.get(entry.id) === began.get(entry.id),
-            );
-          });
+          const ready = loaded.filter(
+            (item): item is { entry: QueuedEntry; text: string; attachments: ComposerAttachment[] } => {
+              if (!item) return false;
+              const { entry } = item;
+              const now = drawnRows.current.find((row) => row.id === entry.id);
+              return Boolean(
+                now &&
+                !theirs(now) &&
+                !leavingNow.current.has(entry.id) &&
+                saveGeneration.current.get(entry.id) === began.get(entry.id),
+              );
+            },
+          );
           if (ready.length === 0) return;
           // Pick the last visible row in the DOM as the unpop origin (folded queues hide tail rows).
           let origin: HTMLElement | undefined;
@@ -948,7 +988,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           if (onPullAll) {
             try {
               const removed = await onPullAll(
-                ready.map(({ entry, attachments }) => ({ id: entry.id, text: entry.prompt, attachments })),
+                ready.map(({ entry, text, attachments }) => ({ id: entry.id, text, attachments })),
               );
               restoreIds(ready.filter((_, index) => !removed[index]).map(({ entry }) => entry.id));
             } catch {
@@ -958,9 +998,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           }
           if (onRemove && restoreAll) {
             const outcomes = await Promise.all(
-              ready.map(async ({ entry, attachments }) => {
+              ready.map(async ({ entry, text, attachments }) => {
                 try {
-                  return (await onRemove(entry.id)) ? { entry, attachments } : undefined;
+                  return (await onRemove(entry.id)) ? { entry, text, attachments } : undefined;
                 } catch {
                   return undefined;
                 }
@@ -969,7 +1009,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             const failed: string[] = [];
             const pulled: Array<{ text: string; attachments: ComposerAttachment[] }> = [];
             outcomes.forEach((outcome, index) => {
-              if (outcome) pulled.push({ text: outcome.entry.prompt, attachments: outcome.attachments });
+              if (outcome) pulled.push({ text: outcome.text, attachments: outcome.attachments });
               else failed.push(ready[index]!.entry.id);
             });
             restoreIds(failed);
@@ -977,10 +1017,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             return;
           }
           if (onCancelEdit) {
-            for (const { entry, attachments } of [...ready].reverse()) {
+            for (const { entry, text, attachments } of [...ready].reverse()) {
               if (!mounted.current) return;
               try {
-                const done = await onCancelEdit(entry.id, entry.prompt, attachments);
+                const done = await onCancelEdit(entry.id, text, attachments);
                 if (!done) restoreIds([entry.id]);
               } catch {
                 restoreIds([entry.id]);
@@ -996,6 +1036,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       return true;
     },
   };
+  if (transcriptTarget === null || (shown.length === 0 && !(note && queue.length > 0))) return null;
   // Move to the place of the row shown at `index` (acpmux counts leaving rows too); the moved row
   // keeps focus once the new order draws. Past the first or last shown row, an agent's waiting
   // message (in the transcript) may be the queue neighbour: it moves one place in the whole queue.
@@ -1052,7 +1093,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const next = withRequest(entry.prompt, withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills)));
     // Text alone keeps every image; a removed image sends the rest.
     const removed = kept.length < images.length;
-    if (!next || (next === entry.prompt && !removed) || !onChange) return;
+    const keepsMedia =
+      kept.length > 0 ||
+      queuedTiles([], undefined, entry.inlineParts).length > 0 ||
+      queuedFileAttachments(entry.inlineParts).length > 0;
+    if ((!next && !keepsMedia) || (next === entry.prompt && !removed) || !onChange) return;
     const edit: QueueEdit = removed
       ? { op: "update", text: next, images: kept.map((image) => image.id) }
       : { op: "update", text: next };
@@ -1117,7 +1162,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       // A row reached by arrows opens its menu from the keyboard like its text button: ContextMenu.tsx
       // opens on a contextmenu inside its host, at the text's corner.
       done();
-      const text = event.currentTarget.querySelector<HTMLElement>(".acpmux-queued-text");
+      const text = event.currentTarget.querySelector<HTMLElement>(".acpmux-queued-text, .acpmux-queued-status");
       // The row's own window (a test's DOM has no global one).
       const view = text?.ownerDocument.defaultView;
       if (!text || !view) return;
@@ -1296,85 +1341,93 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // A row's text (or edit) and actions. A prompt sent now but not yet taken is an ordinary queued
   // row, first in line: no "Steering" state (Leo, 2026-11-27: "this just shouldnt exist tho ... it
   // should just be steered if steered").
-  const cells = (entry: QueuedEntry, index: number) => (
-    <>
-      {!entry.next && (
-        <span className="acpmux-hidden-label">
-          {t(
-            { wait: "composer.heldForWake", trust: "composer.heldForTrust" }[heldReason(entry) ?? "queued"] ??
-              "composer.queued",
-          )}
-        </span>
-      )}
-      {editing === entry.id ? (
-        <QueuedEdit
-          entry={entry}
-          label={t("composer.queueEdit")}
-          initial={
-            draft.current?.id === entry.id
-              ? draft.current.text
-              : withoutSkillDollars(withoutAnnotationsBlock(entry.prompt), skills)
-          }
-          onInput={(text) => (draft.current = { id: entry.id, original: entry.prompt, text })}
-          onDone={(text) => (text === undefined ? cancel(index) : save(entry, text))}
-        />
-      ) : (
-        <button
-          type="button"
-          className="acpmux-queued-text"
-          data-open={open.has(entry.id) ? "" : undefined}
-          aria-expanded={open.has(entry.id)}
-          onPointerEnter={(event) => titleWhenTruncated(event, shownText(entry, t, skills))}
-          onPointerDown={(event) => (pressedBy.current = event.pointerType)}
-          onClick={(event) => {
-            // A mouse or pen press is a hovering pointer; a key or touch is not.
-            const by = pressedBy.current;
-            pressedBy.current = undefined;
-            toggle(entry.id, event.detail > 0 && (by === "mouse" || by === "pen"));
-          }}
-        >
-          {/* WebKit does not clamp a button's own lines: the clamp is on its text. */}
-          <span className="acpmux-queued-clamp ui-reveal-text">
-            {entry.author && <AuthorChip author={entry.author} inline />}
-            {entry.retry ? (
-              <>
-                <span className="acpmux-queued-kind" data-kind="retry">
-                  {t("composer.queuedSubagentRetry")}
-                </span>
-                {entry.retry.name ?? entry.retry.agentId}
-                {open.has(entry.id) && entry.retry.error && (
-                  <span className="acpmux-queued-detail">{entry.retry.error}</span>
-                )}
-              </>
-            ) : (
-              <QueuedPromptWords prompt={withoutAnnotationsBlock(entry.prompt)} skills={skills} />
+  const cells = (entry: QueuedEntry, index: number) => {
+    const annotated = parseAnnotatedPrompt(entry.prompt);
+    const prompt = withoutAttachedFileNotes(annotated?.request ?? entry.prompt);
+    const held = heldReason(entry);
+    const words = (
+      <>
+        {entry.author && <AuthorChip author={entry.author} inline />}
+        {entry.retry ? (
+          <>
+            <span className="acpmux-queued-kind" data-kind="retry">
+              {t("composer.queuedSubagentRetry")}
+            </span>
+            {entry.retry.name ?? entry.retry.agentId}
+            {(inTranscript || open.has(entry.id)) && entry.retry.error && (
+              <span className="acpmux-queued-detail">{entry.retry.error}</span>
+            )}
+          </>
+        ) : (
+          <QueuedPromptWords prompt={prompt} skills={skills} />
+        )}
+      </>
+    );
+    return (
+      <>
+        {(!entry.next || inTranscript) && (
+          <span className={inTranscript ? "acpmux-queued-status" : "acpmux-hidden-label"}>
+            {t(
+              held === "wait" ? "composer.heldForWake" : held === "trust" ? "composer.heldForTrust" : "composer.queued",
             )}
           </span>
-        </button>
-      )}
-      {editing !== entry.id && actions(entry)}
-      {/* Under the text, in its column. */}
-      <QueuedImages
-        videos={promptVideos(entry)}
-        images={entry.images ?? []}
-        dropped={editing === entry.id ? dropped : undefined}
-        t={t}
-        read={readImage}
-        onRemove={editing === entry.id ? (id) => setDropped((current) => new Set(current).add(id)) : undefined}
-        onLeave={
-          editing === entry.id
-            ? () => save(entry, draft.current?.id === entry.id ? draft.current.text : entry.prompt)
-            : undefined
-        }
-        onCancel={editing === entry.id ? () => cancel(index) : undefined}
-      />
-    </>
-  );
-  return (
+        )}
+        {editing === entry.id ? (
+          <QueuedEdit
+            entry={entry}
+            label={t("composer.queueEdit")}
+            initial={draft.current?.id === entry.id ? draft.current.text : withoutSkillDollars(prompt, skills)}
+            onInput={(text) => (draft.current = { id: entry.id, original: entry.prompt, text })}
+            onDone={(text) => (text === undefined ? cancel(index) : save(entry, text))}
+          />
+        ) : inTranscript ? (
+          (prompt.trim() || entry.author || entry.retry) && <div className="acpmux-queued-text">{words}</div>
+        ) : (
+          <button
+            type="button"
+            className="acpmux-queued-text"
+            data-open={open.has(entry.id) ? "" : undefined}
+            aria-expanded={open.has(entry.id)}
+            onPointerEnter={(event) => titleWhenTruncated(event, shownText(entry, t, skills))}
+            onPointerDown={(event) => (pressedBy.current = event.pointerType)}
+            onClick={(event) => {
+              const by = pressedBy.current;
+              pressedBy.current = undefined;
+              toggle(entry.id, event.detail > 0 && (by === "mouse" || by === "pen"));
+            }}
+          >
+            <span className="acpmux-queued-clamp ui-reveal-text">{words}</span>
+          </button>
+        )}
+        {editing !== entry.id && actions(entry)}
+        {annotated && annotated.annotations.length > 0 && (
+          <div className="acpmux-queued-annotations">
+            <AnnotationChip annotations={annotated.annotations} readOnly />
+          </div>
+        )}
+        <QueuedImages
+          videos={promptVideos(entry)}
+          images={entry.images ?? []}
+          inlineParts={entry.inlineParts}
+          dropped={editing === entry.id ? dropped : undefined}
+          t={t}
+          read={readImage}
+          onRemove={editing === entry.id ? (id) => setDropped((current) => new Set(current).add(id)) : undefined}
+          onLeave={
+            editing === entry.id
+              ? () => save(entry, draft.current?.id === entry.id ? draft.current.text : entry.prompt)
+              : undefined
+          }
+          onCancel={editing === entry.id ? () => cancel(index) : undefined}
+        />
+      </>
+    );
+  };
+  const content = (
     <>
       <ol
         ref={attachList}
-        className="ui-glass ui-glass-floats acpmux-composer-queue"
+        className={inTranscript ? "acpmux-transcript-queue" : "ui-glass ui-glass-floats acpmux-composer-queue"}
         data-unfolded={foldable && !folded ? "" : undefined}
         // Prompts the fold hides, still queued: the transcript keeps no room for them as for a leaving
         // card (VirtualTranscript `noteQueue`).
@@ -1389,12 +1442,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         // A row focused from the keyboard (keys, move, ↑ from the prompt) scrolls in whole.
         onFocus={(event) => {
           const row = (event.target as HTMLElement).closest("li");
-          if (row && list.current && !pressing.current) reveal(list.current, row);
+          if (!inTranscript && row && list.current && !pressing.current) reveal(list.current, row);
         }}
         onPointerLeave={(event) => {
           if (held.current) release(event.currentTarget);
         }}
         onPointerDown={(event) => {
+          if (inTranscript) return;
           pressing.current = true;
           // Released anywhere, over the list or not; a press ending outside the page (native menu, window
           // losing focus, a missed release: watchPress) or before a key ends there too.
@@ -1462,6 +1516,16 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           <li
             className="acpmux-queued"
             data-reveal-host=""
+            data-media-only={
+              !inTranscript &&
+              editing !== entry.id &&
+              !entry.author &&
+              !entry.retry &&
+              !withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt)).trim() &&
+              hasAttachments(entry)
+                ? ""
+                : undefined
+            }
             key={entry.id}
             data-prompt-id={entry.id}
             aria-keyshortcuts={
@@ -1500,6 +1564,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       )}
     </>
   );
+  return transcriptTarget ? createPortal(content, transcriptTarget) : content;
 });
 
 /// A queued prompt's text edited in its row: Return saves (keeps place), Shift-Return adds a line,

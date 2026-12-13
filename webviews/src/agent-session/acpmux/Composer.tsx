@@ -185,7 +185,11 @@ import {
 } from "./composerPlusRegistry";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { loadRecentCommandNames, recentCommands, rememberRecentCommand } from "./recentCommands";
-import { openPicker } from "./pickerOpeners";
+import { openPicker, openAccountsSwitcher, openAddAccount } from "./pickerOpeners";
+import { openModelSettings } from "./links";
+import { authBlocksSend, authLoginText, authParty, canSessionLogin } from "./sessionAuth";
+import { shortUnsignedBrand, useSignIn } from "./signIn";
+import { UnsignedTopStrip } from "./UnsignedTopStrip";
 import { useExperimentSwitch } from "../../experiments/switches";
 import { experimentArm } from "../../experiments/experiment";
 import { promptSuggestionLook } from "./promptSuggestionLook.experiment";
@@ -393,11 +397,15 @@ type Props = {
   ): Promise<readonly boolean[]>;
   /// Edits a queued prompt (`_acpmux/queue_edit`): text, place, or send now.
   onQueueChange?(promptId: string, edit: QueueEdit): Promise<boolean>;
+  /** Null while the transcript's queued row is outside the mounted window. */
+  queueTranscriptTarget?: HTMLElement | null;
   /// Text of an edit whose prompt started meanwhile; goes back in the prompt.
   onQueueLost?(text: string, promptId: string): void;
   /// Reads a queued prompt's image by acpmux id as a data URL (`_acpmux/attachment`).
   /// Stable: each thumbnail reads once.
   queueImage?(id: string): Promise<string | undefined>;
+  readLocalQueueDraft?(id: string): { text: string; attachments: ComposerAttachment[] } | undefined;
+  onQueueRestoreUnavailable?(message: string): void;
   /// Asks a queued prompt in a new side chat and withdraws it (Open in side chat); absent where
   /// no side chat opens.
   onQueueSideChat?(promptId: string, prompt: string): Promise<boolean>;
@@ -795,10 +803,13 @@ function ComposerFrame({
   onQueueCancelEdit,
   onQueuePullAll,
   onQueueChange,
+  queueTranscriptTarget,
   onQueueLost,
   onQueueSideChat,
   sendsToSide,
   queueImage,
+  readLocalQueueDraft,
+  onQueueRestoreUnavailable,
   draft,
   chatKnown = true,
   stackAbove = false,
@@ -885,6 +896,7 @@ function ComposerFrame({
 }: Props) {
   acpmuxPerf.render("composer");
   const t = useT();
+  const signInCtx = useSignIn();
   // A send held while acpmux starts or reconnects stays in the prompt; this says so (sendWhenReady.ts).
   const heldForHost = useSyncExternalStore(sendsHeldForHost.subscribe, sendsHeldForHost.get);
   // The chat's peer link for the quiet row, as acpmux reports it; null on this Mac (peerLink.ts).
@@ -3186,12 +3198,9 @@ function ComposerFrame({
           return;
         }
         if (!text.trim()) {
-          // The list draws at the form's top, over the strip (ComposerQueue.tsx).
           const chat = form.current?.closest(".acpmux-main") ?? form.current;
           // A long queue's fold ("N more queued") sits under its rows, so ↑ reaches it first.
-          const rows = chat?.querySelectorAll<HTMLElement>(
-            ".acpmux-composer-queue .acpmux-queued, .acpmux-queue-foldbar .acpmux-queue-fold",
-          );
+          const rows = chat?.querySelectorAll<HTMLElement>(".acpmux-queued, .acpmux-queue-foldbar .acpmux-queue-fold");
           const last = rows?.[rows.length - 1];
           if (last) {
             event.preventDefault();
@@ -3366,7 +3375,7 @@ function ComposerFrame({
           emptyQuietSlot ||
           (Boolean(authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend) && !shell)
         }
-        className={`acpmux-send${(shell ? shellText.trim() : !blockSend && !blocked?.reason && !startHoldsSend && hasDraft) ? " acpmux-send-ready" : ""}`}
+        className={`acpmux-send${(shell ? shellText.trim() : !authBlock && !authBlocked && !blockSend && !blocked?.reason && !startHoldsSend && hasDraft) ? " acpmux-send-ready" : ""}`}
         aria-label={shell ? t("composer.shellRun") : t(COMPOSER_LABELS.send)}
         title={
           shell
@@ -3397,7 +3406,13 @@ function ComposerFrame({
         <SendSlotGlyph
           glyph={quietActions && !shell ? "return" : "arrow"}
           // Slot state (composer/sendSlotTransitions.ts): draft to send, send not yet taken by host, or nothing.
-          state={hasDraft || listening ? "send-ready" : sendingShown ? "sending" : "idle"}
+          state={
+            (shell ? Boolean(shellText.trim()) : !authBlock && !authBlocked && (hasDraft || listening))
+              ? "send-ready"
+              : sendingShown
+                ? "sending"
+                : "idle"
+          }
           memory={morphMemory}
           scope={sessionId}
         />
@@ -3501,11 +3516,6 @@ function ComposerFrame({
           {t(remote.note)}
         </p>
       )}
-      {!remote.note && authBlock && !authChecking && (
-        <p className="acpmux-composer-remote-note acpmux-composer-trust-note" role="alert">
-          {authBlock}
-        </p>
-      )}
       {!remote.note && !authBlock && blocked?.reason && !blocked.shownAbove && (
         <p className="acpmux-composer-remote-note acpmux-composer-trust-note" role="note">
           {t(blocked.reason)}
@@ -3527,7 +3537,6 @@ function ComposerFrame({
           />,
           findingFiles,
         )}
-      {/* The bottom stack's queue slot (bottomStack.css): above the strip, in the layout flow. */}
       <ComposerQueue
         // One per chat: a long queue keeps its fold state across chat switches.
         key={snapshot.summary?.sessionId || sessionId}
@@ -3547,10 +3556,13 @@ function ComposerFrame({
         onLost={onQueueLost}
         onSideChat={onQueueSideChat}
         readImage={queueImage}
+        readLocalDraft={readLocalQueueDraft}
+        onRestoreUnavailable={onQueueRestoreUnavailable}
         commands={commands}
         handle={queueHandle}
         onLeave={leaveQueue}
-        onList={markQueue}
+        onList={queueTranscriptTarget === undefined ? markQueue : undefined}
+        transcriptTarget={queueTranscriptTarget}
       />
       {context}
       {dropHost && (
@@ -3575,6 +3587,44 @@ function ComposerFrame({
       {!shell && <ExtensionChips chips={extensionChips} onPick={pickChip} />}
       <ComposerBox
         handle={box}
+        topBanner={
+          !remote.note && authBlock && !authChecking
+            ? (() => {
+                const verdict = signInCtx?.sessionAuth;
+                const party = verdict && authBlocksSend(verdict) ? authParty(verdict, t) : undefined;
+                const isPlainLocalLogin =
+                  !verdict || !authBlocksSend(verdict) || (verdict.state === "signedOut" && party?.kind === "login");
+                const isRouteAuthNeeded = verdict?.state === "routeAuthNeeded" || party?.kind === "route";
+                const routeCanTerminalLogin = isRouteAuthNeeded && canSessionLogin(verdict);
+                const harnessId = verdict?.harness ?? snapshot.summary?.harness ?? snapshot.summary?.family;
+                const brand = shortUnsignedBrand(harnessId);
+                const lead = isPlainLocalLogin && brand ? `No ${brand} account connected.` : undefined;
+                const detail = isPlainLocalLogin && brand ? "Add an account to send messages." : authBlock;
+                const preferFallback = party?.kind === "cmux" || party?.kind === "apiKey" || isRouteAuthNeeded;
+                const actionLabel =
+                  isRouteAuthNeeded && !routeCanTerminalLogin
+                    ? "Switch account"
+                    : preferFallback
+                      ? authLoginText(verdict, t)
+                      : t("picker.addAccount");
+                const onFallbackAction =
+                  isRouteAuthNeeded && !routeCanTerminalLogin
+                    ? () => {
+                        if (!openAccountsSwitcher() && !openAddAccount()) openModelSettings();
+                      }
+                    : () => signInCtx?.loginSession?.();
+                return (
+                  <UnsignedTopStrip
+                    {...(lead ? { lead } : {})}
+                    detail={detail}
+                    actionLabel={actionLabel}
+                    preferFallback={preferFallback}
+                    onFallbackAction={onFallbackAction}
+                  />
+                );
+              })()
+            : undefined
+        }
         onPersonEdit={() => {
           typedAt.current = performance.now();
         }}

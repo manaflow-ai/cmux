@@ -83,6 +83,9 @@ const print = (f: Flags, value: unknown, words: string) => console.log(f.json ==
 /** Runs one of the commands above; answers the process exit code. */
 export async function moveCommand(cmd: string, f: Flags, env: Env = process.env): Promise<number> {
   const d = deps(f, env);
+  const t = stepper();
+  const t0 = performance.now();
+  const timings = () => ({ steps: t.steps, totalMs: Math.round(performance.now() - t0) });
   try {
     if (cmd === "move") {
       const on = f.on;
@@ -91,13 +94,8 @@ export async function moveCommand(cmd: string, f: Flags, env: Env = process.env)
         return 2;
       }
       d.warm();
-      const t = stepper();
-      const t0 = performance.now();
       const r = await place({ ...d, step: t.step }, f.session, on, { force: f.force === true, interrupt: f.interrupt === true });
-      if (r.status === "moved") {
-        r.steps = t.steps;
-        r.totalMs = Math.round(performance.now() - t0);
-      }
+      if (r.status === "moved") Object.assign(r, timings());
       print(f, r, r.status === "already" ? `already ${r.place === "cloud" ? "in Cloud" : "on this computer"}` : r.status === "set" ? `set to ${r.policy}` : `moved to ${r.place === "cloud" ? "Cloud" : "this computer"}`);
       return 0;
     }
@@ -130,7 +128,7 @@ export async function moveCommand(cmd: string, f: Flags, env: Env = process.env)
     return 2;
   } catch (e) {
     const failure = failureOf(e);
-    if (f.json === true) console.log(JSON.stringify({ error: failure }));
+    if (f.json === true) console.log(JSON.stringify({ error: failure, ...(cmd === "move" ? timings() : {}) }));
     else console.error(`${failure.message}${failure.files?.length ? `\n${failure.files.join("\n")}` : ""}`);
     return 1;
   } finally {

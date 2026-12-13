@@ -54,8 +54,11 @@ import Testing
         return host
     }
 
-    static func until(_ condition: @MainActor () -> Bool) async {
-        while !condition() { await Task.yield() }
+    static func until(_ condition: @MainActor () -> Bool) async throws {
+        while !condition() {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
     }
 
     @Test func theLoginItemFollowsTheSettingOnlyWhileItApplies() async throws {
@@ -67,29 +70,29 @@ import Testing
         host.follow(allowed: { switches.allowed })
         host.standby.follow({ switches.startFromPhone }, host: host)
         host.accountChanged(Self.account)
-        await Self.until { host.standby.applies == false }
+        try await Self.until { host.standby.applies == false }
         #expect(login.calls.isEmpty, "off: no login item")
         #expect(host.pageJSON["standby"]?["line"] == .null)
 
         switches.startFromPhone = true
-        await Self.until { host.standby.applies == true }
+        try await Self.until { host.standby.applies == true }
         #expect(login.calls == ["register"])
         #expect(host.pageJSON["standby"]?["state"] == .string("on"))
         #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyOn))
 
         // Turning iPhone connections off takes the login item away; on again brings it back.
         switches.allowed = false
-        await Self.until { host.standby.applies == false }
+        try await Self.until { host.standby.applies == false }
         #expect(login.calls == ["register", "unregister"])
         switches.allowed = true
-        await Self.until { host.standby.applies == true }
+        try await Self.until { host.standby.applies == true }
         // Signing out takes it away too.
         host.accountChanged(nil)
-        await Self.until { host.standby.applies == false }
+        try await Self.until { host.standby.applies == false }
         #expect(login.calls == ["register", "unregister", "register", "unregister"])
         // A quit leaves it as it is: the helper is what keeps the Mac listed after the app quits.
         host.accountChanged(Self.account)
-        await Self.until { host.standby.applies == true }
+        try await Self.until { host.standby.applies == true }
         host.stop()
         #expect(login.status == .enabled)
     }
@@ -108,7 +111,7 @@ import Testing
         host.follow(allowed: { switches.allowed })
         host.standby.follow({ startFromPhone }, host: host)
         host.accountChanged(Self.account)
-        await Self.until { host.standby.applies == !explicitOff }
+        try await Self.until { host.standby.applies == !explicitOff }
         #expect(login.calls == (explicitOff ? [] : ["register"]))
         #expect(host.pageJSON["standby"]?["line"] == (explicitOff ? .null : .string(IPhoneHostStrings.standbyOn)))
     }
@@ -127,11 +130,11 @@ import Testing
         host.follow(allowed: { switches.allowed })
         host.standby.follow({ switches.startFromPhone }, host: host)
         host.accountChanged(Self.account)
-        await Self.until { host.standby.applies == true }
+        try await Self.until { host.standby.applies == true }
         #expect(login.calls == ["register"])
 
         switches.startFromPhone = read(.object(["mobile": .object(["startFromPhone": .bool(false)])]))
-        await Self.until { host.standby.applies == false }
+        try await Self.until { host.standby.applies == false }
         #expect(login.calls == ["register", "unregister"])
         #expect(login.status == .notRegistered)
     }
@@ -147,7 +150,7 @@ import Testing
         host.follow(allowed: { switches.allowed })
         host.standby.follow({ switches.startFromPhone }, host: host)
         host.accountChanged(Self.account)
-        await Self.until { host.standby.applies == true }
+        try await Self.until { host.standby.applies == true }
         #expect(host.pageJSON["standby"]?["state"] == .string("needs_approval"))
         #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyNeedsApproval))
     }
@@ -167,17 +170,17 @@ import Testing
         host.follow(allowed: { switches.allowed })
         host.standby.follow({ switches.startFromPhone }, host: host)
         host.accountChanged(Self.account)
-        await Self.until { host.standby.applies == true }
+        try await Self.until { host.standby.applies == true }
         #expect(login.calls == ["register"])
         #expect(host.pageJSON["standby"]?["state"] == .string("failed"))
         #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyFailed))
         try await clock.waitForSleeper()
         clock.advance(by: IPhoneHostStandby.agentRetryDelay)
-        await Self.until { login.calls.count == 2 }
+        try await Self.until { login.calls.count == 2 }
         // Still refused: it tries again after another 30 s, and then macOS takes it.
         try await clock.waitForSleeper()
         clock.advance(by: IPhoneHostStandby.agentRetryDelay)
-        await Self.until { host.standby.agentStatus == .on }
+        try await Self.until { host.standby.agentStatus == .on }
         #expect(login.calls == ["register", "register", "register"])
         #expect(host.pageJSON["standby"]?["line"] == .string(IPhoneHostStrings.standbyOn))
         // No retry is left waiting once it worked.
@@ -242,7 +245,7 @@ import Testing
         standby.phoneLinksChanged(linked: false)
         try await clock.waitForSleeper()
         clock.advance(by: .seconds(120))
-        await Self.until { linked.count == 3 }
+        try await Self.until { linked.count == 3 }
         #expect(linked == [true, true, false])
         // Stopping the app lets the Mac sleep at once.
         standby.phoneLinksChanged(linked: true)

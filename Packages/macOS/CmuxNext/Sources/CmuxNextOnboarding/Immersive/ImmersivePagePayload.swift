@@ -16,17 +16,6 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
         var height: Double
     }
 
-    nonisolated struct AgentItem: Encodable, Equatable, Sendable {
-        var id: String
-        var name: String
-        var installed: Bool
-        var signedIn: Bool
-        var accountLabel: String?
-        var installState: String?
-        var installMessage: String?
-        var icon: String?
-    }
-
     nonisolated struct DensityItem: Encodable, Equatable, Sendable {
         var id: String
         var name: String
@@ -78,7 +67,6 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var nudgeToken: Int
     var nudgeMessage: String?
     var isMuted: Bool
-    var showDevBar: Bool
     var safeInsets: SafeInsets
     var showcaseRect: RectBox
     var splashWindowRect: RectBox
@@ -91,8 +79,7 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var appIcon: String?
     var computerUseIcon: String?
     var splashReplayNonce: Int
-    var agentsLoaded: Bool
-    var agents: [AgentItem]
+    var agents: OnboardingPageState.Agents?
     var signInAccounts: JSONValue
     var signInReadiness: JSONValue
     var launchAtLogin: Bool
