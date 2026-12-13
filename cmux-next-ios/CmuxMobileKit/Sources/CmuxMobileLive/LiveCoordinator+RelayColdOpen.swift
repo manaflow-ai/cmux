@@ -15,8 +15,7 @@ extension LiveCoordinator {
     ///
     /// Rust (`PhoneCatchUp.relayColdOpenCalls` / `relayColdOpen` / `relayColdOpenReplaced`) names
     /// the fetches, opens each envelope under the surface's floor and moves no cursor; Swift only
-    /// GETs the bytes and renders. Behind the relay catch-up switch (`relay.deltaCatchup`, off by
-    /// default); the hub takes a cold list only until its live watch is ready.
+    /// GETs the bytes and renders. On unless the relay catch-up switch (`relay.deltaCatchup`) is turned off; the hub takes a cold list only until its live watch is ready.
     func relayColdOpen(_ session: MacSession) async {
         guard RelayCatchUp.enabled(), !session.acpmux.isReady else { return }
         let macID = session.macID

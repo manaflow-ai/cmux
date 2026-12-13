@@ -12,7 +12,7 @@
 //! `cmux_mobile_core::catch_up::relay`): the one relay cache client
 //! (`cmux_mobile_link::relay_cache`) builds the call and opens the reply, core turns each delta
 //! into a Mac answer and the same cursors move; Swift sends it over its own authenticated HTTPS
-//! and applies each answer as a Mac reply's. Off unless the app's `relay.deltaCatchup` is on.
+//! and applies each answer as a Mac reply's. On unless the app's `relay.deltaCatchup` is turned off.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
