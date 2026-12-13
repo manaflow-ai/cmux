@@ -25,9 +25,13 @@ sys.path.insert(0, str(SCRIPT.parent))
 import cmux_tui_select_targets as sel  # noqa: E402
 
 # plan-build's expressions, as linux_runners() reproduces them. Edit one, edit the other and this.
+# #79603 (2026-12-11): the Linux legs follow the overflow switch off nightly-next (vars.CI_OVERFLOW_LINUX, its label
+# vars.CI_OVERFLOW_LINUX_L). linux_runners() never reads repository variables, so with the switch off it is the same
+# label; the switch is tests/test_ci_linux_overflow_switch_read.py's.
 LINUX_RUNNER_EXPR = (
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
-    "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}"
+    "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
+    "github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}"
 )
 LINUX_FAT_RUNNER_BEFORE = (
     "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
