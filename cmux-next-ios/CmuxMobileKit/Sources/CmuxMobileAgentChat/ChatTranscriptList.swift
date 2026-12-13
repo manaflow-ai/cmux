@@ -1325,27 +1325,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The transcript controller's scroll handling (follow mode, the jump button, the keyboard).
     weak var scrollDelegate: (any UIScrollViewDelegate)?
 
-    /// The transcript controller is writing the offset and insets (`ChatTranscriptController.place`).
-    /// UIKit's clamps on the way pass through offsets the reader is never at: the open's first
-    /// placement went by the top on its way to the newest row, the read-ahead measured the reader
-    /// there and asked for an older page, and the swap route's Jump to top then waited on it. The
-    /// read-ahead waits for where the placement ends (`offsetPlaced`).
-    var placingOffset = false
-    private var readAheadDuringPlacement = false
-
-    /// The controller's placement is done: a scroll it made is measured where the reader is now.
-    func offsetPlaced() {
-        placingOffset = false
-        guard readAheadDuringPlacement else { return }
-        readAheadDuringPlacement = false
-        readAheadIfNear()
-    }
-
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         holdFlingAtRows()
         scrollDelegate?.scrollViewDidScroll?(scrollView)
         knob?.scrolled(byFinger: scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating)
-        if placingOffset { readAheadDuringPlacement = true } else { readAheadIfNear() }
+        readAheadIfNear()
         if edgeWaits { placeEdgeSpinners() }
         steadyWarmNear()
         measureStreamIfNear()
