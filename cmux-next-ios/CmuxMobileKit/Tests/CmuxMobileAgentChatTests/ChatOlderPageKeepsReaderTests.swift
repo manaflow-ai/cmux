@@ -97,8 +97,8 @@ import UIKit
         }
     }
 
-    /// The chat's newest turns `first ..< 200`, with older ones elsewhere, the reader dragged to
-    /// the top of what is held and resting there.
+    /// The chat's newest turns `first ..< 200`, with older ones elsewhere, the reader dragged up to
+    /// the oldest turn held and resting there.
     func chatAtTop(first: Int) async throws -> Chat {
         let source = Pages()
         let store = AgentChatStore(source: source)
@@ -128,11 +128,16 @@ import UIKit
             settled = scroll.contentSize.height == last ? settled + 1 : 0
             last = scroll.contentSize.height
         }
-        // A finger drags to the top of what is held and lifts.
+        // A finger drags up to the oldest turn held and lifts with that turn's prompt at the top of
+        // the screen, the session line just above it out of sight. (The session line is the first
+        // turn's row: it leaves for the page's first turn when a page lands, which is a change the
+        // reader at the very top sees, and another matter than their rows being moved. Unit tests
+        // run the classic list, `ChatListEngine.isSteady`, which takes that line out a reload
+        // before the page's rows go in.)
         scroll.benchDecelerating = false
         scroll.benchTracking = true
         scroll.delegate?.scrollViewWillBeginDragging?(scroll)
-        let up = chat.fromTop
+        let up = chat.fromTop - 60
         for _ in 0 ..< 12 {
             scroll.contentOffset.y -= up / 12
             await chat.frames()
