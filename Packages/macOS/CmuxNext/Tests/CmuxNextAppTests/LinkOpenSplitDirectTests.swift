@@ -181,7 +181,7 @@ import Testing
 
     /// The browser split action itself keeps the older-daemon fallback agent-driven, not only the link opener.
     @Test(.timeLimit(.minutes(1))) func splitBrowserActionMarksItsOlderDaemonSurfaceBeforeTheMove() async throws {
-        let (services, pane, creates) = try Self.pane(capabilities: [.frontendBrowserTabs, .splitClientKeys])
+        let (services, pane, _) = try Self.pane(capabilities: [.frontendBrowserTabs, .splitClientKeys])
         let temporary = FileManager.default.temporaryDirectory
         let moveReceived = temporary.appendingPathComponent("cmux-split-direct-move-\(UUID().uuidString)").path
         let release = temporary.appendingPathComponent("cmux-split-direct-release-\(UUID().uuidString)").path
