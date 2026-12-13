@@ -740,8 +740,7 @@ class DaemonGraph:
 
 
 def daemon_graph(root: Path, changed: list[str]) -> DaemonGraph | None:
-    """The daemon tier's inputs and placement of CHANGED at ROOT's HEAD. If a required part of the graph cannot
-    be read (no tomllib, missing objects, invalid manifests), the caller routes by the tree key's inputs."""
+    """The daemon tier's inputs and placement of CHANGED at ROOT's HEAD; unreadable graphs return None."""
     try:
         import affected_jobs  # noqa: PLC0415 - cargo_test_verdict needs tomllib (Python 3.11)
         import git_tree  # noqa: PLC0415
@@ -754,8 +753,7 @@ def daemon_graph(root: Path, changed: list[str]) -> DaemonGraph | None:
         with git_tree.GitTree(root, head) as tree:
             found = affected_jobs.placement(DAEMON_JOB, tree, root, changed=changed)
             present = frozenset(tree.entries())
-        daemon = DaemonGraph(found.inputs, found, present)
-        _READ[key] = daemon
+        _READ[key] = daemon = DaemonGraph(found.inputs, found, present)
         return daemon
     except Exception:  # noqa: BLE001 - unreadable: never fewer daemon runs than the tree key gives
         return None
