@@ -311,6 +311,7 @@ impl ChatService {
             "refused": state.refused,
             "recordedFile": state.recorded.path(),
             "watchErrors": state.watch_errors,
+            "watch": state.watcher.as_ref().map(|watcher| watcher.stats.view()),
             "settings": state.settings,
             "settingsRefused": state.settings_refused,
         })

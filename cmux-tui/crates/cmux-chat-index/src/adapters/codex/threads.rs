@@ -14,6 +14,14 @@
 //! changed, or whose spawn edge came or went, are read again with the same SQL filters as a whole
 //! read. A rewrite of a prompt column to the same length with no time bump is the one change a key
 //! misses; the whole table is read again at least every [`FULL_AFTER`], so it shows by then.
+//!
+//! Reading every row's key into Rust was still a few milliseconds per write for 3,000 threads, in
+//! each acpmux daemon. So a write is read through the database's write-ahead log ([`super::wal`]):
+//! the rowids on the table leaf pages of the frames committed since the last read hold every row an
+//! insert or update touched (the rows sharing those pages come too), and only those rows' keys are
+//! read. A removed row is on no page: the table's row count (SQLite's own, from its b-tree) must be
+//! the last read's plus the new rows, else every key is read. A WAL that SQLite restarted or
+//! removed, or a table without rowids, reads every key too.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -24,6 +32,7 @@ use std::time::{Duration, Instant};
 use rusqlite::types::Value;
 use rusqlite::{Connection, Row};
 
+use super::wal;
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
 use crate::sqlite::{columns, open_read_only};
 use crate::text::title_line;
@@ -66,6 +75,11 @@ struct Known {
     schema: String,
     /// When the whole table was last read.
     full_at: Instant,
+    /// How far the read saw the database's write-ahead log (None: no WAL then).
+    wal: Option<wal::Mark>,
+    /// Every row's id by rowid, ids that are not text included: `count(*)` is its length while no
+    /// row went away.
+    rowids: HashMap<i64, Value>,
     /// Every thread row by id, with the entry it gives (None: filtered out, or spawned).
     rows: HashMap<String, (Key, Option<ChatEntry>)>,
     /// The ids spawn edges named then.
@@ -94,6 +108,8 @@ struct Query {
     keys: String,
     /// The child column of `thread_spawn_edges`, when the table has one.
     child: Option<&'static str>,
+    /// Whether the table has rowids (a WITHOUT ROWID table is read whole each time).
+    rowid: bool,
 }
 
 impl Query {
@@ -159,22 +175,62 @@ impl Query {
             .chain(KEYED_VALUES.iter().map(|name| col(name)))
             .chain(KEYED_LENGTHS.iter().map(|name| format!("octet_length({})", col(name))))
             .collect();
-        let keys = format!("SELECT id, {} FROM threads", keyed.join(", "));
-        Ok(Self { sql, filters: filters.join(" AND "), keys, child })
+        let rowid = conn.prepare("SELECT rowid FROM threads LIMIT 0").is_ok();
+        let keys = if rowid {
+            format!("SELECT rowid, id, {} FROM threads", keyed.join(", "))
+        } else {
+            format!("SELECT NULL, id, {} FROM threads", keyed.join(", "))
+        };
+        Ok(Self { sql, filters: filters.join(" AND "), keys, child, rowid })
     }
 
-    /// Every row's key. A row whose id is not text is never a chat a read can return.
-    fn keys(&self, conn: &Connection) -> rusqlite::Result<HashMap<String, Key>> {
-        let mut stmt = conn.prepare(&self.keys)?;
+    /// Every row's key, and every row's id by rowid. A row whose id is not text is never a chat a
+    /// read can return.
+    fn keys(
+        &self,
+        conn: &Connection,
+    ) -> rusqlite::Result<(HashMap<String, Key>, HashMap<i64, Value>)> {
+        let mut found = (HashMap::new(), HashMap::new());
+        Self::keys_of(conn, &self.keys, [], &mut found)?;
+        Ok(found)
+    }
+
+    /// The keys and ids of the rows at `rowids` (the ones a WAL page names; any that are not this
+    /// table's rows match nothing, or a row read for nothing).
+    fn keys_at(
+        &self,
+        conn: &Connection,
+        rowids: &HashSet<i64>,
+    ) -> rusqlite::Result<(HashMap<String, Key>, HashMap<i64, Value>)> {
+        let mut found = (HashMap::new(), HashMap::new());
+        let rowids: Vec<i64> = rowids.iter().copied().collect();
+        for chunk in rowids.chunks(IDS_PER_READ) {
+            let marks = vec!["?"; chunk.len()].join(", ");
+            let sql = format!("{} WHERE rowid IN ({marks})", self.keys);
+            Self::keys_of(conn, &sql, rusqlite::params_from_iter(chunk), &mut found)?;
+        }
+        Ok(found)
+    }
+
+    fn keys_of(
+        conn: &Connection,
+        sql: &str,
+        params: impl rusqlite::Params,
+        (keys, rowids): &mut (HashMap<String, Key>, HashMap<i64, Value>),
+    ) -> rusqlite::Result<()> {
+        let mut stmt = conn.prepare(sql)?;
         let width = stmt.column_count();
-        let mut rows = stmt.query([])?;
-        let mut keys = HashMap::new();
+        let mut rows = stmt.query(params)?;
         while let Some(row) = rows.next()? {
-            let Value::Text(id) = row.get(0)? else { continue };
-            let key = (1..width).map(|at| row.get(at)).collect::<rusqlite::Result<Key>>()?;
+            let id: Value = row.get(1)?;
+            if let Some(rowid) = row.get::<_, Option<i64>>(0)? {
+                rowids.insert(rowid, id.clone());
+            }
+            let Value::Text(id) = id else { continue };
+            let key = (2..width).map(|at| row.get(at)).collect::<rusqlite::Result<Key>>()?;
             keys.insert(id, key);
         }
-        Ok(keys)
+        Ok(())
     }
 
     /// The threads a spawn edge names (the filters leave those out), matched by SQLite's own
@@ -218,14 +274,16 @@ pub(super) fn query_threads(db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
     let real_root = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
     let file = file_id(db).ok_or(rusqlite::Error::InvalidQuery)?;
     // Taken out for this read: a read that fails leaves none, and the next one reads whole.
-    let known = KNOWN.lock().ok().and_then(|mut known| known.remove(&root));
+    let mut known = KNOWN.lock().ok().and_then(|mut known| known.remove(&root));
+    // The WAL first: the snapshot below sees at least every frame read here, so a frame committed
+    // between the two is read again next time, never missed.
+    let (changed, wal) = wal::changed_since(db, known.as_mut().and_then(|known| known.wal.take()));
     let conn = open_read_only(db)?;
     // One snapshot for the schema, the queries built from it, the keys and the rows: a write
     // between them is read on its own burst.
     let snapshot = conn.unchecked_transaction()?;
     let schema = Query::schema(&conn)?;
     let query = Query::new(&conn)?;
-    let keys = query.keys(&conn)?;
     let children = query.children(&conn)?;
     let known = known.filter(|known| {
         known.db == db
@@ -233,33 +291,74 @@ pub(super) fn query_threads(db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
             && known.schema == schema
             && known.full_at.elapsed() < FULL_AFTER
     });
+    // The rows a WAL page names, when they are the whole change: no row went away (the count is
+    // the last read's plus the new rowids) and no rowid now holds another id.
+    let paged = match (&known, changed) {
+        (Some(known), Some(changed)) if query.rowid => {
+            let (keys, found) = query.keys_at(&conn, &changed)?;
+            let moved = found
+                .iter()
+                .any(|(rowid, id)| known.rowids.get(rowid).is_some_and(|held| held != id));
+            let added = found.keys().filter(|rowid| !known.rowids.contains_key(rowid)).count();
+            let total: i64 =
+                conn.query_row("SELECT count(*) FROM threads", [], |row| row.get(0))?;
+            (!moved && total == (known.rowids.len() + added) as i64).then_some((keys, found))
+        }
+        _ => None,
+    };
     let mut full_at = known.as_ref().map(|known| known.full_at);
-    let (mut rows, spawned) = known.map(|known| (known.rows, known.children)).unwrap_or_default();
-    // A row is read again when its key changed or a spawn edge naming it came or went.
-    rows.retain(|id, (key, _)| {
-        keys.get(id) == Some(key) && children.contains(id) == spawned.contains(id)
-    });
+    let (mut rows, spawned, mut rowids) =
+        known.map(|known| (known.rows, known.children, known.rowids)).unwrap_or_default();
+    // The keys of the rows to compare: the paged ones, or every row.
+    let keys = match paged {
+        Some((keys, found)) => {
+            rowids.extend(found);
+            keys
+        }
+        None => {
+            let (keys, found) = query.keys(&conn)?;
+            // A row is read again when its key changed; one the keys do not name is gone.
+            rows.retain(|id, (key, _)| keys.get(id) == Some(key));
+            rowids = found;
+            keys
+        }
+    };
     let whole = rows.is_empty();
-    let unread: Vec<(&String, &Key)> =
-        keys.iter().filter(|(id, _)| !rows.contains_key(*id)).collect();
+    // A row is read again when its key changed, or a spawn edge naming it came or went.
+    let mut unread: Vec<(String, Key)> = keys
+        .iter()
+        .filter(|(id, key)| rows.get(*id).is_none_or(|(held, _)| held != *key))
+        .map(|(id, key)| (id.clone(), key.clone()))
+        .collect();
+    let listed: HashSet<String> = unread.iter().map(|(id, _)| id.clone()).collect();
+    for id in children.symmetric_difference(&spawned) {
+        if listed.contains(id) {
+            continue;
+        }
+        let key = keys.get(id).or_else(|| rows.get(id).map(|(key, _)| key));
+        if let Some(key) = key {
+            unread.push((id.clone(), key.clone()));
+        }
+    }
     // Every unread row is filtered out unless the filtered read returns it.
     for (id, key) in &unread {
-        rows.insert((*id).clone(), ((*key).clone(), None));
+        rows.insert(id.clone(), (key.clone(), None));
     }
+    let unread_keys: HashMap<String, Key> = unread.iter().cloned().collect();
     let read_row = |row: &Row<'_>| entry(row, db, &root, &real_root);
     if whole {
         full_at = Some(Instant::now());
         let mut stmt = conn.prepare(&format!("{} WHERE {}", query.sql, query.filters))?;
         let read = stmt.query_map([], &read_row)?;
-        keep(&mut rows, &keys, read)?;
+        keep(&mut rows, &unread_keys, read)?;
     } else {
         for ids in unread.chunks(IDS_PER_READ) {
             let marks = vec!["?"; ids.len()].join(", ");
             let sql = format!("{} WHERE id IN ({marks}) AND {}", query.sql, query.filters);
             let mut stmt = conn.prepare(&sql)?;
-            let ids = ids.iter().map(|(id, _)| *id);
+            let ids = ids.iter().map(|(id, _)| id);
             let read = stmt.query_map(rusqlite::params_from_iter(ids), &read_row)?;
-            keep(&mut rows, &keys, read)?;
+            keep(&mut rows, &unread_keys, read)?;
         }
     }
     drop(snapshot);
@@ -272,7 +371,7 @@ pub(super) fn query_threads(db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
         }
         let full_at = full_at.unwrap_or_else(Instant::now);
         let db = db.to_path_buf();
-        known.insert(root, Known { db, file, schema, full_at, rows, children });
+        known.insert(root, Known { db, file, schema, full_at, wal, rowids, rows, children });
     }
     Ok(entries)
 }

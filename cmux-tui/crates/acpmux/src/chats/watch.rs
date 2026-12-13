@@ -38,8 +38,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use cmux_chat_index::{AdapterKind, PathRole, classify_path};
@@ -72,6 +73,8 @@ pub(super) struct RootWatcher {
     /// The roots watched whole.
     _whole: Vec<Tree>,
     _trees: Arc<Trees>,
+    /// What reached the chat watch thread (`chats roots`, its "watch" field).
+    pub(super) stats: Arc<WatchStats>,
     /// Ends the chat watch thread's loop even while a watch still holds a sender.
     _stop: Sender<Message>,
 }
@@ -98,6 +101,70 @@ enum Message {
     #[cfg(not(target_os = "macos"))]
     Folder(PathBuf),
     Stop,
+}
+
+/// How many paths [`WatchStats`] names each: the busiest, enough to tell what drives the thread.
+const STATS_PATHS: usize = 64;
+
+/// What reached the chat watch thread since it started: its messages, the index passes they
+/// made, and the paths they named, each with its count (at most [`STATS_PATHS`]). An idle
+/// daemon's thread woke about 90 times a second on fleet Macs with one writer at 1 Hz (2026-12-06,
+/// cmux23): these name what woke it.
+#[derive(Default)]
+pub(super) struct WatchStats {
+    messages: AtomicU64,
+    entries: AtomicU64,
+    passes: AtomicU64,
+    /// The index passes' time together, in microseconds.
+    pass_us: AtomicU64,
+    paths: Mutex<HashMap<PathBuf, u64>>,
+}
+
+impl WatchStats {
+    fn saw(&self, message: &Message) {
+        self.messages.fetch_add(1, Ordering::Relaxed);
+        match message {
+            Message::Paths { paths, .. } => {
+                let mut seen = self.paths.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                for path in paths {
+                    if let Some(n) = seen.get_mut(path) {
+                        *n += 1;
+                    } else if seen.len() < STATS_PATHS {
+                        seen.insert(path.clone(), 1);
+                    }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Message::RootEntries(_) => {
+                self.entries.fetch_add(1, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+    }
+
+    /// The counts, and the ten paths named most often.
+    pub(super) fn view(&self) -> serde_json::Value {
+        let seen = self.paths.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut top: Vec<(&PathBuf, &u64)> = seen.iter().collect();
+        top.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        serde_json::json!({
+            "messages": self.messages.load(Ordering::Relaxed),
+            "rootEntries": self.entries.load(Ordering::Relaxed),
+            "passes": self.passes.load(Ordering::Relaxed),
+            "passMs": self.pass_us.load(Ordering::Relaxed) / 1000,
+            "topPaths": top.iter().take(10).map(|(path, n)| serde_json::json!([path, n])).collect::<Vec<_>>(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn messages(&self) -> u64 {
+        self.messages.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(super) fn passes(&self) -> u64 {
+        self.passes.load(Ordering::Relaxed)
+    }
 }
 
 /// Watches `roots`. Returns the watcher (None when there is nothing to
@@ -132,16 +199,23 @@ pub(super) fn start(
         }
     }
     let thread_trees = trees.clone();
+    let stats = Arc::new(WatchStats::default());
+    let thread_stats = stats.clone();
     // task-owner: the chat service's RootWatcher; ends when it is dropped (its Stop message) or
     // the service is gone.
-    if let Err(e) = std::thread::Builder::new()
-        .name("acpmux-chat-watch".into())
-        .spawn(move || run(&mut Channel(rx), &service, by_folders, &thread_trees))
-    {
+    if let Err(e) = std::thread::Builder::new().name("acpmux-chat-watch".into()).spawn(move || {
+        run(
+            &mut Channel(rx, Some(thread_stats.clone())),
+            &service,
+            by_folders,
+            &thread_trees,
+            &thread_stats,
+        )
+    }) {
         errors.push(format!("the chat watcher thread cannot start: {e}"));
         return (None, errors);
     }
-    (Some(RootWatcher { _whole: whole, _trees: trees, _stop: tx }), errors)
+    (Some(RootWatcher { _whole: whole, _trees: trees, stats, _stop: tx }), errors)
 }
 
 #[cfg(target_os = "macos")]
@@ -516,7 +590,8 @@ enum Next {
     Closed,
 }
 
-struct Channel(Receiver<Message>);
+/// The watches' channel; each message it hands on is counted in the stats, if any.
+struct Channel(Receiver<Message>, Option<Arc<WatchStats>>);
 
 impl Source for Channel {
     fn now(&self) -> Instant {
@@ -524,14 +599,20 @@ impl Source for Channel {
     }
 
     fn next(&mut self, until: Option<Instant>) -> Next {
-        let Some(until) = until else {
-            return self.0.recv().map_or(Next::Closed, Next::Message);
+        let next = match until {
+            None => self.0.recv().map_or(Next::Closed, Next::Message),
+            Some(until) => {
+                match self.0.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    Ok(message) => Next::Message(message),
+                    Err(RecvTimeoutError::Timeout) => Next::Timeout,
+                    Err(RecvTimeoutError::Disconnected) => Next::Closed,
+                }
+            }
         };
-        match self.0.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(message) => Next::Message(message),
-            Err(RecvTimeoutError::Timeout) => Next::Timeout,
-            Err(RecvTimeoutError::Disconnected) => Next::Closed,
+        if let (Next::Message(message), Some(stats)) = (&next, &self.1) {
+            stats.saw(message);
         }
+        next
     }
 }
 
@@ -593,6 +674,7 @@ fn run(
     service: &Weak<ChatService>,
     mut by_folders: Vec<FolderWatch>,
     trees: &Trees,
+    stats: &WatchStats,
 ) {
     coalesce(source, |mut burst| {
         // A root watched by its folders: its own files as they are now, and, when what it
@@ -646,7 +728,11 @@ fn run(
             return true;
         }
         let Some(service) = service.upgrade() else { return false };
+        stats.passes.fetch_add(1, Ordering::Relaxed);
+        tracing::debug!(paths = ?burst.paths, rescan = burst.rescan, "chat watch: index pass");
+        let started = Instant::now();
         service.paths_changed(&burst.paths, burst.rescan);
+        stats.pass_us.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
         true
     });
 }
@@ -658,3 +744,7 @@ mod tests;
 #[cfg(all(test, acpmux_tests_rest, target_os = "macos"))]
 #[path = "watch_bench_tests.rs"]
 mod bench;
+
+#[cfg(all(test, acpmux_tests_rest, unix))]
+#[path = "watch_loop_tests.rs"]
+mod idle_loop;

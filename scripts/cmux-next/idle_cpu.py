@@ -803,6 +803,14 @@ def daemon_callers(rows: list[dict], minutes: float, ask=ask_socket) -> list[dic
                 continue
             entry["callers"] = got
             entry["socket"] = path
+            # What reached its chat watch thread (`_acpmux/chat_roots` "watch": messages, root-entry events, index
+            # passes and the paths named most often): an idle daemon's chat watch woke about 90 times a second on
+            # fleet Macs with one writer at 1 Hz (cmux23, 2026-12-06).
+            roots = ask(path, "_acpmux/chat_roots", {})
+            if "error" not in roots:
+                entry["chat_watch"] = {"watch": roots.get("watch"), "watchErrors": roots.get("watchErrors"),
+                                       "roots": [{"path": r.get("realPath") or r.get("path"), "harness": r.get("harness")}
+                                                 for r in roots.get("roots") or [] if isinstance(r, dict)]}
             break
         if "callers" not in entry:
             entry["error"] = {"sockets": sockets, "errors": errors}

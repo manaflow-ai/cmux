@@ -191,7 +191,7 @@ impl Running {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let (thread_passes, thread_seen) = (passes.clone(), seen.clone());
         let thread = std::thread::spawn(move || {
-            coalesce(&mut Channel(rx), |burst| {
+            coalesce(&mut Channel(rx, None), |burst| {
                 thread_passes.fetch_add(1, Ordering::Relaxed);
                 let now = Instant::now();
                 thread_seen.lock().unwrap().extend(burst.paths.into_iter().map(|p| (p, now)));
