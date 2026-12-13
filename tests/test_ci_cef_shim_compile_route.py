@@ -95,6 +95,34 @@ class RouteTest(unittest.TestCase):
         self.assertIn("workflow_call:", text)
 
 
+class GateProducerRankTest(unittest.TestCase):
+    """A check land-judge waits on is submitted as a PR gate, never at the fleet's default agent rank.
+
+    cmux#82247 (00d2abb0aa76, scripts/cmux-next/build-cef-shim.sh) was pinned for landing and refused compile_missing
+    for 35+ min: its producer had run and submitted fleet step 1915d68175ce, which sat queued at priority agent -10
+    behind older agent steps until an operator promote. Every pr_router.json callee marked gate_producer feeds a
+    land-judge refusal, so each fleet submit it makes must carry --priority pr (or base-verdict) and a --deadline.
+    """
+
+    def test_every_gate_producer_submits_as_a_pr_gate(self) -> None:
+        callees = json.loads((ROOT / "scripts/ci/pr_router.json").read_text())["callees"]
+        producers = [name for name, cfg in callees.items() if cfg.get("gate_producer")]
+        self.assertIn(CALLEE, producers)
+        for name in producers:
+            text = (ROOT / ".github/workflows" / name).read_text()
+            with self.subTest(callee=name):
+                self.assertRegex(text, r"--priority (pr|base-verdict)\b")
+                self.assertRegex(text, r"--deadline \S+")
+
+    def test_the_rank_reaches_the_submit(self) -> None:
+        # The rank is passed to the submit itself, and an old runner client without --priority still submits (and
+        # so still posts the check) instead of exiting 2 on an unknown flag.
+        text = WORKFLOW.read_text()
+        self.assertIn("grep -q -- '--priority {'", text)
+        self.assertIn('rank="--priority pr --deadline 1200s"', text)
+        self.assertIn("cef-shim-compile-step.sh $rank \\\n", text)
+
+
 class StepTest(unittest.TestCase):
     """Runs the step against stub scripts in a scratch tree; the real compile needs a Mac with the engine."""
 

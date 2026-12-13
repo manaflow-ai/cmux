@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only: mock content is never compiled into Production.
-#if DEBUG
+// Darwin notifications (CFNotificationCenter) exist only on Apple platforms; the app alone starts it.
+#if DEBUG && canImport(Darwin)
 import Foundation
 
 /// The mock Mac behind `ws-strip` (`CMUX_MOBILE_MOCK_STRIP=1`): a UI test changes its tabs as a

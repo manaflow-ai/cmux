@@ -54,9 +54,10 @@ class CloudChatProofTests(unittest.TestCase):
     def run_proof(self, *, backend_name="staging", backend=None, environment=None, wrong_bundle=False,
                   signed_in=True, reply="CLOUD_BROWSER_PROOF_OK title=Example Domain", cleanup_exit=0, app_exits=True,
                   from_folder=False, folder_reply=True, cut_off_chat=False, grant=False, login="", agent="claude",
-                  cache=False, secret_exit=0, shipped=False, codex_import=None, owner_stop_exit=0, owner_pids=(),
+                  cache=False, secret_exit=0, cli_takes_login=True, shipped=False, codex_import=None,
+                  other_machines=(), resuming_kills=None, owner_stop_exit=0, owner_pids=(),
                   owner_survives=False, model_stub=False, fixture_failure=False, cut_off_fixture=False,
-                  browser_events=None):
+                  browser_events=None, stub_log_rows=()):
         calls = []
         owners = list(owner_pids)
         signals = []
@@ -178,7 +179,10 @@ class CloudChatProofTests(unittest.TestCase):
                         stdout = "/home/cmux"
                     elif shell == proof_model_stub.LOG_COMMAND:
                         bearer = proof_model_stub.bearer(not codex, stub_codex_auth if codex else stub_claude_token)
-                        stdout = json.dumps({"method": "POST", "step": 0, "cred_sha256": hashlib.sha256(bearer.encode()).hexdigest()})
+                        stdout = "\n".join(json.dumps({
+                            "method": "POST", "step": index, "protocol": "openai" if codex else "anthropic",
+                            "cred_sha256": hashlib.sha256(bearer.encode()).hexdigest(), **row,
+                        }) for index, row in enumerate(stub_log_rows or ({},)))
                     elif "stub-ready" in shell:
                         fixture["installed"] = True
                         stdout = "stub-ready 4321"
@@ -309,7 +313,17 @@ class CloudChatProofTests(unittest.TestCase):
                     value = {"loaded": signed_in, "account": {"signed_in": signed_in, "user_id": "stack-user-1", "team_id": "team-1"},
                              "machines": [
                         {"machine_id": "machine-proof", "title": "proof-test"},
-                        {"machine_id": "machine-other", "title": "another-run"}]}
+                        {"machine_id": "machine-other", "title": "another-run"}, *other_machines]}
+                elif words[:2] == ["cloud", "kill-machine"] and (resuming_kills or {}).get(words[3].split(":", 1)[1], 0):
+                    # Refused as resuming RESUMING_KILLS[id] times, then the kill goes through.
+                    resuming_kills[words[3].split(":", 1)[1]] -= 1
+                    return subprocess.CompletedProcess(command, 1, json.dumps({"error": {
+                        "code": "unavailable", "message": "This machine is resuming. Try again once it is running."}}), "")
+                elif words[:3] == ["cloud", "kill-machine", "--target"] and words[3] != "machine:machine-proof":
+                    # An earlier run's leaked machine.
+                    self.assertIn(words[3].split(":", 1)[1], {row["machine_id"] for row in other_machines},
+                                  "kills only listed machines")
+                    value = {"deleted": True}
                 elif words == ["cloud", "kill-machine", "--target", "machine:machine-proof",
                                "--json", "--confirm"]:
                     # A cut-off proof also asks the v1 list for machines named after its run.
@@ -448,30 +462,68 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertIn(["bridge", "machines", "delete", "machine-proof", "--json"], calls)
 
     def test_browser_title_comes_from_the_completed_calls_terminal(self):
-        def events(url, tool_id="browser-1", status="completed"):
+        def events(url, tool_id="browser-1", status="completed", terminal_id="term-1", output_terminal_id=None):
+            output_terminal_id = output_terminal_id or terminal_id
             return [
                 {"t": "tool", "id": "browser-1", "status": "pending", "title": "Example Domain",
                  "input": {"command": f"agent-browser open {url}"}},
                 {"t": "tool", "id": "browser-1", "status": status,
-                 "content": [{"type": "terminal", "terminalId": "term-1"}]},
-                {"t": "tool_output", "id": tool_id, "terminalId": "term-1", "data": "Example "},
-                {"t": "tool_output", "id": tool_id, "terminalId": "term-1", "data": "Domain\r\n"},
+                 "content": [{"type": "terminal", "terminalId": terminal_id}]},
+                {"t": "tool_output", "id": tool_id, "terminalId": output_terminal_id, "data": "Example "},
+                {"t": "tool_output", "id": tool_id, "terminalId": output_terminal_id, "data": "Domain\r\n"},
             ]
 
         # Cloud v2's raw chat events carry the protocol's ToolStatus (pending, running, done, failed):
         # its machine maps ACP's "completed" to "done" (cloud-ts/apps/machine/src/agents/map.ts toolStatus).
-        for tool_id, status, passed in (("browser-1", "completed", True),
-                                        ("browser-1", "done", True),
-                                        ("other-1", "completed", False),
-                                        ("other-1", "done", False),
-                                        ("browser-1", "running", False),
-                                        ("browser-1", "failed", False)):
-            with self.subTest(tool_id=tool_id, status=status):
-                code, evidence, _ = self.run_proof(browser_events=lambda url: events(url, tool_id, status))
+        for tool_id, status, terminal_id, output_terminal_id, passed in (
+                ("browser-1", "completed", "term-1", "term-1", True),
+                ("browser-1", "done", "term-1", "term-1", True),
+                ("other-1", "completed", "term-1", "term-1", True),
+                ("other-1", "done", "term-1", "term-1", True),
+                ("other-1", "completed", "term-1", "other-term", False),
+                ("other-1", "done", "term-1", "other-term", False),
+                ("browser-1", "running", "term-1", "term-1", False),
+                ("browser-1", "failed", "term-1", "term-1", False)):
+            with self.subTest(tool_id=tool_id, status=status, terminal_id=terminal_id,
+                              output_terminal_id=output_terminal_id):
+                code, evidence, _ = self.run_proof(
+                    browser_events=lambda url: events(url, tool_id, status, terminal_id, output_terminal_id)
+                )
                 proof = next(step["browser_proof"] for step in evidence["steps"]
                              if step["step"] == "cloud browser event proof")
                 self.assertEqual(code == 0, passed)
                 self.assertEqual(proof["page_read_observed"], passed)
+
+    def test_codex_browser_title_can_use_its_model_stub_exit_receipt(self):
+        browser, other = "call_stub0100000001", "call_stub0000000002"
+        for status, output_id, data, receipt_id, exit_code, auth, passed in (
+            ("running", browser, "Example Domain\n", browser, 0, {}, True),
+            ("running", browser, "Example Domain\n", browser, 1, {}, False),
+            ("done", browser, "Example Domain\n", browser, 1, {}, False),
+            ("running", browser, "Example Domain\n", browser, None, {}, False),
+            ("running", browser, "Example Domain\n", other, 0, {}, False),
+            ("running", other, "Example Domain\n", browser, 0, {}, False),
+            ("running", browser, "no browser read the page\n", browser, 0, {}, False),
+            ("failed", browser, "Example Domain\n", browser, 0, {}, False),
+            ("running", browser, "Example Domain\n", browser, 0, {"cred_sha256": "other"}, False),
+        ):
+            with self.subTest(status=status, output_id=output_id, data=data, receipt_id=receipt_id,
+                              exit_code=exit_code, auth=auth):
+                def events(url):
+                    return [
+                        {"t": "tool", "id": browser, "status": status,
+                         "input": {"cmd": f"agent-browser open {url}"}},
+                        {"t": "tool_output", "id": output_id, "data": data},
+                    ]
+
+                rows = ({"issued_call_id": browser}, {"issued_call_id": other},
+                        {"exec_exits": [] if exit_code is None else [[receipt_id, exit_code]], **auth})
+                code, evidence, _ = self.run_proof(
+                    agent="codex", model_stub=True, from_folder=True, browser_events=events, stub_log_rows=rows,
+                    reply="Model metadata for the stub was missing.\nCLOUD_BROWSER_PROOF_OK title=Example Domain")
+                self.assertEqual(code == 0, passed, evidence)
+                step = next(s for s in evidence["steps"] if s["step"] == "cloud browser event proof")
+                self.assertEqual(step["browser_proof"]["page_read_observed"], passed)
 
     def assert_no_cloud_work(self, calls):
         self.assertFalse(any(words[:2] == ["vm", "token"] for words in calls))
@@ -762,6 +814,43 @@ class CloudChatProofTests(unittest.TestCase):
         kills = [words for words in calls if words[:3] == ["bridge", "machines", "delete"]]
         self.assertEqual(kills, [["bridge", "machines", "delete", "machine-proof", "--json"]])
         self.assertEqual(signal.getsignal(signal.SIGINT), signal.SIG_IGN, "a second signal does not cut the cleanup short")
+
+    def test_clears_only_earlier_proof_runs_stale_machines_before_making_one(self):
+        import time as real_time
+        old = real_time.time() - 3 * 3600
+        others = (
+            {"machine_id": "vm-stale-1", "title": "ccp-111", "createdAt": old},
+            {"machine_id": "vm-stale-2", "title": "ccp-222", "createdAt": old + 60, "status": "paused"},
+            {"machine_id": "vm-fresh", "title": "ccp-333", "createdAt": real_time.time() - 600},
+            {"machine_id": "vm-undated", "title": "ccp-444"},
+            {"machine_id": "vm-gone", "title": "ccp-555", "createdAt": old, "status": "deleting"},
+            {"machine_id": "vm-person", "title": "ccp-666-mine", "createdAt": old},
+            {"machine_id": "vm-matrix", "title": "cwm-777-prod", "createdAt": old},
+            {"machine_id": "vm-own-run", "title": "proof-test", "createdAt": old},
+        )
+        code, evidence, calls = self.run_proof(other_machines=others)
+        self.assertEqual(code, 0)
+        start = next(i for i, words in enumerate(calls) if words[:2] == ["bridge", "start-chat"])
+        before = [words[3] for words in calls[:start] if words[:2] == ["cloud", "kill-machine"]]
+        self.assertEqual(before, ["machine:vm-stale-1", "machine:vm-stale-2"], "only earlier runs' stale ccp- machines")
+        self.assertEqual(evidence["stale_proof_machines"], {"found": 2, "left": 0})
+        after = [words[3] for words in calls[start:] if words[:2] == ["cloud", "kill-machine"]]
+        self.assertEqual(after, [], "Cloud v2 owns the run's cleanup after the bridge chat")
+
+    def test_a_resuming_leak_is_asked_again_until_it_goes(self):
+        import time as real_time
+        others = ({"machine_id": "vm-stale-1", "title": "ccp-111", "createdAt": real_time.time() - 3 * 3600},)
+        code, evidence, calls = self.run_proof(other_machines=others, resuming_kills={"vm-stale-1": 4})
+        self.assertEqual(code, 0)
+        self.assertEqual(evidence["stale_proof_machines"], {"found": 1, "left": 0})
+        self.assertEqual(sum(words[3] == "machine:vm-stale-1" for words in calls if words[:2] == ["cloud", "kill-machine"]), 5)
+
+    def test_a_leak_still_resuming_past_the_bound_is_reported_not_fatal(self):
+        import time as real_time
+        others = ({"machine_id": "vm-stale-1", "title": "ccp-111", "createdAt": real_time.time() - 3 * 3600},)
+        code, evidence, _ = self.run_proof(other_machines=others, resuming_kills={"vm-stale-1": 10_000})
+        self.assertEqual(code, 0)
+        self.assertEqual(evidence["stale_proof_machines"], {"found": 1, "left": 1})
 
     def test_reply_does_not_pass_until_own_launch_helper_confirms_app_exit(self):
         code, evidence, _ = self.run_proof(app_exits=False)

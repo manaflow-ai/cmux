@@ -39,7 +39,7 @@ fn the_waiting_note_says_a_machine_is_being_added() {
 /// resident filler is room a real start takes.
 #[tokio::test]
 async fn a_hibernated_session_does_not_count_toward_the_cap() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -498,19 +498,40 @@ fn a_hosts_own_record_turns_the_saturated_hold_on() {
     assert!(saturated_hold_on(Some(&fleet_on), Some("other"), none));
 }
 
-/// The refusal names the host, its count, why it is saturated and where to start instead.
+/// Only the saturated hold's refusal is queued for a slot; any other refusal is final.
+#[test]
+fn only_the_saturated_refusal_waits_for_a_slot() {
+    let held =
+        saturated_refusal(32, "a claude session costs 3.00 cores", "saturated:cpu", None, false);
+    assert!(is_slot_refusal(&held));
+    let note = slot_note(&held);
+    assert_eq!(note["queued"], json!(true));
+    assert_eq!(note["live"], json!(32));
+    assert_eq!(note["cost"], json!("a claude session costs 3.00 cores"));
+    assert!(!is_slot_refusal(&RpcError::internal("x".to_string())));
+}
+
+/// The refusal names the host, why it is saturated, what the session costs against the room and
+/// where to start instead; no cap.
 #[test]
 fn the_saturated_refusal_names_the_next_step() {
-    let over = OverCap { live: 64, max: 4, machine: "m".into(), source: "/r.json".into() };
     for (peer, scaling, want) in [
         (Some("peer-3"), false, "acpmux new --machine peer-3"),
         (None, true, "a machine is being added"),
         (None, false, "no connected host has room"),
     ] {
-        let e = saturated_refusal(&over, "saturated: load1 148 >= 8", peer, scaling);
+        let e = saturated_refusal(
+            64,
+            "a claude session costs 3.00 cores",
+            "saturated:cpu",
+            peer,
+            scaling,
+        );
         let text = e.message.clone();
-        assert!(text.contains("64 live sessions, past its cap of 4"), "{text}");
-        assert!(text.contains("saturated: load1 148 >= 8"), "{text}");
+        assert!(text.contains("saturated:cpu"), "{text}");
+        assert!(text.contains("a claude session costs 3.00 cores"), "{text}");
+        assert!(text.contains("64 live sessions"), "{text}");
+        assert!(!text.contains("cap of"), "{text}");
         assert!(text.contains(want), "{text}");
         assert!(text.contains("--force-admit"), "{text}");
         let data = e.data.clone().unwrap();

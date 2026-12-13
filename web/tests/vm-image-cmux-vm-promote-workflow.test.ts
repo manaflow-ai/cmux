@@ -99,11 +99,12 @@ describe("cloud-vm-image-promote.yml trust boundary", () => {
   });
 
   test("the key is only FREESTYLE_KEY_SECRET in step env; a step that runs bun unsets it and passes a file", () => {
-    expect(new Set([...workflowText.matchAll(/secrets\.[A-Za-z_]+/g)].map((m) => m[0]))).toEqual(new Set(["secrets.FREESTYLE_API_KEY", "secrets.CMUX_UITEST_STACK_EMAIL", "secrets.CMUX_UITEST_STACK_PASSWORD", "secrets.CI_INFRA_DEPLOY_KEY"]));
-    // The cmux-infra deploy key goes only to the reusable overlay workflow, never to a step of this one.
+    expect(new Set([...workflowText.matchAll(/secrets\.[A-Za-z_]+/g)].map((m) => m[0]))).toEqual(new Set(["secrets.FREESTYLE_API_KEY", "secrets.CMUX_UITEST_STACK_EMAIL", "secrets.CMUX_UITEST_STACK_PASSWORD"]));
+    // The overlay reads cmux-infra's public copy with no key (#79672): no deploy key reaches this workflow at all.
     const overlay = workflow.jobs["ci-infra-overlay"]!;
     expect(overlay.uses).toBe("./.github/workflows/ci-infra-overlay.yml");
-    expect(overlay.secrets).toEqual({ CI_INFRA_DEPLOY_KEY: "${{ secrets.CI_INFRA_DEPLOY_KEY }}" });
+    expect(overlay.with).toMatchObject({ public: true });
+    expect(overlay.secrets).toBeUndefined();
     for (const j of Object.values(workflow.jobs)) for (const s of j.steps ?? []) expect(JSON.stringify(s)).not.toContain("CI_INFRA_DEPLOY_KEY");
     expect(job.env).not.toHaveProperty("FREESTYLE_KEY_SECRET");
     // Presence checks see whether a secret is set, never its value.
@@ -134,7 +135,8 @@ describe("cloud-vm-image-promote.yml trust boundary", () => {
 });
 
 async function runScript(name: string, env: Record<string, string>, dir: string) {
-  return runChild("bash", ["-e", "-c", step(name).run!], { env: { PATH: process.env.PATH, ...env }, cwd: dir });
+  const pathPrefix = env.PATH ? `export PATH=${JSON.stringify(env.PATH)}\n` : "";
+  return runChild("bash", ["-e", "-c", `${pathPrefix}${step(name).run!}`], { env: { PATH: process.env.PATH, ...env }, cwd: dir });
 }
 
 describe("Check the inputs", () => {
@@ -257,7 +259,7 @@ describe("key handling in the run scripts", () => {
         SNAPSHOT_VAR: "CLOUD_FREESTYLE_SNAPSHOT",
         DELETE_SNAPSHOT: ID(2),
       };
-      const result = await runChild("bash", ["-e", "-c", step(name).run!], { env: { ...env, HOME: dir, GIT_CONFIG_NOSYSTEM: "1" }, cwd: path.join(dir, "web") });
+      const result = await runChild("bash", ["-e", "-c", `export PATH=${JSON.stringify(env.PATH)}\n${step(name).run!}`], { env: { ...env, HOME: dir, GIT_CONFIG_NOSYSTEM: "1" }, cwd: path.join(dir, "web") });
       expect(result.status).toBe(0);
       const [argv, inEnv, file, mode, key] = readFileSync(record, "utf8").split("\n");
       expect(argv).not.toContain("s3cr3t-key");

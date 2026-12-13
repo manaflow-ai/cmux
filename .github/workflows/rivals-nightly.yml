@@ -48,8 +48,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CI_CACHE_R2_BUCKET: cmux-ci-cache-next
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
   RECORD_HOURS: "22"
@@ -60,7 +60,8 @@ jobs:
     name: Record the rivals head-to-head (fleet Mac)
     # The fleet controller is tailnet-only; a job that fetches the fleet client runs on the gateway runner
     # (tests/test_ci_gateway_jobs_on_linux.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # A detached submit or a 2-min re-attach ends in minutes. The bound is for a controller that takes no check run
     # (the client then waits here): its run limit (150 min: 12 apps, each about 10 min: the bundle copy, the quiet
     # wait, five launches with 20 s after each, a 5 minute soak), the queue wait and the upload.
@@ -68,6 +69,7 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
       - name: Is a record due
         id: due
@@ -110,6 +112,7 @@ jobs:
             scripts/perf-bench
             scripts/bench
             .gitmodules
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -152,10 +155,27 @@ jobs:
             step="$PENDING"
             echo "re-attaching to pending step $step (submitted by an earlier run)"
             "$client" wait "$step" --timeout 120 2>&1 | tee "$out/step.log" || status=$?
+            # "no such step for this run": the wait fell back to the controller's GitHub route, which reads only the
+            # caller's own run's steps (github_ci_tailnet.go), and this step is an earlier run's. That is no verdict on
+            # the step: run 49053571424 cleared the pending file here and went red while step 2bb7c5d0382e was still
+            # queued and 4a0fe5ef5cb2 was running on a bench Mac. Ask its state by a plain read; queued or running keeps
+            # its place (exit 2 below), a finished step goes on to its artifact, and no answer keeps the old path.
+            if [[ $status != 0 ]] && grep -q 'no such step for this run' "$out/step.log"; then
+              state="$("$client" status "$step" 2>/dev/null | python3 -I -c '
+          import json, sys
+          try: print(json.load(sys.stdin).get("state") or "")
+          except Exception: print("")
+          ' || true)"
+              echo "pending step $step: this run may not wait on it; its state by a plain read: ${state:-no answer}"
+              case "$state" in
+                queued|running|leased|assigned) status=2 ;;
+              esac
+            fi
           else
             # --report-check keeps the queued step past this run's end (orphan_drop.go skips it); its verdict
             # lands as a check run on this commit.
-            "$client" run --class exclusive --measurement --label bench \
+            # Prefer the bench Mac for ten minutes. After that another eligible Mac can take the exclusive run.
+            "$client" run --class exclusive --measurement --label bench --deadline 10m \
               --script scripts/measure/rivals.sh --ref "$GITHUB_SHA" \
               --artifact artifacts/rivals/results.json \
               --arg="apps=$APPS" --arg="soak=$SOAK" \

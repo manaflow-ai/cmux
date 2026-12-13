@@ -135,8 +135,8 @@ pub(super) fn serve_line_connection(
     #[cfg(unix)]
     let mut takeover_asked = false;
     #[cfg(unix)]
-    let mut takeover_fresh =
-        matches!(transport, ClientTransport::Unix) && takeover::fresh(&mux, client);
+    let mut takeover_fresh = matches!(transport, ClientTransport::Unix)
+        && takeover::fresh(&mux, client, stream.raw_fd());
     let mut hello = client_hello::HelloGate::new(transport);
     let surface_scheduler = Arc::new(ConnectionSurfaceScheduler::new_inner(
         mux.surface_operation_admission.clone(),
@@ -179,12 +179,11 @@ pub(super) fn serve_line_connection(
         if std::mem::take(&mut takeover_fresh) {
             let mut read = line.as_bytes().to_vec();
             read.extend_from_slice(reader.buffer());
-            let handed = reader.get_ref().stream().raw_fd().is_some_and(|fd| {
-                takeover::first_line(&mux, client, fd, &read, || {
+            let handed =
+                takeover::first_line(&mux, client, reader.get_ref().stream(), &read, || {
                     handed_away.store(true, Ordering::Release);
                     control.release();
-                })
-            });
+                });
             read.fill(0);
             takeover_asked = !handed;
             if handed {

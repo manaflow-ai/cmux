@@ -24,6 +24,7 @@ from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
 ARTIFACTS = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 OWNED_FIRST_CALLERS = ("build-linux", "build", "build-windows", "build-darwin-fallback")
+ALL_NIGHTLY_RUNNER_CALLERS = ("build-linux", "build-linux-retry", "build", "build-windows", "build-darwin-fallback")
 BUILD_JIT = "cmux-owned-build-x64"
 ONE_SHOT_LABEL = "cmux-need-secret-nightly"
 
@@ -71,6 +72,35 @@ class FatLegsNeverOneShot(unittest.TestCase):
                                             ("refs/heads/nightly-next", "refs/heads/feat-cmux-next", "refs/heads/main")):
             with self.subTest(event=event, ref=ref):
                 self.assertEqual(fat_runner(event=event, ref=ref), BUILD_JIT)
+
+    def test_rc_and_rc_dry_push_callers_enable_nightly_runner_and_fat_vm(self) -> None:
+        # Run 48747983279 (rc/v2.0.0 push, job 149856759841): cmux-tui-artifacts.yml's
+        # nightly_runner input omitted rc/** and rc-dry/**, so a push on an RC branch set
+        # nightly_runner=false and LINUX_FAT_RUNNER='', sending the shipped fat-LTO musl
+        # leg onto a 2.2 GiB elastic cmux-linux runner where the 24 GiB check failed.
+        jobs = yaml.load(ARTIFACTS.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        for job in ALL_NIGHTLY_RUNNER_CALLERS:
+            expr = jobs[job]["with"]["nightly_runner"]
+            for ref in ("refs/heads/rc/v2.0.0", "refs/heads/rc-dry/intel-check"):
+                with self.subTest(job=job, ref=ref):
+                    nightly = route(expr, {"github.event_name": "push", "github.ref": ref}).lower() == "true"
+                    self.assertTrue(nightly, f"{job} nightly_runner must be true on push to {ref}")
+                    self.assertEqual(
+                        fat_runner(event="push", ref=ref, nightly="true" if nightly else "false"),
+                        BUILD_JIT,
+                    )
+            with self.subTest(job=job, dispatch="intel"):
+                nightly = route(expr, {"github.event_name": "workflow_dispatch",
+                                       "github.ref": "refs/heads/feat-cmux-next",
+                                       "inputs.rc_dry": "intel"}).lower() == "true"
+                self.assertTrue(nightly, f"{job} nightly_runner must be true for Intel dry dispatch")
+                self.assertEqual(fat_runner(event="workflow_dispatch", ref="refs/heads/feat-cmux-next",
+                                            nightly="true" if nightly else "false"), BUILD_JIT)
+            with self.subTest(job=job, ref="refs/heads/lane/other"):
+                nightly = route(expr, {"github.event_name": "push", "github.ref": "refs/heads/lane/other"}).lower() == "true"
+                self.assertFalse(nightly, f"{job} nightly_runner must stay false on ordinary lane pushes")
+                self.assertEqual(fat_runner(event="push", ref="refs/heads/lane/other", nightly="false"), "")
+
 
     def test_the_channel_thin_legs_keep_their_build_vm(self) -> None:
         self.assertEqual(fat_runner(nightly="false", lto="thin", ref="refs/heads/feat-cmux-next"), BUILD_JIT)

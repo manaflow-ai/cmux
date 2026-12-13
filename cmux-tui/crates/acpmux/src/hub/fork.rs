@@ -1489,28 +1489,6 @@ impl Hub {
                 child.set("subagentId", json!(c.subagent_id));
             }
             self.append(session, "mux", "fork_child", child);
-        } else {
-            // Publish the durable result before any await can lose the reply. A partial
-            // journal stays reserved and is never mistaken for a completed child on retry.
-            if new.append_errors.load(Ordering::SeqCst) != 0 {
-                return Err(super::fork_before::refused(
-                    "fork.incomplete",
-                    "child journal could not be stored",
-                ));
-            }
-            self.store
-                .flush_session(&new.id)
-                .map_err(|e| super::fork_before::refused("fork.incomplete", &e.to_string()))?;
-            let mut meta = new.meta.lock().unwrap_or_else(|e| e.into_inner());
-            let mut ready = meta.clone();
-            if let Some(boundary) = ready.fork_before.as_mut() {
-                boundary.ready = true;
-            }
-            self.store
-                .save(&ready)
-                .and_then(|()| self.store.flush_session(&new.id))
-                .map_err(|e| super::fork_before::refused("fork.incomplete", &e.to_string()))?;
-            *meta = ready;
         }
         // The forked agent session lives in the parent's process. Load it in
         // its own process so one session keeps one child. Fork Conversation
@@ -1522,8 +1500,40 @@ impl Hub {
         if super::fork_cancel::cancelled() {
             return Err(super::fork_cancel::cancelled_refusal());
         }
-        new.fork_made();
-        self.save_meta(&new);
+        let parent_family = parent_meta.family.as_deref().unwrap_or(&parent_meta.harness);
+        if target.as_ref().is_none_or(|target| target.family == parent_family) {
+            let (_, home) = crate::routes::places(&*self.config.read().await);
+            crate::routes::copy_chat_binding(&home, &session.id, &new.id)
+                .map_err(|e| RpcError::internal(format!("copying chat route binding: {e}")))?;
+        }
+        if before.is_some() {
+            // The route and transcript must both exist before the reservation is
+            // acknowledged. In particular, a crash during route inheritance cannot
+            // turn an unfinished Edit and Resend into a successful retry.
+            if new.append_errors.load(Ordering::SeqCst) != 0 {
+                return Err(super::fork_before::refused(
+                    "fork.incomplete",
+                    "child journal could not be stored",
+                ));
+            }
+            self.store
+                .flush_session(&new.id)
+                .map_err(|e| super::fork_before::refused("fork.incomplete", &e.to_string()))?;
+            new.fork_made();
+            let mut meta = new.meta.lock().unwrap_or_else(|e| e.into_inner());
+            let mut ready = meta.clone();
+            if let Some(boundary) = ready.fork_before.as_mut() {
+                boundary.ready = true;
+            }
+            self.store
+                .save(&ready)
+                .and_then(|()| self.store.flush_session(&new.id))
+                .map_err(|e| super::fork_before::refused("fork.incomplete", &e.to_string()))?;
+            *meta = ready;
+        } else {
+            new.fork_made();
+            self.save_meta(&new);
+        }
         creation_guard.disarm();
         crate::fork_spec::log(&spec, &session.id, &new.id);
         if let Some(checked) = checked {

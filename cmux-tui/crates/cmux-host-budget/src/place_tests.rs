@@ -7,7 +7,7 @@ fn argv(words: &str) -> Vec<String> {
 }
 
 fn over() -> Option<HereBudget> {
-    Some(HereBudget { level: Level::Critical, over: vec!["load1 9.0 >= 8 (8 cores)".into()] })
+    Some(HereBudget { level: Level::Critical, over: vec!["CPU 95% busy >= 90%".into()] })
 }
 
 fn at(level: Level) -> Option<HereBudget> {
@@ -96,7 +96,7 @@ fn the_spill_verb_needs_no_setting_or_rule() {
             placement: Placement::There("cloud".into()),
             reason: Reason::OverBudget {
                 level: Level::Critical,
-                over: vec!["load1 9.0 >= 8 (8 cores)".into()],
+                over: vec!["CPU 95% busy >= 90%".into()],
             },
         }
     );
@@ -134,7 +134,7 @@ fn unknown_stale_or_full_places_are_never_room() {
     let places = vec![
         room("a", Headroom::Unknown),
         room("b", Headroom::Stale),
-        room("c", Headroom::Full(vec!["load1 4.0 >= 2 (2 cores)".into()])),
+        room("c", Headroom::Full(vec!["CPU 95% busy >= 90%".into()])),
     ];
     let d = decide(
         &inputs(Work::Command(&cmd), Asked::Spill, over(), &setting, Override::None),
@@ -192,15 +192,17 @@ fn the_decision_serializes_its_reason_as_data() {
 
 #[test]
 fn a_linux_probe_reads_as_room_full_or_unknown() {
-    let probe = |load: &str| {
+    let probe = |second: &str| {
         format!(
-            "@nproc\n8\n@loadavg\n{load} 1.0 1.0 1/100 42\n@meminfo\nMemTotal: 1000 kB\n\
+            "@nproc\n8\n@stat\ncpu  100 0 100 800 0 0 0 0 0 0\n@stat\n{second}\n@meminfo\nMemTotal: 1000 kB\n\
              MemAvailable: 600 kB\n@psi\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
         )
     };
-    assert_eq!(linux_headroom(&probe("1.5")), Headroom::Room);
-    let Headroom::Full(over) = linux_headroom(&probe("12.0")) else { panic!() };
-    assert!(over[0].starts_with("load1 12.0 >= 8"), "{over:?}");
-    assert_eq!(linux_headroom("@nproc\n\n@loadavg\n1 1 1\n"), Headroom::Unknown);
+    assert_eq!(linux_headroom(&probe("cpu  110 0 110 1780 0 0 0 0 0 0")), Headroom::Room);
+    let Headroom::Full(over) = linux_headroom(&probe("cpu  900 0 900 800 0 0 0 0 0 0")) else {
+        panic!()
+    };
+    assert!(over[0].starts_with("CPU 100% busy >= 90%"), "{over:?}");
+    assert_eq!(linux_headroom("@nproc\n\n@stat\nx\n"), Headroom::Unknown);
     assert_eq!(linux_headroom("sh: nproc: not found"), Headroom::Unknown);
 }

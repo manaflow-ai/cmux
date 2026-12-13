@@ -4,7 +4,6 @@
 //! capability `initialize` advertises would not hold (Codex review of #27795). Such a resume is
 //! refused here and never sent.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};
