@@ -1333,7 +1333,7 @@ impl ClientConnection {
     /// `deadline` ends the wait now.
     async fn spend_redial_token(
         &self,
-        deadline: Option<tokio::time::Instant>,
+        deadline: impl Fn() -> Option<tokio::time::Instant>,
         attempts: u32,
         close_state: &mut watch::Receiver<CloseState>,
         mut spend: Spend,
@@ -1349,7 +1349,8 @@ impl ClientConnection {
                     Err(next) => next,
                 }
             };
-            if deadline.is_some_and(|deadline| next > deadline) {
+            // Read on every pass: a password typed during a wait moves the deadline (base #59474).
+            if deadline().is_some_and(|deadline| next > deadline) {
                 return Err(ConnectionError::ReconnectDeadlineExceeded { attempts });
             }
             self.set_diagnostics_state(ConnectionState::Disconnected);
@@ -1457,7 +1458,7 @@ impl ClientConnection {
                 return Err(ConnectionError::ReconnectDeadlineExceeded { attempts: attempt });
             }
             self.spend_redial_token(
-                effective_recovery_deadline(),
+                effective_recovery_deadline,
                 attempt,
                 close_state,
                 std::mem::replace(&mut spend, Spend::Timed),
