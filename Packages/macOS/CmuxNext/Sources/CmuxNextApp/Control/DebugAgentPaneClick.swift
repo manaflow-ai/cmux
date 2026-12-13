@@ -122,10 +122,10 @@ enum DebugAgentPaneClick {
     }
 
     /// A native left mouse down at `x`,`y` (CSS pixels) in the Chromium page window of `pane` (``DebugKey/pageWindow(of:in:)``,
-    /// the window `debug.key {target: page}` delivers to), judged by the pane's gesture monitor as a real one is.
+    /// the window `debug.key {target: page}` delivers to; an in-tree page's is the pane's), judged by the pane's gesture monitor as a real one is.
     private static func judgeChromiumClick(x: Double, y: Double, pane: String, view: AgentPaneView, services: AppServices) {
         guard let controller = services.windows.controllers.first(where: { $0.window === view.window }),
-              let page = DebugKey.pageWindow(of: pane, in: controller), let screen = view.debugChromiumScreenPoint(x: x, y: y),
+              let page = DebugKey.pageWindow(of: pane, in: controller) ?? view.window, let screen = view.debugChromiumScreenPoint(x: x, y: y),
               let down = NSEvent.mouseEvent(with: .leftMouseDown, location: page.convertPoint(fromScreen: screen), modifierFlags: [],
                                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: page.windowNumber,
                                             context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }

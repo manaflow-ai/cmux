@@ -249,22 +249,41 @@ extension AgentPaneView {
         if let window, let eventWindow, eventWindow !== window, eventWindow.parent === window {
             return judgeChromium(event, eventWindow: eventWindow)
         }
-        guard let window, eventWindow === window else { return }
+        guard let window, eventWindow === window else {
+            if event.type == .leftMouseDown { model.transport.gestures.lastJudged = "click: in another window" }
+            return
+        }
         let shown: NSView? = page.map { p in p.chromiumPage.flatMap { !$0.contentView.isHidden && !p.drawsInOwnWindow && $0.contentView.window === window ? $0.contentView : nil } ?? (p.showsChromium ? nil : p.webKitViewIfLoaded) } ?? webKitViewIfLoaded
+        let gestures = model.transport.gestures
         switch event.type {
         case .keyDown:
-            if event.isARepeat { return model.transport.gestures.repeatedKey() }
+            if event.isARepeat { return gestures.repeatedKey() }
             guard let shown, (window.firstResponder as? NSView)?.isDescendant(of: shown) == true, showsForInput else { return }
         default:
-            guard let shown, shown.bounds.contains(shown.convert(event.locationInWindow, from: nil)), showsForInput, ownsClick(at: event.locationInWindow, in: window) else { return }
+            guard let shown, shown.bounds.contains(shown.convert(event.locationInWindow, from: nil)) else {
+                gestures.lastJudged = shown == nil ? "click: no page view in the pane's window" : "click: outside the page view"
+                return
+            }
+            guard showsForInput else {
+                gestures.lastJudged = "click: the pane is hidden or parked"
+                return
+            }
+            guard ownsClick(at: event.locationInWindow, in: window) else {
+                gestures.lastJudged = "click: another view owns the point"
+                return
+            }
         }
         if !model.hostTouch.marked { model.hostTouch.mark(by: event) } // `showsForInput` above: a parked page has the pane's frame too, and gets no input
         // Repeats belong to the original press, whose DOM proof may still be redeeming.
         // A new page event revokes it, even when posted input cannot grant a fresh witness.
-        model.transport.gestures.pageInput()
-        guard AgentPanePersonInput.isPerson(event, sources: eventSources) else { return recordPosted(event) }
-        model.transport.gestures.record(click: event.type != .keyDown, press: event.type != .keyDown || Self.isPressKey(event))
-        if event.type == .keyDown { model.transport.gestures.recordQuestionReturn(Self.isReturnKey(event)) }
+        gestures.pageInput()
+        guard AgentPanePersonInput.isPerson(event, sources: eventSources) else {
+            gestures.lastJudged = "posted by pid \(event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? -1)"
+            return recordPosted(event)
+        }
+        gestures.lastJudged = event.type == .keyDown ? "key: the person's" : "click: the person's"
+        gestures.record(click: event.type != .keyDown, press: event.type != .keyDown || Self.isPressKey(event))
+        if event.type == .keyDown { gestures.recordQuestionReturn(Self.isReturnKey(event)) }
         rememberLastFrameSoon() // what the person did shows in the frame a reload keeps (``AgentPaneDocumentCover``)
     }
 
