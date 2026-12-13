@@ -21,7 +21,8 @@ struct MacFolderPrompts: ViewModifier {
             .alert(
                 // Worded only while it is asked: this body runs each time the page's does, almost
                 // always with nothing to ask, and wording the title cost most of one such pass
-                // (17 of 21.5 ms in a frame of a Chief conversation, 2026-12-12).
+                // (116 of the 146 ms of stack samples of a late frame of a Chief conversation,
+                // 2026-12-12; the frame's main thread took 21.5 ms of processor time).
                 Self.title(asking: folders.asking),
                 // The buttons answer with the alert they belong to: SwiftUI may clear the binding first.
                 isPresented: Binding(get: { folders.asking != nil }, set: { if !$0 { folders.asking = nil } }),
