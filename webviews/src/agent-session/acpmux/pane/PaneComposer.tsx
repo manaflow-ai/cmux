@@ -121,7 +121,7 @@ import type { BtwNotes } from "../aside/btwNotes";
 import type { PaneSurface } from "../paneSurface";
 import type { StartingSends } from "../startingSends";
 import { untilLinked, type OfflineSends } from "../offlineSends";
-import type { HeaderMoveTarget } from "../header/headerState";
+import type { HeaderMoveTarget, HeaderMoveTargetKind } from "../header/headerState";
 import type { Project } from "../ProjectChooser";
 import type { ExtraFolderDraft } from "../extraFolders";
 import type { FileSearchSource } from "../fileSearchModel";
@@ -400,7 +400,7 @@ export type PaneComposerDeps = {
   offloads: ("move" | "bringBack")[];
   offloadReasons: Readonly<Partial<Record<OffloadKind, string>>>;
   moveTargets: readonly HeaderMoveTarget[];
-  moveChatToMachine: (machine: string, session: string | undefined) => void;
+  moveChatToMachine: (machine: string, session: string | undefined, targetKind?: HeaderMoveTargetKind) => void;
   refreshTabState: () => undefined;
   canMove: boolean;
   newTabProjects: Project[];
@@ -1865,7 +1865,8 @@ export function drawPaneComposer({
                   offloads,
                   offloadReasons,
                   moveTargets,
-                  onMoveTo: (id: string) => moveChatToMachine(id, snapshot.sessionId),
+                  onMoveTo: (id: string) =>
+                    moveChatToMachine(id, snapshot.sessionId, moveTargets.find((target) => target.id === id)?.kind),
                   onMachineNotice: notices.transient,
                 })}
             // The list opened: machine status and the chat's moves are read again.

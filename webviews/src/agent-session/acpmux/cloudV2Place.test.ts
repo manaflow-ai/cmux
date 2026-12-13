@@ -206,11 +206,20 @@ test("Cloud release off blocks Cloud transfers but keeps direct machine transfer
   setExperimentSwitches({ cloudRelease: false });
   const app: unknown[] = [];
   const call = async (method: string, params: Record<string, unknown>) => void app.push([method, params]);
-  const moves = sessionMachineMoves("c1", undefined, call);
-  moves.move("move");
-  moves.move("bringBack");
-  moves.moveTo("machine-1");
-  expect(app).toEqual([["pane.moveToMachine", { machine: "machine-1", session: "c1" }]]);
+  const cloudMoves = sessionMachineMoves("c1", undefined, call, "cloud");
+  cloudMoves.move("move");
+  cloudMoves.move("bringBack");
+  cloudMoves.moveTo("local", "local");
+  cloudMoves.moveTo("ssh-1", "ssh");
+
+  const localMoves = sessionMachineMoves("l1", undefined, call, "local");
+  localMoves.moveTo("cloud-1", "cloud");
+  localMoves.moveTo("ssh-2", "ssh");
+
+  expect(app).toEqual([
+    ["pane.moveToMachine", { machine: "ssh-1", session: "c1" }],
+    ["pane.moveToMachine", { machine: "ssh-2", session: "l1" }],
+  ]);
 });
 
 test("a chat its caller knows is the bridge's never reads the app's place", () => {

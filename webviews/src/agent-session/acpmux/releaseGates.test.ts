@@ -6,7 +6,7 @@ import { cloudLimitPayActions, type CloudLimit } from "./cloudLimit";
 import { cloudMachinesFromReply } from "./cloudMachines";
 import { offloadsOf } from "./machine/sessionMachineMoves";
 import { CONNECT_ACTIONS } from "./environments";
-import { moveTargetsForCloudRelease } from "./header/headerState";
+import { cloudReleaseAllowsMove, moveTargetsForCloudRelease } from "./header/headerState";
 
 afterEach(() => setExperimentSwitches({}));
 
@@ -32,6 +32,15 @@ test("Cloud release off keeps SSH targets and filters only the Cloud/local direc
   expect(moveTargetsForCloudRelease(targets, "cloud", false).map((target) => target.id)).toEqual(["studio", "cloud-1"]);
   expect(moveTargetsForCloudRelease(targets, "ssh", false).map((target) => target.id)).toEqual(["local", "studio"]);
   expect(moveTargetsForCloudRelease(targets, "local", true)).toEqual(targets);
+});
+
+test("Cloud release direction policy leaves SSH moves available", () => {
+  expect(cloudReleaseAllowsMove("local", "cloud", false)).toBe(false);
+  expect(cloudReleaseAllowsMove("cloud", "local", false)).toBe(false);
+  expect(cloudReleaseAllowsMove("local", "ssh", false)).toBe(true);
+  expect(cloudReleaseAllowsMove("cloud", "ssh", false)).toBe(true);
+  expect(cloudReleaseAllowsMove("ssh", "local", false)).toBe(true);
+  expect(cloudReleaseAllowsMove("local", "cloud", true)).toBe(true);
 });
 
 test("included inference off by release flag: the page hears no offer and asks no consent", async () => {

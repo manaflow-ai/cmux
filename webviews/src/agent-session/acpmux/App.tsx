@@ -530,10 +530,12 @@ import { ImageViewerContext } from "./conversation/imageViewerContext";
 import { noteTranscriptFollowing, useStreamAppendDeclaration } from "./devMotionAudit";
 import { HEADER_ACTIONS, filesFolder, type ChatMenuItem } from "./header/chatHeaderToolsModel";
 import {
+  cloudReleaseAllowsMove,
   headerBreadcrumb,
   moveTargetsForCloudRelease,
   setHeaderState,
   setPagePlace,
+  type HeaderMoveTargetKind,
   useHeaderState,
 } from "./header/headerState";
 import { useTabRow, useTabRowRoot, useTabRowTools } from "./header/tabRow";
@@ -4980,12 +4982,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     }).catch(sayActionRefusal(notices.transient, notRunText));
   };
   /// `session`: the chat whose title menu offered the move. The host moves the tab only while it still shows that chat (AgentTabs+Header.swift), so a switch never moves the newly selected chat.
-  const moveChatToMachine = (machine: string, session: string | undefined) => {
+  const moveChatToMachine = (machine: string, session: string | undefined, targetKind?: HeaderMoveTargetKind) => {
     const notRunText = () =>
       translate("composer.offloadNotRun", {
         action: translate("composer.moveToMenu"),
       });
     if (!session || directClient.current?.selectedSession !== session) {
+      notices.transient(notRunText());
+      return;
+    }
+    const chatKind = chatMachineOf(snapshot.summary, undefined, snapshot.peerKinds, chatPlace(snapshot)).kind;
+    if (!cloudReleaseAllowsMove(chatKind, targetKind, releaseFlagOn("cloudRelease"))) {
       notices.transient(notRunText());
       return;
     }
