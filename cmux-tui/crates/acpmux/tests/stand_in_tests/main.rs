@@ -4,6 +4,10 @@
 //! they were; a file that needs its own process policy or is run by name stays its own binary.
 //! A file that touches process-wide state (environment, cwd, exit, signals) stays its own binary.
 
+// Files that were their own binaries each load the shared helpers they use (`support/app_ws.rs`,
+// `durable_watch_lifecycle/*.rs`) as their own module, kept so each file still reads alone.
+#![allow(clippy::duplicate_mod)]
+
 #[path = "../support/daemon_env.rs"]
 mod daemon_env;
 const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
