@@ -639,7 +639,7 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
     ...(harness.defaultModel ? { defaultModel: harness.defaultModel } : {}),
     ...(harness.docsUrl ? { docsUrl: harness.docsUrl } : {}),
     topModels: menuModels(chosen?.topModels, live, offered, reported, join),
-    models: live ? offered.map((model) => withLiveOptions(model, live)) : offered,
+    models: live ? offered.map((model) => withLiveOptions(model, live, chosen?.family ?? harness.id)) : offered,
   };
 }
 
@@ -1139,7 +1139,7 @@ function isIconFile(icon: string): boolean {
 }
 
 /** The session's own effort and fast options are the truth for the model it runs. */
-function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerModel {
+function withLiveOptions(model: PickerModel, options: ConfigOptions, harnessFamily: string): PickerModel {
   const effort = options.find(
     (option) => option.category === "thought_level" || option.id === "effort" || option.id === "reasoning_effort",
   );
@@ -1153,9 +1153,11 @@ function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerMode
       ? offered.filter((value) => model.efforts.includes(value))
       : offered;
   const efforts = narrowed && (narrowed.length > 0 || model.own?.efforts) ? narrowed : offered;
-  // An adapter can offer fast mode for every model too (Claude Code's, honored on a few). An
-  // explicit catalog/profile declaration wins, while an omitted declaration follows the live option.
-  const fast = !model.fastDeclared && options.some(isFastModeOption);
+  // An adapter can offer fast mode for every model too (Claude Code's, honored on a few). Keep the
+  // existing no-effort fallback, and let Codex models inherit Fast even when they also declare effort
+  // levels. An explicit catalog/profile declaration wins in either case.
+  const fast =
+    !model.fastDeclared && (model.efforts.length === 0 || harnessFamily === "codex") && options.some(isFastModeOption);
   return {
     ...model,
     ...(efforts && efforts.length > 0 ? { efforts } : {}),

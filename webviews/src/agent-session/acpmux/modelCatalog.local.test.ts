@@ -185,7 +185,7 @@ test("an omitted model effort capability stays distinct from explicit no-effort"
       {
         id: "custom-harness",
         name: "Custom",
-        family: "custom",
+        family: "codex",
         models: [
           { id: "live-custom", name: "Live custom" },
           { id: "declared-none", name: "Declared none", efforts: [] },
@@ -245,6 +245,37 @@ test("a live Fast option fills an omitted model capability without overriding an
   expect(models.find((model) => model.id === "declared-no-fast")).toMatchObject({
     fast: false,
     fastDeclared: true,
+  });
+});
+
+test("a live Fast option does not widen effort-capable non-Codex models", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const result = buildPickerCatalog({
+    catalog: BUNDLED_MODEL_CATALOG,
+    acpmux: [
+      {
+        id: "claude-harness",
+        name: "Claude",
+        family: "claude",
+        models: [{ id: "claude-model", name: "Claude model", efforts: ["low"] }],
+      },
+    ],
+    session: {
+      harness: "claude-harness",
+      model: "claude-model",
+      configOptions: [
+        {
+          id: "fast-mode",
+          name: "Fast mode",
+          currentValue: "off",
+          options: [{ value: "off" }, { value: "on" }],
+        },
+      ],
+    },
+  });
+  expect(result.harnesses.find((entry) => entry.id === "claude-harness")!.models[0]).toMatchObject({
+    fast: false,
+    fastDeclared: false,
   });
 });
 
