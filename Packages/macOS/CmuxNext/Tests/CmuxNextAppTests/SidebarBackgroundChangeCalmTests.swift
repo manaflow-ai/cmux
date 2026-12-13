@@ -170,6 +170,15 @@ struct SidebarBackgroundChangeCalmTests {
         #expect(model.followsUserIntent, "a direct sidebar control did not mark its daemon reply as user-requested")
     }
 
+    @Test func reopeningAnEmptyGroupDoesNotMarkAFollowingChangeAsUserRequested() {
+        let model = SidebarModel(sections: Self.sections([1]))
+        model.onIntent = { _ in }
+
+        model.send(.openGroup(GroupID("empty")))
+
+        #expect(!model.followsUserIntent, "a no-op open-group intent widened the user-intent window")
+    }
+
     @Test(.enabled("needs an awake display and animations on, or every change snaps anyway") {
         await SidebarInsertWhileDisplayAsleepTests.animatesHere()
     })
