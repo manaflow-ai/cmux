@@ -829,13 +829,13 @@ pub(crate) enum ModeWrite {
 }
 
 impl ModeWrite {
-    /// The mode-state part this write updates, or `None` for a cmux-only marker.
+    /// The mode-state part this write updates. The cmux marker changes the same current-mode
+    /// state as `CurrentMode`, so it must share that ordering partition.
     pub(crate) fn part(&self) -> Option<usize> {
         match self {
             Self::Modes(_) => Some(0),
-            Self::CurrentMode(_) | Self::HarnessCurrentMode(_) => Some(1),
+            Self::CurrentMode(_) | Self::HarnessCurrentMode(_) | Self::MarkSetByCmux(_) => Some(1),
             Self::ConfigOptions(_) => Some(2),
-            Self::MarkSetByCmux(_) => None,
         }
     }
 }

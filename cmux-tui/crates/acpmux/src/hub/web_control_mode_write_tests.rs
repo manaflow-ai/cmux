@@ -16,6 +16,15 @@ fn test_hub() -> Arc<Hub> {
     Hub::new(config, store)
 }
 
+#[test]
+fn mode_write_parts_keep_current_mode_and_cmux_marker_ordered_together() {
+    assert_eq!(ModeWrite::Modes(json!({})).part(), Some(0));
+    assert_eq!(ModeWrite::CurrentMode(json!("plan")).part(), Some(1));
+    assert_eq!(ModeWrite::HarnessCurrentMode(json!("plan")).part(), Some(1));
+    assert_eq!(ModeWrite::MarkSetByCmux("full-access".into()).part(), Some(1));
+    assert_eq!(ModeWrite::ConfigOptions(json!([])).part(), Some(2));
+}
+
 /// A harness answers `session/new` with `modes` that is not an object (the answer is stored as
 /// sent) and later reports its current mode. The write used `modes["currentModeId"] = v`, which
 /// panics on an array, string, number or bool, under the session's meta lock: that poisoned it
