@@ -2462,6 +2462,7 @@ jobs:
           python3 tests/test_ci_rust_cache_never_saves_a_linked_target.py
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
           python3 tests/test_ci_shadow_digest_budget.py
+          python3 tests/test_ci_tip_compile_forced_base.py
           python3 tests/test_ci_tui_clippy_pool_r2_save.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
@@ -2505,6 +2506,7 @@ jobs:
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py
           python3 tests/test_nightly_reuse_both_ways.py
           python3 tests/test_nightly_sparse_checkout_scripts.py
+          python3 tests/test_nightly_standalone_signer_builds_app.py
           python3 tests/test_nightly_steps_before_warm_checkout.py
           python3 tests/test_nightly_workflow_scripts_before_checkout.py
           python3 tests/test_pr_target_trust_gate.py
