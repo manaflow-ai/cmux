@@ -1,0 +1,74 @@
+@testable import CmuxNextRemoteLayerPane
+import Darwin
+import Foundation
+import Testing
+
+/// `remoteLayer.open`'s admission (PROTOCOL.md, "Which helpers cmux shows"): a helper the person added, or a new build
+/// of one built on this Mac (which opens in Preview), opens with no card; other signed code waits for the person's
+/// answer on the card; unsigned code never opens and asks nothing.
+@MainActor @Suite(.serialized)
+struct RemoteLayerControlMethodsTests {
+    static let signed = RemoteLayerHelperApprovalTests.signed
+
+    /// The requests the card showed; each is answered `answer` at once (nil: left waiting).
+    final class Card {
+        var shown: [RemoteLayerApprovalRequest] = []
+
+        init(_ panes: RemoteLayerPanes, answer: RemoteLayerApprovalAnswer?) {
+            panes.prompt.present = { [weak self, weak prompt = panes.prompt] request in
+                guard let request else { return }
+                self?.shown.append(request)
+                if let answer { prompt?.answer(answer) }
+            }
+        }
+    }
+
+    @Test func aNewBuildOfAHelperBuiltHereOpensWithNoCard() async throws {
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        var earlier = try RemoteLayerCode.file(Self.signed).get().signer
+        earlier.cdhash = String(repeating: "0", count: 40)
+        _ = await approvals.add(earlier, name: "sleep")
+        let panes = RemoteLayerPanes(approvals: approvals)
+        let card = Card(panes, answer: nil)
+        let refusal = await RemoteLayerControlMethods.admit(.launch(path: Self.signed, arguments: []), panes: panes, asker: nil)
+        #expect(refusal == nil)
+        #expect(card.shown.isEmpty)
+        // The launcher then starts it in Preview: the person's input does not reach it until they use it.
+        #expect(try RemoteLayerHelperLauncher.admit(RemoteLayerCode.file(Self.signed), approvals: approvals) != nil)
+    }
+
+    @Test func anAddedHelperOpensWithNoCard() async throws {
+        let approvals = RemoteLayerHelperApprovals(storage: .memory())
+        _ = try await approvals.add(RemoteLayerCode.file(Self.signed).get().signer, name: "sleep")
+        let panes = RemoteLayerPanes(approvals: approvals)
+        let card = Card(panes, answer: nil)
+        #expect(await RemoteLayerControlMethods.admit(.launch(path: Self.signed, arguments: []), panes: panes, asker: nil) == nil)
+        #expect(card.shown.isEmpty)
+    }
+
+    @Test func codeThePersonHasNotAddedWaitsForTheirAnswer() async throws {
+        let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        let card = Card(panes, answer: .declined)
+        let refusal = await RemoteLayerControlMethods.admit(.launch(path: Self.signed, arguments: []), panes: panes, asker: nil)
+        #expect(refusal?["code"] as? String == "declined")
+        #expect(card.shown.map(\.requester) == [.outsideCmux("an unknown program")])
+        #expect(card.shown.first?.changed == false)
+    }
+
+    @Test func addedOnTheCardItOpens() async throws {
+        let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        let card = Card(panes, answer: .added)
+        #expect(await RemoteLayerControlMethods.admit(.launch(path: Self.signed, arguments: []), panes: panes, asker: nil) == nil)
+        #expect(card.shown.count == 1)
+        #expect(await panes.check(path: Self.signed).isAdded)
+    }
+
+    @Test func unsignedCodeNeverOpensAndAsksNothing() async throws {
+        let script = try RemoteLayerHelperApprovalTests.scratch("helper.sh", Data("#!/bin/sh\nexit 0\n".utf8))
+        let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        let card = Card(panes, answer: .added)
+        let refusal = await RemoteLayerControlMethods.admit(.launch(path: script, arguments: []), panes: panes, asker: nil)
+        #expect(refusal?["code"] as? String == "not_signed")
+        #expect(card.shown.isEmpty)
+    }
+}

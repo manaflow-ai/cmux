@@ -257,7 +257,8 @@ let uiLayerPreviewProducts: [Product] = [
     // module, so a push to one rebuilds only that module, what it needs and its small host.
     .library(name: "CmuxNextUiLayoutModules", targets: ["CmuxNextLayout"]),
     .library(name: "CmuxNextUiBrowserModules", targets: ["CmuxNextBrowser"]),
-    .library(name: "CmuxNextUiAgentPaneModules", targets: ["CmuxNextAgentPane"]),
+    // The panes' scenes: the agent pane's and any-content panes' (CmuxNextRemoteLayerPane: its states and approval card).
+    .library(name: "CmuxNextUiAgentPaneModules", targets: ["CmuxNextAgentPane", "CmuxNextRemoteLayerPane"]),
     .library(name: "CmuxNextUiScreenModules", targets: ["CmuxNextMacScreen"]),
     // The UI shell's Settings window and Cloud UI hosts (cmux-ui-settings, cmux-ui-cloud --shoot): one product per
     // module, so a push to one rebuilds only that module, what it needs and its small host.

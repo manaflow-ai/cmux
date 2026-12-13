@@ -326,7 +326,7 @@ any of them add itself.
   out of screenshots, recordings, screen sharing and agents' captures. A program asking again about code the person
   just declined gets no for two minutes, without a card. A question no one answers ends after five minutes.
 - **A new build of a helper built on this Mac runs in Preview.** An agent rebuilding its helper needs no click: the
-  pane starts the new build, it draws, and an agent can read and drive it. None of the person's input reaches it
+  pane (or a new one `remoteLayer.open` opens) starts the new build, it draws, and an agent can read and drive it. None of the person's input reaches it
   (keys, text, clicks, scrolls, drags, paste, VoiceOver presses), and a strip cmux draws over the pane says so, with
   **Use This Build**, which takes only the person's own click. Any program running as the person could have replaced
   the file; Preview gives such a build nothing it did not already have.

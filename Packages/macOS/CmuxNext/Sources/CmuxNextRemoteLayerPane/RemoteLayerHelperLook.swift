@@ -15,8 +15,11 @@ public nonisolated struct RemoteLayerHelperLook: Sendable, Equatable {
         let file = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         let named = ["CFBundleDisplayName", "CFBundleName"].lazy.compactMap { bundle?.object(forInfoDictionaryKey: $0) as? String }
             .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        return RemoteLayerHelperLook(name: named ?? (file.isEmpty ? path : file), iconPNG: bundle == nil ? nil : png(NSWorkspace.shared.icon(forFile: path)))
+        return RemoteLayerHelperLook(name: named ?? (file.isEmpty ? path : file), iconPNG: bundle == nil ? nil : icon(path: path))
     }
+
+    /// `path`'s icon as ``iconPNG`` holds it (reads its files: off the main thread, but for a DEBUG scene).
+    static func icon(path: String) -> Data? { png(NSWorkspace.shared.icon(forFile: path)) }
 
     /// The tab's icon (16 points at 2x) from ``iconPNG``.
     public var tabImage: CGImage? {

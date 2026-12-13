@@ -63,14 +63,15 @@ public enum RemoteLayerControlMethods {
         return methods
     }
 
-    /// Nil when cmux shows `source`'s helper (cmux's own, or one the person added, asked about now if need be); else
-    /// the refusal to reply. An unsigned helper or one the person declines never opens a tab.
+    /// Nil when cmux shows `source`'s helper (cmux's own, one the person added, asked about now if need be, or a new
+    /// build of one built on this Mac, which opens in Preview); else the refusal to reply. An unsigned helper or one
+    /// the person declines never opens a tab.
     nonisolated static func admit(_ source: RemoteLayerHelperSource, panes: RemoteLayerPanes, asker: ControlCallerProcess?) async -> [String: Any]? {
         let check = switch source {
         case .launch(let path, _): await panes.check(path: path)
         case .attach(let socket): await panes.check(socket: socket)
         }
-        if check.isAdded { return nil }
+        if check.isAdded || check.changed { return nil }
         guard let signer = check.signer else { return ["error": check.problem ?? "not signed", "code": "not_signed"] }
         let answer = await panes.ask(signer, changed: check.changed, requester: requester(asker))
         return answer == .added ? nil : ["error": "the person did not add \(signer.path)", "code": answer.rawValue]
