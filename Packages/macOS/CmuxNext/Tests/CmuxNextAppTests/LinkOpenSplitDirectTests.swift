@@ -69,9 +69,35 @@ import Testing
         return (services, pane, creates)
     }
 
-    private static func connect(_ services: AppServices) async throws {
-        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"split-direct","generation":"g1"}"#.utf8))
-        let connection = DaemonConnection(endpoint: .init(socketPath: "/tmp/cmux-split-direct-\(UUID().uuidString).sock"))
+    private static let olderDaemonScript = #"""
+    import json, os, sys, time
+    move_received, release = sys.argv[1], sys.argv[2]
+    def reply(frame, data):
+        print(json.dumps({'id': frame.get('id'), 'ok': True, 'data': data}), flush=True)
+    print('{"ok":true}', file=sys.stderr, flush=True)
+    for line in sys.stdin:
+        frame = json.loads(line)
+        command = frame.get('cmd')
+        if command == 'identify':
+            reply(frame, {'app': 'cmux-tui', 'protocol': 12, 'session': 'split-direct', 'generation': 'g1',
+                           'capabilities': ['frontend-browser-tabs-v1', 'split-client-keys-v1']})
+        elif command in ('set-client-info', 'subscribe'):
+            reply(frame, {})
+        elif command == 'new-frontend-browser-tab':
+            reply(frame, {'surface': 8, 'tab_resource_id': 'tab_00000000000000000000000000000008'})
+        elif command == 'move-tab-to-split':
+            open(move_received, 'a').close()
+            while not os.path.exists(release):
+                time.sleep(0.01)
+            reply(frame, {'surface': 8, 'pane': 2, 'undoable': True})
+        else:
+            reply(frame, {})
+    """#
+
+    private static func connectToOlderDaemon(_ services: AppServices, moveReceived: String, release: String) async throws {
+        let bridge = DaemonBridge.fakePython(["-c", olderDaemonScript, moveReceived, release])
+        let connection = DaemonConnection(endpoint: .init(socketPath: "/tmp/cmux-split-direct-\(UUID().uuidString).sock", bridge: bridge))
+        let identity = try await connection.start()
         services.daemon.start(first: { .success((connection, identity)) }, makeConnection: { connection })
         await services.daemon.firstConnection()
         try #require(services.daemon.connection != nil, "the service never took the test connection")
@@ -123,7 +149,7 @@ import Testing
     /// An older daemon (no `frontend-browser-tab-split-v1`) keeps the make-and-move path: the tab is
     /// asked of the source pane with no `split`, which that daemon would ignore.
     @Test(.timeLimit(.minutes(1))) func withoutTheCapabilityTheTabIsMadeInTheSourceAndMoved() async throws {
-        let (services, pane, creates) = try Self.pane(capabilities: [.frontendBrowserTabs, .splitClientKeys])
+        let (services, pane, _) = try Self.pane(capabilities: [.frontendBrowserTabs, .splitClientKeys])
         defer { pane.teardown() }
         #expect(!PaneBrowserTabOpener(controller: pane).opensInSplit)
         services.linkOpener.placement = { .splitRight }
@@ -156,9 +182,16 @@ import Testing
     /// The browser split action itself keeps the older-daemon fallback agent-driven, not only the link opener.
     @Test(.timeLimit(.minutes(1))) func splitBrowserActionMarksItsOlderDaemonSurfaceBeforeTheMove() async throws {
         let (services, pane, creates) = try Self.pane(capabilities: [.frontendBrowserTabs, .splitClientKeys])
-        defer { pane.teardown(); services.daemon.shutdownConnection() }
-        try await Self.connect(services)
-        creates.reply = SurfaceID(rawValue: 8)
+        let temporary = FileManager.default.temporaryDirectory
+        let moveReceived = temporary.appendingPathComponent("cmux-split-direct-move-\(UUID().uuidString)").path
+        let release = temporary.appendingPathComponent("cmux-split-direct-release-\(UUID().uuidString)").path
+        defer {
+            pane.teardown()
+            services.daemon.shutdownConnection()
+            try? FileManager.default.removeItem(atPath: moveReceived)
+            try? FileManager.default.removeItem(atPath: release)
+        }
+        try await Self.connectToOlderDaemon(services, moveReceived: moveReceived, release: release)
         let context = AppActionContext(services: services)
         let url = try #require(URL(string: "https://example.com/"))
 
@@ -169,10 +202,17 @@ import Testing
             Issue.record("splitBrowser did not return a waiting fallback effect")
             return
         }
-        _ = await work()
-        try #require(creates.made.count == 1)
+
+        let running = Task { await work() }
+        for _ in 0..<100 {
+            if FileManager.default.fileExists(atPath: moveReceived) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(FileManager.default.fileExists(atPath: moveReceived), "the fallback never reached move-tab-to-split")
         #expect(services.cache.agentDrivenSurfaces.contains(SurfaceID(rawValue: 8)),
                 "the direct split fallback marked the surface only after the move began")
+        FileManager.default.createFile(atPath: release, contents: nil)
+        _ = await running.value
     }
 
     /// A column is no daemon split: `.newColumn` keeps the move, and a split maker is not asked.
