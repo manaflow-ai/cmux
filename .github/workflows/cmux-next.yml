@@ -6259,7 +6259,7 @@ jobs:
           merge-multiple: true
           path: .ci-pool-mint/scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: ${{ (github.event_name != 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         working-directory: ${{ github.workspace }}/.ci-pool-mint
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true

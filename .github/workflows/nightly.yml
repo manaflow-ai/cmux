@@ -956,6 +956,7 @@ jobs:
         with:
           script: return await require('./.github/scripts/nightly/promote-ack.cjs')({require, github, context, core, getOctokit, process})
 
+      - *ci-infra-scripts
       - *claim-root-checkout-mac
 
       - name: Mint release App token
@@ -3030,6 +3031,7 @@ jobs:
       - *nightly-source-unpack
       - *checkout-build-ref
       - *checkout-build-ref-retry
+      - *ci-infra-scripts
       - *restore-pinned-bun
 
       - &setup-pinned-bun
@@ -4260,6 +4262,7 @@ jobs:
       - *checkout-build-ref
       - *checkout-build-ref-retry
 
+      - *ci-infra-scripts
       - *legacy-route-shared-5
       - *select-xcode
       - *select-xcode-sdk
@@ -4699,6 +4702,7 @@ jobs:
       - *github-token-for-git
       - *checkout-default
 
+      - *ci-infra-scripts
       - *legacy-route-shared-5
       - *select-xcode
       - *select-xcode-sdk
@@ -4775,6 +4779,7 @@ jobs:
       - *github-token-for-git
       - *checkout-default
 
+      - *ci-infra-scripts
       - name: Fetch the source run's verified build
         id: fetch
         env:
@@ -5420,6 +5425,7 @@ jobs:
       - *github-token-for-git
       - *macos-matrix-decisions
       - *macos-matrix-legs
+      - *ci-infra-scripts
       - name: Every supported macOS passed on a host of the pool
         id: matrix
         run: python3 -I .publish-tooling/scripts/ci/macos_matrix_gate.py aggregate --images .publish-tooling/scripts/fuzz/macos-matrix/images.json --legs "$RUNNER_TEMP/macos-matrix-legs" --summary "$GITHUB_STEP_SUMMARY" --github-output "$GITHUB_OUTPUT"
@@ -6342,6 +6348,7 @@ jobs:
 
       - *gh-app-token-read
 
+      - *ci-infra-scripts
       - *gh-app-install-tooling
 
       - *wait-through-github-api-rate-l-2
@@ -6928,6 +6935,7 @@ jobs:
       - *github-token-for-git
       - *nightly-source-admission-mirror-scripts
       - *checkout-nightly-source-admission
+      - *ci-infra-scripts
       - name: Release the manual build source after split publication
         env:
           BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -7034,6 +7042,7 @@ jobs:
       - *github-token-for-git
       - *legacy-route-shared-3
       - *checkout-the-gh-token-wrapper
+      - *ci-infra-scripts
       - *claim-publication-mac
       - *gh-app-token-read
       - *gh-app-install-tooling
@@ -7897,6 +7906,7 @@ jobs:
       - *github-token-for-git
       - *nightly-source-admission-mirror-scripts
       - *checkout-nightly-source-admission
+      - *ci-infra-scripts
       - name: Release the reservation if the signer did not adopt it
         env:
           BUILD_SHA: *build-sha
@@ -8206,6 +8216,7 @@ jobs:
     steps:
       - *github-token-for-git
       - *checkout-publication-tooling-a
+      - *ci-infra-scripts
       - name: Place the hedge off nightly-next-one's Mac
         id: place
         env:
@@ -8317,6 +8328,7 @@ jobs:
       - *github-token-for-git
       # Why: checkout-publication-tooling-a.md
       - *checkout-publication-tooling-a
+      - *ci-infra-scripts
       - name: Write one row per signer and flag a split verdict
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -8561,6 +8573,7 @@ jobs:
     steps:
       - *github-token-for-git
       - *checkout-default
+      - *ci-infra-scripts
       - *select-xcode
       - *select-xcode-sdk
       - name: Build the commit's live code overlay
@@ -8608,6 +8621,7 @@ jobs:
       - *hold-the-whole-mac
       - *github-token-for-git
       - *checkout-default
+      - *ci-infra-scripts
       - *nightly-step-dup-8
       - *legacy-route-shared-5
       - *select-xcode
