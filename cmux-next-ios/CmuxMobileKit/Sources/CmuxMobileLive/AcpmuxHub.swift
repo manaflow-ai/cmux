@@ -79,6 +79,9 @@ public final class AcpmuxHub {
     /// ``AcpmuxConnection/endedByRestart``): ``onDown`` reopens at once, not on its backoff
     /// (RFD 0082 path 5). Cleared by the next bind.
     @ObservationIgnored public internal(set) var downByRestart = false
+    /// A chat with a tab here turned out to be gone from the Mac (`AcpmuxHub+ChatPresence.swift`).
+    /// `nothingShown`: its tab never showed a record of it (a tab opened on a chat already gone).
+    @ObservationIgnored public var onChatGone: (@MainActor (_ sessionID: String, _ nothingShown: Bool) -> Void)?
     /// The one recovery running now; every stalled read waits on it rather than starting its own.
     @ObservationIgnored var recovering: Task<Void, Never>?
     /// The probe of a stalled channel under way (`AcpmuxHub+Steady.swift`), shared by every read
@@ -2468,7 +2471,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         flushHeldPrompts()
         if let hub, hub.isReady { shownLinkChanged() }
         // Kept records still being read: the attach starts once they are in (`restoreKept`).
-        guard !attaching, !restoring, let hub, hub.isReady else { return }
+        guard !attaching, !restoring, !isGone, let hub, hub.isReady else { return }
         retryTask?.cancel()
         retryTask = nil
         gapTask?.cancel()
@@ -2509,12 +2512,40 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func scheduleRetry() {
         failures += 1
         let delay = Self.retryDelay(afterFailures: failures)
+        let (hub, session) = (hub, sessionID)
         retryTask = Task { @MainActor [weak self] in
+            // A chat the Mac says it no longer has is never asked for again (`chatGone`).
+            if let hub, await hub.presence(of: session) == .gone {
+                guard !Task.isCancelled else { return }
+                self?.chatGone()
+                return
+            }
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             self?.retryTask = nil
             self?.linkUp(.retry)
         }
+    }
+
+    /// The Mac said it no longer has this chat (``AcpmuxHub/presence(of:timeout:)``): nothing is
+    /// read for it again on any link.
+    private(set) var isGone = false
+
+    /// The chat is gone from the Mac: the history read stops for good, the loading state ends,
+    /// the person is told once, and the hub is told so the tab can close (``AcpmuxHub/onChatGone``).
+    private func chatGone() {
+        guard !isGone else { return }
+        isGone = true
+        retryTask = nil
+        attachTask?.cancel()
+        attachTask = nil
+        attaching = false
+        let nothingShown = lastSeq == 0 && replay.events.isEmpty
+        log.info("chat \(self.sessionID, privacy: .public) is gone from the Mac; nothing shown \(nothingShown, privacy: .public)")
+        emit(.historyLoading(false))
+        emit(.status(.closed))
+        emit(.clientError("This chat is no longer on \(summary.macName)."))
+        hub?.onChatGone?(sessionID, nothingShown)
     }
 
     /// One catch-up's start: from the last record applied (none: a first attach).

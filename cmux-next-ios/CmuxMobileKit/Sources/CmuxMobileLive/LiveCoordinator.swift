@@ -1161,6 +1161,11 @@ public final class LiveCoordinator {
         }
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
         session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
+        // A tab that opened on a chat the Mac no longer has shows nothing of it: it closes, as a
+        // tab the Mac closed does (the chat's page goes back and says so).
+        session.acpmux.onChatGone = { [weak self] sessionID, nothingShown in
+            if nothingShown { self?.closeTabs(ofGoneChat: sessionID, macID: macID) }
+        }
         wire(session)
         sessions[mac.id] = session
         if let parked = parkedTerminals.removeValue(forKey: mac.id) {
@@ -1168,6 +1173,17 @@ public final class LiveCoordinator {
             session.terminals = parked.filter { $0.session != nil }
         }
         return session
+    }
+
+    /// Closes every tab of `macID` bound to a chat its Mac said is gone (``AcpmuxHub/onChatGone``).
+    /// The Mac's next list leaves them out, which is how a chat's page learns its tab closed.
+    func closeTabs(ofGoneChat sessionID: String, macID: String) {
+        guard let session = sessions[macID], let tree = session.tree else { return }
+        for workspace in tree.workspaces {
+            for tab in workspace.tabs where tree.agentTabs[tab.id]?.session == sessionID {
+                Task { try? await session.creation.closeTab(tab, in: workspace) }
+            }
+        }
     }
 
     /// Closes a Mac's link and forgets its session.

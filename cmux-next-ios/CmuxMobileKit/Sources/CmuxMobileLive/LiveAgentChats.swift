@@ -103,6 +103,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         }
         // A tab of this workspace already shows it: that tab, never a second one.
         if let shown = workspace.tabs.first(where: { tree.agentTabs[$0.id]?.session == chat.id }) { return shown }
+        try await confirmOnMac(chat, macID: workspace.macID)
         guard let pane = tree.panes[workspace.id] else {
             throw WorkspaceCreationError("The Mac hasn't listed this workspace's panes")
         }
@@ -118,6 +119,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
 
     public func openAgentChatInNewWorkspace(_ chat: AgentChatListing, on macID: String) async throws -> Workspace {
         guard canManage(on: macID), let client = sync.daemon else { throw WorkspaceCreationError("Not connected") }
+        try await confirmOnMac(chat, macID: macID)
         do {
             let created = try WorkspaceSync.check(await client.request("create-workspace", params: ["name": String(chat.displayTitle.prefix(80))]))
             let data = created["data"] as? [String: Any] ?? created
@@ -142,6 +144,19 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
             return workspace
         } catch let error as DaemonReplyError {
             throw WorkspaceCreationError(error.message)
+        }
+    }
+
+    /// Before a tab is asked for: the Mac still has `chat`. A row can outlive its chat for the
+    /// length of a list read (the rows a page opened again starts from, a removal on its way), and
+    /// a tab of a chat that is gone can only fail (`AcpmuxHub+ChatPresence.swift`). No round trip
+    /// when the phone holds the chat's row; else one read by id, while the row shows its progress.
+    private func confirmOnMac(_ chat: AgentChatListing, macID: String) async throws {
+        guard acpmux != nil else { return }
+        switch await readyAcpmux(macID).presence(of: chat.id) {
+        case .here: return
+        case .gone: throw WorkspaceCreationError("This chat is no longer on your Mac.", isForPerson: true)
+        case .unknown: throw WorkspaceCreationError("Couldn't check this chat on your Mac. Try again.", isForPerson: true)
         }
     }
 
