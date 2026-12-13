@@ -36,6 +36,8 @@ case "$1" in
     printf '%s\n' "$*" > "$dir/run-args"
     echo "cmux-ci: step __STEP__ (light, key k)" >&2
     while [ "$(cat "$dir/state")" = queued ]; do sleep 0.05; done
+    # A client that never returns after its step is cancelled (run 49068474539 hung 49 min).
+    [ -f "$dir/hang" ] && while :; do sleep 0.05; done
     [ "$(cat "$dir/state")" = cancelled ] && { echo "cmux-ci: step __STEP__ cancelled" >&2; exit 75; }
     cat "$dir/log"; exit "$(cat "$dir/exit")" ;;
   status) echo "{\"state\": \"$(cat "$dir/state")\"}" ;;
@@ -47,7 +49,7 @@ esac
 class TipTestCompileTests(unittest.TestCase):
     def run_script(self, *, log: str = "", exit: int = 0, state: str = "running", runs: list | None = None,
                    queue_limit: int = 600, client: bool = True, start_after: float | None = None,
-                   help_text: str | None = None):
+                   help_text: str | None = None, hang: bool = False):
         scratch = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(scratch)])
         fake = scratch / "cmux-ci"
@@ -57,6 +59,8 @@ class TipTestCompileTests(unittest.TestCase):
         if help_text is not None:
             (scratch / "help").write_text(help_text)
         (scratch / "state").write_text(state + "\n")
+        if hang:
+            (scratch / "hang").write_text("")
         (scratch / "log").write_text(log + "\n")
         (scratch / "exit").write_text(str(exit))
         api = scratch / "gh-api"
@@ -66,7 +70,8 @@ class TipTestCompileTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "RUNNER_"))}
         env.update(REF="a" * 40, BASE="b" * 40, RUN_ID="100", GITHUB_REPOSITORY="manaflow-ai/cmux",
                    WORKFLOW_FILE="cmux-next-tip-test-compile.yml", CMUX_CI_CLIENT=str(fake), TIP_GH_API=str(api),
-                   TIP_POLL_SECONDS="0.1", TIP_QUEUE_LIMIT_SECONDS=str(queue_limit), OUT_DIR=str(scratch / "out"))
+                   TIP_POLL_SECONDS="0.1", TIP_QUEUE_LIMIT_SECONDS=str(queue_limit), OUT_DIR=str(scratch / "out"),
+                   TIP_CANCEL_GRACE_SECONDS="1")
         proc = subprocess.Popen(["bash", str(SCRIPT)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if start_after is not None:
             # The step leaves the queue and starts after a while (a worker took it).
@@ -153,6 +158,14 @@ class TipTestCompileTests(unittest.TestCase):
         self.assertEqual((code, verdict), (0, "none"), out)
         self.assertIn(f"cancel {STEP}", calls)
         self.assertIn("::warning", out)
+
+    def test_a_client_that_hangs_after_the_cancel_is_stopped_with_no_verdict(self) -> None:
+        # Run 49068474539: the queue-limit cancel went out, the client never returned, and the
+        # job sat until its 95-minute timeout, so a no-verdict run turned the batch red.
+        code, verdict, _, calls, _, out = self.run_script(state="queued", queue_limit=0, hang=True)
+        self.assertEqual((code, verdict), (0, "none"), out)
+        self.assertIn(f"cancel {STEP}", calls)
+        self.assertNotIn("::error", out)
 
     def test_no_client_is_no_verdict(self) -> None:
         code, verdict, _, _, _, out = self.run_script(client=False)
