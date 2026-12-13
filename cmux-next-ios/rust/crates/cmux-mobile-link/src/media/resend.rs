@@ -52,8 +52,9 @@ pub(super) struct Sends {
 }
 
 impl Sends {
-    /// Whether packet `seq` may go now.
-    pub(super) fn allow(&mut self, seq: u16, now: Instant) -> bool {
+    /// Whether packet `seq` of `len` bytes may go now.
+    pub(super) fn allow(&mut self, seq: u16, len: usize, now: Instant) -> bool {
+        let _ = len;
         match self.last.get_mut(&seq) {
             None => {
                 self.last.insert(seq, (now, 0));
@@ -89,11 +90,11 @@ impl RTPWriter for GuardWriter {
         packet: &rtp::packet::Packet,
         attributes: &Attributes,
     ) -> Result<usize, webrtc::interceptor::Error> {
-        let allowed = self
-            .sends
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .allow(packet.header.sequence_number, Instant::now());
+        let allowed = self.sends.lock().unwrap_or_else(std::sync::PoisonError::into_inner).allow(
+            packet.header.sequence_number,
+            packet.payload.len(),
+            Instant::now(),
+        );
         if !allowed {
             return Ok(0);
         }
@@ -151,17 +152,17 @@ mod tests {
         let mut sends = Sends::default();
         let t0 = Instant::now();
         let ms = |n| t0 + Duration::from_millis(n);
-        assert!(sends.allow(7, ms(0)));
-        assert!(sends.allow(8, ms(0)));
+        assert!(sends.allow(7, 1000, ms(0)));
+        assert!(sends.allow(8, 1000, ms(0)));
         // The generator's 20 ms NACK rounds: every other one goes.
-        assert!(!sends.allow(7, ms(20)));
-        assert!(sends.allow(7, ms(40)));
-        assert!(!sends.allow(7, ms(60)));
-        assert!(sends.allow(7, ms(80)));
-        assert!(sends.allow(7, ms(120)));
+        assert!(!sends.allow(7, 1000, ms(20)));
+        assert!(sends.allow(7, 1000, ms(40)));
+        assert!(!sends.allow(7, 1000, ms(60)));
+        assert!(sends.allow(7, 1000, ms(80)));
+        assert!(sends.allow(7, 1000, ms(120)));
         // Three resends: no more.
-        assert!(!sends.allow(7, ms(500)));
-        assert!(sends.allow(8, ms(500)));
+        assert!(!sends.allow(7, 1000, ms(500)));
+        assert!(sends.allow(8, 1000, ms(500)));
     }
 
     #[test]
@@ -169,9 +170,9 @@ mod tests {
         let mut sends = Sends::default();
         let t0 = Instant::now();
         for seq in 0..=u16::MAX {
-            assert!(sends.allow(seq, t0));
+            assert!(sends.allow(seq, 1000, t0));
         }
         // 65536 later the same number is a new packet.
-        assert!(sends.allow(0, t0 + Duration::from_secs(2)));
+        assert!(sends.allow(0, 1000, t0 + Duration::from_secs(2)));
     }
 }

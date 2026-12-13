@@ -395,6 +395,10 @@ pub(crate) async fn run(
 }
 
 #[cfg(test)]
+#[path = "slow_link_tests.rs"]
+mod slow_link_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::media::h264::tests::access_unit;
