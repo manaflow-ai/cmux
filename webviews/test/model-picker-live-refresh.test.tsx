@@ -8,6 +8,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
+import type { HarnessCatalog } from "../src/agent-session/acpmux/catalog";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -135,7 +136,7 @@ test("a probe failure is shown as checking while a catalog refresh is in flight"
   const { QueryClientProvider } = await import("@tanstack/react-query");
   const { createPaneQueryClient, harnessCatalogKey, HarnessCatalogCache, useHarnessCatalog } =
     await import("../src/agent-session/acpmux/catalog");
-  const stale = [
+  const stale: HarnessCatalog = [
     {
       id: "codex",
       name: "Codex",
@@ -154,7 +155,7 @@ test("a probe failure is shown as checking while a catalog refresh is in flight"
   const cache = new HarnessCatalogCache(() => undefined);
   function Pane() {
     const catalog = useHarnessCatalog({ id: 1, client }, [], cache, "/project");
-    return <span>{catalog[0]?.checking ? "checking" : catalog[0]?.unavailable ?? "ready"}</span>;
+    return <span>{catalog[0]?.checking ? "checking" : (catalog[0]?.unavailable ?? "ready")}</span>;
   }
   root = createRoot(host);
   await act(async () => {

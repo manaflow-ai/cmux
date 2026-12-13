@@ -718,6 +718,19 @@ mod tests {
         assert!(!state.fire("codex", ProbeKind::Acp, token), "once");
     }
 
+    #[test]
+    fn cancelling_an_unscheduled_retry_ends_checking_without_losing_the_reason() {
+        let mut state = ProbeState::default();
+        let token = match state.failed("codex", ProbeKind::Acp, "timed out") {
+            AfterFailure::Retry { token, .. } => token,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(state.view("codex"), (None, false, true));
+        assert!(state.cancel_retry("codex", ProbeKind::Acp, token));
+        assert_eq!(state.view("codex"), (Some("timed out".into()), false, false));
+        assert!(!state.fire("codex", ProbeKind::Acp, token));
+    }
+
     /// Exhaustion invalidates the pending retry in the same step: a timer from before it does
     /// nothing.
     #[test]
