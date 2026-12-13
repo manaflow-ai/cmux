@@ -89,6 +89,7 @@ impl ChildAgent {
             let order = cx.order.lock().await;
             let split = crate::codex_app_server::split(cx.tr.from_client(&msg.to_value()));
             let written = self.codex_lines(split.server, fence).await;
+            let _to_hub = cx.to_hub.lock().await;
             drop(order);
             if !written {
                 return Err(anyhow!("agent {} stdin closed", self.name));
