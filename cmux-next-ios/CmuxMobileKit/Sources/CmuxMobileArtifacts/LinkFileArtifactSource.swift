@@ -50,7 +50,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
             throw ArtifactUnavailable("Connect to \(macName) to open \(artifact.name).")
         }
         let file = try await Self.read(path: path, over: link, macName: macName, for: artifact,
-                                       capacity: availableCapacity, store: fileStore, keptFor: thumbnailCacheScope)
+                                       capacity: availableCapacity, store: fileStore)
         return try Self.content(for: artifact, file: file)
     }
 
@@ -80,14 +80,13 @@ public struct LinkFileArtifactSource: ArtifactSource {
     static func read(path: String, over link: any MacLink, macName: String, for artifact: TerminalArtifact,
                      capacity: PreviewStorage.Capacity = PreviewStorage.availableCapacity,
                      store: PreviewFileStore = .shared, maximumBytes: Int64? = nil,
-                     keptFor scope: String? = nil, kept: PreviewCopyCache = .shared,
                      latency: SurfaceLatencyReporter = .shared) async throws -> ManagedPreviewFile {
         // The `download` latency surface (OBSERVABILITY.md): the whole read, from opening the
         // `file-preview` channel to the finished local copy, with its bytes when it succeeded.
         let token = latency.begin()
         do {
             let (file, bytes) = try await fetch(path: path, over: link, macName: macName, for: artifact, capacity: capacity, store: store,
-                                             maximumBytes: maximumBytes, scope: scope, kept: kept)
+                                             maximumBytes: maximumBytes)
             latency.finish(token, surface: .download, op: "file_preview", outcome: .ok, bytes: Int(clamping: bytes))
             return file
         } catch {
@@ -99,21 +98,13 @@ public struct LinkFileArtifactSource: ArtifactSource {
 
     private static func fetch(path: String, over link: any MacLink, macName: String, for artifact: TerminalArtifact,
                               capacity: PreviewStorage.Capacity, store: PreviewFileStore,
-                              maximumBytes: Int64?, scope: String?, kept: PreviewCopyCache) async throws -> (ManagedPreviewFile, Int64) {
+                              maximumBytes: Int64?) async throws -> (ManagedPreviewFile, Int64) {
         let file = try store.make(name: ArtifactLocalCopy.safeName(artifact.name,
             defaultExtension: artifact.kind == .video ? "mp4" : nil))
         // Keep the owner registered across awaits, including cancellation/failure.
         defer { withExtendedLifetime(file) {} }
         let url = file.url
         let part = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).part")
-        // A copy kept from an earlier read opens when the Mac says the file is still that one:
-        // one small header each way instead of the file.
-        if let scope, let copy = kept.kept(scope: scope, path: path),
-           maximumBytes.map({ copy.size <= $0 }) ?? true,
-           await isCurrent(copy, path: path, over: link, macName: macName),
-           (try? kept.copy(copy, to: url)) != nil {
-            return (file, 0)
-        }
         let channel: any LinkChannel
         do {
             // New service negotiates the size header explicitly. Old hosts refuse the
@@ -125,14 +116,12 @@ public struct LinkFileArtifactSource: ArtifactSource {
         var downloaded: Int64 = 0
         try await withTaskCancellationHandler {
             do {
-                let header = try await previewHeader(channel, path: path, macName: macName)
-                let size = header.size
+                let size = try await previewSize(channel, path: path, macName: macName)
                 if let maximumBytes, size > maximumBytes {
                     throw ArtifactUnavailable("\((path as NSString).lastPathComponent) is too large to load on its own.")
                 }
                 downloaded = try await download(channel, to: part, path: path, macName: macName, expectedSize: size, capacity: capacity)
                 try FileManager.default.moveItem(at: part, to: url)
-                if let scope, let tag = header.tag { kept.keep(scope: scope, path: path, size: size, tag: tag, from: url) }
             } catch {
                 await channel.close(code: "cancelled", reason: "preview ended")
                 throw error
@@ -143,32 +132,8 @@ public struct LinkFileArtifactSource: ArtifactSource {
         return (file, downloaded)
     }
 
-    /// Whether the Mac's file at `path` is still the one `copy` was read from: a read of no bytes
-    /// (`length` 0) whose header carries the same size and tag. Any doubt (an older Mac, which
-    /// sends no tag and starts on the whole file; a refusal; no answer) is "no", and the file is
-    /// read again.
-    static func isCurrent(_ copy: PreviewCopyCache.Kept, path: String, over link: any MacLink, macName: String) async -> Bool {
-        guard let channel = try? await link.openChannel(service: "file-preview", args: ["path": path, "length": "0"]) else {
-            return false
-        }
-        let header = try? await previewHeader(channel, path: path, macName: macName)
-        await channel.close(code: "eof", reason: "checked")
-        return header?.tag == copy.tag && header?.size == copy.size
-    }
-
-    /// A read's first frame: the file's size and, from a Mac that sends it, the tag a kept copy
-    /// is checked against.
-    struct PreviewHeader: Decodable, Equatable {
-        let size: Int64
-        var tag: String?
-    }
-
     static func previewSize(_ channel: any LinkChannel, path: String, macName: String) async throws -> Int64 {
-        try await previewHeader(channel, path: path, macName: macName).size
-    }
-
-    static func previewHeader(_ channel: any LinkChannel, path: String, macName: String) async throws -> PreviewHeader {
-        typealias Metadata = PreviewHeader
+        struct Metadata: Decodable { let size: Int64 }
         guard let header = try await receive(channel, within: idleTimeout, macName: macName) else {
             if let closed = channel.closedBy { throw unavailable(closed, path: path, macName: macName) }
             throw ArtifactUnavailable("Couldn't read the file size from \(macName).")
@@ -177,7 +142,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
               metadata.size >= 0 else {
             throw ArtifactUnavailable("Couldn't read the file size from \(macName).")
         }
-        return metadata
+        return metadata.size
     }
 
     /// Writes one bounded message at a time. Capacity is checked before creating the
