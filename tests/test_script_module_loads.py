@@ -119,7 +119,9 @@ def carried(root: Path = ROOT):
         return lambda rel: True
     # A git that fails (or answers nothing) must fail this check loudly. Read as "nothing tracked", it held every
     # cmux-owned test to the check and reported dozens of findings that were none (cmux#81507, run 49049269485).
-    command = ["git", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"]
+    # A read-only listing of this checkout: a CI job whose user does not own the checkout gets "detected dubious
+    # ownership" from git, so the root is named safe for this one call (no hook or config of it runs).
+    command = ["git", "-c", f"safe.directory={root}", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"]
     try:
         done = subprocess.run(command, capture_output=True, text=True)
     except OSError as error:
