@@ -57,6 +57,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -85,11 +86,16 @@ def git(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
 
 
 def event_describes_tree() -> bool:
-    """Whether the Actions event's ref is this tree's: a pull request's base always is; otherwise HEAD is GITHUB_SHA."""
-    if os.environ.get("GITHUB_BASE_REF"):
-        return True
-    head = git("rev-parse", "HEAD").stdout.strip()
-    return bool(head) and head == os.environ.get("GITHUB_SHA")
+    """Whether the Actions event names this checkout, including a PR merge commit.
+
+    The infra guard workflow checks out a separate product revision under an
+    infra PR event. Its GITHUB_BASE_REF is infra's base, not the product branch.
+    A dispatched job can also check out a different commit. Only the event
+    commit proves the checkout belongs to that event.
+    """
+    result = git("rev-parse", "HEAD")
+    head = result.stdout.strip()
+    return result.returncode == 0 and bool(head) and head == os.environ.get("GITHUB_SHA")
 
 
 def nearest_branch() -> str | None:
@@ -211,6 +217,39 @@ def fetch(ref: str) -> str | None:
                          "--stdin", "origin", stdin="\n".join(blobs) + "\n").returncode != 0:
             return None
     return private
+
+
+class EventCheckoutProvenance(unittest.TestCase):
+    def test_a_foreign_pr_event_does_not_select_the_product_branch(self):
+        module = sys.modules[__name__]
+        event = {"GITHUB_BASE_REF": "main", "GITHUB_SHA": "a" * 40,
+                 "GITHUB_REPOSITORY": "manaflow-ai/cmux-infra"}
+        with mock.patch.dict(os.environ, event, clear=True), \
+                mock.patch.object(module, "ON_CI", True), \
+                mock.patch.object(module, "git", return_value=subprocess.CompletedProcess([], 0, "b" * 40, "")), \
+                mock.patch.object(module, "nearest_branch", return_value=FEAT) as nearest:
+            self.assertFalse(event_describes_tree())
+            self.assertEqual(branch.__wrapped__(), FEAT)
+            nearest.assert_called_once()
+
+    def test_a_matching_product_pr_commit_keeps_its_declared_base(self):
+        module = sys.modules[__name__]
+        for target in BRANCHES:
+            event = {"GITHUB_BASE_REF": target, "GITHUB_SHA": "a" * 40,
+                     "GITHUB_REPOSITORY": "manaflow-ai/cmux"}
+            with self.subTest(target=target), mock.patch.dict(os.environ, event, clear=True), \
+                    mock.patch.object(module, "ON_CI", True), \
+                    mock.patch.object(module, "git", return_value=subprocess.CompletedProcess([], 0, "a" * 40, "")), \
+                    mock.patch.object(module, "nearest_branch") as nearest:
+                self.assertTrue(event_describes_tree())
+                self.assertEqual(branch.__wrapped__(), target)
+                nearest.assert_not_called()
+
+    def test_a_failed_head_read_does_not_establish_provenance(self):
+        with mock.patch.dict(os.environ, {"GITHUB_SHA": "a" * 40}, clear=True), \
+                mock.patch.object(sys.modules[__name__], "git",
+                                  return_value=subprocess.CompletedProcess([], 1, "a" * 40, "")):
+            self.assertFalse(event_describes_tree())
 
 
 class OwnedPoolSources(unittest.TestCase):

@@ -546,6 +546,25 @@ class ScriptModuleLoadTests(unittest.TestCase):
                          ["tests/test_c.py", "tests/test_d.py"], findings)
         self.assertEqual(len(findings), 5, findings)
 
+    def assert_single_module_objects(self, duplicates):
+        if duplicates != {}:
+            # run_guards.py's base-red summary retains the assertion line, not
+            # the multiline unittest diff. Keep every path and alias on that
+            # line so the next repair can be made from the hosted evidence.
+            self.fail("duplicate module objects: " + json.dumps(duplicates, sort_keys=True))
+
+    def test_runtime_identity_diagnostic_names_every_conflict(self):
+        duplicates = {f"scripts/ci/module_{i:02d}.py": [
+            f"module_{i:02d}", f"test_owner_{i:02d}.module"] for i in range(40)}
+        with self.assertRaises(AssertionError) as error:
+            self.assert_single_module_objects(duplicates)
+        diagnostic = str(error.exception)
+        prefix = "duplicate module objects: "
+        self.assertTrue(diagnostic.startswith(prefix))
+        self.assertEqual(len(diagnostic.splitlines()), 1)
+        self.assertEqual(json.loads(diagnostic[len(prefix):]), duplicates)
+        self.assert_single_module_objects({})
+
     def test_importing_the_sharing_test_files_in_either_order_leaves_one_module_per_file(self):
         shared = sharing_test_files(analysis=self.repository_analysis())
         # The files whose path loads became imports, so a path load put back in any of them is caught here too.
@@ -565,7 +584,7 @@ class ScriptModuleLoadTests(unittest.TestCase):
                 done = run.result()
                 self.assertEqual(done.returncode, 0, done.stderr[-4000:])
                 result = json.loads(done.stdout.strip().splitlines()[-1])
-                self.assertEqual(result["two"], {})
+                self.assert_single_module_objects(result["two"])
                 # Files this host cannot import are skipped, never the ones the check is about, and never most.
                 for rel in required:
                     self.assertNotIn(rel, result["unimportable"])

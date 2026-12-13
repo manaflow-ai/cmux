@@ -244,7 +244,7 @@ def live_worker(pid: int) -> bool:
 
 # Each job that takes the one-job tree, and its timeout-minutes in .github/workflows/nightly.yml: GitHub ends
 # the holder by then, so a second job waits for the tree no longer than that (tests read the workflow).
-LEASE_BOUND_MINUTES = {'nightly-next-prebuild': 45, 'nightly-next-one': 360}
+LEASE_BOUND_MINUTES = {'nightly-next-prebuild': 45, 'nightly-next-build': 60, 'nightly-next-one': 360}
 LEASE_BOUND_DEFAULT_MINUTES = 360
 # The waiter keeps this much of its own bound for its build.
 LEASE_WAIT_HEADROOM_SECONDS = 15 * 60
@@ -252,7 +252,8 @@ LEASE_WAIT_HEADROOM_SECONDS = 15 * 60
 # is faster than more waiting. Run 48757528629's nightly-next-build (2026-12-11) waited 2138 s at "Start
 # Release DerivedData empty" behind earlier runs' holders (its bound was the 6 h default), then built from empty
 # DerivedData in 394 s; the run showed no step moving for 35 min.
-LEASE_WAIT_MAX_SECONDS = 10 * 60
+# Run 49166767440 (2026-12-13) waited 568 s on a nightly builder for a ~90 s warm delta (~394 s cold vs ~304 s warm); cap at 120 s.
+LEASE_WAIT_MAX_SECONDS = 2 * 60
 LEASE_POLL_SECONDS = 10
 
 

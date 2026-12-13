@@ -622,10 +622,13 @@ class FastCheckLinuxRoute(unittest.TestCase):
     two hours while this result had passed both). Pass and fail are verdicts; anything else is unavailable, and
     the Mac fallback runs. A fail keeps the step red, as the gateway path's does."""
 
-    def run_step(self, reply: dict | None, gateway: str = "", **env: str) -> tuple[int, str, list[str]]:
+    def run_step(self, reply: dict | None, gateway: str = "", *, virtual_time: bool = False,
+                 **env: str) -> tuple[int, str, list[str]]:
         if reply is None or reply.get("state") == "running":
             env = {**env, "WAIT_SECONDS": "5", "READ_GAP": "1"}  # no terminal answer until the deadline: keep it short
         env = {**GAPS, **env}
+        if virtual_time and int(env["READ_GAP"]) <= 0:
+            raise ValueError("virtual polling requires a positive read gap")
         step = next(step for step in workflow_job("release-compile-fast")["steps"] if step.get("id") == "compile")
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp, "bin")
@@ -635,11 +638,15 @@ class FastCheckLinuxRoute(unittest.TestCase):
                 Path(tmp, "reply.json").write_text(json.dumps(reply))
             output = Path(tmp, "output")
             done = subprocess.run(
-                ["bash", "-e", "-c", step["run"]], capture_output=True, text=True, timeout=60,
+                ["bash", "-e", "-c", (VIRTUAL_WAIT if virtual_time else "") + step["run"]],
+                capture_output=True, text=True, timeout=60,
                 env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "REF": SHA, "REPO": REPO,
                      "GATEWAY": gateway, "RESULTS": "https://results/v1", "GITHUB_OUTPUT": str(output),
                      "HOME": tmp, "RUNNER_NAME": "r", "REPLY": str(Path(tmp, "reply.json")),
-                     "POSTS": str(Path(tmp, "posts")), "READS": str(Path(tmp, "reads")), **env})
+                     "POSTS": str(Path(tmp, "posts")), "READS": str(Path(tmp, "reads")),
+                     "WAIT_LOG": str(Path(tmp, "waits")), **env})
+            self.waits = Path(tmp, "waits").read_text().splitlines() if Path(tmp, "waits").exists() else []
+            self.stdout = done.stdout
             verdict = dict(line.split("=", 1) for line in output.read_text().splitlines()).get("verdict", "") \
                 if output.exists() else ""
             reads = Path(tmp, "reads").read_text().splitlines() if Path(tmp, "reads").exists() else []
@@ -663,10 +670,16 @@ class FastCheckLinuxRoute(unittest.TestCase):
             (None, "unavailable", True),
         ):
             with self.subTest(reply=reply):
-                code, got, reads = self.run_step(reply, WAIT_SECONDS="400")
+                # Keep the missing-reply case as a wall-clock canary; a
+                # synthetic running result can advance the same logical clock.
+                running = reply is not None and reply["state"] == "running"
+                code, got, reads = self.run_step(reply, virtual_time=running, WAIT_SECONDS="400")
                 self.assertEqual((got, code == 0), (verdict, ok))
                 self.assertTrue(reads and all(read.startswith(f"https://results/v1/{SHA}?repo=manaflow-ai%2Fcmux&wait=")
                                               for read in reads), reads)
+                if running:
+                    self.assertEqual([int(read.rsplit("=", 1)[1]) for read in reads], [2, 2, 1, 1])
+                    self.assertEqual(self.waits, ["1"] * 4)
 
     def test_a_superseded_push_whose_branch_moved_skips_the_mac_fallback(self):
         """note-554: superseded and the branch moved on is its own verdict, so neither admission nor the Mac Release
@@ -687,11 +700,12 @@ class FastCheckLinuxRoute(unittest.TestCase):
         self.assertEqual((code, verdict, reads), (0, "unavailable", []))
 
     def test_a_service_down_after_the_probes_hands_off_after_the_bound(self):
-        started = time.monotonic()
-        code, verdict, reads = self.run_step(self.reply("pass"), CODES="530", BAD_BOUND="3", READ_GAP="1")
-        self.assertLess(time.monotonic() - started, 20)
+        code, verdict, reads = self.run_step(self.reply("pass"), virtual_time=True,
+                                             CODES="530", BAD_BOUND="3", READ_GAP="1")
         self.assertEqual((code, verdict), (0, "unavailable"))
-        self.assertGreaterEqual(len(reads), 1)
+        self.assertEqual([int(read.rsplit("=", 1)[1]) for read in reads], [1, 1])
+        self.assertEqual(self.waits, ["1", "1"])
+        self.assertIn("HTTP 530 for 2 s", self.stdout)
         code, verdict, reads = self.run_step(self.reply("pass"), PROBE_CODE="530")
         self.assertEqual((code, verdict, reads), (0, "unavailable", []))
 

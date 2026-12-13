@@ -53,6 +53,12 @@ def is_mint(step: dict) -> bool:
     return str(step.get("uses", "")).startswith("actions/create-github-app-token@")
 
 
+def is_pool_mint(step: dict) -> bool:
+    """The CI pool's read-only token steps (scripts/ci/ci_pool_tokens.py and the pool pick before the App mint): the
+    same class as the cmux-bot read mint, so no secret the people check must come before."""
+    return "ci_pool_tokens.py" in str(step.get("run", "")) or step.get("id") == "app-pool"
+
+
 # The one environment a job that holds only the read-only cmux-bot mint may name (#75796, for
 # tests/test_supplychain_security.py, which wants every dispatchable job holding a credential in an environment).
 # ci-routing-agent has no protection rules, no reviewers and no secrets, so it gates nothing and adds nothing: the
@@ -131,7 +137,8 @@ class Workflows(unittest.TestCase):
         for path in (BUILD_WORKFLOW, PROMOTE_WORKFLOW):
             for name, job in load(path)["jobs"].items():
                 steps = job["steps"]
-                secret_steps = [i for i, step in enumerate(steps) if "secrets." in str(step) and not is_mint(step)]
+                secret_steps = [i for i, step in enumerate(steps)
+                                if "secrets." in str(step) and not is_mint(step) and not is_pool_mint(step)]
                 if "environment" not in job:
                     self.assertFalse(secret_steps, f"{path.name}:{name} reads a secret outside an environment")
                     continue
@@ -171,7 +178,7 @@ class Workflows(unittest.TestCase):
                         continue
                     self.assertEqual(step["env"]["GH_TOKEN"], "${{ steps.app.outputs.token }}", f"{path.name}:{name}")
                     self.assertEqual(step["env"]["GH_FALLBACK_TOKEN"], "${{ github.token }}", f"{path.name}:{name}")
-                    mint = [s for s in steps[:index] if s.get("id") == "app"]
+                    mint = [s for s in steps[:index] if s.get("id") in ("app", "app-mint") and is_mint(s)]
                     self.assertTrue(mint and is_mint(mint[-1]), f"{path.name}:{name}:{step['name']} has no mint")
 
     def test_the_build_signs_cmux_beta_with_its_own_identity(self):
