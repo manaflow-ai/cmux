@@ -70,18 +70,23 @@ while [ "$#" -gt 0 ]; do
     *) shift ;;
   esac
 done
+copy_or_cat() {
+  if [ -n "$out" ]; then cp "$1" "$out"; else cat "$1"; fi
+}
 printf '%s\\n' "$url" >>"$FIXTURES/downloads"
 case "$url" in
   *appcast*.xml)
-    if [ -f "$FIXTURES/feed.xml" ]; then cat "$FIXTURES/feed.xml"; else exit 22; fi
+    if [ -f "$FIXTURES/feed.xml" ]; then copy_or_cat "$FIXTURES/feed.xml"; else exit 22; fi
     ;;
   */manifest.json)
-    cp "$FIXTURES/manifest.json" "$out"
+    copy_or_cat "$FIXTURES/manifest.json"
     ;;
   */cmux-tui-aarch64-apple-darwin)
     case "$url" in
-      */latest/*) printf 'stale cmux binary fixture\\n' >"$out" ;;
-      *) cp "$FIXTURES/binary" "$out" ;;
+      */latest/*)
+        if [ -n "$out" ]; then printf 'stale cmux binary fixture\\n' >"$out"; else printf 'stale cmux binary fixture\\n'; fi
+        ;;
+      *) copy_or_cat "$FIXTURES/binary" ;
     esac
     ;;
   *) exit 22 ;;
@@ -219,16 +224,19 @@ while [ "$#" -gt 0 ]; do
     *) shift ;;
   esac
 done
+copy_or_cat() {
+  if [ -n "$out" ]; then cp "$1" "$out"; else cat "$1"; fi
+}
 printf '%s\\n' "$url" >>"$FIXTURES/downloads"
 if [ -n "$headers" ]; then
   printf 'HTTP/1.1 200 OK\\r\\ncontent-type: application/octet-stream\\r\\n\\r\\n' >"$headers"
 fi
 case "$url" in
   */channels/linux-feat-cmux-next.json)
-    cp "$FIXTURES/release.json" "$out"
+    copy_or_cat "$FIXTURES/release.json"
     ;;
   */cmux-1.2.3.deb)
-    cp "$FIXTURES/package" "$out"
+    copy_or_cat "$FIXTURES/package"
     ;;
   https://cmux.com/api/install-events)
     ;;
