@@ -171,7 +171,11 @@ function createControlledDaemon(opts: {
     socket = {
       readyState: 1,
       send(raw: string) {
-        const message = JSON.parse(raw) as { id?: number; method: string; params?: Record<string, any> };
+        const message = JSON.parse(raw) as {
+          id?: number;
+          method: string;
+          params?: Record<string, any>;
+        };
         if (message.id === undefined) return;
         const respond = (result: unknown) => {
           queueMicrotask(() =>
@@ -182,7 +186,10 @@ function createControlledDaemon(opts: {
         };
         if (message.method === "initialize") {
           const capabilities = opts.store ? [HOLD_ATTACH_CAPABILITY] : [];
-          respond({ protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [], capabilities } } });
+          respond({
+            protocolVersion: 1,
+            _meta: { acpmux: { origin: "local", extensions: [], operations: [], capabilities } },
+          });
         } else if (message.method === "_acpmux/watch") {
           respond({ sessions: [OTHER_SESSION, ...opts.initialSessions] });
         } else if (message.method === "_acpmux/attach") {
@@ -194,7 +201,13 @@ function createControlledDaemon(opts: {
               respond(opts.attachResult);
             }
           } else {
-            respond({ session: OTHER_SESSION, lastSeq: 0, events: [], hasMore: false, hold: message.params?.hold });
+            respond({
+              session: OTHER_SESSION,
+              lastSeq: 0,
+              events: [],
+              hasMore: false,
+              hold: message.params?.hold,
+            });
           }
         } else if (message.method === "_acpmux/events") {
           respond({ events: [], hasMore: false, lastSeq: opts.attachResult.lastSeq });
@@ -524,7 +537,13 @@ for (const truncated of [false, true]) {
     });
     const frames: AcpmuxSnapshot[] = [];
     const client = await AcpmuxDirectClient.connect(
-      { protocolVersion: 1, transport: "acpmux-websocket", endpoint: "ws://127.0.0.1:1/", token: "t", sessionId: OTHER_CHAT },
+      {
+        protocolVersion: 1,
+        transport: "acpmux-websocket",
+        endpoint: "ws://127.0.0.1:1/",
+        token: "t",
+        sessionId: OTHER_CHAT,
+      },
       (snapshot) => {
         if (snapshot.sessionId === sessionId && snapshot.rows.length) frames.push(snapshot);
       },
@@ -535,19 +554,42 @@ for (const truncated of [false, true]) {
     let batch = 0;
     const feed = (chat: string, rows: unknown[]) => {
       const window = {
-        sid: sids.get(chat), edition: ++batch, rows, apart: [], hasBefore: truncated, hasAfter: false,
-        queue: { entries: [], count: 0 }, folds: [],
+        sid: sids.get(chat),
+        edition: ++batch,
+        rows,
+        apart: [],
+        hasBefore: truncated,
+        hasAfter: false,
+        queue: { entries: [], count: 0 },
+        folds: [],
       };
       receiveChatRows({ batch, changes: [JSON.stringify({ kind: "chatWindow", replaces: true, window })] }, lanes);
     };
     const common = { rev: 1, turn: 1, open: false, phase: "settled", est: 1 };
-    const prompt = { ...common, id: 1, kind: "user", at: 1000, body: { text: "Check logs", promptId: "p-store" } };
+    const prompt = {
+      ...common,
+      id: 1,
+      kind: "user",
+      at: 1000,
+      body: { text: "Check logs", promptId: "p-store" },
+    };
     const tools = Array.from({ length: 64 }, (_, index) => ({
-      ...common, id: index + 3, kind: "tool", group: 2, at: 1005 + index,
+      ...common,
+      id: index + 3,
+      kind: "tool",
+      group: 2,
+      at: 1005 + index,
       body: { callId: `call-${index}`, title: "Read logs", kind: "read", status: "completed" },
     }));
     const rows = truncated ? tools : [prompt, ...tools];
-    const result = { ...common, id: 67, kind: "notice", group: 2, at: 1069, body: { notice: "turn_result", status: "completed" } };
+    const result = {
+      ...common,
+      id: 67,
+      kind: "notice",
+      group: 2,
+      at: 1069,
+      body: { notice: "turn_result", status: "completed" },
+    };
     try {
       await waitFor(() => sids.has(OTHER_CHAT), "initial store open");
       feed(OTHER_CHAT, []);
