@@ -1,11 +1,10 @@
 import type { FieldGrowthDetail } from "./fieldGrowthEvent";
 
 type Growth = { target: HTMLElement; detail: FieldGrowthDetail };
-type Resized = (replayed?: boolean) => void;
 
 /// All transcript lists leave the field's observer frame free of transcript work. A resize heard
 /// while that work waits or runs is replayed next frame, so a one-off tray or ask resize is not lost.
-export function deferFieldGrowth(run: (growth: Growth) => void, resized: Resized) {
+export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => void) {
   let pending: Growth | undefined;
   let scheduled = false;
   let releaseScheduled = false;
@@ -16,6 +15,17 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: Resized
   // post-frame task so WebKit cannot execute the work in the growth frame.
   const afterPaint = (done: () => void) => {
     requestAnimationFrame(() => setTimeout(done, 0));
+  };
+  const release = () => {
+    if (stopped || !releaseScheduled) return;
+    if (scheduled || running) {
+      afterPaint(release);
+      return;
+    }
+    releaseScheduled = false;
+    if (!dirty) return;
+    dirty = false;
+    resized();
   };
   const flush = () => {
     scheduled = false;
@@ -28,14 +38,10 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: Resized
     } finally {
       running = false;
       if (!stopped) {
-        releaseScheduled = true;
-        afterPaint(() => {
-          if (stopped || !releaseScheduled) return;
-          releaseScheduled = false;
-          if (!dirty) return;
-          dirty = false;
-          resized(true);
-        });
+        if (!releaseScheduled) {
+          releaseScheduled = true;
+          afterPaint(release);
+        }
       }
     }
   };
