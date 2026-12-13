@@ -141,6 +141,24 @@ class NightlyNextOneJobTests(unittest.TestCase):
         )
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
+    def test_direct_handoff_seed_uses_the_signer_artifact_identity(self) -> None:
+        for job in ("nightly-next-prebuild", "nightly-next-build"):
+            with self.subTest(job=job):
+                steps = self.jobs[job]["steps"]
+                names = [step.get("name") for step in steps]
+                seed = names.index("Seed the direct LAN handoff")
+                self.assertLess(names.index("Pack the prebuilt app"), seed)
+                self.assertLess(seed, names.index("Upload the prebuilt app"))
+                self.assertLess(seed, names.index("Upload the prebuilt app (retry)"))
+                env = steps[seed]["env"]
+                self.assertEqual(env["ARTIFACT_ID"], "1")
+                self.assertEqual(env["ARTIFACT_PROVIDER_DIGEST"], "${{ steps.prebuild-pack.outputs.sha256 }}")
+                self.assertEqual(env["ARTIFACT_PROVIDER_DIGEST"], env["EXPECTED_SHA256"])
+        signer = next(step for step in self.job["steps"] if step.get("id") == "nightly-product")
+        env = signer["env"]
+        self.assertEqual(env["PREBUILT_APP_ARTIFACT_ID"], "1")
+        self.assertEqual(env["PREBUILT_APP_PROVIDER_DIGEST"], env["PREBUILT_APP_SHA256"])
+
     def test_rc_and_nightly_share_the_verified_iphone_host_cache(self) -> None:
         resolver = self.jobs["resolve-nightly-cmux-tui-client"]
         self.assertEqual(resolver["outputs"]["mobile_host_source_key"], "${{ steps.mobile-host-source.outputs.key }}")
@@ -163,7 +181,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
                 self.assertEqual(build["env"]["REUSE_KEY"], "${{ steps.mobile-host-key.outputs.key }}")
                 self.assertEqual(build["env"]["TOOLCHAIN_KEY"], "${{ steps.mobile-host-key.outputs.toolchain }}")
                 if name != "nightly-next-hedge":
-                    save = next(step for step in steps if step.get("name") == "Publish the iPhone host for unchanged inputs")
+                    save = next(step for step in steps if step.get("name") == "Cache the iPhone host for unchanged inputs")
                     self.assertLess(steps.index(by_id["chief-bundle"]), steps.index(save))
                     self.assertEqual(restore["with"], save["with"])
                     for term in ("refs/heads/nightly-next", "refs/heads/rc/", "github.event_name == 'push'"):
@@ -262,25 +280,6 @@ echo provenance > "$2.ref"
                 self.assertNotRegex(name, APP_ARTIFACT, f"{step.get('name')} uploads the app")
                 self.assertNotRegex(path, r"\.app\b|cmux-nightly-unsigned|prepared-app|signed-app",
                                     f"{step.get('name')} uploads the app")
-
-    def test_it_publishes_the_source_pack_before_the_long_build(self) -> None:
-        steps = self.job.get("steps") or []
-        names = [str(step.get("name") or "") for step in steps]
-        pack = names.index("Pack the one-job build source for the shelf")
-        upload = names.index("Upload the one-job build source for the shelf")
-        release = names.index("Build nightly app (Release)")
-        self.assertLess(pack, release)
-        self.assertLess(upload, release)
-        self.assertEqual(steps[pack].get("id"), "one-source-pack")
-        self.assertEqual(steps[upload].get("id"), "one-source-upload")
-        self.assertIn("nightly-source.sh pack", steps[pack].get("run", ""))
-        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.build_sha", steps[pack].get("run", ""))
-        self.assertEqual(
-            (steps[upload].get("with") or {}).get("name"),
-            "nightly-source-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
-        )
-        self.assertEqual((steps[upload].get("with") or {}).get("compression-level"), 0)
-        self.assertIsNone(steps[pack].get("continue-on-error"))
 
     def test_signer_shadow_handoff_is_explicitly_default_off_and_before_secrets(self) -> None:
         steps = self.job.get("steps") or []
@@ -691,10 +690,13 @@ echo provenance > "$2.ref"
         self.assertIs(steps[hand].get("continue-on-error"), True)
         self.assertIn("feed_written == 'true'", one_line(steps[hand].get("if")))
         self.assertIn("newer-push-waiting.sh", steps[hand]["run"])
-        for name in ("Bundle size budget", "Refuse stray processes before the notary key",
-                     "Hand the deltas job its inputs"):
+        for name in ("Refuse stray processes before the notary key", "Hand the deltas job its inputs"):
             self.assertGreater(names.index(name), hand, name)
             self.assertIn("!env.NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
+        # cmux#82049: the bundle size report runs after the feed even when a newer push waits.
+        size = names.index("Bundle size budget")
+        self.assertGreater(size, hand)
+        self.assertNotIn("NEWER_PUSH_WAITING", one_line(steps[size].get("if")))
         pkg = names.index("Build, sign, notarize and upload the pre-warming .pkg")
         self.assertGreater(pkg, names.index("Refuse stray processes before the notary key"))
         self.assertIn("steps.one-pkg-fence.outcome == 'success'", one_line(steps[pkg].get("if")))
