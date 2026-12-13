@@ -1080,6 +1080,7 @@ jobs:
             scripts/cmux-next/media/tour.py
             release-notes/next/clips
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1310,6 +1311,7 @@ jobs:
             scripts/cmux-next/flicker-check.py
             scripts/cmux-next/recording-shifts-report.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       # The pull request to comment on: the one the handed-off run was for, read

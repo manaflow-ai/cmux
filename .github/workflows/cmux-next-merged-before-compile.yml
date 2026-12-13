@@ -56,6 +56,7 @@ jobs:
             scripts/ci/gh_pages.py
             scripts/ci/gate_read.py
             scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       # Both tries tolerate a failure, as the first always did; the Lay runs only into a directory one of them cleaned.
       - name: Retry the checkout, so the Lay below never lands in a stale directory
