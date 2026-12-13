@@ -340,6 +340,8 @@ public final class WorkspaceSync {
     /// Bytes of replies the list's own channels delivered on this line: with the bound channel's,
     /// what the list's deadline counts as the list arriving (`LiveCoordinator.workspacesProgress`).
     @ObservationIgnored private var listLane: WorkspaceListLane?
+    /// The list channel a setup opened for its first page (`prepare`), until the list read takes it.
+    @ObservationIgnored private var preparedLane: WorkspaceListLane?
     @ObservationIgnored private var listLaneDone: UInt64 = 0
     var listLaneBytes: UInt64 {
         get async { listLaneDone + (await listLane?.replyBytes ?? 0) }
@@ -359,8 +361,11 @@ public final class WorkspaceSync {
     /// (`WorkspaceListLane`), each page logged with its time and bytes.
     private func listPages(for client: DaemonClient) -> (lane: WorkspaceListLane, page: @Sendable (Data) async throws -> Data) {
         let liveness: (@Sendable () async -> Bool)? = listLink.map(Self.liveness(of:))
-        let lane = WorkspaceListLane(link: listLink, bound: client, deviceID: listDevice.id, deviceName: listDevice.name,
-                                     liveness: liveness)
+        // The channel this line's setup read its first page on, once: the pages after it are its too.
+        let opened: WorkspaceListLane? = preparedLane
+        preparedLane = nil
+        let lane = opened ?? WorkspaceListLane(link: listLink, bound: client, deviceID: listDevice.id, deviceName: listDevice.name,
+                                               liveness: liveness)
         listLane = lane
         let loadMac: String = macID
         let page: @Sendable (Data) async throws -> Data = { json in
@@ -470,9 +475,10 @@ public final class WorkspaceSync {
         }
         let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID),
                                           known: Self.pagedBefore(macID), since: Self.heldCursor(macID),
-                                          snapshot: Self.snapshotsFirstPage(macID))
+                                          snapshot: Self.snapshotsFirstPage(macID), listLink: line.owner)
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
+            await prepared.lane?.close()
             await prepared.client.close()
             return
         }
@@ -499,6 +505,9 @@ public final class WorkspaceSync {
         /// its answers took once they are all in.
         var startedAt = ContinuousClock.now
         var answered: Task<Duration, Never>?
+        /// The list's own channel when the setup read its first page there (`prepare`'s
+        /// `listLink`): the pages after it go on the same one.
+        var lane: WorkspaceListLane?
     }
 
     /// The bind's steps, each with its time and bytes, at `notice` (kept in the device's log): a list
@@ -555,6 +564,7 @@ public final class WorkspaceSync {
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
         since: WorkspaceProjection.ListCursor? = nil, snapshot: Bool = false, compressed: Bool? = nil,
+        listLink: (any MacLink)? = nil, ownFirstPage: Bool = LaneRouting.isOn,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
@@ -572,8 +582,39 @@ public final class WorkspaceSync {
         if let since { list = ["since": since.params, "limit": Self.wholeListPageLimit] }
         // Sent as bytes made here: the dictionary does not cross into the task.
         let listParams: Data = (try? JSONSerialization.data(withJSONObject: list)) ?? Data("{}".utf8)
+        // A whole list's first page goes on the list's own lane (`LaneRouting`), beside the four
+        // requests before it: batched with them it came on the stream every chat shares, at
+        // their rank, and it is the page the first rows are drawn from (all of the list for most
+        // accounts). Only a snapshot's first page: it says its place in the Mac's changes, and
+        // the catch-up from that place, asked on this channel after the subscription, is what
+        // orders a page read beside the subscription (`wholeList`'s `settle`).
+        var lane: WorkspaceListLane?
+        if asksSnapshot, ownFirstPage, let listLink, listLink.hasInputLane {
+            lane = WorkspaceListLane(link: listLink, bound: client, deviceID: deviceID, deviceName: deviceName,
+                                     liveness: Self.liveness(of: listLink))
+        }
+        let ownPage: WorkspaceListLane? = lane
         let replies = Task.detached { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
             let list: [String: Any] = (try? JSONSerialization.jsonObject(with: listParams)) as? [String: Any] ?? [:]
+            if let ownPage {
+                let setupDeadline: Duration = authorizationTimeout + replyTimeout
+                async let page: DaemonClient.ReceivedLine? = ownPage.firstPage(listParams)
+                var replies = await client.requestsOrdered([
+                    ("set-client-info", Self.clientInfo(deviceID: deviceID, deviceName: deviceName)),
+                    ("identify", [:]),
+                    ("subscribe", ["tree_events": "deltas"]),
+                    ("list-agents", [:]),
+                ], deadline: setupDeadline)
+                if let line = await page {
+                    replies.append(.success(line))
+                } else {
+                    // The list's channel gave no page (held behind an approval past its bound, or
+                    // lost): asked here as before, with the setup's grace.
+                    replies += await client.requestsOrdered([("list-workspaces", list)], deadline: setupDeadline)
+                }
+                ConnectTimeline.shared.mark("first_daemon_response")
+                return replies
+            }
             let replies = await client.requestsOrdered([
                 ("set-client-info", Self.clientInfo(deviceID: deviceID, deviceName: deviceName)),
                 ("identify", [:]),
@@ -591,7 +632,7 @@ public final class WorkspaceSync {
             return ContinuousClock.now - startedAt
         }
         return Prepared(client: client, replies: replies, paged: pages, since: since, snapshot: asksSnapshot, deviceID: deviceID, deviceName: deviceName,
-                        startedAt: startedAt, answered: answered)
+                        startedAt: startedAt, answered: answered, lane: lane)
     }
 
     /// Binds a prepared `daemon` channel for `macID` and publishes its list
@@ -627,6 +668,9 @@ public final class WorkspaceSync {
         self.client = client
         listLink = owner
         listDevice = (prepared.deviceID, prepared.deviceName)
+        // A list channel the bind before opened for its first page and never read from again.
+        let unread: WorkspaceListLane? = preparedLane
+        preparedLane = prepared.lane
         listLane = nil
         listLaneDone = 0
         lastLine = client
@@ -652,6 +696,7 @@ public final class WorkspaceSync {
         // bind found its client gone: no line was bound and nothing asked for another.
         // A reply that brings nothing for its window is given up only when the link is silent too.
         await client.setLiveness(Self.liveness(of: owner))
+        if let unread, unread !== prepared.lane { await unread.close() }
         await onResumed?(.livenessSet)
         // Bound again meanwhile: that bind stopped this line and closed its client, and this one
         // goes on only to close the client before it and find its own setup unanswered (below).
@@ -771,7 +816,12 @@ public final class WorkspaceSync {
             } else if let listed, !(prepared.paged || tooLarge) {
                 snapshot = listed
             } else {
-                snapshot = try await firstList(listed, pages: setup.pages || tooLarge, from: client)
+                snapshot = try await firstList(listed, pages: setup.pages || tooLarge, from: client, settle: prepared.lane != nil)
+            }
+            // A setup's list channel no read took (the list came another way): closed.
+            if let idle = preparedLane {
+                preparedLane = nil
+                await idle.close()
             }
             Self.listLog.notice("workspaces bind: whole list ms=\(Self.milliseconds(since: listAsked), privacy: .public) bytes=\(snapshot.count, privacy: .public) since_setup_ms=\(Self.milliseconds(since: prepared.startedAt), privacy: .public)")
             guard self.client === client, !Task.isCancelled else {
@@ -1413,7 +1463,7 @@ public final class WorkspaceSync {
 
     /// The line's first list when its setup asked for the first page (`Prepared.paged`): the pages
     /// after `first`, each part handed on as it comes (`onFirstRows`), joined into the whole tree.
-    private func firstList(_ first: Data?, pages: Bool, from client: DaemonClient) async throws -> Data {
+    private func firstList(_ first: Data?, pages: Bool, from client: DaemonClient, settle: Bool = false) async throws -> Data {
         // The Mac does not page (an older build runs there): a whole tree it answered anyway (it
         // ignored the `limit`) is the list; a refusal of the field is read again as one reply.
         guard pages else {
@@ -1437,8 +1487,8 @@ public final class WorkspaceSync {
         let reader = listPages(for: client)
         do {
             let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first,
-                                                       resume: resume, macID: macID, window: Self.listWindow, saved: saved,
-                                                       firstRows: firstRows, request: reader.page)
+                                                       resume: resume, macID: macID, window: Self.listWindow, settle: settle,
+                                                       saved: saved, firstRows: firstRows, request: reader.page)
             await endListPages(reader.lane)
             return whole
         } catch {

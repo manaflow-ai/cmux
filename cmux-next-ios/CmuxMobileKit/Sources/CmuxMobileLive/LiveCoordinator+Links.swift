@@ -316,7 +316,7 @@ extension LiveCoordinator {
                                                                                         pages: pages, known: known,
                                                                                         since: macID.flatMap(WorkspaceSync.heldCursor),
                                                                                         snapshot: macID.map(WorkspaceSync.snapshotsFirstPage) ?? false,
-                                                                                        compressed: !args.isEmpty)))
+                                                                                        compressed: !args.isEmpty, listLink: link)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
         }
@@ -342,7 +342,12 @@ extension LiveCoordinator {
                               daemon: Result<WorkspaceSync.Prepared, LinkError>?) -> Task<Bool, Never>? {
         guard session.currentLink === link, sessions[session.macID] === session else {
             if case .success(let opened)? = auth { Task { await opened.close() } }
-            if case .success(let prepared)? = daemon { Task { await prepared.client.close() } }
+            if case .success(let prepared)? = daemon {
+                Task {
+                    await prepared.lane?.close()
+                    await prepared.client.close()
+                }
+            }
             return nil
         }
         session.servedLink = link

@@ -483,4 +483,83 @@ import Testing
             await bound.close()
         }
     }
+
+    // MARK: - The first page of a full fetch
+
+    /// A setup that reads the whole list (it holds no place in the Mac's changes: a cold launch)
+    /// asks the first page on the list's lane, beside its other four requests: before, that page
+    /// (and all of a list that fits one page) came on the bound channel, on the stream the chats
+    /// share, behind whatever was queued there.
+    @Test func aFullFetchReadsItsFirstPageOnTheListLane() async throws {
+        let daemon = Daemon(count: 40, perPage: 10)
+        let boundChannel = Channel(id: 1, daemon: daemon)
+        let laneChannel = Channel(id: 3, daemon: daemon)
+        let link = Link(lane: laneChannel)
+        let prepared = await WorkspaceSync.prepare(boundChannel, deviceID: "device", deviceName: "iPhone", pages: true,
+                                                   known: true, snapshot: true, listLink: link, ownFirstPage: true)
+        let replies = await prepared.replies.value
+        #expect(replies.count == 5)
+        #expect(WholeListSnapshotTests.ids(try #require(replies.last).get().data) == Array(0..<10))
+        #expect(link.listOpens == ["daemon+deflate"])
+        #expect(link.opens.isEmpty)
+        #expect(Self.listCommands(boundChannel).isEmpty)
+        let pages = Self.listCommands(laneChannel)
+        #expect(pages.count == 1)
+        #expect(pages.first?["snapshot"] as? Bool == true)
+        #expect(boundChannel.requests.compactMap { $0["cmd"] as? String } == ["set-client-info", "identify", "subscribe", "list-agents"])
+        // The pages after it go on the channel that read the first.
+        #expect(prepared.lane != nil)
+        await prepared.lane?.close()
+        await prepared.client.close()
+    }
+
+    /// Only a snapshot's first page goes beside the bound channel: it says its place in the Mac's
+    /// changes, which is what orders it against the bound channel's events. A Mac not known to
+    /// make snapshots, routing off, and a link with no channel to give keep the setup as it was.
+    @Test func aSetupThatCannotOrderItsFirstPageKeepsItOnTheBoundChannel() async throws {
+        for (snapshot, own, gives) in [(false, true, true), (true, false, true), (true, true, false)] {
+            let daemon = Daemon(count: 40, perPage: 10)
+            let boundChannel = Channel(id: 1, daemon: daemon)
+            let laneChannel = Channel(id: 3, daemon: daemon)
+            let link = Link(lane: gives ? laneChannel : nil)
+            let prepared = await WorkspaceSync.prepare(boundChannel, deviceID: "device", deviceName: "iPhone", pages: true,
+                                                       known: true, snapshot: snapshot, listLink: link, ownFirstPage: own)
+            let replies = await prepared.replies.value
+            let said = "snapshot \(snapshot), routing \(own), channel \(gives)"
+            #expect(replies.count == 5, "\(said)")
+            #expect(WholeListSnapshotTests.ids(try #require(replies.last).get().data) == Array(0..<10), "\(said)")
+            #expect(Self.listCommands(boundChannel).count == 1, "\(said)")
+            #expect(Self.listCommands(laneChannel).isEmpty, "\(said)")
+            await prepared.lane?.close()
+            await prepared.client.close()
+        }
+    }
+
+    /// A list that fits the page read beside the bound channel has no pages after it to end in
+    /// the catch-up, so it asks one itself, on the bound channel, after the subscription there:
+    /// what changed between the snapshot and the subscription is in it.
+    @Test func aOnePageListReadBesideTheBoundChannelIsCaughtUpOnIt() async throws {
+        for settle in [true, false] {
+            let daemon = Daemon(count: 8, perPage: 10)
+            let first = daemon.answer(WholeListSnapshotTests.json(["known": [String: Any](), "snapshot": true,
+                                                                   "limit": WorkspaceSync.wholeListPageLimit]))
+            let boundChannel = Channel(id: 1, daemon: daemon)
+            let link = Link(lane: Channel(id: 3, daemon: daemon))
+            let bound = DaemonClient(channel: boundChannel, orderedEvents: true, compressed: true)
+            let lane = WorkspaceListLane(link: link, bound: bound, deviceID: "device", deviceName: "iPhone",
+                                         liveness: nil, ownLane: true)
+            let reply = try await WorkspaceSync.wholeList(params: WholeListSnapshotTests.json(["known": [String: Any]()]),
+                                                          pages: true, snapshots: true, first: first, macID: "mac",
+                                                          settle: settle) {
+                try await lane.request($0)
+            }
+            await lane.close()
+            #expect(WholeListSnapshotTests.ids(reply) == Array(0..<8))
+            let asked = Self.listCommands(boundChannel)
+            #expect(asked.count == (settle ? 1 : 0), "settle \(settle)")
+            #expect(asked.allSatisfy { $0["since"] != nil })
+            #expect(link.listOpens.isEmpty, "a catch-up opens no list channel")
+            await bound.close()
+        }
+    }
 }

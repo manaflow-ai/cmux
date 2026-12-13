@@ -84,6 +84,24 @@ actor WorkspaceListLane {
         }
     }
 
+    /// A setup's first page, on the list's channel alone: nil when the link gives none or the read
+    /// fails there. The caller then asks it on the bound channel itself, after its own requests:
+    /// asked there from here it could pass the setup's `set-client-info`, and the daemon cuts rows
+    /// in the shape a connection declared.
+    nonisolated func firstPage(_ json: Data) async -> DaemonClient.ReceivedLine? {
+        let params: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+        guard let lane = await channel() else { return nil }
+        do {
+            return try await lane.requestReceiving("list-workspaces", params: params)
+        } catch let error as LinkError where error.code != DaemonClient.replyTimeout {
+            // Refused or closed before it answered anything: the pages after it stay off it too.
+            if await lane.replyBytes == 0 { await giveUp(lane) }
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
     /// The list's channel, opened at its first use; nil when the link has none to give.
     private func channel() async -> DaemonClient? {
         if let client { return client }

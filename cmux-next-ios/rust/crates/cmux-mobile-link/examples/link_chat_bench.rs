@@ -264,6 +264,12 @@ struct Args {
     list_kb: u64,
     /// The list load starts this long after the media (so a body is in full flow first).
     list_delay_ms: u64,
+    /// `--list-read app|app-first|stream`: how the list is read. `app`: as the app reads it,
+    /// the first page on the bound channel (the main stream, beside the chats) and the pages
+    /// after it on the list's lane, six asked at a time. `app-first`: the first page on the
+    /// list's lane too. `stream` (the default, what the bench did before): every byte as one
+    /// reply on the list's lane.
+    list_read: String,
     /// `--loss P`: the share (percent) of datagrams the relayed UDP path drops (`--row turn`).
     loss: f64,
     /// `--outage-every S --outage-ms M`: the path passes nothing for M ms each S seconds.
@@ -304,6 +310,7 @@ fn args() -> Args {
         media_at_ms: 2000,
         list_kb: 0,
         list_delay_ms: 0,
+        list_read: "stream".to_owned(),
         loss: 0.0,
         outage_every_s: 0,
         outage_ms: 0,
@@ -337,6 +344,7 @@ fn args() -> Args {
             "--media-at-ms" => parsed.media_at_ms = number(),
             "--list-kb" => parsed.list_kb = number(),
             "--list-delay-ms" => parsed.list_delay_ms = number(),
+            "--list-read" => parsed.list_read = value.clone(),
             "--loss" => parsed.loss = real(),
             "--outage-every" => parsed.outage_every_s = number(),
             "--outage-ms" => parsed.outage_ms = number(),
@@ -547,6 +555,8 @@ struct Seen {
     video_ms: AtomicU64,
     video_bytes: AtomicU64,
     list_ms: AtomicU64,
+    /// When the list's first page was whole (the first rows show), ms from the request.
+    list_first_ms: AtomicU64,
     list_bytes: AtomicU64,
     bg_bytes: AtomicU64,
     out_of_order: AtomicU64,
@@ -641,6 +651,58 @@ async fn fetch(
         }
     }
     Some((u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX), own))
+}
+
+/// The list's first page: the daemon ends a page at 64 KiB of rows.
+const LIST_FIRST_PAGE: u64 = 64 * 1024;
+/// A page after the first (the app asks three quarters of the first page's rows), and how
+/// many the app asks at a time (`WorkspaceSync.listWindow`).
+const LIST_PAGE: u64 = 48 * 1024;
+const LIST_WINDOW: usize = 6;
+
+/// `bytes` of the list as pages on one channel of `lane`, [`LIST_WINDOW`] asked at a time,
+/// each a request of its own; `got` hears the bytes so far. True when all arrived.
+async fn pages(link: cmux_mobile_link::Link, lane: Lane, bytes: u64, got: impl Fn(u64)) -> bool {
+    if bytes == 0 {
+        return true;
+    }
+    let Ok(channel) = link.open_on("list", serde_json::json!({}), lane).await else { return false };
+    let (sender, mut receiver) = channel.split();
+    let mut sizes = Vec::new();
+    let mut left = bytes;
+    while left > 0 {
+        let page = left.min(LIST_PAGE);
+        sizes.push(page);
+        left -= page;
+    }
+    let mut asked = 0usize;
+    let mut whole = 0usize;
+    let mut have = 0u64;
+    let mut page_end = 0u64;
+    while whole < sizes.len() {
+        while asked < sizes.len() && asked < whole + LIST_WINDOW {
+            let Some(size) = sizes.get(asked) else { break };
+            if sender.send(Bytes::copy_from_slice(&size.to_be_bytes())).await.is_err() {
+                return false;
+            }
+            asked += 1;
+        }
+        if page_end == 0 {
+            page_end = have + sizes.get(whole).copied().unwrap_or(0);
+        }
+        match receiver.recv().await {
+            Some(ChannelEvent::Data(chunk)) => {
+                have += chunk.len() as u64;
+                got(have);
+            }
+            _ => return false,
+        }
+        while whole < sizes.len() && have >= page_end {
+            whole += 1;
+            page_end += sizes.get(whole).copied().unwrap_or(0);
+        }
+    }
+    true
 }
 
 fn percentile(sorted: &[u64], p: f64) -> Option<u64> {
@@ -830,16 +892,41 @@ async fn main() {
             let (link, seen) = (link.clone(), Arc::clone(&seen));
             let bytes = args.list_kb * 1024;
             let delay = Duration::from_millis(args.list_delay_ms);
+            let list_read = args.list_read.clone();
             tasks.push(tokio::spawn(async move {
                 tokio::time::sleep(delay).await;
                 let counted = Arc::clone(&seen);
                 // Its own lane after; the input lane before, where #79012 put it.
                 let lane = if split { Lane::List } else { Lane::Input };
-                let done = fetch(link, "list", lane, bytes, move |have| {
-                    counted.list_bytes.store(have, Ordering::Relaxed);
-                })
-                .await;
-                if let Some((ms, _)) = done {
+                let began = Instant::now();
+                let first = bytes.min(LIST_FIRST_PAGE);
+                let first_seen = Arc::clone(&seen);
+                let done = if list_read == "stream" {
+                    fetch(link, "list", lane, bytes, move |have| {
+                        counted.list_bytes.store(have, Ordering::Relaxed);
+                        if have >= first && first_seen.list_first_ms.load(Ordering::Relaxed) == 0 {
+                            let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+                            first_seen.list_first_ms.store(ms.max(1), Ordering::Relaxed);
+                        }
+                    })
+                    .await
+                    .is_some()
+                } else {
+                    // The first page: on the bound channel as the app's setup asks it, or on
+                    // the list's lane.
+                    let first_lane = if list_read == "app-first" { lane } else { Lane::Bulk };
+                    let page_one = fetch(link.clone(), "list", first_lane, first, |_| {}).await.is_some();
+                    let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    seen.list_first_ms.store(ms.max(1), Ordering::Relaxed);
+                    counted.list_bytes.store(first, Ordering::Relaxed);
+                    page_one
+                        && pages(link, lane, bytes - first, move |have| {
+                            counted.list_bytes.store(first + have, Ordering::Relaxed);
+                        })
+                        .await
+                };
+                if done {
+                    let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
                     seen.list_ms.store(ms.max(1), Ordering::Relaxed);
                 }
             }));
@@ -982,7 +1069,7 @@ async fn main() {
          \"body_own_stream\":{},\"words_sent\":{},\"words\":{},\"out_of_order\":{},\"first_word_ms\":{},\
          \"late_p50_ms\":{},\"late_p95_ms\":{},\"late_max_ms\":{},\"gap_p50_ms\":{},\"gap_p95_ms\":{},\
          \"gap_max_ms\":{},\"image_ms\":{},\"image_bytes\":{},\"video_ms\":{},\"video_bytes\":{},\
-         \"list_ms\":{},\"list_bytes\":{},\"bg_kb\":{},\"upload_mb\":{},\"prompt_up_ms\":{},\"stop_up_ms\":{},\
+         \"list_ms\":{},\"list_first_ms\":{},\"list_read\":\"{}\",\"list_bytes\":{},\"bg_kb\":{},\"upload_mb\":{},\"prompt_up_ms\":{},\"stop_up_ms\":{},\
          \"upload_ms\":{},\"upload_kb\":{},\"loss\":{},\"outage_every_s\":{},\"outage_ms\":{},\
          \"keys\":{},\"echoes\":{},\"echo_p50_ms\":{},\"echo_p95_ms\":{},\"echo_max_ms\":{},\"echo_by_5s\":[{}],\"reopen_ms\":{},\"ran_ms\":{}}}",
         args.row,
@@ -1013,6 +1100,8 @@ async fn main() {
         optional(nonzero(seen.video_ms.load(Ordering::Relaxed))),
         seen.video_bytes.load(Ordering::Relaxed),
         optional(nonzero(seen.list_ms.load(Ordering::Relaxed))),
+        optional(nonzero(seen.list_first_ms.load(Ordering::Relaxed))),
+        args.list_read,
         seen.list_bytes.load(Ordering::Relaxed),
         seen.bg_bytes.load(Ordering::Relaxed) / 1024,
         args.upload_mb,
