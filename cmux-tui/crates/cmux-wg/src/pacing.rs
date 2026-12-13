@@ -816,6 +816,7 @@ impl Pacer {
             connection.delay.resent();
             if !self.resent.recovering(now, connection.timeout()) {
                 self.resent.count(now);
+                connection.note_resent(end, now);
             }
         }
         // Everything but fresh data goes ahead of the fresh data queued here
@@ -887,6 +888,11 @@ impl Pacer {
         self.resent.take(heard)
     }
 
+    /// Resends [`Pacer::take_loss_resent`] reported that were not loss after all.
+    pub(crate) fn take_spurious_resent(&mut self) -> u64 {
+        self.resent.take_spurious()
+    }
+
     /// A packet the stack received: its ACK feeds the sending connection.
     /// True when it is new traffic (new sequence space from the peer, or not
     /// TCP); a keepalive probe or a pure ACK is not.
@@ -904,6 +910,9 @@ impl Pacer {
             connection.acked(ack, segment.seq, segment.window, now);
             if connection.recovered() {
                 self.resent.recovered(now);
+            }
+            if let Some(count) = connection.spurious_resends(now) {
+                self.resent.spurious(count);
             }
         }
         let end = segment.seq.wrapping_add(segment.len);

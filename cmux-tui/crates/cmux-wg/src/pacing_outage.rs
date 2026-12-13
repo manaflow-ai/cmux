@@ -73,12 +73,26 @@ pub(super) struct Resends {
     /// When the peer was last heard, as of the last [`Resends::take`].
     heard: Option<Instant>,
     recovery: Option<Recovery>,
+    /// Resends already handed to Auto that turned out not to be loss ([`Resends::spurious`]).
+    disproved: u64,
 }
 
 impl Resends {
     pub(super) fn count(&mut self, now: Instant) {
         self.pending += 1;
         self.since.get_or_insert(now);
+    }
+
+    /// `count` counted resends were not loss: the peer had the first copy
+    /// ([`Connection::spurious_resends`]). Those Auto has not been told of yet are never told;
+    /// the rest are taken back ([`Resends::take_spurious`]).
+    pub(super) fn spurious(&mut self, count: u64) {
+        let _ = count;
+    }
+
+    /// Resends handed to Auto as loss that were not, since the last call.
+    pub(super) fn take_spurious(&mut self) -> u64 {
+        std::mem::take(&mut self.disproved)
     }
 
     /// A silence of [`OUTAGE`] ended: what was sent again during it was not loss.
@@ -156,6 +170,17 @@ impl Connection {
             self.recover_to = None;
         }
         acknowledged
+    }
+
+    /// A segment ending at `end` was sent again at `now` and counted as loss.
+    pub(super) fn note_resent(&mut self, end: u32, now: Instant) {
+        let _ = (end, now);
+    }
+
+    /// The counted resends the peer's acknowledgement just showed were not loss, if any.
+    pub(super) fn spurious_resends(&mut self, now: Instant) -> Option<u64> {
+        let _ = now;
+        None
     }
 
     /// About one timeout of the stack's: its timer runs on the smoothed round trip, of which

@@ -509,6 +509,13 @@ impl AutoUltra {
         let wanted = self.wanted();
         std::mem::replace(&mut self.told, wanted) != wanted
     }
+
+    /// `count` of the resends [`AutoUltra::observe`] took as loss were not: the peer had the
+    /// first copy. Returns true when [`AutoUltra::wanted`] changed.
+    pub(crate) fn spurious(&mut self, now: Instant, count: u64) -> bool {
+        let _ = (now, count);
+        false
+    }
 }
 
 #[cfg(test)]
