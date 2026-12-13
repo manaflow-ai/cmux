@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
 import stat
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -30,6 +32,7 @@ def run_unix_installer(
     env: dict[str, str] | None = None,
     binary: bytes | None = None,
     script: str | None = None,
+    installer: Path = UNIX_INSTALLER,
 ) -> tuple[subprocess.CompletedProcess[str], Path, list[str]]:
     """`binary`, when given, is published and served as the verified build.
     `script`, when given, goes to `sh -s` on stdin (as `curl | sh` and the
@@ -87,21 +90,27 @@ esac
     )
 
     install_root = tmp_path / "install"
-    argv = ["/bin/sh", str(UNIX_INSTALLER), *(args or [])]
+    argv = ["/bin/sh", str(installer), *(args or [])]
     if script is not None:
         argv = ["/bin/sh", "-s", "--", *(args or [])]
+    test_env = os.environ.copy()
+    for name in (
+        "CMUX_HOST", "CMUX_HOST_OWNER", "CMUX_JOIN_TICKET", "CMUX_JOIN_ADVERTISE",
+        "CMUX_SYSTEM_STATE_DIR",
+    ):
+        test_env.pop(name, None)
+    test_env.update({
+        "CMUX_DOWNLOAD_BASE_URL": base_url,
+        "CMUX_INSTALL": str(install_root),
+        "FIXTURES": str(tmp_path),
+        "PATH": f"{fake_bin}:{os.environ['PATH']}",
+        "SHELL": "/bin/sh",
+    })
+    test_env.update(env or {})
     result = subprocess.run(
         argv,
         cwd=ROOT,
-        env={
-            **os.environ,
-            "CMUX_DOWNLOAD_BASE_URL": base_url,
-            "CMUX_INSTALL": str(install_root),
-            "FIXTURES": str(tmp_path),
-            "PATH": f"{fake_bin}:{os.environ['PATH']}",
-            "SHELL": "/bin/sh",
-            **(env or {}),
-        },
+        env=test_env,
         check=False,
         capture_output=True,
         **({"input": script} if script is not None else {"stdin": subprocess.DEVNULL}),
@@ -109,6 +118,158 @@ esac
     )
     downloaded = downloads.read_text().splitlines() if downloads.exists() else []
     return result, install_root / "bin/cmux", downloaded
+
+
+def run_linux_system_installer(
+    tmp_path: Path,
+    package_sha256: str | None = None,
+    package: bytes = b"cmux deb fixture\n",
+    package_manager_succeeds: bool = True,
+) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    openssl_candidates = [
+        Path("/opt/homebrew/opt/openssl@3/bin/openssl"),
+        Path(shutil.which("openssl") or ""),
+    ]
+    openssl = next(
+        (
+            candidate for candidate in openssl_candidates
+            if candidate.is_file()
+            and subprocess.run(
+                [str(candidate), "version"], check=False, capture_output=True, text=True,
+            ).stdout.startswith("OpenSSL 3")
+        ),
+        None,
+    )
+    if openssl is None:
+        raise AssertionError("OpenSSL 3 is required for the signed Linux installer fixture")
+
+    key = tmp_path / "signing-key.pem"
+    public = tmp_path / "signing-public.pem"
+    signature = tmp_path / "signature.bin"
+    payload_file = tmp_path / "release-payload.json"
+    subprocess.run([str(openssl), "genpkey", "-algorithm", "Ed25519", "-out", str(key)], check=True)
+    subprocess.run([str(openssl), "pkey", "-in", str(key), "-pubout", "-out", str(public)], check=True)
+    public_lines = public.read_text().splitlines()
+    public_body = "".join(public_lines[1:-1])
+
+    release_commit = "b" * 40
+    tree_key = "c" * 40
+    package_sha256 = package_sha256 or hashlib.sha256(package).hexdigest()
+    release_payload = {
+        "schema": 1,
+        "purpose": "cmux-linux-release",
+        "channel": "feat-cmux-next",
+        "commit": release_commit,
+        "version": "1.2.3+20261212000000.aaaaaaaaaaaa",
+        "tree_key": tree_key,
+        "sequence": 20261212000001,
+        "expires_at": 4102444800,
+        "targets": {
+            "x86_64-unknown-linux-gnu": {
+                "deb": {
+                    "url": f"https://files.cmux.com/cmux-tui/{release_commit}/cmux-1.2.3.deb",
+                    "sha256": package_sha256,
+                    "size": len(package),
+                },
+            },
+        },
+    }
+    payload = json.dumps(release_payload, separators=(",", ":")).encode()
+    payload_file.write_bytes(payload)
+    subprocess.run(
+        [str(openssl), "pkeyutl", "-sign", "-rawin", "-inkey", str(key),
+         "-in", str(payload_file), "-out", str(signature)],
+        check=True,
+    )
+    envelope = {
+        "schema": 1,
+        "payload": base64.b64encode(payload).decode(),
+        "signatures": [{
+            "key_id": "test-linux-key",
+            "sig": base64.b64encode(signature.read_bytes()).decode(),
+        }],
+    }
+    (tmp_path / "release.json").write_text(json.dumps(envelope, separators=(",", ":")))
+    (tmp_path / "package").write_bytes(package)
+
+    installer = tmp_path / "install-static.sh"
+    embedded_key = "e5d7bbcacc70703d MCowBQYDK2VwAyEAuroy2ajE6JWnMjkx3FNdn88SJN4DCMfLpqZjkwx45WY="
+    installer.write_text(
+        UNIX_INSTALLER.read_text().replace(embedded_key, f"test-linux-key {public_body}")
+    )
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    write_executable(
+        fake_bin / "uname",
+        """#!/bin/sh
+if [ "$1" = "-s" ]; then printf 'Linux\\n'; else printf 'x86_64\\n'; fi
+""",
+    )
+    write_executable(
+        fake_bin / "curl",
+        """#!/bin/sh
+out=""
+headers=""
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -D) headers="$2"; shift 2 ;;
+    -o) out="$2"; shift 2 ;;
+    http*) url="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+printf '%s\\n' "$url" >>"$FIXTURES/downloads"
+if [ -n "$headers" ]; then
+  printf 'HTTP/1.1 200 OK\\r\\ncontent-type: application/octet-stream\\r\\n\\r\\n' >"$headers"
+fi
+case "$url" in
+  */channels/linux-feat-cmux-next.json)
+    cp "$FIXTURES/release.json" "$out"
+    ;;
+  */cmux-1.2.3.deb)
+    cp "$FIXTURES/package" "$out"
+    ;;
+  https://cmux.com/api/install-events)
+    ;;
+  *) exit 22 ;;
+esac
+""",
+    )
+    write_executable(
+        fake_bin / "apt-get",
+        f"""#!/bin/sh
+printf '%s\\n' \"$*\" >>\"$FIXTURES/package-manager.log\"
+{'exit 0' if package_manager_succeeds else 'exit 1'}
+""",
+    )
+    write_executable(fake_bin / "dpkg", "#!/bin/sh\nexit 0\n")
+    write_executable(fake_bin / "sudo", "#!/bin/sh\nexec \"$@\"\n")
+
+    state_dir = tmp_path / "system-state"
+    test_env = os.environ.copy()
+    for name in (
+        "CMUX_HOST", "CMUX_HOST_OWNER", "CMUX_JOIN_TICKET", "CMUX_JOIN_ADVERTISE",
+        "CMUX_SYSTEM_STATE_DIR",
+    ):
+        test_env.pop(name, None)
+    test_env.update({
+        "CMUX_DOWNLOAD_BASE_URL": "",
+        "CMUX_INSTALL": str(tmp_path / "install"),
+        "CMUX_SYSTEM_STATE_DIR": str(state_dir),
+        "FIXTURES": str(tmp_path),
+        "PATH": f"{fake_bin}:{openssl.parent}:{os.environ['PATH']}",
+        "SHELL": "/bin/sh",
+    })
+    result = subprocess.run(
+        ["/bin/sh", str(installer), "--system"],
+        cwd=ROOT,
+        env=test_env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return result, state_dir / "installed.json", tmp_path / "package-manager.log"
 
 
 def test_unix_installer_selects_verifies_and_installs_native_binary(
@@ -127,6 +288,33 @@ def test_unix_installer_selects_verifies_and_installs_native_binary(
         f"https://fixtures.invalid/cmux-tui/{COMMIT}/cmux-tui-aarch64-apple-darwin",
     ]
     assert sum(url.endswith("/manifest.json") for url in downloads) == 1
+
+
+def test_linux_system_install_verifies_signed_package_and_records_system_state(
+    tmp_path: Path,
+) -> None:
+    result, state, package_manager_log = run_linux_system_installer(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert package_manager_log.exists()
+    assert "install -y" in package_manager_log.read_text()
+    assert json.loads(state.read_text()) == {
+        "commit": "b" * 40,
+        "sequence": 20261212000001,
+        "version": "1.2.3+20261212000000.aaaaaaaaaaaa",
+    }
+    assert not (tmp_path / "install/installed.json").exists()
+
+
+def test_linux_system_install_rejects_package_digest_mismatch_before_package_manager(
+    tmp_path: Path,
+) -> None:
+    result, state, package_manager_log = run_linux_system_installer(tmp_path, "0" * 64)
+
+    assert result.returncode != 0
+    assert "sha256" in result.stderr
+    assert not package_manager_log.exists()
+    assert not state.exists()
 
 
 def test_install_scripts_are_public_and_checksum_verified() -> None:
@@ -172,7 +360,7 @@ def test_unix_installer_rejects_missing_or_invalid_commit_before_binary_download
                 Path(directory), "https://fixtures.invalid/cmux-tui/latest", commit,
             )
             assert result.returncode != 0
-            assert "manifest has no commit" in result.stderr
+            assert "release for this platform has no build identifier" in result.stderr
             assert not installed.exists()
             assert len(downloads) == 1
 
@@ -278,20 +466,6 @@ def test_unix_installer_fails_when_the_join_fails() -> None:
         assert result.returncode == 1
         assert installed.exists()
         assert "did not join" in result.stderr
-
-
-if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as directory:
-        test_unix_installer_selects_verifies_and_installs_native_binary(Path(directory))
-    test_install_scripts_are_public_and_checksum_verified()
-    test_unix_installer_has_valid_shell_syntax()
-    test_unix_installer_preserves_overrides_and_trims_trailing_slashes()
-    test_unix_installer_rejects_missing_or_invalid_commit_before_binary_download()
-    test_unix_installer_rejects_wrong_commit_binary_checksum()
-    test_unix_installer_joins_with_a_pasted_ticket()
-    test_unix_installer_refuses_an_unknown_argument_before_downloading()
-    test_unix_installer_fails_when_the_join_fails()
-    print("cmux-tui installer tests passed")
 
 
 # cmux server (`--server`): the service step after the verified install.
@@ -464,8 +638,8 @@ def test_unix_installer_downloads_stay_on_https_through_redirects() -> None:
     # `--proto =https` alone leaves the redirect protocols to curl's default;
     # every request also pins redirects to HTTPS.
     calls = [line for line in UNIX_INSTALLER.read_text().splitlines()
-             if line.strip().startswith("curl ") or "| curl " in line or "$(curl " in line
-             or line.strip().startswith("curl --")]
+             if line.strip().startswith(("curl ", "{ curl "))
+             or "| curl " in line or "$(curl " in line]
     assert len(calls) >= 4, calls
     for line in calls:
         assert "--proto '=https'" in line and "--proto-redir '=https'" in line, line

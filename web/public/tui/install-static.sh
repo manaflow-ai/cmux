@@ -61,7 +61,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --advertise=*) join_advertise="${1#--advertise=}"; shift ;;
     --join)
-      if [ "$#" -lt 2 ]; then
+      if [ "$#" -lt 2 ] || [ -z "$2" ]; then
         echo "cmux: --join needs a ticket" >&2
         exit 2
       fi
@@ -69,7 +69,15 @@ while [ "$#" -gt 0 ]; do
       join_ticket_in_argv=1
       shift 2
       ;;
-    --join=*) join_ticket="${1#--join=}"; join_ticket_in_argv=1; shift ;;
+    --join=*)
+      join_ticket="${1#--join=}"
+      if [ -z "$join_ticket" ]; then
+        echo "cmux: --join needs a ticket" >&2
+        exit 2
+      fi
+      join_ticket_in_argv=1
+      shift
+      ;;
     --server) want_server=1; shift ;;
     --nightly) want_nightly=1; shift ;;
     --user) want_server=1; server_user=1; shift ;;
@@ -236,7 +244,7 @@ clr_tools() {
   case "$clr_v" in
     "OpenSSL "[3-9].* | "OpenSSL "[1-9][0-9].*) ;;
     *)
-      clr_refuse "the signed release file needs OpenSSL 3 to check its Ed25519 signature, and this host has ${clr_v:-no openssl}; nothing was installed" \
+      clr_refuse "the signed release file needs OpenSSL 3 to check its Ed25519 signature; nothing was installed" \
         "install OpenSSL 3 (the openssl package: Ubuntu 22.04, Debian 12, RHEL 9 and newer ship it), then run this again"
       return 1
       ;;
@@ -253,11 +261,15 @@ clr_tools() {
 # HTTP status (curl's 22) is an answer.
 clr_curl() {
   for clr_wait in 2 8 20 ''; do
-    rm -f "$2.rc"
-    { curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-filesize "$3" "$1" ||
+    rm -f "$2.rc" "$2.headers"
+    { curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-filesize "$3" -D "$2.headers" "$1" ||
       echo "$?" >"$2.rc"; } | head -c "$(($3 + 1))" >"$2"
     if [ "$(clr_size "$2")" -gt "$3" ]; then
       return 3
+    fi
+    clr_http_status=""
+    if [ -f "$2.headers" ]; then
+      clr_http_status="$(awk '/^HTTP\// { status=$2 } END { print status }' "$2.headers")"
     fi
     clr_rc=0
     [ ! -f "$2.rc" ] || clr_rc="$(cat "$2.rc")"
@@ -267,7 +279,7 @@ clr_curl() {
       5 | 6 | 7 | 18 | 28 | 35 | 52 | 55 | 56) [ -n "$clr_wait" ] || return "$clr_rc" ;;
       *) return "$clr_rc" ;;
     esac
-    printf '%s: the network dropped %s (curl exit %s); retrying in %s s\n' "${clr_who:-cmux}" "$1" "$clr_rc" "$clr_wait" >&2
+    printf '%s: the network request failed; retrying in %s s\n' "${clr_who:-cmux}" "$clr_wait" >&2
     sleep "$clr_wait"
   done
 }
@@ -350,7 +362,7 @@ clr_release() {
     0) ;;
     3) clr_refuse "$clr_what is larger than 64 KiB; nothing was installed" "$clr_again"; return 1 ;;
     22) clr_refuse "$clr_what is not published" "$clr_again"; return 1 ;;
-    *) clr_refuse "cannot download $clr_what (curl exit $clr_rc)" "check this machine's outbound HTTPS to files.cmux.com, then run this again"; return 1 ;;
+    *) clr_refuse "cannot download the signed release file" "check this machine's outbound HTTPS to files.cmux.com, then run this again"; return 1 ;;
   esac
   clr_fetched=1
   clr_verify_envelope "$clr_dir/release.json" "$clr_what" "$clr_again" || return 1
@@ -475,7 +487,7 @@ clr_download() { # TARGET NAME OUT
         "run this again later; if it repeats, report it at https://github.com/manaflow-ai/cmux/issues"
       return 1
       ;;
-    *) clr_refuse "cannot download $clr_u (curl exit $clr_rc)" "check this machine's outbound HTTPS to files.cmux.com, then run this again"; return 1 ;;
+    *) clr_refuse "cannot download the signed cmux artifact" "check this machine's outbound HTTPS to files.cmux.com, then run this again"; return 1 ;;
   esac
   clr_got="$(clr_size "$3")"
   [ "$clr_got" = "$clr_size" ] || {
@@ -493,16 +505,40 @@ clr_download() { # TARGET NAME OUT
 }
 
 clr_record() {
-  mkdir -p "$(dirname "$clr_state")" &&
-    printf '{"commit":"%s","sequence":%s,"version":"%s"}\n' "$clr_commit" "$clr_sequence" "$clr_version" \
-      >"$clr_state.new" &&
-    mv -f "$clr_state.new" "$clr_state"
+  clr_record_file="$clr_dir/installed.json"
+  printf '{"commit":"%s","sequence":%s,"version":"%s"}\n' "$clr_commit" "$clr_sequence" "$clr_version" \
+    >"$clr_record_file" || return 1
+  if [ "${clr_state_root:-}" = 1 ]; then
+    $as_root mkdir -p "$(dirname "$clr_state")" &&
+      $as_root install -m 644 "$clr_record_file" "$clr_state"
+  else
+    mkdir -p "$(dirname "$clr_state")" &&
+      mv -f "$clr_record_file" "$clr_state"
+  fi
 }
 clr_keys() { # The trusted release keys: id, then the PEM body of the Ed25519 public key.
   printf '%s\n' 'e5d7bbcacc70703d MCowBQYDK2VwAyEAuroy2ajE6JWnMjkx3FNdn88SJN4DCMfLpqZjkwx45WY='
 }
 # END linux-release-verify
 clr_who=cmux
+
+cmux_shell_quote() {
+  case "$1" in
+    '' | *[!A-Za-z0-9_./:@%+=,-]*)
+      printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\''/g")"
+      ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+cmux_command_line() {
+  cmux_line="$(cmux_shell_quote "$1")"
+  shift
+  while [ "$#" -gt 0 ]; do
+    cmux_line="$cmux_line $(cmux_shell_quote "$1")"
+    shift
+  done
+  printf '%s' "$cmux_line"
+}
 
 install_root="${CMUX_INSTALL:-$HOME/.cmux}"
 bin_dir="$install_root/bin"
@@ -560,22 +596,32 @@ nightly_commit() {
   # The cmux server verbs ship in cmux NIGHTLY builds: the build the current
   # NIGHTLY app runs (the first cmux:sourceCommit of its update feed).
   feed_url="${CMUX_NIGHTLY_FEED_URL:-https://files-next.cmux.com/nightly-next/appcast-arm64.xml}"
-  nightly="$(
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-filesize 4194304 "$feed_url" |
-      sed -n 's/.*<cmux:sourceCommit[^>]*>\([0-9a-f]\{40\}\)<.*/\1/p' | head -n 1
-  )" || nightly=""
-  if [ "${#nightly}" -ne 40 ]; then
-    echo "cmux: could not read the current cmux NIGHTLY build from $feed_url" >&2
+  nightly_file="$(mktemp "${TMPDIR:-/tmp}/cmux-nightly.XXXXXX")" || {
+    echo "cmux: could not read the current cmux NIGHTLY build" >&2
     echo "next: pass --commit <sha>, or run this again later" >&2
-    exit 1
+    return 1
+  }
+  if ! curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --max-filesize 4194304 \
+    "$feed_url" -o "$nightly_file" 2>/dev/null; then
+    rm -f "$nightly_file"
+    echo "cmux: could not read the current cmux NIGHTLY build" >&2
+    echo "next: pass --commit <sha>, or run this again later" >&2
+    return 1
+  fi
+  nightly="$(sed -n 's/.*<cmux:sourceCommit[^>]*>\([0-9a-f]\{40\}\)<.*/\1/p' "$nightly_file" | head -n 1)"
+  rm -f "$nightly_file"
+  if [ "${#nightly}" -ne 40 ]; then
+    echo "cmux: the current cmux NIGHTLY build has no build identifier" >&2
+    echo "next: pass --commit <sha>, or run this again later" >&2
+    return 1
   fi
   printf '%s\n' "$nightly"
 }
 
 if [ "$os" = Linux ]; then
   if [ -n "${CMUX_DOWNLOAD_BASE_URL:-}" ]; then
-    echo "cmux: CMUX_DOWNLOAD_BASE_URL is not read on Linux: a Linux install takes its binary only from a signed release file on files.cmux.com" >&2
-    echo "next: unset CMUX_DOWNLOAD_BASE_URL; pass --commit <sha> for a particular build" >&2
+    echo "cmux: Linux installs use signed release metadata; custom download locations are unsupported" >&2
+    echo "next: unset the custom download location, then run this again" >&2
     exit 2
   fi
   if [ -n "$pinned_commit" ]; then
@@ -595,7 +641,8 @@ else
   elif [ -n "$pinned_commit" ]; then
     base_url="$files_base/$pinned_commit"
   elif [ -z "$want_stable" ] && { [ -n "$want_server" ] || [ -n "$want_nightly" ]; }; then
-    base_url="$files_base/$(nightly_commit)"
+    nightly="$(nightly_commit)" || exit 1
+    base_url="$files_base/$nightly"
   else
     base_url="$files_base/latest"
   fi
@@ -620,7 +667,7 @@ if [ -n "$dry_run" ]; then
       echo "Until that channel is published: the release.json of the cmux NIGHTLY app's build instead"
     fi
   else
-    echo "Would download $base_url/manifest.json and $artifact, check its SHA-256, and install it to $bin_dir/cmux"
+    echo "Would download the selected cmux release for $artifact, check its SHA-256, and install it to $bin_dir/cmux"
   fi
   if [ -n "$want_server" ]; then
     echo "Would run: $bin_dir/cmux server install${server_user:+ --user}"
@@ -631,17 +678,28 @@ fi
 old_umask="$(umask)"
 umask 077
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-install.XXXXXX")"
-trap 'rm -rf "$tmp_dir"' EXIT HUP INT TERM
+stage_file=""
+trap 'rm -rf "$tmp_dir"; [ -z "$stage_file" ] || rm -f "$stage_file"' EXIT HUP INT TERM
 clr_dir="$tmp_dir"
-clr_state="$install_root/installed.json"
+if [ -n "$want_system" ]; then
+  clr_state="${CMUX_SYSTEM_STATE_DIR:-/var/lib/cmux}/installed.json"
+  clr_state_root=1
+else
+  clr_state="$install_root/installed.json"
+  clr_state_root=""
+fi
 
 # The signed release file; while the nightly channel is not published yet, the
 # NIGHTLY app's build by its own signed release file (the same checks; a refusal
 # there is reported).
 clr_pick() {
   clr_release "$@" && return 0
-  if [ "$1" = pointer ] && [ "$2" = nightly ] && [ "$clr_rc" = 22 ] && [ -z "$clr_fetched" ]; then
-    nightly="$(nightly_commit)" && clr_release commit "$nightly" && return 0
+  if [ "$1" = pointer ] && [ "$2" = nightly ] && [ "$clr_rc" = 22 ] &&
+    [ "$clr_http_status" = 404 ] && [ -z "$clr_fetched" ]; then
+    if ! nightly="$(nightly_commit)"; then
+      return 1
+    fi
+    clr_release commit "$nightly" && return 0
   fi
   return 1
 }
@@ -673,6 +731,10 @@ if [ -n "$want_system" ]; then
     exit 1
   fi
   bin_dir=/usr/bin
+  if ! clr_record; then
+    echo "cmux: installed, but could not record the system install state" >&2
+    echo "next: make the cmux system state directory writable, then run this again" >&2
+  fi
   echo "Installed cmux $clr_version to $bin_dir/cmux ($package_install)"
 elif [ "$os" = Linux ]; then
   if ! clr_tools || ! clr_pick "$@" || ! clr_download "$target" cmux-tui "$tmp_dir/cmux"; then
@@ -697,7 +759,7 @@ else
       "$tmp_dir/manifest.json"
   )"
   if [ "${#commit}" -ne 40 ]; then
-    echo "cmux: manifest has no commit" >&2
+    echo "cmux: the release for this platform has no build identifier" >&2
     echo "next: pick another build with --commit <sha>" >&2
     exit 1
   fi
@@ -720,8 +782,10 @@ if [ -z "$want_system" ]; then
   mkdir -p "$bin_dir"
   # Staged and renamed into place: a running cmux cannot be written over
   # ("Text file busy"), and a rename never leaves a half-written binary.
-  install -m 755 "$tmp_dir/cmux" "$bin_dir/.cmux.new"
-  mv -f "$bin_dir/.cmux.new" "$bin_dir/cmux"
+  stage_file="$(mktemp "$bin_dir/.cmux.new.XXXXXX")"
+  install -m 755 "$tmp_dir/cmux" "$stage_file"
+  mv -f "$stage_file" "$bin_dir/cmux"
+  stage_file=""
   # The version and sequence installed, so a later run refuses an older build.
   if [ "$os" = Linux ] && ! clr_record; then
     echo "cmux: installed, but could not write $clr_state (a later install cannot refuse an older build)" >&2
@@ -763,8 +827,9 @@ if [ "${CMUX_HOST:-}" = "1" ]; then
   else
     set --
   fi
+  retry_command="$(cmux_command_line "$bin_dir/cmux" host enable "$@")"
   if ! "$bin_dir/cmux" host enable "$@"; then
-    echo "cmux: installed, but remote hosting is not on; fix the error above, then run: $bin_dir/cmux host enable $*" >&2
+    echo "cmux: installed, but remote hosting is not on; fix the error above, then run: $retry_command" >&2
     exit 1
   fi
 fi
@@ -776,8 +841,9 @@ if [ -n "$want_server" ]; then
   else
     set --
   fi
+  retry_command="$(cmux_command_line "$bin_dir/cmux" server install "$@")"
   if ! "$bin_dir/cmux" server install "$@"; then
-    echo "cmux: installed, but the cmux server service is not set up; fix the error above, then run: $bin_dir/cmux server install $*" >&2
+    echo "cmux: installed, but the cmux server service is not set up; fix the error above, then run: $retry_command" >&2
     exit 1
   fi
 fi
@@ -793,9 +859,10 @@ if [ -n "$join_ticket" ]; then
   if [ -n "$join_advertise" ]; then
     set -- "$@" --advertise "$join_advertise"
   fi
+  join_retry_command="$(cmux_command_line "$bin_dir/cmux" host join "$@")"
   # `printf` is a builtin: the ticket goes to the join on stdin, never argv.
   if ! printf '%s\n' "$join_ticket" | "$bin_dir/cmux" host join "$@"; then
-    printf '%s\n' "cmux: installed, but this machine did not join; fix the error above, then run: printf '%s\\n' <ticket> | $bin_dir/cmux host join (a new ticket if this one expired)" >&2
+    printf '%s\n' "cmux: installed, but this machine did not join; fix the error above, then run: printf '%s\\n' '<new-ticket>' | $join_retry_command" >&2
     exit 1
   fi
 fi
