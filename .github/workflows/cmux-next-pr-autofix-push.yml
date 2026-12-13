@@ -77,6 +77,7 @@ jobs:
       && github.event.workflow_run.head_branch != 'feat-cmux-next'
       && github.event.workflow_run.run_attempt > 1
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 4
     permissions:
       actions: read

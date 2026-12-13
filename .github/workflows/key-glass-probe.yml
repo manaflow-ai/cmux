@@ -38,6 +38,7 @@ jobs:
     name: Key to glass (LAN direct, relay)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feat-cmux-next'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 40
     defaults:
       run:

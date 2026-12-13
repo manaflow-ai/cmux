@@ -38,6 +38,7 @@ jobs:
   dispatch:
     if: github.repository == 'manaflow-ai/cmux'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     permissions:
       actions: write # starts feat-cmux-next's copy of this workflow

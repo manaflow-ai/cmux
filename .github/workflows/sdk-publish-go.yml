@@ -40,6 +40,7 @@ env:
 jobs:
   version:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     permissions:
       contents: read
     outputs:
@@ -215,6 +216,7 @@ jobs:
     if: inputs.verify_tag != true
     needs: bindings-e2e-go
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     permissions:
       contents: read
     steps:

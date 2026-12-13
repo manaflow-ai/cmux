@@ -55,6 +55,7 @@ jobs:
     name: Has pr-media moved since the last scan
     if: ${{ github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/main' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     permissions:
       contents: read

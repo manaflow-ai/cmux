@@ -52,6 +52,7 @@ jobs:
     name: judge base-red fixes
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (vars.BASE_RED_FIX_APPROVE || '1') != '0'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 15
     env:
       # A pass that waits out a rate limit past 10 min ends; the next 15-minute tick judges every pull request again.

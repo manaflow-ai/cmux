@@ -61,6 +61,7 @@ jobs:
           github.event.workflow_run.run_attempt < 3 &&
           github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     # Room to wait out a rate-limit reset (scripts/ci/cmux_tui_artifacts_retry.py); the next step records it
     # as JOB_END_EPOCH, so a reset further off fails at once, named, instead of sleeping into this kill.
     timeout-minutes: 15

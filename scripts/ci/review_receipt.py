@@ -15,7 +15,9 @@ which then found cmux#22988. A receipt, for the exact head, is one of:
   "Review (subagent, correctness first): SHIP at 4b438e85a74f9c2d0e1f3a5b7c9d1e3f5a7b9c1d" (cmux#22762 merged at
   3a97b47e on a receipt naming 0b4c5bf3); a wait verdict by any 7-40 character prefix, since refusing more is safe.
 
-Only people (author __typename User) with OWNER, MEMBER or COLLABORATOR association count. The newest independent
+Only people (author __typename User) with OWNER, MEMBER or COLLABORATOR association count, and a bot that the
+receipt readers' own trust module (app_writer.py, _trust_module) trusts in this repo; no module, people only. The
+newest independent
 verdict decides, not the newest SHIP: the newest verdict naming the head must be a SHIP, and no independent verdict
 on any head of the pull request (a receipt line, the marker or a change request) may be a newer BLOCK, so a later
 BLOCK beats an earlier SHIP wherever it sits. A first line that says it carries (CARRIED: the word in the reviewer
@@ -121,9 +123,56 @@ def _load_rate_limit():
     return module
 
 
-def trusted(item: dict) -> bool:
-    return bool(item) and ((item.get("author") or {}).get("__typename") == "User"
-                           and item.get("authorAssociation") in TRUSTED)
+# Where router-review's own receipt readers keep their trust module (app_writer.py), which the gate imports rather
+# than copies, so the two cannot drift: trusts_bots_in(repo) names the repos whose every receipt reader is the
+# operator's, and is_trusted_bot(author) the App bots that post receipts there. No module there: people only.
+TRUST_DIR_ENV = "CMUX_REVIEW_TRUST_DIR"
+TRUST_DIR_DEFAULT = Path.home() / ".local/share/ws-sync/deploy/tools"
+_TRUST_MODULES: dict[str, object] = {}
+
+
+def _trust_module():
+    """The trust module (app_writer.py in $CMUX_REVIEW_TRUST_DIR, else TRUST_DIR_DEFAULT), or None when there is none
+    or it fails to load: a gate that cannot read the bot rule trusts people only."""
+    import os  # noqa: PLC0415
+
+    path = Path(os.environ.get(TRUST_DIR_ENV) or TRUST_DIR_DEFAULT) / "app_writer.py"
+    key = str(path)
+    if key not in _TRUST_MODULES:
+        module = None
+        if path.is_file():
+            try:
+                spec = importlib.util.spec_from_file_location("_review_receipt_trust", path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                if not (callable(getattr(module, "trusts_bots_in", None))
+                        and callable(getattr(module, "is_trusted_bot", None))):
+                    module = None
+            except Exception:  # noqa: BLE001  an unloadable module means no bot trust, never a crash or a pass
+                module = None
+        _TRUST_MODULES[key] = module
+    return _TRUST_MODULES[key]
+
+
+def _receipt_bot(author, repo: str | None) -> bool:
+    """Whether AUTHOR is a bot (__typename Bot) the trust module counts as a member's post in REPO: the rule
+    router-review's receipt readers apply (their review_receipt.trusted). Never without a repo."""
+    if not repo or (author or {}).get("__typename") != "Bot":
+        return False
+    module = _trust_module()
+    if module is None:
+        return False
+    try:
+        return bool(module.trusts_bots_in(repo)) and bool(module.is_trusted_bot(author))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def trusted(item: dict, repo: str | None = None) -> bool:
+    """A member's post (a User with OWNER, MEMBER or COLLABORATOR association), or a trusted bot's in REPO
+    (_receipt_bot). Every check after this one is the same for both."""
+    return bool(item) and (((item.get("author") or {}).get("__typename") == "User"
+                            and item.get("authorAssociation") in TRUSTED) or _receipt_bot(item.get("author"), repo))
 
 
 def review_verdict(body: str) -> str | None:
@@ -152,7 +201,7 @@ def review_state(pr: dict) -> tuple[str, str]:
     # hold is the latest non-automatic decision. The body is not part of the returned detail.
     found = []
     for item in (pr.get("reviews") or {}).get("nodes") or []:
-        if not trusted(item):
+        if not trusted(item, pr.get("repo")):
             continue
         login = item["author"].get("login")
         body, at = item.get("body") or "", item.get("submittedAt") or ""
@@ -168,7 +217,7 @@ def review_state(pr: dict) -> tuple[str, str]:
         elif REVIEW_LINE.search(first) and review_verdict(body):
             found.append((at, review_verdict(body), first.strip()[:80], body, False))
     for item in (pr.get("comments") or {}).get("nodes") or []:
-        if not trusted(item):
+        if not trusted(item, pr.get("repo")):
             continue
         body = (item.get("body") or "").strip()
         first = next((line for line in body.splitlines() if line.strip()), "")
@@ -187,7 +236,7 @@ def review_state(pr: dict) -> tuple[str, str]:
     # human hold. A retained automatic marker on a first-line Hold is excluded here and remains an active hold.
     auto_candidates = [
         ((item.get("createdAt") or ""), body) for item in (pr.get("comments") or {}).get("nodes") or []
-        if trusted(item)
+        if trusted(item, pr.get("repo"))
         and AUTO_SINCE.search(body := (item.get("body") or "").strip())
         and not HOLD_LINE.search(next((line for line in body.splitlines() if line.strip()), ""))
         and review_verdict(body) == "reviewed"
@@ -202,7 +251,7 @@ def review_state(pr: dict) -> tuple[str, str]:
     if decisions:
         held_at, state, _, _, _ = max(decisions, key=lambda f: f[0])
         lifted = any(
-            trusted(item)
+            trusted(item, pr.get("repo"))
             and (item.get("createdAt") or "") > held_at
             and hold_lifted(next((line for line in (item.get("body") or "").splitlines() if line.strip()), ""))
             for item in (pr.get("comments") or {}).get("nodes") or []
@@ -246,7 +295,7 @@ def head_verdicts(pr: dict, head: str | None) -> list[tuple[str, str, str]]:
             found.append((at, kind, f"{login}: {first.strip()[:60]}"))
 
     for item in (pr.get("reviews") or {}).get("nodes") or []:
-        if not trusted(item):
+        if not trusted(item, pr.get("repo")):
             continue
         at, login = item.get("submittedAt") or "", item["author"].get("login") or ""
         if (head is None or ((item.get("commit") or {}).get("oid") or "") == head) \
@@ -254,7 +303,7 @@ def head_verdicts(pr: dict, head: str | None) -> list[tuple[str, str, str]]:
             found.append((at, "ship" if item["state"] == "APPROVED" else "block", f"{item['state'].lower()} by {login}"))
         body_verdict(item, at, login)
     for item in (pr.get("comments") or {}).get("nodes") or []:
-        if trusted(item):
+        if trusted(item, pr.get("repo")):
             body_verdict(item, item.get("createdAt") or "", item["author"].get("login") or "")
     return found
 
@@ -360,6 +409,7 @@ def main(argv: list[str] | None = None, run: Runner = _gh) -> int:
             pr = unwrap(json.loads(Path(args.pr_file).read_text()))
         else:
             pr = read_pr(args.repo, args.number, run)
+        pr = {**pr, "repo": args.repo}  # trusted() reads a bot's verdict by the repo (_receipt_bot)
         head = pr.get("headRefOid") or ""
         if head != args.sha:
             raise Refused(f"the head is {head or 'unknown'}, not {args.sha}; review and merge the current head")

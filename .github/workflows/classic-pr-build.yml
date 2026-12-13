@@ -66,6 +66,7 @@ jobs:
     name: classic nightly pr build route (advisory)
     if: ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_CLASSIC_NIGHTLY_PR_BUILD || '1') != '0' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -162,6 +163,7 @@ jobs:
     needs: [route]
     if: ${{ needs.route.outputs.helpers == 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 45
     permissions:
       contents: read

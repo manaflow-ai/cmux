@@ -34,6 +34,7 @@ jobs:
     name: workflow-guard-submodule-forward-only
     # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -2296,6 +2297,7 @@ jobs:
     # parent; the policy does not need the rest of repository history.
     # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -2408,6 +2410,7 @@ jobs:
     # run them concurrently and aggregate through the reusable-workflow job.
     # Why: twin of feat-cmux-next #70563 (a python-only guard: an owned box's warm lane-host runner takes it first); the workflow-twins guard fails while the two branches' labels differ
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 15
     permissions:
       contents: read

@@ -35,5 +35,6 @@ jobs:
     if: false
     # Never runs; the runner guards still read it: the declared 2 vCPU Linux pool, a fork's hosted label.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     steps:
       - run: echo "The screen stream eval runs from feat-cmux-next."
