@@ -672,7 +672,7 @@ pub static ACTIONS: &[Action] = &[
         category: "sidebar",
         symbol: "rectangle.grid.1x2",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("sidebarBackground", "view", 102).folder("options")], ..SurfacePlan::DEFAULT },
         cli_name: "action sidebar-compact-list-toggle",
         ..Action::DEFAULT
     },

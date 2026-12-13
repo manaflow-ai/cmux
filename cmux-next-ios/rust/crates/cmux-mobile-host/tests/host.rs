@@ -2049,6 +2049,99 @@ async fn a_busy_terminal_channel_the_phone_closes_still_releases_its_size() {
     }
 }
 
+/// A `file-preview` read cut at random points (the link under a big file drops) goes on from
+/// where it stopped: the next read asks from its offset (`cmux_mobile_link::body::Transfer`),
+/// the Mac answers the rest, and the joined bytes are the file's. A file that changed between
+/// two reads starts over. The reads ride the `body` lane's own stream.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_preview_read_resumes_after_drops() {
+    use cmux_mobile_link::body::{Start, Transfer};
+    let fixture = fixture(FakeOptions::default()).await;
+    let path = fixture.root.join("video.bin");
+    let size = 3 * 1024 * 1024 + 4321usize;
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut random = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let original: Vec<u8> = (0..size).map(|_| random() as u8).collect();
+    std::fs::write(&path, &original).unwrap();
+    let connected = connect(&fixture, TransportKind::WireGuard).await.expect("dial");
+    let mut transfer = Transfer::new();
+    let mut kept: Vec<u8> = Vec::new();
+    let mut reads = 0;
+    let mut resumes = 0;
+    while !transfer.done() {
+        reads += 1;
+        assert!(reads < 40, "the read never finished");
+        let mut channel = connected
+            .link
+            .open_on("file-preview", transfer.args(path.to_str().unwrap()), cmux_mobile_link::Lane::Body)
+            .await
+            .unwrap();
+        assert!(channel.sender.on_own_stream(), "the read rides the body lane");
+        let header =
+            match tokio::time::timeout(Duration::from_secs(10), channel.recv()).await.expect("header") {
+                Some(ChannelEvent::Data(data)) => data,
+                other => panic!("unexpected {other:?}"),
+            };
+        match transfer.header(&header).expect("a header") {
+            Start::Resume => resumes += 1,
+            Start::Restart => kept.clear(),
+        }
+        // This read is cut after a random number of bytes (the first six reads), then one runs out.
+        let cut = if reads <= 6 { 100_000 + (random() % 700_000) as usize } else { usize::MAX };
+        let mut got = 0usize;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(30), channel.recv()).await.expect("in time") {
+                Some(ChannelEvent::Data(data)) => {
+                    transfer.bytes(data.len() as u64).expect("no more than the size");
+                    kept.extend_from_slice(&data);
+                    got += data.len();
+                    if got >= cut {
+                        channel.close("cancelled", "the link dropped").await;
+                        break;
+                    }
+                }
+                Some(ChannelEvent::Closed(info)) => {
+                    assert_eq!(info.code, "eof");
+                    break;
+                }
+                None => break,
+            }
+        }
+    }
+    assert!(resumes >= 5, "{resumes} of {reads} reads went on from an offset");
+    assert_eq!(kept.len(), original.len());
+    assert!(kept == original, "the joined reads are the file");
+
+    // The file changes after a partial read: the next read starts over and gets the new one.
+    let mut transfer = Transfer::new();
+    let mut channel =
+        connected.link.open("file-preview", transfer.args(path.to_str().unwrap())).await.unwrap();
+    let header = json_frame(channel.recv().await);
+    assert_eq!(header["offset"], 0);
+    transfer.header(header.to_string().as_bytes()).unwrap();
+    if let Some(ChannelEvent::Data(data)) = channel.recv().await {
+        transfer.bytes(data.len() as u64).unwrap();
+    }
+    channel.close("cancelled", "the link dropped").await;
+    assert!(transfer.have() > 0);
+    let changed: Vec<u8> = original.iter().rev().take(200_000).copied().collect();
+    // A different modification time even on a coarse clock.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    std::fs::write(&path, &changed).unwrap();
+    let mut channel =
+        connected.link.open("file-preview", transfer.args(path.to_str().unwrap())).await.unwrap();
+    let header = json_frame(channel.recv().await);
+    assert_eq!(header["offset"], 0, "{header}");
+    assert_eq!(transfer.header(header.to_string().as_bytes()), Ok(Start::Restart));
+    assert_eq!(drain(&mut channel).await, (changed, "eof".into()));
+    connected.link.close("done");
+}
+
 /// A Mac file opened for preview has no size cap (Leo, 2026-10-26: "WE NEED ARBITARRILY
 /// LARGE FILES OF ANY TYPE"): a sparse file past the old 64 MiB cap streams whole, and no
 /// message the phone receives is larger than one link data chunk, so neither side holds

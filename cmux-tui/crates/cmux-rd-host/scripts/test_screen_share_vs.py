@@ -989,13 +989,14 @@ class AppViewerRun(unittest.TestCase):
         self.assertIn("app viewer timings p50/p95: decode 2.1/3 (n 120), glass 9.4/14 (n 120), "
                       "decode_present 11.5/16.5 (n 120)", text)
 
-    def release_viewer(self, opened, window=True, hub_row=None):
+    def release_viewer(self, opened, window=True, hub_row=None, pane=None):
         """A NIGHTLY viewer: no debug.*; mac_screen.state carries the hub and the window fields."""
         dev = self.viewer_answer(opened)
         row = {"tab": "t1", "phase": "connected", "has_frame": True, "window_pid": 4242, "window_id": 99,
                "session_scope": "full", "hub_session": "s1", "transport": "rd_wg", "path": "direct",
                "window_on_primary_display": True,
                "decode_present_ms": {"count": 120, "p50": 11.5, "p95": 16.5, "max": 22.0}}
+        row.update(pane or {})
         if not window:
             del row["window_id"]
 
@@ -1108,6 +1109,72 @@ class AppViewerRun(unittest.TestCase):
             self.run_leg(o, opened)
         self.assertTrue(any('"always_full"' in c for c in o.host.calls))
         self.assertFalse(any(c.startswith("scutil") for c in o.host.calls))
+
+    def release_host(self, hub):
+        """A NIGHTLY host app (--app-host-app): no debug.*; its mac_screen.state hub row is HUB."""
+        def answer(cmd):
+            argv = shlex.split(cmd)
+            if argv[4].startswith("debug."):
+                return {"error": {"code": "method_not_found", "message": argv[4]}}
+            return {"tabs": [], "hub": hub}
+        return answer
+
+    def release_pair_leg(self, host_hub, viewer_hub=None, pane=None):
+        """The presented leg between a Release viewer and a Release host app; returns (orchestrator,
+        opened connects, the stdout it logged)."""
+        with tempfile.TemporaryDirectory() as tools:
+            o = self.orchestrator(tools, "--app-host-app", "/Applications/cmux NIGHTLY.app", "--timeout", "1")
+            o.HUB_WAIT = 0
+            opened = []
+            o.viewer = FakeMac("viewer-mac", self.release_viewer(opened, hub_row=viewer_hub, pane=pane))
+            o.host = FakeMac("host-mac", self.release_host(host_hub))
+            o.rig = lambda req, timeout=30: {"ok": True}
+            out = io.StringIO()
+            orig, vs.time.sleep = vs.time.sleep, lambda s: None
+            try:
+                with contextlib.redirect_stdout(out):
+                    o.run_presented()
+            finally:
+                vs.time.sleep = orig
+        return o, opened, out.getvalue()
+
+    def test_a_host_app_that_does_not_share_fails_before_the_connect_naming_why(self):
+        o, opened, _ = self.release_pair_leg({"this_device": "H", "registered": True, "running": True,
+                                              "sharing": False, "sharing_state": "needs_grant"})
+        self.assertEqual(opened, [])  # no pane opened to a Mac that does not share
+        why = o.presented_source["null"]
+        self.assertIn("does not share its screen", why)
+        self.assertIn("needs_grant", why)
+
+    def test_a_viewer_whose_hub_does_not_list_the_host_waits_then_names_it(self):
+        viewer = {"running": True, "registered": True, "this_device": "V", "devices": [
+            {"id": "X", "name": "other", "online": True, "shared": True}]}
+        o, opened, _ = self.release_pair_leg({"this_device": "H", "sharing": True}, viewer_hub=viewer)
+        self.assertEqual(opened, [])
+        self.assertIn("does not list the host device H", o.presented_source["null"])
+
+    def test_a_pane_without_a_frame_logs_where_its_connect_stopped(self):
+        o, opened, out = self.release_pair_leg(
+            {"this_device": "H", "sharing": True},
+            pane={"phase": "connecting", "has_frame": False, "state": "waiting_for_frame",
+                  "connect_stage": "offer_sent", "session_scope": "view", "decode_present_ms": None})
+        self.assertEqual(len(opened), 1)
+        rec = [json.loads(l) for l in out.splitlines() if l.startswith("{") and '"presented"' in l][-1]
+        self.assertFalse(rec["ok"])
+        self.assertEqual(rec["host_sharing"], {"sharing": True})
+        self.assertEqual(rec["pane"]["state"], "waiting_for_frame")
+        self.assertEqual(rec["pane"]["connect_stage"], "offer_sent")
+        self.assertIn("showed no frame", rec["error"])
+        self.assertNotIn("pass --app-host-app", rec["error"])  # it was passed
+        self.assertNotIn("decode_present_ms", rec["pane"])
+
+    def test_share_blocker_reads_each_side(self):
+        listed = {"devices": [{"id": "H", "online": True, "shared": True}]}
+        self.assertIsNone(vs.share_blocker({"sharing": True}, listed, "H"))
+        self.assertIsNone(vs.share_blocker({}, listed, "H"))  # an older host row without `sharing`
+        self.assertIn("offline", vs.share_blocker({}, {"devices": [{"id": "H", "shared": True}]}, "H"))
+        self.assertIn("not shared", vs.share_blocker({}, {"devices": [{"id": "H", "online": True}]}, "H"))
+        self.assertIn("does not list", vs.share_blocker({}, {}, "H"))
 
     def test_an_incomplete_observe_leaves_total_at_decode(self):
         with tempfile.TemporaryDirectory() as tools:
