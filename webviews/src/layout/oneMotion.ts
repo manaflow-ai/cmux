@@ -16,9 +16,11 @@
 export const ONE_MOTION_SLACK_PX = 0.5;
 /** Still frames that end a burst: a change's next motion after this many is another change's. */
 export const ONE_MOTION_QUIET_FRAMES = 4;
-/** A display frame at 60 Hz (ms). A render that comes sooner (WebKit's headless renders run off a timer
- *  and drew one 3 ms after the last) moves a timed motion only that much of a frame's way. */
-export const ONE_MOTION_FRAME_MS = 1000 / 60;
+/** Half a display frame at 60 Hz (ms). A render that comes sooner than this after the last is no frame a
+ *  person sees (WebKit's headless renders run off a timer and drew one 3 ms after the last): a timed
+ *  motion moves only that much of a frame's way in it. A frame's own jitter (16.6 ms, 16.8 ms) is far
+ *  above it and keeps the whole slack. */
+export const ONE_MOTION_SHORT_FRAME_MS = 1000 / 120;
 
 export type SplitKind = "reversal" | "restart";
 
@@ -44,10 +46,11 @@ const round = (value: number) => Math.round(value * 10) / 10;
  * or starts again after a still frame, is a split. A restart after a stop shorter than `quiet` is a split
  * too: the eye sees the stop.
  *
- * `times`, when given, are the frames' times (ms): a frame shorter than a display frame is held to its
- * share of `slack`, never more. A glide easing out at 1.1 px a frame moved 0.3 px in a 3 ms render, and
- * judged on the whole slack that render read as a stop (a restart the eye never saw: WebKit, the rows
- * under an opened "Worked for"). A frame a display frame or longer keeps the whole slack.
+ * `times`, when given, are the frames' times (ms): a render sooner than half a display frame after the
+ * last is held to its share of `slack` (`ONE_MOTION_SHORT_FRAME_MS`), never more. A glide easing out at
+ * 1.1 px a frame moved 0.3 px in a 3 ms render, and judged on the whole slack that render read as a stop
+ * (a restart the eye never saw: WebKit, the rows under an opened "Worked for"). Every other frame keeps
+ * the whole slack.
  */
 export function splitsOf(
   label: string,
@@ -73,8 +76,8 @@ export function splitsOf(
     const step = now - was;
     const at = times?.[frame];
     const before = times?.[frame - 1];
-    const share =
-      at === undefined || before === undefined ? 1 : Math.min(1, Math.max(0, at - before) / ONE_MOTION_FRAME_MS);
+    const gap = at === undefined || before === undefined ? undefined : Math.max(0, at - before);
+    const share = gap === undefined ? 1 : Math.min(1, gap / ONE_MOTION_SHORT_FRAME_MS);
     if (Math.abs(step) <= slack * share) {
       still += 1;
       if (still >= quiet) way = 0;

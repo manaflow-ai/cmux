@@ -21,7 +21,7 @@ test("a box that stops and moves on the same way is a restart", () => {
   expect(split?.kind).toBe("restart");
 });
 
-test("a render sooner than a display frame is judged on its share of the slack", () => {
+test("a render sooner than half a display frame is judged on its share of the slack", () => {
   // WebKit, the rows under an opened "Worked for": an ease-out of 2.6, 3.5 px a frame, then a render 3 ms
   // after the last that moved 0.3 px, then 1.1 px in the next 15 ms. Frame by frame it read as a stop and
   // a restart; in time it is one glide.
@@ -33,6 +33,14 @@ test("a render sooner than a display frame is judged on its share of the slack",
   const held = [500, 490, 490, 480, 480, 480, 480, 480];
   const even = held.map((_, frame) => frame * 16.7);
   expect(splitsOf("controls", held, undefined, undefined, even)[0]?.kind).toBe("restart");
+});
+
+test("a display frame's own jitter keeps the whole slack", () => {
+  // Chromium, a reply under a timestamp: the row drifted 0.5 px (the list's whole-pixel scroll) in a
+  // 16.6 ms frame, then glided once. The drift is no move.
+  const row = [424, 423.5, 423.5, 410.4, 394.11, 393.3, 393.25, 393.25, 393.25, 393.25, 393.25];
+  const times = [5220.9, 5237.5, 5370.8, 5437.6, 5487.5, 5520.8, 5537.5, 5554.2, 5570.9, 5587.5, 5604.2];
+  expect(splitsOf("row", row, undefined, undefined, times)).toEqual([]);
 });
 
 test("two changes apart in time are two motions, not a split", () => {
