@@ -261,8 +261,8 @@ struct InlineTaskComposer: View {
         return Button(action: send) {
             ZStack {
                 if sending {
-                    CmuxSpinner(role: .inline)
-                        .tint(Color.cmuxMobileOnAccent)
+                    // Its ink is a parameter: `.tint` doesn't reach it (dark mode drew it white on white).
+                    CmuxSpinner(tint: Color.cmuxMobileOnAccent, role: .inline)
                 } else {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 16, weight: .semibold))
