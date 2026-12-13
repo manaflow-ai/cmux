@@ -36,7 +36,7 @@ public struct WorkspaceSearchResults: Equatable, Sendable {
             case .recent: "Recent"
             case .pinned: "Pinned"
             case .workspaces: "Workspaces"
-            case .offline: "Offline Macs"
+            case .offline: "Last Known"
             }
         }
     }
