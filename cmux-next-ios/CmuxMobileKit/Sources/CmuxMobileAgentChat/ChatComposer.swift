@@ -53,6 +53,9 @@ struct ChatComposer: View {
     private let voice = AgentVoiceLauncher.shared
     @State private var showFiles = false
     @State private var showCamera = false
+    /// The Prompt brand's + sheet (`ComposerPlusSheet`), and what a pick in it opens once it is gone.
+    @State private var showPlusSheet = false
+    @State private var plusAction: ComposerPlusAction?
     @State private var photoItems: [PhotosPickerItem] = []
     /// An attachment tapped before sending: previewed full screen.
     @State private var preview: FilePreviewRequest?
@@ -117,6 +120,9 @@ struct ChatComposer: View {
                 for file in files { readVideo(file) }
                 if let refused { store.clientError = refused }
             }
+        }
+        .sheet(isPresented: $showPlusSheet, onDismiss: runPlusAction) {
+            ComposerPlusSheet(store: store, commands: commands, cameraAvailable: CameraPicker.isAvailable) { plusAction = $0 }
         }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { image in
@@ -278,8 +284,12 @@ struct ChatComposer: View {
                 }
                 // Return starts a new line, the send button sends; a hardware
                 // keyboard's Return sends, Shift-Return starts a new line.
-                ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
-                                  onPasteAttachments: pasteAttachments, probe: fieldProbe)
+                HStack(alignment: .top, spacing: 0) {
+                    // Prompt brand: the cmux chevron leads the draft, a shell's prompt.
+                    if CmuxMobileBrand.shared.isPrompt { ComposerPromptChevron().padding(.top, promptChevronTop) }
+                    ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
+                                      onPasteAttachments: pasteAttachments, probe: fieldProbe)
+                }
                     // ChatGPT's draft line: its first baseline 34 pt under the card's top, the
                     // text 16 pt in (ChatComposerMetrics).
                     .padding(.horizontal, ChatComposerMetrics.textInset)
@@ -313,9 +323,12 @@ struct ChatComposer: View {
                 }
                 if collapsed {
                     // One placeholder: the collapsed capsule reads the same as the field it opens.
-                    Text(placeholder)
-                        .lineLimit(1)
-                        .foregroundStyle(.tertiary)
+                    HStack(spacing: 0) {
+                        if CmuxMobileBrand.shared.isPrompt { ComposerPromptChevron() }
+                        Text(placeholder)
+                            .lineLimit(1)
+                            .foregroundStyle(.tertiary)
+                    }
                         .frame(maxWidth: .infinity, minHeight: ChatComposerMetrics.target, alignment: .leading)
                         .contentShape(.rect)
                         .onTapGesture { expand() }
@@ -391,7 +404,48 @@ struct ChatComposer: View {
 
     // MARK: Controls
 
-    private var plusMenu: some View {
+    @ViewBuilder private var plusMenu: some View {
+        if CmuxMobileBrand.shared.isPrompt {
+            // Prompt brand: + opens a short sheet of tiles and switches (`ComposerPlusSheet`).
+            Button { showPlusSheet = true } label: { plusGlyph }
+                .buttonStyle(.cmuxPressFill)
+                .accessibilityLabel("Add")
+                .accessibilityIdentifier("agentChat.composer.plus")
+        } else {
+            plusSystemMenu
+        }
+    }
+
+    /// The + glyph: ChatGPT's `+`, an 18 pt cross of 2 pt bars on the card, no circle behind it.
+    private var plusGlyph: some View {
+        Image(systemName: "plus")
+            .font(.system(size: ChatComposerMetrics.plusSize, weight: .regular))
+            .foregroundStyle(.primary)
+            .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
+            .contentShape(.rect)
+    }
+
+    /// A pick in the + sheet, run once the sheet is gone.
+    private func runPlusAction() {
+        guard let action = plusAction else { return }
+        plusAction = nil
+        switch action {
+        case .camera: showCamera = true
+        case .photos: showPhotos = true
+        case .files: showFiles = true
+        case .command(let name):
+            text = "/\(name) "
+            focus.wrappedValue = true
+        }
+    }
+
+    /// The chevron's top in the draft's first line: its cap height centred on the body line.
+    private var promptChevronTop: CGFloat {
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        return max(0, (font.lineHeight - ComposerPromptChevron.height(for: font)) / 2)
+    }
+
+    private var plusSystemMenu: some View {
         Menu {
             Section {
                 if CameraPicker.isAvailable {

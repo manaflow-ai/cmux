@@ -111,7 +111,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         .accessibilityIdentifier("settings.screenSharing")
                     }
                 } header: {
-                    Text("Connection")
+                    Text("Connection").cmuxBrandSectionHeader()
                 }
                 if let cloudPages, CloudGate.enabled {
                     // The Mac's Automations and Artifacts pages and Connect GitHub, with this account's own sign-in.
@@ -126,7 +126,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         .accessibilityIdentifier("settings.automations")
                         cloudPages.connectGitHub()
                     } header: {
-                        Text("Cloud")
+                        Text("Cloud").cmuxBrandSectionHeader()
                     }
                 }
                 Section {
@@ -162,7 +162,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     }
                 } header: {
                     // Every section below the account and team rows has a header; this one had none.
-                    Text("General")
+                    Text("General").cmuxBrandSectionHeader()
                 }
                 Section {
                     // cmux windows on the Mac, the chosen one the key window (I39, Aziz 2026-12-04).
@@ -184,7 +184,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         SettingsLabel("Haptic feedback", symbol: "iphone.radiowaves.left.and.right")
                     }
                 } header: {
-                    Text("Appearance")
+                    Text("Appearance").cmuxBrandSectionHeader()
                 }
                 .id("appearance")
                 Section {
@@ -202,7 +202,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         SettingsLabel("Require Face ID", symbol: "faceid")
                     }
                 } header: {
-                    Text("Privacy & notifications")
+                    Text("Privacy & notifications").cmuxBrandSectionHeader()
                 } footer: {
                     Text("Require Face ID or passcode to open cmux on this device.")
                 }
@@ -214,7 +214,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     // Only in cmux INTERNAL, the team's own TestFlight build: one row to its own page.
                     if InternalSettings.isAvailable { InternalSettingsRow() }
                 } header: {
-                    Text("Advanced")
+                    Text("Advanced").cmuxBrandSectionHeader()
                 }
                 #if DEBUG
                 DeveloperSection(auth: auth, store: store, context: rowContext)
@@ -237,7 +237,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         SettingsLabel("Acknowledgements", symbol: "info.circle")
                     }
                 } header: {
-                    Text("About")
+                    Text("About").cmuxBrandSectionHeader()
                 }
                 Section {
                     SignOutRow(auth: auth)
@@ -793,7 +793,7 @@ private struct DeveloperSection: View {
                 }
             }
         } header: {
-            Text("Developer")
+            Text("Developer").cmuxBrandSectionHeader()
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
                 Text(mock.forced ? "Set by the launch environment." : "Sample user, teams and Macs for checking layout. Applies at next launch.")
@@ -812,13 +812,48 @@ struct VersionFooter: View {
         let version = info["CFBundleShortVersionString"] as? String ?? "1.0"
         let build = info["CFBundleVersion"] as? String ?? "1"
         let tag = (info["CmuxMobileTag"] as? String).flatMap { $0.isEmpty ? nil : $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
-        Text(verbatim: "Version \(version) (\(build))" + (tag.map { " · \($0)" } ?? ""))
-            .font(theme.type.legal)
-            .foregroundStyle(theme.colors.label3)
-            .multilineTextAlignment(.center)
+        let line = "Version \(version) (\(build))" + (tag.map { " · \($0)" } ?? "")
+        if CmuxMobileBrand.shared.isPrompt {
+            // Prompt brand: the cmux mark (the icon's chevron, a resting cursor) over the version in mono.
+            VStack(spacing: CmuxBrand.Space.s) {
+                CmuxPromptMark(height: 16, cursor: .done)
+                Text(verbatim: line)
+                    .font(CmuxBrand.Typeface.stamp)
+                    .foregroundStyle(CmuxBrand.Palette.ink3)
+                    .multilineTextAlignment(.center)
+            }
             .frame(maxWidth: .infinity)
-        .padding(.top, 28)
-        .accessibilityElement(children: .combine)
+            .padding(.top, 28)
+            .accessibilityElement(children: .combine)
+        } else {
+            Text(verbatim: line)
+                .font(theme.type.legal)
+                .foregroundStyle(theme.colors.label3)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+            .padding(.top, 28)
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+extension View {
+    /// A Settings section header: under the Prompt brand a mono, tracked, upper-case label (the
+    /// Workspaces list's section titles), else the system's.
+    func cmuxBrandSectionHeader() -> some View { modifier(BrandSectionHeader()) }
+}
+
+private struct BrandSectionHeader: ViewModifier {
+    func body(content: Content) -> some View {
+        if CmuxMobileBrand.shared.isPrompt {
+            content
+                .font(CmuxBrand.Typeface.label)
+                .tracking(CmuxBrand.Typeface.labelTracking)
+                .textCase(.uppercase)
+                .foregroundStyle(CmuxBrand.Palette.ink2)
+        } else {
+            content
+        }
     }
 }
 #endif

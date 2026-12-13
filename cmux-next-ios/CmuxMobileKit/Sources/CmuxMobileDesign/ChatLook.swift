@@ -46,7 +46,8 @@ extension UIColor {
     /// The person's own message bubble: the chat look's, else the stock bubble. Resolved each time a
     /// view's traits resolve it.
     public static let cmuxMobileChatBubble = UIColor { traits in
-        CmuxMobileChatLook.current?.userBubble.uiColor ?? UIColor.cmuxMobileBubble.resolvedColor(with: traits)
+        CmuxMobileChatLook.current?.userBubble.uiColor
+            ?? (CmuxMobileBrand.shared.isPrompt ? CmuxBrand.Palette.bubble.uiColor : UIColor.cmuxMobileBubble).resolvedColor(with: traits)
     }
 
     /// The text in that bubble: the chat look's picked color, else the label.
@@ -58,7 +59,8 @@ extension UIColor {
 extension Color {
     /// ``UIColor/cmuxMobileChatBubble``; read in a body, the view redraws when the look changes.
     public static var cmuxMobileChatBubble: Color {
-        CmuxMobileChatLook.current.map { Color(uiColor: $0.userBubble.uiColor) } ?? .cmuxMobileBubble
+        CmuxMobileChatLook.current.map { Color(uiColor: $0.userBubble.uiColor) }
+            ?? (CmuxMobileBrand.shared.isPrompt ? CmuxBrand.Palette.bubble.color : .cmuxMobileBubble)
     }
 
     /// The bubble's text color when the Mac picked one, else nil (the view's own).
