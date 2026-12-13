@@ -339,8 +339,7 @@ jobs:
           git diff --stat HEAD~1 HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -885,8 +884,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -967,8 +965,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -1057,8 +1054,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}

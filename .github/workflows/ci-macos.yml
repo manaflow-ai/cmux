@@ -373,11 +373,9 @@ jobs:
           PY
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success'"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
@@ -1444,11 +1442,8 @@ jobs:
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
@@ -1876,11 +1871,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.PACKAGE_TESTS_VIA_STEP != '1'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "env.PACKAGE_TESTS_VIA_STEP != '1'"
@@ -2430,11 +2422,8 @@ jobs:
           df -h /
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}

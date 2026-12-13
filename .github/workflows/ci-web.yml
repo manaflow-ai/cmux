@@ -130,8 +130,7 @@ jobs:
         run: git fetch --no-recurse-submodules --no-tags --depth=1 origin "$PUSH_BASE" || echo "::warning title=web routing::push base $PUSH_BASE is not fetchable; every web subarea runs"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -426,8 +425,8 @@ jobs:
           ref: ${{ inputs.sha || '' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -593,8 +592,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -754,8 +753,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -868,8 +867,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -1000,8 +999,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -1194,8 +1193,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -1464,7 +1463,7 @@ jobs:
       # Laid on pull requests alone (the receipt's gate), every feat-cmux-next batch run failed that step and
       # published no webview results (2026-12-11 13Z to 12-12; tests/test_ci_overlay_lay_every_event.py).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -1648,20 +1647,14 @@ jobs:
             /cmux-tui/rust-toolchain.toml
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.receipt.outputs.hit != 'true'"
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
-          path: "scripts/ci"
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.receipt.outputs.hit != 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: ".build/node-pin/scripts/ci"
       # `vp check` runs on Node and needs ^22.18 or ^24.11; bun still installs.
       - name: Restore pinned Node from the CI cache bucket
         if: ${{ steps.receipt.outputs.hit != 'true' }}
@@ -2633,8 +2626,7 @@ jobs:
           path: ${{ runner.temp }}/ci-web-base-bundles
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -2883,8 +2875,7 @@ jobs:
           path: ${{ runner.temp }}/head-shards
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -3535,6 +3526,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/webviews_test_shards.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -3549,8 +3541,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.durations-download.outcome == 'success'"
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -3617,6 +3608,7 @@ jobs:
             scripts/ci/r2-cache.sh
             scripts/ci/cache_restore_receipt.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -3657,10 +3649,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.history-download.outcome == 'success'"
-        timeout-minutes: 5
-        # Optional upkeep, as every step before the stuck-reds one: a missed lay never reddens a push.
         continue-on-error: true
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -3833,8 +3823,8 @@ jobs:
         run: ./scripts/install-rust-ci.sh
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -3977,8 +3967,8 @@ jobs:
           ref: ${{ inputs.sha || '' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}

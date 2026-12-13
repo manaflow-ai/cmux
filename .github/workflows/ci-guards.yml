@@ -63,18 +63,14 @@ jobs:
           echo "GITHUB_HEAD_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        id: ci-infra-scripts-1
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: tests
           what: tests
-          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       - name: Validate submodule gitlinks move forward only
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -129,18 +125,14 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        id: ci-infra-scripts-1
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: tests
           what: tests
-          pin: ${{ steps.ci-infra-scripts-1.outputs.ref }}
       # A persistent cmux-linux host reuses its workspace: drop the submodule checkouts a
       # previous job left there. Only on a self-hosted runner: never in a checkout run_ci_guards.py runs locally.
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -2758,6 +2750,10 @@ jobs:
       - name: Validate every push- or PR-started workflow has a concurrency group
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_concurrency.py
+
+      - name: Validate a docs-only fallback call never shares the direct run's concurrency group
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fallback_call_keeps_direct_run.py
 
       - name: Validate pull_request tailnet joins are opt-in and same-repo only
         if: ${{ !cancelled() && matrix.group == 'ci' }}

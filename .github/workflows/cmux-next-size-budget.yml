@@ -283,16 +283,7 @@ jobs:
             /release-notes/next/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
             /.gitmodules
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
-        with:
-          path: "scripts/ci"
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+            .github/actions/ci-infra-lay
       # The rebuild below runs build-web-bundles.sh, whose wasm step runs cargo on the cmux-tui workspace.
       - name: Add the cmux-tui workspace cargo loads
         run: python3 scripts/cmux-next/sparse_cargo_paths.py --add
@@ -319,8 +310,7 @@ jobs:
           fi
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.published.outputs.hit != 'true'"
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -357,20 +347,14 @@ jobs:
             /.gitmodules
             scripts/ci/toolchain-r2.sh
             scripts/cmux-next/bundle-size-pr.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.published.outputs.hit != 'true'"
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
-          path: "scripts/ci"
-          pin: ${{ vars.CI_INFRA_PIN }}
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.published.outputs.hit != 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         if: steps.published.outputs.hit != 'true'
         shell: bash
@@ -459,8 +443,7 @@ jobs:
           path: ${{ runner.temp }}/web
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.web_bundle_key != ''"
-        timeout-minutes: 5
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
@@ -642,6 +625,7 @@ jobs:
           filter: blob:limit=1g
           sparse-checkout: |
             scripts/cmux-next
+            .github/actions/ci-infra-lay
 
       # A cmux-runner-pool VM checks out from its local git mirror (/var/lib/cmux-git) instead, as
       # cmux-next-fast-gates.yml does: actions/checkout's blob:none fetch borrowing the mirror copies ~3 GB of
@@ -654,6 +638,7 @@ jobs:
           TOKEN: ${{ github.token }}
           SPARSE: |
             /scripts/cmux-next/
+            /.github/actions/ci-infra-lay/
         run: |
           set -euo pipefail
           mirror=/var/lib/cmux-git/cmux.git/objects
@@ -717,9 +702,8 @@ jobs:
 
       # Only a run with the tool checks anything, and only then did one of the two checkouts above clean the workspace.
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        if: ${{ needs.plan.outputs.tool == 'true' }}
-        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@1591cd3f9611af925c78cdac5e10ecec3cf6ac99
+        if: "${{ needs.plan.outputs.tool == 'true' }}"
+        uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
