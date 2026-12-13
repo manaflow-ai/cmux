@@ -67,7 +67,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         guard url.scheme?.lowercased() == PageDescriptor.scheme,
               let host = url.host?.lowercased() else { return nil }
         if let served = resolve(host) { return served }
-        // The artifact frame's own host serves no page: its one exact document is answered by the
+        // The render frame's own host serves no page: its one exact document is answered by the
         // parent page's handler (the agent page or the render pane). No other path (including
         // query/fragment variants) on that host is resolved through a parent's bundle.
         guard PageArtifactFrame.isFrame(url) else { return nil }
