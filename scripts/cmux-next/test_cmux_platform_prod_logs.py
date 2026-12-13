@@ -156,12 +156,12 @@ class GuardTests(unittest.TestCase):
                 query.assert_not_called()
 
     def test_an_unparsed_id_refuses_before_query(self):
-        for ident in ("", "team_", "vm_", "machine_abc", "user_abc", "VM_abc", "team_a,team_b", "vm_a b",
-                      "team_" + "a" * 70, " team_abc", "team_abc\n", "*"):
+        for ident in ("", "team_", "vm_", "m_", "machine_abc", "user_abc", "VM_abc", "M_abc", "team_a,team_b",
+                      "vm_a b", "m_a b", "team_" + "a" * 70, " team_abc", "team_abc\n", "*"):
             with self.subTest(ident=ident):
                 code, _, query, _ = run_main(["--from", "2026-11-11T13:20:00Z", "--service", PROD, "--id", ident,
                                               "--needles", LISTED])
-                self.assertRegex(str(code), "exact vm_ or team_ id")
+                self.assertRegex(str(code), "exact vm_, m_ or team_ id")
                 query.assert_not_called()
 
     def test_window_counts_every_event_by_shape_with_no_id(self):
@@ -352,7 +352,7 @@ class GuardTests(unittest.TestCase):
         # handlers/vms.ts timedStart: startMs is the provider's start call, totalMs the handler's whole time.
         start = event({"event": "vm_start", "vmId": VM, "route": "start", "ok": True, "stateBefore": None,
                        "stateAfter": "running", "ownMs": 140, "gateMs": 0, "rateMs": 120, "ownReadMs": 31,
-                       "startMs": 412, "totalMs": 1630})
+                       "reattachMs": 9, "startMs": 412, "totalMs": 1630})
         resume = event({"event": "vm_start", "vmId": VM, "route": "hunter2", "ok": False, "stateBefore": "hunter2 " + VM,
                         "stateAfter": "paused", "readMs": 88, "startMs": 300, "totalMs": 420})
         path = event_file({"service": VM_PROD, "id": "window", "needles": "vm_start"})
@@ -365,7 +365,8 @@ class GuardTests(unittest.TestCase):
         _, _, rows = upload.call_args.args
         logs_kept = sorted((r["log"] for r in rows), key=json.dumps)
         self.assertIn({"event": "vm_start", "ok": True, "route": "start", "stateAfter": "running", "ownMs": 140,
-                       "gateMs": 0, "rateMs": 120, "ownReadMs": 31, "startMs": 412, "totalMs": 1630}, logs_kept)
+                       "gateMs": 0, "rateMs": 120, "ownReadMs": 31, "reattachMs": 9, "startMs": 412,
+                       "totalMs": 1630}, logs_kept)
         self.assertIn({"event": "vm_start", "ok": False, "stateAfter": "paused", "readMs": 88, "startMs": 300,
                        "totalMs": 420}, logs_kept)
         text = json.dumps(rows) + out
@@ -645,6 +646,40 @@ class IdFilterTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
 
 
+class CloudV2Tests(unittest.TestCase):
+    M = "m_2af4eb7bb93531187826"
+
+    def test_a_cloud_v2_machine_is_a_machine_read_of_its_own_lines(self):
+        self.assertEqual(logs.id_kind(self.M), "vm")
+        mine = event({"event": "cv2.idle.held", "machine": self.M, "why": "warm", "retry_s": 30})
+        other = event({"event": "cv2.idle.held", "machine": "m_ffff", "why": "warm", "retry_s": 30})
+        head, rows = logs.publish([mine, other], ["cv2.idle"], self.M)
+        self.assertEqual(head["events_in_window"], 1)
+        self.assertEqual(rows[0]["log"], {"event": "cv2.idle.held", "machine": logs.base.tag(self.M),
+                                          "retry_s": 30, "why": ["warm"]})
+        self.assertNotIn(self.M, json.dumps(rows))
+
+    def test_a_refused_route_keeps_its_wait_and_the_host_facts_as_kinds(self):
+        row = logs.line(event({"event": "cv2.model_access.refused", "machine": self.M, "agent": "codex",
+                               "reason": "team-unreachable", "waited_ms": 20012, "kick": "unresolved",
+                               "host": "t-abc.cmux.internal", "addr": "none", "curl": "6", "hosts": "0",
+                               "up": "41"}))
+        self.assertEqual(row["log"], {"event": "cv2.model_access.refused", "machine": logs.base.tag(self.M),
+                                      "waited_ms": 20012, "agent": "codex", "reason": "team-unreachable",
+                                      "kick": "unresolved", "host_kind": "cmux_internal", "addr_kind": "none",
+                                      "curl": 6, "hosts_lines": 0, "up_s": 41})
+        row = logs.line(event({"event": "cv2.model_access.edge_kick", "machine": self.M, "outcome": "resolved",
+                               "host": "edge.example.com", "addr": "10.1.2.3", "curl": "x"}))
+        self.assertEqual({k: row["log"].get(k) for k in ("outcome", "host_kind", "addr_kind", "curl")},
+                         {"outcome": "resolved", "host_kind": "other", "addr_kind": "private", "curl": None})
+        self.assertNotIn("edge.example.com", json.dumps(row))
+        self.assertNotIn("10.1.2.3", json.dumps(row))
+
+    def test_a_hold_with_a_word_that_is_not_a_token_keeps_no_why(self):
+        row = logs.line(event({"event": "cv2.idle.held", "machine": self.M, "why": "warm,Bad Word"}))
+        self.assertNotIn("why", row["log"])
+
+
 class ProjectionTests(unittest.TestCase):
     def test_an_unlisted_or_tenant_line_never_reaches_a_row(self):
         for line, why in (({"msg": "the merger closes friday", "team": TEAM}, "unlisted"),
@@ -657,6 +692,23 @@ class ProjectionTests(unittest.TestCase):
                 self.assertEqual(counts, {f"logs_dropped_{why}": 1})
                 self.assertNotIn("merger", json.dumps(row))
                 self.assertNotIn("hunter2", json.dumps(row))
+
+    def test_cloud_v2_wake_lines_keep_their_step_splits(self):
+        # cmux-platform#3676: cloud.v2.resume (control plane) and cloud.v2.owner_resume (carrier) split a slow wake.
+        row = logs.line(event({"msg": "cloud.v2.resume", "team": TEAM, "machine": VM, "outcome": "ok",
+                               "total_ms": 5100, "call_ms": 4800, "credits": True, "wait_ms": 120, "exec_ms": 90,
+                               "secret": "hunter2"}))
+        self.assertEqual(row["log"], {"msg": "cloud.v2.resume", "team": logs.base.tag(TEAM),
+                                      "machine": logs.base.tag(VM), "outcome": "ok", "total_ms": 5100,
+                                      "call_ms": 4800, "credits": True, "wait_ms": 120, "exec_ms": 90})
+        row = logs.line(event({"msg": "cloud.v2.owner_resume", "machine": VM, "outcome": "ok", "path": "start",
+                               "total_ms": 4700, "read_ms": 30, "join_ms": 5, "call_ms": 900, "wait_ms": 3000,
+                               "bind_ms": 400, "vm_api_ms": 700, "provider_ms": 2500}))
+        self.assertEqual(row["log"], {"msg": "cloud.v2.owner_resume", "machine": logs.base.tag(VM), "outcome": "ok",
+                                      "path": "start", "total_ms": 4700, "read_ms": 30, "join_ms": 5,
+                                      "call_ms": 900, "wait_ms": 3000, "bind_ms": 400, "vm_api_ms": 700,
+                                      "provider_ms": 2500})
+        self.assertNotIn("hunter2", json.dumps(row))
 
     def test_an_edge_dns_check_keeps_why_outcome_exit_and_ms(self):
         # cmux-platform#2242 CloudCore.checkEdgeDns: the 2026-11-26 21:46Z signed-out read dropped it as unlisted.

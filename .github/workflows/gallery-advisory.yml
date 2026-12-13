@@ -102,6 +102,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'edited' || github.event.changes.body && (contains(github.event.pull_request.body, 'allery:') || contains(github.event.changes.body.from, 'allery:') || contains(github.event.pull_request.body, 'isual-change:') || contains(github.event.changes.body.from, 'isual-change:')))) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: gallery-advisory
@@ -137,6 +138,7 @@ jobs:
             scripts/ci/gallery_select.py
             scripts/ci/visual_baseline.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -268,6 +270,7 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            scripts/ci/toolchain-r2.sh
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -688,7 +691,7 @@ jobs:
     # Not on a cancelled run: a newer push cancelled it, and its mark-stale
     # line must stand until the newer capture lands.
     if: ${{ !cancelled() && needs.capture.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux' }} # ephemeral-required: trusted pull-request-write token
     continue-on-error: true
     # 10: the baseline post waits out a rate limit (scripts/ci/visual_baseline.py POST_ROUNDS).
     timeout-minutes: 10
@@ -716,6 +719,7 @@ jobs:
             scripts/ci/deadline_http.py
             scripts/ci/gh_budget_wait.sh
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Download the receipt
         continue-on-error: true

@@ -11,20 +11,78 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use cmux_process::{Command, Stdio};
 
 const SHORT_TIMEOUT: Duration = Duration::from_secs(60);
 const REFSPECS: [&str; 2] = ["+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"];
 
+/// Aggregate mirror cache byte cap; least-recently-used mirrors are evicted once exceeded (`0` disables).
+pub const DEFAULT_CAP: u64 = 24 << 30;
+/// Grace window after a mirror is served, filled, or kept during which LRU eviction will not remove it.
+pub const DEFAULT_EVICT_GRACE: Duration = Duration::from_secs(10 * 60);
+/// Environment variable overriding the default aggregate mirror byte cap (`0` disables).
+pub const MAX_BYTES_ENV: &str = "CMUX_GIT_CACHE_MAX_BYTES";
+
+/// Marker file touched on serve, fill, and keep so LRU eviction order survives restarts.
+const LAST_USED: &str = "cmux-last-used";
+/// Temporary sibling suffix used while atomically detaching an evicted mirror before recursive removal.
+const EVICTING_SUFFIX: &str = ".evicting-";
+
+static EVICT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// RAII guard marking a mirror as actively serving `git upload-pack` so LRU eviction skips it.
+pub struct ServeGuard {
+    dir: PathBuf,
+    serving: Arc<Mutex<HashMap<PathBuf, usize>>>,
+}
+
+impl Drop for ServeGuard {
+    fn drop(&mut self) {
+        let mut map = self.serving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = map.get_mut(&self.dir) {
+            if *count <= 1 {
+                map.remove(&self.dir);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Evictor {
+    root: PathBuf,
+    locks: Arc<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>>,
+    keeps: Arc<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>>,
+    fills: Arc<Mutex<HashMap<PathBuf, Fill>>>,
+    serving: Arc<Mutex<HashMap<PathBuf, usize>>>,
+    evict_lock: Arc<Mutex<()>>,
+    max_bytes: u64,
+    evict_grace: Duration,
+    evicted_mirrors: Arc<AtomicU64>,
+    evicted_bytes: Arc<AtomicU64>,
+}
+
 pub struct Mirrors {
     root: PathBuf,
-    locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    locks: Arc<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>>,
     /// Held while one clone's pack is written into the mirror (`keep`).
-    keeps: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    keeps: Arc<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>>,
     fills: Arc<Mutex<HashMap<PathBuf, Fill>>>,
+    /// Active local `git upload-pack` serves per mirror (`ServeGuard`).
+    serving: Arc<Mutex<HashMap<PathBuf, usize>>>,
+    /// Serializes mirror LRU eviction sweeps.
+    evict_lock: Arc<Mutex<()>>,
+    /// Aggregate byte cap across all mirrors under `root` (`0` disables eviction).
+    max_bytes: u64,
+    /// Minimum idle duration before a mirror may be evicted.
+    evict_grace: Duration,
+    evicted_mirrors: Arc<AtomicU64>,
+    evicted_bytes: Arc<AtomicU64>,
     /// Owns the background fills and repacks.
     scope: Arc<cmux_scope::Scope>,
     /// Asks GitHub how big a repository is before its first fill (`expected_fill_bytes`).
@@ -237,7 +295,7 @@ pub const STALE_PARTIAL: Duration = Duration::from_secs(60 * 60);
 /// earlier, a crash or a restart left. Returns (entries, bytes) removed.
 fn clear_partial_writes_older(dir: &Path, older_than: Duration) -> (u64, u64) {
     let mut removed = (0u64, 0u64);
-    let now = std::time::SystemTime::now();
+    let now = SystemTime::now();
     let objects = dir.join("objects");
     for (at, prefixes) in
         [(objects.join("pack"), &["tmp_", ".tmp-"][..]), (objects.clone(), &["incoming-"][..])]
@@ -285,42 +343,11 @@ fn clear_partial_writes_older(dir: &Path, older_than: Duration) -> (u64, u64) {
     removed
 }
 
-/// The `objects/pack/pack-*.keep` locks of fetches that ended without writing their refs.
-/// `git fetch` indexes the pack it downloaded under a `fetch-pack PID on HOST` lock and drops the
-/// lock once the refs are written; a fetch killed in between (the fill's 30-minute bound came
-/// during its connectivity walk) leaves the whole, indexed pack locked and no ref reaching it.
-/// fs-agent-lane-34, 2026-11-27: two such 16 GB packs of manaflow-ai/cmux, a mirror with no refs,
-/// 31 GiB of a 252 GB disk, and each fill downloaded the whole repository again. A lock is stale
-/// when its process is gone from this host or it names another host (a VM made from an image);
-/// any other `.keep` (an operator's, git's own) stays.
-fn stale_fetch_keeps(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir.join("objects").join("pack")) else { return vec![] };
-    let here = this_host();
-    entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "keep"))
-        .filter(|p| {
-            std::fs::read_to_string(p).is_ok_and(|text| keep_is_stale(&text, here.as_deref()))
-        })
-        .collect()
-}
-
-/// Whether a `.keep`'s text is a fetch's lock whose fetch is gone (`stale_fetch_keeps`).
-fn keep_is_stale(text: &str, here: Option<&str>) -> bool {
-    let mut words = text.split_whitespace();
-    let (Some("fetch-pack"), Some(pid), Some("on"), Some(host), None) =
-        (words.next(), words.next(), words.next(), words.next(), words.next())
-    else {
-        return false;
-    };
-    let Ok(pid) = pid.parse::<u32>() else { return false };
-    match here {
-        Some(here) if here == host => !process_alive(pid),
-        Some(_) => true,
-        None => false,
-    }
-}
+#[path = "mirror_keep.rs"]
+mod keep;
+#[cfg(test)]
+use keep::keep_is_stale;
+use keep::{cut_fetch_keeps, has_persistent_keep, stale_fetch_keeps};
 
 fn this_host() -> Option<String> {
     #[cfg(unix)]
@@ -389,6 +416,14 @@ pub fn sweep_stale_partial_writes(root: &Path) -> (u64, u64) {
     for tenant in level(root) {
         for owner in level(&tenant.join("github.com")) {
             for repo in level(&owner) {
+                if evicting_dir_is_abandoned(&repo) {
+                    let bytes = tree_bytes(&repo);
+                    if std::fs::remove_dir_all(&repo).is_ok() {
+                        total.0 += 1;
+                        total.1 += bytes;
+                    }
+                    continue;
+                }
                 let (n, b) = clear_partial_writes_older(&repo, STALE_PARTIAL);
                 total.0 += n;
                 total.1 += b;
@@ -398,18 +433,140 @@ pub fn sweep_stale_partial_writes(root: &Path) -> (u64, u64) {
     total
 }
 
-/// What `git fetch` writes in the `.keep` beside a pack until its refs are written.
-const FETCH_KEEP: &[u8] = b"fetch-pack ";
+fn evicting_dir_is_abandoned(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
+    let Some((_, rest)) = name.split_once(EVICTING_SUFFIX) else { return false };
+    let pid = rest.split('-').next().and_then(|p| p.parse::<u32>().ok());
+    pid.is_some_and(|p| !process_alive(p))
+}
 
-/// The `.keep` files a `git fetch` left on the packs in `dir` (`Mirrors::adopt_cut_fetch_packs`).
-fn cut_fetch_keeps(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir.join("objects/pack")) else { return Vec::new() };
-    entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "keep"))
-        .filter(|p| std::fs::read(p).is_ok_and(|b| b.starts_with(FETCH_KEEP)))
-        .collect()
+fn mirror_dirs(root: &Path) -> Vec<PathBuf> {
+    let level = |p: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(p)
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                    .map(|e| e.path())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    for tenant in level(root) {
+        for owner in level(&tenant.join("github.com")) {
+            for repo in level(&owner) {
+                let is_mirror = repo
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".git") && !n.contains(EVICTING_SUFFIX));
+                if is_mirror {
+                    out.push(repo);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn lock_in(
+    map: &Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    dir: &Path,
+) -> Arc<tokio::sync::Mutex<()>> {
+    let mut guard = map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.entry(dir.to_owned()).or_default().clone()
+}
+
+impl Evictor {
+    fn is_busy(&self, dir: &Path) -> bool {
+        let serving = self.serving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if serving.get(dir).copied().unwrap_or(0) > 0 {
+            return true;
+        }
+        drop(serving);
+        let fills = self.fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        fills.get(dir).is_some_and(|f| f.running)
+    }
+
+    fn evict_over_cap(&self, keep: Option<&Path>) -> (u64, u64) {
+        if self.max_bytes == 0 {
+            return (0, 0);
+        }
+        let Ok(_sweep) = self.evict_lock.try_lock() else {
+            return (0, 0);
+        };
+        let mut entries: Vec<(SystemTime, u64, PathBuf)> = mirror_dirs(&self.root)
+            .into_iter()
+            .map(|path| (Mirrors::last_used(&path), tree_bytes(&path), path))
+            .collect();
+        let mut total: u64 = entries.iter().map(|e| e.1).sum();
+        if total <= self.max_bytes {
+            return (0, 0);
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+        let now = SystemTime::now();
+        let mut evicted_count = 0u64;
+        let mut evicted_bytes = 0u64;
+        for (used, bytes, path) in entries {
+            if total <= self.max_bytes {
+                break;
+            }
+            if keep.is_some_and(|k| k == path.as_path()) {
+                continue;
+            }
+            let idle = now.duration_since(used).unwrap_or(Duration::ZERO);
+            if idle < self.evict_grace {
+                continue;
+            }
+            if self.is_busy(&path) {
+                continue;
+            }
+            let lock = lock_in(&self.locks, &path);
+            let Ok(held_lock) = lock.try_lock() else {
+                continue;
+            };
+            let keep_lock = lock_in(&self.keeps, &path);
+            let Ok(held_keep) = keep_lock.try_lock() else {
+                continue;
+            };
+            // Re-check liveness and recency while holding both locks to close any race.
+            if self.is_busy(&path) {
+                continue;
+            }
+            let fresh_used = Mirrors::last_used(&path);
+            let fresh_idle = SystemTime::now().duration_since(fresh_used).unwrap_or(Duration::ZERO);
+            if fresh_idle < self.evict_grace {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let seq = EVICT_SEQ.fetch_add(1, Ordering::Relaxed);
+            let staging =
+                path.with_file_name(format!("{name}{EVICTING_SUFFIX}{}-{seq}", std::process::id()));
+            if std::fs::rename(&path, &staging).is_err() {
+                continue;
+            }
+            drop(held_keep);
+            drop(held_lock);
+            let _ = std::fs::remove_dir_all(&staging);
+            total = total.saturating_sub(bytes);
+            evicted_count += 1;
+            evicted_bytes = evicted_bytes.saturating_add(bytes);
+            eprintln!(
+                "git-cache: evicted mirror {} ({} MiB, idle {} s; cache {} MiB / {} MiB cap)",
+                path.display(),
+                bytes >> 20,
+                fresh_idle.as_secs(),
+                total >> 20,
+                self.max_bytes >> 20,
+            );
+        }
+        if evicted_count > 0 {
+            self.evicted_mirrors.fetch_add(evicted_count, Ordering::Relaxed);
+            self.evicted_bytes.fetch_add(evicted_bytes, Ordering::Relaxed);
+        }
+        (evicted_count, evicted_bytes)
+    }
 }
 
 /// How a watched fetch ended.
@@ -517,7 +674,7 @@ fn fill_cuts(dir: &Path) -> u32 {
 }
 
 /// When the last fill of `dir` that ended unfinished ended (`FILL_CUTS`' time).
-fn last_cut(dir: &Path) -> Option<std::time::SystemTime> {
+fn last_cut(dir: &Path) -> Option<SystemTime> {
     std::fs::metadata(dir.join(FILL_CUTS)).ok()?.modified().ok()
 }
 
@@ -601,19 +758,124 @@ impl Mirrors {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
-            locks: Mutex::new(HashMap::new()),
-            keeps: Mutex::new(HashMap::new()),
+            locks: Arc::new(Mutex::new(HashMap::new())),
+            keeps: Arc::new(Mutex::new(HashMap::new())),
             fills: Arc::new(Mutex::new(HashMap::new())),
+            serving: Arc::new(Mutex::new(HashMap::new())),
+            evict_lock: Arc::new(Mutex::new(())),
+            max_bytes: DEFAULT_CAP,
+            evict_grace: DEFAULT_EVICT_GRACE,
+            evicted_mirrors: Arc::new(AtomicU64::new(0)),
+            evicted_bytes: Arc::new(AtomicU64::new(0)),
             scope: Arc::new(cmux_scope::Scope::new("git-cache mirrors")),
             http: None,
             quiet_gate: true,
         }
     }
 
+    /// Sets the aggregate mirror byte cap (`0` disables LRU eviction).
+    pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// Sets the minimum idle grace window before a mirror may be evicted.
+    pub fn with_evict_grace(mut self, grace: Duration) -> Self {
+        self.evict_grace = grace;
+        self
+    }
+
     /// Whether heavy work waits for a quiet host (`Config::quiet_gate`).
     pub fn with_quiet_gate(mut self, on: bool) -> Self {
         self.quiet_gate = on;
         self
+    }
+
+    fn evictor(&self) -> Evictor {
+        Evictor {
+            root: self.root.clone(),
+            locks: self.locks.clone(),
+            keeps: self.keeps.clone(),
+            fills: self.fills.clone(),
+            serving: self.serving.clone(),
+            evict_lock: self.evict_lock.clone(),
+            max_bytes: self.max_bytes,
+            evict_grace: self.evict_grace,
+            evicted_mirrors: self.evicted_mirrors.clone(),
+            evicted_bytes: self.evicted_bytes.clone(),
+        }
+    }
+
+    /// Records a serve, fill, or keep against `dir` so LRU eviction keeps recently used mirrors.
+    pub fn touch(dir: &Path) {
+        if !dir.is_dir() {
+            return;
+        }
+        let marker = dir.join(LAST_USED);
+        if let Ok(file) = std::fs::File::options().append(true).open(&marker) {
+            let _ = file.set_modified(SystemTime::now());
+        } else {
+            let _ = std::fs::write(&marker, b"");
+        }
+    }
+
+    /// Most recent observed activity timestamp for `dir` (`LAST_USED` when present, else newest
+    /// metadata file in the bare mirror).
+    pub fn last_used(dir: &Path) -> SystemTime {
+        let marker = dir.join(LAST_USED);
+        if let Ok(m) = std::fs::metadata(&marker)
+            && let Ok(t) = m.modified()
+        {
+            return t;
+        }
+        let candidates = [
+            dir.join(FILLED),
+            dir.join("FETCH_HEAD"),
+            dir.join("packed-refs"),
+            dir.join("HEAD"),
+            dir.join("objects/pack"),
+            dir.to_path_buf(),
+        ];
+        candidates
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).ok()?.modified().ok())
+            .max()
+            .unwrap_or_else(SystemTime::now)
+    }
+
+    /// Marks `dir` as actively serving a local `git upload-pack` and refreshes its LRU timestamp.
+    pub fn begin_serve(&self, dir: &Path) -> ServeGuard {
+        let key = dir.to_owned();
+        {
+            let mut map = self.serving.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            *map.entry(key.clone()).or_insert(0) += 1;
+        }
+        Self::touch(dir);
+        ServeGuard { dir: key, serving: self.serving.clone() }
+    }
+
+    /// Evicts least-recently-used idle mirrors until aggregate mirror bytes fit under `max_bytes`.
+    /// Never evicts `keep`, mirrors with active fill/keep/upload-pack locks, or mirrors used within
+    /// `evict_grace`. Returns `(evicted_mirrors, evicted_bytes)`.
+    pub fn evict_over_cap(&self, keep: Option<&Path>) -> (u64, u64) {
+        self.evictor().evict_over_cap(keep)
+    }
+
+    /// Runs `evict_over_cap` asynchronously on a blocking task so callers never stall on disk I/O.
+    pub fn evict_later(&self, keep: Option<PathBuf>) {
+        if self.max_bytes == 0 {
+            return;
+        }
+        let evictor = self.evictor();
+        self.scope.spawn_until_cancelled("evict mirrors", async move {
+            let _ =
+                tokio::task::spawn_blocking(move || evictor.evict_over_cap(keep.as_deref())).await;
+        });
+    }
+
+    /// Cumulative `(evicted_mirrors, evicted_bytes)` reclaimed by LRU eviction since start.
+    pub fn eviction_stats(&self) -> (u64, u64) {
+        (self.evicted_mirrors.load(Ordering::Relaxed), self.evicted_bytes.load(Ordering::Relaxed))
     }
 
     /// This host as the heavy-work gate sees it: with the gate off, a host no one works at.
@@ -638,13 +900,11 @@ impl Mirrors {
     }
 
     fn lock(&self, dir: &Path) -> Arc<tokio::sync::Mutex<()>> {
-        let mut locks = self.locks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        locks.entry(dir.to_owned()).or_default().clone()
+        lock_in(&self.locks, dir)
     }
 
     fn keep_lock(&self, dir: &Path) -> Arc<tokio::sync::Mutex<()>> {
-        let mut keeps = self.keeps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        keeps.entry(dir.to_owned()).or_default().clone()
+        lock_in(&self.keeps, dir)
     }
 
     /// Whether the mirror holds every one of `wants`.
@@ -938,7 +1198,7 @@ impl Mirrors {
             // A restart forgets `fills`; the count on disk keeps the wait after cut fills.
             if cuts > 0
                 && let Some(at) = last_cut(&dir)
-                && std::time::SystemTime::now().duration_since(at).unwrap_or_default()
+                && SystemTime::now().duration_since(at).unwrap_or_default()
                     < fill_retry(false, cuts)
             {
                 return;
@@ -957,6 +1217,7 @@ impl Mirrors {
         let lock = self.lock(&dir);
         let keep_lock = self.keep_lock(&dir);
         let fills = self.fills.clone();
+        let evictor = self.evictor();
         let http = self.http.clone();
         let gate = self.quiet_gate;
         self.scope.spawn_until_cancelled("fill mirror", async move {
@@ -1041,6 +1302,7 @@ impl Mirrors {
                 let ok = fetched == Fetched::Done;
                 if ok {
                     let _ = std::fs::write(dir.join(FILLED), b"");
+                    Self::touch(&dir);
                     Self::drop_kept_refs(&dir).await;
                     let host = Self::host(gate).await;
                     let plan = after_fill(fresh, &host, &pack_sizes(&dir));
@@ -1078,10 +1340,17 @@ impl Mirrors {
                     fill_timeout(cuts).as_secs() / 60
                 );
             }
-            let mut fills = fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(f) = fills.get_mut(&dir) {
-                f.running = false;
-                f.no_room = no_room;
+            {
+                let mut fills = fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(f) = fills.get_mut(&dir) {
+                    f.running = false;
+                    f.no_room = no_room;
+                }
+            }
+            if ok && evictor.max_bytes > 0 {
+                let keep = dir.clone();
+                let _ = tokio::task::spawn_blocking(move || evictor.evict_over_cap(Some(&keep)))
+                    .await;
             }
         });
     }
@@ -1215,6 +1484,15 @@ impl Mirrors {
     /// repack, spawned beside serving after the first fill, failed "unable to rename temporary
     /// file" and never ran again, and the mirror grew to 73 packs, 20.6 GiB.
     async fn consolidate(dir: &Path, plan: Consolidate, bitmaps: bool) {
+        let plan = if plan == Consolidate::Full && has_persistent_keep(dir) {
+            eprintln!(
+                "git-cache: {} downgrading Full repack to Geometric: persistent .keep pack present",
+                dir.display()
+            );
+            Consolidate::Geometric
+        } else {
+            plan
+        };
         let sizes = pack_sizes(dir);
         let largest = sizes.iter().copied().max().unwrap_or(0);
         // A repack writes its new pack beside the old ones before it drops them.
@@ -1627,7 +1905,7 @@ mod tests {
     }
 
     fn age(path: &Path, secs: u64) {
-        let t = std::time::SystemTime::now() - Duration::from_secs(secs);
+        let t = SystemTime::now() - Duration::from_secs(secs);
         std::fs::File::options().write(true).open(path).unwrap().set_modified(t).unwrap();
     }
 
@@ -1874,4 +2152,128 @@ mod tests {
         assert_eq!(got.err().as_deref(), Some("under the floor"));
         assert!(started.elapsed() < Duration::from_secs(10));
     }
+
+    fn make_fake_mirror(m: &Mirrors, repo: &str, size: usize, age_secs: u64) -> PathBuf {
+        let dir = m.dir("local", repo);
+        std::fs::create_dir_all(dir.join("objects/pack")).unwrap();
+        std::fs::write(
+            dir.join("HEAD"),
+            b"ref: refs/heads/main
+",
+        )
+        .unwrap();
+        std::fs::write(dir.join("objects/pack/pack-a.pack"), vec![b'x'; size]).unwrap();
+        Mirrors::touch(&dir);
+        age(&dir.join(LAST_USED), age_secs);
+        dir
+    }
+
+    #[test]
+    fn mirror_lru_eviction_removes_oldest_until_under_cap() {
+        let root = tempfile::tempdir().unwrap();
+        let m = Mirrors::new(root.path().to_owned())
+            .with_max_bytes(50_000)
+            .with_evict_grace(Duration::from_secs(60));
+        let a = make_fake_mirror(&m, "org/oldest", 20_000, 600);
+        let b = make_fake_mirror(&m, "org/middle", 20_000, 300);
+        let c = make_fake_mirror(&m, "org/newest", 20_000, 120);
+
+        let (count, bytes) = m.evict_over_cap(None);
+        assert_eq!(count, 1);
+        assert!(bytes >= 20_000);
+        assert!(!a.exists(), "oldest mirror should be evicted");
+        assert!(b.exists(), "middle mirror should remain");
+        assert!(c.exists(), "newest mirror should remain");
+        assert_eq!(m.eviction_stats(), (count, bytes));
+    }
+
+    #[test]
+    fn mirror_lru_eviction_respects_touch_and_keep_target() {
+        let root = tempfile::tempdir().unwrap();
+        let m = Mirrors::new(root.path().to_owned())
+            .with_max_bytes(45_000)
+            .with_evict_grace(Duration::from_secs(60));
+        let a = make_fake_mirror(&m, "org/a", 20_000, 900);
+        let b = make_fake_mirror(&m, "org/b", 20_000, 600);
+        let c = make_fake_mirror(&m, "org/c", 20_000, 300);
+
+        // Keep A explicitly even though it is oldest -> B goes instead.
+        let (count, _) = m.evict_over_cap(Some(&a));
+        assert_eq!(count, 1);
+        assert!(a.exists(), "explicit keep target must not be evicted");
+        assert!(!b.exists(), "next oldest mirror should be evicted");
+        assert!(c.exists());
+
+        // Touch A so C becomes oldest, then tighten cap -> C goes instead of A.
+        let m2 = Mirrors::new(root.path().to_owned())
+            .with_max_bytes(25_000)
+            .with_evict_grace(Duration::from_secs(60));
+        Mirrors::touch(&a);
+        age(&a.join(LAST_USED), 120);
+        let (count, _) = m2.evict_over_cap(None);
+        assert_eq!(count, 1);
+        assert!(a.exists(), "recently touched mirror must survive");
+        assert!(!c.exists(), "older mirror C should be evicted");
+    }
+
+    #[test]
+    fn mirror_lru_eviction_skips_active_serve_locks_and_grace_window() {
+        let root = tempfile::tempdir().unwrap();
+        let m = Mirrors::new(root.path().to_owned())
+            .with_max_bytes(10_000)
+            .with_evict_grace(Duration::from_secs(600));
+        let serving_dir = make_fake_mirror(&m, "org/serving", 20_000, 3600);
+        let locked_dir = make_fake_mirror(&m, "org/filling", 20_000, 3500);
+        let keeping_dir = make_fake_mirror(&m, "org/keeping", 20_000, 3400);
+        let recent_dir = make_fake_mirror(&m, "org/recent", 20_000, 30);
+        let idle_dir = make_fake_mirror(&m, "org/idle", 20_000, 1200);
+
+        let guard = m.begin_serve(&serving_dir);
+        age(&serving_dir.join(LAST_USED), 3600);
+        let fill_lock = m.lock(&locked_dir);
+        let _held_fill = fill_lock.try_lock().unwrap();
+        let keep_lock = m.keep_lock(&keeping_dir);
+        let _held_keep = keep_lock.try_lock().unwrap();
+
+        let (count, _) = m.evict_over_cap(None);
+        assert_eq!(count, 1, "only the idle unlocked mirror outside grace should be evicted");
+        assert!(!idle_dir.exists());
+        assert!(serving_dir.exists(), "mirror with active upload-pack guard must stay");
+        assert!(locked_dir.exists(), "mirror with active fill lock must stay");
+        assert!(keeping_dir.exists(), "mirror with active keep lock must stay");
+        assert!(recent_dir.exists(), "mirror within grace window must stay");
+
+        drop(guard);
+        let (count, _) = m.evict_over_cap(None);
+        assert_eq!(count, 1, "once serve guard drops, idle serving_dir can be evicted");
+        assert!(!serving_dir.exists());
+    }
+
+    #[test]
+    fn mirror_lru_eviction_disabled_when_cap_is_zero() {
+        let root = tempfile::tempdir().unwrap();
+        let m =
+            Mirrors::new(root.path().to_owned()).with_max_bytes(0).with_evict_grace(Duration::ZERO);
+        let a = make_fake_mirror(&m, "org/a", 20_000, 3600);
+        assert_eq!(m.evict_over_cap(None), (0, 0));
+        assert!(a.exists());
+    }
+
+    #[test]
+    fn sweep_cleans_abandoned_evicting_dirs_with_dead_pid() {
+        let root = tempfile::tempdir().unwrap();
+        let m = Mirrors::new(root.path().to_owned());
+        let abandoned = m.dir("local", "org/dead").with_file_name("dead.git.evicting-99999999-1");
+        std::fs::create_dir_all(&abandoned).unwrap();
+        std::fs::write(abandoned.join("blob"), vec![0u8; 4096]).unwrap();
+
+        let (n, bytes) = sweep_stale_partial_writes(root.path());
+        assert_eq!(n, 1);
+        assert_eq!(bytes, 4096);
+        assert!(!abandoned.exists());
+    }
 }
+
+#[cfg(test)]
+#[path = "mirror_keep_tests.rs"]
+mod keep_tests;

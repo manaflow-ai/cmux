@@ -60,9 +60,11 @@ jobs:
       ${{ github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
       && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository
       && !github.event.pull_request.draft)) }}
-    runs-on: mac-gateway # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: cmux-ctl-linux-x64 # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     timeout-minutes: 120
-    permissions: {}
+    permissions:
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     outputs:
       detached: ${{ steps.measure.outputs.detached }}
     needs: ci-infra-overlay
@@ -76,6 +78,7 @@ jobs:
           sparse-checkout: |
             /.gitmodules
             scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

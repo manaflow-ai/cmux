@@ -869,8 +869,7 @@ impl RelaySender {
 /// (`hub::declared_sender`), so a long session name never refuses the send. Who sent it is the
 /// relay record's ([`FROM_RELAY`]), whole; the label only names it.
 pub fn relayed_label(name: &str) -> String {
-    let name: String =
-        name.chars().filter(|c| !unshown(*c)).take(crate::hub::MAX_FROM_AGENT_CHARS).collect();
+    let name: String = name.chars().filter(|c| !unshown(*c)).take(MAX_FROM_AGENT_CHARS).collect();
     name.trim().to_owned()
 }
 
@@ -1275,3 +1274,43 @@ mod trigger_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "prompt_provenance_notice_tests.rs"]
 mod notice_tests;
+
+/// Longest sender name in `_meta.acpmux.fromAgent`, in characters.
+pub const MAX_FROM_AGENT_CHARS: usize = 64;
+
+/// `_meta.acpmux.fromAgent` of a `session/prompt`: `None` when absent or null.
+pub fn declared_sender(params: &Value) -> Result<Option<String>, RpcError> {
+    match params.pointer("/_meta/acpmux/fromAgent") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(name))
+            if !name.trim().is_empty()
+                && name.chars().count() <= MAX_FROM_AGENT_CHARS
+                && !name.chars().any(|c| c.is_control()) =>
+        {
+            Ok(Some(name.trim().to_owned()))
+        }
+        Some(_) => Err(RpcError::invalid_params(format!(
+            "fromAgent must be one line of 1 to {MAX_FROM_AGENT_CHARS} characters"
+        ))
+        .with_data(json!({"reason": "from_agent.value_refused"}))),
+    }
+}
+
+/// `declared` as `HOST/NAME` for a prompt a peer daemon forwarded: `host` is the machine that
+/// daemon stamped on its own proven caller (`messageSender.host`, `peer_forward.rs`
+/// `name_sender`), which no client of it can set. A name that already starts with that host keeps
+/// it once; any other `HOST/` a sender wrote into its label stays part of the name, under the
+/// stamped host. No host (a peer from before it sent one) leaves the name as it was.
+pub fn on_peer_host(declared: String, host: Option<&str>) -> String {
+    let Some(host) = host
+        .map(str::trim)
+        .filter(|h| !h.is_empty() && !h.contains('/') && !h.chars().any(char::is_control))
+    else {
+        return declared;
+    };
+    if declared.strip_prefix(host).is_some_and(|rest| rest.starts_with('/')) {
+        return declared;
+    }
+    let named = format!("{host}/{declared}");
+    named.chars().take(MAX_FROM_AGENT_CHARS).collect::<String>().trim().to_owned()
+}

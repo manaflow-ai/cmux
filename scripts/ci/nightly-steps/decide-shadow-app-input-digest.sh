@@ -58,7 +58,7 @@ if [[ -n "$head_sha" ]]; then
   # One batched fetch of the blobs the digest reads, the way git's own on-demand fetch asks for them.
   blobs="$(missing_ci_blobs "${revs[@]}")"
   if [[ -n "$blobs" ]]; then
-    echo "shadow digest: fetching $(wc -l <<<"$blobs" | tr -d ' ') missing CI blobs in one go" >&2
+    echo "shadow digest: fetching $(wc -l < <(printf '%s\n' "$blobs") | tr -d ' ') missing CI blobs in one go" >&2
     printf '%s\n' "$blobs" | bounded 40 git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules --filter=blob:none origin --stdin >/dev/null 2>&1 || true
   fi
   digest="$(bounded 60 python3 scripts/ci/app_input_digest.py --ref "$head_sha" 2>/dev/null)" || digest=unknown

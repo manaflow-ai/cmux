@@ -203,6 +203,11 @@ def imported_names(source: str) -> set[tuple[int, str]]:
             # `from pkg import mod` / `from . import mod` may name a submodule.
             prefix = f"{module}." if module else ""
             names.update((node.level, prefix + alias.name) for alias in node.names if alias.name != "*")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_load":
+            # CI entry points load same-directory siblings through importlib so they can run under
+            # python -I. A literal loader name is a static sibling dependency just like import.
+            if len(node.args) == 1 and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                names.add((0, node.args[0].value))
     return names
 
 

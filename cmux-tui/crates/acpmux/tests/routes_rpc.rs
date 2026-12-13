@@ -8,8 +8,8 @@
 //! cancel), a failed turn names its route and fallback, and a route that
 //! cannot start leaves the chat where it was.
 //!
-//! One test: the methods read acpmux's home from ACPMUX_HOME, a process-wide
-//! setting.
+//! These tests read acpmux's home from ACPMUX_HOME, a process-wide setting, so
+//! they serialize through ROUTES_TEST_LOCK.
 
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
@@ -21,19 +21,20 @@ use acpmux::hub::Hub;
 use acpmux::rpc::Message;
 use acpmux::server::{Origin, serve_connection_with};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
 
-fn scratch() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("acpmux-routes-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+static ROUTES_TEST_LOCK: Mutex<()> = Mutex::const_new(());
+
+fn scratch() -> daemon_env::Scratch {
+    let root = daemon_env::Scratch::new("acpmux-routes");
     std::fs::create_dir_all(root.join("home")).unwrap();
     std::fs::create_dir_all(root.join("config").join("harnesses")).unwrap();
-    std::fs::canonicalize(&root).unwrap()
+    root
 }
 
 struct Client(mpsc::Sender<String>, mpsc::Receiver<String>, i64);
@@ -139,8 +140,10 @@ fn hub(root: &Path) -> Arc<Hub> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_chat_switches_from_proxy_a_to_proxy_b_without_a_restart() {
-    let root = scratch();
-    // SAFETY: the only test in this binary; nothing else reads the env now.
+    let _lock = ROUTES_TEST_LOCK.lock().await;
+    let scratch = scratch();
+    let root = scratch.path();
+    // SAFETY: ROUTES_TEST_LOCK serializes the process-wide environment used by these tests.
     unsafe {
         std::env::set_var("ACPMUX_HOME", root.join("home"));
         std::env::set_var("ROUTES_TEST_KEY", "zzroutekey");
@@ -457,6 +460,88 @@ notes = "The work account"
     assert!(bindings["families"].get("claude").is_none(), "{bindings}");
     let restored = local.ok("_acpmux/route/restore", json!({"backup": removed["backup"]})).await;
     assert_eq!(restored["name"], "Proxy A", "{restored}");
+}
 
-    let _ = std::fs::remove_dir_all(&root);
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_uses_the_account_selected_after_a_429() {
+    let _lock = ROUTES_TEST_LOCK.lock().await;
+    let scratch = scratch();
+    let root = scratch.path();
+    unsafe {
+        std::env::set_var("ACPMUX_HOME", root.join("home"));
+        std::env::set_var("ROUTES_TEST_KEY", "zzroutekey");
+    }
+    let hub = hub(root);
+    let mut local = client(&hub, Origin::Local);
+    local
+        .ok(
+            "_acpmux/route/add",
+            json!({"id": "proxy-a", "kind": "subrouter", "anthropicBaseUrl": "http://127.0.0.1:9/a"}),
+        )
+        .await;
+    local
+        .ok(
+            "_acpmux/route/add",
+            json!({"id": "proxy-b", "kind": "custom-anthropic", "anthropicBaseUrl": "http://127.0.0.1:9/b",
+                   "auth": "api-key", "secret": "env:ROUTES_TEST_KEY"}),
+        )
+        .await;
+    local.ok("_acpmux/route/default.set", json!({"scope": "global", "routeId": "proxy-a"})).await;
+    let parent = local
+        .ok("session/new", json!({"cwd": std::env::temp_dir(), "mcpServers": []}))
+        .await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        local.env_of(&parent, "ANTHROPIC_BASE_URL").await,
+        "ANTHROPIC_BASE_URL=http://127.0.0.1:9/a"
+    );
+
+    let (failed, _) = local
+        .call_text(
+            "session/prompt",
+            json!({"sessionId": parent, "prompt": [{"type": "text", "text": "rate-fail-n:1:API Error: Request rejected (429) · This request would exceed your account's rate limit"}]}),
+        )
+        .await;
+    assert!(failed["error"]["message"].as_str().unwrap_or("").contains("429"), "{failed}");
+
+    local.ok("_acpmux/chat/route.set", json!({"sessionId": parent, "routeId": "proxy-b"})).await;
+
+    let child = local
+        .ok("session/fork", json!({"sessionId": parent, "cwd": std::env::temp_dir()}))
+        .await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        local.env_of(&child, "ANTHROPIC_BASE_URL").await,
+        "ANTHROPIC_BASE_URL=http://127.0.0.1:9/b",
+        "a fork keeps the account selected after the parent's 429",
+    );
+
+    // A child's subsequent account switch must be independent of its parent.
+    local.ok("_acpmux/chat/route.set", json!({"sessionId": child, "routeId": "proxy-a"})).await;
+    let grandchild = local
+        .ok("session/fork", json!({"sessionId": child, "cwd": std::env::temp_dir()}))
+        .await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let sibling = local
+        .ok("session/fork", json!({"sessionId": parent, "cwd": std::env::temp_dir()}))
+        .await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let saved = acpmux::routes::bindings(&root.join("home"));
+    for (session, route, endpoint) in [
+        (&parent, "proxy-b", "ANTHROPIC_BASE_URL=http://127.0.0.1:9/b"),
+        (&child, "proxy-a", "ANTHROPIC_BASE_URL=http://127.0.0.1:9/a"),
+        (&grandchild, "proxy-a", "ANTHROPIC_BASE_URL=http://127.0.0.1:9/a"),
+        (&sibling, "proxy-b", "ANTHROPIC_BASE_URL=http://127.0.0.1:9/b"),
+    ] {
+        assert_eq!(saved.chats.get(session).map(String::as_str), Some(route), "{session}");
+        assert_eq!(local.env_of(session, "ANTHROPIC_BASE_URL").await, endpoint, "{session}");
+    }
 }

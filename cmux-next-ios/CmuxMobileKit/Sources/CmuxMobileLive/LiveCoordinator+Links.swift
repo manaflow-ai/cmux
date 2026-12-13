@@ -9,6 +9,7 @@ import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileTransport
+import CmuxTelemetryUplink
 import Foundation
 import Observation
 import OSLog
@@ -34,6 +35,8 @@ extension LiveCoordinator {
                 self.incidents.dialFailed(macID: session.macID, reason: reason, code: code)
             case .kept:
                 self.linkKept(session)
+            case .standbyEnded:
+                self.refocusIfFocusedLinkLost(session)
             }
         }
         session.link.endpoint = { [weak self] macID in
@@ -1243,7 +1246,10 @@ extension LiveCoordinator {
         let macID = owner.macID
         let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, programName: program, clientInfo: info, open: { [weak self] in
             guard let link = await self?.session(macID: macID)?.servedLink else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
-            let channel = try await link.openChannel(service: "daemon", args: [:])
+            // The terminal's output as one deflate stream, from a Mac that sends it (`DeflateStream`).
+            let asks = DevSwitch.terminalDeflateStream.current() != "off"
+            let args = DeflateStream.args(macCapabilities: asks ? await self?.store.macCapabilities[macID] : nil)
+            let channel = try await link.openChannel(service: "daemon", args: args)
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
         }, openInput: { [weak self] in
             // Keystrokes ride the link's input lane (PROTOCOL.md "Lanes"), another stream that
@@ -1364,10 +1370,18 @@ extension LiveCoordinator {
                 throw LinkUpload.Failure(code: "offline", message: "the Mac isn't connected")
             }
             let cwd = LinkUpload.folder(owner.tree?.directories[tabID])
+            // A file's upload goes on over the Mac's next link when this one drops mid-file.
+            let resume = LinkUpload.Resume { [weak self] in
+                guard let self else { return nil }
+                let back = await self.waitUntil(within: .seconds(120)) { [weak self] in
+                    self?.session(tabID: tabID, macID: macID)?.servedLink != nil
+                }
+                return back ? await self.session(tabID: tabID, macID: macID)?.servedLink : nil
+            }
             do {
-                return try await LinkUpload.upload(payload, name: name, cwd: cwd, over: link)
+                return try await LinkUpload.upload(payload, name: name, cwd: cwd, over: link, resume: resume)
             } catch let failure as LinkUpload.Failure where cwd != nil && (failure.code == "forbidden" || failure.code == "not_found") {
-                return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link)
+                return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume)
             }
         }
     }
@@ -1488,11 +1502,10 @@ extension LiveCoordinator {
             }
             let conversations = (object?["data"] as? [String: Any])?["conversations"] as? [[String: Any]] ?? []
             let identity = ChiefIdentity.standard
-            let hasChief = conversations.contains { summary in
-                let ids = (summary["participants"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
-                return ids.contains(identity.chiefID) && ids.contains(identity.meID)
-            }
-            guard hasChief else {
+            // The Chief conversation this answer names: the backend starts from it, where it asked
+            // for the same list again before its first line.
+            let chiefConversation = ChiefDaemonBackend.chiefConversation(in: conversations, identity: identity)
+            guard let chiefConversation else {
                 await channel.close(code: "eof", reason: "chief not started")
                 offline(ChiefDaemonBackend.notStarted)
                 return
@@ -1505,7 +1518,7 @@ extension LiveCoordinator {
             session.status = nil
             // Answers to Chief's questions sign with this phone's approval key.
             session.answerSigner = { [weak self] in self?.chiefAnswerSigner() }
-            session.use(ChiefDaemonBackend(client: client))
+            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation))
             chiefLive = true
             chiefStatus = nil
         } catch {
@@ -1825,6 +1838,7 @@ extension LiveCoordinator {
         // shows in its own section header.
         guard session === focused else { return }
         updateBanner(session)
+        refocusIfFocusedLinkLost(session)
     }
 
     /// The focused Mac's banner for its link's phase. A reconnect the link keeps trying
@@ -1837,6 +1851,7 @@ extension LiveCoordinator {
         bannerTask?.cancel()
         bannerTask = nil
         let name = session.link.target?.name ?? "Mac"
+        if SessionTimeline.shared.isOn { SessionTimeline.shared.setCause("banner", LinkBannerTimeline.cause(phase, macID: session.macID)) }
         let next: ConnectionBannerState?
         switch phase {
         case .idle:

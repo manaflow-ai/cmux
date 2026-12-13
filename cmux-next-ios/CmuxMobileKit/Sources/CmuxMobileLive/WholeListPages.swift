@@ -94,6 +94,32 @@ extension WorkspaceSync {
                                       saved: (@Sendable (WholeListResume?) async -> Void)? = nil,
                                       firstRows: (@Sendable (Data) async -> Void)? = nil,
                                       request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
+        // The session timeline (manaflow.ai accounts): the same read, with each request timed.
+        guard let timeline = WorkspaceListTimeline.begin(macID: macID, resumed: resume != nil, snapshots: snapshots, window: window) else {
+            return try await readWholeList(params: params, pages: pages, snapshots: snapshots, first: held, resume: resume, macID: macID,
+                                           window: window, saved: saved, firstRows: firstRows, request: request)
+        }
+        timeline.bundled(held)
+        do {
+            let whole = try await WorkspaceListTimeline.$observing.withValue(true) {
+                try await readWholeList(params: params, pages: pages, snapshots: snapshots, first: held, resume: resume, macID: macID,
+                                        window: window, saved: saved, firstRows: timeline.firstRows(firstRows),
+                                        request: timeline.request(request))
+            }
+            timeline.ended(nil)
+            return whole
+        } catch {
+            timeline.ended(error)
+            throw error
+        }
+    }
+
+    /// ``wholeList(params:pages:snapshots:first:resume:macID:window:saved:firstRows:request:)``'s read.
+    nonisolated static func readWholeList(params: Data, pages: Bool, snapshots: Bool, first held: Data?,
+                                          resume: WholeListResume?, macID: String, window: Int,
+                                          saved: (@Sendable (WholeListResume?) async -> Void)?,
+                                          firstRows: (@Sendable (Data) async -> Void)?,
+                                          request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
         guard pages else {
             // A Mac that makes snapshots answers a whole tree past the frame cap `too_large`
             // (`cap_whole_list_reply`, only to a phone that declared the capability): read it as pages.

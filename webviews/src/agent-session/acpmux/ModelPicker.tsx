@@ -1,4 +1,5 @@
 import { acpmuxPerf } from "./perf";
+import { useRefreshOnPickerOpen } from "./catalog";
 import { useSameRows, useStableProps } from "./stableProps";
 import { authBlocksSend, authChipText, authLoginText, authParty, authText, canSessionLogin } from "./sessionAuth";
 import { isHarnessUnsigned, useSignIn } from "./signIn";
@@ -873,6 +874,7 @@ export function ModelPicker(given: ModelPickerProps) {
   const refreshCloudServedRef = useRef(refreshCloudServed);
   refreshCloudServedRef.current = refreshCloudServed;
   const shown = open || quickOpen;
+  useRefreshOnPickerOpen(shown);
   useEffect(() => {
     if (shown) refreshCloudServedRef.current?.();
   }, [shown]);
@@ -1333,7 +1335,7 @@ export function ModelPicker(given: ModelPickerProps) {
       model.defaultChoice ||
       !owner?.pickable ||
       cloudDisconnected(owner) ||
-      (staleHere(owner) && !owner.ids.includes(harness ?? ""))
+      (staleHere(owner) && !owner.ids.includes(harness ?? "") && owner.models.length === 0)
     )
       return;
     // A typed effort/fast mode, or a model of another harness, lands as one combo. A plain pick of another
@@ -1711,7 +1713,9 @@ export function ModelPicker(given: ModelPickerProps) {
     const owner = harnesses.find((entry) => entry.id === model.family);
     if (!owner || model.disabled || !owner.pickable) return false;
     const here = owner.ids.includes(harness ?? "");
-    if (staleHere(owner) && !here) return false;
+    // A stale entry that still lists models picks like any other (switchTargets): only one with nothing
+    // to run is refused here, so a listed row never draws its check and does nothing.
+    if (staleHere(owner) && !here && owner.models.length === 0) return false;
     if (needsSetup(owner)) return setUpPick(owner, model.id, model.effort, model.fast);
     const harnessId = owner.acpmuxHarness ?? owner.id;
     if (onCombo && (model.effort || model.fast || !here)) {

@@ -31,6 +31,7 @@ pub use superseded::{Superseded, starts_prompt};
 mod forward_scan;
 mod kind_heads;
 mod kind_index;
+mod kind_lines;
 mod sealed_segments;
 mod segment_kinds;
 mod segment_starts;
@@ -370,6 +371,18 @@ pub trait Store: Send + Sync {
         max_turns: usize,
     ) -> Result<Vec<TurnOffset>> {
         turn_index::default_turn_offsets_before(self, id, before, max_turns)
+    }
+    /// [`Self::turn_offsets_before`] from turn indexes already built only: `None` when a segment
+    /// it would walk has more than a few KB of log no index covers yet (the newest segment after
+    /// a restart, whose `.tidx` only a full segment or a read writes). The caller then reads back
+    /// some other way instead of indexing the segment whole (`Hub::turn_opener_before`).
+    fn warm_turn_offsets_before(
+        &self,
+        _id: &str,
+        _before: u64,
+        _max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        Ok(None)
     }
     /// Newest turn-opening prompt with `turn.seq <= seq` (`store/turn_index.rs`).
     fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
@@ -885,7 +898,7 @@ pub struct LinePos {
 }
 
 #[cfg(test)]
-pub(crate) use log_line::{HEADS_READ, PARSED_LINES};
+pub(crate) use log_line::{HEADS_READ, PARSED_BYTES, PARSED_LINES};
 
 use log_line::{
     first_seq, for_each_line_rev, for_each_line_rev_between, for_each_line_rev_from, offset_of_seq,
@@ -997,6 +1010,8 @@ pub struct LocalStore {
     kind_heads: kind_heads::KindHeads,
     /// The copies of segments' indexed kinds the reads checked (`store/kind_index.rs`).
     kind_index_checks: kind_index::Checked,
+    /// Where each copy's lines are, by kind (`store/kind_lines.rs`).
+    kind_lines: kind_lines::KindLines,
     /// Per-segment turn-to-byte-offset index cache (`store/turn_index.rs`).
     turn_index: turn_index::TurnIndexCache,
     /// Each segment's first seq, once read (`store/segment_starts.rs`).
@@ -1046,6 +1061,7 @@ impl LocalStore {
             parts: Default::default(),
             kind_heads: Default::default(),
             kind_index_checks: Default::default(),
+            kind_lines: Default::default(),
             turn_index: Default::default(),
             segment_starts: Default::default(),
             segment_kinds: Default::default(),
@@ -1786,6 +1802,15 @@ impl Store for LocalStore {
         self.turn_offsets_before_in(id, before, max_turns)
     }
 
+    fn warm_turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        self.warm_turn_offsets_before_in(id, before, max_turns)
+    }
+
     fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
         Ok(self.turn_offsets_before_in(id, seq.saturating_add(1), 1)?.pop())
     }
@@ -2059,6 +2084,7 @@ impl Store for LocalStore {
         }
         self.kind_heads.forget(id);
         self.kind_index_checks.forget(id);
+        self.kind_lines.forget(id);
         self.turn_index.forget(id);
         self.segment_starts.forget(id);
         self.segment_kinds.forget(id);

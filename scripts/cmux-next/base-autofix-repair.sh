@@ -45,10 +45,20 @@
 # tip records it too. A teammate's pull request runs no agent gate (scripts/ci/pr_author.py), so this is where the
 # rows a teammate's super call needs come from; without it feat-cmux-next stayed red 41 h (#58297, #72918).
 #
+# PACKAGE_DUMP_DIR: the package-dump job's result (cmux-next-base-autofix.yml): `--dump`'s package-dump.json and
+# the key of the manifests it was dumped from (manifests.key). The jobs that hold the push token run on
+# cmux-need-secret runners, which have no Docker since the 2026-12-07 runner change ("permission denied while
+# trying to connect to the docker API": the CI target graph red 10 h, run 48203340246), and a Docker runner never
+# holds a secret, so the container runs in a job of its own that holds none. The dump is used while REPO's
+# Package.swift files are the ones it was made from; a moved tip that changed one dumps again here.
+#
 # Usage: scripts/cmux-next/base-autofix-repair.sh REPO
+#        scripts/cmux-next/base-autofix-repair.sh --dump REPO OUT_DIR   (the dump and its key only)
 # CMUX_BASE_AUTOFIX_SCRIPT: the repair (default: base-autofix.sh beside this one).
 # CMUX_BASE_AUTOFIX_DUMP: a command that prints REPO's package dump (default: swift_dump, the pinned Swift 6.2 on the host).
 set -euo pipefail
+dump_only=
+if [[ "${1:-}" == --dump ]]; then dump_only="${3:?usage: $0 --dump REPO OUT_DIR}"; shift; fi
 repo="$(cd "${1:?usage: $0 REPO}" && pwd)"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 autofix="${CMUX_BASE_AUTOFIX_SCRIPT:-$here/base-autofix.sh}"
@@ -70,6 +80,32 @@ swift_dump() {
   }
   (cd "$1/Packages/macOS/CmuxNext" && "$bin/swift" package --scratch-path "$work/swift-scratch" dump-package)
 }
+
+manifests_key() { # the tracked Package.swift files' paths and contents: what dump-package reads
+  local files
+  files="$(git -C "$1" ls-files -- '*Package.swift' '*Package@swift-*.swift')" && [[ -n "$files" ]] || return 1
+  (cd "$1" && while IFS= read -r f; do printf '%s\n' "$f"; cat -- "$f"; done < <(printf '%s\n' "$files")) | git hash-object --stdin
+}
+
+package_dump() { # REPO: the package-dump job's dump while its manifests are REPO's, else a dump made here
+  local dir="${PACKAGE_DUMP_DIR:-}" key
+  if [[ -n "$dir" && -s "$dir/package-dump.json" && -s "$dir/manifests.key" ]] && key="$(manifests_key "$1")" \
+    && [[ "$key" == "$(cat "$dir/manifests.key")" ]]; then
+    echo "The package dump from the package-dump job (manifests $key)." >&2
+    cat "$dir/package-dump.json"
+    return 0
+  fi
+  [[ -n "$dir" ]] && echo "The package-dump job's dump is missing or from other manifests; dumping here." >&2
+  ${CMUX_BASE_AUTOFIX_DUMP:-swift_dump} "$1"
+}
+
+if [[ -n "$dump_only" ]]; then
+  mkdir -p "$dump_only"
+  ${CMUX_BASE_AUTOFIX_DUMP:-swift_dump} "$repo" > "$dump_only/package-dump.json"
+  manifests_key "$repo" > "$dump_only/manifests.key"
+  echo "Dumped the package (manifests $(cat "$dump_only/manifests.key")) into $dump_only."
+  exit 0
+fi
 
 args=(--app-host-committed-exports)
 shortcuts="${SHORTCUTS:-false}" apphost="${APPHOST:-false}"
@@ -96,7 +132,7 @@ else
   [[ -n "${WEBVIEWS_PATCH:-}" && -s "$WEBVIEWS_PATCH" ]] && args+=(--webviews-fmt-patch "$WEBVIEWS_PATCH")
 fi
 if [[ "${GRAPH:-}" == true ]]; then
-  ${CMUX_BASE_AUTOFIX_DUMP:-swift_dump} "$repo" > "$work/package-dump.json"
+  package_dump "$repo" > "$work/package-dump.json"
   args+=(--package-dump "$work/package-dump.json")
 fi
 [[ "${STRINGS:-}" == true ]] && args+=(--strings)

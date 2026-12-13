@@ -39,13 +39,32 @@ jobs:
     name: fleet compile-check
     if: ${{ github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_COMPILE_CHECK_GATEWAY != '' }}
     # The literal fallbacks never schedule: the job's if: skips outside manaflow-ai and when the variable is unset.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_COMPILE_CHECK_GATEWAY (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     permissions:
       statuses: write
       contents: read  # the compare that tells a base verdict from a PR head's check
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 250  # up to 3 client tries (the first, plus 2 retries after no verdict), each waiting up to 1800 + 2400 s plus its own slack; the posts up to 2 x 30 s and 2 x 6 x 30 s, plus backoff (155 s, or up to 5 x 120 s when GitHub sends Retry-After), plus one wait for a spent REST budget's reset (RESET_WAIT_MAX, 3660 s)
     steps:
-      # The gateway checks nothing out: the fleet fetches the commit itself.
+      # A packed slot's container has no ~/.local/bin/cmux-ci (the mac-gateway runner it left in #78954 did), so it
+      # fetches the fleet client like every other gateway job; the fleet still fetches the commit itself. Without this
+      # every run answered "cmux-ci is not installed on runner cmux-ctl-..." (2026-12-12, cmux#79007).
+      - name: Check out the fleet client fetch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/deadline_http.py
+      - name: Fetch the fleet client
+        uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       # Exit 0 is a pass, 1 a compile failure, anything else no verdict; only
       # a pass posts success, and the run fails whenever it is not a pass.
       - name: Compile-check the app on the build fleet and post fleet/compile-check
@@ -70,18 +89,19 @@ jobs:
           # run here failed before cmux-ci started), 429 or 5xx under load: retry with backoff, honoring
           # Retry-After, and print what GitHub said. Any other 4xx, and a 403 that is not a rate limit, is final; a
           # status posted twice is harmless (the newest wins). Only the final post decides the step.
-          # Each try gives up after 30 s, so a connection GitHub never answers is retried, not waited on until the job times out.
+          # A terminal-post try gives up after 30 s, so a stalled connection is retried. The informational
+          # pending post has a shorter, single-attempt budget.
           # A spent primary budget (x-ratelimit-remaining: 0) does not refill inside that backoff: the shared
           # installation budget ran dry for whole hours on 2026-11-28/29, and every verdict post (runs 46179731101,
           # 46215214195, 46218826663) got six 403s in 155 s after a passing compile. So the verdict post (not the
           # informational pending one) sleeps until x-ratelimit-reset, once, up to RESET_WAIT_MAX seconds.
           post() {
-            local body code wait attempt tries="${3:-6}" reset_waited=0 remaining reset now
+            local body code wait attempt tries="${3:-6}" request_timeout="${4:-30}" reset_waited=0 remaining reset now
             body="$(printf '{"state":"%s","description":"%s","target_url":"%s","context":"%s"}' \
               "$1" "$2" "$RUN_URL" "$CONTEXT")"
             for ((attempt = 1; attempt <= tries; attempt++)); do
               : > "$RUNNER_TEMP/status-response"
-              code="$(curl -sS --connect-timeout 10 --max-time 30 -o "$RUNNER_TEMP/status-response" -D "$RUNNER_TEMP/status-headers" -w '%{http_code}' \
+              code="$(curl -sS --connect-timeout 10 --max-time "$request_timeout" -o "$RUNNER_TEMP/status-response" -D "$RUNNER_TEMP/status-headers" -w '%{http_code}' \
                 -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
                 "$API/statuses/$SHA" -d "$body")" || code=000
               case "$code" in
@@ -142,8 +162,11 @@ jobs:
             esac
           fi
           echo "request class: ${class:-default}"
-          # pending is informational: two tries, and a failed post never stops the compile.
-          post pending "Compiling the app executable (Debug, swift.org toolchain) on the build fleet" 2 || true
+          # Pending is informational. Submit the compile while GitHub receives one bounded status attempt;
+          # a stalled or rate-limited status API must never delay admission to the fleet queue. Join before
+          # the terminal post so a late pending cannot overwrite the verdict or share its scratch files.
+          post pending "Compiling the app executable (Debug, swift.org toolchain) on the build fleet" 1 5 &
+          pending_pid=$!
           # No verdict (any exit but 0 or 1) is the fleet's, not the commit's: a check still queued after its queue
           # timeout (75), a worker whose source checkout broke (69, e.g. exit 128 on a submodule), an unreachable
           # controller (3). Retry it, at most 3 tries, and only while a whole further try (1800 s queue + 2400 s build)
@@ -172,6 +195,7 @@ jobs:
             echo "::warning title=fleet compile-check::no build-fleet verdict (exit $status); try $try of 3${fresh:+ (fresh build)}"
             sleep 15
           done
+          wait "$pending_pid" || true
           case "$status" in
             0) verdict success "App executable compiled (Debug, swift.org toolchain, build fleet); not the Xcode Release compile" || exit 1 ;;
             1) verdict failure "The app executable did not compile (Debug, swift.org toolchain, build fleet)"; exit 1 ;;

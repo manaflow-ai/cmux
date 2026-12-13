@@ -546,6 +546,7 @@
         "CmuxNextDaemonRecovery",
         "CmuxNextDaemonService",
         "CmuxNextDesign",
+        "CmuxNextDesignTestSupport",
         "CmuxNextDiff",
         "CmuxNextFavicons",
         "CmuxNextFeedClient",
@@ -1234,6 +1235,7 @@
         "CmuxNextControl",
         "CmuxNextDaemon",
         "CmuxNextFiles",
+        "CmuxNextFirstPartyPages",
         "CmuxNextLayout",
         "CmuxNextTerminalFind",
         "CmuxNextWakeups",
@@ -1279,12 +1281,22 @@
         "CmuxVisibleRows"
       ]
     },
+    "CmuxNextDesignTestSupport": {
+      "kind": "regular",
+      "path": "Packages/macOS/CmuxNext/Tests/CmuxNextDesignTestSupport",
+      "targets": [
+        "CmuxNextDesign",
+        "CmuxNextTestSupport"
+      ],
+      "packages": []
+    },
     "CmuxNextDesignTests": {
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextDesignTests",
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDesign",
+        "CmuxNextDesignTestSupport",
         "CmuxNextDesignTokens",
         "CmuxNextIcons",
         "CmuxNextTestSupport",
@@ -1475,6 +1487,12 @@
       "packages": [
         "CmuxVisibleRows"
       ]
+    },
+    "CmuxNextFirstPartyPages": {
+      "kind": "regular",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextFirstPartyPages",
+      "targets": [],
+      "packages": []
     },
     "CmuxNextFloating": {
       "kind": "regular",
@@ -1694,7 +1712,8 @@
         "CmuxHomeRender"
       ],
       "reads": [
-        "schemas/chief-home/vectors.json"
+        "schemas/chief-home/vectors.json",
+        "webviews/src/pages/home-channels/chiefBackendList.fixture.json"
       ]
     },
     "CmuxNextHomeModel": {
@@ -2089,6 +2108,7 @@
         "CmuxNextDesign",
         "CmuxNextErrorJournal",
         "CmuxNextFiles",
+        "CmuxNextFirstPartyPages",
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
@@ -2111,6 +2131,7 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDesign",
+        "CmuxNextFirstPartyPages",
         "CmuxNextPages",
         "CmuxNextPagesTestSupport",
         "CmuxNextSettings",
@@ -2210,6 +2231,7 @@
       "targets": [
         "CmuxNextBrowser",
         "CmuxNextDesign",
+        "CmuxNextDesignTestSupport",
         "CmuxNextPopups",
         "CmuxNextTestSupport"
       ],

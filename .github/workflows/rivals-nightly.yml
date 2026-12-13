@@ -60,7 +60,8 @@ jobs:
     name: Record the rivals head-to-head (fleet Mac)
     # The fleet controller is tailnet-only; a job that fetches the fleet client runs on the gateway runner
     # (tests/test_ci_gateway_jobs_on_linux.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # A detached submit or a 2-min re-attach ends in minutes. The bound is for a controller that takes no check run
     # (the client then waits here): its run limit (150 min: 12 apps, each about 10 min: the bundle copy, the quiet
     # wait, five launches with 20 s after each, a 5 minute soak), the queue wait and the upload.
@@ -68,6 +69,7 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
       - name: Is a record due
         id: due
@@ -110,6 +112,7 @@ jobs:
             scripts/perf-bench
             scripts/bench
             .gitmodules
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client

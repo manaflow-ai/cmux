@@ -48,6 +48,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                     let hostBarTop = theme.metrics.hostBar && theme.metrics.barEdge == .top ? windowTop : nil
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, isRequestingCloseAll: isRequestingCloseAll, size: full.size,
                                safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
+                               hostBarBottom: hostBarTop == nil ? 0 : outer.safeAreaInsets.top,
                                safeBottom: outer.safeAreaInsets.bottom,
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
@@ -81,6 +82,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     let isRequestingCloseAll: Binding<Bool>?
     let size: CGSize
     let safeTop: CGFloat
+    /// The bottom of the host's navigation bar (`TabsKitTheme.Metrics.hostBar`): the safe area's
+    /// top under it. 0 without a host bar. Read live: the page and the grid share the one bar, so
+    /// a rotation on the page is already in it when the grid opens.
+    var hostBarBottom: CGFloat = 0
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     /// A regular width and height: grid cards take the page's aspect (`OverviewLayout.wholePageCards`).
@@ -100,6 +105,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var stripDrawerToken = 0
     /// A tapped chip the page is sliding to.
     @State private var stripTapTarget: Int?
+    /// The dock has opened (`dockWakeDelay`): the pages beside the one on screen take in what they
+    /// skipped (`TabsKitContentContext.isOffScreen`) after the frame that opened the dock, which
+    /// already copies the screen and lays the dock out.
+    @State private var dockPagesAwake = false
+    private static var dockWakeDelay: Duration { .milliseconds(300) }
     /// The strip's finger is moving the page (`stripMoved`), until the release it ends with
     /// (`stripReleased`), or the strip going before it (`endStranded`).
     @State private var stripDragging = false
@@ -237,7 +247,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var overviewLayout: OverviewLayout {
         OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: tabs.map(\.id)) ?? tabs.count,
                        pinned: pinnedCount, safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards,
-                       coveredLeading: coveredLeading)
+                       coveredLeading: coveredLeading, barBottom: hostBarBottom)
     }
 
     private var toolbarLayout: ToolbarLayout {
@@ -475,6 +485,16 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // The dock's stills follow the pane's tabs, and are drawn only between gestures.
         .onChange(of: quickPreviewPlan, initial: true) { _, plan in syncQuickPreviews(plan) }
         .onChange(of: quickPreviewsHeld, initial: true) { _, held in quickPreviews.held = held }
+        .onChange(of: quickSlide.phase == .docking) { _, docking in
+            guard docking else { return dockPagesAwake = false }
+            Task { @MainActor in
+                // After the dock's opening frames, which copy the screen and lay the dock out
+                // (pacing, not synchronization: a release before this wakes the pages itself,
+                // since the phase is then no longer `.docking`).
+                try? await Task.sleep(for: Self.dockWakeDelay)
+                dockPagesAwake = quickSlide.phase == .docking
+            }
+        }
         // A strip gesture whose view went before it ended (the grid opened by a second finger, the
         // address field taking the bar) ends here, the one place that outlives both views.
         .onChange(of: strandedStripGestures, initial: true) { _, stranded in endStranded(stranded) }
@@ -682,6 +702,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if id != activeID {
             context.isInteractive = false
             context.isActivePage = false
+            // Beside the page on screen, the row is not moving and the dock is closed: nothing of
+            // it is drawn, and nothing can bring it on screen before this changes. The dock opens
+            // over stills, so its pages wake once it has opened (`dockPagesAwake`), not in the
+            // frames that open it; any other quick slide wakes them at once.
+            let quickSliding = quickSlide.phase != .idle && (quickSlide.phase != .docking || dockPagesAwake)
+            context.isOffScreen = TabsKitDevSwitch.pausesHiddenPages && !chrome.swiping && !quickSliding && stripTapTarget == nil
         }
         return context
     }
@@ -909,7 +935,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if let id = newTabZoomID, id == zoomTabId {
             guard newTabZoom.fromLoneSlot else { return newTabZoom.rect(in: fullRect) }
             let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1,
-                                      safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards)
+                                      safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom)
             return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown, variant: zoomState.motion)
         }
         let index: Int
@@ -1050,7 +1076,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
         let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount,
-                                  safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards)
+                                  safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom)
         let offset = grid.offset(revealing: index, from: overviewScroll)
         if abs(offset - overviewScroll) > 0.5 {
             var t = Transaction()

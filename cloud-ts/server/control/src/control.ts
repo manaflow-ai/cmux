@@ -964,7 +964,12 @@ export class Control {
   private shuttingDown = false;
   private workloadWaiters = new Map<
     string,
-    { machineId: string; finish: (r: { busy: boolean; ports?: number[]; processes?: string[] } | "timeout" | null) => void; timer: ReturnType<typeof setTimeout> }
+    {
+      machineId: string;
+      link: Link;
+      finish: (r: { busy: boolean; ports?: number[]; processes?: string[] } | "timeout" | null) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
   >();
 
   private clearWorkloadWaiters(machineId?: string) {
@@ -998,7 +1003,7 @@ export class Control {
       };
       const timer = setTimeout(() => finish("timeout"), this.o.workloadProbeMs ?? 2_000);
       (timer as { unref?: () => void }).unref?.();
-      this.workloadWaiters.set(reqId, { machineId, finish, timer });
+      this.workloadWaiters.set(reqId, { machineId, link, finish, timer });
       try {
         link.send({ op: "workload", reqId });
       } catch {
@@ -1028,7 +1033,8 @@ export class Control {
         }
         if (this.shuttingDown) return;
         // Fail-safe on timeout while still linked: a busy machine slow to answer is retried on the next sweep rather than paused mid-work.
-        if (w === "timeout" && this.links.get(m.id) === link) continue;
+        if (this.links.get(m.id) !== link) continue;
+        if (w === "timeout" || w === null) continue;
         if (w && w !== "timeout" && w.busy) {
           m.lastActiveAt = Date.now();
           this.o.store.putMachine(m);
@@ -1162,7 +1168,7 @@ export class Control {
         return;
       case "workload.result": {
         const w = this.workloadWaiters.get(msg.reqId);
-        if (w && w.machineId === machineId) w.finish(msg);
+        if (w && w.machineId === machineId && w.link === link) w.finish(msg);
         return;
       }
       case "pong": {
@@ -1555,18 +1561,42 @@ export class Control {
     let cwd = req.cwd;
     // The person's own variables first: what a feature sets (a repo token) wins over them.
     let env: Record<string, string> | undefined;
-    for (const [k, v] of Object.entries(req.env && typeof req.env === "object" ? req.env : {})) {
-      if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === "string" && v.length <= 32_768) env = { ...env, [k]: v };
-    }
-    const context: string[] = [];
-    // The caller's own (a fork's conversation so far): to the agent with the first prompt, never into the log.
-    if (typeof req.context === "string" && req.context) context.push(req.context.slice(0, 200_000));
+    let context: string[] = [];
     if (t.repo) stage("clone");
-    for (const f of this.features) {
-      const r = await f.beforeSessionStart?.({ thread: t, machine: this.machineInfo(m), req }, this.ctx);
-      if (r?.cwd) cwd = r.cwd;
-      if (r?.env) env = { ...env, ...r.env };
-      if (r?.context) context.push(r.context);
+    for (let replaced = false; ; ) {
+      cwd = req.cwd;
+      env = undefined;
+      for (const [k, v] of Object.entries(req.env && typeof req.env === "object" ? req.env : {})) {
+        if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === "string" && v.length <= 32_768) env = { ...env, [k]: v };
+      }
+      context = [];
+      // The caller's own (a fork's conversation so far): to the agent with the first prompt, never into the log.
+      if (typeof req.context === "string" && req.context) context.push(req.context.slice(0, 200_000));
+      try {
+        for (const f of this.features) {
+          const r = await f.beforeSessionStart?.({ thread: t, machine: this.machineInfo(m), req }, this.ctx);
+          if (r?.cwd) cwd = r.cwd;
+          if (r?.env) env = { ...env, ...r.env };
+          if (r?.context) context.push(r.context);
+        }
+        break;
+      } catch (e) {
+        // A feature found that the machine this start was given can never serve it (a route that never reaches it)
+        // and retired it (`details.replace_machine`): the start gets a machine of its own once, as a spare that was
+        // never made does above, instead of the person seeing a refusal the next start would not. A machine the
+        // person picked keeps its refusal. Cloud move matrix 2026-12-11 (run 48879585030): three of three Codex moves
+        // refused team-unreachable on the machine they were given; the same chat's next move got a new one and worked.
+        if (replaced || req.machineId || !(e instanceof Refused) || e.details?.replace_machine !== true || t.status === "error") throw e;
+        replaced = true;
+        this.log(`thread ${t.id}: its machine ${m.id} cannot serve it (${e.code}): making its own machine`);
+        this.setThread(t, { machineId: null });
+        m = await this.createMachine({ size, teamId: principal?.teamId ?? null, ownerId: principal?.userId ?? null });
+        if ((t.status as ThreadInfo["status"]) === "error") return void this.deleteMachine(m.id).catch(() => {});
+        t.marks.path = "cold";
+        this.setThread(t, { machineId: m.id });
+        link = await this.startLink(m.id);
+        m.lastActiveAt = Date.now();
+      }
     }
     if (cwd && cwd !== t.cwd) this.setThread(t, { cwd });
     stage("harness");

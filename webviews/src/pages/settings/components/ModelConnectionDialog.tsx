@@ -33,13 +33,13 @@ import type { RowAction } from "./ModelConnectionRow";
 import { ModelProviderMark } from "./ModelProviderMark";
 import { InlineAddAccountDrawer, disconnectStackMembers, refreshModelsAndHarnesses } from "./ModelProviderStack";
 import { stackById, stackRouteForCatalogId, type StackItem } from "./modelStacks";
+import { ChiefHost } from "../../home-channels/chiefEditing";
+import { chatgptErrorText, markOf, modelEndpointBackend, type Run } from "./modelConnections";
+import { useSettingsSignIn, terminalSignIn } from "./useSettingsSignIn";
 
 /** Stacks whose first sign-in opens their own drawer from Add Provider. Antigravity keeps its own
  * form below: it installs agy first when it is missing. */
 const SIGN_IN_STACKS = new Set(["grok", "copilot"]);
-import { ChiefHost } from "../../home-channels/chiefEditing";
-import { chatgptErrorText, markOf, modelEndpointBackend, type Run } from "./modelConnections";
-import { useSettingsSignIn, terminalSignIn } from "./useSettingsSignIn";
 
 export function ModelConnectionDialog({
   visit,
@@ -114,6 +114,7 @@ export function ModelConnectionDialog({
   const standaloneChatGPT = models?.personal.connections.some(
     (row) => row.id === target && row.kind === "chatgpt-plan",
   );
+  const chatgptAccount = models?.personal.connections.find((row) => row.id === target && row.kind === "chatgpt-plan");
   const localClaudeUnavailable =
     !cloud && directClaude
       ? claudeUpdateNeeded
@@ -126,7 +127,10 @@ export function ModelConnectionDialog({
   // ChatGPT's device code, the fallback the person asked for (a browser that cannot reach localhost).
   const [useCode, setUseCode] = useState(false);
   // A device attempt already on screen (its code, its failure) stays the device form.
-  const chatgptDeviceShown = (models?.deviceProvider ?? "chatgpt") === "chatgpt" && !!models?.chatgptDevice;
+  const chatgptDeviceShown =
+    (models?.deviceProvider ?? "chatgpt") === "chatgpt" &&
+    !!models?.chatgptDevice &&
+    (models?.deviceTarget ?? undefined) === target;
   // A Claude Code below the minimum (acpmux `CLAUDE_AUTH_MIN_VERSION`): the dialog's one action
   // updates it in place, no red text (Leo 2026-12-08: "it's telling me to update for some reason").
   const updateClaude = !cloud && directClaude && claudeUpdateNeeded;
@@ -492,12 +496,28 @@ export function ModelConnectionDialog({
                 data-chatgpt-browser=""
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!busy) void run({ action: "connectChatGPT" });
+                  if (!busy) {
+                    void run({
+                      action: "connectChatGPT",
+                      ...(target ? { id: target } : {}),
+                      ...(cloud ? { servesCloud: true } : {}),
+                    });
+                  }
                 }}
               >
+                {chatgptAccount?.email && (
+                  <output className="row-help">
+                    {t("settingsWindow.models.chatgpt.deviceSignedIn", chatgptAccount.email)}
+                  </output>
+                )}
                 {(models.chatgpt.error || error) && (
                   <ConnectionError>
-                    {models.chatgpt.error ? chatgptErrorText(models.chatgpt.error) : error}
+                    {models.chatgpt.error
+                      ? chatgptErrorText(models.chatgpt.error, {
+                          actual: models.chatgpt.actual ?? undefined,
+                          expected: models.chatgpt.expected ?? undefined,
+                        })
+                      : error}
                   </ConnectionError>
                 )}
                 <ConnectionFooter
@@ -543,7 +563,15 @@ export function ModelConnectionDialog({
           {/* ChatGPT signs in with a device code (the Connect above). The browser form only shows a
               browser sign-in already running (its wait and Cancel); it never starts one beside Connect. */}
           {!unifiedMultiMethodStack && browserPending && !devicePending && !accountSignIn.running && (
-            <ChatGPTBrowserForm models={models} busy={busy} failure={null} run={run} onClose={onClose} />
+            <ChatGPTBrowserForm
+              models={models}
+              busy={busy}
+              failure={null}
+              target={target}
+              servesCloud={cloud}
+              run={run}
+              onClose={onClose}
+            />
           )}
         </div>
       )}

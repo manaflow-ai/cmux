@@ -77,6 +77,7 @@ const IDLE_EXITS_AT_ONCE: usize = 16;
 /// period again, so a marked agent costs at most one gate check (and census) per period.
 const QUIET_RESPAWN: std::time::Duration = std::time::Duration::from_secs(30);
 const CLOUD_V2_WAKE_EVERY_NS: u64 = 30 * 1_000_000_000;
+// timeout: cloud wake is best-effort; a slow bridge must not hold the local focus or typing path.
 const CLOUD_V2_WAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// [`QUIET_RESPAWN`]; debug builds read `ACPMUX_TEST_QUIET_RESPAWN_MS` (the integration tests'

@@ -408,3 +408,77 @@ fn lane_gh_fallback_takes_true_false_or_none() {
     config.set("lane_gh_fallback", "none").unwrap();
     assert_eq!(config.lane_gh_fallback, None);
 }
+
+/// A broker reached straight over a socket on this machine (the home broker's `ssh -R` forward):
+/// answers a ping `ok`, and any other line `direct:<line>`.
+fn direct_broker(path: &Path) {
+    let listener = UnixListener::bind(path).unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((conn, _)) = listener.accept().await else { return };
+            tokio::spawn(async move {
+                let mut conn = BufReader::new(conn);
+                loop {
+                    let mut line = String::new();
+                    if conn.read_line(&mut line).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let answer = if line.contains("\"ping\"") {
+                        "{\"ok\":true,\"host\":\"direct\"}\n".to_owned()
+                    } else {
+                        format!("direct:{line}")
+                    };
+                    let _ = conn.get_mut().write_all(answer.as_bytes()).await;
+                }
+            });
+        }
+    });
+}
+
+async fn one_call(owners: &Arc<Owners>, daemon: &Path, dir: &Path, name: &str) -> String {
+    let listen = dir.join(name);
+    let listener = UnixListener::bind(&listen).unwrap();
+    let (owners, daemon) = (owners.clone(), daemon.to_path_buf());
+    tokio::spawn(async move {
+        let (conn, _) = listener.accept().await.unwrap();
+        let _ = carry_any(conn, &owners, &daemon).await;
+    });
+    let mut client = BufReader::new(UnixStream::connect(&listen).await.unwrap());
+    client.get_mut().write_all(b"{\"op\":\"call\",\"tool\":\"get\"}\n").await.unwrap();
+    let mut back = String::new();
+    client.read_line(&mut back).await.unwrap();
+    back
+}
+
+#[tokio::test]
+async fn an_ssh_socket_owner_carries_the_call_first_and_the_carrier_takes_over_when_it_ends() {
+    // Leo: "if ssh is up then ok they can communicate". The home broker's `ssh -R` socket is the
+    // first owner; the carrier's machine owner is behind it, in the same forward.
+    let dir = tempfile::tempdir().unwrap();
+    let sock = daemon(dir.path(), vec![("broker-a", Broker::Good)]);
+    let ssh = dir.path().join("ssh.sock");
+    direct_broker(&ssh);
+    let owners = ssh.to_str().unwrap().to_owned();
+    let owners = Arc::new(Owners::new(&[owners, "broker-a".to_owned()], None));
+    assert!(check(ssh.to_str().unwrap(), &sock).await.is_ok(), "the ping runs over the socket");
+    assert_eq!(
+        one_call(&owners, &sock, dir.path(), "a.sock").await,
+        "direct:{\"op\":\"call\",\"tool\":\"get\"}\n"
+    );
+
+    // The ssh session ends: nothing listens there, the call is unsent, and the carrier takes it.
+    std::fs::remove_file(&ssh).unwrap();
+    assert_eq!(
+        one_call(&owners, &sock, dir.path(), "b.sock").await,
+        "broker-a:{\"op\":\"call\",\"tool\":\"get\"}\n"
+    );
+    let down = owners.records().into_iter().find(|r| r.owner.ends_with("ssh.sock")).unwrap();
+    assert_eq!(down.healthy, Some(false));
+}
+
+#[test]
+fn only_an_absolute_path_is_a_direct_owner() {
+    assert!(direct_owner("/tmp/lane-gh/ssh.sock").is_some());
+    assert!(direct_owner("broker-a").is_none());
+    assert!(direct_owner("broker-b").is_none());
+}

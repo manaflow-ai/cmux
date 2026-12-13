@@ -43,7 +43,10 @@ fn candidates_are_lan_v4_global_v6_and_the_mapping_never_tailscale_or_link_local
 fn tailnet_addresses_are_offered_first_and_opened_toward() {
     for ip in ["100.88.1.2", "100.127.255.1", "fd7a:115c:a1e0::9d36:c942"] {
         assert!(tailnet_ip(ip.parse().unwrap()), "{ip}");
-        assert!(!candidate_ip(ip.parse().unwrap()), "{ip}: offered as tailnet, not as LAN or public");
+        assert!(
+            !candidate_ip(ip.parse().unwrap()),
+            "{ip}: offered as tailnet, not as LAN or public"
+        );
     }
     for ip in ["100.63.0.1", "100.128.0.1", "10.0.0.1", "fd01:cafe::1"] {
         assert!(!tailnet_ip(ip.parse().unwrap()), "{ip}");

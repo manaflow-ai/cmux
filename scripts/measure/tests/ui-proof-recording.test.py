@@ -111,6 +111,14 @@ class RecordingTest(unittest.TestCase):
             self.assertFalse(result["inert"])
             self.assertEqual(rec.main(["inert", str(root / "n"), str(root / "missing")]), 2)
 
+    def test_the_look_shoots_its_before_on_the_bench_base_when_there_is_one(self):
+        """cmux#78469's look (2026-12-11): a release NIGHTLY has no debug.window_snapshot, so without a Screen Recording
+        grant its before shots failed and the record said "did not run"; the bench base of the same commit takes them."""
+        text = (ROOT / "scripts/measure/ui-proof-look.sh").read_text()
+        look = next(line for line in text.splitlines() if " look " in line and "--side upl-look" in line)
+        self.assertIn('--app "${base_app:-$app}"', look)
+        self.assertLess(text.index('base_app="$("$side" path upl-base)"'), text.index(look))
+
     def test_release_index_follows_the_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

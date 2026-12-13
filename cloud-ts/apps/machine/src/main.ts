@@ -608,12 +608,7 @@ async function handle(m: ToMachine) {
       const ssh = sshdPort();
       if (ssh) ownPorts.add(ssh);
 
-      const viewedShellPids = [
-        ...viewedTermPids(),
-        ...[...terms.values()]
-          .filter((t) => !t.closing && t.proc?.pid > 0)
-          .map((t) => t.proc!.pid),
-      ];
+      const viewedShellPids = viewedTermPids();
 
       const result = await probeMachineWorkload({
         ownPid: process.pid,

@@ -1258,7 +1258,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::Phone { .. }
         | AppCommand::WebCas(_)
         | AppCommand::Ui(_)
-        | AppCommand::PerfDoctor(_)
+        | AppCommand::Perf(_)
         | AppCommand::Version => panic!("expected a call"),
     };
     assert_eq!(timeout(&["settings", "set", "a.b", "1", "--confirm"]), None);
