@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { FirstTextTiming } from "./cloud-journey";
-import { startV2First, V2_PREFIX, type V2Call, v2CallAs, v2ClaimReady, v2CreateThread, v2FirstTextMarks, v2Prewarm, v2Serves, v2WaitThread, V2Refused } from "./cloud-journey-v2-start";
+import { startV2First, V2_PREFIX, type V2Call, v2CallAs, v2ClaimReady, v2CreateThread, v2FirstTextMarks, v2Prewarm, v2StageMarks, v2Serves, v2WaitThread, V2Refused } from "./cloud-journey-v2-start";
 
 // A platform API that answers v2 as production does after cmux-platform#3568: v2 served, v1 spare gone.
 function fakeApi(o: { v2?: boolean; standby?: string[] } = {}) {
@@ -172,5 +172,35 @@ describe("v2ClaimReady", () => {
     const placed = { id: "t1", machineId: null, status: "placing", marks: {} };
     const got = await v2ClaimReady(call, placed, { budgetMs: 1000, pause: async () => {} });
     expect([got.readback, got.thread.machineId, asks.length]).toEqual([true, "m1", 1]);
+  });
+});
+
+describe("a v2 start's artifact carries the server's make split", () => {
+  // A start that claimed a standby still being made read only when it ran: the journey kept only
+  // its first-text marks, so whether the reserve, the platform's ensure or the exec wait held it was unread.
+  test("a cold-standby run has the split on its first-text fields", () => {
+    const claimRead = { machine_claimed: 24_365, machine_ready: 149_020, path: "pool", standby_state: "making" };
+    const claimAfter = { ...claimRead, reserve_ms: 12, reserved: 0, spare: false, boot: "made", ensure_ms: 31_204.6, exec_wait_ms: 88_310, install_ms: 4_102 };
+    const chat = { machine_claimed: 5, machine_ready: 20, session_ready: 700, prompt_sent: 31, first_text: 3031, install_ms: 1 };
+    const stages = v2StageMarks(claimAfter, claimRead, chat);
+    expect(stages).toEqual({ standby_state: "making", reserve_ms: 12, reserved: 0, spare: false, boot: "made", ensure_ms: 31_205, exec_wait_ms: 88_310, install_ms: 4_102 });
+    const timing = new FirstTextTiming(() => 0);
+    timing.mark("create");
+    timing.at("running", 149_020);
+    timing.stages(stages);
+    expect(timing.fields().stage_marks).toEqual(stages);
+    expect(timing.fields().create_marks_ms).toEqual({ create: 0, running: 149_020 });
+  });
+
+  test("control-plane marks, objects and long words stay out; no split, no field", () => {
+    expect(v2StageMarks({ received: 1, first_text: 2, path: "pool" } as Record<string, unknown>, { nested: { a: 1 }, why: "x".repeat(81), n: Number.NaN })).toEqual({});
+    const timing = new FirstTextTiming(() => 0);
+    timing.mark("create");
+    timing.stages({});
+    expect(timing.fields().stage_marks).toBeUndefined();
+    timing.stages({ ensure_ms: 5 });
+    timing.reset();
+    timing.mark("create");
+    expect(timing.fields().stage_marks).toBeUndefined();
   });
 });
