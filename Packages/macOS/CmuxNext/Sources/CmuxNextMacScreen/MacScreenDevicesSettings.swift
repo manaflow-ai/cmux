@@ -1,5 +1,6 @@
 import CmuxNextCompat
 import CmuxNextDevices
+public import CmuxNextSettings
 import CmuxNextWakeups
 import CmuxScreenKit
 import Foundation
