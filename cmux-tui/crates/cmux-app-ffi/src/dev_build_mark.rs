@@ -86,7 +86,6 @@ fn line(request: &Value) -> Result<Value, OpError> {
         .unwrap_or(false);
     let slot = text(object, "slot");
     let branch = text(object, "branch");
-    let built_display = text(object, "built_display");
     let mut parts = vec![format!(
         "DEV {}",
         commit.map_or_else(
@@ -100,13 +99,28 @@ fn line(request: &Value) -> Result<Value, OpError> {
     if let Some(slot) = slot {
         parts.push(slot);
     }
-    if let Some(built) = built_display {
+    if let Some(built) = built_display(object) {
         parts.push(built);
     }
     if let Some(branch) = branch {
         parts.push(branch);
     }
     Ok(json!({ "line": parts.join(" · ") }))
+}
+
+/// The build time's display: the short form on the build's own day in the request's offset, else the full date.
+/// Swift formats both (Foundation's localized rendering); Rust picks one from the epoch seconds.
+fn built_display(object: &Map<String, Value>) -> Option<String> {
+    let built = object.get("built_unix")?.as_f64()?;
+    let now = object.get("now_unix")?.as_f64()?;
+    let offset = object.get("offset")?.as_f64()?;
+    let day = |seconds: f64| ((seconds + offset) / 86_400.0).floor();
+    let key = if day(built) == day(now) {
+        "built_short"
+    } else {
+        "built_long"
+    };
+    text(object, key)
 }
 
 fn text(object: &Map<String, Value>, key: &str) -> Option<String> {

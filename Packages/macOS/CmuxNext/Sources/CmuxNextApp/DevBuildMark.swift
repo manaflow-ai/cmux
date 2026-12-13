@@ -1,9 +1,11 @@
 import CCmuxSettingsFFI
-import CmuxNextCompat
 import Foundation
+import SwiftUI
 
-/// The DEV build identity supplied to the window chrome. Metadata parsing and line assembly live in Rust.
-struct DevBuildMark: Equatable, Sendable {
+/// The DEV build mark for the window chrome. View glue only: Rust decides the DEV gate, the stamped fields, the
+/// labels, the details and the line (`dev_build_mark.parse` and `dev_build_mark.line` through `cmux_settings_call`).
+/// Swift passes the bundle values in and the formatted build times (Foundation's localized rendering) out.
+struct DevBuildMark: View, Equatable, Sendable {
     private struct Reply: Decodable {
         let commit: String?
         let dirty: Bool
@@ -22,7 +24,10 @@ struct DevBuildMark: Equatable, Sendable {
     let details: String
 
     init?(info: [String: Any], identity: BuildIdentity) {
-        let values = info.reduce(into: [String: Any]()) { if $1.value is String || $1.value is Bool || $1.value is NSNumber { $0[$1.key] = $1.value } }
+        let values = info.compactMapValues { value -> Any? in
+            if let text = value as? String { return text }
+            return value as? Bool
+        }
         let request: [String: Any] = ["is_dev": identity.kind == .dev, "bundle_id": identity.bundleID ?? NSNull(), "tag": identity.tag ?? NSNull(), "info": values]
         guard let data = Self.call("dev_build_mark.parse", request), let reply = try? JSONDecoder().decode(Reply?.self, from: data), let reply else { return nil }
         commit = reply.commit; dirty = reply.dirty; slot = reply.slot; branch = reply.branch
@@ -30,13 +35,17 @@ struct DevBuildMark: Equatable, Sendable {
     }
 
     func line(now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
-        let display = built.map { date in
-            let style: Date.FormatStyle = calendar.isDate(date, inSameDayAs: now) ? .init(date: .omitted, time: .shortened) : .init(date: .abbreviated, time: .shortened)
-            return date.formatted(style.locale(locale))
-        }
-        let request: [String: Any] = ["commit": commit ?? NSNull(), "dirty": dirty, "slot": slot ?? NSNull(), "branch": branch ?? NSNull(), "built_display": display ?? NSNull()]
+        let shortTime = built.map { $0.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(locale)) }
+        let longTime = built.map { $0.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(locale)) }
+        let request: [String: Any] = ["commit": commit ?? NSNull(), "dirty": dirty, "slot": slot ?? NSNull(), "branch": branch ?? NSNull(),
+                                      "built_unix": built?.timeIntervalSince1970 ?? NSNull(), "now_unix": now.timeIntervalSince1970,
+                                      "offset": calendar.timeZone.secondsFromGMT(for: now), "built_short": shortTime ?? NSNull(), "built_long": longTime ?? NSNull()]
         guard let data = Self.call("dev_build_mark.line", request), let line = try? JSONDecoder().decode(Line.self, from: data) else { return "" }
         return line.line
+    }
+
+    var body: some View {
+        Text(line()).help(details)
     }
 
     private static func call(_ op: String, _ request: [String: Any]) -> Data? {
