@@ -1590,12 +1590,14 @@ extension LiveCoordinator {
 
     /// Try Again, on Chief's unavailable toast and on its "Not Connected" state: the Chief channel
     /// again, on the link of Chief's Mac that is up now. Without one, that Mac's link is dialed
-    /// again now (a waiting one redials, an offline or idle one opens), and Chief opens on it when
-    /// it is served.
+    /// now (a waiting one redials, one that reads offline dials anyway), and Chief opens on it
+    /// when it is served.
     func retryChief() {
         let home = chiefHome()
         guard let owner = home.flatMap({ sessions[$0] }), let link = owner.servedLink else {
-            if let home { retry(macID: home) }
+            // As for a surface of that Mac opening: its link is taken and dialed now, whatever
+            // presence or an earlier failure says (``openSurface(macID:)``).
+            if let home { openSurface(macID: home) }
             // The try ends here unless a dial is under way now.
             publishChiefLink()
             return
