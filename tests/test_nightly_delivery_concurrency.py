@@ -366,7 +366,7 @@ def test_a_landing_request_never_enters_the_promote_queue() -> None:
     job = load(WORKFLOWS / "nightly.yml")["jobs"]["promote-nightly-next"]
     assert job["concurrency"]["group"] == "nightly-next-promote"
     assert job["if"].endswith(
-        "&& (contains(inputs.promote_nightly_next_sha, 'tick:') || github.triggering_actor != 'github-actions[bot]')"
+        "&& (contains(inputs.promote_nightly_next_sha, 'tick:') || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor))"
     ), job["if"]
 
 

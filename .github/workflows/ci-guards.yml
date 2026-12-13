@@ -1231,6 +1231,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_pool_rescue.py
 
+      - name: Validate every bot re-run actor routes like the rescue
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_rerun_bot_actors.py
+
       - name: Validate tailscale steps skip fleet hosts
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_tailscale_action_skips_fleet_hosts.py

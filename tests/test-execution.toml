@@ -833,8 +833,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_rerun_bot_actors.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_rerun_bot_actors.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_tailscale_action_skips_fleet_hosts.py"
