@@ -618,6 +618,23 @@ class LocalCheckPathsReadTests(unittest.TestCase):
             api.check_paths(gate.BRANCH)
         self.assertIn("couldn't read", str(caught.exception))
 
+    def test_a_404_after_a_failed_local_fetch_is_unreadable_not_no_list(self):
+        # Review follow-up F2 on #82293: local git failed to read the base, so the API's 404 is no evidence the
+        # list is gone; a list that is there but unread would skip the gate. Only with no checkout named is the
+        # 404 the answer.
+        self.run("remote", "set-url", "origin", str(Path(self.tmp.name) / "no-such-origin.git"), cwd=self.clone)
+        api, calls = self.api(gh_error=gate.Refused("gh api repos/x/contents failed: HTTP 404: Not Found"))
+        with self.assertRaises(gate.Unreadable) as caught:
+            api.check_paths(gate.BRANCH)
+        self.assertIn("couldn't read", str(caught.exception))
+        self.assertIn("git fetch", str(caught.exception))
+        self.assertEqual(len(calls), 1)
+
+    def test_a_404_with_no_checkout_named_is_still_no_list(self):
+        api = gate.Api("manaflow-ai/cmux")
+        api.gh = lambda *args: (_ for _ in ()).throw(gate.Refused("gh api repos/x/contents failed: HTTP 404"))
+        self.assertIsNone(api.check_paths(gate.BRANCH))
+
     def test_main_exits_4_with_couldnt_read_for_an_unreadable_list(self):
         original = gate.Api
 
