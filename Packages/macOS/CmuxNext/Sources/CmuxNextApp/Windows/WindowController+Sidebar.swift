@@ -27,8 +27,8 @@ extension WindowController {
         }
         root.hostPressureIndicator = HostPressureIndicatorView(services: services, onVisibilityChange: topRowChanged)
         root.extensionStatusStrip = services.apps.client.statusItems.titlebarStrip(onWidthChange: topRowChanged)
-        // Swift live mode's mark and a DEV build's (Rust `dev_build_mark.render`): in the sidebar's footer, and in the top row while the sidebar is hidden.
-        let show: @MainActor (Bool) -> Void = { [weak self, dev = SettingsRust.answer("dev_build_mark.render", devBuildRequest(BuildIdentity(bundle: .main)))] live in
+        // Swift live mode's mark and a DEV build's (Rust `dev_build_mark.render` decides the gate, the line and the details): in the sidebar's footer, and in the top row while the sidebar is hidden.
+        let show: @MainActor (Bool) -> Void = { [weak self, dev = { (id: BuildIdentity) in SettingsRust.answer("dev_build_mark.render", .object(["is_dev": .bool(id.kind == .dev), "bundle_id": .string(id.bundleID ?? ""), "tag": .string(id.tag ?? ""), "now": .number(Date().timeIntervalSince1970), "locale": .string(Locale.current.identifier), "time_zone": .string(TimeZone.current.identifier), "info": .object((Bundle.main.infoDictionary ?? [:]).compactMapValues { ($0 as? String).map(JSONValue.string) ?? ($0 as? Bool).map(JSONValue.bool) })])) }(BuildIdentity(bundle: .main))] live in
             guard let self, let mark = LiveModeBadgeView.chromeMark(live: live, devBuild: dev["line"]?.stringValue, details: dev["details"]?.stringValue) else { return }
             sidebar.container.sidebarView.liveModeBadge = mark(); root.liveModeBadge = mark(); relayoutTopRowStrips()
         }
@@ -75,12 +75,5 @@ extension WindowController {
                 (services.pages.existingView(key)?.content as? PageWebView)?.windowDidChangeChrome()
             }
         }
-    }
-}
-
-extension WindowController {
-    /// `dev_build_mark.render`'s request: Rust decides the DEV gate, the line, the details and the time formatting.
-    func devBuildRequest(_ id: BuildIdentity) -> JSONValue {
-        .object(["is_dev": .bool(id.kind == .dev), "bundle_id": .string(id.bundleID ?? ""), "tag": .string(id.tag ?? ""), "now": .number(Date().timeIntervalSince1970), "locale": .string(Locale.current.identifier), "time_zone": .string(TimeZone.current.identifier), "info": .object((Bundle.main.infoDictionary ?? [:]).compactMapValues { ($0 as? String).map(JSONValue.string) ?? ($0 as? Bool).map(JSONValue.bool) })])
     }
 }
