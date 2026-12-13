@@ -703,6 +703,37 @@ fn new_conversation_tab_with_dock_makes_the_tab_docked() {
 }
 
 #[test]
+fn replayed_conversation_tab_keeps_same_edge_without_column_churn() {
+    let (mut wire, panes) = Wire::with_columns(1);
+    let created = wire.ok(json!({
+        "cmd": "new-conversation-tab",
+        "pane": panes[0],
+        "page": "home-dock-metadata-replay",
+        "origin": "dock-metadata-replay-test",
+        "mutation_id": "dock-metadata-replay-1",
+        "dock": {"edge": "left", "mode": "overlay"},
+        "width": 0.5,
+    }));
+    assert_eq!(created["docked"], true, "{created}");
+    assert_eq!(wire.columns().len(), 2);
+
+    let replay = wire.ok(json!({
+        "cmd": "new-conversation-tab",
+        "pane": panes[0],
+        "page": "home-dock-metadata-replay",
+        "origin": "dock-metadata-replay-test",
+        "mutation_id": "dock-metadata-replay-1",
+        "dock": {"edge": "left", "mode": "docked", "role": "agent_chat"},
+        "width": 0.5,
+    }));
+    assert_eq!(replay["replayed"], true, "{replay}");
+    assert_eq!(replay["docked"], true, "the same edge is already satisfied: {replay}");
+    assert_eq!(wire.columns().len(), 2, "same-edge replay must not create a column");
+    assert_eq!(wire.columns()[0]["dock"]["edge"], "left");
+    assert_eq!(wire.columns()[0]["dock"]["mode"], "overlay");
+}
+
+#[test]
 fn replayed_conversation_tab_recovers_dock_after_creation_before_move() {
     let (mut wire, panes) = Wire::with_columns(1);
     let created = wire.ok(json!({

@@ -493,7 +493,7 @@ fn dock_existing_tab(
             .iter()
             .find(|column| column.root.contains(pane))
             .and_then(|column| column.dock)
-            == Some(dock)
+            .is_some_and(|current| current.edge == dock.edge)
     });
     already_docked || dock_new_tab(mux, actor, surface, dock, width)
 }
