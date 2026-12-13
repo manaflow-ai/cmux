@@ -3138,6 +3138,9 @@ def verify_theme(sock: str, mode: str) -> None:
     settings.get answers an error says nothing here: theme_frames_differ still checks its pixels."""
     got = rpc(sock, "settings.get", {"path": "appearance.theme"}, timeout=10)
     if not isinstance(got, dict) or "error" in got or "value" not in got:
+        # Said in the log, so a reply shape this misses shows (router-review F2 on #82299).
+        log(f"theme {mode}: read-back skipped, settings.get appearance.theme answered {str(got)[:200]}; "
+            "the light/dark pixel check still runs")
         return
     if got["value"] != THEMES[mode]:
         raise LookError(f"theme-not-applied: settings.set appearance.theme {THEMES[mode]!r} for {mode} answered ok, "
