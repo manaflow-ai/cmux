@@ -148,8 +148,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: reload-build
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   resolve-ref:
     uses: ./.github/workflows/resolve-dispatch-ref.yml

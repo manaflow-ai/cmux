@@ -13,6 +13,8 @@ pub(super) enum Transport {
         provisioner: bool,
         /// What a take-over needs to capture this connection (`conn_capture.rs`).
         movable: Option<Arc<Movable>>,
+        /// Replies on this stream pass through the take-over replay filter.
+        filtered: bool,
     },
     /// A paired phone's daemon lane on the unix socket (`phone_lane.rs`): served by the phone's
     /// own pairing record as `served` read it, and only while the store still says so

@@ -37,11 +37,11 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (inputs.check == '' || inputs.check == 'acpmux') && (inputs.only == '' || inputs.only == 'check') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: swift-acpmux-protocol
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   check:
     name: Swift acpmux calls are in the protocol

@@ -178,15 +178,25 @@ export function watchDockMotion(
   };
   const asksFolding = () => dock.querySelector(":scope > .acpmux-asks-stack [data-fold-clip]") !== null;
   let waited = 0;
+  /// Growth events heard, so a wait for one knows whether it came.
+  let growths = 0;
+  /// A growth whose field still moves; a landed one (its room still deferred) claims no new edit.
+  const growthMoving = () => !!growth && growth.field.isConnected && growth.field.getAnimations().length > 0;
   const resized = () => {
     // An edit's growth is still to start: its event takes this change, on the field's curve. One no
-    // growth claims by the next frame is taken then.
-    if (!growth && growthPendingIn(dock)) {
-      if (!waited)
+    // growth claims by the next frame is taken then. A growth that already landed (its room waiting
+    // for the idle lane) is not this edit's: taken here, the room read the field at its new line's
+    // height, the rows glided there, and the growth's event then rode them up by the same line again,
+    // a line over the composer until a later glide brought them back (the transcript bounce under
+    // load; Leo, 2026-12-12: "the transcript keeps bouncing... esp at high load").
+    if (growthPendingIn(dock) && !growthMoving()) {
+      if (!waited) {
+        const heard = growths;
         waited = requestAnimationFrame(() => {
           waited = 0;
-          if (!growth) resized();
+          if (growths === heard) resized();
         });
+      }
       return;
     }
     const rows = thread();
@@ -208,7 +218,13 @@ export function watchDockMotion(
         return;
       }
     }
-    takeRoom();
+    // The field changed height with no motion of its own while its room waited (an edit whose growth
+    // played no motion): the rows move with it in the same frame, as the field did, not on a glide.
+    const snapped =
+      deferred && growth && !own && !growthMoving() && growth.field.isConnected
+        ? Math.abs(growth.to - growth.field.getBoundingClientRect().height)
+        : 0;
+    takeRoom(snapped);
     if (!rows || growth || own || asksFolding()) return measure(toGrow());
     const top = drawnAt(rows);
     const before = top();
@@ -254,7 +270,9 @@ export function watchDockMotion(
   /// The room takes the field's height now, in one render: the rows' rise is dropped in the same task, so
   /// the frame draws them where the rise left them. A growth still moving goes on on its own curve from
   /// where the rows are drawn (as an undeferred growth plays).
-  function takeRoom() {
+  /// `snapped`: px the field moved with no motion since its growth landed; a move of the rows by just
+  /// that much is drawn at once, with the field.
+  function takeRoom(snapped = 0) {
     const growing = deferred;
     if (!growing) return;
     deferred = undefined;
@@ -293,6 +311,7 @@ export function watchDockMotion(
     }
     // Landed: the rise drew the rows where the room puts them, so this moves nothing; a stack that read
     // otherwise (a row that came meanwhile) glides the rest on the fold's clock.
+    if (snapped >= 0.5 && Math.abs(Math.abs(delta) - snapped) < 1) return;
     playRoomGiven(rows, -delta);
   }
   /// Whether the room this growth makes moves the rows up by exactly `rise` px, so the rows can ride
@@ -317,6 +336,7 @@ export function watchDockMotion(
     // A send cleared the prompt: nothing here claims its shrink, so the field lands at once, and the
     // lines it gives back stay under the rows for the prompt's row (listStackRoom.ts `cleared`).
     if (detail.outside) return;
+    growths++;
     growth = { field: target, to: detail.to };
     // After the edit's own task (the editor's update, the composer's render), before the frame.
     queueMicrotask(() => {
@@ -343,9 +363,12 @@ export function watchDockMotion(
         return;
       }
       // Else as it always played: the room takes the end height now and the rows go home from where
-      // they are drawn.
-      takeRoom();
+      // they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same
+      // measure, with no rise replayed between (on the last growth's clock, under load it had ended and
+      // drew nothing, so the rows started a line off: a 8.6 px bounce on a shrink).
       const from = top();
+      if (held) takeRoom();
+      else deferred = undefined;
       rise?.cancel();
       rise = undefined;
       measure(toGrow());
