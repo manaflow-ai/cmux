@@ -142,7 +142,7 @@ async fn a_finish_with_the_owners_login_starts_the_moved_chats_agent_signed_in()
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().join("app");
     std::fs::create_dir_all(&cwd).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"claude": {"argv": ["python3", fake], "family": "claude"}},
         "defaultHarness": "claude"
@@ -215,7 +215,7 @@ async fn a_finish_rebinds_the_manifest_only_to_the_chats_own_folder() {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().join("app");
         std::fs::create_dir_all(&cwd).unwrap();
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+        let fake = crate::manifest_path("/tests/fake_agent.py");
         let mut cfg: Config = serde_json::from_value(json!({
             "harnesses": {"claude": {"argv": ["python3", fake], "family": "claude"}},
             "defaultHarness": "claude"
@@ -280,7 +280,7 @@ async fn a_finish_sets_an_offered_value_as_the_moved_chats_secret_only() {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().join("app");
     std::fs::create_dir_all(&cwd).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"claude": {"argv": ["python3", fake], "family": "claude"}},
         "defaultHarness": "claude"

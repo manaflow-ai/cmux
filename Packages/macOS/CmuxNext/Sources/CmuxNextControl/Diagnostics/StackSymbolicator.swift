@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Darwin
 import Foundation
 import MachO
@@ -27,6 +28,16 @@ public struct StackSymbolicator: Sendable {
     /// frames after the first resolve `address - 1`, the call itself. Each
     /// frame still reports its address, and offsets count from it.
     public func frames(for addresses: [UInt]) -> [HangFrame] {
+        frames(for: addresses, memo: nil)
+    }
+
+    /// ``frames(for:)``, taking each frame `memo` already resolved and keeping the ones it
+    /// resolves there. A hang sample repeats most of its frames: its ~100 threads park in the
+    /// same few runtime frames, and the next hang's sample repeats the last one's (a Mac
+    /// running 100% CPU, cmux#74402: 14,926 frames in 21 hang files, 950 of them distinct).
+    /// Every `dladdr` scans the image's symbols, so a recorder that resolved each one spent
+    /// half a core on its symbol queue while the host was already starved.
+    public func frames(for addresses: [UInt], memo: Memo?) -> [HangFrame] {
         let executable: UnsafeRawPointer? = UnsafeRawPointer(AppSymbolMap.codeImage)
         // Each image's function starts and UUID, read once per stack (images repeat within one stack).
         var startsByImage: [UInt: FunctionStarts?] = [:]
@@ -46,11 +57,56 @@ public struct StackSymbolicator: Sendable {
             return read
         }
         return addresses.enumerated().map { index, address in
+            let key = Memo.Key(address: address, returnAddress: index != 0)
+            if let known = memo?.frame(for: key) { return known }
             var frame = frame(index: index, address: address, executable: executable, functionStarts: functionStarts)
             if frame.imageOffset != nil, let header = UnsafeMutableRawPointer(bitPattern: address &- (frame.imageOffset ?? 0)) {
                 frame.imageUUID = uuid(header)
             }
+            memo?.keep(frame, for: key)
             return frame
+        }
+    }
+
+    /// Frames already resolved, by address (``frames(for:memo:)``), shared across stacks and
+    /// across calls. Bounded: past ``capacity`` it starts over. An image unloaded and another
+    /// loaded at its address would keep the old names; the hang recorder accepts that (the app
+    /// loads its images at launch and keeps them).
+    public final class Memo: Sendable {
+        struct Key: Hashable {
+            var address: UInt
+            /// Return addresses resolve `address - 1` (``frames(for:)``).
+            var returnAddress: Bool
+        }
+
+        private struct State {
+            var frames: [Key: HangFrame] = [:]
+            var resolved = 0
+        }
+
+        public let capacity: Int
+        private let state = Mutex(State())
+
+        public init(capacity: Int = 8_192) {
+            self.capacity = max(1, capacity)
+        }
+
+        /// Frames resolved through this memo, not taken from it (tests, measurement).
+        public var resolved: Int { state.withLock { $0.resolved } }
+
+        /// Frames held now.
+        public var count: Int { state.withLock { $0.frames.count } }
+
+        func frame(for key: Key) -> HangFrame? {
+            state.withLock { $0.frames[key] }
+        }
+
+        func keep(_ frame: HangFrame, for key: Key) {
+            state.withLock { state in
+                state.resolved += 1
+                if state.frames.count >= capacity { state.frames.removeAll(keepingCapacity: true) }
+                state.frames[key] = frame
+            }
         }
     }
 

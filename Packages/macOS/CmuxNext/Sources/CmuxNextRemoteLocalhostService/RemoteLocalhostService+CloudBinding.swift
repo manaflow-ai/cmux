@@ -46,13 +46,22 @@ extension RemoteLocalhostService {
                               isCloudMachine: (String) -> Bool) -> TabStripBadge {
         let fallback = badge(for: tab, url: url, engine: engine, known: known)
         let daemon = known?.daemon ?? machines.daemon(forTab: tab)
-        let cloudID = boundMachine(ofTab: tab.id).flatMap { isCloudMachine($0) ? $0 : nil }
+        let cloudID = boundMachine(ofTab: tab.id).flatMap { isCloudMachine($0) || isProxyMachine($0) ? $0 : nil }
             ?? (isCloudMachine(daemon.machineID) ? daemon.machineID : nil)
+        // A Cloud v2 machine that carries only its own ports (an older control plane or machine): a public page of
+        // its tab loads from this Mac, so that page does not wear the cloud mark.
+        if let cloudID, isProxyMachine(cloudID), !proxyMachineCarriesEveryHost(cloudID),
+           let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), LoopbackHost(url: url)?.isLoopback != true {
+            return fallback.map { .text(text: $0.text, help: $0.help) } ?? .none
+        }
         if let cloudID, case .machine(let name) = route(for: tab, engine: engine, url: url, known: known) {
             return .cloud(machineID: cloudID, help: fallback?.help ?? machineHelp(for: name))
         }
         return fallback.map { .text(text: $0.text, help: $0.help) } ?? .none
     }
+
+    /// Whether a tab strip `.text` badge says this Mac (its tab draws the Mac glyph, any other the computer, cmux#76980).
+    public static func badgeIsThisMac(_ text: String) -> Bool { text == RemoteLocalhostStrings.thisMac }
 
     /// Computes the omnibar loopback chip for tab `key`: nil for Cloud browser tabs (which show only the cloud icon in
     /// the tab strip, cmux#57249); SSH/remote Mac browser tabs keep their chip.
@@ -61,7 +70,7 @@ extension RemoteLocalhostService {
         guard let tab = tab(id: key) else { return nil }
         let kind: BrowserEngineKind = engine ?? (tab.browserEngine == "cef" ? .cef : .webkit)
         let target = boundMachine(ofTab: key) ?? fallbackMachineID
-        if let target, isCloudMachine(target), case .machine = route(for: tab, engine: kind, url: url) { return nil }
+        if let target, isCloudMachine(target) || isProxyMachine(target), case .machine = route(for: tab, engine: kind, url: url) { return nil }
         return badge(for: tab, url: url, engine: kind)
     }
 }

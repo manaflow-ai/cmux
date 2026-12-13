@@ -213,6 +213,20 @@ impl AgentPort for PlacedPort {
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         self.port(session).events(session, after)
     }
+    fn daemon(&self) -> Option<String> {
+        self.home.daemon()
+    }
+    fn session_on(&self, daemon: &str, id: &str) -> Result<Option<SessionSummary>, String> {
+        self.home.session_on(daemon, id)
+    }
+    fn events_on(
+        &self,
+        daemon: &str,
+        session: &str,
+        after: u64,
+    ) -> Result<Vec<AcpmuxEvent>, String> {
+        self.home.events_on(daemon, session, after)
+    }
     fn end_session(&self, session: &str) -> Result<(), String> {
         self.port(session).end_session(session)
     }
@@ -248,6 +262,9 @@ impl AgentPort for PlacedPort {
     }
     fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
         self.home.offered_models(harness)
+    }
+    fn default_model(&self, harness: &str) -> Option<String> {
+        self.home.default_model(harness)
     }
     fn harness_catalog(&self) -> Result<Value, String> {
         self.home.harness_catalog()

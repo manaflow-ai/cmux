@@ -240,7 +240,7 @@ fn replay_transcripts() {
     println!(
         "replay: sessions {sessions}, cold wakes >= {DEFAULT_MIN_TOKENS} {cold} writing {cold_written}; \
          the timer fires before {caught} of them (writing {caught_written}, mean context {})",
-        if caught > 0 { caught_context / caught } else { 0 }
+        caught_context.checked_div(caught).unwrap_or(0)
     );
 }
 

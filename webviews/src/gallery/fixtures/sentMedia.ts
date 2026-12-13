@@ -13,8 +13,8 @@ import type { Play } from "../play";
 
 /// Whether the page draws in attachment view `view` (agentPane.attachmentView) yet: set before the
 /// scene's first paint, the reader's own view again when it unmounts. A prompt's placed attachments
-/// draw in its text only in the Inline view; the default view, Attachments at Top (#55723), draws
-/// every attachment in the band above the bubble, where "placed" means nothing. Render the scene
+/// draw in its text in the Inline view (the default); Attachments at Top (`strip`) draws every
+/// attachment in the band above the bubble, where "placed" means nothing. Render the scene
 /// once this is true, so its first frame is already in `view`.
 export function useAttachmentView(view: AttachmentView | undefined): boolean {
   const [ready, setReady] = useState(view === undefined);

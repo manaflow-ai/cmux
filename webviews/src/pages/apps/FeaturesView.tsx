@@ -1,6 +1,6 @@
 // The App Store's Features tab (Leo, 2026-10-21: "have that app store area as a sort of way to, like,
 // toggle things on and off ... instead of having it be so-called experimental"). Every built-in
-// feature cmux ships (backgrounds, the Chief pet, Now Playing, every Lab and Experiment) as a switch.
+// feature cmux ships (backgrounds, Chief Channels, Now Playing, every Lab and Experiment) as a switch.
 // A switch is its existing setting, read and written by the daemon (cmux-tui server/app_features.rs):
 // this view only draws the list it returns, so Settings, the CLI and this tab always agree.
 import { useEffect, useMemo } from "react";

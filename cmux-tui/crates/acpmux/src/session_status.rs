@@ -16,16 +16,19 @@ use crate::claude_auth::{self, Found};
 /// and `~/.claude.json` can be megabytes.
 const FRESH: Duration = Duration::from_secs(30);
 
-/// What a read was made from, so a new spawn (another route, profile or folder) reads again.
-#[derive(Clone, PartialEq)]
+/// What a read was made from, so a new spawn (another route, profile or folder) reads again,
+/// while sessions sharing identical inputs reuse one cached entry across opens.
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Inputs {
     env: BTreeMap<String, String>,
     route: Option<String>,
+    routed: bool,
     cwd: PathBuf,
     argv: Vec<String>,
+    profile_mask: u64,
 }
 
-type Cached = HashMap<String, (Instant, Inputs, StatusFacts)>;
+type Cached = HashMap<Inputs, (Instant, StatusFacts)>;
 static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
 
 /// The card's rows for one chat.
@@ -180,16 +183,23 @@ pub fn facts(
     in_profile: impl Fn(&str) -> bool,
 ) -> Option<StatusFacts> {
     let spawned = claude_auth::spawned(session_id)?;
+    let mut profile_mask = 0u64;
+    for (i, key) in claude_auth::CREDENTIAL_KEY_NAMES.iter().enumerate() {
+        if in_profile(key) {
+            profile_mask |= 1u64 << i;
+        }
+    }
     let inputs = Inputs {
         env: spawned.env.clone(),
         route: spawned.route.clone(),
+        routed: spawned.routed,
         cwd: cwd.to_owned(),
         argv: argv.to_vec(),
+        profile_mask,
     };
     {
         let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((at, was, facts)) = cache.as_ref().and_then(|c| c.get(session_id))
-            && *was == inputs
+        if let Some((at, facts)) = cache.as_ref().and_then(|c| c.get(&inputs))
             && at.elapsed() < FRESH
         {
             return Some(facts.clone());
@@ -202,8 +212,8 @@ pub fn facts(
     let facts = if multi_thread { tokio::task::block_in_place(work) } else { work() };
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let cache = cache.get_or_insert_with(HashMap::new);
-    cache.retain(|_, (at, _, _)| at.elapsed() < FRESH);
-    cache.insert(session_id.to_owned(), (Instant::now(), inputs, facts.clone()));
+    cache.retain(|_, (at, _)| at.elapsed() < FRESH);
+    cache.insert(inputs, (Instant::now(), facts.clone()));
     Some(facts)
 }
 

@@ -1,7 +1,7 @@
 // A compaction of the chat's context, noted where it happened (acpmux `compaction`): "Compacting
 // the conversation…" while it runs, then how it ended: how much context it left, or why it
 // failed. One whose turn ended before its end was heard says only that it ended: Claude Code never
-// said it failed, and it often finished (Leo, 2026-10-21: "what the hell is this compaction fail?
+// said it failed, and it often finished (Leo, 2026-10-21: "what is this compaction fail?
 // But it literally succeeded"). One compaction is one note, however often Claude Code says it is
 // still compacting. A compaction subrouter ran to move the chat to another account says so. Drawn as a tool row, like a
 // background task's end (BackgroundTaskNote.tsx).

@@ -174,7 +174,9 @@ pub(super) fn apply(
 
 /// A page save of a comment that exists keeps its thread: the daemon's
 /// fields come from the stored comment, never from the page. An edited
-/// message is the agent's to read again, so `sentIn` goes.
+/// message is the agent's to read again, so `sentIn` goes, and so does its
+/// chase: what was sent is not what the thread says now, and only a new send
+/// of it (by whoever sends it) chases it again.
 pub(super) fn keep_thread(stored: Option<&Map<String, Value>>, comment: &mut Map<String, Value>) {
     for field in THREAD_FIELDS.iter().chain(super::chase::FIELDS.iter()) {
         comment.remove(*field);
@@ -187,6 +189,9 @@ pub(super) fn keep_thread(stored: Option<&Map<String, Value>>, comment: &mut Map
     }
     if stored.get("message") != comment.get("message") {
         comment.remove("sentIn");
+        for field in super::chase::FIELDS {
+            comment.remove(field);
+        }
     }
 }
 

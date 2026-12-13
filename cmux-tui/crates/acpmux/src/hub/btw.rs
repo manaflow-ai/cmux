@@ -386,11 +386,14 @@ impl Hub {
                     preset: if target_harness.is_some() { None } else { meta.preset.clone() },
                     name: Some(name.clone()),
                     suffix_taken_name: false,
+                    // A /btw side chat is started by the agent, not opened in the app for the person (#74192).
+                    opened_for_person: false,
                     cwd: Some(meta.cwd.clone()),
                     policy: Some(side_policy(self.btw_chat_policy(session).await, inline)),
                     model: model.clone(),
                     effort: None,
                     adopt: None,
+                    adopt_shown: None,
                     remote: meta.remote_origin,
                     vm_boundary: meta.vm_boundary,
                     // The answer of the Mac that started its chat (`cmux_tools_answer.rs`).
@@ -399,6 +402,8 @@ impl Hub {
                     workspace_id: meta.workspace_id.clone(),
                     // Never the start mode (it may be full access): read-only is set below.
                     keep_harness_mode: true,
+                    // It never spawns in a start mode either.
+                    start_mode_ask: None,
                     starter: None,
                     route: None,
                     subsession: None,
