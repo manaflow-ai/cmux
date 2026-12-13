@@ -794,10 +794,10 @@ terminput-crossterm = { path = "vendor/terminput-crossterm" }
 smoltcp = { path = "vendor/smoltcp" }
 
 # Thin LTO with 16 codegen units is the release default. Every NEXT nightly
-# waits on this build, so its time is merge-to-feed time. The measured acpmux
-# release build fell from 867 s at one unit to 288 s at 16 units, while the
-# runtime turn overhead stayed within measurement spread; the package overrides
-# below keep one unit for crates where that tradeoff is still worthwhile.
+# waits on this build, so its time is merge-to-feed time. The explicit acpmux
+# sweep fell from 867 s at one unit to 288 s at 16 units, while the runtime
+# turn overhead stayed within measurement spread; the package overrides below
+# keep one unit for crates where that tradeoff is still worthwhile.
 # Built natively on one fleet Mac (aarch64-apple-darwin), thin took 653 s
 # against fat's 871 s (-25%); the stripped binary grew 116.5 -> 133.3 MB
 # (xz 34.61 -> 36.28 MB) and CLI p50 went ~4.93 -> ~5.20 ms. #27830 measured

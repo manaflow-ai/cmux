@@ -3,7 +3,8 @@
 # build profile NAME (cmux-tui-build-package.yml's release_profile input, from
 # scripts/cmux-next/cmux-tui-build-profiles.json):
 #
-#   release  nothing: cmux-tui/Cargo.toml's [profile.release] as written.
+#   release  nothing: cmux-tui/Cargo.toml's [profile.release] as written (16
+#            units by default; the heavy-package overrides remain one unit).
 #   nightly  16 codegen units for the four giant crates (acpmux, cmux-tui-core, cmux-tui-lib, cmux-tui).
 #            Thin LTO, the opt-levels, the features and the code stay; only how rustc splits the giants.
 #

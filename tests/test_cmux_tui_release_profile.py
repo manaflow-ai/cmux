@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cmux-tui release builds use thin LTO and one codegen unit.
+"""cmux-tui release builds use thin LTO and 16 codegen units by default.
 
 Every cmux-tui tree build compiles this profile, and NEXT nightly waits on the
 tree. Leo chose thin over fat on 2026-11-14 ("yes"): on one fleet Mac the
@@ -49,7 +49,7 @@ class CmuxTuiReleaseProfileTest(unittest.TestCase):
 
     def test_release_profile_uses_thin_lto(self):
         self.assertEqual(self.release.get("lto"), "thin")
-        self.assertEqual(self.release.get("codegen-units"), 1)
+        self.assertEqual(self.release.get("codegen-units"), 16)
 
     def test_heavy_crates_get_one_codegen_unit(self):
         packages = self.release.get("package", {})
