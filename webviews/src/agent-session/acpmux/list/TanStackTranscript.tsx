@@ -24,7 +24,8 @@ import {
   playTurnEnd,
   settleTurnEnd,
 } from "../conversation/turnEndFold";
-import { BeforeCommit, type TurnRows } from "./useListFolds";
+import { BeforeCommit } from "./BeforeCommit";
+import type { TurnRows } from "./useListFolds";
 import { type VirtualItem } from "@tanstack/react-virtual";
 import { experimentArm } from "../../../experiments/experiment";
 import { followShownScrollerFade, SHOWN_INK_PROPERTIES } from "../../../scrollers";
@@ -42,8 +43,9 @@ import { chatColumnOf, useChatSizing } from "../chatWidth";
 import { useComposerSettings } from "../composerSettings";
 import { turnOpener } from "../conversation/bareReferences";
 import { cssTimeMs } from "../conversation/fold";
-import { ANCHORED_COLLAPSE_EVENT, atFoldBottom } from "../conversation/foldAnchor";
+import { ANCHORED_COLLAPSE_EVENT, atFoldBottom, foldToggleAt, opensBody } from "../conversation/foldAnchor";
 import { installGutterSelect } from "../conversation/gutterSelect";
+import { isRegroupHold } from "../conversation/keepOpenedLineModel";
 import { keptPrefix } from "../conversation/prefixFlatMap";
 import { endOffscreenMotion } from "../conversation/offscreenMotion";
 import { stopReadingAloud } from "../conversation/readAloud";
@@ -53,6 +55,7 @@ import { noteSendFromLatest } from "../conversation/sendMorph";
 import { thumbMotion } from "../conversation/thumbMotion.experiment";
 import { LIVE_THINKING } from "../conversation/turns";
 import { PIN_LIVE_ATTR } from "../conversation/pinnedLiveLine";
+import { deliberateClick } from "../conversation/useAnchoredCollapse";
 import { useBesideStack } from "../conversation/useBesideStack";
 import { attachUserScrollIntent, userScrollIntent } from "../conversation/userScroll";
 import { useRowRepositories } from "../conversation/useRowRepositories";
@@ -1194,6 +1197,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     activeGlideRef.current = false;
     setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
     virtualApi.cancelScroll();
+    virtualApi.disableEndAnchor();
     updateFollowing(false, true);
     const el = scroller.current;
     if (el && rowsRef.current.length > 0 && performance.now() >= resizingUntilRef.current) {
@@ -1218,11 +1222,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         event.preventDefault();
         return;
       }
-      if (typeof opening !== "boolean" || !followingRef.current || pendingScrollRef.current) return;
-      // Release follow before an open is measured, so the hold and the bottom pin never compete.
+      if (typeof opening !== "boolean" || pendingScrollRef.current) return;
       if (opening) {
+        if (!followingRef.current) return;
+        // Release follow before an open is measured, so the hold and the bottom pin never compete.
+        event.preventDefault();
         stopFollowing();
-      } else if (atFoldBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 2)) {
+      } else if (followingRef.current && atFoldBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 2)) {
         // A close at the bottom lets the list pin the end. The header moves with the rows above it.
         event.preventDefault();
       }
@@ -1247,6 +1253,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const restTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const placeDueRef = useRef(false);
   const foldOpeningRef = useRef(false);
+  const disclosureOpenUntilRef = useRef(0);
 
   // Older history ask state machine (shared with AnchoredList: after-paint, velocity lookahead,
   // once-per-page key deduplication, 500ms retry, wheel-up-at-top retry).
@@ -1302,6 +1309,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     readingAnchorRef.current = null;
     cancelResizeRestore();
     openAtSettleUntilRef.current = 0;
+    disclosureOpenUntilRef.current = 0;
     readerActedRef.current = false;
     appliedOpenAtRef.current = null;
     recentWritesRef.current.length = 0;
@@ -1754,6 +1762,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     (options: { focused: boolean; behavior?: ScrollBehavior; isSend?: boolean }) => {
       const { focused, behavior, isSend = false } = options;
       const el = scroller.current;
+      disclosureOpenUntilRef.current = 0;
       glideTokenRef.current += 1;
       stopListGlide();
       clearClampRetry();
@@ -2154,6 +2163,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const maybeReengageAtBottom = useCallback(() => {
     const el = scroller.current;
     if (!el || followingRef.current || canLoadNewer || hasSelectionInside(el)) return;
+    if (performance.now() < disclosureOpenUntilRef.current) return;
     const viewH = el.clientHeight > 0 ? el.clientHeight : box.height;
     const maxTop = Math.max(0, Math.max(el.scrollHeight, placedLayoutRef.current.totalHeight) - viewH);
     const rawBelow = maxTop - el.scrollTop;
@@ -2171,6 +2181,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     checkOlder,
     maybeFetchNewer,
     maybeReengageAtBottom,
+    writeProgrammaticScrollTop,
   });
   useLayoutEffect(() => {
     inputHandlersRef.current = {
@@ -2180,6 +2191,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       checkOlder,
       maybeFetchNewer,
       maybeReengageAtBottom,
+      writeProgrammaticScrollTop,
     };
   });
 
@@ -2285,8 +2297,67 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       event.preventDefault();
       inputHandlersRef.current.jumpToLatest(false);
     };
+    let pressedToggleAt: { x: number; y: number } | undefined;
+    let clickedToggle: HTMLElement | undefined;
+    let stoppedFollowForToggle: HTMLElement | undefined;
+    const onDisclosurePointerDown = (event: PointerEvent) => {
+      const toggle = event.button === 0 ? foldToggleAt(event.target, el) : undefined;
+      pressedToggleAt = toggle ? { x: event.clientX, y: event.clientY } : undefined;
+    };
+    const onDisclosureClick = (event: MouseEvent) => {
+      const toggle = foldToggleAt(event.target, el);
+      const at = pressedToggleAt;
+      pressedToggleAt = undefined;
+      if (!toggle || !deliberateClick(event, toggle, at)) return;
+      clickedToggle = toggle;
+      if (opensBody(toggle) && followingRef.current) {
+        stoppedFollowForToggle = toggle;
+        disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
+        inputHandlersRef.current.stopFollowing();
+      }
+      setTimeout(() => {
+        if (clickedToggle === toggle) clickedToggle = undefined;
+        if (stoppedFollowForToggle === toggle) stoppedFollowForToggle = undefined;
+      });
+    };
+    const onAnchoredCollapse = (event: Event) => {
+      const header = event.target as HTMLElement | null;
+      if (!header || typeof header.closest !== "function" || !el.contains(header)) return;
+      const row = header.closest<HTMLElement>(".acpmux-row");
+      if (!row) return;
+      const detail = (event as CustomEvent<unknown>).detail;
+      if (isRegroupHold(detail)) {
+        event.preventDefault();
+        if (!followingRef.current) {
+          const moved = header.getBoundingClientRect().top - detail.top;
+          if (Math.abs(moved) >= 0.5) {
+            const nextTop = Math.max(olderRoomRef.current, el.scrollTop + moved);
+            const landed = inputHandlersRef.current.writeProgrammaticScrollTop(el, nextTop, "anchor");
+            virtualApi.syncOffset(landed);
+            minimapPlaced.current?.(landed);
+          }
+        }
+        return;
+      }
+      const sameClick = Boolean(clickedToggle && clickedToggle.closest(".acpmux-row") === row);
+      const toggle = sameClick ? clickedToggle! : header;
+      const opening = typeof detail === "boolean" ? detail : opensBody(toggle);
+      const wasFollowingOnClick = Boolean(sameClick && stoppedFollowForToggle === clickedToggle);
+      // Only suppress useAnchoredCollapse's fallback rAF anchor when opening while following
+      // (so it does not fight TanStack Virtual while growing at the followed bottom or mid-turn);
+      // unfollowed openings and ordinary closes keep their existing fallback anchor, and bottom
+      // closes while following are already handled by holdDisclosure above.
+      if (opening && (followingRef.current || wasFollowingOnClick)) {
+        event.preventDefault();
+        disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
+        if (followingRef.current) inputHandlersRef.current.stopFollowing();
+      }
+    };
     el.addEventListener("wheel", onNativeWheel, { passive: true });
     el.addEventListener("pointerdown", onPointerDown, { passive: true });
+    el.addEventListener("pointerdown", onDisclosurePointerDown, { capture: true, passive: true });
+    el.addEventListener("click", onDisclosureClick, { capture: true });
+    el.addEventListener(ANCHORED_COLLAPSE_EVENT, onAnchoredCollapse);
     doc.addEventListener("pointerup", onPointerEnd, { passive: true });
     doc.addEventListener("pointercancel", onPointerEnd, { passive: true });
     doc.addEventListener("lostpointercapture", onPointerEnd, { passive: true });
@@ -2296,6 +2367,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     return () => {
       el.removeEventListener("wheel", onNativeWheel);
       el.removeEventListener("pointerdown", onPointerDown);
+      el.removeEventListener("pointerdown", onDisclosurePointerDown, { capture: true });
+      el.removeEventListener("click", onDisclosureClick, { capture: true });
+      el.removeEventListener(ANCHORED_COLLAPSE_EVENT, onAnchoredCollapse);
       doc.removeEventListener("pointerup", onPointerEnd);
       doc.removeEventListener("pointercancel", onPointerEnd);
       doc.removeEventListener("lostpointercapture", onPointerEnd);
@@ -2311,7 +2385,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       removeUserScrollIntent();
       if (wheelGlideRef.current === glide) wheelGlideRef.current = undefined;
     };
-  }, [adapter, olderAsk, reservePlanner]);
+  }, [adapter, olderAsk, reservePlanner, virtualApi]);
 
   useEffect(() => () => gutterReleaseRef.current?.(), [sessionId]);
   useEffect(() => () => stopReadingAloud(), [sessionId]);
@@ -2343,6 +2417,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const idx = rowIndexOf(rowsRef.current, rowId);
       if (idx === undefined) return false;
       const el = scroller.current;
+      disclosureOpenUntilRef.current = 0;
       glideTokenRef.current += 1;
       stopListGlide();
       cancelResizeRestore();
@@ -2760,7 +2835,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const current = rowsRef.current;
       const index = rowIndexOf(current, id);
       const open = (index === undefined ? undefined : current[index]?.foldOpen) ?? expanded.has(id);
-      if (!open && followingRef.current && !pendingScrollRef.current) stopFollowing();
+      if (!open) {
+        disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
+        if (followingRef.current && !pendingScrollRef.current) stopFollowing();
+      }
       runDisclosure(id, () => onToggleActivity?.(id));
     },
     [expanded, stopFollowing, runDisclosure, onToggleActivity],
