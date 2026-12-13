@@ -445,6 +445,12 @@ class RcTestLanePublishesNothing(RcDryRunPublishesNothing):
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcVersionLookingTestLanePublishesNothing(RcDryRunPublishesNothing):
+    """A non-semver rc/v* lane is still a dry test lane, not a publishing RC branch."""
+    REF = "refs/heads/rc/vtest"
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
 class RcVersionBranchStillPublishes(unittest.TestCase):
     def test_rc_version_branches_publish_the_rc_channel(self) -> None:
         for ref in ("refs/heads/rc/v2.0.1", "refs/heads/rc/v2.1.0-beta.1"):
