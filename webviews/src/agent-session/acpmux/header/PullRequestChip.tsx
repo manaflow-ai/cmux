@@ -14,7 +14,7 @@ import { pullRequestStatus, usePullRequestOps, type PullRequestOps } from "./pul
 import { FinishBurst } from "../finish/FinishBurst";
 import { usePullRequestFinish } from "../finish/finishMoments";
 import { PullRequestActions } from "./PullRequestActions";
-import { nativeRowPopupAnchor, useNativeRowPopupClose } from "./NativeRowPopups";
+import { nativeRowPopupAnchor, useNativeRowPopupClose } from "./useNativeRowPopup";
 import type { NativeRowPopupRequest } from "./nativeRowPopup";
 
 const BADGES: Record<string, StringKey> = {
