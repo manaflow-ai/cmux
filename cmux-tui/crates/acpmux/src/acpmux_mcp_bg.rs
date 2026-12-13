@@ -38,19 +38,19 @@ use std::sync::Arc;
 pub(super) const TOOLS: [&str; 5] = ["bg_start", "bg_list", "bg_output", "bg_stop", "run_wait"];
 
 pub(super) fn tools() -> Vec<Value> {
-    let id = json!({"type": "string", "description": "The task id bg_start or bg_list gave."});
+    let id = json!({"type": "string", "description": "A task id (bg-...) from bg_start."});
     let description =
         json!({"type": "string", "description": "A few words on this call; titles it."});
     vec![
-        json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not the command you sent (bg_list and bg_output read it back). Read it with bg_output.",
+        json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not your command (bg_list reads it back). Read it with bg_output.",
             "inputSchema": {"type": "object", "properties": {
-                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh). For file, PID or time conditions, use a bounded wait (wait_for if installed, otherwise cmux-gh wait). Use run_wait for task completion or GitHub checks."},
+                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh). To wait on a file, PID or time, use wait_for (else cmux-gh wait); on a task or checks, run_wait."},
                 "cwd": {"type": "string", "description": "Working directory (default: chat folder)."},
-                "description": {"type": "string", "description": "Short task title for listings, output and completion."},
+                "description": {"type": "string", "description": "Short task title for listings and its end."},
                 "notify": {"type": "boolean", "description": "Send exit status and last lines when it ends (default true); a running turn reads it at its next tool step."},
                 "class": {"type": "string", "enum": ["task", "filler"], "description": "filler: work nobody waits on (a cache warm, an index) runs only on idle CPU, where the host has CPU classes. Default task."}},
                 "required": ["command"]}}),
-        json!({"name": "bg_list", "description": "Your background tasks (a subagent sees its own), newest 30 first, one line each: id, state, exit code, age, command (cut); the last line says how many more and how to page. Others' tasks are counted, not listed, unless all.",
+        json!({"name": "bg_list", "description": "Your background tasks (a subagent sees its own), newest 30 first, one line each: id, state, exit code, age, command (cut); the last line says how to page. Others' tasks are counted, not listed, unless all.",
             "inputSchema": {"type": "object", "properties": {"description": description,
                 "all": {"type": "boolean", "description": "Every task of this chat, with who started it."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Default 30."},
@@ -66,11 +66,11 @@ pub(super) fn tools() -> Vec<Value> {
             "inputSchema": {"type": "object", "properties": {"id": id, "description": description,
                 "force_other_owner": {"type": "boolean", "description": "Another caller's task: only if its owner asked or is gone, never as cleanup."}},
                 "required": ["id"]}}),
-        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (one shared poller; needs gh); one message when done: passed, failed naming the jobs, or timed out after 1800 s. Returns a task id at once. With id (bg-...), waits for that task to end (default 600 s, max 1800 s), answering as bg_output.",
+        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (needs gh); one message when done: passed, failed naming the jobs, or timed out (1800 s). Returns a task id at once. With id (bg-...), waits for that task, answering as bg_output.",
             "inputSchema": {"type": "object", "properties": {
                 "repo": {"type": "string", "description": "OWNER/REPO."},
                 "id": {"type": "string", "description": "Instead of repo: a task id (bg-...)."},
-                "timeoutSeconds": {"type": "number", "minimum": 0, "description": "With id: seconds to wait (default 600, max 1800, 0 reads immediately)."},
+                "timeoutSeconds": {"type": "number", "minimum": 0, "description": "With id: seconds to wait (default 600, max 1800, 0 reads at once)."},
                 "run": {"type": "integer", "minimum": 1, "description": "The Actions run id to wait for."},
                 "pr": {"type": "integer", "minimum": 1, "description": "Instead of run: the PR whose checks to wait for."},
                 "sha": {"type": "string", "description": "With pr: the head the checks must be for; another head fails."},
@@ -226,6 +226,8 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
                     let elapsed = (started.elapsed(), running);
                     text = format!("{}\n{text}", bound.line(&task, elapsed));
                     structured.set("wait", bound.view(elapsed));
+                } else {
+                    text = format!("{}\n{text}", task_read_note(&task));
                 }
             }
             if let Some((given, stage)) = &dropped {
@@ -248,8 +250,21 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
             }
             ok(text, structured)
         }
-        Err(e) => refusal(e),
+        // A task run_wait could not read still names what it is and the tool that reads it, so
+        // the agent's next call is bg_output, not run_wait again with a repo.
+        Err(e) => match task_wait {
+            Some((task, _)) => error_result(format!("{}\n{e:#}", task_read_note(&task))),
+            None => refusal(e),
+        },
     }
+}
+
+/// What a `run_wait` given a background task says when it does not wait (no bound, or the read
+/// failed): run_wait waits for GitHub, and that task's end already comes as a message.
+fn task_read_note(task: &str) -> String {
+    format!(
+        "run_wait waits for a GitHub run or pull request (repo with run or pr); {task} is a background task, whose end comes to this chat as one message. As bg_output {{\"id\": \"{task}\"}} reads it:"
+    )
 }
 
 /// What a `bg_start` result says when its command may hide a failure (`bg_exit_masking`): it
@@ -270,8 +285,8 @@ fn bg_task_given_to_run_wait(name: &str, params: &Value) -> Option<String> {
         return None;
     }
     ["id", "task", "taskId", "task_id", "run"].iter().find_map(|k| {
-        let v = params.get(*k)?.as_str()?.trim();
-        v.starts_with("bg-").then(|| v.to_owned())
+        let v = crate::bg_hook::task_id_from_ref(params.get(*k)?.as_str()?);
+        v.starts_with("bg-").then_some(v)
     })
 }
 

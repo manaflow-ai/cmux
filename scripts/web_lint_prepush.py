@@ -1351,6 +1351,38 @@ def memory_cap(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgro
 HEAVY_POOL_DIR_ENV = "CMUX_HEAVY_POOL_DIR"
 
 
+# A host with no cgroup limit (macOS minis, where /proc/meminfo is absent too) had no pool and no memory bound:
+# heavy_slots() went by cores alone, so a 16 GiB Mac ran a lane's `vp lint` and `vp check` side by side, two
+# tsgolint at 6 GB each, and swap (on the same APFS container as the data volume) took free disk from 17 to 8 GiB in
+# 60 s, a 4-to-29 GiB swing. Outside CI such a host pools on its physical memory, one pool per host.
+HOST_POOL = "host"
+
+
+def host_memory_bytes() -> int | None:
+    """Physical memory in bytes, or None where sysconf can't say."""
+    try:
+        return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
+    except (ValueError, OSError, AttributeError):
+        return None
+
+
+def pool_caps() -> list[tuple[str, int]]:
+    """The limits a weighty check takes a slot of: memory_caps(), or outside CI with no cgroup limit, the host's
+    physical memory (HOST_POOL)."""
+    caps = memory_caps()
+    if caps or in_ci():
+        return caps
+    memory = host_memory_bytes()
+    return [(HOST_POOL, memory)] if memory else []
+
+
+def pool_directory(where: str) -> Path:
+    """The slot files of WHERE's pool. The host pool is under /tmp, never TMPDIR: each lane on a Mac has its own
+    TMPDIR, and a pool under it bounds that lane alone."""
+    base = os.environ.get(HEAVY_POOL_DIR_ENV) or ("/tmp" if where == HOST_POOL else tempfile.gettempdir())
+    return Path(base) / f"cmux-heavy-pool-{os.getuid()}" / hashlib.sha1(where.encode()).hexdigest()[:16]
+
+
 def pool_slots(limit_bytes: int) -> int:
     """How many weighty checks run at once under a cgroup limit of LIMIT_BYTES, across every process: one per
     HEAVY_PEAK_GIB of the limit and one per two cores, at least one."""
@@ -1362,7 +1394,7 @@ def heavy_pool_slot(what: str = "", cap: tuple[str, int] | None | bool = True, p
     """Hold one slot (pool_slots()) of every cgroup limit over this process (memory_caps(), outermost first, so two
     holders never wait on each other in opposite orders) for the with-block; CAP names one limit instead, None none.
     With no limit there is no pool and it holds nothing."""
-    caps = memory_caps() if cap is True else [cap] if cap else []
+    caps = pool_caps() if cap is True else [cap] if cap else []
     with contextlib.ExitStack() as stack:
         for one in caps:
             stack.enter_context(one_pool_slot(what, one, poll))
@@ -1375,8 +1407,7 @@ def one_pool_slot(what: str, cap: tuple[str, int], poll: float):
     however it exits. Says once when it waits."""
     where, limit = cap
     slots = pool_slots(limit)
-    directory = (Path(os.environ.get(HEAVY_POOL_DIR_ENV) or tempfile.gettempdir())
-                 / f"cmux-heavy-pool-{os.getuid()}" / hashlib.sha1(where.encode()).hexdigest()[:16])
+    directory = pool_directory(where)
     directory.mkdir(parents=True, exist_ok=True)
     said = False
     while True:
@@ -1612,7 +1643,7 @@ def ensure_deps(repo: Path, directory: str, force: bool = False) -> Result | Non
     if command is None:
         return None
     if shutil.which(command[0]) is None:  # a relative PATH entry (node_modules/.bin/bun) is a real bun
-        return Result(directory, "bun install", 127, "bun is not on PATH; install bun 1.4 to run the web lint.", 0)
+        return Result(directory, "bun install", 127, f"{NO_BUN}; install bun 1.4 to run the web lint.", 0)
     started = time.monotonic()
     with phase(f"{directory}: bun install"):
         result = run_leaving_no_lockfile(command, repo / directory)
@@ -1678,12 +1709,15 @@ def setup_steps(repo: Path, plan: Plan, state: TreeState | None = None) -> list[
         stale = package is not None and any(state.installed(directory, build) != digests[build]
                                             for build in package.builds)
         command = deps_command(repo, directory, force=stale, state=state)
-        if command:
+        if command and shutil.which(command[0]) is None:  # ensure_deps() refuses it and the run stops after setup
+            steps.append((directory, f"{NO_BUN}: refused, no check runs"))
+        elif command:
             steps.append((directory, command))
     return steps
 
 
 NO_BUILD_TOOL = "neither npm nor bun is on PATH"
+NO_BUN = "bun is not on PATH"
 
 
 def ensure_build(repo: Path, build: LocalBuild, dependents: list[str]) -> tuple[str | None, Result | None]:
@@ -1853,7 +1887,7 @@ def plan_steps(repo: Path, plan: Plan, fix: bool, cache: bool, heavy: bool, mode
         setup = setup_steps(repo, plan, state)
     else:
         plan, setup = light_plan(repo, plan, mode, state.has_modules), []
-    if any(isinstance(step[1], str) for step in setup):  # a build that can't run stops the run (ensure_build)
+    if any(isinstance(step[1], str) for step in setup):  # a refused build or install stops the run before checks
         return plan, setup, [], []
     fixes = check_jobs(repo, plan, "check:fix", True, cache, heavy, mode, read) if fix else []
     return plan, setup, fixes, check_jobs(repo, plan, "check", False, cache, heavy, mode, read)
@@ -1931,6 +1965,10 @@ def heavy_slots(free_gib: float | None = None) -> int:
     never makes it fail."""
     slots = max(1, usable_cores() // 2)
     free = available_gib() if free_gib is None else free_gib
+    if free is None and not in_ci():
+        # macOS: no /proc/meminfo. Bound by physical memory instead of not at all (HOST_POOL).
+        memory = host_memory_bytes()
+        free = memory / 1024 ** 3 if memory else None
     if free is not None:
         slots = min(slots, max(1, int(free // HEAVY_PEAK_GIB)))
     return slots

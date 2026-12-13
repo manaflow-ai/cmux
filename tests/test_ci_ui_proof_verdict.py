@@ -74,8 +74,9 @@ def png(w: int, h: int, pixel=lambda x, y: (10, 20, 30), alpha: bool = False, fi
 def record(suite="gui-flows", verdict="pass", diffed=True, captures=4, head=HEAD) -> dict:
     return {"kind": proof_record.KIND, "version": 1, "suite": suite, "repo": "o/r", "pr": 7, "head_sha": head,
             "selection": {"flows": []}, "runs": [{"name": "look", "result": "pass" if verdict == "pass" else "fail"}],
-            "captures": [{"name": f"after/{i}.png", "verdict": "same"} for i in range(captures)],
-            "visual": {"screens": captures, "baselined": 2, "changed": 1, "video": True, "diffed": diffed},
+            "captures": [{"name": f"after/{i}.png", "verdict": "changed" if diffed else "new"} for i in range(captures)],
+            "visual": {"screens": captures, "baselined": captures if diffed else 0, "changed": captures if diffed else 0,
+                       "video": True, "diffed": diffed},
             "verdict": verdict, "timing": {"push_to_proof_s": 240}, "tool": "t"}
 
 
@@ -212,16 +213,20 @@ class PixelDiffTest(unittest.TestCase):
         self.assertEqual(u.diff_ratio(png(4, 4), png(4, 4, lambda x, y: (13, 22, 33))), 0.0)
 
 
+def write_changed_frames(out: Path) -> None:
+    """Both themes show the change and each pair shows the theme switch."""
+    for stage, light, dark in (("before", 220, 20), ("after", 255, 55)):
+        (out / stage).mkdir()
+        for mode, shade in (("light", light), ("dark", dark)):
+            (out / stage / f"{mode}.png").write_bytes(png(8, 8, lambda x, y: (shade,) * 3))
+
+
 class RecordTest(unittest.TestCase):
     def test_a_look_dir_becomes_a_valid_record_the_gate_reads(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
-            for sub in ("before", "after", "steps"):
-                (out / sub).mkdir()
-            (out / "before" / "light.png").write_bytes(png(8, 8))
-            (out / "after" / "light.png").write_bytes(png(8, 8, lambda x, y: (255, 255, 255)))
-            (out / "before" / "dark.png").write_bytes(png(8, 8))
-            (out / "after" / "dark.png").write_bytes(png(8, 8))
+            write_changed_frames(out)
+            (out / "steps").mkdir()
             (out / "steps" / "settings.png").write_bytes(png(8, 8))
             (out / "video.mp4").write_bytes(b"v")
             (out / "receipt.json").write_text(json.dumps({
@@ -230,7 +235,7 @@ class RecordTest(unittest.TestCase):
             rec = u.build_record(out, repo="o/r", pr=7, head=HEAD, pushed_at=1000.0, now=1240.0)
             self.assertEqual(proof_record.problems(rec), [])
             self.assertEqual(rec["suite"], "gui-flows")
-            self.assertEqual(rec["visual"], {"screens": 3, "baselined": 2, "changed": 1, "video": True, "diffed": True})
+            self.assertEqual(rec["visual"], {"screens": 3, "baselined": 2, "changed": 2, "video": True, "diffed": True})
             self.assertEqual(rec["timing"]["push_to_proof_s"], 240.0)
             self.assertEqual(rec["verdict"], "pass")
             comment = {"author_association": "MEMBER", "body": proof_record.render(rec, u.summary(rec)),
@@ -283,10 +288,7 @@ class LoadFailureTest(unittest.TestCase):
                "Click outside, press Esc key, or fix the code to dismiss."]
 
     def look(self, out: Path, texts) -> None:
-        for sub in ("before", "after"):
-            (out / sub).mkdir()
-            for mode in ("light", "dark"):
-                (out / sub / f"{mode}.png").write_bytes(png(8, 8, lambda x, y: (255, 0, 0) if sub == "after" else (9, 9, 9)))
+        write_changed_frames(out)
         (out / "receipt.json").write_text(json.dumps({"plan": {"layers": ["web"]}, "errors": [], "phases": {"total": 5}}))
         if texts is not None:
             (out / "text.json").write_text(json.dumps(texts))

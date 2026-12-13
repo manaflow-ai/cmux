@@ -172,6 +172,25 @@ class RoutingSimTest(unittest.TestCase):
             self.assertGreater(b["max_depth"], 0, "the replay must queue for this to test anything")
             self.assertEqual(b, h, f"seed {seed}")
 
+    def test_owned_jit_label_is_elastic(self):
+        # OWNED_JIT_ELASTIC (2026-12-13): cmux-need-secret-deploy, served one JIT runner per job, read as one server
+        # (p95 25594 s) while its real jobs started within a minute
+        def runner(name, status, labels):
+            return {"name": name, "status": status, "busy": False, "labels": [{"name": l} for l in labels]}
+        path = self.dir / "jit.json"
+        path.write_text(json.dumps({"runners": [
+            runner("host-4-el-43d7d2a2", "online", ["cmux-need-secret-deploy"]),
+            runner("host-3-el-03de1d20", "offline", ["cmux-need-secret-deploy"]),
+            runner("cmux-mini-glaeda-2", "online", ["mac-nightly"])]}))
+        runners = routing_sim.load_census(str(path))
+        jobs = [routing_sim.Job("d.yml", f"deploy{i}", ("cmux-need-secret-deploy",), 1.0) for i in range(5)]
+        jobs += [routing_sim.Job("n.yml", f"nightly{i}", ("mac-nightly",), 1.0) for i in range(5)]
+        out = routing_sim.replay(jobs, runners, {}, 20.0, 2.0)
+        self.assertEqual(out["cmux-need-secret-deploy"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S)
+        self.assertEqual(out["cmux-need-secret-deploy"]["backlog_end"], 0)
+        self.assertGreater(out["mac-nightly"]["p95_wait_s"], routing_sim.OWNED_JIT_START_S,
+                           "a fixed runner, not a JIT one, still queues")
+
     def test_replay_is_fast(self):
         import time
         base = tree(self.dir / "base", BROAD, callers=80)
@@ -179,6 +198,55 @@ class RoutingSimTest(unittest.TestCase):
         t = time.monotonic()
         self.run_compare(base, head, "--hours", "4")
         self.assertLess(time.monotonic() - t, 30)
+
+
+class CancellationInterleavings(unittest.TestCase):
+    """Explore a cross-ref shared job queue while PR workflows supersede each other."""
+
+    def test_superseded_waiters_never_run_or_occupy_a_queue_slot(self):
+        from itertools import product
+        import sim
+
+        # 72 deterministic schedules, using the actual simulator's event loop,
+        # expressions, runner capacity and concurrency bookkeeping. No sleep,
+        # subprocess or production services. The first run holds the signer
+        # group, while two older revisions of another ref are superseded.
+        for queue_max, slots, duration, ready in product(
+                (False, True), (1, 2, 4), (4, 9, 30), (0, 0.5, 2, 5)):
+            with self.subTest(queue_max=queue_max, slots=slots, duration=duration, ready=ready):
+                group = {"group": "shared-signer"}
+                if queue_max:
+                    group["queue"] = "max"
+                workflow = {
+                    "concurrency": {"group": "${{ github.ref }}", "cancel-in-progress": True},
+                    "jobs": {"sign": {"runs-on": "mac-sign", "concurrency": group}},
+                }
+                scenario = {
+                    "name": "cancelled-waiter",
+                    "runs": [
+                        {"id": "blocker", "event": "push", "ref": "refs/heads/other", "sha": "a" * 40},
+                        *[{"id": f"rev-{i}", "event": "push", "ref": "refs/heads/pr", "sha": str(i) * 40,
+                           "at": i, "jobs": {"sign": {"duration": 1}}} for i in (1, 2, 3)],
+                    ],
+                    "runners": {"hosts": [{"served_labels": ["mac-sign"], "slots": slots,
+                                           "available_at": ready}]},
+                    "durations": {"sign": duration},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1])
+                replay.simulate()
+                blocker, old, middle, newest = [r.jobs["sign"] for r in replay.runs]
+                self.assertEqual((blocker.start, blocker.end, blocker.result),
+                                 (ready, ready + duration, "success"))
+                for obsolete in (old, middle):
+                    self.assertEqual((obsolete.start, obsolete.result), (None, "cancelled"))
+                self.assertEqual((newest.start, newest.end, newest.result),
+                                 (ready + duration, ready + duration + 1, "success"))
+                self.assertEqual(replay.end_time, ready + duration + 1)
+                self.assertFalse(replay.runner_claims)
+                self.assertEqual(replay.runner_hosts[0]["occupied"], 0)
+                for state in replay.groups.values():
+                    self.assertIsNone(state["holder"])
+                    self.assertFalse(state["pending"])
 
 
 if __name__ == "__main__":

@@ -95,6 +95,9 @@ struct WorkspacesScreen: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("ws.screen.body")
+        #endif
         container
             // The close notice's time counts from when it can be read (a close in the background waits).
             .task(id: CloseNoticeClock(id: closeNotice?.id, readable: scenePhase != .background)) {
