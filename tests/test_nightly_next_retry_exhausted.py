@@ -60,6 +60,24 @@ class FakeGitHub:
 
 
 class RetryExhausted(unittest.TestCase):
+    def test_the_job_log_read_allows_the_logs_escape_sequences(self):
+        # gh exits 1 on a log with color escapes unless it is told to print them (2026-12-09).
+        calls = []
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "\x1b[36;1mline\x1b[0m\n", "")
+
+        real, mod.subprocess.run = mod.subprocess.run, run
+        try:
+            lines = mod.GitHub("o/r").job_log(7)
+        finally:
+            mod.subprocess.run = real
+        self.assertEqual(lines, ["\x1b[36;1mline\x1b[0m\n"])
+        [cmd] = calls
+        self.assertIn("--allow-escape-sequences", cmd)
+        self.assertEqual(cmd[-1], "repos/o/r/actions/jobs/7/logs")
+
     def test_comments_on_the_open_feed_stale_issue_with_head_step_and_error(self):
         # A labelled pull request (lower number) is not the incident: the issues list returns both.
         gh = FakeGitHub([{"number": 812}, {"number": 500, "pull_request": {}}, {"number": 640}])

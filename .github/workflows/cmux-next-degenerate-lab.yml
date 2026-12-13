@@ -43,8 +43,12 @@ on:
 
 permissions: {}
 
+# A dispatch has its own group per ref: it shared `nightly` with nightly-next pushes, so on 2026-12-12 a full-preset
+# dispatch on feat-cmux-next (run 48963758044, from 10:33Z, still running at 12:00Z) held the group and each
+# nightly-next push's run sat pending until the next push superseded it: 48964926453, 48966465944 and 48970353742 all
+# ended cancelled with no job run, so the nightly lab gave no verdict. Pushes still supersede each other's pending run.
 concurrency:
-  group: cmux-next-degenerate-lab-${{ github.event_name == 'pull_request' && github.ref || 'nightly' }}
+  group: cmux-next-degenerate-lab-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref) || 'nightly' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -58,7 +62,7 @@ jobs:
     with:
       name: cmux-next-degenerate-lab
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # A workflow sweep that reaches this only through workflow files skips its heavy jobs (self-edit-sweep.yml,
   # scripts/ci/self_edit_sweep.py); a pull request under 10 changed files or with full-ci never starts the gate.
@@ -262,10 +266,14 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      # A one-job JIT VM need not carry the pinned toolchain the pool image does.
+      # A one-job JIT VM need not carry the pinned toolchain the pool image does. The webview part needs it too:
+      # webviews' postinstall compiles githubRefs.wasm.ts (scripts/gen-github-refs-wasm.mjs), and a runner with no
+      # rustup skipped it, so the bench's build failed "Could not resolve './githubRefs.wasm'" (run 48693603497).
       - name: Set up pinned Rust
-        if: matrix.part == 'daemon' || matrix.part == 'chat'
+        if: matrix.part == 'daemon' || matrix.part == 'chat' || matrix.part == 'webview'
         uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          targets: ${{ matrix.part == 'webview' && 'wasm32-unknown-unknown' || '' }}
 
       # About 29 of a daemon or chat cell's ~33 min was a cold release build of acpmux's dependencies at two cargo jobs
       # (more SIGKILLs the 32 GB VM: 50 GB of rustc at eight). cmux-next-degenerate-lab-seed.yml saves that build's

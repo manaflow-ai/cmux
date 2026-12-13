@@ -68,11 +68,12 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((vars.CI_HEAVY_AT_LAND || '1') == '0' || github.event.action == 'labeled')) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: session-move-tests
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   transfer-cli:
     name: session move tests (transfer_cli)
@@ -80,7 +81,7 @@ jobs:
     # deployment branches are feat-cmux-next only (tests/test_ci_pull_request_caches_are_read_only.py).
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((vars.CI_HEAVY_AT_LAND || '1') == '0' || github.event.action == 'labeled')) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-16x32') }} # owned-only: needs a secret that must not reach a vendor runner
     # 50, not 30: a cold build (no R2 entry for a new toolchain) has 35 min to compile and the tests 12 more.
     timeout-minutes: 50
     env:
@@ -150,6 +151,13 @@ jobs:
           set -o pipefail
           echo "Commit: $SHA" >> "$GITHUB_STEP_SUMMARY"
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          # libtest runs one test per visible thread. A runner that sees many more threads than its cgroup cpu.max
+          # ran all 63 tests and their daemons at once, and the daemons answered past the 20 s/30 s deadlines
+          # (runs 48138557357, 48250166128, 48284870698). At most 8 tests, and no more than the CPU quota (floor 2).
+          if [[ -z "${RUST_TEST_THREADS:-}" ]]; then
+            threads="$(env -u CARGO_BUILD_JOBS bash "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh" --mib-per-job 512 --max 8 --cpu-quota --quota-floor 2 2>/dev/null || true)"
+            if [[ -n "$threads" ]]; then export RUST_TEST_THREADS="$threads"; echo "RUST_TEST_THREADS=$threads"; fi
+          fi
           rc=0
           timeout -k 30s 10m cargo test --locked -p acpmux --test transfer_cli --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/transfer_cli.log" || rc=$?
           if [[ "$rc" == 124 || "$rc" == 137 ]]; then

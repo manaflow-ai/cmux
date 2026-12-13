@@ -54,9 +54,16 @@ def caps(vocab):
 
 
 def tier_of(runs_on):
-    if not re.search(r"CI_OVERFLOW_LINUX\b", runs_on):
-        return None
-    return "_XL" if "CI_OVERFLOW_LINUX_XL" in runs_on else "_L" if "CI_OVERFLOW_LINUX_L" in runs_on else ""
+    """The overflow tier a runs-on names: its size variable, or the class pool it reads while the switch is on.
+
+    `vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l` names the L pool, not the bare
+    4x8: the bare variable there is only the on-off switch (cmux-tui-spec.yml acpmux-sim, #78480).
+    """
+    if re.search(r"\.overflow_linux_xl\b|CI_OVERFLOW_LINUX_XL\b", runs_on):
+        return "_XL"
+    if re.search(r"\.overflow_linux_l\b|CI_OVERFLOW_LINUX_L\b", runs_on):
+        return "_L"
+    return "" if re.search(r"CI_OVERFLOW_LINUX\b", runs_on) else None
 
 
 def measured(sizes, keys):

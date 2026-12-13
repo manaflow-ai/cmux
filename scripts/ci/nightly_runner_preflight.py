@@ -11,7 +11,8 @@ This runs first, before `decide`, on decide's own runner (so it never waits long
 vars.CI_RUNNER_STATE: the runner census runner-heal publishes every two minutes (schema runner-state/v1; gzip,
 base64 JSON). It fails the job, and so the run, when the census is fresh and a label the run's routing variables
 name is carried by no runner, or only by offline ones (compared case-insensitively, as GitHub matches runs-on). It
-never cancels anything. A census that is missing, incomplete or older than MAX_AGE_S (10 min) says nothing either way:
+never cancels anything. A census that is missing, incomplete, older than MAX_AGE_S (10 min), or that lists this
+job's own runner (RUNNER_NAME) as offline says nothing either way:
 a warning, and the run goes on. On a failure, and only then, it makes its one kind of API call: with the job's
 GITHUB_TOKEN (issues: write, no other secret) it opens or comments on the nightly's failure incident (notify()), the
 issue its owner watches, since report-nightly-failure never runs for a run that stopped here.
@@ -83,6 +84,23 @@ def decode(raw: str | None) -> tuple[dict | None, str | None]:
     return doc, None
 
 
+def read_census(env: dict) -> tuple[dict | None, str | None]:
+    """decode(), plus one self-check: this job runs on a runner, so a census that lists that runner (RUNNER_NAME) as
+    anything but online is not a picture of now, and says nothing either way (the same as a stale one).
+    2026-12-10 run 48450814012: the 01:41Z census listed every glaeda-nightly-only-m4pro runner offline, the preflight
+    ran on one of them at 01:46Z and failed the run as if none were online."""
+    doc, why = decode(env.get("CI_RUNNER_STATE"))
+    if doc is None:
+        return None, why
+    me = (env.get("RUNNER_NAME") or "").strip()
+    if me:
+        for r in runners(doc):
+            if r["name"] == me and r["status"] != "online":
+                return None, (f"vars.CI_RUNNER_STATE (generated {doc['generated_at']}) lists this job's own runner {me} "
+                              f"as {r['status']}, so it is not a picture of now")
+    return doc, None
+
+
 def runners(doc: dict) -> list[dict]:
     """Every runner of the census (the repository's and each runner group's): name, status, labels."""
     rows = list(doc.get("repository_runners") or [])
@@ -129,7 +147,7 @@ def judge(env: dict, now: dt.datetime) -> tuple[bool, list[str]]:
     checks = [(v, l) for v, l in targets(env) if not NOT_OURS.search(l)]
     if not checks:
         return True, ["every routing label of this run is GitHub-hosted or Blacksmith: nothing to judge"]
-    doc, why = decode(env.get("CI_RUNNER_STATE"))
+    doc, why = read_census(env)
     if doc is None:
         return True, [f"::warning title=Nightly runner preflight::{why}; the run goes on unjudged"]
     at = parse_ts(doc["generated_at"])
@@ -162,7 +180,7 @@ def label_state(env: dict, now: dt.datetime, label: str) -> str:
     when one is, `unknown` without a usable census. nightly.yml skips the macOS matrix job when its VM host label is
     offline, so that job never sits queued for up to 24 h; the build is then not published (the matrix fails closed),
     and the run itself goes on: this never fails the preflight."""
-    doc, _ = decode(env.get("CI_RUNNER_STATE"))
+    doc, _ = read_census(env)
     if doc is None:
         return "unknown"
     age = (now - parse_ts(doc["generated_at"])).total_seconds()
@@ -279,7 +297,7 @@ def vm_routes(env: dict, now: dt.datetime, pool: dict, images: dict, *, live=Non
     Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"""
     ring = [label for label in pool.get("ring") or [] if isinstance(label, str) and label]
     affinity = pool.get("affinity") or {}
-    doc, _ = decode(env.get("CI_RUNNER_STATE"))
+    doc, _ = read_census(env)
     census = runners(doc) if doc is not None else []
     seen = {name for r in census for name in r["labels"] if VM_LABEL.match(name)}
     ring += sorted((name for name in seen if name.lower() not in {l.lower() for l in ring}),

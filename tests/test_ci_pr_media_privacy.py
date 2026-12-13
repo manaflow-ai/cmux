@@ -230,7 +230,7 @@ class CheckFilesTests(unittest.TestCase):
         self.assertEqual(actions, dict.fromkeys(["10/leak.png", "11/leak.png", "12/notes.md", "ui-lab/leak.png",
                                                  "nightly-next/r/leak.png", "fuzz/d/1/leak.png"], "refuse"))
         self.assertTrue(report["refused"])
-        self.assertNotIn("cmux67s", json.dumps(report))
+        self.assertNotIn("cmux67", json.dumps(report))
         self.assertNotIn("g1ow", json.dumps(report))
 
     def test_a_refusal_names_the_category_and_the_fix_never_the_term(self) -> None:
@@ -242,10 +242,10 @@ class CheckFilesTests(unittest.TestCase):
                                  env=env, ocr=None, lookup=lookup)
         said = err.getvalue() + str(raised.exception)
         self.assertIn("10/notes.html shows a personal machine or account name; refused", said)
-        self.assertIn("10/prompt.md (fleet Mac mini name, fleet shell prompt)", said)
+        self.assertIn("10/prompt.md (fleet host name, fleet shell prompt)", said)
         self.assertIn("Nothing was uploaded. Show fixture names in the scene instead", said)
         self.assertNotIn("glow", said.replace(str(self.root), ""))
-        self.assertNotIn("cmux67s", said)
+        self.assertNotIn("cmux67", said)
         lookup.assert_not_called()  # no PR author decides any more
 
     def test_every_kind_has_a_category(self) -> None:
@@ -402,8 +402,8 @@ class ApplyTests(RepoCase):
         self.assertEqual(git("rev-list", privacy.BRANCH, cwd=self.remote).split()[1:], history)
         self.assertEqual(git("rev-parse", f"{privacy.BRANCH}^", cwd=self.remote).strip(), end)
         message = git("log", "-1", "--format=%B", privacy.BRANCH, cwd=self.remote)
-        self.assertIn("10/aaaaaaaa/tour/leak.png (mini-name, shell-prompt)", message)
-        self.assertNotIn("cmux67s", message)
+        self.assertIn("10/aaaaaaaa/tour/leak.png (fleet-host, shell-prompt)", message)
+        self.assertNotIn("cmux67", message)
         actions = {item["path"]: item["action"] for item in report["files"]}
         self.assertEqual(actions["10/aaaaaaaa/tour/leak.png"], "removed")
         self.assertEqual(actions["nightly-next/reel/leak.mp4"], "removed")
@@ -568,7 +568,7 @@ class TourPublisherTests(FeatWriterCase):
             self.publish("01-open--w7.png")
         self.assertEqual(self.puts, [])
         self.assertIn("21672/aaaaaaaa/next-agent-pane/shots/01-open--w7.png", str(raised.exception))
-        self.assertNotIn("cmux67s", str(raised.exception))
+        self.assertNotIn("cmux67", str(raised.exception))
 
     def test_a_clean_tour_is_uploaded(self) -> None:
         self.publish("none")
@@ -638,6 +638,8 @@ class WriterInventoryTests(unittest.TestCase):
     # Name pr-media URLs and push words but write nothing there (release-notes.py reads clip URLs).
     NOT_WRITERS = {"scripts/gallery-matrix/report.ts", "scripts/gallery-matrix/compare.test.ts",
                    "scripts/cmux-next/hot-verify-ci.py",
+                   # hot-verify-ci.py's tests: assert on its pr-media links and gh calls; write nothing.
+                   "scripts/cmux-next/tests/test_hot_verify_ci.py",
                    "scripts/cmux-next/release-notes.py",
                    # Names pr-media.py's GIF encoder and its upload check in help text; writes local files only.
                    "scripts/media/media_polish.py"}
@@ -1267,7 +1269,16 @@ class FeatWorkflowTests(unittest.TestCase):
         self.assertIn("inputs.publish_run != ''", publish["if"])
         self.assertIn("github.event_name == 'pull_request'", hand_off["if"])
         self.assertEqual(hand_off["permissions"], {"actions": "write"})
-        self.assertNotIn("environment", hand_off)
+        # No environment at run time. #75796 gave it the routing expression for tests/test_supplychain_security.py
+        # (a dispatchable job holding a credential names an environment); it is '' on a pull_request event, and the
+        # hand-off runs only on one: its `if` starts with that condition, joined by && alone, so the expression
+        # never names an environment. Any other environment fails here.
+        routing_only = ("${{ !contains(fromJSON('[\"pull_request\",\"merge_group\"]'), github.event_name) "
+                        "&& 'ci-routing-agent' || '' }}")
+        if "environment" in hand_off:
+            self.assertEqual(hand_off["environment"], routing_only)
+            self.assertTrue(hand_off["if"].startswith("${{ github.event_name == 'pull_request' && "), hand_off["if"])
+            self.assertNotIn("||", hand_off["if"])
         # Its only secrets are the dispatch's identities (#66375, tests/test_ci_pr_dispatch_pool.py): the CI pool's
         # tokens (contents: read, actions: write; cmux-next-hot-verify.yml) and the key cmux-bot's token is minted
         # from, asking for actions: write and nothing else. Never the terms list; a new secret fails here.

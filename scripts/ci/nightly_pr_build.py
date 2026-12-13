@@ -29,6 +29,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,10 +88,14 @@ HELPER_RECIPES = (
 HELPERS = tuple({**helper, "profile": helper_profile(ROOT / helper["script"]) if helper["uses_profile"] else {}}
                 for helper in HELPER_RECIPES)
 
-# What the helpers compile from: their trees, the cmux-tui crates they use by path, the toolchain pins
-# and this check itself. The key is these paths' object ids at the commit.
+# What the helpers compile from: their trees, the cmux-tui crates they use by path, the files outside those
+# trees the crates compile in (include_str!, build.rs reads; cmux tests/test_nightly_pr_build.py lists them
+# against the helpers job's sparse checkout), the toolchain pins and this check itself. The key is these
+# paths' object ids at the commit.
 HELPER_INPUTS = (
     "cmux-tui", "cmux-next-ios/rust", "Native/OptChat", "Native/DiffSidecar", ".cargo",
+    "plans/cmux-next/spec-proposals/visuals/design-tokens.json", "Resources/sidebar-looks", "Resources/theme-files",
+    "schemas/chief-profile", "schemas/settings", "schemas/theme", "schemas/transcript-look",
     ".github/actions/setup-cmux-tui-rust", ".github/actions/runner-cargo-home", "scripts/ci/toolchain-r2.sh",
     *(helper["script"] for helper in HELPERS), "scripts/ci/nightly_pr_build.py", WORKFLOW,
 )
@@ -105,6 +110,7 @@ SWIFT_INPUTS = (
     "scripts/cmux-next/check-release-compile.sh", "scripts/cmux-next/lib/*", "scripts/ci/xcode-pins.txt",
     "scripts/select-ci-xcode.sh", "scripts/ci/nightly_pr_build.py", "scripts/ci/job_input_fingerprint.py",
     "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/swiftpm-binary-module-guard.sh",
+    "scripts/ci/lib/compile-output-cache.sh", "scripts/ci/lib/compile-output-execution.py", "scripts/ci/timeout.sh",
     "scripts/ci/cmux_next_route.py", WORKFLOW,
 )
 
@@ -155,22 +161,58 @@ def keys(rev: str, root: Path = ROOT, recipe_rev: str | None = None) -> dict[str
     return out
 
 
+def _run_helper(helper: dict[str, object], root: Path) -> tuple[str, int, float]:
+    """Run one helper check and return its name, exit status, and elapsed seconds.
+
+    The helpers use separate workspaces and target directories, but Cargo still shares package-cache and
+    repository metadata across them. Running one at a time avoids concurrent metadata access.
+    """
+    name = str(helper["name"])
+    command = ["cargo", "check", "--locked", "--release", *helper["args"]]  # type: ignore[index]
+    started = time.monotonic()
+    print(f"==> {name}: {' '.join(command)} (in {helper['dir']})", flush=True)
+    profile = helper_profile(root / str(helper["script"])) if helper["uses_profile"] else {}
+    env = {**os.environ, **profile}
+    status = 127
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=root / str(helper["dir"]),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+         start_new_session=True)
+        assert process.stdout is not None
+        for line in process.stdout:
+            print(f"[{name}] {line}", end="", flush=True)
+        status = process.wait()
+    except OSError as error:
+        print(f"[{name}] failed to start cargo: {error}", flush=True)
+    elapsed = time.monotonic() - started
+    print(f"<== {name}: cargo exited {status} after {elapsed:.1f}s", flush=True)
+    return name, status, elapsed
+
+
 def run_helpers(root: Path = ROOT) -> int:
     failed = []
+    started = time.monotonic()
+    # Keep all checks running even when one fails so a single CI run reports every broken Nightly
+    # helper and its measured duration. Cargo's package cache and repository metadata are shared
+    # across the workspaces, so concurrent checks can fail before compilation starts.
     for helper in HELPER_RECIPES:
-        command = ["cargo", "check", "--locked", "--release", *helper["args"]]
-        print(f"::group::{helper['name']}: {' '.join(command)} (in {helper['dir']})", flush=True)
-        profile = helper_profile(root / helper["script"]) if helper["uses_profile"] else {}
-        env = {**os.environ, **profile}
-        status = subprocess.run(command, cwd=root / helper["dir"], env=env).returncode
-        print("::endgroup::", flush=True)
+        name, status, _elapsed = _run_helper(helper, root)
         if status != 0:
-            failed.append(helper["name"])
-            print(f"::error title=nightly helper build::{helper['name']} does not build the way the Nightly "
+            failed.append(name)
+            print(f"::error title=nightly helper build::{name} does not build the way the Nightly "
                   f"builds it ({helper['script']}): cargo exited {status}", flush=True)
+    elapsed = time.monotonic() - started
     if failed:
+        print(f"Nightly helper checks failed after {elapsed:.1f}s: {', '.join(sorted(failed))}", flush=True)
         return 1
-    print(f"OK: {len(HELPERS)} Nightly Rust helpers build in release with the Nightly's features.")
+    print(f"OK: {len(HELPERS)} Nightly Rust helpers build in release with the Nightly's features "
+          f"in {elapsed:.1f}s (serial helper checks).", flush=True)
     return 0
 
 

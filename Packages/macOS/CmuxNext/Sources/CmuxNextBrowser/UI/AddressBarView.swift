@@ -72,9 +72,11 @@ public final class AddressBarView: NSView {
     private var cursorTextArea = NSRect.zero
     /// The page's title, for a drag of the address out of the bar.
     public var pageTitle: (() -> String?)?
-    /// The site icon of a page suggestion row, fetched as the tab fetches
-    /// favicons (the App names the site's icon address). Nil: kind glyphs.
-    public var rowFavicon: ((URL) async -> NSImage?)? {
+    /// The site icon of a suggestion row that names a site, the one already known for its site or
+    /// fetched as the tab fetches favicons. `fetching` off answers only an icon already known for the site (an open
+    /// tab's, the favicon cache's, the site's last good icon kept on disk) and never touches the network, as for the
+    /// typed address, whose host may be half typed. Nil: kind glyphs.
+    public var rowFavicon: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? {
         get { panel.faviconSource }
         set { panel.faviconSource = newValue }
     }

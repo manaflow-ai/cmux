@@ -77,7 +77,15 @@ class WrapperTest(unittest.TestCase):
         rc, out = self.run_pair("FAILED tests/test_a.sh (exit 1)\n",
                                 "FAILED tests/test_a.sh (exit 1)\nFAILED tests/test_b.sh (exit 1)\n")
         self.assertNotEqual(rc, 0, out)
-        self.assertIn("FAILED tests/test_b.sh (exit 1)", out)
+        self.assertIn("FAILED tests/test_b.sh (exit", out)
+
+    def test_a_file_the_base_fails_is_not_new_for_another_exit_status(self):
+        # cmux#81354 and cmux#81601 (12-12): test_ci_self_hosted_guard.sh ran past its time on the head (exit 124) and
+        # failed the same guard on the base (exit 1); the exit status alone read as a new red.
+        rc, out = self.run_pair("FAILED tests/test_a.sh (exit 1)\n", "FAILED tests/test_a.sh (exit 124)\n")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.run_pair("FAILED: tests/test_a.py (exit 1)\n", "FAILED: tests/test_a.py (exit 2)\n")
+        self.assertEqual(rc, 0, out)
 
     def test_green_base_red_head_fails(self):
         self.assertNotEqual(self.run_pair("", "FAIL: test_a (m.C)\n")[0], 0)
@@ -145,7 +153,11 @@ class WrapperTest(unittest.TestCase):
             "#!/usr/bin/env bash\n"
             "if [[ -n \"${CMUX_NEW_RED_ONLY_HEAD_OUT:-}\" ]]; then\n"
             f"  cat \"$CMUX_NEW_RED_ONLY_HEAD_OUT\" > {shlex.quote(str(base_marker))}\n"
+            # The base re-runs the head's failing file (run_python_test_lane.py) and prints the same per-file
+            # result line; since cmux#78334 the wrapper compares that line too, so the base prints it as a real
+            # base run does. The red is the base's: the wrapper must pass.
             "  echo 'FAIL: test_a (m.C)'\n"
+            "  echo 'FAILED: tests/test_a.py (exit 1)'\n"
             "  exit 1\n"
             "fi\n"
             f"echo clear > {shlex.quote(str(head_marker))}\n"
@@ -169,6 +181,73 @@ class WrapperTest(unittest.TestCase):
         self.assertTrue(base_marker.is_file(), "expected CMUX_NEW_RED_ONLY_HEAD_OUT to be passed to the base run")
         self.assertIn("FAILED: tests/test_a.py (exit 1)", base_marker.read_text())
 
+
+class BaseRerunBoundTest(unittest.TestCase):
+    """CI_STEP_DEADLINE bounds the base re-run: past it the step has no verdict (exit 75), not a red past its timeout
+    (cmux#78558, run 48386417719: python-tests-reading-changes's base re-run of ~40 shared reds ran past 900 s)."""
+
+    def repo(self, base_script: str, head_script: str) -> Path:
+        d = Path(tempfile.mkdtemp(prefix="nro-bound."))
+        self.addCleanup(shutil.rmtree, d, True)
+        git(d, "init", "-q")
+        for text in (base_script, head_script):
+            (d / "check.sh").write_text(text)
+            git(d, "add", "-A")
+            git(d, "commit", "-q", "--allow-empty", "-m", "c")
+        return d
+
+    def run_wrapper(self, d: Path, left_s: int):
+        import time
+        env = {**ENV, "CI_STEP_DEADLINE": str(int(time.time()) + left_s), "NEW_RED_ONLY_MARGIN_S": "0"}
+        return subprocess.run(["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"], cwd=d, capture_output=True,
+                              text=True, env=env, timeout=60)
+
+    HEAD = "#!/usr/bin/env bash\necho '==> tests/test_a.py FAILED (exit 1) in 1.0s'\necho 'FAIL: test_a (m.C)'\nexit 1\n"
+
+    def test_a_base_rerun_past_the_step_time_has_no_verdict(self):
+        d = self.repo("#!/usr/bin/env bash\nsleep 30\nexit 1\n", self.HEAD)
+        p = self.run_wrapper(d, 12)
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 75, out)
+        self.assertIn("base unknown (not blocking)", out)
+        self.assertIn("ci-step: no verdict: chk: base unknown", out)
+
+    def test_a_file_the_cut_base_run_passed_is_still_the_changes_red(self):
+        base = "#!/usr/bin/env bash\necho '==> tests/test_a.py ok in 0.1s'\nsleep 30\nexit 1\n"
+        d = self.repo(base, self.HEAD)
+        p = self.run_wrapper(d, 12)
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 1, out)
+        self.assertIn("tests/test_a.py", out)
+        self.assertNotIn("ci-step: no verdict", out)
+
+    def test_no_time_left_skips_the_base_rerun(self):
+        d = self.repo("#!/usr/bin/env bash\necho ran > ran-on-base\nexit 1\n", self.HEAD)
+        p = self.run_wrapper(d, 0)
+        self.assertEqual(p.returncode, 75, p.stdout + p.stderr)
+        self.assertIn("had no time left", p.stdout)
+
+    def test_a_base_rerun_inside_the_time_judges_as_before(self):
+        d = self.repo(self.HEAD, self.HEAD)
+        p = self.run_wrapper(d, 120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("red on the base too", p.stdout)
+
+    def test_the_step_table_reads_no_verdict_as_a_skipped_step(self):
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import ci_steps  # noqa: PLC0415
+        d = self.repo("#!/usr/bin/env bash\nsleep 30\nexit 1\n", self.HEAD)
+        # The margin leaves the wrapper time to say "no verdict" before the step's own kill at 30 s.
+        step = ci_steps.Step(name="chk", job="linux", timeout=30,
+                             run=f"cd {shlex.quote(str(d))} && NEW_RED_ONLY_MARGIN_S=12 bash {shlex.quote(str(WRAPPER))} "
+                                 "chk -- bash check.sh")
+        result = ci_steps.run_step(step, {**ENV})
+        self.assertTrue(result.skipped, result.output)
+        self.assertTrue(result.ok)
+        self.assertLess(result.seconds, 30, "the base re-run ended inside the step's time")
+        # 75 without the marker line is a red, not a skipped step.
+        plain = ci_steps.run_step(ci_steps.Step(name="x", job="linux", run="exit 75", timeout=10), {**ENV})
+        self.assertFalse(plain.ok)
 
 class OptOutsTest(unittest.TestCase):
     def test_every_opt_out_in_the_step_table_and_scripts_names_its_reason(self):
@@ -204,7 +283,9 @@ class OptOutsTest(unittest.TestCase):
         }
         # Each line counts, not only a run that is one line: shell-guards-reading-changes ran its map drift test bare
         # as its first line, and a drift the base had (fixed forward by #76265) failed cmux#75457's land gates.
-        lone = re.compile(r"\s*python3( -I)? tests/test_\w+\.py\s*")
+        # `|| status=1` too: workflow-runner-guards ran three files that way, bare, and a base red in them failed the
+        # land gates of every workflow change (cmux#81354, cmux#81601, 12-12).
+        lone = re.compile(r"\s*python3( -I)? tests/test_\w+\.py\s*(\|\|\s*status=1\s*)?")
         bare = [k for k, v in all_steps().items()
                 if v.get("land_gate") and k not in exempt and any(lone.fullmatch(line) for line in v["run"].splitlines())]
         self.assertEqual(bare, [], "run these land gates through scripts/ci/new_red_only.sh NAME -- CMD")

@@ -142,7 +142,11 @@ impl Hub {
         let mut queued = self.queued_copy(session, &e.msg, turn_id)?;
         let control = Control::from_recorded(e.msg.get("control").and_then(Value::as_str));
         let sender = self.restored_phone(&e.msg, control, e.at);
-        queued[KEY] = self.phone_record(control, sender.as_deref());
+        crate::surge_triage::set_key(
+            &mut queued,
+            KEY,
+            self.phone_record(control, sender.as_deref()),
+        );
         Some(queued)
     }
 
