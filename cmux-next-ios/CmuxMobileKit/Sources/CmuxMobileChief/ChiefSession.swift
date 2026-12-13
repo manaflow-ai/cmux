@@ -297,6 +297,8 @@ public final class ChiefSession {
         holdsLiveTyping = false
         liveTypingLingers = false
         self.backend = backend
+        // A conversation already on screen when its link comes up is shown to the new backend too.
+        (backend as? ChiefDaemonBackend)?.setOnScreen(isVisible)
         // A recording Chief names on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
         if let daemon = backend as? ChiefDaemonBackend, let files = fileSource as? LinkFileArtifactSource {
             daemon.useMovies(.over(files))
@@ -763,6 +765,7 @@ public final class ChiefSession {
     @ObservationIgnored public var isVisible = false {
         // The list is on screen again: it shows the newest message now.
         didSet {
+            (backend as? ChiefDaemonBackend)?.setOnScreen(isVisible)
             guard !isVisible, oldValue else { return }
             keepSeen()
             publishList()

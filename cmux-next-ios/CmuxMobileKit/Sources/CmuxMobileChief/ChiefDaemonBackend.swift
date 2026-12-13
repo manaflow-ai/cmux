@@ -3,6 +3,7 @@ import CmuxMobileAgentChat
 import CmuxMobileTransport
 import CryptoKit
 import Foundation
+import os
 
 /// The real Chief: the Mac's Chief conversation owner (the cmux-tui session
 /// of the Chief home that every cmux-next build on the Mac shares), reached
@@ -21,10 +22,18 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// `movies`: reads the Mac's recordings a message names on lines of their own (``ChiefLocalVideo``); nil: they stay links.
     public init(client: DaemonClient, identity: ChiefIdentity = .standard, conversationID: String? = nil,
                 preferences: ChiefPreferences = ChiefPreferences(), movies: ChiefMacMovies? = nil,
-                keptBytes: ChiefAttachmentBytes = .shared) {
+                keptBytes: ChiefAttachmentBytes = .shared, shown: ChiefShownChannel? = nil) {
         core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences, movies: movies,
-                    keptBytes: keptBytes)
+                    keptBytes: keptBytes, shownChannel: shown)
         control = ChiefControl(client: client)
+    }
+
+    /// The conversation is on screen or left it (``ChiefSession/isVisible``): with a
+    /// ``ChiefShownChannel`` its events and sends also go on the link's chat lane meanwhile.
+    public func setOnScreen(_ on: Bool) {
+        core.onScreen.withLock { $0 = on }
+        // The newest word wins whatever order these run in.
+        Task { [core] in await core.settleShown() }
     }
 
     /// Reads the Mac's recordings a message names on lines of their own over `movies` from now on
@@ -66,7 +75,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// Opens the `chief` channel on `link`.
     public static func open(link: any MacLink, identity: ChiefIdentity = .standard) async throws -> ChiefDaemonBackend {
         let channel = try await link.openChannel(service: service, args: [:])
-        return ChiefDaemonBackend(client: DaemonClient(channel: channel), identity: identity)
+        return ChiefDaemonBackend(client: DaemonClient(channel: channel), identity: identity, shown: .on(link))
     }
 
     /// Answers the question part `partIndex` of `messageID` (`question.answer`).
@@ -219,9 +228,27 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         /// A connect on its way, and the newest-page reads waiting for its snapshot.
         private var connecting = false
         private var connectWaiters: [CheckedContinuation<Void, Never>] = []
+        /// The channel open only while the conversation is on screen (``ChiefShownChannel``), and
+        /// the order of the events the two channels bring; both nil: one channel, as before.
+        private let shownChannel: ChiefShownChannel?
+        private let order: (any ChiefEventOrdering)?
+        private var shown: DaemonClient?
+        /// Whether the conversation is on screen now, as its session last said.
+        nonisolated let onScreen = OSAllocatedUnfairLock(initialState: false)
+        private var settlingShown = false
+        /// Changes the shown channel brought ahead of the kept one, by `rev`, until the order gives them.
+        private var heldChanges: [UInt64: [String: Any]] = [:]
+        /// What the read loop takes, one at a time: both channels' lines and the held events' timer.
+        private enum Arrival: Sendable {
+            case line(Data, shown: Bool)
+            case heldCheck
+        }
+        private var arrive: AsyncStream<Arrival>.Continuation?
 
         init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences,
-             movies: ChiefMacMovies? = nil, keptBytes: ChiefAttachmentBytes = .shared) {
+             movies: ChiefMacMovies? = nil, keptBytes: ChiefAttachmentBytes = .shared, shownChannel: ChiefShownChannel? = nil) {
+            self.shownChannel = shownChannel
+            order = shownChannel?.order()
             self.keptBytes = keptBytes
             self.client = client
             self.identity = identity
@@ -247,6 +274,12 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         /// it timed out too: 58 of 66 MB that session were replies nobody waited for (2026-12-11).
         func receive(_ cmd: String, _ params: sending [String: Any] = [:]) async throws -> [String: Any] {
             try Self.data(try await client.requestReceiving(cmd, params: params).data, cmd: cmd)
+        }
+
+        /// ``call(_:_:)`` for what the person does in the conversation (a send, a reaction, typing):
+        /// on the shown channel while there is one. Pages and attachment bytes stay on the kept one.
+        func say(_ cmd: String, _ params: sending [String: Any] = [:]) async throws -> [String: Any] {
+            try Self.data(try await (shown ?? client).request(cmd, params: params), cmd: cmd)
         }
 
         /// A reply line's `data` object, or the daemon's refusal as a backend error.
@@ -576,7 +609,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             let id = try await resolve()
             // The conversation changes with this: the connection's snapshot is not its newest page any more.
             newest = nil
-            let result = try await call("conversation-op", ["conversation": id, "idempotency_key": idempotencyKey, "op": op])
+            let result = try await say("conversation-op", ["conversation": id, "idempotency_key": idempotencyKey, "op": op])
             guard expectMessage else { return nil }
             guard let change = result["change"] as? [String: Any], let object = change["message"] as? [String: Any],
                   let message = decode(object) else {
@@ -621,7 +654,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
 
         func typing(_ on: Bool) async {
             guard let id = try? await resolve() else { return }
-            _ = try? await call("conversation-typing", ["conversation": id, "on": on])
+            _ = try? await say("conversation-typing", ["conversation": id, "on": on])
         }
 
         /// Where this phone has read to, whether or not it told the Mac.
@@ -697,10 +730,88 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 continuation.yield(.disconnected(reason: (error as? ConversationBackendError)?.message ?? "\(error)"))
                 return
             }
-            for await line in client.events {
-                await route(line)
+            // One reader for both channels, so events are applied one at a time whichever brought them.
+            let (arrivals, arrive) = AsyncStream<Arrival>.makeStream(bufferingPolicy: .unbounded)
+            self.arrive = arrive
+            // On screen before the first connect: the shown channel opens now.
+            Task { await self.settleShown() }
+            let kept = Task { [client] in
+                for await line in client.events { arrive.yield(.line(line, shown: false)) }
+                arrive.finish()
             }
+            for await arrival in arrivals {
+                switch arrival {
+                case .line(let line, let shown): await route(line, shown: shown)
+                case .heldCheck: await checkHeld()
+                }
+            }
+            kept.cancel()
+            self.arrive = nil
+            await dropShown()
             continuation.yield(.disconnected(reason: "daemon channel closed"))
+        }
+
+        // MARK: On screen
+
+        /// Red: the conversation coming on screen opens nothing yet.
+        func settleShown() async {
+            _ = (shownChannel, settlingShown)
+        }
+
+        /// The shown channel closed under us (its lane went): the kept one goes on alone.
+        private func shownEnded(_ client: DaemonClient) {
+            if shown === client { shown = nil }
+        }
+
+        private func dropShown() async {
+            let old = shown
+            shown = nil
+            await old?.close()
+        }
+
+        private static func nowMs() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+
+        /// A change event of this conversation from either channel, in the order's hands.
+        private func changed(_ incoming: UInt64, _ change: [String: Any], shown: Bool, order: any ChiefEventOrdering) async {
+            switch order.offer(cursor: rev, shown: shown, rev: incoming, nowMs: Self.nowMs()) {
+            case .drop:
+                return
+            case .apply:
+                rev = incoming
+                newest = nil
+                await apply(change)
+                await applyHeld(order)
+            case .hold:
+                heldChanges[incoming] = change
+                let limit = order.holdLimitMs
+                Task { [arrive] in
+                    try? await Task.sleep(for: .milliseconds(limit + 50))
+                    arrive?.yield(.heldCheck)
+                }
+            case .resync:
+                guard let id = conversationID else { return }
+                try? await connect(id: id, lagged: true)
+                await applyHeld(order)
+            }
+        }
+
+        /// Applies the held changes that are next, in order, and forgets those the cursor passed.
+        private func applyHeld(_ order: any ChiefEventOrdering) async {
+            while let next = order.next(cursor: rev, nowMs: Self.nowMs()), let change = heldChanges.removeValue(forKey: next) {
+                rev = next
+                newest = nil
+                await apply(change)
+            }
+            heldChanges = heldChanges.filter { $0.key > rev }
+        }
+
+        /// Held changes the kept channel never filled are missed events: resync, as for a gap.
+        private func checkHeld() async {
+            guard let order, let id = conversationID else { return }
+            await applyHeld(order)
+            guard order.overdue(cursor: rev, nowMs: Self.nowMs()) else { return }
+            try? await connect(id: id, lagged: true)
+            await applyHeld(order)
         }
 
         /// Reads the conversation and its newest page in one snapshot, and tells the store it is
@@ -794,7 +905,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             continuation?.yield(.conversationChanged(info))
         }
 
-        func route(_ line: Data) async {
+        func route(_ line: Data, shown: Bool = false) async {
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let event = object["event"] as? String else { return }
             // The Mac's Chief Settings changed the avatar (capability
@@ -815,6 +926,10 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 continuation?.yield(.typing(participantID: who, isTyping: object["on"] as? Bool ?? false))
             case "conversation-changed":
                 let incoming = (object["rev"] as? NSNumber)?.uint64Value ?? 0
+                if let order {
+                    await changed(incoming, object["change"] as? [String: Any] ?? [:], shown: shown, order: order)
+                    return
+                }
                 guard incoming > rev else { return }
                 if incoming > rev + 1, let id = conversationID {
                     // Missed ops: resync, and the store refetches the newest page.
@@ -875,6 +990,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             wanted = []
             continuation?.finish()
             continuation = nil
+            arrive?.finish()
+            await dropShown()
             await client.close()
         }
     }

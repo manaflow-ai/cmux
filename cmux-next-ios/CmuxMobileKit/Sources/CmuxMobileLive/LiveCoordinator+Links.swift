@@ -1525,7 +1525,7 @@ extension LiveCoordinator {
             session.status = nil
             // Answers to Chief's questions sign with this phone's approval key.
             session.answerSigner = { [weak self] in self?.chiefAnswerSigner() }
-            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation))
+            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation, shown: .on(link)))
             chiefLive = true
             chiefStatus = nil
         } catch {
