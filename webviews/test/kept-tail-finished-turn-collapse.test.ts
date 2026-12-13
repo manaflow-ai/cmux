@@ -4,21 +4,21 @@
 // very first frame while `_acpmux/attach` (or the row store's first window) is in flight, rather
 // than flashing expanded tool calls for ~1s and collapsing once `turn_result` arrives (c-a636674cdf).
 import { afterEach, expect, test } from "bun:test";
-import { AcpmuxDirectClient, type EventRecord, withKeptStoreTurnEnd } from "../src/agent-session/acpmux/direct";
+import { AcpmuxDirectClient, type EventRecord } from "../src/agent-session/acpmux/direct";
+import { setNativeHost } from "../src/agent-session/acpmux/native";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { rememberTail, forgetTail } from "../src/agent-session/acpmux/tailCache";
 import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
-import { ChatSource, HOLD_ATTACH_CAPABILITY, resetChatRowsState } from "../src/agent-session/acpmux/rows/chatSource";
+import { HOLD_ATTACH_CAPABILITY, resetChatRowsState } from "../src/agent-session/acpmux/rows/chatSource";
 import { receiveChatRows, resetChatRowsReceiver } from "../src/agent-session/acpmux/rows/receiver";
 import { syncLanes } from "./support/chatRowsFeed";
 
 const START = Date.UTC(2026, 11, 11, 23, 0, 0);
 const createdChatIds: string[] = [];
-const madeSources: ChatSource[] = [];
 
 afterEach(() => {
   for (const id of createdChatIds.splice(0)) forgetTail(id);
-  for (const src of madeSources.splice(0)) src.dispose();
+  setNativeHost(undefined);
   resetChatRowsReceiver();
   resetChatRowsState();
 });
@@ -162,6 +162,7 @@ function createControlledDaemon(opts: {
   initialSessions: Record<string, unknown>[];
   attachResult: Record<string, unknown>;
   holdAttach: boolean;
+  store?: boolean;
   onAttachSent?: () => void;
 }) {
   let socket: any;
@@ -180,7 +181,8 @@ function createControlledDaemon(opts: {
           );
         };
         if (message.method === "initialize") {
-          respond({ protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } });
+          const capabilities = opts.store ? [HOLD_ATTACH_CAPABILITY] : [];
+          respond({ protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [], capabilities } } });
         } else if (message.method === "_acpmux/watch") {
           respond({ sessions: [OTHER_SESSION, ...opts.initialSessions] });
         } else if (message.method === "_acpmux/attach") {
@@ -192,7 +194,7 @@ function createControlledDaemon(opts: {
               respond(opts.attachResult);
             }
           } else {
-            respond({ session: OTHER_SESSION, lastSeq: 0, events: [], hasMore: false });
+            respond({ session: OTHER_SESSION, lastSeq: 0, events: [], hasMore: false, hold: message.params?.hold });
           }
         } else if (message.method === "_acpmux/events") {
           respond({ events: [], hasMore: false, lastSeq: opts.attachResult.lastSeq });
@@ -502,84 +504,77 @@ test("kept tail drawn while list still says running stays folded when session_ch
   }
 });
 
-test("ChatSource.drawingKept and withKeptStoreTurnEnd keep a cached running window folded when opened idle", async () => {
-  const lanes = syncLanes();
-  const src = new ChatSource(
-    async (method, params) => (method === "chat.rows.open" ? { sid: params.sid } : {}),
-    {
-      context: (sessionId) => ({ sessionId }),
-      rows: () => {},
-      fell: () => {},
-    },
-    () => "rows.1",
-  );
-  madeSources.push(src);
-
-  const chat = "0190a000-0000-7000-8000-00000000c004";
-  const caps = new Set([HOLD_ATTACH_CAPABILITY]);
-  expect(await src.choose(chat, caps)).toBe(true);
-
-  // Feed a running turn's window (prompt + completed tool call, no `turn_result` yet).
-  receiveChatRows(
-    {
-      batch: 1,
-      changes: [
-        JSON.stringify({
-          kind: "chatWindow",
-          replaces: true,
-          window: {
-            sid: "rows.1",
-            edition: 1,
-            rows: [
-              {
-                id: 1,
-                rev: 1,
-                kind: "user",
-                turn: 1,
-                at: 1000,
-                open: false,
-                phase: "settled",
-                body: { text: "Check logs", promptId: "p-store" },
-                est: 1,
-              },
-              {
-                id: 2,
-                rev: 1,
-                kind: "tool",
-                turn: 1,
-                group: 1,
-                at: 1005,
-                open: false,
-                phase: "settled",
-                body: { callId: "c-1", title: "Read logs", kind: "read", status: "completed" },
-                est: 1,
-              },
-            ],
-            apart: [],
-            hasBefore: false,
-            hasAfter: false,
-            queue: { entries: [], count: 0 },
-            folds: [],
-          },
-        }),
-      ],
-    },
-    lanes,
-  );
-  expect(src.drawingKept(chat)).toBe(false);
-
-  // Leave the chat (keeps the settled rows of the running turn), then come back after it finished.
-  src.close();
-  expect(src.drawKept(chat, caps)).toBe(true);
-  expect(src.drawingKept(chat)).toBe(true);
-
-  const keptRows = src.view(chat)!.rows;
-  expect(keptRows.some((row) => row.kind === "turnSummary")).toBe(false);
-
-  const endedRows = withKeptStoreTurnEnd(keptRows);
-  expect(withKeptStoreTurnEnd(endedRows)).toBe(endedRows); // idempotent & cached
-  expect(withKeptStoreTurnEnd(keptRows)).toBe(endedRows); // cached by reference
-  const drawn = turnView(endedRows, new Set(), { working: false, agentFamily: "claude" });
-  expect(drawn.some((row) => row.kind === WORKED && row.foldOpen === false)).toBe(true);
-  expect(visibleActivityRows(drawn)).toEqual([]);
-});
+for (const truncated of [false, true]) {
+  test(`kept store stays folded through a replacement before turn_result (truncated: ${truncated})`, async () => {
+    const sessionId = "0190a000-0000-7000-8000-00000000c004";
+    createdChatIds.push(sessionId);
+    const session = { ...OTHER_SESSION, sessionId, turnCount: 1, lastSeq: 15, turn: null };
+    const { factory } = createControlledDaemon({
+      sessionId,
+      initialSessions: [session],
+      attachResult: { session, lastSeq: 15, hold: true },
+      holdAttach: false,
+      store: true,
+    });
+    const sids = new Map<string, string>();
+    setNativeHost(async (method, params) => {
+      if (method !== "chat.rows.open") return null;
+      sids.set(String(params.chat), String(params.sid));
+      return { sid: params.sid };
+    });
+    const frames: AcpmuxSnapshot[] = [];
+    const client = await AcpmuxDirectClient.connect(
+      { protocolVersion: 1, transport: "acpmux-websocket", endpoint: "ws://127.0.0.1:1/", token: "t", sessionId: OTHER_CHAT },
+      (snapshot) => {
+        if (snapshot.sessionId === sessionId && snapshot.rows.length) frames.push(snapshot);
+      },
+      undefined,
+      factory,
+    );
+    const lanes = syncLanes();
+    let batch = 0;
+    const feed = (chat: string, rows: unknown[]) => {
+      const window = {
+        sid: sids.get(chat), edition: ++batch, rows, apart: [], hasBefore: truncated, hasAfter: false,
+        queue: { entries: [], count: 0 }, folds: [],
+      };
+      receiveChatRows({ batch, changes: [JSON.stringify({ kind: "chatWindow", replaces: true, window })] }, lanes);
+    };
+    const common = { rev: 1, turn: 1, open: false, phase: "settled", est: 1 };
+    const prompt = { ...common, id: 1, kind: "user", at: 1000, body: { text: "Check logs", promptId: "p-store" } };
+    const tools = Array.from({ length: 64 }, (_, index) => ({
+      ...common, id: index + 3, kind: "tool", group: 2, at: 1005 + index,
+      body: { callId: `call-${index}`, title: "Read logs", kind: "read", status: "completed" },
+    }));
+    const rows = truncated ? tools : [prompt, ...tools];
+    const result = { ...common, id: 67, kind: "notice", group: 2, at: 1069, body: { notice: "turn_result", status: "completed" } };
+    try {
+      await waitFor(() => sids.has(OTHER_CHAT), "initial store open");
+      feed(OTHER_CHAT, []);
+      await client.select(sessionId);
+      feed(sessionId, rows.slice(0, -1));
+      await waitFor(() => frames.length > 0, "window to cache");
+      await client.select(OTHER_CHAT);
+      feed(OTHER_CHAT, []);
+      frames.length = 0;
+      await client.select(sessionId);
+      expect(frames.length).toBeGreaterThan(0);
+      feed(sessionId, rows);
+      await waitFor(() => frames.at(-1)?.rows.some((row) => row.id === "row-66") === true, "replacement window");
+      feed(sessionId, [...rows, result]);
+      await waitFor(() => frames.at(-1)?.rows.some((row) => row.id === "row-67") === true, "real result");
+      for (const frame of frames) {
+        const drawn = drawnRows(frame);
+        expect(visibleActivityRows(drawn)).toHaveLength(0);
+        expect(drawn.filter((row) => row.kind === WORKED && !row.foldOpen)).toHaveLength(1);
+        expect(frame.rows.filter((row) => row.kind === "turnSummary")).toHaveLength(1);
+      }
+      const last = frames.at(-1)!;
+      const fold = drawnRows(last).find((row) => row.kind === WORKED)!;
+      const opened = turnView(last.rows, new Set([fold.id]), { agentFamily: "claude" });
+      expect(visibleActivityRows(opened).length).toBeGreaterThan(0);
+    } finally {
+      client.close();
+    }
+  });
+}
