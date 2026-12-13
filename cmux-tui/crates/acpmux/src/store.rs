@@ -1572,7 +1572,8 @@ impl Store for LocalStore {
     /// in place (`store/compact.rs`), which a fold of them would read differently. The file's
     /// first line is the digest of the compaction marker it was saved under.
     fn adoption_checkpoint(&self, id: &str) -> Option<Vec<u8>> {
-        let mut bytes = held_file_bytes(&self.dir(id).join(ADOPTION_CHECKPOINT))?;
+        let path = self.dir(id).join(ADOPTION_CHECKPOINT);
+        let mut bytes = write_if_changed::read_noted(&path, held_file_bytes)?;
         let nl = bytes.iter().position(|&b| b == b'\n')?;
         if bytes[..nl] != *self.compaction_digest(id).as_bytes() {
             return None;
@@ -1739,7 +1740,7 @@ impl Store for LocalStore {
     }
 
     fn restore_point(&self, id: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.dir(id).join(RESTORE_POINT)).ok()
+        write_if_changed::read_noted(&self.dir(id).join(RESTORE_POINT), |p| std::fs::read(p).ok())
     }
 
     fn save_restore_point(&self, id: &str, bytes: &[u8]) -> Result<()> {
@@ -1748,7 +1749,7 @@ impl Store for LocalStore {
     }
 
     fn inbox_point(&self, id: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.dir(id).join(INBOX_POINT)).ok()
+        write_if_changed::read_noted(&self.dir(id).join(INBOX_POINT), |p| std::fs::read(p).ok())
     }
 
     fn save_inbox_point(&self, id: &str, bytes: &[u8]) -> Result<()> {
