@@ -22,6 +22,7 @@ import {
   removeAnnotation,
   setAnnotationComment,
   useAnnotationDraft,
+  MAX_ANNOTATION_ATTACHMENTS,
   type ResponseAnnotation,
 } from "./annotationModel";
 import { selectionCandidate, sourceRange, type SelectionCandidate } from "./textAnchor";
@@ -61,6 +62,8 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
     save: t("annotation.save"),
     attach: t("composer.attach"),
     removeAttachment: (name) => t(ATTACHMENT_LABELS.removeAttachment, { name }),
+    reading: t("annotation.fileReading"),
+    stillReading: t("annotation.stillReading"),
   };
   const session = sessionId ?? "";
   const store: AnnotationOverlayStore<ResponseAnnotation, SelectionCandidate> = {
@@ -85,10 +88,21 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
         files,
         annotationComposer(session)?.takesImages?.() ?? true,
       );
-      const { refused } = addAnnotationAttachments(session, id, attachments);
+      const { refused, reasons } = addAnnotationAttachments(session, id, attachments);
+      // Each cause says itself: the ten-file limit, the same file twice, the annotation deleted while the
+      // file was read, a file too large for the draft's cap, a kind a comment does not keep.
+      const why = {
+        limit: () => "annotation.fileLimit",
+        duplicate: () => "annotation.fileDuplicate",
+        gone: () => "annotation.fileGone",
+        size: () => ATTACHMENT_LABELS.tooLarge,
+        unsupported: () => ATTACHMENT_LABELS.unsupported,
+      } as const;
       const notes = [
         ...errors.map((error) => t(ATTACHMENT_LABELS[error.reason], { name: error.name })),
-        ...refused.map((name) => t(ATTACHMENT_LABELS.tooLarge, { name })),
+        ...refused.map((name, index) =>
+          t(why[reasons[index] ?? "size"](), { name, count: MAX_ANNOTATION_ATTACHMENTS }),
+        ),
       ];
       return notes.length ? notes.join(" · ") : undefined;
     },

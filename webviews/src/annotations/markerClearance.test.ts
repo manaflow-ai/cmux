@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { JSDOM } from "jsdom";
 import { HALF } from "./markerLayout";
-import { MAX_FROM_ANCHOR, coversText, markerSpot } from "./markerClearance";
+import { MAX_FROM_ANCHOR, coversText, markerSpot, textNear } from "./markerClearance";
 
 const rect = (left: number, top: number, right: number, height = 26) => ({ left, top, right, bottom: top + height });
 
@@ -43,5 +44,41 @@ describe("coversText", () => {
   test("the editor slot over text is covered; the empty slot is not", () => {
     expect(coversText(lines, { left: 40, right: 300, top: 100, bottom: 140 })).toBe(true);
     expect(coversText(lines, { left: 40, right: 300, top: 0, bottom: 60 })).toBe(false);
+  });
+});
+
+describe("textNear", () => {
+  test("reads the row of the words and the one before, never the whole transcript", () => {
+    const { window } = new JSDOM("<!doctype html><body></body>");
+    const document = window.document;
+    const scroller = document.createElement("div");
+    const rows = Array.from({ length: 50 }, (_, index) => {
+      const row = document.createElement("div");
+      row.className = "row";
+      row.textContent = `row ${index}`;
+      scroller.append(row);
+      return row;
+    });
+    document.body.append(scroller);
+    // jsdom lays nothing out: each text node reports one box, and the nodes measured are counted.
+    const read: string[] = [];
+    const proto = window.Range.prototype as unknown as {
+      selectNodeContents(node: Node): void;
+      getClientRects(): DOMRect[];
+    };
+    const select = proto.selectNodeContents;
+    proto.selectNodeContents = function (this: Range, node: Node) {
+      read.push(node.textContent ?? "");
+      return select.call(this, node);
+    };
+    proto.getClientRects = () => [{ left: 0, right: 10, top: 0, bottom: 10, width: 10, height: 10 } as DOMRect];
+    const range = document.createRange();
+    range.selectNodeContents(rows[30]!);
+    read.length = 0;
+    expect(textNear(range, scroller, ".row")).toHaveLength(2);
+    expect(read.sort()).toEqual(["row 29", "row 30"]);
+    read.length = 0;
+    textNear(range, scroller);
+    expect(read.sort()).toEqual(["row 29", "row 30"]);
   });
 });

@@ -321,7 +321,11 @@ const note = (id: string, text = "hello") =>
 
 test("files go on their comment, in order, and a removed one leaves the rest", () => {
   const id = addAnnotation("chat-files", "text", source);
-  expect(addAnnotationAttachments("chat-files", id, [png("a"), note("b")])).toEqual({ added: 2, refused: [] });
+  expect(addAnnotationAttachments("chat-files", id, [png("a"), note("b")])).toEqual({
+    added: 2,
+    refused: [],
+    reasons: [],
+  });
   expect(annotationDraft("chat-files").annotations[0]!.attachments?.map((file) => file.id)).toEqual(["a", "b"]);
   removeAnnotationAttachment("chat-files", id, "a");
   expect(annotationDraft("chat-files").annotations[0]!.attachments?.map((file) => file.id)).toEqual(["b"]);
@@ -341,11 +345,20 @@ test("a comment keeps at most ten files and refuses the same file twice", () => 
   const { added, refused } = addAnnotationAttachments("chat-many", id, twelve);
   expect(added).toBe(MAX_ANNOTATION_ATTACHMENTS);
   expect(refused).toEqual(["n10.txt", "n11.txt"]);
+  // Each refusal has its own cause: the limit here, a duplicate below.
   removeAnnotationAttachment("chat-many", id, "n0");
   expect(addAnnotationAttachments("chat-many", id, [note("n1"), note("n12")])).toEqual({
     added: 1,
     refused: ["n1.txt"],
+    reasons: ["duplicate"],
   });
+  expect(
+    addAnnotationAttachments(
+      "chat-many",
+      id,
+      Array.from({ length: 12 }, (_, i) => note(`z${i}`)),
+    ).reasons,
+  ).toEqual(Array.from({ length: 12 }, () => "limit"));
   clearAnnotations("chat-many");
 });
 
@@ -358,6 +371,7 @@ test("the files of the whole draft stay within its size cap; a big file is refus
   expect(addAnnotationAttachments("chat-big", second, [png("p2", `${half}A`)])).toEqual({
     added: 0,
     refused: ["p2.png"],
+    reasons: ["size"],
   });
   expect(addAnnotationAttachments("chat-big", second, [png("p3", half)]).added).toBe(1);
   expect(attachmentChars(png("x", "abcd"))).toBe(4);
@@ -367,7 +381,11 @@ test("the files of the whole draft stay within its size cap; a big file is refus
 test("files read for an annotation removed meanwhile go nowhere", () => {
   const id = addAnnotation("chat-gone", "text", source);
   removeAnnotation("chat-gone", id);
-  expect(addAnnotationAttachments("chat-gone", id, [png("late")])).toEqual({ added: 0, refused: ["late.png"] });
+  expect(addAnnotationAttachments("chat-gone", id, [png("late")])).toEqual({
+    added: 0,
+    refused: ["late.png"],
+    reasons: ["gone"],
+  });
   expect(annotationDraft("chat-gone").annotations).toEqual([]);
 });
 
@@ -490,4 +508,39 @@ test("a viewer's put of an annotation keeps the files the chat holds for it", ()
   expect(item.annotation).toBe("edited");
   expect(item.attachments?.map((file) => file.id)).toEqual(["v"]);
   clearAnnotations("chat-vfiles");
+});
+
+test("another chat's words-only mark survives this pane's save; a record past the storage budget is words-only", () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const items = new Map<string, string>();
+  const store = {
+    getItem: (name: string) => items.get(name) ?? null,
+    setItem: (name: string, value: string) => void items.set(name, value),
+    removeItem: (name: string) => void items.delete(name),
+  } as Storage;
+  Object.defineProperty(globalThis, "localStorage", { value: store, configurable: true });
+  const key = "cmux.acpmux.responseAnnotationDrafts.v1";
+  resetAnnotationStore();
+  // Another pane's full storage left chat-other words-only, marked.
+  items.set(key, JSON.stringify({ "chat-other": [{ id: "o1", text: "kept", source, bytesDropped: true }] }));
+  annotationDraft("chat-mine");
+  addAnnotation("chat-mine", "mine", source);
+  flushAnnotationDrafts();
+  const saved = JSON.parse(store.getItem(key) ?? "{}") as Record<string, Record<string, unknown>[]>;
+  expect(saved["chat-other"]?.[0]?.bytesDropped).toBe(true);
+  expect(saved["chat-mine"]?.[0]?.bytesDropped).toBeUndefined();
+  // Files past what storage holds (about 5 MB): the words are written, marked, the files stay in memory.
+  const id = addAnnotation("chat-mine", "big", source);
+  addAnnotationAttachments("chat-mine", id, [png("b1", "A".repeat(4_500_000))]);
+  flushAnnotationDrafts();
+  const words = JSON.parse(store.getItem(key) ?? "{}") as Record<string, Record<string, unknown>[]>;
+  const big = words["chat-mine"]?.find((item) => item.id === id);
+  expect(big?.bytesDropped).toBe(true);
+  expect(big?.attachments).toBeUndefined();
+  expect(annotationDraft("chat-mine").annotations.find((item) => item.id === id)?.attachments?.length).toBe(1);
+  clearAnnotations("chat-mine");
+  flushAnnotationDrafts();
+  store.removeItem(key);
+  if (had) Object.defineProperty(globalThis, "localStorage", had);
+  else delete (globalThis as { localStorage?: Storage }).localStorage;
 });

@@ -337,19 +337,19 @@
 .cv-annotation-editor__file {
   display: inline-flex;
   flex-shrink: 0;
-  height: 28px;
+  height: calc(28 * var(--ui-px, 1px));
   max-width: 160px;
   align-items: center;
-  gap: 4px;
-  padding: 0 4px;
+  gap: var(--ds-space-1, 4px);
+  padding: 0 var(--ds-space-1, 4px);
   box-sizing: border-box;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-lg, 8px);
   background: var(--acpmux-pill-fill, var(--cv-annotation-hover));
   color: var(--agent-text);
   font-size: var(--text-caption);
 }
 .cv-annotation-editor__file[data-reading] {
-  width: 48px;
+  width: calc(48 * var(--ui-px, 1px));
   opacity: 0.6;
 }
 .cv-annotation-editor__file-thumb {
@@ -508,7 +508,7 @@
   flex: 1;
   overflow: hidden;
   padding-inline-end: calc(4 * var(--ui-px, 1px));
-  font-weight: var(--weight-medium, 500);
+  font-weight: var(--weight-emphasis);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -708,7 +708,7 @@
      garish"); a quiet dashed underline says it opens something. */
   color: var(--cmux-app-accent-text, var(--agent-text));
   font: inherit;
-  font-weight: var(--weight-medium, 500);
+  font-weight: var(--weight-emphasis);
   vertical-align: baseline;
   text-decoration: underline dashed 0.5px color-mix(in srgb, currentColor 45%, transparent);
   text-underline-offset: 2px;

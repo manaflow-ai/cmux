@@ -10,7 +10,7 @@ export const MAX_FROM_ANCHOR = 24;
 /** Every line of text under `root`, as client rects (text nodes only: an element's own box is not text). */
 export function textLines(root: Element): DOMRect[] {
   const doc = root.ownerDocument;
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT: no global in a bare runtime */);
   const probe = doc.createRange();
   const out: DOMRect[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -21,6 +21,22 @@ export function textLines(root: Element): DOMRect[] {
     for (const rect of Array.from(probe.getClientRects())) if (rect.width > 0 && rect.height > 0) out.push(rect);
   }
   return out;
+}
+
+/** The text lines next to `range`: the row it is in and the one before it (`rows`: the surface's row selector),
+ *  else the scroller's child it is in and the one before. A marker rises into the line above its words and the
+ *  editor into the space above them, so nothing farther matters, and a long transcript is not walked whole. */
+export function textNear(range: Range, scroller: Element, rows?: string): DOMRect[] {
+  const start = range.startContainer;
+  let node: Element | null = start.nodeType === 1 ? (start as Element) : start.parentElement;
+  let unit: Element | null = rows ? (node?.closest(rows) ?? null) : null;
+  if (!unit) {
+    while (node && node.parentElement !== scroller) node = node.parentElement;
+    unit = node;
+  }
+  if (!unit) return [];
+  const before = unit.previousElementSibling;
+  return [...(before ? textLines(before) : []), ...textLines(unit)];
 }
 
 /** Whether text lies under `slot` (the editor's one-line slot): layout only, read as the editor opens. */

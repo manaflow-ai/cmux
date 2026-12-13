@@ -15,7 +15,7 @@ import { Icon } from "../agent-session/acpmux/icons/Icon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
 import { unionOf, visibleRects } from "./annotationAnchor";
 import { HALF, previewPlacement, spreadMarkers } from "./markerLayout";
-import { coversText, markerSpot, textLines } from "./markerClearance";
+import { coversText, markerSpot, textNear } from "./markerClearance";
 import "./annotations.css";
 import "../theme/annotationEditor.css";
 
@@ -113,6 +113,10 @@ export type AnnotationLabels = {
   attach?: string;
   /** A file chip's ×. */
   removeAttachment?(name: string): string;
+  /** A chip standing for a file still being read. */
+  reading?: string;
+  /** The Send button's title while a file is still being read. */
+  stillReading?: string;
 };
 
 type Watched = { root: Element | null; rows?: string; mounts?: Element | null };
@@ -128,6 +132,8 @@ type Placed = {
   range: Range;
   shown: boolean;
   scroller?: Element;
+  /** The text lines in the row of its words and the one before (measured with the marker, never walked in render). */
+  near: DOMRect[];
   /** Anchored: the viewport place of the scroller's content origin when measured (its layer's 0, 0). */
   origin?: { x: number; y: number };
 };
@@ -162,7 +168,7 @@ function placeMarkers<A extends OverlayAnnotation>(
   const width = view?.innerWidth ?? 0;
   const out: Placed[] & { fixed?: boolean } = [];
   const scrollers = new Map<Element, DOMRect>();
-  const texts = new Map<Element, DOMRect[]>();
+  const rows = surface.watched(doc).rows;
   annotations.forEach((annotation, index) => {
     const range = surface.range(doc, annotation);
     if (!range) return;
@@ -178,9 +184,8 @@ function placeMarkers<A extends OverlayAnnotation>(
       if (!box) scrollers.set(scroller, (box = scroller.getBoundingClientRect()));
       const right = Math.min(width, box.left + scroller.clientLeft + scroller.clientWidth);
       const end = Math.min(right - HALF, Math.max(...rects.map((rect) => rect.right)));
-      let lines = texts.get(scroller);
-      if (!lines) texts.set(scroller, (lines = textLines(scroller)));
-      const spot = markerSpot(lines, rects, end, right - HALF);
+      const near = textNear(range, scroller, rows);
+      const spot = markerSpot(near, rects, end, right - HALF);
       const x = spot.x;
       const shown = inBand && top >= clip.top && top <= clip.bottom;
       const origin = {
@@ -196,6 +201,7 @@ function placeMarkers<A extends OverlayAnnotation>(
         range,
         shown,
         scroller,
+        near,
         origin,
       });
       return;
@@ -498,6 +504,13 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
     editorScrollerKept.current = editing && editorScroller ? { id: editing.id, scroller: editorScroller } : undefined;
   }, [editing, editorScroller]);
   const layers = useScrollerLayers(doc, useScrollerSet(placed, shownToolbar?.scroller, editorScroller));
+  // The scrollers made containing blocks (`anchorable`) are given back as the overlay goes.
+  useEffect(
+    () => () => {
+      for (const box of Array.from(doc.querySelectorAll(`[${ANCHOR_ATTR}]`))) box.removeAttribute(ANCHOR_ATTR);
+    },
+    [doc],
+  );
   const editorLayer = editorScroller ? layers.get(editorScroller) : undefined;
   // Markers, toolbar and editor ride their scroller: no script runs per scrolled frame.
   useSurfaceChanges(
@@ -766,13 +779,16 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   // Anchored, its side and its nudge into the band are taken once, as it opens: a later measure (a
   // row grown above, a reply streaming in) while the words are scrolled away moves it with the words,
   // never back into the band.
-  const placedOnce = useRef<{ below: boolean; nudge: number } | undefined>(undefined);
+  const placedOnce = useRef<{ below: boolean; nudge: number; height: number } | undefined>(undefined);
   if (!origin) placedOnce.current = undefined;
+  // Its own size changing (a file row, a line typed) is the one thing that re-takes the nudge: a taller
+  // editor must not be left running off the band it was nudged into at its old height.
+  const resized = placedOnce.current !== undefined && placedOnce.current.height !== height;
   const below =
     placedOnce.current?.below ??
     (spanBottom + GAP + oneLine <= clip.bottom - GAP &&
       (spanTop - GAP - oneLine < clip.top + GAP ||
-        coversText(textLines(anchorable(doc, surface.scroller?.(doc, marker.range.startContainer)) ?? doc.body), {
+        coversText(marker.near, {
           left,
           right: left + EDITOR_WIDTH,
           top: spanTop - GAP - oneLine,
@@ -780,8 +796,9 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
         })));
   const free = below ? spanBottom + GAP : spanTop - GAP - height;
   const nudge =
-    placedOnce.current?.nudge ?? Math.max(clip.top + GAP, Math.min(free, clip.bottom - GAP - height)) - free;
-  if (origin && !placedOnce.current) placedOnce.current = { below, nudge };
+    (!resized ? placedOnce.current?.nudge : undefined) ??
+    Math.max(clip.top + GAP, Math.min(free, clip.bottom - GAP - height)) - free;
+  if (origin && (!placedOnce.current || resized)) placedOnce.current = { below, nudge, height };
   const top = free + nudge;
 
   const close = () => {
@@ -878,7 +895,9 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   // ⌘Return sends in both modes; an opened annotation also shows Send beside Save (Lucas, 2026-12-06:
   // "introduce send button to individual annotations (keep save there too)").
   const canSend = Boolean(store.send);
-  const sending = commandHeld && canSend;
+  // A file still being read is not on the comment yet: sending then would drop it.
+  const sendReady = canSend && reading === 0;
+  const sending = commandHeld && sendReady;
   return (
     <Surface
       role="card"
@@ -944,7 +963,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             if (event.nativeEvent.isComposing) return;
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
-              if ((isMac ? event.metaKey : event.ctrlKey) && canSend) sendNow();
+              if ((isMac ? event.metaKey : event.ctrlKey) && sendReady) sendNow();
               else save();
             }
           }}
@@ -973,6 +992,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           note={note}
           remove={removeFile}
           removeLabel={labels.removeAttachment}
+          readingLabel={labels.reading}
         />
       ) : null}
       {mode === "edit" ? (
@@ -1009,7 +1029,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             <Button
               bare
               className="cv-annotation-editor__send"
-              title={`${labels.send} ${modifier}⏎`}
+              title={reading ? (labels.stillReading ?? labels.send) : `${labels.send} ${modifier}⏎`}
+              disabled={!sendReady}
               onMouseDown={(event) => event.preventDefault()}
               onClick={sendNow}
             >
@@ -1047,12 +1068,14 @@ const AttachmentRow = memo(function AttachmentRow({
   note,
   remove,
   removeLabel,
+  readingLabel,
 }: {
   files: readonly OverlayAttachment[];
   reading: number;
   note?: string;
   remove: (id: string) => void;
   removeLabel?: (name: string) => string;
+  readingLabel?: string;
 }) {
   const removeRef = useRef(remove);
   removeRef.current = remove;
@@ -1063,7 +1086,14 @@ const AttachmentRow = memo(function AttachmentRow({
         <AttachmentChip key={file.id} file={file} removeLabel={removeLabel} remove={() => removeRef.current(file.id)} />
       ))}
       {Array.from({ length: Math.min(reading, 10) }, (_, index) => (
-        <span key={`reading-${index}`} className="cv-annotation-editor__file" data-reading="" aria-busy="true" />
+        <span
+          key={`reading-${index}`}
+          className="cv-annotation-editor__file"
+          data-reading=""
+          role="status"
+          aria-busy="true"
+          aria-label={readingLabel}
+        />
       ))}
       {note ? <span className="cv-annotation-editor__file-note">{note}</span> : null}
     </div>

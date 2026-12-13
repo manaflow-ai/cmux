@@ -62,6 +62,10 @@ export const MAX_ANNOTATION_ATTACHMENTS = 10;
  *  with room for the composer's own files. A 10 MB PDF (13.4 MiB of base64) fits. */
 export const MAX_ANNOTATION_ATTACHMENT_CHARS = 20 * 1024 * 1024;
 
+/** Why a file did not go on a comment: ten files already, the same file twice, past the size cap, not a file
+ *  an annotation keeps, or the annotation was deleted while the file was read. */
+export type AttachmentRefusal = "limit" | "duplicate" | "size" | "unsupported" | "gone";
+
 /** The characters one file carries (its base64 bytes, or its text). */
 export function attachmentChars(attachment: Pick<AnnotationAttachment, "data" | "text">): number {
   return (attachment.data?.length ?? 0) + (attachment.text?.length ?? 0);
@@ -75,12 +79,13 @@ export function fittingAttachments(
   has: readonly AnnotationAttachment[],
   attachments: readonly ComposerAttachment[],
   others = 0,
-): { kept: AnnotationAttachment[]; refused: string[] } {
+): { kept: AnnotationAttachment[]; refused: string[]; reasons: AttachmentRefusal[] } {
   let count = has.length;
   let chars = others + has.reduce((sum, item) => sum + attachmentChars(item), 0);
   const ids = new Set(has.map((item) => item.id));
   const kept: AnnotationAttachment[] = [];
   const refused: string[] = [];
+  const reasons: AttachmentRefusal[] = [];
   const nameOf = (value: unknown) => {
     const name = value && typeof value === "object" ? (value as { name?: unknown }).name : undefined;
     return typeof name === "string" && name ? name : "file";
@@ -89,11 +94,13 @@ export function fittingAttachments(
     const item = attachmentOf(attachment);
     if (!item || ids.has(item.id)) {
       refused.push(nameOf(attachment));
+      reasons.push(item ? "duplicate" : "unsupported");
       continue;
     }
     const size = attachmentChars(item);
     if (count >= MAX_ANNOTATION_ATTACHMENTS || chars + size > MAX_ANNOTATION_ATTACHMENT_CHARS) {
       refused.push(item.name);
+      reasons.push(count >= MAX_ANNOTATION_ATTACHMENTS ? "limit" : "size");
       continue;
     }
     count++;
@@ -101,7 +108,7 @@ export function fittingAttachments(
     ids.add(item.id);
     kept.push(item);
   }
-  return { kept, refused };
+  return { kept, refused, reasons };
 }
 
 /** The short mono tag a list row shows for where an annotation is: a browser pick's selector, a file's
@@ -134,6 +141,10 @@ export type AnnotationDraft = {
 const EMPTY: AnnotationDraft = { annotations: [] };
 const STORAGE_KEY = "cmux.acpmux.responseAnnotationDrafts.v1";
 const SAVE_DELAY_MS = 250;
+/** The most characters the shared record carries in storage. WebKit's localStorage holds about 5 MB per
+ *  origin, far under the 20 MiB a chat's files may total in memory (MAX_ANNOTATION_ATTACHMENT_CHARS): past
+ *  this the record is written words-only (marked, `BYTES_DROPPED`) and the files live for this page. */
+const STORAGE_BUDGET_CHARS = 4_000_000;
 
 const drafts = new Map<string, AnnotationDraft>();
 const listeners = new Map<string, Set<() => void>>();
@@ -155,7 +166,7 @@ function storage(): Storage | undefined {
 const BYTES_DROPPED = "bytesDropped";
 
 /** The stored record; `dropped` collects the ids written without their bytes (`BYTES_DROPPED`). */
-function parseRecord(raw: string | null | undefined, dropped?: Set<string>): Map<string, ResponseAnnotation[]> {
+export function parseRecord(raw: string | null | undefined, dropped?: Set<string>): Map<string, ResponseAnnotation[]> {
   const out = new Map<string, ResponseAnnotation[]>();
   if (!raw) return out;
   try {
@@ -235,27 +246,37 @@ export function flushAnnotationDrafts() {
   if (!dirty.size) return;
   try {
     const store = storage();
-    const record = parseRecord(store?.getItem(STORAGE_KEY));
+    // What the record already marks as stored without bytes stays marked: a save of this pane's chats
+    // must not clear the mark a full storage's words-only write put on another chat (its holding pane
+    // would then take the missing files as removed).
+    const marked = new Set<string>();
+    const record = parseRecord(store?.getItem(STORAGE_KEY), marked);
     for (const session of dirty) {
       const annotations = drafts.get(session)?.annotations ?? [];
+      for (const item of annotations) marked.delete(item.id);
       if (annotations.length) record.set(session, [...annotations]);
       else record.delete(session);
     }
     dirty.clear();
     if (!record.size) store?.removeItem(STORAGE_KEY);
-    else
+    else {
+      const marks = (list: ResponseAnnotation[]) =>
+        list.map((item) => (marked.has(item.id) ? { ...item, [BYTES_DROPPED]: true } : item));
+      const full = JSON.stringify(Object.fromEntries([...record].map(([session, list]) => [session, marks(list)])));
       try {
-        store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(record)));
+        if (full.length > STORAGE_BUDGET_CHARS) throw new Error("over the storage budget");
+        store?.setItem(STORAGE_KEY, full);
       } catch {
         // Full with crops or files: the words survive a reload, the crops and files only live for this page.
         const words = [...record].map(([session, list]) => [
           session,
           list.map(({ image, attachments, ...item }) =>
-            image || attachments?.length ? { ...item, [BYTES_DROPPED]: true } : item,
+            image || attachments?.length || marked.has(item.id) ? { ...item, [BYTES_DROPPED]: true } : item,
           ),
         ]);
         store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(words)));
       }
+    }
   } catch {
     // Storage full or off: the draft still lives for this page.
   }
@@ -361,22 +382,23 @@ export function addAnnotationAttachments(
   session: string,
   id: string,
   attachments: readonly ComposerAttachment[],
-): { added: number; refused: string[] } {
+): { added: number; refused: string[]; reasons: AttachmentRefusal[] } {
   const draft = annotationDraft(session);
   const target = draft.annotations.find((item) => item.id === id);
-  if (!target) return { added: 0, refused: attachments.map((file) => file.name) };
+  if (!target)
+    return { added: 0, refused: attachments.map((file) => file.name), reasons: attachments.map(() => "gone") };
   const others = draft.annotations.reduce(
     (sum, item) =>
       item.id === id ? sum : sum + (item.attachments ?? []).reduce((total, file) => total + attachmentChars(file), 0),
     0,
   );
-  const { kept, refused } = fittingAttachments(target.attachments ?? [], attachments, others);
-  if (!kept.length) return { added: 0, refused };
+  const { kept, refused, reasons } = fittingAttachments(target.attachments ?? [], attachments, others);
+  if (!kept.length) return { added: 0, refused, reasons };
   const annotations = draft.annotations.map((item) =>
     item.id === id ? { ...item, attachments: [...(item.attachments ?? []), ...kept] } : item,
   );
   write(session, { ...draft, annotations }, true);
-  return { added: kept.length, refused };
+  return { added: kept.length, refused, reasons };
 }
 
 /** Takes file `attachmentId` off annotation `id`'s comment. */
