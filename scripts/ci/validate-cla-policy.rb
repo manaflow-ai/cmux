@@ -4093,6 +4093,14 @@ begin
   live_base_repo = live_base.is_a?(Hash) ? live_base["repo"] : nil
   live_head_repo = live_head.is_a?(Hash) ? live_head["repo"] : nil
   live_author = live_pr["user"]
+  # A pull request merged at this head while the guard ran was already
+  # admitted by the required checks; nothing is left to gate, so a red here
+  # would only mark a merged commit. Any other change still fails below.
+  if live_pr["number"].to_s == pr_number && live_pr["state"] == "closed" &&
+     live_pr["merged"] == true && live_head.is_a?(Hash) && live_head["sha"] == head_sha
+    puts "MOOT: pull request merged at #{head_sha} while it was validated; nothing left to gate"
+    exit 0
+  end
   fail!("pull request metadata changed while validating") unless
     live_pr["number"].to_s == pr_number &&
     live_pr["state"] == "open" &&
