@@ -116,14 +116,9 @@ jobs:
         id: candidates
         run: |
           set -euo pipefail
-          # A land-judge base update makes the PR head a merge commit: its first parent is the old PR head and its
-          # second parent is the base, so HEAD^1 would route every base change as if it belonged to this pull request.
-          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
-            diff_base=HEAD^2
-          else
-            diff_base=HEAD^1
-          fi
-          git diff --no-renames --name-only "$diff_base" HEAD > "$RUNNER_TEMP/changed-tests-paths"
+          # Both checkouts use GitHub's pull-request merge commit. Its first parent is the base, even when the
+          # pull request's own head is a merge made by a base update.
+          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-tests-paths"
           python3 -I - "$RUNNER_TEMP/changed-tests-paths" >> "$GITHUB_OUTPUT" <<'PY'
           import sys
           from pathlib import Path
