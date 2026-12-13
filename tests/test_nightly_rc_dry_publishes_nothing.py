@@ -438,6 +438,12 @@ class RcDryInputOnFeatCmuxNextPublishesNothing(RcDryRunPublishesNothing):
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcDryInputOnPinnedBranchPublishesNothing(RcDryRunPublishesNothing):
+    REF = "refs/heads/lane/intel-rc-dry-proof"
+    RC_DRY = "intel"
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
 class RcTestLanePublishesNothing(RcDryRunPublishesNothing):
     """An rc/<name> that is not a version (rc/tui-reuse-x86-64-only, a test lane merged up from feat-cmux-next) publishes
     nothing: only rc/vX.Y.Z publishes the RC channel (run 48807410905, 2026-12-11, could have replaced 2.0.1's feed)."""

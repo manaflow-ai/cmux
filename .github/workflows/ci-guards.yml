@@ -2551,6 +2551,7 @@ jobs:
           python3 tests/test_nightly_prebuild_regate.py || status=1
           python3 tests/test_nightly_prebuild_speedups.py || status=1
           python3 tests/test_nightly_prebuild_sticky_builder.py || status=1
+          python3 tests/test_nightly_rc_dry_publishes_nothing.py || status=1
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
