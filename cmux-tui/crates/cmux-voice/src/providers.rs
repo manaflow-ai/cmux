@@ -258,11 +258,10 @@ fn is_private_network(url: &Url) -> bool {
                 || first == 10
                 || (first == 172 && (16..=31).contains(&second))
                 || (first == 192 && second == 168)
-                || (first == 169 && second == 254)
         }
         Some(Host::Ipv6(address)) => {
             let first = address.segments()[0];
-            address.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+            address.is_loopback() || first & 0xfe00 == 0xfc00
         }
         Some(Host::Domain(_)) | None => false,
     }
@@ -353,7 +352,7 @@ pub fn build_request(
 pub fn parse_response(body: &[u8]) -> Result<TranscriptionResponse, TranscriptionError> {
     let response: TranscriptionResponse =
         serde_json::from_slice(body).map_err(|_| TranscriptionError::InvalidJson)?;
-    if response.text.is_empty() {
+    if response.text.trim().is_empty() {
         return Err(TranscriptionError::BadResponse);
     }
     Ok(response)
@@ -455,6 +454,20 @@ mod tests {
     }
 
     #[test]
+    fn refuses_keyless_link_local_http() {
+        for url in ["http://169.254.1.1/v1", "http://[fe80::1]/v1"] {
+            let result = ProviderConfig {
+                id: ProviderId::Custom,
+                url_override: Some(url.into()),
+                model_override: None,
+                has_key: false,
+            }
+            .resolve();
+            assert_eq!(result, Err(ResolveError::InsecureRemoteUrl), "{url}");
+        }
+    }
+
+    #[test]
     fn builds_openai_style_request_and_parses_text() {
         let resolved = ProviderConfig {
             id: ProviderId::OpenAi,
@@ -473,6 +486,7 @@ mod tests {
         assert_eq!(request.url.as_str(), "https://api.openai.com/v1/audio/transcriptions");
         assert_eq!(request.model.as_deref(), Some("gpt-4o-mini-transcribe"));
         assert_eq!(parse_response(br#"{"text":"hello"}"#).expect("response parses").text, "hello");
+        assert_eq!(parse_response(br#"{"text":"   "}"#), Err(TranscriptionError::BadResponse));
         assert_eq!(
             resolved
                 .endpoint
