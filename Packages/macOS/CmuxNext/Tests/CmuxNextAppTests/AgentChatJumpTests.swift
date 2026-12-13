@@ -1,5 +1,5 @@
 import CmuxNextAgentActivity
-@testable import CmuxNextApp
+import CmuxNextAgentLanes
 import Foundation
 import Testing
 
