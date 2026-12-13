@@ -1150,7 +1150,7 @@ fn a_real_chat_copy_reads_back_after_an_unread_pass() {
     let inits = resolved_inits(&records);
     let staged =
         store.stage_compaction(&id, CompactMode::Unread { archive: None }).unwrap().unwrap();
-    let stats = staged.stats.clone();
+    let stats = staged.stats;
     assert!(store.commit_compaction(&id, staged).unwrap());
     let after = read(&store);
     assert_eq!(resolved_inits(&after), inits, "every init reads back whole");

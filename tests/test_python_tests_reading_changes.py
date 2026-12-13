@@ -101,6 +101,20 @@ class ReadsSelectTests(unittest.TestCase):
         self.assertIn("tests/test_ci_step_table.py", got)
         self.assertIn("tests/test_egress_gate.py", got)
 
+    def test_cloud_power_model_export_routes_to_static_guard(self) -> None:
+        """A future table-only change must execute the model proof, not just the changed-file tests."""
+        import python_tests_reading_changes as step
+        model = "tests/test_cloud_power_model.py"
+        table = "schemas/cloud-machine-power/table.json"
+        root = tree({
+            model: (ROOT / model).read_text(encoding="utf-8"),
+            table: "{}",
+            "tests/test-execution.d/cloud.toml": '[[test]]\npath = "tests/test_cloud_power_model.py"\nlane = "linux-guard"\n',
+        })
+        self.assertIn(table, step.derived_inputs(root))
+        picked = {item["path"]: item["lane"] for item in step.select([table], root)}
+        self.assertEqual(picked.get(model), "linux-guard")
+
     def test_the_step_inputs_are_exactly_the_derived_reads(self) -> None:
         """The table builds the step's `inputs_from` from the tree as it loads (ci_steps.BUILT_INPUTS): its inputs
         are its own plus exactly what the tests read, with no committed copy to drift. The step is one entry or
@@ -120,6 +134,7 @@ class ReadsSelectTests(unittest.TestCase):
                 self.assertEqual(table_step.inputs, tuple(ci_steps.own_inputs(part)) + derived)
                 self.assertIn("docs/privacy.md", table_step.inputs)
                 self.assertIn(".github/workflows/ci-web.yml", table_step.inputs)
+                self.assertIn("schemas/cloud-machine-power/table.json", table_step.inputs)
         if parts != [name]:
             count = len(parts)
             self.assertEqual(parts, sorted((f"{name}-{k}" for k in range(1, count + 1)), key=str))
@@ -190,7 +205,11 @@ class ShardTests(unittest.TestCase):
                   contextlib.redirect_stdout(io.StringIO()),
                   mock.patch.object(self.step.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as run):
                 self.assertEqual(self.step.main([]), 1)
-        self.assertEqual(run.call_args.args[0][6:], ["--path", failed])
+        # The ci-stable overlay may add runner options (e.g. --budget).
+        # Test the selected paths, rather than their positional offset.
+        argv = run.call_args.args[0]
+        self.assertEqual([argv[i + 1] for i, arg in enumerate(argv) if arg == "--path"], [failed])
+        self.assertEqual(argv[-2:], ["--path", failed])
         self.assertNotIn(self.step.SHARD_ENV, run.call_args.kwargs["env"])
         self.assertNotIn(self.step.HEAD_OUT_ENV, run.call_args.kwargs["env"])
 
@@ -223,6 +242,38 @@ class BasePushSelectionTests(unittest.TestCase):
         self.assertIn("tests/test_ci_api_call_log_bootstrap.py", got)
         lane = {t["path"] for t in self.step.select([".github/workflows/cloud-selftest.yml"])}
         self.assertLessEqual(len(lane), self.step.CAP)
+
+
+class SelectedConsistencyChecksRunTests(unittest.TestCase):
+    """A seconds-long consistency check this step selects for a change runs; it is not dropped for lane = "manual".
+
+    tests/test_ci_workflow_job_bounds.py reads every workflow and .github/workflow-job-bounds.json, and a workflow
+    edit selected it, but its registry lane was "manual" (kept so under the 2026-10-23 no-new-CI rule, lifted
+    2026-11-18), so select() dropped it: #76246 added an unlisted always() job and base went red until #78662. About
+    90 checks sat in that lane on the same lifted rule (RFD 0212: each repo's selector runs what the diff can affect).
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import python_tests_reading_changes as step
+        import validate_test_execution_registry as registry
+        cls.step, cls.registry = step, registry
+
+    def test_a_workflow_edit_runs_the_job_bounds_check(self) -> None:
+        for path in (".github/workflows/cmux-tui-artifacts.yml", ".github/workflow-job-bounds.json"):
+            with self.subTest(path=path):
+                picked = {t["path"] for t in self.step.select([path])}
+                self.assertIn("tests/test_ci_workflow_job_bounds.py", picked)
+
+    def test_no_test_stays_manual_on_the_lifted_no_new_ci_rule(self) -> None:
+        """The rule a reason cites is gone, so the entry is an exemption with no cause: wire the test (a ci-guards.yml
+        step, then lane linux-guard), or say what really keeps it out (red at base, too slow, not Python)."""
+        stale = sorted(
+            entry["path"] for entry in self.registry.load_tree(ROOT)
+            if entry.get("lane") == "manual" and isinstance(entry.get("path"), str)
+            and ("No new CI tests" in str(entry.get("reason", "")) or "no-new-CI rule" in str(entry.get("reason", "")))
+        )
+        self.assertEqual(stale, [], "manual only because of the lifted 2026-10-23 no-new-CI rule")
 
 
 class DataPathsSelectTheirReadersTests(unittest.TestCase):

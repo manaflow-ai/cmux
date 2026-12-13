@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run: bash tests/test_web_bundle_publish_sparse_replay.sh (from the repo root, after a commit: it clones HEAD).
 # Detector for run 48499994555 (gen-github-refs-wasm.mjs ENOENT: the crate was outside the sparse set).
-# Replays cmux-next-web-bundle-publish.yml's build checkout (sparse patterns + "Add the rest" step) at HEAD in a
+# Replays cmux-next-web-bundle-publish.yml's build checkout (sparse patterns, then the "Add the rest" and cargo steps) at HEAD in a
 # worktree of this repository, then checks the crate gen-github-refs-wasm.mjs reads and every cargo workspace member are present.
 set -euo pipefail
 src=$(git rev-parse --show-toplevel); cd "$src"; W=.github/workflows/cmux-next-web-bundle-publish.yml
@@ -13,6 +13,9 @@ co=next(s for s in steps if s.get("name")=="Check out the source key's dirs")
 ex=next(s for s in steps if s.get("name")=="Add the rest of the source key's inputs")
 open(sys.argv[2]+"/patterns","w").write(co["with"]["sparse-checkout"])
 open(sys.argv[2]+"/expand.sh","w").write(ex["run"])
+# The step after it adds the cmux-tui workspace members and path dependencies cargo loads (#79848).
+cg=next((s for s in steps if s.get("name")=="Add the cmux-tui workspace cargo loads"),None)
+open(sys.argv[2]+"/cargo.sh","w").write(cg["run"] if cg else "")
 PY
 # A worktree, not a clone: it shares this repository's objects and its promisor remote, so a blob the CI partial
 # clone never fetched is fetched lazily. A file:// --filter clone copied every object and was killed; a --shared
@@ -22,6 +25,7 @@ cd "$tmp/r"
 grep -v '^\s*#' "$tmp/patterns" | git sparse-checkout set --no-cone --no-sparse-index --stdin
 git checkout -q --force HEAD
 bash -e "$tmp/expand.sh"
+bash -e "$tmp/cargo.sh"
 test -d cmux-tui/crates/cmux-github-refs/src || { echo "FAIL: crate missing"; exit 1; }
 python3 - <<'PY'
 import tomllib, glob, os
