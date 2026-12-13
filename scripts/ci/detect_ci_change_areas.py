@@ -1128,6 +1128,7 @@ _TEST_REGISTRY_INERT_LANES = frozenset({"linux-guard", "legacy", "manual"})
 _COMMENT_RE = re.compile(r"(?m)(?:^[ \t]*#(?![{!]).*$|[ \t]+#(?![{!]).*$)")
 
 
+@lru_cache(maxsize=64)
 def _without_comments(text: str) -> str:
     """`text` without `#` comments, which name helpers without running them.
 
@@ -1136,6 +1137,20 @@ def _without_comments(text: str) -> str:
     name, so the walk then answers from the referrers it still finds.
     """
     return _COMMENT_RE.sub("", text)
+
+
+@lru_cache(maxsize=32)
+def _parsed_python(text: str) -> Optional[tuple[ast.AST, tuple[ast.AST, ...]]]:
+    """A Python source's tree and its nodes in ast.walk() order, or None when it does not parse. The helper walk asks
+    several questions of each referrer it reads (_python_names, _python_file_can_run, _python_imports_or_names_file):
+    one parse and one walk serve them all. After cmux-infra#6733 the walk of scripts/ci/owned_build_state.py went past
+    its old false hits and parsed about 5,200 times; outside a _helper_walk_scope (the cmux test) it ran 54 minutes
+    (cmux#81709, 2026-12-13). Callers only read the tree."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    return tree, tuple(ast.walk(tree))
 
 
 def _names(text: str, token: str) -> bool:
@@ -1285,11 +1300,11 @@ def _python_imports_or_names_file(text: str, token: str, suffixes: set[str], dir
     `import_module("token")`) or names the script as a file or path (_names_script_file). A string holding the bare
     word is no run of a script that has an extension: cmux-tui/scripts/test_check_resource_api_boundary.py names a
     `sim` feature (cmux#81709). Unparsable source is True, so the walk keeps failing open."""
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    parsed = _parsed_python(text)
+    if parsed is None:
         return True
-    for node in ast.walk(tree):
+    tree, nodes = parsed
+    for node in nodes:
         if isinstance(node, ast.Import) and any(alias.name.split(".")[-1] == token or alias.name.split(".")[0] == token
                                                 for alias in node.names):
             return True
@@ -1309,12 +1324,12 @@ def _sys_path_only_outside_the_repository(text: str) -> bool:
     """Whether every `sys.path.insert`/`sys.path.append` in Python source adds an absolute path or a `~` path given
     as a literal (a directory outside the checkout), and there is at least one. Anything else (no change, a computed
     path, an unparsable file) is False, so the walk keeps failing open."""
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    parsed = _parsed_python(text)
+    if parsed is None:
         return False
+    tree, nodes = parsed
     added: list[ast.expr] = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                 and node.func.attr in ("insert", "append", "extend")
                 and isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "path"
@@ -1366,12 +1381,12 @@ def _reaches_script(root: Path, referrer: str, text: str, scripts: Optional[set[
 
 def _imported_siblings(root: Path, referrer: str, text: str) -> list[str]:
     """The modules in `referrer`'s own directory that it imports by a bare name."""
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    parsed = _parsed_python(text)
+    if parsed is None:
         return []
+    tree, nodes = parsed
     names: list[str] = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             names.extend(alias.name for alias in node.names if "." not in alias.name)
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level and "." not in node.module:
@@ -1389,12 +1404,12 @@ def _python_names(text: str, token: str, *, imports_only: bool = False, modules_
     `modules_only`: only an import or a string naming `token.py` (a module it
     loads by file) counts (_RUNS_NO_SCRIPT_IT_NAMES). `runs_only`: a string the
     file only asserts on (_assertion_only_strings) is a path it checks, not runs."""
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    parsed = _parsed_python(text)
+    if parsed is None:
         return None
+    tree, nodes = parsed
     docstrings = _assertion_only_strings(tree) if runs_only else set()
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             body = getattr(node, "body", [])
             if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
@@ -1403,7 +1418,7 @@ def _python_names(text: str, token: str, *, imports_only: bool = False, modules_
         rf"(?<![A-Za-z0-9_-]){re.escape(token)}\.py(?![A-Za-z0-9_-])" if modules_only
         else rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-]){_OTHER_FILE_SUFFIX_LOOKAHEAD}"
     )
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import) and any(alias.name.split(".")[-1] == token for alias in node.names):
             return True
         # `from scripts.ci import helper` and `from . import helper` import helper too.
@@ -1427,12 +1442,11 @@ _LOADER_CALLS = frozenset({"run_path", "run_module", "spec_from_file_location", 
 _LOADER_BUILTINS = frozenset({"exec", "eval", "compile", "__import__"})
 
 
+@lru_cache(maxsize=1024)
 def _python_file_can_run(text: str) -> tuple[bool, bool]:
     """_python_can_run() of a source, or (True, True) when it does not parse (fails open)."""
-    try:
-        return _python_can_run(ast.parse(text))
-    except (SyntaxError, ValueError):
-        return True, True
+    parsed = _parsed_python(text)
+    return (True, True) if parsed is None else _python_can_run(parsed[0])
 
 
 def _python_can_run(tree: ast.AST) -> tuple[bool, bool]:

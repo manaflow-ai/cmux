@@ -228,6 +228,24 @@ class DottedNames(unittest.TestCase):
         areas, why = self.walk({"docs/sim.md": f"Run `{HELPER}`.\n", "Native/Probe/src/lib.rs": 'const NAME: &str = "sim.py";\n'})
         self.assertNotEqual(areas, module.NO_AREAS, why)
 
+    def test_one_parse_serves_every_question_of_a_referrer(self):
+        # cmux#81709: after cmux-infra#6733 the walk parsed each Python referrer about four times (5,200 parses for
+        # one helper) and the cmux route test ran 54 minutes.
+        text = "import subprocess\nimport sim\nRUN = 'scripts/nightly-sim/sim.py'\n"
+        module._parsed_python.cache_clear()
+        module._python_file_can_run.cache_clear()
+        real = module.ast.parse
+        calls = []
+        module.ast.parse = lambda source, *a, **k: (calls.append(1), real(source, *a, **k))[1]
+        try:
+            self.assertIs(module._python_names(text, "sim"), True)
+            self.assertEqual(module._python_file_can_run(text), (True, False))
+            self.assertIs(module._python_imports_or_names_file(text, "sim", {".py"}, {"nightly-sim"}), True)
+            self.assertFalse(module._sys_path_only_outside_the_repository(text))
+        finally:
+            module.ast.parse = real
+        self.assertEqual(len(calls), 1)
+
     def test_the_strip_keeps_script_extensions_and_paths(self):
         strip = module._without_dotted_uses
         self.assertEqual(strip('"sim.stream" sim.state', "sim"), '"" ')
