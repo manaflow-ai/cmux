@@ -329,7 +329,8 @@ struct AgentPaneUnsentPromptTests {
     }
 
     /// The page cannot send `resend` itself: only the host sends a prompt again, and only one it
-    /// recorded from a frame every page rule let through.
+    /// recorded from a frame every page rule let through. The relay drops the page's `resend` as a
+    /// key the page may not send (#49717, cc99177d8ed), so the prompt goes as a first send.
     @Test func thePageCannotMarkAPromptAsAResend() async throws {
         let url = Self.journalURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -339,9 +340,12 @@ struct AgentPaneUnsentPromptTests {
         let pane = try await Self.pane(daemon, journal: AgentPanePromptJournal(url: url))
         pane.transport.gestures.record()
         let frame = #"{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"sessionId":"s-1","prompt":[{"type":"text","text":"x"}],"_meta":{"acpmux":{"promptId":"p-4","resend":true}}}}"#
-        #expect(await pane.transport.send(connection: pane.id, frames: [frame]) != nil)
+        #expect(await pane.transport.send(connection: pane.id, frames: [frame]) == nil)
         await Self.barrier(pane, id: 2)
-        #expect(Self.prompts(daemon, peer: 0).isEmpty)
+        let sent = Self.prompts(daemon, peer: 0)
+        try #require(sent.count == 1)
+        #expect(Self.mux(sent[0])?["resend"] == nil, "the page's resend reached acpmux")
+        #expect(Self.mux(sent[0])?["promptId"] as? String == "p-4")
     }
 
     @Test func aLargePromptAndMoreThan64PendingPromptsSurviveTheJournal() throws {

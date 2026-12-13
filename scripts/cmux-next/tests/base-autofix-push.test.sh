@@ -767,6 +767,42 @@ lane_commit "lane edits an action and the daemon" Packages/macOS/CmuxNext/Source
 run > "$tmp/out" 2>&1 || fail "a re-pin marker deletion did not land with its exports: $(cat "$tmp/out")"
 [[ "$(remote_show plans/cmux-next/action-surfaces.json)" == "surface new" ]] || fail "the action exports did not land as progress: $(cat "$tmp/out")"
 if git -C "$tmp/remote.git" cat-file -e "feat:$marker" 2>/dev/null; then fail "the exports landed without the marker deletion they carry"; fi
+
+# When a moved tip takes the action export, the catalog index in that same push must describe
+# both the new export and the tip's app catalog. A follow-up push leaves app-platform red in between.
+app_index=cmux-tui/crates/cmux-app-host/schema/merged/index.json
+app_generator=cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts
+app_ops=cmux-tui/spec/resource-operations-v2.json
+action_surfaces=plans/cmux-next/action-surfaces.json
+setup
+lane_commit "lane: action and app catalogs" "$action_surfaces" old-actions "$app_index" 'old-actions old-ops' \
+  "$app_ops" old-ops "$app_generator" fixture
+rm -rf "$tmp/bot"; git clone -q --depth=1 -b feat "file://$tmp/remote.git" "$tmp/bot"
+base="$(git -C "$tmp/bot" rev-parse HEAD)"
+(cd "$tmp/bot" && echo new-actions > "$action_surfaces" && echo 'new-actions old-ops' > "$app_index" \
+  && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+lane_commit "lane edits action and app inputs" Packages/macOS/CmuxNext/Sources/CmuxNextActions/A.swift action-v2 \
+  "$app_ops" new-ops "$app_index" 'old-actions new-ops'
+cat > "$tmp/parity-bin/bun" <<'BUN'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 2 && "$1" == cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts && "$2" == --write-merged-index ]]
+[[ -z "${TOKEN:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}${GIT_CONFIG_COUNT:-}" ]]
+[[ "${STUB_APP_INDEX_FAIL:-0}" == 0 ]]
+printf '%s %s\n' "$(cat plans/cmux-next/action-surfaces.json)" "$(cat cmux-tui/spec/resource-operations-v2.json)" \
+  > cmux-tui/crates/cmux-app-host/schema/merged/index.json
+BUN
+chmod +x "$tmp/parity-bin/bun"
+before="$(remote_tip)"
+repair="$(git -C "$tmp/bot" rev-parse HEAD)"
+if STUB_APP_INDEX_FAIL=1 run > "$tmp/out" 2>&1; then fail "an unverified action export was published"; fi
+[[ "$(remote_tip)" == "$before" ]] || fail "a failed index regeneration moved the remote"
+git -C "$tmp/bot" checkout --quiet --detach "$repair"
+run > "$tmp/out" 2>&1 || fail "the moved tip did not take the index with its action export: $(cat "$tmp/out")"
+[[ "$(remote_show "$action_surfaces")" == new-actions ]] || fail "the action export did not land"
+[[ "$(remote_show "$app_index")" == 'new-actions new-ops' ]] || fail "the same push did not include the index of the final tree"
+rm "$tmp/parity-bin/bun"
+
 # The exports and their marker wait together when a newer commit wrote the exports itself.
 setup
 lane_commit "lane: exports and a re-pin marker" plans/cmux-next/action-surfaces.json "surface old" \

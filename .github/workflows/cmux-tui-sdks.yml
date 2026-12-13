@@ -236,6 +236,8 @@ on:
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
       - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/**"
+      - "schemas/theme/theme-sides.json"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -457,6 +459,8 @@ on:
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
       - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/**"
+      - "schemas/theme/theme-sides.json"
   workflow_dispatch:
 
 concurrency:
@@ -489,11 +493,11 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))) || ((github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((inputs.only == '' || inputs.only == 'code-mode') && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))))) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-sdks
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   contract:
     name: protocol contract
@@ -538,6 +542,7 @@ jobs:
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -718,12 +723,13 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "matrix.language == 'typescript'"
+        if: "matrix.language == 'typescript' || matrix.language == 'cpp'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         if: matrix.language == 'typescript'
         shell: bash
@@ -817,8 +823,7 @@ jobs:
           command -v clang++ >/dev/null 2>&1 || missing+=(clang)
           command -v cmake >/dev/null 2>&1 || missing+=(cmake)
           if [ "${#missing[@]}" -gt 0 ]; then
-            sudo apt-get update
-            sudo apt-get install -y "${missing[@]}"
+            bash scripts/ci/apt-retry.sh -y "${missing[@]}"
           fi
           clang++ --version
           cmake --version
@@ -874,6 +879,14 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.language == 'rust'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Test and package Rust SDKs
         if: matrix.language == 'rust'
         working-directory: cmux-tui
@@ -994,12 +1007,13 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "matrix.language == 'typescript'"
+        if: "matrix.language == 'typescript' || matrix.language == 'cpp'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         if: matrix.language == 'typescript'
         shell: bash
@@ -1095,8 +1109,7 @@ jobs:
           command -v clang++ >/dev/null 2>&1 || missing+=(clang)
           command -v cmake >/dev/null 2>&1 || missing+=(cmake)
           if [ "${#missing[@]}" -gt 0 ]; then
-            sudo apt-get update
-            sudo apt-get install -y "${missing[@]}"
+            bash scripts/ci/apt-retry.sh -y "${missing[@]}"
           fi
           clang++ --version
           cmake --version
@@ -1133,6 +1146,14 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.language == 'rust'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Test Rust resource consumers
         if: matrix.language == 'rust'
         run: |
@@ -1233,6 +1254,14 @@ jobs:
       - name: Give this runner instance its own CARGO_HOME
         uses: ./.github/actions/runner-cargo-home
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "runner.os != 'Windows'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # This MSRV job installs Rust directly instead of using setup-cmux-tui-rust,
       # so preload the same lockfile-keyed sources before rust-cache can build.
       - name: Read Cargo sources from the hash cache
@@ -1262,6 +1291,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1321,6 +1351,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1339,8 +1370,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config cmake >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config cmake: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config cmake
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config cmake
           fi
 
       - name: Set up Python
@@ -1365,6 +1395,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1499,6 +1530,14 @@ jobs:
           mode: restore
           name: cmux-tui-headless-debug
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true' && (steps.headless-cache.outputs.cache-hit != 'true')"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Build exact headless cmux-tui
         if: ${{ steps.tree.outputs.hit != 'true' && (steps.headless-cache.outputs.cache-hit != 'true') }}
         working-directory: cmux-tui
@@ -1559,6 +1598,14 @@ jobs:
             --bin "$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui" --counts 1,50 \
             --out "$RUNNER_TEMP/idle-scale-gate.json"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true' && (needs.contract.outputs.sdk_inputs == 'true')"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # cmux::raw::ByteAttachment, the typed state calls, Home (ensure_home,
       # conversation tabs, typed conversation results), and tab groups, closed
       # history, ephemeral workspaces and typed bookmarks, and the daemon
@@ -1595,7 +1642,10 @@ jobs:
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it.
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((inputs.only == '' || inputs.only == 'code-mode') && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # Why: bwrap needs a user namespace; plain cmux-linux also starts on container runners with none ("bwrap: No
+    # permissions to create new namespace", job 150870094249). cmux-has-netem keeps it on a one-job VM
+    # (tests/test_ci_bwrap_jobs_ask_userns.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 8
     needs: ci-infra-overlay
     steps:
@@ -1605,6 +1655,7 @@ jobs:
           ref: ${{ inputs.sha || '' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1631,8 +1682,7 @@ jobs:
             if dpkg -s bubblewrap >/dev/null 2>&1; then
               echo "bubblewrap: already installed"
             else
-              sudo apt-get update
-              sudo apt-get install -y bubblewrap
+              bash scripts/ci/apt-retry.sh -y bubblewrap
             fi
           fi
           # Only when the host still restricts them: an owned elastic runner host already

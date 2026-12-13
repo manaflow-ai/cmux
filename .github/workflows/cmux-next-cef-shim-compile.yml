@@ -34,6 +34,8 @@ on:
       - scripts/cmux-next/ensure-cef.sh
       - scripts/cmux-next/cef-manifest.json
       - scripts/cmux-next/cef-shim-compile-step.sh
+      - scripts/cmux-next/cef-cache-root.sh
+      - scripts/cmux-next/cef_build_flags.py
       - .github/workflows/cmux-next-cef-shim-compile.yml
 
 permissions:
@@ -49,11 +51,11 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: "${{ github.repository_owner == 'manaflow-ai' && (vars.CI_CEF_SHIM_COMPILE || '1') != '0' &&\n    (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||\n     (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-cef-shim-compile
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
   shim-compile-fleet:
@@ -63,7 +65,11 @@ jobs:
           (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
            (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
     # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The submit ends in about a minute; a client that cannot detach waits for the step's own bounds (20 + 30 min).
     timeout-minutes: 60
     env:
@@ -80,6 +86,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/fleet_client_fetch.py
             /.gitmodules
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -91,6 +98,15 @@ jobs:
         run: |
           set -uo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=cef shim compile::ref must be 40 hex"; exit 2; }
+          # The fleet submit carries this run's OIDC token, and the controller pins the step to the token's commit
+          # (RFD 0253): a dispatch compiles the dispatched branch's tip, whatever inputs.ref says. Run 49021682333
+          # was dispatched on feat-cmux-next with ref=a97203453020 (cmux#81243), compiled e9577cca64e0, and posted
+          # success on a97203453020; the shim error it missed failed five NIGHTLY runs. Dispatch on the head's own
+          # branch (gh workflow run ... --ref BRANCH -f ref=HEAD), or this refuses rather than judge another commit.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$SHA" != "$GITHUB_SHA" ]]; then
+            echo "::error title=cef shim compile::dispatched on ${GITHUB_REF_NAME} at ${GITHUB_SHA:0:12}, asked for ${SHA:0:12}: the fleet compiles the run's own commit, so dispatch on the branch whose tip is ${SHA:0:12}"
+            exit 2
+          fi
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           if ! "$client" run --help 2>/dev/null | grep -q -- --detach; then
             # This runner has no client that can detach: take the controller's, sha256-checked against its manifest
@@ -98,7 +114,8 @@ jobs:
             [[ -n "$CONTROLLER" ]] || { echo "::warning title=cef shim compile::no cmux-ci client and no controller; not judged"; exit 0; }
             fresh="$RUNNER_TEMP/fleet-client"; mkdir -p "$fresh"
             python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"
-            printf '#!/bin/sh\nCMUX_CI_CONTROLLER=%q exec python3 -I %q "$@"\n' "$CONTROLLER" "$fresh/ci-client.py" > "$fresh/cmux-ci"
+            launch='import runpy, sys; d = sys.argv.pop(1); sys.path.insert(0, d); sys.argv[0] = d + "/ci-client.py"; runpy.run_path(sys.argv[0], run_name="__main__")'
+            printf '#!/bin/sh\nCMUX_CI_CONTROLLER=%q exec python3 -I -c %q %q "$@"\n' "$CONTROLLER" "$launch" "$fresh" > "$fresh/cmux-ci"
             chmod +x "$fresh/cmux-ci"
             client="$fresh/cmux-ci"
           fi

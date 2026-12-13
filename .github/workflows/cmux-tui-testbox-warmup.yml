@@ -35,11 +35,11 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository_owner == 'manaflow-ai' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-testbox-warmup
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   cmux-tui-rust:
     env:
@@ -212,11 +212,10 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config gcc-mingw-w64-x86-64 >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config gcc-mingw-w64-x86-64: already installed"
           else
-            sudo apt-get update
             # gcc-mingw-w64-x86-64 links the Windows GNU check that every
             # cmux-tui-core or cmux-tui landing runs on the box:
             # cargo check --target x86_64-pc-windows-gnu -p cmux-tui-core -p cmux-tui
-            sudo apt-get install -y clang libclang-dev pkg-config gcc-mingw-w64-x86-64
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config gcc-mingw-w64-x86-64
           fi
 
       # No Zig or Cargo download cache: the hq Blacksmith pilot (2026-10-12)
@@ -357,7 +356,7 @@ jobs:
           ghostty_next_head_sha="$(git -C ghostty-next rev-parse HEAD)"
           [[ "$SOURCE_SHA" == "$(git rev-parse HEAD)" ]] || exit 1
           [[ "$ghostty_next_gitlink_sha" == "$ghostty_next_head_sha" ]] || exit 1
-          [[ -z "$(git status --porcelain=v1 --untracked-files=normal)" ]] || exit 1
+          [[ -z "$(git status --porcelain=v1 --untracked-files=normal -- . ':(exclude)scripts/ci')" ]] || exit 1
           [[ -z "$(git -C ghostty-next status --porcelain=v1 --untracked-files=normal)" ]] || exit 1
           pushd cmux-tui >/dev/null
           cargo metadata --locked --no-deps --format-version 1 > "$RUNNER_TEMP/cmux-tui-cargo-metadata.json"
@@ -437,9 +436,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ -z "$(git status --porcelain=v1 --untracked-files=normal)" ]] || {
+          # The laid ci-stable scripts/ci (RFD 0284) is not hydration's doing (tests/test_ci_overlay_not_committed.py).
+          [[ -z "$(git status --porcelain=v1 --untracked-files=normal -- . ':(exclude)scripts/ci')" ]] || {
             echo "::error::source became dirty during hydration" >&2
-            git status --short >&2
+            git status --short -- . ':(exclude)scripts/ci' >&2
             exit 1
           }
           [[ -z "$(git -C ghostty-next status --porcelain=v1 --untracked-files=normal)" ]] || {
