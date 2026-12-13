@@ -798,6 +798,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const placedLayoutRef = useRef<PlacedLayout>(EMPTY_PLACED_LAYOUT);
 
+  // The gap under each measured row, by its key (`getRowKey`: chat and row id), as its cached size holds it (`measureRowElement`):
+  // TanStack Virtual keeps the row's box plus that gap as one size, so a gap that changes while the
+  // box keeps its height is re-measured (the re-gap effect below).
+  const [measuredGaps] = useState(() => new Map<string, number>());
+
   const measureRowElement = useCallback(
     (element: Element) => {
       const rawIndex = element.getAttribute("data-index");
@@ -823,9 +828,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         body = index >= 0 && index < estimate.heights.length ? estimate.heights[index]! : 56;
       }
       const gapBelow = index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0;
+      const measuredId = element.getAttribute("data-row-id");
+      if (measuredId !== null) measuredGaps.set(`${sessionId ?? ""}:${measuredId}`, gapBelow);
       return body + gapBelow;
     },
-    [estimate.heights, estimateGaps],
+    [estimate.heights, estimateGaps, measuredGaps, sessionId],
   );
 
   const estimateRowSize = useCallback(
@@ -1131,19 +1138,31 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     restoreReadingAnchor(el);
   }, [released, pendingScroll, rows.length, placedLayout, totalSize, box.width, box.height, restoreReadingAnchor]);
 
-  // When a new row appends after the previous last row, that previous row now has a `gapBelow > 0`.
-  // Re-measure its mounted element so TanStack Virtual includes the new gap immediately.
-  const prevLastIdRef = useRef<string | undefined>(undefined);
+  // A mounted row whose gap below changed while its own box did not, so no ResizeObserver entry
+  // comes: a row appended under it, a box under it that went (a failed turn's card and footer, a
+  // recap), the row under it changing kind (the live line, a turn another agent's message opened).
+  // Its cached size still held the old gap and every row under it stood that far off, a blank band
+  // that stayed until something else resized the row (Leo, 2026-12-12: "this thing sometimes has a
+  // gap for no reason and then it goes back down... this layout shift neesd to be fixed").
+  // Re-measure it in the same commit, before paint.
   useLayoutEffect(() => {
-    const lastId = rows.at(-1)?.id;
-    const prevLastId = prevLastIdRef.current;
-    prevLastIdRef.current = lastId;
-    if (!prevLastId || prevLastId === lastId) return;
     const host = thread.current;
     if (!host) return;
-    const node = host.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(prevLastId)}"]`);
-    if (node) virtualApi.remeasureElement(node);
-  }, [rows, virtualApi]);
+    for (const item of virtualItems) {
+      const id = rows[item.index]?.id;
+      if (id === undefined) continue;
+      const had = measuredGaps.get(`${sessionId ?? ""}:${id}`);
+      const want = item.index + 1 < estimateGaps.length ? estimateGaps[item.index + 1]! : 0;
+      if (had === undefined || had === want) continue;
+      const node = host.querySelector<HTMLElement>(`.acpmux-row[data-index="${item.index}"]`);
+      if (node && node.getAttribute("data-row-id") === id) virtualApi.remeasureElement(node);
+    }
+    // Ids of rows long gone: keep the map near the mounted window.
+    if (measuredGaps.size > Math.max(512, virtualItems.length * 8)) {
+      const mounted = new Set(virtualItems.map((item) => `${sessionId ?? ""}:${rows[item.index]?.id}`));
+      for (const key of measuredGaps.keys()) if (!mounted.has(key)) measuredGaps.delete(key);
+    }
+  }, [rows, estimateGaps, virtualItems, measuredGaps, virtualApi, sessionId]);
 
   const currentAnchor = useCallback((): ScrollAnchor | null => {
     const el = scroller.current;

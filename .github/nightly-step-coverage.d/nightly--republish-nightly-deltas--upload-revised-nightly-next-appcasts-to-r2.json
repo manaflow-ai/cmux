@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "republish-nightly-deltas",
+  "step": "Upload revised nightly-next appcasts to R2",
+  "nightly_only": "uploads nightly-next deltas and appcasts to R2, then fails if the live feed offers no delta (tests/test_nightly_next_delta_check.py)"
+}
