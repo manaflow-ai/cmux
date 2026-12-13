@@ -46,6 +46,8 @@ ui-proof-stale-sweep.yml and feat-cmux-next's copy stayed on cmux-linux with no 
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import functools
 import json
 import os
@@ -168,6 +170,28 @@ def already_shallow_and_partial() -> bool:
     return is_shallow() and is_partial()
 
 
+@contextlib.contextmanager
+def fetch_lock():
+    """Hold the checkout's owned-pool-sources fetch lock, one run at a time across processes and worktrees.
+
+    The workflow-twins step (WorkflowTwins) and workflow-runner-guards (this whole file, then new_red_only.sh's base
+    re-run in a worktree) run side by side in the job's one checkout. A fetch into a shallow checkout rewrites the
+    shared .git/shallow under shallow.lock, and git gives up at once when another holds it: the base re-run in
+    post-merge batch 49068474539 (12-13) fetched neither branch that way. The lock file sits in the common git dir,
+    which every worktree of the checkout shares, and the kernel drops it when its holder exits.
+    """
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    if not common:
+        yield
+        return
+    with open(Path(common) / "cmux-owned-pool-sources-fetch.lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 @functools.cache
 def fetch_tip(name: str) -> str | None:
     """origin's current tip of branch name, as a private ref; None when it cannot be fetched. Once per run.
@@ -182,7 +206,8 @@ def fetch_tip(name: str) -> str | None:
     upload-pack and died on a missing blob ("could not fetch ... from promisor remote", cmux#40871).
     """
     private = PRIVATE_REFS + name
-    git("update-ref", "-d", private)
+    # No `update-ref -d` first: a neighbour run reads this same ref, and deleting it would pull it out from under those reads.
+    # The fetch's own exit says whether the ref now names origin's tip.
     if ON_CI and already_shallow_and_partial():
         args = ("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", f"+refs/heads/{name}:{private}")
     elif ON_CI and is_shallow():
@@ -191,12 +216,12 @@ def fetch_tip(name: str) -> str | None:
         args = ("fetch", "--no-tags", "--depth=1", "origin", f"+refs/heads/{name}:{private}")
     else:
         args = ("fetch", "--no-tags", "origin", f"+refs/heads/{name}:{private}")
-    # Three tries: the checkout's .git is shared with the steps running beside this one (and new_red_only.sh's base
-    # worktree), so a fetch can lose to another's shallow or ref lock. The base re-run in post-merge batch
-    # 49068474539 (12-13) fetched neither branch, so the head's long-standing twin drift read as a new red.
-    for pause in (2, 5, 0):
-        done = git(*args)
-        if has_ref(private):
+    # fetch_lock() keeps this file's own runs from racing each other. The tries are a workaround on top of it, for a
+    # fetch by some other tool in the shared checkout, which does not take that lock.
+    for pause in FETCH_PAUSES:
+        with fetch_lock():
+            done = git(*args)
+        if done.returncode == 0 and has_ref(private):
             return private
         if pause:
             time.sleep(pause)
@@ -206,6 +231,9 @@ def fetch_tip(name: str) -> str | None:
     print(f"owned pool sources: fetching {name} failed: {FETCH_ERRORS[name]}", file=sys.stderr)
     return None
 
+
+# fetch_tip's pauses between tries; the last 0 ends them.
+FETCH_PAUSES: tuple[int, ...] = (2, 5, 0)
 
 # {branch: the failed fetch's last words}, filled by fetch_tip().
 FETCH_ERRORS: dict[str, str] = {}
@@ -231,9 +259,12 @@ def fetch(ref: str) -> str | None:
         if listing.returncode != 0:
             return None
         blobs = [line.split()[2] for line in listing.stdout.splitlines() if line.split()[1:2] == ["blob"]]
-        if blobs and git("-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--filter=blob:none",
-                         "--stdin", "origin", stdin="\n".join(blobs) + "\n").returncode != 0:
-            return None
+        if blobs:
+            with fetch_lock():
+                done = git("-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--filter=blob:none",
+                           "--stdin", "origin", stdin="\n".join(blobs) + "\n")
+            if done.returncode != 0:
+                return None
     return private
 
 
@@ -713,6 +744,26 @@ class FetchLeavesTheCheckoutAlone(unittest.TestCase):
         self.checkout("--depth=1")
         self.assertEqual(fetch("origin/main"), PRIVATE_REFS + "main")
         self.assertEqual(git("show", f"{PRIVATE_REFS}main:{sources.WORKFLOWS_DIR}/ci.yml").stdout, "name: ci 2\n")
+
+    def test_two_runs_fetching_at_once_never_collide(self) -> None:
+        # The workflow-twins step (WorkflowTwins) and workflow-runner-guards (the whole file, then new_red_only.sh's
+        # base re-run in a worktree) fetch into one shared checkout side by side, and a second fetch of a shallow
+        # checkout fails at once on the first's shallow.lock. With no retry to hide it, eight runs at once all get the tip, three times over.
+        checkout = self.checkout("--depth=1")
+        driver = textwrap.dedent(f"""
+            import importlib.util, sys
+            from pathlib import Path
+            spec = importlib.util.spec_from_file_location("pool_sources_test", {str(Path(__file__).resolve())!r})
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module.REPO, module.ON_CI, module.FETCH_PAUSES = Path({str(checkout)!r}), True, (0,)
+            sys.exit(0 if module.fetch_tip("main") else 1)
+        """)
+        for _ in range(3):
+            runs = [subprocess.Popen([sys.executable, "-c", driver], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True) for _ in range(8)]
+            outputs = [run.communicate(timeout=120)[0] for run in runs]
+            self.assertEqual([run.returncode for run in runs], [0] * 8, "\n".join(out for out in outputs if out.strip()))
 
     def test_a_fetch_that_loses_a_lock_to_a_neighbour_tries_again(self) -> None:
         # Post-merge batch 49068474539 (12-13): new_red_only.sh's base re-run, in a worktree of the job's shared
