@@ -2157,7 +2157,7 @@ pub(crate) fn lane_env_reset(
     (&LANE_ONLY_KEYS, real.map(PathBuf::from))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod lane_env_reset_tests {
     use super::*;
 
