@@ -244,6 +244,7 @@ async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Value, RpcErr
             None,
             None,
             Default::default(),
+            None,
         )
         .await?;
     Ok(json!({

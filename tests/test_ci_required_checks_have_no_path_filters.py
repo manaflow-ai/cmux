@@ -13,10 +13,16 @@ request that did not touch the backend became unmergeable until #17432 reverted
 it. A required workflow that only needs to act on some changes has to start
 anyway and pass early, the way backend-migrations.yml's gate does.
 
-The required contexts come from scripts/ci/required_status_checks.py, the
-in-tree mirror of the ruleset, and are matched to jobs by name through the same
-context_of() the timeout guard uses. A context that matches no job fails here
-rather than quietly guarding nothing.
+Each branch's ruleset requires its own contexts (tests/job_lists_routing.py,
+the same set the fork-routing guard reads since #79957): feat-cmux-next's
+requires none, and #49088 deleted main's CLA workflows here, so a required
+context that matches no job is one this branch's ruleset requires, or a retired
+main context a workflow here reports again. Every main context a job here still
+reports (scripts/ci/required_status_checks.py, the mirror of main's ruleset) is
+checked for path filters as well, so backend-migrations.yml stays guarded.
+Contexts are matched to jobs by name through the same context_of() the timeout
+guard uses. A context that matches no job fails here rather than quietly
+guarding nothing.
 
 Run with workflow files as arguments to check them in place of the same-named
 files under .github/workflows/, for example a version from history.
@@ -42,6 +48,7 @@ if str(ROOT / "scripts/ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/ci"))
 import required_status_checks as _required_status_checks  # noqa: E402
 REQUIRED_CHECKS = _required_status_checks.REQUIRED_CHECKS
+import job_lists_routing  # noqa: E402
 
 # The events a required check has to report on before a pull request can merge.
 GATING_EVENTS = ("pull_request", "pull_request_target", "merge_group")
@@ -60,7 +67,12 @@ def events(workflow: dict) -> dict:
     return {}
 
 
-def violations(workflows: dict[Path, dict], required: tuple[str, ...] = REQUIRED_CHECKS) -> list[str]:
+def violations(workflows: dict[Path, dict], required: tuple[str, ...] | None = None) -> list[str]:
+    # The contexts that must match a job: this branch's ruleset's, plus a retired one a workflow reports again.
+    if required is None:
+        required = job_lists_routing.required_checks()
+    # Path filters are refused for those and for every main context a job here reports.
+    filtered = tuple(dict.fromkeys((*required, *REQUIRED_CHECKS)))
     owners: dict[str, set[Path]] = {}
     for path, workflow in workflows.items():
         for job_id, job in (workflow.get("jobs") or {}).items():
@@ -72,7 +84,7 @@ def violations(workflows: dict[Path, dict], required: tuple[str, ...] = REQUIRED
                 # The timeout guard reports a malformed CLA route; here it is
                 # enough that the job cannot be matched by name.
                 continue
-            if context in required:
+            if context in filtered:
                 owners.setdefault(context, set()).add(path)
 
     failures = [
@@ -80,7 +92,7 @@ def violations(workflows: dict[Path, dict], required: tuple[str, ...] = REQUIRED
         for context in required
         if context not in owners
     ]
-    for context in required:
+    for context in filtered:
         for path in sorted(owners.get(context, ())):
             triggers = events(workflows[path])
             for event in GATING_EVENTS:
@@ -111,22 +123,37 @@ def main(argv: list[str]) -> int:
         for failure in failures:
             print(f"  - {failure}", file=sys.stderr)
         return 1
-    print(f"{len(REQUIRED_CHECKS)} required checks report on every pull request (no paths filters)")
+    print("required checks report on every pull request (no paths filters)")
     return 0
 
 
 class PathFilterTests(unittest.TestCase):
     def check(self, document: dict) -> list[str]:
+        # The fixtures edit backend-migrations.yml, so they require its context as main's ruleset does.
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "backend-migrations.yml"
             path.write_text(yaml.safe_dump(document), encoding="utf-8")
-            return violations(workflow_set([path]))
+            return violations(workflow_set([path]), ("backend migrations applied",))
 
     def backend_migrations(self) -> dict:
         return load(WORKFLOWS / "backend-migrations.yml")
 
     def test_current_tree_passes(self) -> None:
         self.assertEqual(violations(workflow_set([])), [])
+
+    def test_main_context_reported_here_keeps_its_filter_check(self) -> None:
+        # Not required on this branch, but a job here reports it: a paths filter is still refused.
+        document = self.backend_migrations()
+        events(document)["pull_request"] = {"paths": ["backend/**"]}
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "backend-migrations.yml"
+            path.write_text(yaml.safe_dump(document), encoding="utf-8")
+            failures = violations(workflow_set([path]), ())
+        self.assertTrue(any("`pull_request` with `paths`" in f for f in failures), failures)
+
+    def test_retired_context_that_comes_back_must_match(self) -> None:
+        # A retired main context is required here again once a job reports it, so it is checked by name.
+        self.assertIn("matches no job", violations(workflow_set([]), ("CLA policy guard",))[0])
 
     def test_paths_on_pull_request_target_is_rejected(self) -> None:
         document = self.backend_migrations()
