@@ -1200,8 +1200,11 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "needs.ci-infra-overlay.result == 'skipped'"
         timeout-minutes: 5
-        uses: *download
-        with: *ci-infra-overlay-artifact-with
+        uses: &download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with: &ci-infra-overlay-artifact-with
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Why: 2026-12-11-overlay-inline.md
       - name: Widen the sparse checkout with a parallel blob fetch
         env:
