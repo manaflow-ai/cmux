@@ -200,5 +200,54 @@ class RoutingSimTest(unittest.TestCase):
         self.assertLess(time.monotonic() - t, 30)
 
 
+class CancellationInterleavings(unittest.TestCase):
+    """Explore a cross-ref shared job queue while PR workflows supersede each other."""
+
+    def test_superseded_waiters_never_run_or_occupy_a_queue_slot(self):
+        from itertools import product
+        import sim
+
+        # 72 deterministic schedules, using the actual simulator's event loop,
+        # expressions, runner capacity and concurrency bookkeeping. No sleep,
+        # subprocess or production services. The first run holds the signer
+        # group, while two older revisions of another ref are superseded.
+        for queue_max, slots, duration, ready in product(
+                (False, True), (1, 2, 4), (4, 9, 30), (0, 0.5, 2, 5)):
+            with self.subTest(queue_max=queue_max, slots=slots, duration=duration, ready=ready):
+                group = {"group": "shared-signer"}
+                if queue_max:
+                    group["queue"] = "max"
+                workflow = {
+                    "concurrency": {"group": "${{ github.ref }}", "cancel-in-progress": True},
+                    "jobs": {"sign": {"runs-on": "mac-sign", "concurrency": group}},
+                }
+                scenario = {
+                    "name": "cancelled-waiter",
+                    "runs": [
+                        {"id": "blocker", "event": "push", "ref": "refs/heads/other", "sha": "a" * 40},
+                        *[{"id": f"rev-{i}", "event": "push", "ref": "refs/heads/pr", "sha": str(i) * 40,
+                           "at": i, "jobs": {"sign": {"duration": 1}}} for i in (1, 2, 3)],
+                    ],
+                    "runners": {"hosts": [{"served_labels": ["mac-sign"], "slots": slots,
+                                           "available_at": ready}]},
+                    "durations": {"sign": duration},
+                }
+                replay = sim.Sim(workflow, scenario, HERE.parents[1])
+                replay.simulate()
+                blocker, old, middle, newest = [r.jobs["sign"] for r in replay.runs]
+                self.assertEqual((blocker.start, blocker.end, blocker.result),
+                                 (ready, ready + duration, "success"))
+                for obsolete in (old, middle):
+                    self.assertEqual((obsolete.start, obsolete.result), (None, "cancelled"))
+                self.assertEqual((newest.start, newest.end, newest.result),
+                                 (ready + duration, ready + duration + 1, "success"))
+                self.assertEqual(replay.end_time, ready + duration + 1)
+                self.assertFalse(replay.runner_claims)
+                self.assertEqual(replay.runner_hosts[0]["occupied"], 0)
+                for state in replay.groups.values():
+                    self.assertIsNone(state["holder"])
+                    self.assertFalse(state["pending"])
+
+
 if __name__ == "__main__":
     unittest.main()
