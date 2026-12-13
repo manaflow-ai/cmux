@@ -2911,7 +2911,9 @@ class MergedHeadChecksRegression(unittest.TestCase):
             result, marker, log = self.run_merge(directory, {"Packages/macOS/CmuxNext/Sources/A.swift": "struct A {}\n"})
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
-            self.assertIn("cannot fetch", result.stderr)
+            # The check-path gate's read of the base is the first fetch, and refuses with the reason: git's exit.
+            refusal = next((line for line in result.stderr.splitlines() if "couldn't read the check paths" in line), "")
+            self.assertIn("git fetch of feat-cmux-next failed (exit 1): no output", refusal, result.stderr)
             self.assertNotIn("unexpected command failed", result.stderr)
 
     def test_a_refused_fetch_leaves_no_temp_file(self):
@@ -2929,7 +2931,9 @@ class MergedHeadChecksRegression(unittest.TestCase):
                     os.environ.pop("TMPDIR", None)
                 else:
                     os.environ["TMPDIR"] = saved
-            self.assertIn("cannot fetch", result.stderr)
+            # The check-path gate's read of the base refuses first, with git's own error, and its stderr file goes too.
+            refusal = next((line for line in result.stderr.splitlines() if "couldn't read the check paths" in line), "")
+            self.assertIn("no-such-origin.git", refusal, result.stderr)
             self.assertEqual(sorted(p.name for p in tmp.iterdir()), [])
 
     def test_a_merged_head_that_grows_a_god_type_refuses(self):

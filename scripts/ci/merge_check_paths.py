@@ -164,11 +164,14 @@ class Api:
         """(True, the list or None when the base has none) from local git, or (False, why it could not)."""
         if not self.repo_dir or not os.path.isdir(self.repo_dir):
             return False, NO_CHECKOUT
-        ref = f"refs/gh-merge-green/check-paths/{branch}"
+        # A ref of this run's own, deleted after the read: parallel runs share the checkout, and gh-merge-green
+        # leaves nothing under refs/gh-merge-green behind.
+        ref = f"refs/gh-merge-green/check-paths/{os.getpid()}/{branch}"
         try:
             fetch = self._git("fetch", "--quiet", "--no-tags", self._remote(), f"+refs/heads/{branch}:{ref}")
             if fetch.returncode != 0:
-                return False, f"git fetch of {branch} failed: {(fetch.stderr or fetch.stdout).strip()[:200]}"
+                return False, (f"git fetch of {branch} failed (exit {fetch.returncode}): "
+                               f"{(fetch.stderr or fetch.stdout).strip()[:200] or 'no output'}")
             # ls-tree tells a path the tree lacks (empty output) from git failing to read the tree (nonzero).
             tree = self._git("ls-tree", "--name-only", ref, "--", CHECK_PATHS)
             if tree.returncode != 0:
@@ -178,6 +181,11 @@ class Api:
             show = self._git("show", f"{ref}:{CHECK_PATHS}")
         except (OSError, subprocess.TimeoutExpired) as error:
             return False, f"local git failed: {error}"
+        finally:
+            try:
+                self._git("update-ref", "-d", ref)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
         if show.returncode != 0:
             return False, f"git show {CHECK_PATHS} failed: {show.stderr.strip()[:200]}"
         return True, show.stdout
