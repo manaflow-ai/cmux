@@ -598,7 +598,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const writeGraceRafRef = useRef(0);
   const lastScrollTopRef = useRef(0);
   const scrollLeadRef = useRef({ delta: 0, at: 0 });
-  const scrollWarmWindowRef = useRef<RowWindow>();
+  const scrollWarmWindowRef = useRef<RowWindow | undefined>(undefined);
   const recordProgrammaticWrite = useCallback((landed: number) => {
     const now = performance.now();
     const ring = recentWritesRef.current;
