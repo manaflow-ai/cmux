@@ -611,8 +611,8 @@ jobs:
             /scripts/cmux-next/web-ota-pointer.py
             /Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
             /.gitmodules
-
             .github/actions/ci-infra-lay
+
       - name: Download the signed set
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:

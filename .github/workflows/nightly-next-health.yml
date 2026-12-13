@@ -305,12 +305,18 @@ jobs:
           python3 -I scripts/ci/nightly_next_health.py blind-report --result result.json --run-url "$RUN_URL" > report.json
           title="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["title"])' report.json)"
           python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["body"])' report.json > body.md
-          open="$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number,title \
-            --jq "[.[] | select(.title == \"$title\")][0].number // empty")"
-          if [ -z "$open" ]; then
-            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body-file body.md
+          # GitHub can refuse these calls (the token's hour spent, or its last calls held for the nightly publish).
+          # The issue is a report, so a refused call warns and the run stays green.
+          if open="$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")"; then
+            if [ -z "$open" ]; then
+              gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body-file body.md \
+                || echo "::warning title=nightly-next health::the blind issue was not kept: GitHub refused gh issue create"
+            else
+              echo "issue #$open is open already"
+            fi
           else
-            echo "issue #$open is open already"
+            echo "::warning title=nightly-next health::the blind issue was not kept: GitHub refused gh issue list"
           fi
           # A warning, never a red: publishing never waits on this gate, and the one issue above is the report.
           echo "::warning title=nightly-next health::the gate is blind: build $BUILD was not judged ($WHY)"
