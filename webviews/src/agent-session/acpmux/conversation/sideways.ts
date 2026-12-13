@@ -175,6 +175,7 @@ export const PIERRE_BLOCK_CSS = /* css */ `
 [data-overflow="wrap"] [data-line] { padding-inline-start: 4ch; text-indent: -2ch; }
 [data-code][${MORE_RIGHT}] { mask-image: linear-gradient(to left, transparent, #000 32px); }
 [data-code] { max-height: var(--cv-block-cut, none); overflow-x: auto; overflow-y: auto; }
+[data-code]:not([data-overflow="wrap"]) { overflow-x: scroll; }
 [data-code][${MORE_BELOW}] {
   mask-image:
     linear-gradient(to bottom, #000 calc(100% - 28px - var(--cv-lane, 0px)), transparent calc(100% - var(--cv-lane, 0px)), #000 calc(100% - var(--cv-lane, 0px))),

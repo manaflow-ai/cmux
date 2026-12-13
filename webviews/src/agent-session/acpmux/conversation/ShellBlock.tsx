@@ -139,6 +139,7 @@ export function ShellBlock({
         aria-label={t("handoff.tool_output")}
         data-reserve={reserve || undefined}
         aria-busy={pending || undefined}
+        data-perf-budget-allow={shown.all ? "Find in Chat reveals the whole output for search" : undefined}
         {...SIDEWAYS_SCROLLER}
       >
         {marked && (

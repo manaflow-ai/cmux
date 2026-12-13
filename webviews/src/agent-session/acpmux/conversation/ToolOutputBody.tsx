@@ -59,6 +59,7 @@ function MonoOutput({
       data-output-viewport=""
       data-wrap={wrap}
       data-lang={lang === "json" ? "json" : undefined}
+      data-perf-budget-allow={whole ? "Find in Chat reveals the whole output for search" : undefined}
       // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus the scroll body to read it with arrow keys.
       tabIndex={0}
       aria-label={t("handoff.tool_output")}
@@ -115,6 +116,7 @@ export const ToolOutput = memo(function ToolOutput({
             ref={viewport}
             className={`cv-tool-output__markdown ${OUTPUT_SCROLL_BOX} selectable`}
             data-output-viewport=""
+            data-perf-budget-allow={shown.all ? "Find in Chat reveals the whole output for search" : undefined}
             // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus the scroll body to read it with arrow keys.
             tabIndex={0}
             aria-label={t("handoff.tool_output")}
