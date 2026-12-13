@@ -320,6 +320,9 @@ pub struct SshConnectionShare {
 
 type SharedTarget = Arc<SharedTargetInner>;
 
+/// One target's entry: what the share holds for it, and its own reconnect generation
+/// ([`SshConnectionShare::retry_unavailable`] counts it up only for the targets it names).
+#[derive(Default)]
 struct SharedTargetInner {
     shared: Mutex<Option<Shared>>,
     reconnect_generation: AtomicU64,

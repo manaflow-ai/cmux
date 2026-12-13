@@ -391,7 +391,7 @@ async fn a_master_without_a_terminal_is_tethered_to_its_client() {
     let targets: Vec<SharedTarget> = inner.masters.lock().await.values().cloned().collect();
     let mut tethered = false;
     for target in targets {
-        if let Some(Shared::Master(master)) = target.lock().await.as_ref() {
+        if let Some(Shared::Master(master)) = target.shared.lock().await.as_ref() {
             tethered |= master.process.as_ref().is_some_and(|process| process.tether.is_some());
         }
     }

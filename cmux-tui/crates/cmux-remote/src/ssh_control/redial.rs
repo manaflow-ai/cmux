@@ -36,7 +36,7 @@ use tokio::sync::watch;
 
 use super::{
     ControlMaster, SSH_MASTER_AUTH_TIMEOUT, Shared, SharedTarget, SshConnectionError,
-    SshConnectionShare, SshTarget, dial, ssh_can_prompt,
+    SshConnectionShare, SshTarget, dial, remove_unused_entry, ssh_can_prompt,
 };
 use crate::ssh_args::caller_manages_connection_sharing;
 
@@ -173,8 +173,8 @@ impl SshConnectionShare {
         if caller_manages_connection_sharing(&target.extra_args) {
             return Ok(None);
         }
-        // Only runs for the same target wait for its authentication. Never
-        // hold the map lock while a person is typing a password.
+        // Only runs for the same target wait for its authentication (its own entry and
+        // reconnect generation). Never hold the map lock while a person is typing a password.
         let entry: SharedTarget = {
             let mut masters = inner.masters.lock().await;
             Arc::clone(masters.entry(target.clone()).or_default())
@@ -185,8 +185,8 @@ impl SshConnectionShare {
         // a run starts few.
         let mut dials = 0_usize;
         loop {
-            let mut shared = entry.lock().await;
-            let generation = inner.reconnect_generation.load(Ordering::Acquire);
+            let mut shared = entry.shared.lock().await;
+            let generation = entry.reconnect_generation.load(Ordering::Acquire);
             let network = self.network_changes();
             let serving = match shared.as_mut() {
                 Some(Shared::Master(master)) => (master.is_alive()
@@ -196,7 +196,11 @@ impl SshConnectionShare {
                 Some(Shared::Opening(opening)) if !opening.abandoned() => {
                     let state = opening.state();
                     drop(shared);
-                    dial::wait(state, waiting_since).await?;
+                    if let Err(error) = dial::wait(state, waiting_since).await {
+                        // A failed dial leaves the entry empty: a later run must not find it forever.
+                        remove_unused_entry(inner, target, &entry).await;
+                        return Err(error);
+                    }
                     // The dial's task may end just after its state did: let it.
                     tokio::task::yield_now().await;
                     continue;
@@ -210,6 +214,8 @@ impl SshConnectionShare {
             *shared = None;
             if inner.unattended && !ssh_can_prompt() {
                 if dials == MAX_DIALS_PER_RUN {
+                    drop(shared);
+                    remove_unused_entry(inner, target, &entry).await;
                     return Err(SshConnectionError::Exited {
                         status: None,
                         stderr: "the shared SSH connection did not stay open for this run".into(),
@@ -224,9 +230,17 @@ impl SshConnectionShare {
             // A person may answer ssh: this run opens the master itself, holding the entry, so a
             // dropped run (Ctrl-C, a timeout) ends ssh and its prompt with it.
             let _slot = self.attended_login_slot(target).await;
-            let _clock = inner.clock.begin();
+            let _clock = inner.clock.begin(target.clone());
             let before = self.network_changes();
-            return match ControlMaster::open(target, open_args, SSH_MASTER_AUTH_TIMEOUT).await? {
+            let opened = match ControlMaster::open(target, open_args, SSH_MASTER_AUTH_TIMEOUT).await {
+                Ok(opened) => opened,
+                Err(error) => {
+                    drop(shared);
+                    remove_unused_entry(inner, target, &entry).await;
+                    return Err(error);
+                }
+            };
+            return match opened {
                 Some(mut master) => {
                     master.opened_network = before;
                     master.ready_network = self.network_changes();

@@ -43,7 +43,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use super::{
     ControlMaster, MasterProof, SSH_BANNER_TIMEOUT, ShareInner, Shared, SharedTarget,
-    SshConnectionError, SshConnectionShare, SshTarget, unattended_open_arguments,
+    SharedTargetInner, SshConnectionError, SshConnectionShare, SshTarget, unattended_open_arguments,
 };
 use crate::ssh_args::private_master_ssh_arguments;
 
@@ -234,7 +234,7 @@ async fn dial(
         let Ok(slot) = slot else {
             return (Err(SshConnectionError::Io(std::io::Error::other("the SSH dial ended"))), 0);
         };
-        let _clock = clock.begin();
+        let _clock = clock.begin(target.clone());
         let network_now =
             || share.upgrade().map_or(0, |inner| SshConnectionShare::of(inner).network_changes());
         let slow_banner =
@@ -264,7 +264,7 @@ async fn dial(
 /// every run that waits on it.
 async fn finish(
     share: &Weak<ShareInner>,
-    entry: &Weak<tokio::sync::Mutex<Option<Shared>>>,
+    entry: &Weak<SharedTargetInner>,
     generation: u64,
     (result, before): (Result<Option<ControlMaster>, SshConnectionError>, u64),
     state: &watch::Sender<DialState>,
@@ -274,7 +274,7 @@ async fn finish(
         Err(error) => Err(Arc::new(error.duplicate())),
     };
     if let Some(entry) = entry.upgrade() {
-        let mut shared = entry.lock().await;
+        let mut shared = entry.shared.lock().await;
         if matches!(*shared, Some(Shared::Opening(_))) {
             let next = match result {
                 Ok(Some(mut master)) => {
