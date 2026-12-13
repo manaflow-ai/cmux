@@ -46,17 +46,24 @@ def bundle_lines(bundle: Path) -> list[str]:
                               capture_output=True, text=True, timeout=180, check=False)
         if done.returncode != 0:
             return [f"could not export the result bundle's diagnostics: {done.stderr.strip()[:300]}"]
-        for path in sorted(Path(folder).rglob("*")):
-            if not path.is_file():
-                continue
-            if path.suffix in (".ips", ".crash"):
+        files = [path for path in sorted(Path(folder).rglob("*")) if path.is_file()]
+        # What the bundle kept, by name: a run whose report said nothing below still shows where to look
+        # (step 3601abf3f6fa: 357 tests crashed and no file matched).
+        out.append(f"result bundle diagnostics: {len(files)} files")
+        out += [f"  {path.relative_to(folder)} ({path.stat().st_size} bytes)" for path in files[:40]]
+        for path in files:
+            if path.suffix in (".ips", ".crash") or "crash" in path.name.lower():
                 out.append(f"crash report {path.name} (result bundle):")
                 try:
                     out += lines(read(path))
                 except (OSError, ValueError, KeyError, TypeError) as error:
                     out.append(f"  could not read it: {error}")
             elif path.suffix in (".txt", ".log") and path.stat().st_size < 200 << 20:
-                found = output_lines(path.read_text(errors="replace"))
+                text = path.read_text(errors="replace")
+                found = output_lines(text)
+                if not found and "AgentChat" in text and "StandardOutput" in path.name:
+                    # No fatal line: the runner's last words, whatever they were.
+                    found = [f"  | {row[:400]}" for row in text.splitlines()[-40:]]
                 if found:
                     out.append(f"runner output {path.name}:")
                     out += found
@@ -100,7 +107,11 @@ def main(argv: list[str]) -> int:
             print("\n".join(bundle_lines(bundle)[:400]))
         except (OSError, subprocess.SubprocessError) as error:
             print(f"could not read the result bundle's diagnostics: {error}")
-    found = sorted((p for p in folder.glob("xctest*.ips") if p.stat().st_mtime >= since), key=lambda p: p.stat().st_mtime)
+    new = [p for p in folder.glob("*.ips") if p.stat().st_mtime >= since]
+    if new:
+        print(f"crash reports written during the run in {folder}: {', '.join(sorted(p.name for p in new)[:20])}")
+    found = sorted((p for p in new if p.name.startswith("xctest")), key=lambda p: p.stat().st_mtime)
+    print(f"crash report: {len(found)} xctest reports since the run started in {folder}")
     for path in found[:3]:
         print(f"crash report {path.name}:")
         try:
