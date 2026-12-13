@@ -15,11 +15,11 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 /// a `NavigationStack`; progress is implicit.
 public struct SetupFlow: View {
     /// A setup step. `createTeam` is pushed from the space choice, never planned.
-    /// `hello` (the greeting) and `intro` (the screenshot strip) open setup whenever setup
-    /// has anything else to ask; the last planned page ends it with the finale, then Home.
+    /// `intro` (the screenshot strip) opens setup whenever setup has anything else to
+    /// ask; the last planned page ends it with the finale, then Home.
     /// `permissions` (T14 prototype) only with `devswitch.onboarding.permissions` on.
     public enum Step: String, Hashable, Sendable, CaseIterable {
-        case hello, intro, team, pairMac, notifications, plan, createTeam, permissions
+        case intro, team, pairMac, notifications, plan, createTeam, permissions
     }
 
     /// The billing page, drawn by the host (CmuxMobileShell owns billing): planned only for
@@ -132,7 +132,7 @@ public struct SetupFlow: View {
             // with the email sheet. Laid out under it, the page holds still as the sheet slides away;
             // laid out above it, the page grew as the keyboard went (T48, `SignInHandoffUITests`).
             // Here, in the stack's root page: the stack's own pages each avoid the keyboard.
-            .ignoresSafeArea(steps.first == .hello || steps.first == .intro ? .keyboard : [], edges: .bottom)
+            .ignoresSafeArea(steps.first == .intro ? .keyboard : [], edges: .bottom)
             .navigationDestination(for: Step.self) { step in
                 framed(step).safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: step.rawValue) }
             }
@@ -216,7 +216,7 @@ public struct SetupFlow: View {
         .background(theme.colors.bg.color.ignoresSafeArea())
     }
 
-    /// A page with setup's progress in the navigation bar's middle (every page but the greeting).
+    /// A page with setup's progress in the navigation bar's middle.
     /// One view tree whatever the plan says: the plan can change under a page that is up.
     private func framed(_ step: Step) -> some View {
         page(step)
@@ -230,19 +230,17 @@ public struct SetupFlow: View {
             }
     }
 
-    /// Where `step` stands among the planned pages the progress bar counts (all but the
-    /// greeting; Create your team counts as the space choice it was pushed from). Nil for
-    /// the greeting, or a page the plan does not count.
+    /// Where `step` stands among the planned pages the progress bar counts (Create your team
+    /// counts as the space choice it was pushed from). Nil for a page the plan does not count.
     nonisolated static func progress(of step: Step, in steps: [Step]) -> (index: Int, count: Int)? {
-        let counted = steps.filter { $0 != .hello && $0 != .createTeam }
+        let counted = steps.filter { $0 != .createTeam }
         let shown = step == .createTeam ? .team : step
-        guard step != .hello, let index = counted.firstIndex(of: shown) else { return nil }
+        guard let index = counted.firstIndex(of: shown) else { return nil }
         return (index, counted.count)
     }
 
     @ViewBuilder private func page(_ step: Step) -> some View {
         switch step {
-        case .hello: HelloStep(name: auth.user?.name, next: { advance(from: .hello) })
         case .intro: IntroStep(next: { advance(from: .intro) })
         case .team:
             TeamStep(auth: auth, store: store, picked: teamPicked, personal: personalPicked,
@@ -298,12 +296,12 @@ public struct SetupFlow: View {
     }
 
     /// Setup's pages in the order they can appear.
-    public nonisolated static let order: [Step] = [.hello, .intro, .team, .createTeam, .pairMac, .permissions, .notifications, .plan]
+    public nonisolated static let order: [Step] = [.intro, .team, .createTeam, .pairMac, .permissions, .notifications, .plan]
 
     /// Setup's plan for an account: the space choice when it has no team or
     /// several, Connect your Mac until a Mac in the space has allowed this
     /// iPhone (`macReady`), notifications while the system has not asked. When
-    /// any of those is asked, setup opens with the greeting and the intro and ends on Home after
+    /// any of those is asked, setup opens with the intro and ends on Home after
     /// the last of them; when none is, there is no setup at all (a returning
     /// account on this phone). `sellsPlans`: the build sells plans in the app;
     /// the plans page then comes last, never on its own. `permissions`: the
@@ -322,7 +320,7 @@ public struct SetupFlow: View {
             if permissions.asksForNotifications { core.removeAll { $0 == .notifications } }
             core.insert(.permissions, at: core.firstIndex(of: .notifications) ?? core.endIndex)
         }
-        return [.hello, .intro] + core + (sellsPlans ? [.plan] : [])
+        return [.intro] + core + (sellsPlans ? [.plan] : [])
     }
 
     /// DEBUG captures of one page (`-cmux-mobile-setup-step NAME`): every page in setup's order, so Back walks

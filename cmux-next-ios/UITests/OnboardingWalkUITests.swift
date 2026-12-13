@@ -1,7 +1,7 @@
 import XCTest
 
 /// The whole first run in one launch, paced for a recording (`simctl io recordVideo`):
-/// Welcome, sign-in, the greeting, the intro's strip (a swipe, then Continue page by page), the space choice, Connect your
+/// Welcome, sign-in, the intro's strip (a swipe, then Continue page by page), the space choice, Connect your
 /// Mac (the Mac asks, then allows this iPhone), notifications, then the Chief tab. Dark, then light.
 /// Each stop is attached as `walk~~<look>~~<step>`.
 final class OnboardingWalkUITests: XCTestCase {
@@ -36,12 +36,6 @@ final class OnboardingWalkUITests: XCTestCase {
         pause(4.5)  // the welcome's intro plays
         shot("01-welcome")
         google.tap()
-
-        let hello = app.buttons["setup.hello.continue"]
-        XCTAssertTrue(hello.waitForExistence(timeout: 20), "greeting\n\(app.debugDescription)")
-        pause(2.2)  // the greeting types
-        shot("01b-hello")
-        hello.tap()
 
         let tour = app.scrollViews["setup.intro.tour"].firstMatch
         XCTAssertTrue(tour.waitForExistence(timeout: 20), "intro\n\(app.debugDescription)")
