@@ -13,6 +13,7 @@ import Observation
 import OSLog
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "live")
+private let presenceLog = Logger(subsystem: "dev.cmux.mobile", category: "presence")
 
 /// Wires the signed-in app to real data, from sign-in on (setup included):
 /// registers this phone in the active team (the personal space
@@ -929,8 +930,12 @@ public final class LiveCoordinator {
         guard store.activeTeamID == teamID else { return }
         switch update {
         case .connected(let connected):
+            if presenceConnected != connected { presenceLog.info("presence socket connected=\(connected, privacy: .public)") }
             presenceConnected = connected
         case .snapshot(let macs):
+            let online = macs.filter(\.online).count
+            let quiet = macs.filter { $0.awake == false }.count
+            presenceLog.info("presence list macs=\(macs.count, privacy: .public) online=\(online, privacy: .public) quiet=\(quiet, privacy: .public)")
             applyMacs(macs, teamID: teamID, askedAt: removedMacs.mark)
         case .mac(let mac) where mac.removed == true:
             forgetMac(mac.deviceId)
@@ -962,9 +967,15 @@ public final class LiveCoordinator {
             // Only when retarget() did not just dial (a Mac back from offline):
             // a second dial at once would abandon the first, whose offer the
             // host may already be answering (r13 review).
-            if reading.isOnline, let session, session.link.target?.macID == mac.deviceId, session.link.dialGeneration == generationBefore {
-                session.link.send(.macSignaled)
-            }
+            let linked = session.map { $0.link.target?.macID == mac.deviceId } ?? false
+            let dialed = session.map { $0.link.dialGeneration != generationBefore } ?? false
+            let event = linked && !dialed ? LinkMachine.presenceEvent(online: reading.isOnline, awake: mac.awake) : nil
+            // One row per frame: a dial that starts with no cause in the log is read against these.
+            let awake = mac.awake.map { $0 ? "true" : "false" } ?? "unknown"
+            let reason = reading.offlineReason?.rawValue ?? "none"
+            let sent = event?.logName ?? "none"
+            presenceLog.info("presence frame linked=\(linked, privacy: .public) online=\(reading.isOnline, privacy: .public) awake=\(awake, privacy: .public) ping_age_ms=\(mac.lastPingAgeMs ?? -1, privacy: .public) reason=\(reason, privacy: .public) retarget_dialed=\(dialed, privacy: .public) event=\(sent, privacy: .public)")
+            if let session, let event { session.link.send(event) }
         }
     }
 
