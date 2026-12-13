@@ -15,11 +15,26 @@ pub enum RepairWhy {
     Lost,
     /// A datagram's counter was skipped on the way in and has not arrived yet.
     Gap,
+    /// The repair data this end sends turned on while its own Auto is off: the peer asked.
+    Peer,
+    /// The repair data this end sends turned on, its own Auto being on.
+    Sending,
+    /// The repair data this end sends turned off.
+    Stopped,
 }
 
-/// Auto's repair data as it last turned on or off, with the tunnel's counters at that moment.
-/// Sent on a watch (`WgNet::repair_watch`), so a host can log it: nothing here is read per
-/// datagram.
+impl RepairWhy {
+    /// A turn of what this end sends ([`RepairState::on`] is then whether it sends repair
+    /// data), not of its own Auto.
+    pub fn of_sending(self) -> bool {
+        matches!(self, Self::Peer | Self::Sending | Self::Stopped)
+    }
+}
+
+/// One turn of the repair data, with the tunnel's counters at that moment: of this end's own
+/// Auto (on or off, and what turned it), or of what this end sends ([`RepairWhy::of_sending`]),
+/// which also follows what the peer asked for. Kept for a watch (`WgNet::repair_watch`), so a
+/// host can log each one: nothing here is read per datagram.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RepairState {
     pub on: bool,
@@ -32,22 +47,81 @@ pub struct RepairState {
     pub stats: UltraStats,
 }
 
-/// A host's view of Auto's repair data: each turn as it happens, and the counters on demand.
-/// It keeps nothing of the tunnel alive.
+/// How many turns the tunnel keeps for a watcher that has not read them yet.
+const KEPT: usize = 16;
+
+/// The tunnel's last turns, numbered: a watch holds only its latest value, and a turn on that
+/// a turn off follows before the watcher runs must still reach it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RepairTurns {
+    /// Turns so far.
+    count: u64,
+    /// Turn `n` is at `n % KEPT`.
+    kept: [RepairState; KEPT],
+    /// This end's own Auto.
+    auto: bool,
+}
+
+impl RepairTurns {
+    fn slot(n: u64) -> usize {
+        usize::try_from(n % KEPT as u64).unwrap_or(0)
+    }
+
+    fn push(&mut self, turn: RepairState) {
+        if let Some(slot) = self.kept.get_mut(Self::slot(self.count)) {
+            *slot = turn;
+        }
+        self.count += 1;
+    }
+
+    /// Turn `n`, while it is kept.
+    fn turn(&self, n: u64) -> Option<RepairState> {
+        (n < self.count && self.count - n <= KEPT as u64)
+            .then(|| self.kept.get(Self::slot(n)).copied())
+            .flatten()
+    }
+}
+
+/// A host's view of the repair data: each turn as it happens, in order, and the counters on
+/// demand. It keeps nothing of the tunnel alive.
 pub struct RepairWatch {
-    state: tokio::sync::watch::Receiver<RepairState>,
+    state: tokio::sync::watch::Receiver<RepairTurns>,
     counters: std::sync::Weak<UltraCounters>,
+    /// The turns read so far.
+    read: u64,
 }
 
 impl RepairWatch {
     pub(crate) fn new(counters: &Arc<UltraCounters>) -> Self {
-        Self { state: counters.repair.subscribe(), counters: Arc::downgrade(counters) }
+        let state = counters.repair.subscribe();
+        // From now on: the turns before the watch are not its to tell.
+        let read = state.borrow().count;
+        Self { state, counters: Arc::downgrade(counters), read }
     }
 
-    /// The next turn of Auto's repair data; `None` once the tunnel is gone.
+    /// A turn that already happened and was not read yet, oldest first; none is skipped while
+    /// the watcher is at most [`KEPT`] turns behind.
+    pub fn pending(&mut self) -> Option<RepairState> {
+        let turns = *self.state.borrow_and_update();
+        while self.read < turns.count {
+            self.read = self.read.max(turns.count.saturating_sub(KEPT as u64));
+            let turn = turns.turn(self.read);
+            self.read += 1;
+            if turn.is_some() {
+                return turn;
+            }
+        }
+        None
+    }
+
+    /// The next turn, in order; `None` once the tunnel is gone.
     pub async fn turned(&mut self) -> Option<RepairState> {
-        self.state.changed().await.ok()?;
-        Some(*self.state.borrow_and_update())
+        loop {
+            if let Some(turn) = self.pending() {
+                return Some(turn);
+            }
+            self.state.changed().await.ok()?;
+        }
     }
 
     /// The tunnel's counters now; `None` once the tunnel is gone.
@@ -86,14 +160,38 @@ impl UltraUnderlay {
             (true, false, false) => RepairWhy::Gap,
         };
         let stats = self.counters.snapshot();
-        self.counters.repair.send_replace(RepairState {
-            on,
-            why,
-            resent,
-            lost: sample.lost,
-            gaps: sample.gaps,
-            stats,
+        self.counters.repair.send_modify(|turns| {
+            turns.auto = on;
+            turns.push(RepairState {
+                on,
+                why,
+                resent,
+                lost: sample.lost,
+                gaps: sample.gaps,
+                stats,
+            });
         });
+    }
+
+    /// Send in `mode` from now on; true when that turned the repair data on. A turn of what
+    /// this end sends is a turn a watcher is told ([`RepairWhy::of_sending`]): the mode is the
+    /// one agreed with the peer, so it turns on a peer's ask while this end's Auto is off.
+    pub(crate) fn set_mode(&mut self, mode: UltraMode) -> bool {
+        let was = self.mode != UltraMode::Off;
+        let turned_on = self.switch_mode(mode);
+        let on = self.mode != UltraMode::Off;
+        if was != on {
+            let stats = self.counters.snapshot();
+            self.counters.repair.send_modify(|turns| {
+                let why = match (on, turns.auto) {
+                    (false, _) => RepairWhy::Stopped,
+                    (true, true) => RepairWhy::Sending,
+                    (true, false) => RepairWhy::Peer,
+                };
+                turns.push(RepairState { on, why, resent: 0, lost: 0, gaps: 0, stats });
+            });
+        }
+        turned_on
     }
 
     /// Measurement only: the parity datagrams `poll_recv` consumed since the

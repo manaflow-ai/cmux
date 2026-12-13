@@ -26,13 +26,15 @@ pub(crate) fn repair_of(transport: &(dyn std::any::Any + Send)) -> Option<crate:
     Some(crate::link_proof::RepairCounts { turned_on: stats.auto_on, rebuilt: stats.recovered })
 }
 
-/// One line about a tunnel's repair data: a turn of Auto, or the counters while it stays on.
+/// One line about a tunnel's repair data: a turn of this end's Auto (`why` `resent`, `lost`,
+/// `gap`, or `clean` for off), a turn of what this end sends (`sending`; `peer` when the peer
+/// asked while this end's Auto is off; `stopped`), or the counters while either stays on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RepairNote {
     /// Auto just turned (on or off); false for the line every [`BEAT`] while it is on.
     pub turned: bool,
     pub on: bool,
-    /// What turned it: `resent`, `lost`, `gap`, or `clean` for off.
+    /// What turned it (see above).
     pub why: &'static str,
     /// What the turn counted: segments sent again, counters known lost, counters skipped.
     pub resent: u64,
@@ -68,11 +70,14 @@ pub struct RepairFeed {
     /// While the repair data is on: when the next "still on" note is due.
     beat: Option<Instant>,
     why: &'static str,
+    /// This end's own Auto is on; this end sends repair data (also on the peer's ask).
+    auto: bool,
+    sending: bool,
 }
 
 impl RepairFeed {
     fn new(watch: RepairWatch) -> Self {
-        Self { watch, beat: None, why: "clean" }
+        Self { watch, beat: None, why: "clean", auto: false, sending: false }
     }
 
     /// The next note; `None` once the tunnel is gone. Safe to drop and call again.
@@ -84,12 +89,22 @@ impl RepairFeed {
         match turn {
             Ok(state) => {
                 let state = state?;
-                self.beat = state.on.then(|| Instant::now() + BEAT);
+                if state.why.of_sending() {
+                    self.sending = state.on;
+                } else {
+                    self.auto = state.on;
+                }
+                // Keep the beat already due while it stays on: a turn must not put it off.
+                self.beat =
+                    (self.auto || self.sending).then(|| self.beat.unwrap_or_else(|| Instant::now() + BEAT));
                 self.why = match state.why {
                     cmux_wg::RepairWhy::Clean => "clean",
                     cmux_wg::RepairWhy::Resent => "resent",
                     cmux_wg::RepairWhy::Lost => "lost",
                     cmux_wg::RepairWhy::Gap => "gap",
+                    cmux_wg::RepairWhy::Peer => "peer",
+                    cmux_wg::RepairWhy::Sending => "sending",
+                    cmux_wg::RepairWhy::Stopped => "stopped",
                 };
                 let counted = (state.resent, state.lost, state.gaps);
                 Some(RepairNote::new(true, state.on, self.why, counted, state.stats))

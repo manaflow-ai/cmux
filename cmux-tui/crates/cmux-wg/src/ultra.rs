@@ -438,8 +438,8 @@ pub struct UltraCounters {
     pub data_bytes: AtomicU64,
     /// Times Auto turned the repair data on.
     pub auto_on: AtomicU64,
-    /// Auto's repair state, sent when it turns on or off ([`RepairState`]).
-    pub repair: tokio::sync::watch::Sender<RepairState>,
+    /// The repair data's turns, on or off, numbered and kept ([`RepairState`]).
+    pub repair: tokio::sync::watch::Sender<pass::RepairTurns>,
 }
 
 /// A snapshot of [`UltraCounters`].
@@ -1067,7 +1067,7 @@ impl UltraUnderlay {
     /// True when this turned repair on (the mode was off): the tunnel's TCP
     /// then stops counting losses of what was already in flight as
     /// congestion ([`crate::tcp_stack::TcpStack::link_repairs_losses`]).
-    pub(crate) fn set_mode(&mut self, mode: UltraMode) -> bool {
+    pub(super) fn switch_mode(&mut self, mode: UltraMode) -> bool {
         let mode = mode.normalized();
         if mode == self.mode {
             return false;

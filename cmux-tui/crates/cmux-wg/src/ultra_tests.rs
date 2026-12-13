@@ -928,17 +928,61 @@ fn a_keystrokes_parity_never_waits_for_the_pacer() {
 #[test]
 fn a_turn_of_auto_reaches_the_watch_with_its_cause() {
     let (ultra, _) = repairing();
-    let watch = ultra.counters.repair.subscribe();
-    assert_eq!(*watch.borrow(), RepairState::default(), "off, and nothing turned it");
+    let mut watch = RepairWatch::new(&ultra.counters);
+    let mut next = || watch.pending();
+    assert_eq!(next(), None, "off, and nothing turned it");
     ultra.note_auto(true, LossSample::default(), 3);
-    let on = *watch.borrow();
+    let on = next().expect("the turn on");
     assert!(on.on);
     assert_eq!((on.why, on.resent, on.stats.auto_on), (RepairWhy::Resent, 3, 1));
     ultra.note_auto(false, LossSample::default(), 0);
-    assert_eq!((watch.borrow().on, watch.borrow().why), (false, RepairWhy::Clean));
+    let off = next().expect("the turn off");
+    assert_eq!((off.on, off.why), (false, RepairWhy::Clean));
     ultra.note_auto(true, LossSample { lost: 2, gaps: 5, ..LossSample::default() }, 0);
-    let lost = *watch.borrow();
+    let lost = next().expect("the second turn on");
     assert_eq!((lost.why, lost.lost, lost.gaps, lost.stats.auto_on), (RepairWhy::Lost, 2, 5, 2));
     ultra.note_auto(true, LossSample { gaps: 1, ..LossSample::default() }, 0);
-    assert_eq!(watch.borrow().why, RepairWhy::Gap);
+    assert_eq!(next().map(|turn| turn.why), Some(RepairWhy::Gap));
+    assert_eq!(next(), None);
+}
+
+/// On the real pair the Mac logged three "turned on=false" lines whose counter said Auto had
+/// turned on 5, 7 and 8 times, and no line for any of those turns on: a turn off followed each
+/// before the logger ran, and the watch kept only the last.
+#[test]
+fn a_turn_on_that_a_turn_off_follows_at_once_still_reaches_the_watch() {
+    let (ultra, _) = repairing();
+    let mut watch = RepairWatch::new(&ultra.counters);
+    for _ in 0..3 {
+        ultra.note_auto(true, LossSample::default(), 1);
+        ultra.note_auto(false, LossSample::default(), 0);
+    }
+    let mut told = Vec::new();
+    while let Some(turn) = watch.pending() {
+        told.push((turn.on, turn.stats.auto_on));
+    }
+    assert_eq!(told, [(true, 1), (false, 1), (true, 2), (false, 2), (true, 3), (false, 3)]);
+}
+
+/// The Mac's repair bytes grew from 967,973 to 1,627,700 while its lines said the repair data
+/// was off: it sent repair data because the phone asked, and only its own Auto was logged.
+#[test]
+fn repair_data_sent_on_the_peers_ask_reaches_the_watch() {
+    let (mut ultra, _) = repairing();
+    ultra.set_mode(UltraMode::Off);
+    let mut watch = RepairWatch::new(&ultra.counters);
+    let mut next = || watch.pending().map(|turn| (turn.on, turn.why));
+    // The agreed mode turns on with this end's Auto off.
+    ultra.set_mode(UltraMode::SETTING);
+    assert_eq!(next(), Some((true, RepairWhy::Peer)));
+    ultra.set_mode(UltraMode::Off);
+    assert_eq!(next(), Some((false, RepairWhy::Stopped)));
+    // This end's own Auto turns, then what it sends.
+    ultra.note_auto(true, LossSample::default(), 1);
+    ultra.set_mode(UltraMode::SETTING);
+    assert_eq!(next(), Some((true, RepairWhy::Resent)));
+    assert_eq!(next(), Some((true, RepairWhy::Sending)));
+    // A mode that stays on is not a turn.
+    ultra.set_mode(UltraMode::SETTING);
+    assert_eq!(next(), None);
 }
