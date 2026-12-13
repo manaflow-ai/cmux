@@ -199,8 +199,9 @@ case "${1:-}" in
     # holds the keychain and the key files). Leo, 2026-12-11: "throwing away asap is not good. it needs grace
     # periods/etc. i mean, if it built successfully, we often ought to just keep that." The signed app, the final
     # DMG, nightly-out and the tested digests move (same volume: no copy) to CMUX_NIGHTLY_KEEP_DIR/RUN-ATTEMPT-JOB;
-    # the newest CMUX_NIGHTLY_KEEP_RUNS (3) and any younger than 24 h stay; nothing is kept when the volume has under
-    # CMUX_NIGHTLY_KEEP_MIN_FREE_GB (30) free. CMUX_NIGHTLY_KEEP=off: wiped as before.
+    # the newest CMUX_NIGHTLY_KEEP_RUNS (3) and any younger than 24 h stay, under CMUX_NIGHTLY_KEEP_MAX_GB (8) in all
+    # (nightly-keep-prune.sh); nothing is kept when the volume has under CMUX_NIGHTLY_KEEP_MIN_FREE_GB (30) free.
+    # CMUX_NIGHTLY_KEEP=off: wiped as before.
     keep_root="${CMUX_NIGHTLY_KEEP_DIR:-${HOME:-/nonexistent}/.cmux-nightly-kept}"
     if [ "${CMUX_NIGHTLY_KEEP:-on}" != off ] && [ -n "${GITHUB_RUN_ID:-}" ] &&
        { [ -d signed ] || [ -d final-dmg ] || [ -d nightly-out ]; }; then
@@ -217,14 +218,7 @@ case "${1:-}" in
       else
         echo "not keeping this job's products: $(( free_kb / 1048576 )) GB free, under CMUX_NIGHTLY_KEEP_MIN_FREE_GB ${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}"
       fi
-      n=0
-      while IFS= read -r old; do
-        n=$((n + 1))
-        [ "$n" -gt "${CMUX_NIGHTLY_KEEP_RUNS:-3}" ] || continue
-        [ -n "$(find "$old" -maxdepth 0 -mmin +1440 2>/dev/null)" ] || continue
-        chmod -R u+w "$old" 2>/dev/null || true
-        rm -rf "$old"
-      done < <(ls -1dt "$keep_root"/*/ 2>/dev/null)
+      bash "$(dirname "$0")/nightly-keep-prune.sh" "$keep_root" || true
     fi
     rm -rf signed signed-app-handoff final-dmg nightly-out nightly-deltas tested cef-runtime language-packs
     rm -f "${CHANNEL_DMG_PREFIX:-cmux-nightly-next-macos}"-*.delta

@@ -19,7 +19,11 @@ struct MacFolderPrompts: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(
-                Self.title(folders.asking?.macName ?? ""),
+                // Worded only while it is asked: this body runs each time the page's does, almost
+                // always with nothing to ask, and wording the title cost most of one such pass
+                // (116 of the 146 ms of stack samples of a late frame of a Chief conversation,
+                // 2026-12-12; the frame's main thread took 21.5 ms of processor time).
+                Self.title(asking: folders.asking),
                 // The buttons answer with the alert they belong to: SwiftUI may clear the binding first.
                 isPresented: Binding(get: { folders.asking != nil }, set: { if !$0 { folders.asking = nil } }),
                 presenting: folders.asking
@@ -36,6 +40,11 @@ struct MacFolderPrompts: ViewModifier {
                     open(path, session.macID, agent)
                 }
             }
+    }
+
+    /// The note's title while it is asked, nothing while it is not (no alert shows then).
+    static func title(asking: MacFolderBrowsing.Ask?) -> String {
+        asking.map { title($0.macName) } ?? ""
     }
 
     /// "“cmux” Can See Folders on “Studio”": a note, not a question.
