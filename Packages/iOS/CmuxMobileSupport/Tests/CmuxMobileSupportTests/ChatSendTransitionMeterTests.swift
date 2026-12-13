@@ -1,4 +1,8 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#else
+import Foundation  // Linux: Foundation declares CGFloat, CGPoint, CGSize and CGRect
+#endif
 import Foundation
 import Testing
 @testable import CmuxMobileSupport
