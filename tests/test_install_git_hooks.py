@@ -2477,7 +2477,22 @@ mkdir -p node_modules/.bin
         result = self.refresh()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(base[:12], result.stderr)
-        self.assertEqual((copy / rule.name).read_bytes(), stable_guard + b"\n# New overlay version\n")
+        newer_guard = stable_guard + b"\n# New overlay version\n"
+        self.assertEqual((copy / rule.name).read_bytes(), newer_guard)
+
+        # A refresh read the old overlay just before a reinstall advanced the ref and published the new copy.
+        # Advance the ref when the refresh acquires the lock to reproduce that interleaving.
+        rc = _load_refresh_checks()
+        self.git("update-ref", rc.OVERLAY_REF, overlay)
+        real_flock = rc.fcntl.flock
+
+        def acquire_after_reinstall(fd, operation):
+            self.git("update-ref", rc.OVERLAY_REF, newer_overlay)
+            return real_flock(fd, operation)
+
+        with mock.patch.object(rc.fcntl, "flock", side_effect=acquire_after_reinstall):
+            self.assertIsNone(rc.refresh(self.repo, copy.parent, base))
+        self.assertEqual((copy / rule.name).read_bytes(), newer_guard)
 
     def test_a_change_to_the_resolver_alone_marks_the_install_stale(self):
         # Codex on #40894: the install copies tests/workflow_jobs.py beside the checks, but the stamp covered only
