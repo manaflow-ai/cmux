@@ -99,6 +99,8 @@ class RerunBotActors(unittest.TestCase):
             self.assertTrue(pr_runner_pool.host_fault_retry(3, actor), actor)
             self.assertFalse(pr_runner_pool.host_fault_retry(2, actor), actor)
         self.assertFalse(pr_runner_pool.host_fault_retry(3, "teamleaderleo"))
+        import simple_pool_picker
+        self.assertEqual(simple_pool_picker.RESCUE_ACTORS, rescue.RESCUE_ACTORS)
 
     def test_the_script_detector_catches_one_bot_alone(self) -> None:
         self.assertEqual(len(script_single_bot_checks('RESCUE_ACTOR = "github-actions[bot]"\n')), 1)
