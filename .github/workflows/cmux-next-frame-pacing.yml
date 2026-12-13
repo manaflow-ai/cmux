@@ -64,12 +64,6 @@ env:
   SUITES: ${{ inputs.suites || 'fling,golden' }}
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-frame-pacing
-      public: true
-
   resolve-ref:
     if: github.repository == 'manaflow-ai/cmux'
     uses: ./.github/workflows/resolve-dispatch-ref.yml
@@ -77,7 +71,7 @@ jobs:
       ref: ${{ inputs.ref || 'feat-cmux-next' }}
 
   desktop-input-key:
-    needs: [ci-infra-overlay, resolve-ref]
+    needs: [resolve-ref]
     if: needs.resolve-ref.outputs.sha != ''
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
@@ -104,25 +98,16 @@ jobs:
             rust-toolchain.toml
             .cargo
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@e14b9965a1dd6a59fa2d82489950c86677d29d27
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+          path: scripts/ci
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Build cmux-shotdiff and compute the frame-pacing input key
         id: key
         working-directory: cmux-tui
@@ -141,7 +126,7 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    needs: [ci-infra-overlay, resolve-ref]
+    needs: [resolve-ref]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 5
     outputs:
@@ -274,6 +259,7 @@ jobs:
             scripts/lib/stop-cmux-tui-owners.sh
             .gitmodules
             scripts/cmux-next/idle_cost_load.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -285,35 +271,14 @@ jobs:
           path: ${{ runner.temp }}/frame-pacing/artifact
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "!cancelled()"
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@e14b9965a1dd6a59fa2d82489950c86677d29d27
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: scripts/ci
       - name: Select Xcode
         if: steps.gui.outputs.taken == 'true'
         run: ./scripts/select-ci-xcode.sh
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Unpack the app and build the virtual display holder
         if: steps.gui.outputs.taken == 'true'
         run: |
@@ -351,19 +316,6 @@ jobs:
           jq -r '"### Desktop frame-pacing input key\n\n- runtime: `" + .runtime + "`\n- engine: `" + .engine + "`\n- variant: `" + .variant + "`\n- key: `" + .key + "`\n- files: " + (.files|tostring)' \
             "$work/out/input-key.json" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'fling')"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'fling')"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Fling bench at 120 Hz
         if: steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'fling')
         continue-on-error: true
@@ -372,19 +324,6 @@ jobs:
           FLINGS: ${{ inputs.flings || '3' }}
         run: scripts/ci/frame-pacing/console-session.sh scripts/ci/frame-pacing/bench.sh "$RUNNER_TEMP/frame-pacing" "$FLINGS"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true' && (contains(env.SUITES, 'golden') || contains(env.SUITES, 'frames'))"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true' && (contains(env.SUITES, 'golden') || contains(env.SUITES, 'frames'))"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # `frames` (cmux-next-motion-frames.yml, a pull request touching a motion area) drives only
       # golden.py's motion_frames: blank or late frames around Cmd-Shift-Enter, Cmd-P and Cmd-W.
       - name: Golden interactions at 120 Hz
@@ -395,19 +334,6 @@ jobs:
           GOLDEN_ONLY: ${{ !contains(env.SUITES, 'golden') && 'motion_frames' || '' }}
         run: scripts/ci/frame-pacing/console-session.sh scripts/ci/frame-pacing/golden.sh "$RUNNER_TEMP/frame-pacing"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'instant')"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'instant')"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Cmd-N, Cmd-T, Cmd-D, Cmd-Shift-D through the real key path: key to visible frame and to
       # the daemon's confirm, idle and with every core busy (instant-new-surfaces). The guard: each
       # command shows in the first display frame after its key (p95) and its key handler stays
@@ -448,19 +374,6 @@ jobs:
             --budget-frames 1 --budget-key-ms 20 --out "$RUNNER_TEMP/frame-pacing/out" \
             --json "$RUNNER_TEMP/frame-pacing/out/ctrl-backtick.json"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'perf')"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'perf')"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Launch, new tab and memory against Ardia/Helium/Dia (perf-launch-memory): cold and warm
       # launches to the first window frame (empty and realistic profiles), Cmd-T to the New Tab
       # page's frame, and the footprint of the app and every process it owns (Chromium helpers,
@@ -488,57 +401,18 @@ jobs:
             --cef-switches "disable-background-networking:disable-component-update:disable-features=SpareRendererForSitePerProcess,OptimizationHints,MediaRouter" || true
           scripts/ci/frame-pacing/console-session.sh /usr/bin/python3 scripts/cmux-next/bench_memory.py --app "$app" \
             --tabs 1,10,20 --urls real --settle 30 --measure 10 --out "$out/memory-tabs-real.json" || true
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "always() && steps.gui.outputs.taken == 'true' && (contains(env.SUITES, 'golden') || contains(env.SUITES, 'frames'))"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "always() && steps.gui.outputs.taken == 'true' && (contains(env.SUITES, 'golden') || contains(env.SUITES, 'frames'))"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Warning only: exits 1 (an annotation and a red step) when an animation did not run.
       - name: Judge the golden interactions
         if: always() && steps.gui.outputs.taken == 'true' && (contains(env.SUITES, 'golden') || contains(env.SUITES, 'frames'))
         continue-on-error: true
         run: python3 scripts/ci/frame-pacing/golden.py judge "$RUNNER_TEMP/frame-pacing/out/golden" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "always() && steps.gui.outputs.taken == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "always() && steps.gui.outputs.taken == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # bench.sh and golden.sh tear both down on exit; this covers a step killed by its timeout.
       - name: Remove the virtual display and the app
         if: always() && steps.gui.outputs.taken == 'true'
         continue-on-error: true
         run: scripts/ci/frame-pacing/console-session.sh /usr/bin/pkill -f "$RUNNER_TEMP/frame-pacing" || true
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "always() && steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'fling')"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "always() && steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'fling')"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Summary
         if: always() && steps.gui.outputs.taken == 'true' && contains(env.SUITES, 'fling')
         run: |
@@ -547,19 +421,6 @@ jobs:
             --receipt "$RUNNER_TEMP/frame-pacing/out/summary.json" \
             >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "always() && steps.gui.outputs.taken != 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "always() && steps.gui.outputs.taken != 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Receipt for a skipped bench
         if: always() && steps.gui.outputs.taken != 'true'
         env:

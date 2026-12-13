@@ -122,13 +122,6 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.base_sha != '' || github.event.pull_request.head.repo.full_name == github.repository && github.event.action == 'labeled' && (github.event.label.name == 'media-tour' || github.event.label.name == 'no-media-tour')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-media
-      public: true
-
   route:
     name: Pick the tour runner
     if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.base_sha != '' || github.event.pull_request.head.repo.full_name == github.repository && github.event.action == 'labeled' && (github.event.label.name == 'media-tour' || github.event.label.name == 'no-media-tour')) }}
@@ -151,7 +144,6 @@ jobs:
       clips_base: ${{ steps.clips.outputs.base }}
       # A nightly tip's base: the last tip a tour finished on (media_last_toured.py).
       base: ${{ steps.last_toured.outputs.base }}
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -172,19 +164,13 @@ jobs:
             scripts/ci/warm_distance.py
             .gitmodules
             scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Decide whether this pull request gets a tour
         id: decide
         env:
@@ -446,33 +432,15 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@e14b9965a1dd6a59fa2d82489950c86677d29d27
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: scripts/ci
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
       - name: Check the tours
         run: python3 scripts/cmux-next/media/tour.py --check scripts/cmux-next/media/tours
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # BASE_SHA is the base branch tip when the event fired, which can be
       # ahead of where the pull request branched. The before app and the path
       # map use the merge base, so neither carries base changes the pull
@@ -574,20 +542,13 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.scope.outputs.is_ui == 'true'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.scope.outputs.is_ui == 'true'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         if: steps.scope.outputs.is_ui == 'true'
         shell: bash
@@ -608,8 +569,8 @@ jobs:
       # DerivedData, sockets and daemon session take one tour at a time, and
       # the slot's lock is held until the job's Runner.Worker exits.
       # A pull request branched before slots checks out a head whose lock
-      # script cannot claim, and whose prune knows no slots; this step comes
-      # from the merge ref, so it takes both from that commit and hands the
+      # script cannot claim, and whose prune knows no slots; this step gets both
+      # from ci-infra/stable and hands the
       # prune step their dir (MEDIA_CI_SCRIPTS).
       - name: Claim a tour slot on this Mac
         if: steps.scope.outputs.is_ui == 'true'
@@ -618,7 +579,7 @@ jobs:
           ci=scripts/ci
           if ! grep -q -- '--slots' "$ci/media_tag_lock.py" 2>/dev/null \
             || ! grep -q -- '--slots' "$ci/prune_media_derived_data.py" 2>/dev/null; then
-            git fetch --no-recurse-submodules --no-tags --depth=1 origin ci-infra/stable
+            git fetch --no-recurse-submodules --no-tags --depth=1 origin refs/heads/ci-infra/stable
             ci="$RUNNER_TEMP/media-ci"
             mkdir -p "$ci"
             for script in media_tag_lock.py prune_media_derived_data.py; do
@@ -642,7 +603,7 @@ jobs:
             --slots "${CMUX_MEDIA_TOUR_SLOTS:-2}" --keep-others 0
 
       # A pull request branched before these scripts checks out a head
-      # without them; this step takes them from the merge ref instead.
+      # without them; this step takes them from ci-infra/stable instead.
       # MEDIA_APP_RECIPE hashes how this tour builds an app (this workflow, the
       # build scripts and their env), so a pull request
       # that changes that never shares its app with other tours.
@@ -653,7 +614,7 @@ jobs:
           ci="$GITHUB_WORKSPACE/scripts/ci"
           if [ ! -f "$ci/media_app_cache.py" ] || [ ! -f "$ci/media_build_app.sh" ] ||
               [ ! -f "$ci/media_tree_submodules.sh" ]; then
-            git fetch --no-recurse-submodules --no-tags --depth=1 origin ci-infra/stable
+            git fetch --no-recurse-submodules --no-tags --depth=1 origin refs/heads/ci-infra/stable
             ci="$RUNNER_TEMP/media-tour-ci"
             mkdir -p "$ci"
             for script in media_app_cache.py media_build_app.sh media_module_cache_stamp.py media_tree_submodules.sh; do
@@ -908,19 +869,6 @@ jobs:
             --out "$media_dir" \
             --receipt "$media_dir/capture-receipt.json"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.scope.outputs.is_ui == 'true' && steps.scope.outputs.clips != '0' && steps.scope.outputs.clips != ''"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.scope.outputs.is_ui == 'true' && steps.scope.outputs.clips != '0' && steps.scope.outputs.clips != ''"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The new tip's app records each planned clip; for an improvement the app of the commit before its
       # highlight records its before: the previous tip's for the ones the tip adds, and for the earlier
       # ones (the plan's `before`) one app built in the base slot, after the base app's tours are done, at
@@ -1015,19 +963,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/media"
           cp "$RUNNER_TEMP/tour-scope.json" "$RUNNER_TEMP/media/capture-receipt.json"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "always() && env.TOUR_TAG != ''"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "always() && env.TOUR_TAG != ''"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Whatever happened above. A cancel can land while the app starts, after
       # tour.py's own cleanup ran: run 39199091515's chief host and acpmux
       # daemon outlived the job by days and held 10 GiB of DerivedData open on
@@ -1143,6 +1078,7 @@ jobs:
             scripts/cmux-next/media/tour.py
             release-notes/next/clips
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1151,10 +1087,8 @@ jobs:
           path: ${{ runner.temp }}/media
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install the clip encoder
         timeout-minutes: 4
@@ -1166,17 +1100,6 @@ jobs:
             bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends webp ffmpeg >/dev/null
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Publish the clips
         uses: ./.github/actions/pr-media-publish
         with:
@@ -1384,6 +1307,7 @@ jobs:
             scripts/cmux-next/flicker-check.py
             scripts/cmux-next/recording-shifts-report.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       # The pull request to comment on: the one the handed-off run was for, read
@@ -1450,10 +1374,8 @@ jobs:
           PY
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Without ffmpeg the comment still carries the screenshots, only no
       # video, so a slow or stuck apt never holds the comment back.
@@ -1464,19 +1386,6 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: command -v ffmpeg >/dev/null || (bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ffmpeg >/dev/null)
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "inputs.publish_run != ''"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "inputs.publish_run != ''"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Leo, 2026-11-24: "this on reviving had tons of layout shifts." Every tour's capture.mov is read frame by
       # frame for blocks that jump (move in one frame and stay), blinks and staggered settles; the table goes to
       # this run's summary and <capture>.shifts.json beside each video. A report, never a failure: the seeded
@@ -1487,19 +1396,6 @@ jobs:
         timeout-minutes: 10
         run: python3 -I scripts/cmux-next/recording-shifts-report.py "$RUNNER_TEMP/media" --summary "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.target.outputs.pr != ''"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.target.outputs.pr != ''"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Upload the media and update the comment
         if: ${{ steps.target.outputs.pr != '' }}
         uses: ./.github/actions/pr-media-publish

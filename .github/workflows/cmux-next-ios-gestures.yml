@@ -61,13 +61,6 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ github.event_name != 'pull_request' && github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && (github.event_name != 'pull_request' || (github.event.pull_request.draft != true && github.event.pull_request.head.repo.full_name == github.repository)) && (github.event_name != 'pull_request' || (github.event.action == 'labeled' && (github.event.label.name == 'full-ci' || (github.event.label.name == 'ready-to-land' && vars.CI_IOS_GESTURES_PER_PR == '1'))) || ((vars.CI_HEAVY_AT_LAND || '1') == '0' && vars.CI_IOS_GESTURES_PER_PR == '1' && github.event.action != 'labeled')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-ios-gestures
-      public: true
-
   gestures-fleet:
     name: Gesture conflicts on a fleet simulator
     # Heavy-at-land rule (scripts/ci/head_tier.py, CI_HEAVY_AT_LAND, on unless 0; Leo, 2026-11-26: "de facto, im
@@ -94,7 +87,6 @@ jobs:
     env:
       DETACH: ${{ vars.CI_IOS_GESTURES_DETACH || '1' }}
       REPORT_CHECK: Gesture conflicts (fleet simulator verdict)
-    needs: ci-infra-overlay
     steps:
       # The composite action and the scripts the step starts: the suite runs on a fleet Mac or an ios-live slot,
       # not here. #67988 started scripts/ci/ios_sim_run.py without adding it, and every run that reached the step
@@ -110,23 +102,15 @@ jobs:
             scripts/ios-live/
             scripts/ci/deadline_http.py
             scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "vars.CMUX_FLEET_CONTROLLER != ''"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "vars.CMUX_FLEET_CONTROLLER != ''"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client
       # (sha256-checked against its manifest) can detach. Unreachable, this runner's own client waits as before.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Fleet client from the controller
         if: ${{ vars.CMUX_FLEET_CONTROLLER != '' }}
         continue-on-error: true
@@ -134,17 +118,6 @@ jobs:
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Run GestureConflictUITests
         env:
           REF: ${{ inputs.sha || inputs.ref || github.event.pull_request.head.sha || github.sha }}
