@@ -459,6 +459,18 @@ public final class MacScreenDevicesSettings {
         var ok: Bool?
     }
 
+    public nonisolated static func stateJSON(_ state: State) -> CmuxNextSettings.JSONValue {
+        (try? CmuxNextSettings.JSONValue.parse(JSONEncoder().encode(state))) ?? .null
+    }
+
+    public nonisolated static func decodeRun(_ params: CmuxNextSettings.JSONValue) throws -> Run {
+        try JSONDecoder().decode(Run.self, from: JSONSerialization.data(withJSONObject: params.foundationObject))
+    }
+
+    public nonisolated static func runJSON(_ result: RunResult) -> CmuxNextSettings.JSONValue {
+        (try? CmuxNextSettings.JSONValue.parse(JSONEncoder().encode(result))) ?? .object([:])
+    }
+
     public func run(_ run: Run) async -> RunResult {
         error = nil
         if run.action == "signIn" {

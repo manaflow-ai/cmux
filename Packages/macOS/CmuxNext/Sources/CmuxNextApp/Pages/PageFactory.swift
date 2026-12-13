@@ -237,23 +237,20 @@ struct PageFactory {
             let revision = devices.stateRevision
             guard devices.isWatching else {
                 devicesJSONCache = nil
-                return (try? JSONValue.parse(JSONEncoder().encode(devices.state))) ?? .null
+                return MacScreenDevicesSettings.stateJSON(devices.state)
             }
             if let devicesJSONCache, devicesJSONCache.revision == revision { return devicesJSONCache.value }
-            let value = (try? JSONValue.parse(JSONEncoder().encode(devices.state))) ?? .null
+            let value = MacScreenDevicesSettings.stateJSON(devices.state)
             devicesJSONCache = (revision, value)
             return value
         }
         provider.devicesRun = { params in
             let run: MacScreenDevicesSettings.Run
-            do {
-                run = try JSONDecoder().decode(MacScreenDevicesSettings.Run.self,
-                                               from: JSONSerialization.data(withJSONObject: params.foundationObject))
-            } catch {
+            do { run = try MacScreenDevicesSettings.decodeRun(params) } catch {
                 throw PageError.invalidParams("unknown devices action")
             }
             let result = await devices.run(run)
-            return (try? JSONValue.parse(JSONEncoder().encode(result))) ?? .object([:])
+            return MacScreenDevicesSettings.runJSON(result)
         }
         provider.sharesList = { [weak services] in try await SettingsSharedLinks.list(services) }
         provider.sharesRevoke = { [weak services] id in try await SettingsSharedLinks.revoke(services, shareID: id) }
