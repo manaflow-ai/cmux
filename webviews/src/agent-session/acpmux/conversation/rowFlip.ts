@@ -75,17 +75,25 @@ export function captureRowFlip(
 export function playRowFlip(flip: RowFlip, now: number): boolean {
   const left = flip.until - now;
   if (left <= 0 || !flip.anchor.isConnected) return false;
+  for (const [row, state] of flip.rows) {
+    if (row.isConnected) continue;
+    state.move?.cancel();
+    flip.rows.delete(row);
+  }
+  const targets = new Map<HTMLElement, number>();
+  for (const row of flip.rows.keys()) targets.set(row, placedOffset(row, flip.anchor));
+  // A pass before the toggle's rows are placed (Chromium places them a pass later than WebKit) moves
+  // nothing and keeps the anchor's reading for the pass that places them.
+  let placed = false;
+  for (const [row, state] of flip.rows) if (Math.abs(targets.get(row)! - state.target) >= 0.5) placed = true;
+  if (!placed) return true;
   // How far the anchor is drawn from where it was read: a scroll the hold could not keep (a clamp at the
-  // view's end) moved it, never the rows under it. Only the first play reads it; later ones play on.
+  // view's end) moved it, never the rows under it. Only the pass that places the rows reads it; later
+  // ones play on.
   const shift = flip.anchorTop === undefined ? 0 : flip.anchor.getBoundingClientRect().top - flip.anchorTop;
   flip.anchorTop = undefined;
   for (const [row, state] of flip.rows) {
-    if (!row.isConnected) {
-      state.move?.cancel();
-      flip.rows.delete(row);
-      continue;
-    }
-    const target = placedOffset(row, flip.anchor);
+    const target = targets.get(row)!;
     if (Math.abs(target - state.target) < 0.5 && Math.abs(shift) < 0.5) continue;
     // By now the row's box sits at its new place: where it was drawn is its old place plus the part
     // of its motion still playing (the box's offset past its placed top), less how far the anchor moved.

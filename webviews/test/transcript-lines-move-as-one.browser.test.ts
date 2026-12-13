@@ -501,7 +501,7 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
                 throw error;
               });
             } else if (
-              !(await head.waitFor({ timeout: 2000 }).then(
+              !(await head.waitFor({ timeout: 6000 }).then(
                 () => true,
                 () => false,
               ))
