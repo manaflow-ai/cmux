@@ -320,7 +320,7 @@ mod calls {
         // (first-launch onboarding is gated by them): an empty one sends no Authorization.
         let credential = text(fields, "access_token")
             .map(|token| token.trim().to_owned())
-            .filter(|token| !token.is_empty() || operation == Op::CloudOwnerFlags)
+            .filter(|token| !token.is_empty() || operation == ResourceOperation::CloudOwnerFlags)
             .ok_or_else(|| invalid("access_token", "access_token is required"))?;
         let args = match fields.get("args") {
             None | Some(Value::Null) => Map::new(),
