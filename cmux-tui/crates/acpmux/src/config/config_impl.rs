@@ -10,13 +10,18 @@ impl Config {
         iroh_on_by(self.iroh_direct, self.direct_port)
     }
 
+    /// `hubByName`: on unless set to `false` (see [`Config::hub_by_name`]).
+    pub fn hub_by_name_on(&self) -> bool {
+        self.hub_by_name != Some(false)
+    }
+
     /// Set a host-wide session resource setting from the CLI. `default`,
     /// `none`, and `clear` remove an override and restore the computed default.
     /// `acpmux config --set KEY=VALUE`: a permission-mode key
     /// (`set_permission_mode`), `remote_daemon` (a loopback `host:port`, or `none`),
     /// `remote_pipe.ssh` (`true`/`false`),
     /// `lane_gh_broker` (the broker's socket path, or `none`), `lane_gh_carrier` (owners, comma
-    /// separated, or `none`), `transport.wireguard` (`true`/`false`), `hub_by_name` (`true`/`false`), else a
+    /// separated, or `none`), `transport.wireguard` (`true`/`false`), `hub_by_name` (`true`/`false`/`none`), else a
     /// session resource limit (`set_session_resource`).
     ///
     /// The whole resulting config must pass the daemon's start check
@@ -124,9 +129,10 @@ impl Config {
             "hub_by_name" | "hubbyname"
         ) {
             self.hub_by_name = match value.trim().to_ascii_lowercase().as_str() {
-                "true" | "on" | "1" => true,
-                "false" | "off" | "0" | "none" | "clear" | "default" => false,
-                _ => anyhow::bail!("hub_by_name must be true or false"),
+                "true" | "on" | "1" => Some(true),
+                "false" | "off" | "0" => Some(false),
+                "" | "none" | "unset" | "clear" | "default" => None,
+                _ => anyhow::bail!("hub_by_name must be true, false or none"),
             };
             return Ok(());
         }
