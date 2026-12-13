@@ -39,6 +39,15 @@ public nonisolated struct CmuxFeatureFlag: Sendable, Hashable {
         defaultBool: false
     )
 
+    // FLAG(key: onboarding-mobile-qr-url-release, owner: lucasr1b, reviewBy: 2027-03-07, defaultWhenUnavailable: https://testflight.apple.com/join/FFa4a52f)
+    /// Destination URL encoded into the iOS QR code during cmux-next onboarding.
+    public static let onboardingMobileQRURL = CmuxFeatureFlag(
+        key: "onboarding-mobile-qr-url-release",
+        owner: "lucasr1b",
+        reviewBy: "2027-03-07",
+        defaultString: "https://testflight.apple.com/join/FFa4a52f"
+    )
+
     // FLAG(key: onboarding-cloud-release, owner: lawrencecchen, reviewBy: 2027-03-07, defaultWhenUnavailable: false)
     /// Shows the cmux Cloud onboarding flow in cmux-next onboarding.
     public static let onboardingCloud = CmuxFeatureFlag(

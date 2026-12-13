@@ -35,7 +35,7 @@ jobs:
     with:
       name: relay-publish-npm
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   version:
     name: derive relay version and dist-tag

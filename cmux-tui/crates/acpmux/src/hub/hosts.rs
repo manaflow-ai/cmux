@@ -7,6 +7,7 @@
 use super::full_access_bound::FullAccessEnd;
 use super::full_access_bound::OffLatch;
 use super::person::ANSWERED_BY_SLOT;
+use super::stalled_turn::TurnActivity;
 use super::*;
 use crate::agent::{Attached, HostKind, LateHostKind};
 use crate::agent_host::{self, Liveness};
@@ -65,11 +66,10 @@ pub(super) struct OpenWork {
     /// A Web steer raised the turn the open one carried into, before the open one's end was
     /// logged (`turn_control` for another turn): that turn is a Web turn (`carried_turn.rs`).
     next_raised: bool,
-    /// When that turn started and when its model last showed a sign of work
-    /// (`tap.rs` `logged_from_the_model`; 0 for none), Unix ms: the
-    /// recovered turn keeps its age and its stalled count (`stalled_turn.rs`).
+    /// When that turn started, Unix ms.
     turn_at: u64,
-    heard_at: u64,
+    /// The activity and deadline class to restore in `watch_stalled_turn`.
+    turn_activity: TurnActivity,
     /// That turn's tool calls with no end logged (`stalled_turn.rs`).
     open_tools: std::collections::HashSet<String>,
     /// The `session/prompt` request id written to this host for that turn,
@@ -1123,7 +1123,13 @@ impl Hub {
                     self.recovered_floor(session, control, device.as_deref());
                     *session.open_tools.lock().unwrap_or_else(|e| e.into_inner()) =
                         work.open_tools.clone();
-                    self.watch_stalled_turn(session, Some(work.heard_at.max(started_at)));
+                    self.watch_stalled_turn(
+                        session,
+                        Some(TurnActivity {
+                            at: work.turn_activity.at.max(started_at),
+                            ..work.turn_activity
+                        }),
+                    );
                     self.set_status(session, NotWaiting::Running);
                     // Its cap counts from its start, as logged (`turn_cap.rs`).
                     self.arm_turn_cap(session, &turn_id);

@@ -48,7 +48,7 @@ jobs:
     with:
       name: cmux-next-quality-report
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   report:
     if: github.repository == 'manaflow-ai/cmux'
@@ -60,7 +60,42 @@ jobs:
       contents: read
     needs: ci-infra-overlay
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          sparse: |
+            /*
+            !/cmux-next-ios/verify/
+          keep-git: true
+      - name: Drop any partial mirror-borrowing git store before fallback
+        if: steps.mirror-action.outputs.ready == 'true' && steps.mirror-1.outputs.served != 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -421,3 +456,10 @@ jobs:
                   print(f"v2 gate failed: {row['name']}: {row.get('reason', 'unknown reason')}", file=sys.stderr)
               raise SystemExit(1)
           PY
+
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi

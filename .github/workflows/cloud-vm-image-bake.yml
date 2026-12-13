@@ -169,8 +169,10 @@ env:
 jobs:
   # prod-copy only, before any job names the production environment (a job that names a missing
   # environment creates it, unprotected): it must exist and allow feat-cmux-next only.
+  # Every job holds the same-repository gate (tests/test_ci_fork_runner_routing.py): cloud-vm-image-canary.yml calls
+  # this on pull_request_target, and a fork's run must start none of it. Push and dispatch callers pass it unchanged.
   prod-gate:
-    if: inputs.mode == 'prod-copy'
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.mode == 'prod-copy' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     env:
@@ -192,7 +194,7 @@ jobs:
   bake:
     needs: prod-gate
     # Every mode but prod-copy skips prod-gate and runs as before; prod-copy runs only after it passed.
-    if: ${{ !cancelled() && (needs.prod-gate.result == 'success' || (inputs.mode != 'prod-copy' && needs.prod-gate.result == 'skipped')) }}
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !cancelled() && (needs.prod-gate.result == 'success' || (inputs.mode != 'prod-copy' && needs.prod-gate.result == 'skipped')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.roll && 'cmux-need-secret-deploy' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The cmux-next dev Freestyle account only (D-A7): never the shared classic account.
     # prod-copy alone bakes on the production account, in its own environment.
@@ -298,7 +300,10 @@ jobs:
           [ "$MODE" = bake ] && [ -z "$ROLL" ] && [ -z "$KEEP" ] || refuse "a canary is mode bake, never a roll, never kept"
           [[ "$PR" =~ ^[0-9]+$ ]] || refuse "canary_pr must be a PR number"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || refuse "canary_head_sha must be a full commit sha"
-          git fetch --no-recurse-submodules --no-tags --depth=1 origin "+refs/pull/$PR/head:refs/canary/head"
+          # An open PR GitHub left with no refs/pull/N/head (5 of 9097 on 2026-12-09) is fetched by its head commit.
+          pr_src="refs/pull/$PR/head"
+          timeout 60 git ls-remote --exit-code -q origin "$pr_src" > /dev/null 2>&1 || pr_src="$HEAD_SHA"
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "+$pr_src:refs/canary/head"
           [ "$(git rev-parse refs/canary/head)" = "$HEAD_SHA" ] || refuse "PR #$PR moved past $HEAD_SHA; the run for its new head tests that"
           payload=(
             images/cmux-vm/inputs.lock.json
@@ -844,7 +849,7 @@ jobs:
   # cmux-vm-production holds the App key (feat-cmux-next only); the PR still needs its review and checks to merge.
   relock-pr:
     needs: bake
-    if: ${{ !cancelled() && inputs.roll && needs.bake.outputs.relock == 'true' }}
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !cancelled() && inputs.roll && needs.bake.outputs.relock == 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
     environment: cmux-vm-production
     timeout-minutes: 10
@@ -903,7 +908,7 @@ jobs:
   # Time to first build on new machines of the dev channel's image, which has no dev tree:
   # clone, toolchains and a cold build of this run's commit (first-build.ts --mode before), while the bake runs.
   first-build-before:
-    if: inputs.mode == 'bake' && inputs.dev_tree
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && inputs.mode == 'bake' && inputs.dev_tree }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment:
       name: cmux-next-vm-image-dev
@@ -997,7 +1002,7 @@ jobs:
 
   # The before/after table in the run summary (first-build.ts --report; no Freestyle access).
   first-build-report:
-    if: ${{ !cancelled() && inputs.mode == 'bake' && inputs.dev_tree }}
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !cancelled() && inputs.mode == 'bake' && inputs.dev_tree }}
     needs: [bake, first-build-before]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5

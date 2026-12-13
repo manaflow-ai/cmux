@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import { newTabHost, type NewTabHost } from "../newTabModel";
 import { EMPTY_OMNIBAR, omnibarActions, omnibarContext } from "../omnibar";
 import { lacksSharedPart, wholeNewTab } from "./sharedPart";
+import { AGENT_TONES } from "../subagents/agentTones";
 import { revealedSubagent } from "../subagents/subagentPanes";
 import { keepHandedTail } from "../tailCache";
 import { anchorSeq, type ScrollAnchor } from "../transcript/scrollAnchors";
@@ -24,6 +25,7 @@ export const SESSION_ADOPT_EVENT = "acpmux-session-adopt";
 export type SessionAdoption = {
   sessionId: string;
   revealTurn?: string;
+  subagentTone?: number;
   tail?: unknown;
   scrollAnchor?: ScrollAnchor | null;
 };
@@ -41,17 +43,26 @@ function adoptedPlace(value: unknown): ScrollAnchor | null | undefined {
 /// The adoption an event's detail names; undefined when it names no session.
 export function sessionAdoption(detail: unknown): SessionAdoption | undefined {
   if (typeof detail !== "object" || detail === null) return undefined;
-  const { sessionId, revealTurn, tail, scrollAnchor } = detail as {
+  const { sessionId, revealTurn, subagentTone, tail, scrollAnchor } = detail as {
     sessionId?: unknown;
     revealTurn?: unknown;
+    subagentTone?: unknown;
     tail?: unknown;
     scrollAnchor?: unknown;
   };
   if (typeof sessionId !== "string" || !sessionId) return undefined;
   const place = adoptedPlace(scrollAnchor);
+  const validTone =
+    typeof subagentTone === "number" &&
+    Number.isInteger(subagentTone) &&
+    subagentTone >= 0 &&
+    subagentTone < AGENT_TONES
+      ? subagentTone
+      : undefined;
   return {
     sessionId,
     ...(typeof revealTurn === "string" && revealTurn ? { revealTurn } : {}),
+    ...(validTone !== undefined ? { subagentTone: validTone } : {}),
     ...(typeof tail === "object" && tail !== null && !Array.isArray(tail) ? { tail } : {}),
     ...(place !== undefined ? { scrollAnchor: place } : {}),
   };

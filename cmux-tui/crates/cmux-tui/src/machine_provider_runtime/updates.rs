@@ -268,30 +268,37 @@ impl ProviderMachineRuntime {
                         };
                     last_snapshot_notice = snapshot.notice.clone();
                     last_snapshot = snapshot.clone();
-                    last_machine_lifecycle_snapshot =
-                        match load_machine_lifecycle_snapshot(&client, &snapshot) {
-                            Ok(snapshot) => snapshot,
-                            Err(error) => {
-                                let mut ui = machine_ui_state(
-                                    &last_snapshot,
-                                    &last_machine_lifecycle_snapshot,
-                                    last_workspace_snapshot.as_ref(),
-                                    &keys,
-                                    false,
-                                    false,
-                                );
-                                ui.notice = Some(format!(
-                                    "{}: {error}",
-                                    localization::catalog()
-                                        .sidebar
-                                        .machine_provider_lifecycle_update_failed
-                                ));
-                                ui.request = Some(MachineRequest::ReconnectProvider);
-                                let _ = refresh_output.send(MachineUpdate::Ui(Box::new(ui)));
-                                break;
-                            }
-                        };
-                    last_workspace_snapshot = match load_workspace_snapshot(&client, &snapshot) {
+                    last_machine_lifecycle_snapshot = match load_machine_lifecycle_snapshot(
+                        &client,
+                        &snapshot,
+                        Some(&last_machine_lifecycle_snapshot),
+                    ) {
+                        Ok(snapshot) => snapshot,
+                        Err(error) => {
+                            let mut ui = machine_ui_state(
+                                &last_snapshot,
+                                &last_machine_lifecycle_snapshot,
+                                last_workspace_snapshot.as_ref(),
+                                &keys,
+                                false,
+                                false,
+                            );
+                            ui.notice = Some(format!(
+                                "{}: {error}",
+                                localization::catalog()
+                                    .sidebar
+                                    .machine_provider_lifecycle_update_failed
+                            ));
+                            ui.request = Some(MachineRequest::ReconnectProvider);
+                            let _ = refresh_output.send(MachineUpdate::Ui(Box::new(ui)));
+                            break;
+                        }
+                    };
+                    last_workspace_snapshot = match load_workspace_snapshot(
+                        &client,
+                        &snapshot,
+                        last_workspace_snapshot.as_ref(),
+                    ) {
                         Ok(snapshot) => snapshot,
                         Err(error) => {
                             let mut ui = machine_ui_state(

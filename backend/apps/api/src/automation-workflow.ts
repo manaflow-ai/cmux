@@ -1,6 +1,6 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers"
 import { callCapability } from "./automation-caps.ts"
-import { brainName } from "./chief-brain/brain-do.ts"
+import { brainName } from "./chief-brain/brain-name.ts"
 import type { JobDelivery } from "./chief-brain-cc/jobs.ts"
 import {
   runMachineStep,

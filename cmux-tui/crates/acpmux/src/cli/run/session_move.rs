@@ -52,8 +52,8 @@
 use super::move_end::{MoveEnd, Reach};
 use super::*;
 use crate::cli::session_move_carry::{self as carry, Carry};
-use crate::cli::session_move_plan::{self as plan, Checkout, Folder};
 use crate::placement::move_targets::ranked;
+use crate::session_move_plan::{self as plan, Checkout, Folder};
 use crate::ssh_forward::Forward;
 #[cfg(test)]
 use crate::ssh_forward::forward_argv;
@@ -558,7 +558,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         } else if let Some(target) = &hub_target {
             // Always this machine's daemon (`hub_target` needs `Source::Here`): a restart of
             // it is dialed again, and the chats after it move on the next one.
-            let redial = crate::cli::output::reconnect_after_update;
+            let redial = crate::output::reconnect_after_update;
             let row = hub::one_across_restart(&mut src, key, &args, &home, target, redial).await;
             local = src.clone();
             row
@@ -616,7 +616,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
 /// The error a move ends with when any chat did not move: each such chat and why, in its message
 /// (text output) and as `data.failed` (`--json`'s error envelope), so a caller that reads only the
 /// last line still learns the reason. A move once ended with only "1 of 1 chats did not move".
-fn not_moved(outcomes: &[Outcome]) -> Option<crate::cli::errors::AppError> {
+fn not_moved(outcomes: &[Outcome]) -> Option<crate::errors::AppError> {
     let failed: Vec<&Outcome> = outcomes.iter().filter(|o| o.error.is_some()).collect();
     if failed.is_empty() {
         return None;
@@ -641,9 +641,9 @@ fn not_moved(outcomes: &[Outcome]) -> Option<crate::cli::errors::AppError> {
         if incomplete { "have incomplete moves" } else { "did not move" },
         reasons.join("; ")
     );
-    let code = crate::cli::errors::Code::Runtime;
+    let code = crate::errors::Code::Runtime;
     Some(
-        crate::cli::errors::AppError::new(
+        crate::errors::AppError::new(
             code,
             if incomplete { "move_incomplete" } else { "not_moved" },
             message,
@@ -910,7 +910,7 @@ pub(crate) fn parse_checkout(stdout: &str) -> Result<Option<Checkout>> {
     let top = top.ok_or_else(|| anyhow!("the source answered no checkout folder"))?;
     let text = top.to_string_lossy();
     if !(text.starts_with('/')
-        && crate::cli::hosts::plain_path(&text)
+        && crate::hosts::plain_path(&text)
         && !text.split('/').any(|c| c == ".."))
     {
         bail!("the source's checkout folder is not a plain path");
@@ -935,8 +935,8 @@ fn snapshot_ref() -> String {
 /// The git checkout `cwd` is in on the ssh host `ssh`, if any.
 fn checkout_on(ssh: &str, cwd: &Path) -> Result<Option<Checkout>> {
     let input = format!("{}\n", cwd.display());
-    let out = crate::cli::hosts::Remote::exec(
-        &crate::cli::hosts::SshRemote(ssh),
+    let out = crate::hosts::Remote::exec(
+        &crate::hosts::SshRemote(ssh),
         CHECKOUT_SCRIPT,
         Some(input.as_bytes()),
     )?;
@@ -988,8 +988,8 @@ fn drop_ref(top: &Path, dest: &str, lane: Option<&str>) {
 /// [`drop_ref`] on the ssh host `ssh`.
 fn drop_ref_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) {
     let input = script_input(top, dest, lane);
-    let _ = crate::cli::hosts::Remote::exec(
-        &crate::cli::hosts::SshRemote(ssh),
+    let _ = crate::hosts::Remote::exec(
+        &crate::hosts::SshRemote(ssh),
         DROP_REF_SCRIPT,
         Some(input.as_bytes()),
     );
@@ -999,8 +999,8 @@ fn drop_ref_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) {
 fn push_branch_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) -> Result<String> {
     let branch = dest.strip_prefix("refs/heads/").unwrap_or(dest);
     let input = script_input(top, dest, lane);
-    let out = crate::cli::hosts::Remote::exec(
-        &crate::cli::hosts::SshRemote(ssh),
+    let out = crate::hosts::Remote::exec(
+        &crate::hosts::SshRemote(ssh),
         PUSH_SCRIPT,
         Some(input.as_bytes()),
     )?;
@@ -1019,8 +1019,8 @@ fn apply_carry(host: &str, there: &str, carry: &Carry) -> Result<()> {
     let out = if host.is_empty() {
         run_here(carry::APPLY_SCRIPT, &input)?
     } else {
-        crate::cli::hosts::Remote::exec(
-            &crate::cli::hosts::SshRemote(host),
+        crate::hosts::Remote::exec(
+            &crate::hosts::SshRemote(host),
             carry::APPLY_SCRIPT,
             Some(&input),
         )?
@@ -1075,8 +1075,8 @@ fn read_bundle(ssh: Option<&str>, top: &Path) -> Result<(String, Vec<u8>)> {
     let input = format!("{}\n", top.display());
     let out = match ssh {
         None => run_here(BUNDLE_SCRIPT, input.as_bytes())?,
-        Some(ssh) => crate::cli::hosts::Remote::exec(
-            &crate::cli::hosts::SshRemote(ssh),
+        Some(ssh) => crate::hosts::Remote::exec(
+            &crate::hosts::SshRemote(ssh),
             BUNDLE_SCRIPT,
             Some(input.as_bytes()),
         )?,
@@ -1085,7 +1085,7 @@ fn read_bundle(ssh: Option<&str>, top: &Path) -> Result<(String, Vec<u8>)> {
 }
 
 /// [`BUNDLE_SCRIPT`]'s answer: HEAD, then the bundle in base64.
-fn parse_bundle(out: &crate::cli::hosts::RemoteOut) -> Result<(String, Vec<u8>)> {
+fn parse_bundle(out: &crate::hosts::RemoteOut) -> Result<(String, Vec<u8>)> {
     use base64::Engine as _;
     if !out.ok {
         let last = out.stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
@@ -1120,8 +1120,8 @@ fn unbundle_folder(
         run_here(UNBUNDLE_SCRIPT, &input)?
     } else {
         progress::begin("the checkout's bundle", input.len() as u64);
-        let out = crate::cli::hosts::Remote::exec(
-            &crate::cli::hosts::SshRemote(host),
+        let out = crate::hosts::Remote::exec(
+            &crate::hosts::SshRemote(host),
             UNBUNDLE_SCRIPT,
             Some(&input),
         );
@@ -1133,7 +1133,7 @@ fn unbundle_folder(
         return Err(folder_failure(host, &out));
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
-    if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
+    if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
         bail!("{host} answered no plain folder path for the chat");
     }
     Ok(path)
@@ -1272,7 +1272,7 @@ fn parse_about(stdout: &str) -> Result<RemoteDaemon> {
         serde_json::from_str(lines.next().unwrap_or_default()).unwrap_or(Value::Null);
     // The daemon says where it listens: a socket path is never guessed (per-build state roots).
     let socket = status.get("socket").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let plain = |p: &str| p.starts_with('/') && crate::cli::hosts::plain_path(p);
+    let plain = |p: &str| p.starts_with('/') && crate::hosts::plain_path(p);
     if !plain(&home) {
         bail!("the target's home is not a plain absolute path");
     }
@@ -1359,11 +1359,7 @@ fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Resu
     let out = if host.is_empty() {
         run_here(script, input.as_bytes())?
     } else {
-        crate::cli::hosts::Remote::exec(
-            &crate::cli::hosts::SshRemote(host),
-            script,
-            Some(input.as_bytes()),
-        )?
+        crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(input.as_bytes()))?
     };
     let host = if host.is_empty() { "this machine" } else { host };
     if !out.ok {
@@ -1373,7 +1369,7 @@ fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Resu
         eprintln!("move: {host}: {}", note.trim());
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
-    if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
+    if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
         bail!("{host} answered no plain folder path for the chat");
     }
     Ok(path)
@@ -1388,7 +1384,7 @@ pub(crate) fn prepare_folder_here(folder: &Folder) -> Result<String> {
 /// Explain a remote folder command failure without dropping the only useful diagnostic. SSH
 /// wrappers occasionally leave stderr empty while the script writes its reason to stdout, and a
 /// quiet non-zero exit must still be distinguishable from a successful empty answer.
-fn folder_failure(host: &str, out: &crate::cli::hosts::RemoteOut) -> anyhow::Error {
+fn folder_failure(host: &str, out: &crate::hosts::RemoteOut) -> anyhow::Error {
     let detail = out
         .stderr
         .lines()
@@ -1401,7 +1397,7 @@ fn folder_failure(host: &str, out: &crate::cli::hosts::RemoteOut) -> anyhow::Err
 }
 
 /// Runs one of the fixed scripts on this machine, `input` on its stdin.
-fn run_here(script: &str, input: &[u8]) -> Result<crate::cli::hosts::RemoteOut> {
+fn run_here(script: &str, input: &[u8]) -> Result<crate::hosts::RemoteOut> {
     use std::io::Write as _;
     let mut child = StdCommand::new("/bin/sh")
         .arg("-c")
@@ -1415,7 +1411,7 @@ fn run_here(script: &str, input: &[u8]) -> Result<crate::cli::hosts::RemoteOut> 
         stdin.write_all(input)?;
     }
     let out = child.wait_with_output()?;
-    Ok(crate::cli::hosts::RemoteOut {
+    Ok(crate::hosts::RemoteOut {
         ok: out.status.success(),
         stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
@@ -1440,11 +1436,8 @@ impl Target {
 
 /// Asks the ssh host `ssh` for [`RemoteDaemon`] over a fresh ssh, the way the move reaches it.
 fn about(ssh: &str) -> Result<RemoteDaemon> {
-    let out = crate::cli::hosts::Remote::exec(
-        &crate::cli::hosts::SshRemote(ssh),
-        &peer::about_script(ssh)?,
-        None,
-    )?;
+    let out =
+        crate::hosts::Remote::exec(&crate::hosts::SshRemote(ssh), &peer::about_script(ssh)?, None)?;
     if !out.ok {
         let why = out.stderr.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
         bail!("ssh to {ssh} failed: {}", why.join("; ").trim());

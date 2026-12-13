@@ -59,12 +59,17 @@ actor WorkspaceListLane {
     /// `list-workspaces` with `json` (its params): on the list's channel when it names a page or a
     /// snapshot and the channel is there, else on the bound channel.
     nonisolated func request(_ json: Data) async throws -> Data {
+        try await received(json).data
+    }
+
+    /// `request`, with when the reply came and its bytes on the wire (the list load's timing).
+    nonisolated func received(_ json: Data) async throws -> DaemonClient.ReceivedLine {
         let params: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
         guard Self.isPage(params), let lane = await channel() else {
-            return try await bound.requestReceiving("list-workspaces", params: params).data
+            return try await bound.requestReceiving("list-workspaces", params: params)
         }
         do {
-            return try await lane.requestReceiving("list-workspaces", params: params).data
+            return try await lane.requestReceiving("list-workspaces", params: params)
         } catch let error as LinkError where error.code != DaemonClient.replyTimeout {
             // The Mac refused the channel, or closed it, before it answered anything: the pages are
             // read on the bound channel, as before there was a list channel. One that answered and
@@ -72,7 +77,7 @@ actor WorkspaceListLane {
             guard await lane.replyBytes == 0 else { throw error }
             await giveUp(lane)
             let again: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-            return try await bound.requestReceiving("list-workspaces", params: again).data
+            return try await bound.requestReceiving("list-workspaces", params: again)
         }
     }
 
@@ -82,13 +87,15 @@ actor WorkspaceListLane {
         guard !unavailable, let link, link.hasInputLane else { return nil }
         let began = ContinuousClock.now
         do {
-            let channel = try await link.openInputChannel(service: "daemon", args: DeflatedMessage.channelArgs)
+            // Opened as the bound channel is: deflated unless `workspaces.deflate` is off.
+            let args: [String: String] = WorkspaceSync.channelArgs()
+            let channel = try await link.openInputChannel(service: "daemon", args: args)
             // Opened by another call meanwhile (the actor was free while this one opened).
             if let client {
                 await channel.close(code: "eof", reason: "list channel open twice")
                 return client
             }
-            let opened = DaemonClient(channel: channel, compressed: true)
+            let opened = DaemonClient(channel: channel, compressed: !args.isEmpty)
             await opened.start()
             await opened.setLiveness(liveness)
             // Not waited for: the daemon answers a connection's lines in order, so the page that

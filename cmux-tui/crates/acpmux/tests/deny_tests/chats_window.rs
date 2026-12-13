@@ -4,7 +4,6 @@
 //! window's keys in order and only the rows whose value changed, never the index again. Every store
 //! is a synthetic fixture in a temp home.
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::chats::ChatSources;

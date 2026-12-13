@@ -598,9 +598,9 @@ public final class OnboardingSoundEngine {
 
         case .tourBeat1:
             synth.trigger([
-                VoiceSpec(freq: 523.25, amp: 0.085, attack: 0.010, decay: 0.90, delay: 0.00, overtone: 0.28, pan: -0.25), // C5
-                VoiceSpec(freq: 659.25, amp: 0.075, attack: 0.012, decay: 1.00, delay: 0.07, overtone: 0.26, pan: 0.05),  // E5
-                VoiceSpec(freq: 783.99, amp: 0.065, attack: 0.015, decay: 1.15, delay: 0.14, overtone: 0.22, pan: 0.28),  // G5
+                VoiceSpec(freq: 261.63, amp: 0.068, attack: 0.008, decay: 0.72, delay: 0.000, overtone: 0.14, pan: -0.18), VoiceSpec(freq: 329.63, amp: 0.074, attack: 0.007, decay: 0.65, delay: 0.000, overtone: 0.22, pan: -0.12), // C4+E4 warm upbeat attack
+                VoiceSpec(freq: 392.00, amp: 0.084, attack: 0.007, decay: 0.78, delay: 0.042, overtone: 0.26, pan: 0.04), VoiceSpec(freq: 523.25, amp: 0.092, attack: 0.008, decay: 0.96, delay: 0.084, overtone: 0.30, pan: 0.16), // G4 -> C5 lively lift
+                VoiceSpec(freq: 587.33, amp: 0.060, attack: 0.011, decay: 1.15, delay: 0.126, overtone: 0.22, pan: 0.24), VoiceSpec(freq: 659.25, amp: 0.058, attack: 0.013, decay: 1.25, delay: 0.132, overtone: 0.20, pan: 0.28), // D5+E5 sunny bloom
             ])
 
         case .tourBeat2:
