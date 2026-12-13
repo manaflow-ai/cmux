@@ -152,6 +152,12 @@ def jobs_with_the_overlay(root: Path = ROOT) -> set[tuple[str, str]]:
                     and ("/" + str(options.get("path") or "").strip("/")).endswith("/" + OVERLAY_DIR)
                 )
                 run = str(step.get("run") or "") if isinstance(step, dict) else ""
+                # A step whose overlay body moved into a script it runs (nightly.yml's
+                # scripts/ci/nightly-steps/use-local-cmux-infra.sh) is read through that script.
+                for script in re.findall(r"scripts/ci/[\w./-]+\.sh", run):
+                    script_path = root / script
+                    if script_path.is_file():
+                        run += "\n" + script_path.read_text(encoding="utf-8", errors="replace")
                 inline_overlay = (
                     ("ci-infra/stable" in run or "CI_INFRA_PIN" in run)
                     and OVERLAY_DIR in run

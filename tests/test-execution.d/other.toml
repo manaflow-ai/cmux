@@ -1357,8 +1357,7 @@ reason = "Red at feat-cmux-next 2026-12-11 (secret-holding jobs list differs (ap
 
 [[test]]
 path = "tests/test_secret_jobs_owned_only_overflow.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 2026-12-12 (22 secret-holding jobs read a vendor label: backend.yml vitess-development, ...); wire it into ci-guards.yml Validate the workflow guards no step ran (2026-12-12) once it passes. Run it: python3 tests/test_secret_jobs_owned_only_overflow.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_seed_decide.py"

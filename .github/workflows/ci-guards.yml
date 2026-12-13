@@ -2541,6 +2541,7 @@ jobs:
           python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
           python3 tests/test_rc_no_same_sha_owner.py || status=1
           python3 tests/test_release_rc_helpers.py || status=1
+          python3 tests/test_secret_jobs_owned_only_overflow.py || status=1
           exit "$status"
 
       # Checks kept lane = "manual" only by the 2026-10-23 no-new-CI rule (lifted 2026-11-18): the diff-scoped
@@ -3366,6 +3367,10 @@ jobs:
       - name: Validate nightly builds and signers never cancel or replace a waiting run
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_delivery_concurrency.py
+
+      - name: Validate no workflow cancels a started build on main, feat-cmux-next, nightly-next or a tag
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_lint_base_cancel.py
 
       - name: Validate the nightly-next feed writers' R2 lease
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

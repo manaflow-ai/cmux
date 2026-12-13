@@ -125,7 +125,8 @@
           {
             "key" : "settings.group.announcements",
             "rows" : [
-              "announcements.enabled"
+              "announcements.enabled",
+              "updates.showFeatureTips"
             ],
             "title" : {
               "key" : "settings.group.announcements",
@@ -196,7 +197,6 @@
               "updates.daemon",
               "updates.liveWebReload",
               "updates.showWhatsNew",
-              "updates.showFeatureTips",
               "updates.checkExtensions"
             ],
             "title" : {
@@ -2555,9 +2555,19 @@
 
         ],
         "aliases" : [
-
+          "development"
         ],
         "groups" : [
+          {
+            "key" : "settings.group.internalDeveloperMode",
+            "rows" : [
+              "app.internalDeveloperMode"
+            ],
+            "title" : {
+              "key" : "settings.group.internalDeveloperMode",
+              "text" : "Internal Developer Mode"
+            }
+          },
           {
             "key" : "settings.group.pointAtElement",
             "rows" : [
@@ -2566,6 +2576,26 @@
             "title" : {
               "key" : "settings.group.pointAtElement",
               "text" : "UI Inspection"
+            }
+          },
+          {
+            "key" : "settings.group.macScreen",
+            "rows" : [
+              "macScreen.debug.relayOnly"
+            ],
+            "title" : {
+              "key" : "settings.group.macScreen",
+              "text" : "Mac Screen"
+            }
+          },
+          {
+            "key" : "settings.group.deviceHub",
+            "rows" : [
+              "deviceHub.url"
+            ],
+            "title" : {
+              "key" : "settings.group.deviceHub",
+              "text" : "Device Hub"
             }
           }
         ],
@@ -2732,6 +2762,31 @@
         ],
         "groups" : [
           {
+            "key" : "settings.group.labs",
+            "rows" : [
+              "labs.previewFeatures",
+              "labs.appStore",
+              "labs.liveTree",
+              "labs.voiceRoom",
+              "labs.voiceRoomURL",
+              "labs.machineJoin",
+              "labs.liveCode",
+              "labs.bundledCodexAppServer",
+              "labs.pauseAgentMachines",
+              "labs.chatMultiplayer",
+              "labs.automations",
+              "labs.commentThreads",
+              "labs.previousBuild",
+              "labs.autoCloud",
+              "labs.teamCompute",
+              "labs.connectionsUpcoming"
+            ],
+            "title" : {
+              "key" : "settings.group.labs",
+              "text" : "Labs"
+            }
+          },
+          {
             "key" : "experimental.1",
             "rows" : [
               "customize.fromTheApp",
@@ -2841,59 +2896,6 @@
         "trail" : [
 
         ]
-      },
-      {
-        "actions" : [
-
-        ],
-        "aliases" : [
-          "development"
-        ],
-        "dev_only" : true,
-        "groups" : [
-          {
-            "key" : "settings.group.internalDeveloperMode",
-            "rows" : [
-              "app.internalDeveloperMode"
-            ],
-            "title" : {
-              "key" : "settings.group.internalDeveloperMode",
-              "text" : "Internal Developer Mode"
-            }
-          },
-          {
-            "key" : "settings.group.macScreen",
-            "rows" : [
-              "macScreen.debug.relayOnly"
-            ],
-            "title" : {
-              "key" : "settings.group.macScreen",
-              "text" : "Mac Screen"
-            }
-          },
-          {
-            "key" : "settings.group.deviceHub",
-            "rows" : [
-              "deviceHub.url"
-            ],
-            "title" : {
-              "key" : "settings.group.deviceHub",
-              "text" : "Device Hub"
-            }
-          }
-        ],
-        "id" : "development",
-        "lead" : [
-
-        ],
-        "symbol" : "hammer",
-        "title" : {
-          "key" : "settings.section.development",
-          "text" : "Development"
-        },
-        "trail" : [
-
-        ]
       }
     ],
     "default_category" : "general",
@@ -2983,8 +2985,7 @@
           "import",
           "privacy",
           "advanced",
-          "experimental",
-          "development"
+          "experimental"
         ],
         "collapsed" : true,
         "id" : "more",
@@ -151509,7 +151510,7 @@
       },
       "help" : {
         "key" : "settings.macScreen.debug.relayOnly.help",
-        "text" : "Mac Screen tabs connect only through the relay, to test it."
+        "text" : "Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only."
       },
       "kept_on_reset_all" : false,
       "key" : "macScreen.debug.relayOnly",
@@ -151538,7 +151539,7 @@
       "section" : "development",
       "summary" : {
         "key" : "settings.macScreen.debug.relayOnly.summary",
-        "text" : "Mac Screen streams use the relay only"
+        "text" : "Streams only through the TURN relay, to test it"
       },
       "surfaces" : {
         "cli" : {
@@ -153031,7 +153032,7 @@
       },
       "help" : {
         "key" : "settings.deviceHub.url.help",
-        "text" : "The device hub for Mac Screen sharing. Empty uses the built-in one."
+        "text" : "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only."
       },
       "kept_on_reset_all" : false,
       "key" : "deviceHub.url",
@@ -153059,7 +153060,7 @@
       "section" : "development",
       "summary" : {
         "key" : "settings.deviceHub.url.summary",
-        "text" : "Device hub address"
+        "text" : "Screen Sharing hub; empty uses cmux's"
       },
       "surfaces" : {
         "cli" : {
