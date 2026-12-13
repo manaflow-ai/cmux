@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import workflow_jobs  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 from owned_linux_spill import spills_on_rerun, unrung  # noqa: E402
+import owned_linux_spill as spill  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,26 +64,59 @@ def runs_on_text(job: dict, where: str) -> str:
 # The owned labels a light secret-holding router may name as a literal: the persistent pool, or its light slice
 # (cmux#78407, the slice every pool runner carries). Both stay ours; neither is read from a variable.
 OWNED_LIGHT_TAILS = ("|| 'cmux-linux' }}", "|| 'cmux-fleet-linux-x64-light' }}")
+# A secret other than GITHUB_TOKEN (the same detector as tests/test_secret_jobs_owned_only_overflow.py).
+SECRET = re.compile(r"\bsecrets\.(?!GITHUB_TOKEN\b)[A-Za-z0-9_]+|\bsecrets:\s*inherit\b")
+
+
+def raw_runs_on_line(path: Path, job_id: str) -> str:
+    """The job's `runs-on:` line as written, with its trailing comment (yaml drops the `# frozen-label` marker)."""
+    lines = path.read_text().splitlines()
+    head = next((i for i, line in enumerate(lines) if re.match(rf"^  {re.escape(job_id)}:\s*(?:#.*)?$", line)), None)
+    if head is None:
+        raise AssertionError(f"{path.name}: no job {job_id}")
+    for line in lines[head + 1:]:
+        if re.match(r"^  \S", line):
+            break
+        if line.startswith("    runs-on:"):
+            return line
+    raise AssertionError(f"{path.name}#{job_id}: no runs-on line")
 
 
 class RunnerSetTests(unittest.TestCase):
     def test_changes_router_takes_the_persistent_linux_pool(self) -> None:
-        # Same-repository PRs start on the one-job runner and rerun on Namespace. Forks and other owners
-        # use hosted Ubuntu, and non-PR events in manaflow-ai stay on the persistent pool.
+        # Its App-token body (GitHub API reads, no signing or release secret) takes the persistent
+        # cmux-linux pool on every attempt, with no placement job before it; forks keep Blacksmith.
+        # GitHub-hosted Ubuntu left it queued for hours on 2026-11-18 (cmux#45735).
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
-        self.assertTrue(spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
-        self.assertNotIn("vars.", runs_on)
-        pull_request = "github.event_name == 'pull_request'"
-        head_repo = "github.event.pull_request.head.repo.full_name"
-        routes = [
-            "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'",
-            f"{pull_request} && {head_repo} != github.repository && 'ubuntu-24.04'",
-            f"{pull_request} && {head_repo} == github.repository && 'cmux-need-secret'",
-            POOL,
-        ]
-        self.assertEqual(" ".join(unrung(runs_on).split()), "${{ " + " || ".join(routes) + " }}")
+        # A same-repo pull request's re-run spills off its one-job cmux-need-secret label to Namespace (2026-12-10,
+        # Leo: "overflow on namespace too"; cmux#80361, cmux#80171).
+        self.assertTrue(spill.spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
+        # The push route keeps the owned cmux-linux label on every attempt: the job holds the router's App key and its
+        # runs-on line says `# frozen-label`, so no Namespace rung and no overflow read go on it (cmux#79871,
+        # tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_overflow_holds_no_secret.py allows a frozen line
+        # only the cmux-need-secret re-run spill). If the job stops holding a secret, this has to be revisited.
+        # Before: "A re-run spills off cmux-linux to Namespace (2026-12-10, Leo: "overflow on namespace too";
+        # cmux#80361); the route below is attempt 1's." cmux#80765 asserted that spill for this job. Why it changed:
+        # the job holds a secret and its runs-on line is `# frozen-label`, and secret jobs stay on owned labels
+        # (cmux#79871), so the push route never had the rung and the assertion was red on feat-cmux-next.
+        # Now: it holds a long-lived secret (the router's App key) and its runs-on line says `# frozen-label`, so its push
+        # route keeps the owned cmux-linux label on every attempt: no Namespace rung and no overflow read on it
+        # (cmux#79871, tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_owned_linux_spill.py skips frozen
+        # jobs the same way). Only the same-repo pull request's cmux-need-secret rung re-runs on Namespace (cmux#80171,
+        # that test's BASE_ROUTED); the route below is attempt 1's.
+        self.assertRegex(yaml.safe_dump(job), SECRET, "ci.yml#changes holds no secret: it may spill like any job")
+        self.assertIn("# frozen-label", raw_runs_on_line(WORKFLOWS / "ci.yml", "changes"))
+        self.assertFalse(spill.spills_on_rerun(runs_on, "cmux-linux"), runs_on)
+        self.assertNotIn("CI_OVERFLOW", runs_on)
+        # The route below is attempt 1's.
+        runs_on = unrung(runs_on)
+        self.assertNotIn("needs.", runs_on)
+        self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
+        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
+        # cmux#78407 moves it to the owned pool's light slice, a literal label (no variable: it holds a secret).
+        self.assertTrue(runs_on.rstrip().endswith(OWNED_LIGHT_TAILS), runs_on)
         # Its one allowed need is the ci-infra-overlay job (RFD 0284, cmux#78543): that fetch runs beside it on its
         # own one-job secret label and places nothing, so no placement job comes before the router.
         needs = job.get("needs") or []
