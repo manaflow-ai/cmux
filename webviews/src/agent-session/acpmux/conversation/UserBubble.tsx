@@ -17,7 +17,9 @@
 // this turn after Fork (MessageActions.tsx RewindButton): one click puts the machine back there.
 import {
   parseAnnotatedPrompt,
+  numberedAnnotations,
   rememberSentAnnotations,
+  useAnnotationNumberVersion,
   withoutAnnotationsBlock,
   withoutAnnotationsRow,
   withRequest,
@@ -82,10 +84,12 @@ export function UserBubble({
   row: given,
   text: givenText,
   pending,
+  sessionId,
 }: {
   row: AcpmuxRow;
   text: string;
   pending?: (actions: ReactNode, queued: QueuedActions) => ReactNode;
+  sessionId?: string;
 }) {
   // A video's frames and note went to the agent only; the bubble draws the video's tile. A Codex skill reads `/name`, not the sent `/$name` (slashCommands.ts withoutSkillDollars), in the bubble, Copy and editor; Retry sends it as it went.
   // Only a skill in the chat's list reads so (skillWords.ts).
@@ -94,6 +98,7 @@ export function UserBubble({
   // Response annotations went before the words as one block (annotations/annotationModel.ts): the
   // bubble draws the person's words and, over them, the annotations' chip.
   const annotated = useMemo(() => parseAnnotatedPrompt(given.text ?? givenText), [given.text, givenText]);
+  useAnnotationNumberVersion();
   useEffect(() => {
     if (annotated?.annotations.length) rememberSentAnnotations(annotated.annotations);
   }, [annotated]);
@@ -293,7 +298,7 @@ export function UserBubble({
     <>
       {annotated?.annotations.length ? (
         <div className="cv-user__annotations">
-          <AnnotationChip annotations={annotated.annotations} readOnly />
+          <AnnotationChip annotations={numberedAnnotations(annotated.annotations, sessionId, false)} readOnly />
         </div>
       ) : null}
       {!legacyInBubble && legacyAttachments}
