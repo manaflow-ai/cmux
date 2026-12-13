@@ -199,13 +199,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # Its own path, so a sparse tree never turns a reused full checkout in the workspace sparse
+          # (tests/test_ci_sparse_checkout_own_path.py).
+          path: fleet-client
           sparse-checkout: |
             /.gitmodules
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
-      - uses: ./.github/actions/fleet-client
+      - uses: ./fleet-client/.github/actions/fleet-client
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: Measure tab switches on a display Mac
