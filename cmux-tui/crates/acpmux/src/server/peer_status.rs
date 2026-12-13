@@ -29,11 +29,10 @@ const NEXT: &str = "acpmux machine doctor";
 /// verdict and this daemon's turns, without the formula, the sessions' names
 /// (`top`) or `warning` (it names the host, which a Web or peer caller does
 /// not get).
-const PRESSURE_KEYS: [&str; 13] = [
+const PRESSURE_KEYS: [&str; 12] = [
     "ok",
     "over",
-    "load1",
-    "load_limit",
+    "cpu_limit_pct",
     "cores",
     "cores_kind",
     "pressure",
@@ -202,6 +201,20 @@ pub(crate) fn link_identity(origin: Origin, install: Option<String>) -> Option<V
         return None;
     }
     install.map(|install| json!({"install": install}))
+}
+
+/// The 1, 5 and 15 minute load averages: kept only for the shadow digest, which Python
+/// reads too; nothing here decides on them.
+#[cfg(unix)]
+pub(crate) fn load() -> Option<[f64; 3]> {
+    let mut l = [0f64; 3];
+    // SAFETY: a writable array of the three entries asked for.
+    (unsafe { libc::getloadavg(l.as_mut_ptr(), 3) } == 3).then_some(l)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn load() -> Option<[f64; 3]> {
+    None
 }
 
 /// How long ago this host's meter took its last sample, in ms.
@@ -428,18 +441,5 @@ pub(crate) fn swap() -> Option<(u64, u64)> {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn swap() -> Option<(u64, u64)> {
-    None
-}
-
-/// The 1, 5 and 15 minute load averages.
-#[cfg(unix)]
-pub(crate) fn load() -> Option<[f64; 3]> {
-    let mut l = [0f64; 3];
-    // SAFETY: a writable array of the three entries asked for.
-    (unsafe { libc::getloadavg(l.as_mut_ptr(), 3) } == 3).then_some(l)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn load() -> Option<[f64; 3]> {
     None
 }
