@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49131559728",
+  "recorded_at": "2026-12-13T16:17:59Z",
+  "reason": "cmux-tui a632de3ec8aa changes the image's cmux-tui (pinned 64cfe1d2529a)",
+  "dry_run": false,
+  "cmux_tui": "a632de3ec8aafe08e9207c8e815b70b0958deafc",
+  "fixes": [
+    {
+      "sha": "a632de3ec8aafe08e9207c8e815b70b0958deafc",
+      "mergedAt": "2026-12-13T15:43:21Z",
+      "subject": "cmux-relay: a lapsed registration fails its unjoined circuits with credential-unavailable (#82318)"
+    },
+    {
+      "sha": "24e602603ba18ce37f4a70bcf88c0c475ed57df9",
+      "mergedAt": "2026-12-13T07:41:50-08:00",
+      "subject": "cmux-wg: an outage's first resends and its recovery do not turn Auto repair on (#82065)"
+    },
+    {
+      "sha": "4a96707a83b89f17bcefb42dbea73e31880d3224",
+      "mergedAt": "2026-12-13T07:36:06-08:00",
+      "subject": "acpmux tests: the bg test that kills a task's runner kills a supervisor of its own (#82364)"
+    },
+    {
+      "sha": "aa1b3c8f47bdee82390fa4756785eeeedce1d5ee",
+      "mergedAt": "2026-12-13T07:33:32-08:00",
+      "subject": "acpmux tests: peer_token_race's fake ssh stands in for the host master's login and forward (#82357)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T16:17:59Z",
+    "snapshot_id": "sh-bfb054df8d0b4b2988712112bbfabfa7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49131559728): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f712ad6d3d1f63d01f4221d1979957a804536797",
+    "image": "cloud-native-auto-a632de3e-49131559728-1",
+    "revision": "ci-49131559728-1",
+    "at": "2026-12-13T16:17:59Z"
+  },
+  "rolled_back": false
+}
