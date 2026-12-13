@@ -20,7 +20,7 @@
 #                medians and how many pairs head was faster (relaunch-restore-pairs.py). rounds= is the pair count.
 #   base_job=ID head_job=ID  with base=SHA head=SHA: take each side's app from a finished cmux-ci build job instead of
 #                building it here (`cmux-ci dev-build --ref SHA --tag l5b`, then its job id): the step checks the job is
-#                a done cmux build at that SHA, downloads its app zip with `cmux-ci artifact`, checks the zip against the
+#                a done cmux build at that SHA (a dev-build's patch on its landed base counts), downloads its app zip with `cmux-ci artifact`, checks the zip against the
 #                job's sha256 and unpacks its one app. Both or neither; give each build its own --tag so the two apps
 #                keep their own bundle ids and state. A pair step then measures in minutes instead of building twice.
 #   fronts=LIST  what each round leaves in front at the quit (the check's --fronts; default terminal,chat)
@@ -75,8 +75,13 @@ job, sha, folder = sys.argv[1:]
 root = pathlib.Path(folder)
 try:
     got = json.loads(subprocess.check_output(["cmux-ci", "status", job], timeout=120, text=True))
-    if not isinstance(got, dict) or got.get("kind") != "cmux" or got.get("state") != "done" or got.get("ref") != sha:
+    # `cmux-ci dev-build --ref SHA` sends SHA as a patch on the nearest landed commit: its job names that commit as
+    # ref and carries the patch (source.patch); any other build names SHA itself.
+    patch = (got.get("source") or {}).get("patch") if isinstance(got, dict) else None
+    if not isinstance(got, dict) or got.get("kind") != "cmux" or got.get("state") != "done" or (got.get("ref") != sha and not patch):
         raise ValueError(f"job {job} is not a done cmux build at {sha}")
+    if got.get("ref") != sha:
+        print(f"L5 fleet app job={job}: {sha} as patch {patch} on {got.get('ref')} (cmux-ci dev-build)", file=sys.stderr)
     digest = got.get("artifact") or ""
     if not digest.startswith("sha256:") or len(digest) != 71:
         raise ValueError(f"job {job} has no sha256 app artifact")
