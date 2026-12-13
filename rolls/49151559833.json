@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49151559833",
+  "recorded_at": "2026-12-13T19:24:24Z",
+  "reason": "cmux-tui 59d8ee3d2a29 changes the image's cmux-tui (pinned 6c7684ad06da)",
+  "dry_run": false,
+  "cmux_tui": "59d8ee3d2a29088e8774729817ba03d49204ae4b",
+  "fixes": [
+    {
+      "sha": "91219406e6f0c6312efcc7fcdec75961039184ca",
+      "mergedAt": "2026-12-13T10:42:59-08:00",
+      "subject": "acpmux: a remote exit after a nologin shell is a passed host-key check (#82455)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T19:24:24Z",
+    "snapshot_id": "sh-57940469e0c64f6c888ff32f93ef9895",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49151559833): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "51146ba2e753fa566bbc9794d9f76f624c22b10f",
+    "image": "cloud-native-auto-59d8ee3d-49151559833-1",
+    "revision": "ci-49151559833-1",
+    "at": "2026-12-13T19:24:24Z"
+  },
+  "rolled_back": false
+}
