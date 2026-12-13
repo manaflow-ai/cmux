@@ -454,11 +454,11 @@ fn worktree(
             // Whether its owner still runs, and what a fetch moved, are asked every time.
             Some(facts) => {
                 let mut facts = Facts { owner: owner(&facts.git_dir), ..facts };
-                remote_facts(&entry, common_dir, overrides, bases, finished_memo, &mut facts)
+                remote_facts(&entry, common_dir, overrides, bases, finished_memo, &mut facts, true)
                     .map(|()| facts)
             }
             None => {
-                let facts = facts(&entry, common_dir, overrides, bases, finished_memo);
+                let facts = facts(&entry, common_dir, overrides, bases, finished_memo, true);
                 if let Ok(read) = &facts {
                     let sig = signature(&entry, common_dir, &read.git_dir);
                     crate::walk_memo::keep_facts(&entry.path, now, sig, read);
@@ -467,7 +467,7 @@ fn worktree(
             }
         }
     } else {
-        facts(&entry, common_dir, overrides, bases, finished_memo)
+        facts(&entry, common_dir, overrides, bases, finished_memo, false)
     };
     Worktree {
         path: entry.path,
@@ -580,6 +580,7 @@ fn facts(
     overrides: &[Override],
     bases: &[String],
     finished_memo: &FinishedMemo,
+    reuse_unpushed: bool,
 ) -> Result<Facts, String> {
     let root = &entry.path;
     let git_dir = PathBuf::from(git::line(root, overrides, &["rev-parse", "--absolute-git-dir"])?);
@@ -642,7 +643,7 @@ fn facts(
         }
     }
 
-    remote_facts(entry, common_dir, overrides, bases, finished_memo, &mut facts)?;
+    remote_facts(entry, common_dir, overrides, bases, finished_memo, &mut facts, reuse_unpushed)?;
 
     facts.sparse = sparse(root, overrides, &git_dir);
     facts.submodules = match populated_submodules(root, overrides) {
@@ -692,6 +693,7 @@ fn remote_facts(
     bases: &[String],
     finished_memo: &FinishedMemo,
     facts: &mut Facts,
+    reuse_unpushed: bool,
 ) -> Result<(), String> {
     let root = &entry.path;
     let remotes = git::read(root, overrides, &["for-each-ref", "--count=1", "refs/remotes/"])?;
@@ -699,13 +701,73 @@ fn remote_facts(
     facts.unpushed = 0;
     facts.finished = Default::default();
     if let Some(head) = &entry.head {
-        let count =
-            git::line(root, overrides, &["rev-list", "--count", "HEAD", "--not", "--remotes"])?;
-        facts.unpushed = count.parse().unwrap_or(u32::MAX);
+        facts.unpushed = unpushed(root, head, common_dir, overrides, reuse_unpushed)?;
         facts.finished =
             finished(root, head, &common_dir.join("objects"), overrides, bases, finished_memo);
     }
     Ok(())
+}
+
+/// `rev-list --count HEAD --not --remotes`: on a pass's memo path
+/// (`reuse`, the memo open) the count kept for this worktree is reused
+/// while its HEAD and [`remotes_stamp`] both stand; a pass that acts reads
+/// it afresh (`reuse` false). With ten worktrees of one large repository,
+/// each count took 1-2 CPU-s over its many remote refs, read every pass
+/// though no HEAD and no remote ref had moved.
+fn unpushed(
+    root: &Path,
+    head: &str,
+    common_dir: &Path,
+    overrides: &[Override],
+    reuse: bool,
+) -> Result<u32, String> {
+    let now = now_ms();
+    // Taken before the count: a ref that moves during it changes the stamp.
+    let stamp =
+        if reuse && crate::walk_memo::is_open() { remotes_stamp(common_dir) } else { 0 };
+    if let Some(count) = crate::walk_memo::unpushed(root, now, head, stamp) {
+        return Ok(count);
+    }
+    let count =
+        git::line(root, overrides, &["rev-list", "--count", "HEAD", "--not", "--remotes"])?;
+    match count.parse::<u32>() {
+        Ok(count) => {
+            crate::walk_memo::keep_unpushed(root, now, head, stamp, count);
+            Ok(count)
+        }
+        Err(_) => Ok(u32::MAX),
+    }
+}
+
+/// The most entries under `refs/remotes` [`remotes_stamp`] stats before it
+/// gives up (0: no reuse).
+const REMOTES_STAMP_MAX: usize = 20_000;
+
+/// The newest change of the common folder's remote-tracking refs: the times
+/// of `packed-refs` and of every folder and file under `refs/remotes`. A ref
+/// written, moved or deleted changes its file or its folder. 0 when there is
+/// neither, or more than [`REMOTES_STAMP_MAX`] entries.
+fn remotes_stamp(common_dir: &Path) -> u64 {
+    let mut newest = change_time_ns(&common_dir.join("packed-refs"));
+    let mut stack = vec![common_dir.join("refs/remotes")];
+    let mut seen = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        newest = newest.max(change_time_ns(&dir));
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > REMOTES_STAMP_MAX {
+                return 0;
+            }
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                stack.push(path);
+            } else {
+                newest = newest.max(change_time_ns(&path));
+            }
+        }
+    }
+    newest
 }
 
 /// Whether an ignored path (relative to `root`) is build output: it, or a

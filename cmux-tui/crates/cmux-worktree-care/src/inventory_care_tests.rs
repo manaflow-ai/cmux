@@ -1,6 +1,47 @@
 use super::*;
 
 #[test]
+fn the_remotes_stamp_moves_when_a_remote_ref_is_written_or_deleted() {
+    let common = crate::store::care_tests::scratch("remotes-stamp");
+    assert_eq!(remotes_stamp(&common), 0, "no remote refs: no stamp, no reuse");
+    std::fs::create_dir_all(common.join("refs/remotes/origin")).unwrap();
+    std::fs::write(common.join("refs/remotes/origin/main"), "1\n").unwrap();
+    let first = remotes_stamp(&common);
+    assert_ne!(first, 0);
+    assert_eq!(remotes_stamp(&common), first, "nothing moved");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(common.join("refs/remotes/origin/lane"), "2\n").unwrap();
+    let second = remotes_stamp(&common);
+    assert!(second > first, "a ref written");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::remove_file(common.join("refs/remotes/origin/lane")).unwrap();
+    let third = remotes_stamp(&common);
+    assert!(third > second, "a ref deleted");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(common.join("packed-refs"), "# pack-refs\n").unwrap();
+    assert!(remotes_stamp(&common) > third, "packed-refs rewritten");
+}
+
+#[test]
+fn an_unpushed_count_is_reused_only_under_the_same_head_and_stamp() {
+    crate::walk_memo::reset_for_test();
+    let dir = crate::store::care_tests::scratch("unpushed-memo");
+    crate::walk_memo::open(&dir);
+    let wt = Path::new("/worktrees/a");
+    assert_eq!(crate::walk_memo::unpushed(wt, 1, "h1", 5), None);
+    crate::walk_memo::keep_unpushed(wt, 1, "h1", 5, 3);
+    assert_eq!(crate::walk_memo::unpushed(wt, 2, "h1", 5), Some(3));
+    assert_eq!(crate::walk_memo::unpushed(wt, 2, "h2", 5), None, "HEAD moved");
+    assert_eq!(crate::walk_memo::unpushed(wt, 2, "h1", 6), None, "a remote ref moved");
+    crate::walk_memo::keep_unpushed(wt, 3, "h1", 0, 4);
+    assert_eq!(crate::walk_memo::unpushed(wt, 3, "h1", 0), None, "no stamp: never reused");
+    crate::walk_memo::close(4).unwrap();
+    crate::walk_memo::open(&dir);
+    assert_eq!(crate::walk_memo::unpushed(wt, 5, "h1", 5), Some(3), "kept across passes");
+    crate::walk_memo::reset_for_test();
+}
+
+#[test]
 fn the_worktree_list_names_each_worktree_with_its_state() {
     let listing = b"worktree /r\0HEAD 1111111111111111111111111111111111111111\0branch refs/heads/main\0\0worktree /w/a\0HEAD 2222222222222222222222222222222222222222\0detached\0locked\0\0worktree /w/b\0HEAD 3333333333333333333333333333333333333333\0branch refs/heads/feat/x\0prunable gitdir file points to non-existent location\0\0";
     let entries = parse_worktree_list(listing);
