@@ -41,7 +41,8 @@ def case(root: Path, name: str, values: list[int], order_after=None, error=None)
 
 def look(root: Path) -> Path:
     # ui_proof_verdict (ci-stable) fails a record whose after shot equals its before shot or whose light shot equals
-    # its dark shot (cmux-infra 9740beb3bd, 2026-12-13), so the look's own shots changed and differ by theme.
+    # its dark shot (cmux-infra 9740beb3bd, 2026-12-13; a pixel moves past 8 per channel to count), so the look's own
+    # shots changed and differ by theme.
     out = root / "look"
     for side, light, dark in (("before", 200, 60), ("after", 210, 70)):
         png(out / side / "light.png", light)
@@ -58,7 +59,7 @@ class RecordingTest(unittest.TestCase):
             out = look(root)
             # Before: the landing flies (frames 5-6 differ from rest). After: nothing moves after the release.
             case(root / "rec/before", "b", [10, 10, 10, 10, 10, 90, 60, 20])
-            case(root / "rec/after", "b", [15, 10, 10, 10, 25, 25, 25, 25])
+            case(root / "rec/after", "b", [30, 10, 10, 10, 40, 40, 40, 40])
             record = rec.merge(out, root / "rec/before", root / "rec/after", pr=78469, head=HEAD,
                                repo="manaflow-ai/cmux", inert_result={"inert": True, "max_ratio": 0.0})
             self.assertEqual(record["verdict"], "pass", record["runs"])
@@ -74,7 +75,7 @@ class RecordingTest(unittest.TestCase):
             root = Path(tmp)
             out = look(root)
             case(root / "rec/before", "h", [10, 30, 20])
-            case(root / "rec/after", "h", [10, 40, 25])
+            case(root / "rec/after", "h", [10, 60, 45])
             record = rec.merge(out, root / "rec/before", root / "rec/after", pr=1, head=HEAD, repo="o/r",
                                inert_result={"inert": True, "max_ratio": 0.0})
             self.assertEqual(record["verdict"], "fail", record["runs"])
@@ -86,7 +87,7 @@ class RecordingTest(unittest.TestCase):
             root = Path(tmp)
             out = look(root)
             case(root / "rec/before", "a", [10, 20])
-            case(root / "rec/after", "a", [12, 22], order_after=["b", "a"])
+            case(root / "rec/after", "a", [30, 40], order_after=["b", "a"])
             record = rec.merge(out, root / "rec/before", root / "rec/after", pr=1, head=HEAD, repo="o/r")
             self.assertEqual(record["verdict"], "fail")
             failed = [r for r in record["runs"] if r["result"] == "fail"]
@@ -108,7 +109,7 @@ class RecordingTest(unittest.TestCase):
             root = Path(tmp)
             out = look(root)
             case(root / "rec/before", "e", [10, 30, 20])
-            case(root / "rec/after", "e", [12, 22, 22])
+            case(root / "rec/after", "e", [30, 50, 50])
             record = rec.merge(out, root / "rec/before", root / "rec/after", pr=1, head=HEAD, repo="o/r",
                                inert_result={"pairs": {}, "max_ratio": None, "inert": False})
             self.assertEqual(record["verdict"], "pass", record["runs"])
