@@ -208,6 +208,27 @@ describe("VirtualTranscript multi-shift handoff and dock guards", () => {
     expect(tanStackSource).toContain("stack.freeze();\n        stopFollowing();");
   });
 
+  test("TanStack transcript preserves programmatic ownership across rail and touch input boundaries", () => {
+    const wheelStart = tanStackSource.indexOf("const onNativeWheel = (event: WheelEvent) => {");
+    const wheelEnd = tanStackSource.indexOf("const onPointerDown =", wheelStart);
+    const wheelBlock = tanStackSource.slice(wheelStart, wheelEnd);
+    expect(wheelBlock.indexOf("if (railOwnsWheel(event)) return;")).toBeGreaterThanOrEqual(0);
+    expect(wheelBlock.indexOf("if (railOwnsWheel(event)) return;")).toBeLessThan(
+      wheelBlock.indexOf("inputHandlersRef.current.invalidateProgrammaticWrites();"),
+    );
+
+    const touchStart = tanStackSource.indexOf("const onTouchStart = () => {");
+    const listenerStart = tanStackSource.indexOf('el.addEventListener("wheel", onNativeWheel', touchStart);
+    const cleanupStart = tanStackSource.indexOf('el.removeEventListener("wheel", onNativeWheel', listenerStart);
+    const listenerBlock = tanStackSource.slice(touchStart, cleanupStart);
+    const cleanupBlock = tanStackSource.slice(cleanupStart);
+    expect(listenerBlock).toContain("const onTouchMove = () => {");
+    expect(listenerBlock).toContain('el.addEventListener("touchstart", onTouchStart');
+    expect(listenerBlock).toContain('el.addEventListener("touchmove", onTouchMove');
+    expect(cleanupBlock).toContain('el.removeEventListener("touchstart", onTouchStart');
+    expect(cleanupBlock).toContain('el.removeEventListener("touchmove", onTouchMove');
+  });
+
   test("giveHeldRoomBack defers while a disclosure fold is active", () => {
     const giveBlock = source.slice(
       source.indexOf("const giveHeldRoomBack = useStableCallback("),

@@ -2238,8 +2238,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const stopFade = followShownScrollerFade(el, SHOWN_INK_PROPERTIES, experimentArm(thumbMotion));
 
     const onNativeWheel = (event: WheelEvent) => {
-      inputHandlersRef.current.invalidateProgrammaticWrites();
       if (railOwnsWheel(event)) return;
+      inputHandlersRef.current.invalidateProgrammaticWrites();
       inputHandlersRef.current.stopListGlide();
       const px = wheelPixels(event, el.clientHeight);
       // Horizontal drift (`deltaY === 0`) neither advances nor resets upward scroll accumulation.
@@ -2279,6 +2279,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         openAtSettleUntilRef.current = 0;
         inputHandlersRef.current.stopFollowing();
       }
+    };
+    const onTouchStart = () => {
+      inputHandlersRef.current.invalidateProgrammaticWrites();
+    };
+    const onTouchMove = () => {
+      inputHandlersRef.current.invalidateProgrammaticWrites();
     };
     const onPointerEnd = () => {
       pointerInScrollerRef.current = false;
@@ -2383,6 +2389,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     };
     el.addEventListener("wheel", onNativeWheel, { passive: true });
     el.addEventListener("pointerdown", onPointerDown, { passive: true });
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: true });
     el.addEventListener("pointerdown", onDisclosurePointerDown, { capture: true, passive: true });
     el.addEventListener("click", onDisclosureClick, { capture: true });
     el.addEventListener(ANCHORED_COLLAPSE_EVENT, onAnchoredCollapse);
@@ -2395,6 +2403,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     return () => {
       el.removeEventListener("wheel", onNativeWheel);
       el.removeEventListener("pointerdown", onPointerDown);
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("pointerdown", onDisclosurePointerDown, { capture: true });
       el.removeEventListener("click", onDisclosureClick, { capture: true });
       el.removeEventListener(ANCHORED_COLLAPSE_EVENT, onAnchoredCollapse);
