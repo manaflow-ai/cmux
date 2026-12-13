@@ -45,8 +45,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-swift-typecheck
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
   swift-typecheck-fleet:
@@ -117,7 +116,7 @@ jobs:
           fi
           log="$RUNNER_TEMP/swift-typecheck.log"
           status=0
-          "$client" run --step swift-isolation-typecheck --pool swift-typecheck --priority pr \
+          "$client" run --step swift-isolation-typecheck --priority pr \
             --ref "$SHA" --repo "$GITHUB_REPOSITORY" --timeout 900 --queue-timeout 600 \
             --reason "swift typecheck ${PR:+#$PR }${SHA:0:12}" \
             --report-check "$REPORT_CHECK" --detach 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
