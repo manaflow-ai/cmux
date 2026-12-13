@@ -362,7 +362,7 @@ echo provenance > "$2.ref"
                      "Recheck the recovered build against both feeds", "Guard nightly-next publication",
                      "Final publication gate", "Upload nightly-next appcasts to R2",
                      "Read the live nightly-next feed back", "Release the nightly-next publish lease",
-                     "Finish the webview checks before any signing secret", "Wait for the build commit's tree-commit marker"):
+                     "Wait for the build commit's tree-commit marker"):
             self.assertIn(name, names)
         notarize = next(s for s in self.job["steps"] if s.get("name") == "Notarize app ticket through final DMG")
         # The app inside the shipped DMG needs its own staple, so a copy taken from the DMG (Sparkle,
@@ -671,7 +671,7 @@ echo provenance > "$2.ref"
                    "NIGHTLY_DMG_IMMUTABLE": dmg.name}
             def run(name):
                 return subprocess.run(["bash", "-e", "-c", stage["run"]], cwd=checkout,
-                                      env={**env, "NIGHTLY_DMG_IMMUTABLE": name}, capture_output=True)
+                                      env={**env, "NIGHTLY_DMG_IMMUTABLE": name}, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertEqual(run(dmg.name).returncode, 0)
             self.assertEqual((checkout / dmg.name).read_bytes(), b"immutable DMG")
             self.assertEqual(trusted.read_text(), "trusted")
@@ -744,7 +744,7 @@ echo provenance > "$2.ref"
                 env_file.write_text("")
                 env = {**os.environ, "TIP_SHA": tip, "REPOSITORY": "x/y",
                        "NIGHTLY_NEXT_REMOTE": str(url), "GITHUB_ENV": str(env_file), "GIT_TRACE_PACKET": "1"}
-                result = subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True, text=True)
+                result = subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 if url == remote:
                     self.assertRegex(result.stderr, r"ls-remote> ref-prefix refs/heads/")
                 return env_file.read_text()
@@ -777,10 +777,10 @@ echo provenance > "$2.ref"
         start = names.index("Start the bash 3.2 parse of the signing and notarize scripts")
         join = names.index("Parse signing and notarize scripts with /bin/bash 3.2")
         compile_step = next(i for i, n in enumerate(names) if n.startswith("Build nightly app"))
-        webview = names.index("Finish the webview checks before any signing secret")
         self.assertLess(start, compile_step)
         self.assertGreater(join, compile_step)
-        self.assertEqual(join, webview + 1)
+        # The webview checks run on a pool job before this one (needs:), so none is left here to join.
+        self.assertNotIn("Finish the webview checks before any signing secret", names)
         self.assertIn("background_build.py start", run_body(steps[start]))
         self.assertIn("bash32-parse", run_body(steps[start]))
         self.assertIn("background_build.py join", run_body(steps[join]))
@@ -887,7 +887,7 @@ echo provenance > "$2.ref"
             def run(mode: str, value: str) -> str:
                 out.write_text("")
                 env = {**os.environ, "CMUX_KEPT_ZIG_CACHE": str(cache), "KEY": value, "GITHUB_OUTPUT": str(out)}
-                subprocess.run(["bash", str(script), mode], env=env, check=True, capture_output=True)
+                subprocess.run(["bash", str(script), mode], env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
                 return out.read_text().strip()
 
             self.assertEqual(run("check", key), "kept=false", "no cache yet")
@@ -914,7 +914,7 @@ echo provenance > "$2.ref"
             env = dict(os.environ, NEEDS=json.dumps(needs), RUN_ID="1", RUN_ATTEMPT="1", SHA="b" * 40,
                        RECORD_FILE=str(record))
             subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_published_build.py"), "pack"],
-                           check=True, env=env, capture_output=True)
+                           check=True, env=env, capture_output=True, stdin=subprocess.DEVNULL)
             rec = json.loads(record.read_text())
         self.assertEqual(rec["publish_result"], "success")
         self.assertEqual(rec["publish_build"], "4321")
