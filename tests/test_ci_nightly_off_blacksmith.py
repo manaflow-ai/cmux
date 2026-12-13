@@ -54,8 +54,9 @@ NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "publishe
 # our own fleet: the nightly-only minis' admission takes protected refs only and refused it (run 48602701934). Every
 # route that can name a nightly-only label leads with this clause (tests/test_nightly_rc_dry_publishes_nothing.py holds
 # what such a run may do); the guards here read the route past it and admit no pool but mac-std in it.
-RC_DRY_CLAUSE = re.compile(r"^\$\{\{ (?:startsWith\(github\.ref, 'refs/heads/rc-dry/'\)"
-                           r"|\(startsWith\(github\.ref, 'refs/heads/rc-dry/'\) \|\| inputs\.rc_dry == 'intel'\))"
+RC_DRY_CLAUSE = re.compile(r"^\$\{\{ \(startsWith\(github\.ref, 'refs/heads/rc-dry/'\)"
+                           r" \|\| startsWith\(github\.ref, 'refs/heads/rc/'\) && !startsWith\(github\.ref, 'refs/heads/rc/v'\)"
+                           r" \|\| inputs\.rc_dry == 'intel'\)"
                            r" && github\.repository_owner == 'manaflow-ai' && 'mac-std' \|\| ")
 RC_DRY_POOL = "mac-std"
 

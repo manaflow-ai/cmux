@@ -42,7 +42,7 @@ open(p, "w").write(text)
 python3 -c '
 import sys
 p = sys.argv[1]
-clause = "(startsWith(github.ref, '"'"'refs/heads/rc-dry/'"'"') || inputs.rc_dry == '"'"'intel'"'"') && github.repository_owner == '"'"'manaflow-ai'"'"' && '"'"'mac-std'"'"' || "
+clause = "(startsWith(github.ref, '"'"'refs/heads/rc-dry/'"'"') || startsWith(github.ref, '"'"'refs/heads/rc/'"'"') && !startsWith(github.ref, '"'"'refs/heads/rc/v'"'"') || inputs.rc_dry == '"'"'intel'"'"') && github.repository_owner == '"'"'manaflow-ai'"'"' && '"'"'mac-std'"'"' || "
 text = open(p).read()
 open(p, "w").write(text.replace("${{ " + clause, "${{ "))
 ' "$WORKFLOW_FILE"

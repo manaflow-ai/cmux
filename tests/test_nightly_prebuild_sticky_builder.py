@@ -26,7 +26,8 @@ class PrebuildTakesThePick(unittest.TestCase):
         self.assertIn("pick-nightly-build-runner", job["needs"])
         # an rc-dry branch or an rc_dry=intel dispatch on manaflow-ai keeps mac-std (feat-cmux-next's rc-dry route);
         # every other run takes the pick
-        rc_dry = ("(startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && "
+        rc_dry = ("(startsWith(github.ref, 'refs/heads/rc-dry/') || startsWith(github.ref, 'refs/heads/rc/') && "
+                  "!startsWith(github.ref, 'refs/heads/rc/v') || inputs.rc_dry == 'intel') && "
                   "github.repository_owner == 'manaflow-ai' && 'mac-std' || ")
         self.assertEqual(job["runs-on"], "${{ " + rc_dry + "needs.pick-nightly-build-runner.outputs.prebuild || " + POOL_TAIL)
 
