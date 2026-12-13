@@ -304,6 +304,33 @@ test("the composer's Move to Cloud uses a spare as the signed-in person, and a s
   local.close();
 }, 400_000);
 
+test("the composer's AutoCloud move sets policy before the bridge chat is served", async () => {
+  const signup = await fetch(`${app.url}/v1/auth/signup`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "composer-auto@example.test", password: "test composer auto" }),
+  });
+  expect(signup.status).toBe(200);
+  const { user, team } = (await signup.json()) as SessionResponse;
+  const cookie = signup.headers.get("set-cookie")!.split(";", 1)[0]!;
+  const { token } = await client.call<CreateTokenResponse>("POST", "/v1/tokens", { name: "composer auto" }, { cookie });
+  const spare = await until(() => app.sql.get<{ machine_id: string }>("SELECT machine_id FROM lifecycle_spares WHERE size = 'sm' AND state = 'paused'"));
+  const local = new Local();
+  const b = bridge(local, "auto-page", {}, token);
+  const repo = makeRepo("auto-move-proj");
+  const chat = await local.start(repo);
+  expect(await local.say(chat, "the word is heron")).toBe("turn 1: the word is heron");
+
+  const cloud = await b.open(repo);
+  expect((await b.option(cloud, CLOUD.moveFromAuto, chat)).move).toMatchObject({ state: "moving", to: "cloud" });
+  const up = await b.moved(cloud);
+  expect(up.move).toMatchObject({ state: "done", to: "cloud" });
+  expect(up.moved).toMatchObject({ local: chat, place: "cloud", policy: "auto" });
+  expect(app.control.getThread(up.threadId!)).toMatchObject({ machineId: spare.machine_id, createdBy: user.id, teamId: team.id });
+  expect(local.chats.get(chat)!.session).toBeNull();
+  local.close();
+}, 400_000);
+
 test("a move's start and end are said to the chat unasked, stamped as that move: the page may ask only on a press", async () => {
   const local = new Local();
   const b = bridge(local, "told-bridge");

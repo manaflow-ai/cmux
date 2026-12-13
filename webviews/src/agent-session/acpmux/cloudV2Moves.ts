@@ -15,6 +15,7 @@ import { GIT_URL_FOLDER_PREFIX, githubFolderRepo } from "./githubRepos";
 /// The bridge's option ids (extras.ts `CLOUD`).
 export const CLOUD_V2_OPTION = {
   moveFrom: "cloud_move_from",
+  moveFromAuto: "cloud_move_from_auto",
   move: "cloud_move",
   policy: "cloud_policy",
   github: "cloud_github",
@@ -183,7 +184,7 @@ const conflicted = new Set<string>();
 /// caller then runs the app's move as before); true once it took the move, whatever its end. The move's state goes
 /// to `report` (Session Info's machine row): running, then nothing once done, or failed with the bridge's reason
 /// and the files a conflict names. Only a move the bridge would not start is said through `notice`.
-export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): Promise<boolean> {
+export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort, policy?: "auto"): Promise<boolean> {
   if (!port.on()) return false;
   const chat = port.chat();
   const onBridge = chat.harness === CLOUD_V2_HARNESS;
@@ -193,7 +194,7 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): 
   // The chat the row is drawn for: the bridge chat once the move opened one.
   let shown = chat.sessionId;
   const report = (move: Omit<CloudV2MoveNow, "kind" | "startedMs"> | undefined) => {
-    if (shown) port.report?.(shown, move ? { kind, startedMs, ...move } : undefined);
+    if (shown) port.report?.(shown, move ? { kind, startedMs, ...(policy ? { policy } : {}), ...move } : undefined);
   };
   try {
     let asked: CloudV2Meta | undefined;
@@ -203,13 +204,14 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): 
       // Before anything is awaited: the press is still the person's. The folder's grant and the bridge chat's
       // start both spend it, and the option that names the chat to move was then refused: the bridge chat opened
       // and was never told to move anything (the next prompt started a new Cloud chat with no conversation).
-      const ticket = port.ticket?.(CLOUD_V2_OPTION.moveFrom, chat.sessionId);
+      const moveFrom = policy === "auto" ? CLOUD_V2_OPTION.moveFromAuto : CLOUD_V2_OPTION.moveFrom;
+      const ticket = port.ticket?.(moveFrom, chat.sessionId);
       await port.grant?.(chat.cwd);
       const opened = await port.open(chat.cwd);
       report(undefined);
       if (!opened) return true;
       shown = opened;
-      asked = await port.set(CLOUD_V2_OPTION.moveFrom, chat.sessionId, { ticket: await ticket, sessionId: opened });
+      asked = await port.set(moveFrom, chat.sessionId, { ticket: await ticket, sessionId: opened });
     } else if (kind === "move") {
       asked = await port.set(CLOUD_V2_OPTION.move, "cloud");
     } else {

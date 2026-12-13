@@ -89,6 +89,16 @@ test("Move to Cloud of a local chat opens a bridge chat in its folder and names 
   ]);
 });
 
+test("AutoCloud of a local chat opens the bridge with the atomic AutoCloud move", async () => {
+  const p = pane({ sessionId: "local-1", harness: "claude", cwd: "/Users/me/paint" }, [
+    { move: { state: "done", to: "cloud" }, moved: { local: "local-1", place: "cloud", policy: "auto" } },
+  ]);
+  expect(await cloudV2Offload("move", p.port, "auto")).toBe(true);
+  expect(p.opened).toEqual(["/Users/me/paint"]);
+  expect(p.sets).toEqual([[CLOUD_V2_OPTION.moveFromAuto, "local-1"]]);
+  expect(p.notices).toEqual([]);
+});
+
 test("Bring Back shows the local chat; a conflict is said with its files and the next Bring Back forces", async () => {
   const chat = { sessionId: "cloud-chat", harness: CLOUD_V2_HARNESS, cwd: "/Users/me/paint" };
   const refused = pane(chat, [
