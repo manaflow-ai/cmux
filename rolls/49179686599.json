@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49179686599",
+  "recorded_at": "2026-12-13T23:53:21Z",
+  "reason": "cmux-tui 353e7f50b1ea changes the image's cmux-tui (pinned c308f651dbcc)",
+  "dry_run": false,
+  "cmux_tui": "353e7f50b1ea8625500d1f320116ae50f8f68582",
+  "fixes": [
+    {
+      "sha": "803ddc2b4def29bb4c2bea1f20655222cffebc3b",
+      "mergedAt": "2026-12-13T23:10:34Z",
+      "subject": "Use cmux-gh for PR and run waits (#82575)"
+    },
+    {
+      "sha": "d7bdfbe4f4fbf618ad0fab5fe00bbe4ef8d33bb1",
+      "mergedAt": "2026-12-13T15:00:58-08:00",
+      "subject": "Add team access to shared chats (port of #54122, share-team rules in Rust) (#68070)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T23:53:21Z",
+    "snapshot_id": "sh-31acbca0e84b46358738baacce760fb5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49179686599): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4c3c04995703ffb61c6ce4c8cac98fbcb1bead89",
+    "image": "cloud-native-auto-353e7f50-49179686599-1",
+    "revision": "ci-49179686599-1",
+    "at": "2026-12-13T23:53:21Z"
+  },
+  "rolled_back": false
+}
