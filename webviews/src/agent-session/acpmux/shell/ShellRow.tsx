@@ -33,7 +33,7 @@ export function ShellRow({ row }: { row: AcpmuxRow; expanded?: boolean; onToggle
     };
     node.addEventListener("scroll", onScroll, { passive: true });
     return () => node.removeEventListener("scroll", onScroll);
-  }, [box, running]);
+  }, [box, output, running]);
   useLayoutEffect(() => {
     const node = box.current;
     if (node && running && !away.current) node.scrollTop = node.scrollHeight;

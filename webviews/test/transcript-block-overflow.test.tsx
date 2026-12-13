@@ -563,4 +563,7 @@ test("the cuts are fades, a wrapped line hangs, and Pierre's rows get both", asy
   const { PIERRE_BLOCK_CSS } = await import("../src/agent-session/acpmux/conversation/sideways");
   expect(PIERRE_BLOCK_CSS).toMatch(/\[data-overflow="?wrap"?\] \[data-line\][^{]*\{[^}]*text-indent:\s*-/);
   expect(PIERRE_BLOCK_CSS).toMatch(/\[data-more-right\][^{]*\{[^}]*mask-image/);
+  expect(PIERRE_BLOCK_CSS).toMatch(
+    /\[data-code\][^{]*\{[^}]*max-height:\s*none[^}]*overflow-x:\s*auto[^}]*overflow-y:\s*clip/,
+  );
 });

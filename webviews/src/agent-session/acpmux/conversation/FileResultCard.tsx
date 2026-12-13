@@ -37,7 +37,7 @@ export function FileResultCard({ id, card, reveal = 0 }: { id: string; card: Fil
   return card.kind === "read" ? (
     <ReadCard id={id} read={card.read} reveal={reveal} />
   ) : (
-    <SearchCard id={id} result={card.result} lines={card.tool === "search"} />
+    <SearchCard id={id} result={card.result} lines={card.tool === "search"} reveal={reveal} />
   );
 }
 
@@ -139,12 +139,22 @@ function ReadCard({ id, read, reveal }: { id: string; read: ReadPeek; reveal: nu
   );
 }
 
-function SearchCard({ id, result, lines }: { id: string; result: SearchResult; lines: boolean }) {
+function SearchCard({
+  id,
+  result,
+  lines,
+  reveal,
+}: {
+  id: string;
+  result: SearchResult;
+  lines: boolean;
+  reveal: number;
+}) {
   const t = useT();
   const box = useScrollBox();
   const rows = result.files.reduce((sum, file) => sum + 1 + file.matches.length, 0);
   const files = useMemo(() => {
-    if (rows <= SEARCH_MOUNTED_ROWS) return result.files;
+    if (reveal > 0 || rows <= SEARCH_MOUNTED_ROWS) return result.files;
     // Files up to the cap, the last one's matches cut with it, so one file with a huge number of
     // matches never mounts them all.
     const shown: SearchFile[] = [];
@@ -156,7 +166,7 @@ function SearchCard({ id, result, lines }: { id: string; result: SearchResult; l
       left -= 1 + matches.length;
     }
     return shown;
-  }, [rows, result.files]);
+  }, [reveal, rows, result.files]);
   const summary = [
     // A text search that numbered its matches counts them; a files-only one counts files alone.
     lines && result.matches > 0 ? t("fileCards.matches", { n: result.matches }) : undefined,

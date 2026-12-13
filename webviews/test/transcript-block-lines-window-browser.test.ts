@@ -53,7 +53,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
         ),
       [kind, lines, reveal] as const,
     );
-    await page.waitForSelector("[data-preview]");
+    await page.waitForSelector(".cv-scroll-box");
     await frames(page, 3);
     return page;
   };
@@ -69,7 +69,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
     );
   const counts = (page: Page) =>
     page.evaluate(() => {
-      const box = document.querySelector("[data-preview]")!;
+      const box = document.querySelector(".cv-scroll-box")!;
       return {
         lines: box.querySelectorAll(".cv-line, .cv-code-plain__line").length,
         nodes: document.getElementById("column")!.querySelectorAll("*").length,
@@ -81,7 +81,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
   const scrollThrough = (page: Page, steps: number, step: number) =>
     page.evaluate(
       async ([steps, step]) => {
-        const box = document.querySelector<HTMLElement>("[data-preview]")!;
+        const box = document.querySelector<HTMLElement>(".cv-scroll-box")!;
         const column = document.getElementById("column")!;
         const reader = document.getElementById("reader")!;
         const lineSelector = ".cv-line, .cv-code-plain__line";
@@ -132,7 +132,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
         const started = performance.now();
         column.style.width = `${index % 2 ? 640 : 600}px`;
         // Reading the box's content height forces the layout the step costs.
-        if (document.querySelector("[data-preview]")!.scrollHeight < 0) break;
+        if (document.querySelector<HTMLElement>(".cv-scroll-box")!.scrollHeight < 0) break;
         times.push(performance.now() - started);
       }
       times.sort((a, b) => a - b);
@@ -171,7 +171,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
     const page = await open("shell", 10_000);
     try {
       const text = await page.evaluate(async () => {
-        const box = document.querySelector<HTMLElement>("[data-preview]")!;
+        const box = document.querySelector<HTMLElement>(".cv-scroll-box")!;
         const frame = () => window.cmuxPaintFrame();
         // A finished output draws its last 400 lines: the drag starts on the third one drawn.
         const start = [...box.querySelectorAll(".cv-line")][2]!;
@@ -203,7 +203,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
     const page = await open("shell", 10_000);
     try {
       const { copied, during, after } = await page.evaluate(async () => {
-        const box = document.querySelector<HTMLElement>("[data-preview]")!;
+        const box = document.querySelector<HTMLElement>(".cv-scroll-box")!;
         const frame = () => window.cmuxPaintFrame();
         const count = () => box.querySelectorAll(".cv-line").length;
         document.getSelection()!.selectAllChildren(document.body);
