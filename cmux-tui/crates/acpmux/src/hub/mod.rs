@@ -1384,9 +1384,6 @@ pub struct Hub {
     pub(super) clock: StdMutex<Arc<dyn crate::clock::Clock>>,
     /// A session harness unused for this long exits (`idle.rs`); None: never.
     pub(super) idle_child: StdMutex<Option<std::time::Duration>>,
-    /// Is this host overloaded (idle period `LOAD_IDLE`, `host_level.rs`): the CPU gauge; a test
-    /// recording residency pins it, so the recording does not depend on its runner's load.
-    pub(super) host_overloaded: StdMutex<fn() -> bool>,
     /// Which policy picks each chat's idle period (`residency.rs`, `ACPMUX_IDLE_POLICY`).
     pub(super) idle_policy: std::sync::atomic::AtomicU8,
     /// How long a start that waits on its harness lets it do no work (`start_watch.rs`

@@ -91,9 +91,6 @@ impl Fixture {
     /// wanted. `god` gives each session the god fixture's full record instead of the lean one.
     fn new(live: &[(&str, &str, Value)], closed: usize, want: usize, god: bool) -> Self {
         let v1 = memory_hub();
-        // The rows carry each chat's residency, whose idle period is `LOAD_IDLE` on a host whose
-        // CPUs are busy: a quiet host here, so a recording reads the same on every runner.
-        v1.set_host_overloaded(|| false);
         let mut sessions = BTreeMap::new();
         let base = 1_791_540_000_000_u64;
         let mut insert = |id: String, status: &str, at: u64, tags: Value| {
