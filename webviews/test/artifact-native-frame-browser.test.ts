@@ -128,7 +128,13 @@ await requireBrowserLane("artifact-native-frame-browser.test.ts", async () => {
             target.postMessage({ type: "cmux-render", html: "<p>replacement</p>" }, "*");
             target.postMessage({ type: "cmux-render-theme", css: ":root{color-scheme:dark;--cmux-accent:teal}" }, "*");
           });
-          await frame.locator("style", { hasText: "--cmux-accent:teal" }).waitFor({ state: "attached" });
+          const child = page.mainFrame().childFrames()[0];
+          if (!child) throw new Error("Missing artifact frame");
+          await child.waitForFunction(
+            () => getComputedStyle(document.documentElement).getPropertyValue("--cmux-accent") === "teal",
+            undefined,
+            { timeout: 3000 },
+          );
           expect(await input.evaluate((element) => getComputedStyle(element).getPropertyValue("--cmux-accent"))).toBe(
             "teal",
           );
