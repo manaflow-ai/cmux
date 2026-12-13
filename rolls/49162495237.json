@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49162495237",
+  "recorded_at": "2026-12-13T21:07:34Z",
+  "reason": "cmux-tui 5e92a07748d8 changes the image's cmux-tui (pinned ade677ebebe0)",
+  "dry_run": false,
+  "cmux_tui": "5e92a07748d8b1ea01adbc24152f5b8f768b8eb4",
+  "fixes": [
+    {
+      "sha": "d0e800cfa61f6434ca05469d1fef921edeabe029",
+      "mergedAt": "2026-12-13T20:19:03Z",
+      "subject": "acpmux: a seal removes the pack chunks no manifest names, so history-pack stops growing (#82513)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T21:07:34Z",
+    "snapshot_id": "sh-4c9fa742a7aa44fd83fa184f240bd0e5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49162495237): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "44d877b7425c7064fa24853374b8d49a848b4439",
+    "image": "cloud-native-auto-5e92a077-49162495237-1",
+    "revision": "ci-49162495237-1",
+    "at": "2026-12-13T21:07:34Z"
+  },
+  "rolled_back": false
+}
