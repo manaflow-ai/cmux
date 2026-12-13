@@ -1,7 +1,8 @@
-// A pasted image is a compact one-row attachment chip, so it must not make the composer or its caret
-// grow around the thumbnail. Measured on the painted caret: the field's caret is drawn magenta and
-// found in screenshots, in both of the lane's engines (WebKit is the app's), beside the chip and
-// inside the words after it.
+// The caret on a line with a pasted image is the text's height (#40941: "after pasting an image
+// the text caret becomes very tall: it extends far above the line of text being typed"). Measured on
+// the painted caret: the field's caret is drawn magenta and found in screenshots, in both of the
+// lane's engines (WebKit is the app's, and the one whose native caret ran the thumbnail's height),
+// beside the chip and inside the words after it.
 // cmux-web-test-timeout: 600
 import { expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
@@ -36,12 +37,7 @@ await requireBrowserLane("composer-inline-caret-height.browser.test.ts", async (
   /// at the same place twice in a row.
   async function caretRows(page: Page, band: { left: number; right: number; top: number; bottom: number }) {
     const scale = await page.evaluate(() => window.devicePixelRatio);
-    const clip = {
-      x: band.left,
-      y: band.top,
-      width: band.right - band.left,
-      height: band.bottom - band.top,
-    };
+    const clip = { x: band.left, y: band.top, width: band.right - band.left, height: band.bottom - band.top };
     let last: { top: number; bottom: number } | undefined;
     for (let attempt = 0; attempt < 60; attempt++) {
       const shot = PNG.sync.read(await page.screenshot({ clip, caret: "initial", scale: "device" }));
@@ -52,10 +48,7 @@ await requireBrowserLane("composer-inline-caret-height.browser.test.ts", async (
       }
       if (rows.size) {
         const ys = [...rows];
-        const seen = {
-          top: band.top + Math.min(...ys) / scale,
-          bottom: band.top + (Math.max(...ys) + 1) / scale,
-        };
+        const seen = { top: band.top + Math.min(...ys) / scale, bottom: band.top + (Math.max(...ys) + 1) / scale };
         if (last && last.top === seen.top && last.bottom === seen.bottom) return seen;
         last = seen;
       }
@@ -94,7 +87,6 @@ await requireBrowserLane("composer-inline-caret-height.browser.test.ts", async (
           bottom: Math.min(innerHeight, box.bottom + 4),
         },
         lineHeight: parseFloat(getComputedStyle(paragraph).lineHeight) * scale,
-        paragraphHeight: box.height,
         chipHeight: node.getBoundingClientRect().height,
       };
     });
@@ -222,17 +214,10 @@ await requireBrowserLane("composer-inline-caret-height.browser.test.ts", async (
             timeout: 90_000,
           });
           await page.waitForSelector(".acpmux-md [data-inline-attachment] img");
-          await page.addStyleTag({
-            content: ".acpmux-md { caret-color: rgb(255, 0, 255) !important; }",
-          });
+          await page.addStyleTag({ content: ".acpmux-md { caret-color: rgb(255, 0, 255) !important; }" });
           await page.locator(".acpmux-md").focus();
-          const { band, chipHeight, lineHeight, paragraphHeight } = await layout(page);
-          // Before #38135 the inline image was two control rows tall, which made the paragraph and
-          // composer grow around it. The image atom now occupies one text line; a narrow pair may
-          // wrap to a second line because of its typed text and chip widths.
-          const maxLines = scene.name === "wrapped-pair" ? 2 : 1;
-          expect(paragraphHeight).toBeLessThanOrEqual(lineHeight * maxLines + 1);
-          expect(chipHeight).toBeLessThanOrEqual(lineHeight + 1);
+          const { band, chipHeight, lineHeight } = await layout(page);
+          expect(chipHeight).toBeGreaterThan(lineHeight * 1.5);
           for (const offset of scene.offsets) {
             await caretAt(page, offset);
             const caret = await caretRows(page, band);

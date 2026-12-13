@@ -38,6 +38,25 @@ pub fn is_known(value: &str) -> bool {
     matches!(value, INTERACTIVE | BACKGROUND | "coordinator" | "batch")
 }
 
+/// Whether `value` (any case) names the background class (`background`, or the gateway's own
+/// name for it, `lane`). acpmux never exports it in an agent's env nor sends it as a header,
+/// whoever set it (the hub's class, a profile, a login, this daemon's own env): a child the
+/// agent starts (`claude -p` in its shell, a helper) inherited it and was a background request
+/// too. A session of the background class sends no priority at all, which every gateway reads
+/// as the same lane class (subrouter-internal `admission_class.go`: empty is lane), and a
+/// gateway that knows the caller is a person raises it (Lawrence, 2026-12-04: "every request
+/// we make goes to sr2 at interactive priority ... never send background").
+pub fn is_background(value: &str) -> bool {
+    let value = value.trim();
+    value.eq_ignore_ascii_case(BACKGROUND) || value.eq_ignore_ascii_case("lane")
+}
+
+/// Whether the header line `line` is a background priority line.
+fn is_background_line(line: &str) -> bool {
+    let (name, value) = line.split_once(':').unwrap_or((line, ""));
+    name.trim().eq_ignore_ascii_case(HEADER) && is_background(value)
+}
+
 /// Whether `name` is a coordinator session's name.
 pub fn is_coordinator(name: &str) -> bool {
     let name = name.trim().to_ascii_lowercase();
@@ -111,20 +130,32 @@ pub fn classify_role(
     classify(&own, for_person)
 }
 
-/// `profile` with [`ENV`] set to this session's priority, unless the profile
-/// names one itself.
+/// `profile` with [`ENV`] set to this session's priority, unless the profile names a priority
+/// itself. A background value is never set: the hub's background class leaves [`ENV`] unset,
+/// and a profile's own background value is removed, so `priority` takes its place when it is
+/// not background ([`is_background`]).
 pub fn profile_with(
     profile: &crate::config::HarnessProfile,
     priority: &'static str,
 ) -> crate::config::HarnessProfile {
     let mut profile = profile.clone();
-    profile.env.entry(ENV.to_owned()).or_insert_with(|| priority.to_owned());
+    set_value(&mut profile.env, priority);
     profile
 }
 
-/// [`ENV`] in a profile's `env`, unless it names one already.
+/// [`ENV`] in a profile's `env`, unless it names one already; never a background one
+/// ([`is_background`]).
 pub fn set(env: &mut std::collections::BTreeMap<String, String>, name: &str, for_person: bool) {
-    env.entry(ENV.to_owned()).or_insert_with(|| classify(name, for_person).to_owned());
+    set_value(env, classify(name, for_person));
+}
+
+fn set_value(env: &mut std::collections::BTreeMap<String, String>, priority: &str) {
+    if env.get(ENV).is_some_and(|v| is_background(v)) {
+        env.remove(ENV);
+    }
+    if !is_background(priority) {
+        env.entry(ENV.to_owned()).or_insert_with(|| priority.to_owned());
+    }
 }
 
 /// Whether a launch whose final env is `get` reaches a gateway that reads the header: its
@@ -147,16 +178,23 @@ pub fn via_gateway(get: impl Fn(&str) -> Option<String>, launcher: bool) -> bool
 /// `get`: the existing lines (an older priority line dropped) plus this
 /// one, or `None` when [`ENV`] is unset or not a known priority, or the
 /// request goes to no gateway ([`via_gateway`]; `launcher` as there).
+/// A background priority ([`is_background`]) is never sent: a background line already
+/// there (a login's) is dropped, and none is added.
 pub fn custom_headers(get: impl Fn(&str) -> Option<String>, launcher: bool) -> Option<String> {
-    if !via_gateway(&get, launcher) {
-        return None;
-    }
-    let priority = get(ENV)?.trim().to_ascii_lowercase();
-    if !is_known(&priority) {
-        return None;
-    }
-    let mut lines: Vec<String> = get(HEADERS_ENV)
-        .unwrap_or_default()
+    let existing = get(HEADERS_ENV).unwrap_or_default();
+    let priority = get(ENV)
+        .map(|p| p.trim().to_ascii_lowercase())
+        .filter(|p| is_known(p) && !is_background(p) && via_gateway(&get, launcher));
+    let Some(priority) = priority else {
+        // No line of ours: only a background line goes.
+        if !existing.lines().any(is_background_line) {
+            return None;
+        }
+        let kept: Vec<&str> =
+            existing.lines().filter(|l| !l.trim().is_empty() && !is_background_line(l)).collect();
+        return Some(kept.join("\n"));
+    };
+    let mut lines: Vec<String> = existing
         .lines()
         .filter(|l| {
             let name = l.split(':').next().unwrap_or("").trim();

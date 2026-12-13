@@ -95,7 +95,10 @@ export function isAuthPreflightPending(
   return authPending || (routeAuthPending && routeChanging !== undefined && routeChanging === sessionId);
 }
 
-export function useRouteAuthSwitch(apply: (sessionId: string, routeId: string) => Promise<void>, onEpoch: () => void) {
+export function useRouteAuthSwitch(
+  apply: (sessionId: string, routeId: string | null) => Promise<void>,
+  onEpoch: () => void,
+) {
   const [routeChanging, setRouteChanging] = useState<string>();
   const [routeAuthPending, setRouteAuthPending] = useState(false);
   const [routeAuthStarted, setRouteAuthStarted] = useState(false);
@@ -110,7 +113,7 @@ export function useRouteAuthSwitch(apply: (sessionId: string, routeId: string) =
     [routeChanging, routeAuthPending, routeAuthStarted],
   );
   const switchRoute = useCallback(
-    async (sessionId: string, routeId: string) => {
+    async (sessionId: string, routeId: string | null) => {
       const request = ++serial.current;
       setRouteChanging(sessionId);
       setRouteAuthPending(true);
@@ -302,8 +305,27 @@ export function composerAuthQuery({
 }
 export type ReadSessionAuth = (query: SessionAuthQuery, refresh?: boolean) => Promise<unknown>;
 
+/// The last verdict each reader (a page's acpmux link) had for a harness on a machine and route,
+/// whatever the folder. A New Tab spare checks its harness with no folder (it knows none); the Cmd-T
+/// that adopts it names one, which is a new check that probes again (hundreds of ms). Until it
+/// answers the page draws this verdict (`drawn`), so the adopted page's first frame already has its
+/// sign-in line and nothing moves in later (Leo, 2026-11-08: "the animation makes the thing blank in
+/// between"). Kept outside the hook, so an adoption that remounts the screen keeps it too.
+const lastVerdicts = new WeakMap<ReadSessionAuth, Map<string, SessionAuth>>();
+
+/// What a target check names but its folder (and the auth epoch); none for a chat's own check.
+function verdictKey(query: SessionAuthQuery | undefined, epoch: string | number): string | undefined {
+  return query && "target" in query
+    ? JSON.stringify([query.target.harness, query.target.host ?? null, query.target.routeId ?? null, epoch])
+    : undefined;
+}
+
 /// How many chats' last sign-in answers a pane keeps (useSessionAuth `answered`).
 const ANSWERS_KEPT = 32;
+
+/// `auth` is this query's verdict (its answer, or its own last one): unknown until it has one, and the
+/// only one that may hold a send. `drawn` is what the page shows: the same, or while a check of another
+/// folder runs, the last verdict for this harness, machine and route (`lastVerdicts`).
 
 export function useSessionAuth(
   query: SessionAuthQuery | undefined,
@@ -326,8 +348,14 @@ export function useSessionAuth(
   /// Each chat's last answer, so a chat shown again draws its sign-in state at once rather than
   /// "Checking…": its probe still runs, and an answer that says the same thing renders nothing (a
   /// chat switch rendered the whole pane once more for it before its first frame painted).
-  const answered = useRef<{ read: typeof read; byKey: Map<string, SessionAuth> }>({ read, byKey: new Map() });
-  if (answered.current.read !== read) answered.current = { read, byKey: new Map() };
+  /// `latestByQuery` keeps the last verdict for `key` across background/focus epoch bumps
+  /// (stale-while-revalidate) so Cmd-Tab rechecks never wipe to `pending: true` and flicker the UI.
+  const answered = useRef<{
+    read: typeof read;
+    byKey: Map<string, SessionAuth>;
+    latestByQuery: Map<string, SessionAuth>;
+  }>({ read, byKey: new Map(), latestByQuery: new Map() });
+  if (answered.current.read !== read) answered.current = { read, byKey: new Map(), latestByQuery: new Map() };
   const answerKey = JSON.stringify([key, epoch]);
   const known = answered.current.byKey.get(answerKey);
   useEffect(() => {
@@ -353,14 +381,28 @@ export function useSessionAuth(
                 (auth.host ?? undefined) !== selected.target.host ||
                 (selected.target.routeId !== undefined && auth.routeId !== selected.target.routeId)));
           if (scopeMismatch) {
+            if (key) answered.current.latestByQuery.set(key, UNKNOWN_AUTH);
             setResult((previous) => (previous?.selection === selection ? previous : { selection, auth: UNKNOWN_AUTH }));
             return;
+          }
+          const verdict = verdictKey(selected, epoch);
+          if (verdict) {
+            const verdicts = lastVerdicts.get(read) ?? new Map<string, SessionAuth>();
+            lastVerdicts.set(read, verdicts);
+            if (auth.state === "unknown") verdicts.delete(verdict);
+            else verdicts.set(verdict, auth);
           }
           const kept = answered.current.byKey;
           const before = kept.get(answerKey);
           kept.delete(answerKey);
           kept.set(answerKey, auth);
           if (kept.size > ANSWERS_KEPT) kept.delete(kept.keys().next().value as string);
+          if (key) {
+            const latest = answered.current.latestByQuery;
+            latest.delete(key);
+            latest.set(key, auth);
+            if (latest.size > ANSWERS_KEPT) latest.delete(latest.keys().next().value as string);
+          }
           // The chat drawn from its last answer, and this one says the same: nothing changes on screen.
           setResult((previous) =>
             previous?.selection !== selection && before && JSON.stringify(before) === JSON.stringify(auth)
@@ -382,10 +424,16 @@ export function useSessionAuth(
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- answerKey is key and epoch, which selection holds.
   }, [read, selected, selection, refresh, refreshEpoch, version]);
   const recheck = useCallback(() => setRefresh((n) => n + 1), []);
-  const current = result?.selection === selection ? result.auth : known;
+  const exact = result?.selection === selection ? result.auth : known;
+  const stale = exact ?? (key ? answered.current.latestByQuery.get(key) : undefined);
+  const current = exact ?? stale;
+  const revalidating = Boolean(read && selected) && exact === undefined;
+  const fallback = current ? undefined : verdictKey(selected, epoch);
   return {
     auth: current ?? UNKNOWN_AUTH,
+    drawn: current ?? (read && fallback ? lastVerdicts.get(read)?.get(fallback) : undefined) ?? UNKNOWN_AUTH,
     pending: Boolean(read && selected) && current === undefined,
+    revalidating,
     recheck,
   };
 }

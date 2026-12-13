@@ -65,6 +65,8 @@ else
   done
 fi
 mkdir -p "$lr/built" && find "$artifacts" -type f -exec mv -t "$lr/built" {} +
+# The build uploads each Linux binary once under its musl name; the release file names the gnu copies too.
+scripts/ci/restore-linux-gnu-copies.sh "$lr/built"
 # sequence orders the channel (installers refuse a lower one than they installed): above the published
 # pointer's, which a missing or unverifiable pointer leaves at 0.
 curl -sS --max-time 60 -o "$lr/current.json" \

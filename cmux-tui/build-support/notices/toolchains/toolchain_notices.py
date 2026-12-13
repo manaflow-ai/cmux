@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Manaflow, Inc.
 # SPDX-License-Identifier: GPL-3.0-or-later
+# reads-submodule: ghostty-next (toolchains.json ghostty_sources; scripts/ci/shell_guards_reading_changes.py initializes it)
 """Notices for the Rust and Zig standard libraries that bundled binaries link.
 
   toolchain_notices.py check-repo [--repo DIR]   texts match toolchains.json;

@@ -138,11 +138,44 @@ fn workspace_list_documents_the_machine_argument() {
     let tool = v2_tools::find("workspace_list").expect("workspace_list");
     let schema = tool.input_schema();
     assert_eq!(schema["properties"]["machine"]["type"], "string");
+    assert_eq!(schema["properties"]["pinned"]["type"], "boolean");
     assert!(!schema["required"].as_array().unwrap().contains(&json!("machine")));
     let description = tool.descriptor_json()["description"].as_str().unwrap().to_owned();
     assert!(description.contains("machine_id"), "{description}");
     assert!(
         v2_tools::find("workspace_get").unwrap().input_schema()["properties"]["machine"].is_null()
+    );
+}
+
+#[test]
+fn workspace_list_filters_pins_before_paging_and_keeps_sidebar_fields() {
+    let mut backend = fake();
+    backend.resource_result =
+        Some(json!({"id": LOCAL, "name": "Home", "index": 0, "pinned": false}));
+    backend.cloud_machines.as_mut().unwrap()["machines"][0]["workspaces"][1] = json!({
+        "id": "bf156a1d", "name": "workspace-2", "resource_id": "ws_9e2a", "pinned": true,
+        "group_id": "grp_work", "group_name": "Work", "sidebar_position": 3
+    });
+    let mut server = Server::new(backend, None);
+    for args in [
+        json!({"pinned": true, "limit": 1}),
+        json!({"machine": "vm-aaa", "pinned": true, "limit": 1}),
+    ] {
+        let page = call(&mut server, "workspace_list", args);
+        assert_eq!(page["structuredContent"]["total"], 1, "{page}");
+        let listed = items(&page);
+        assert_eq!(listed[0]["pinned"], true);
+        assert_eq!(listed[0]["group_id"], "grp_work");
+        assert_eq!(listed[0]["group_name"], "Work");
+        assert_eq!(listed[0]["sidebar_position"], 3);
+    }
+    let listed =
+        items(&call(&mut server, "workspace_list", json!({"machine": "vm-aaa", "pinned": false})));
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["pinned"], false);
+    assert_eq!(
+        call(&mut server, "workspace_list", json!({"machine": "vm-aaa", "pinned": "true"}))["isError"],
+        true
     );
 }
 

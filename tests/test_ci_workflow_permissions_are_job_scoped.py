@@ -103,8 +103,9 @@ class WorkflowPermissionTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    import unittest
+
     if len(sys.argv) == 1:
-        suite = unittest.defaultTestLoader.loadTestsFromTestCase(WorkflowPermissionTests)
-        if not unittest.TextTestRunner().run(suite).wasSuccessful():
+        if not unittest.main(argv=sys.argv[:1], exit=False).result.wasSuccessful():
             sys.exit(1)
     sys.exit(main(sys.argv[1:]))

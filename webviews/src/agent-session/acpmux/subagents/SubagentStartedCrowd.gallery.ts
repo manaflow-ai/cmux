@@ -1,8 +1,8 @@
 // l10n-allow-file: gallery fixtures (prompts, subagent tasks), not shipped UI.
 // Seven subagents starting at once (SubagentStartedLine.tsx, startedLineCrowd.experiment.ts). Every
-// name was a chip on one line, cut to a letter or two each. Leo, 2026-11-22: "this is so fucking
-// awkward as ui. unilaterally, literally anything else would be a motherfucking improvement. go
-// debate figure shit out. try some variants." Compare the arms with the entry's experiment.
+// name was a chip on one line, cut to a letter or two each. Leo, 2026-11-22: "this is so
+// awkward as ui. unilaterally, literally anything else would be a improvement. go
+// debate figure stuff out. try some variants." Compare the arms with the entry's experiment.
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";

@@ -9,7 +9,7 @@ const CODE_VM: Shape = Shape { vcpu: 2.0, mem_gib: 4.0 };
 fn idle_mac() -> Host {
     Host {
         ncpu: 12.0,
-        load1: 1.0,
+        busy_cores: 1.0,
         psi_cpu_some10: None,
         mem_available_gib: 24.0,
         sleeping: false,
@@ -83,7 +83,7 @@ fn s2_work_follows_the_chat_to_its_vm_and_its_working_folders() {
 fn s3_first_cloud_command_resumes_the_warm_paused_vm() {
     // A busy Mac sends a mid-size test off; the paused work VM resumes for it.
     let mut h = idle_mac();
-    h.load1 = 30.0;
+    h.busy_cores = 30.0;
     let w = work(Class::Other, 120.0, Shape { vcpu: 2.0, mem_gib: 2.0 });
     let v = place(&w, &h, &paused_vm());
     assert_eq!(v.place, Place::WorkVm { resume: true });
@@ -94,7 +94,7 @@ fn s3_first_cloud_command_resumes_the_warm_paused_vm() {
 #[test]
 fn s4_growing_work_grows_the_vm_in_place_then_leaves_past_the_cap() {
     let mut h = idle_mac();
-    h.load1 = 30.0;
+    h.busy_cores = 30.0;
     let v = place(&cargo_build(), &h, &paused_vm());
     assert_eq!(v.reason, Reason::Stretch);
     let Place::Grow { to } = v.place else { panic!("{v:?}") };
@@ -114,7 +114,7 @@ fn s5_a_build_stays_local_while_the_mac_has_room() {
     assert_eq!(v.place, Place::Local);
     // Loaded past the pool's 246 s + 20 s, the same build leaves.
     let mut h = idle_mac();
-    h.load1 = 24.0;
+    h.busy_cores = 24.0;
     let v = place(&cargo_build(), &h, &no_machines());
     assert_ne!(v.place, Place::Local);
     assert_eq!(v.reason, Reason::Stretch);

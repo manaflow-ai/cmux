@@ -269,6 +269,26 @@ test("a press on a header that went does not turn a later click elsewhere into a
   expect(below.getAttribute("aria-pressed")).toBe("true");
 });
 
+test("a group toggle tells the transcript whether it is opening or closing", () => {
+  const details: unknown[] = [];
+  container.addEventListener("cmux:anchored-collapse", (event) => {
+    details.push((event as CustomEvent).detail);
+  });
+  render(
+    <ToolGroupRow
+      kind="commands"
+      disclosureKey="group:commands:event-detail"
+      folded
+      items={[tool("event-detail", { kind: "execute", title: "bun test", command: "bun test" })]}
+    />,
+  );
+
+  click();
+  click();
+
+  expect(details).toEqual([true, false]);
+});
+
 for (const { name, node, body } of collapsibles) {
   test(`${name} opens and closes by its ink, its height in one frame`, () => {
     render(node());
