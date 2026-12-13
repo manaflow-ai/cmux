@@ -261,6 +261,7 @@ jobs:
             /release-notes/next/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
             /.gitmodules
+            .github/actions/ci-infra-lay
       # The rebuild below runs build-web-bundles.sh, whose wasm step runs cargo on the cmux-tui workspace.
       - name: Add the cmux-tui workspace cargo loads
         run: python3 scripts/cmux-next/sparse_cargo_paths.py --add
@@ -287,10 +288,8 @@ jobs:
           fi
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.published.outputs.hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.published.outputs.hit != 'true'
@@ -320,15 +319,14 @@ jobs:
             /.gitmodules
             scripts/ci/toolchain-r2.sh
             scripts/cmux-next/bundle-size-pr.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.published.outputs.hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         if: steps.published.outputs.hit != 'true'
         shell: bash
@@ -397,10 +395,8 @@ jobs:
           path: ${{ runner.temp }}/web
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.web_bundle_key != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Verify this run's web bundles
         id: web-bundle-run
@@ -552,6 +548,7 @@ jobs:
           sparse-checkout: |
             scripts/cmux-next
 
+            .github/actions/ci-infra-lay
       # A cmux-runner-pool VM checks out from its local git mirror (/var/lib/cmux-git) instead, as
       # cmux-next-fast-gates.yml does: actions/checkout's blob:none fetch borrowing the mirror copies ~3 GB of
       # promisor objects (50-140 s of each light job's 1.5-3 min in 2026-11-25 step timings). Unfiltered, the
@@ -563,6 +560,7 @@ jobs:
           TOKEN: ${{ github.token }}
           SPARSE: |
             /scripts/cmux-next/
+            .github/actions/ci-infra-lay
         run: |
           set -euo pipefail
           mirror=/var/lib/cmux-git/cmux.git/objects
@@ -626,11 +624,9 @@ jobs:
 
       # Only a run with the tool checks anything, and only then did one of the two checkouts above clean the workspace.
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: ${{ needs.plan.outputs.tool == 'true' }}
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: "${{ needs.plan.outputs.tool == 'true' }}"
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Check the size budget
         env:
