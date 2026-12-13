@@ -3,8 +3,7 @@
 # build profile NAME (cmux-tui-build-package.yml's release_profile input, from
 # scripts/cmux-next/cmux-tui-build-profiles.json):
 #
-#   release  nothing: cmux-tui/Cargo.toml's [profile.release] as written (16
-#            units by default; the heavy-package overrides remain one unit).
+#   release  nothing: cmux-tui/Cargo.toml's [profile.release] as written.
 #   nightly  16 codegen units for the four giant crates (acpmux, cmux-tui-core, cmux-tui-lib, cmux-tui).
 #            Thin LTO, the opt-levels, the features and the code stay; only how rustc splits the giants.
 #
@@ -29,9 +28,8 @@
 #
 # CMUX_TUI_GIANT_PACKAGES covers the largest crates, including cmux-tui-lib:
 # the `cmux_tui` library (crates/cmux-tui/src/main.rs, 576k lines, nearly all of cmux-tui's code) is that
-# package, not cmux-tui, so the cmux-tui entry never reached it. Under the old one-unit default it was
-# 222 s of codegen on one thread at the end of the leg (565 s against 380 s with LTO off, same host); the
-# release default now splits it at 16 units.
+# package, not cmux-tui, so the cmux-tui entry never reached it. Left at the profile's one unit it was
+# 222 s of codegen on one thread at the end of the leg (565 s against 380 s with LTO off, same host).
 # tests/test_cmux_tui_release_profile.py checks the list against Cargo.toml.
 CMUX_TUI_GIANT_PACKAGES="cmux-tui cmux-tui-lib cmux-tui-core acpmux"
 CMUX_TUI_RELEASE_PROFILE_ARGV=()
