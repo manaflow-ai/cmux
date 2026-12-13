@@ -1,6 +1,19 @@
 import AppKit; import CmuxNextAccounts; import CmuxNextActions; import CmuxNextAgentIntegrations; import CmuxNextAgentPane; import CmuxNextApps; import CmuxNextCloud
 import CmuxNextCloudUI; import CmuxNextDaemon; import CmuxNextDaemonService; import CmuxNextDesign; import CmuxNextHistoryPages; import CmuxNextHomeEngine; import CmuxNextKeys; import CmuxNextMacScreen; import CmuxNextPages; import CmuxNextRemoteLocalhostService; import CmuxNextServer; import CmuxNextSettings; import CmuxNextSettingsWindow; import CmuxNextSidebarActions; import CmuxNextTerminal; import CmuxNextUpdater; import Foundation; import UniformTypeIdentifiers; import CmuxNextMobileHost; import CmuxNextWebUpdates
 extension PageFactory {
+    @concurrent private static func encodeJSON<Value: Encodable & Sendable>(_ value: Value) async throws -> Data {
+        try JSONEncoder().encode(value)
+    }
+    @concurrent private static func decodeJSON<Value: Decodable & Sendable>(_ type: Value.Type, from data: Data) async throws -> Value {
+        try JSONDecoder().decode(type, from: data)
+    }
+    @concurrent private static func json<Value: Encodable & Sendable>(_ value: Value) async throws -> JSONValue {
+        try JSONValue.parse(JSONEncoder().encode(value))
+    }
+    private nonisolated static func synchronousJSON<Value: Encodable>(_ value: Value) -> JSONValue {
+        (try? JSONValue.parse(JSONEncoder().encode(value))) ?? .null
+    }
+
     func makeSettingsPageParts() -> (SettingsPageProvider, AppPageNativeProvider, [PageRoute], SettingsBackdropThumbnails)? {
         guard let settings = services.settings else { return nil }; let native = AppPageNativeProvider(services: services, page: .settings)
         let provider = makeSettingsProvider(settings: settings, native: native)
@@ -56,11 +69,11 @@ extension PageFactory {
             available: { [weak cloud] in cloud?.auth.isSignedIn ?? false },
             list: { [weak cloud] in
                 guard let cloud else { throw PageError.closed }
-                return try JSONEncoder().encode(await cloud.appOps("cloud.environment.list", .object([:]), nil, .script))
+                return try await Self.encodeJSON(await cloud.appOps("cloud.environment.list", .object([:]), nil, .script))
             },
             save: { [weak cloud] args in
                 guard let cloud else { throw PageError.closed }
-                _ = try await cloud.appOps("cloud.environment.set", try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: args), UUID().uuidString, .user)
+                _ = try await cloud.appOps("cloud.environment.set", try await Self.decodeJSON(CmuxNextDaemon.JSONValue.self, from: args), UUID().uuidString, .user)
             },
             approvedCall: { [weak cloud] op, id, confirm in
                 guard let cloud else { throw PageError.closed }
@@ -75,23 +88,22 @@ extension PageFactory {
                 }
             })
         provider.environments = environments
-        provider.allotment = CloudAllotmentPage(available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true }, get: { [weak cloud] in try JSONEncoder().encode(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) })
+        provider.allotment = CloudAllotmentPage(available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true }, get: { [weak cloud] in try await Self.encodeJSON(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) })
         provider.cloudPlan = { [weak cloud] in CloudSettingsPlanPage.json(cloud?.machines.cloudLimits) } }
     private func configureSettingsDevices(provider: SettingsPageProvider) { let devices = services.deviceHub.settingsModel
         devices.cloudHubDeviceIDs = { [weak services] in services?.devices.listing?.cloudHubDeviceIDs ?? [] }
         devices.openScreen = { [weak services] id in services?.openMacScreen(for: id, in: nil) }
         devices.shareThisMac = { [weak services] in _ = services?.registry.perform("macScreen.shareThisMac", invocation: ActionInvocation(origin: .page)) }
-        provider.devicesState = { (try? JSONValue.parse(JSONEncoder().encode(devices.state))) ?? .null }
+        provider.devicesState = { Self.synchronousJSON(devices.state) }
         provider.devicesRun = { params in
             let run: MacScreenDevicesSettings.Run
             do {
-                run = try JSONDecoder().decode(MacScreenDevicesSettings.Run.self,
-                                               from: JSONSerialization.data(withJSONObject: params.foundationObject))
+                run = try await Self.decodeJSON(MacScreenDevicesSettings.Run.self, from: try await Self.encodeJSON(params))
             } catch {
                 throw PageError.invalidParams("unknown devices action")
             }
             let result = await devices.run(run)
-            return (try? JSONValue.parse(JSONEncoder().encode(result))) ?? .object([:])
+            return (try? await Self.json(result)) ?? .object([:])
         }
         provider.sharesList = { [weak services] in try await SettingsSharedLinks.list(services) }
         provider.sharesRevoke = { [weak services] id in try await SettingsSharedLinks.revoke(services, shareID: id) }
