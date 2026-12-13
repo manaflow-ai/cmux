@@ -1207,19 +1207,16 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: needs.ci-infra-overlay.result != 'skipped'
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
+        uses: &download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with: &ci-infra-overlay-artifact-with
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "needs.ci-infra-overlay.result == 'skipped'"
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+        uses: *download
+        with: *ci-infra-overlay-artifact-with
       # Why: 2026-12-11-overlay-inline.md
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: needs.ci-infra-overlay.result != 'skipped'
@@ -1248,16 +1245,13 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.ovl.outputs.ref != ''"
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+        uses: *download
+        with: *ci-infra-overlay-artifact-with
       - name: Upload it for this run's jobs
         if: steps.ovl.outputs.ref != ''
         continue-on-error: true
         timeout-minutes: 3
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: &upload actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ci-infra-overlay-run  # one overlay per run, first upload wins (ci-infra-overlay.yml)
           path: ${{ runner.temp }}/ci-infra/scripts/ci
@@ -1265,11 +1259,8 @@ jobs:
           include-hidden-files: true
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+        uses: *download
+        with: *ci-infra-overlay-artifact-with
       - name: Widen the sparse checkout with a parallel blob fetch
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1430,7 +1421,7 @@ jobs:
         id: marker-upload
         if: steps.marker.outputs.path != ''
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-tree-wait-${{ steps.tree.outputs.tree_key }}
           path: ${{ steps.marker.outputs.path }}
@@ -1501,11 +1492,8 @@ jobs:
           fetch-depth: 401
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+        uses: *download
+        with: *ci-infra-overlay-artifact-with
       - name: Wait for this commit's cmux-tui tree
         id: wait
         env:
@@ -1535,11 +1523,8 @@ jobs:
       - &lay-ci-stable-scripts-ci-rfd-0284-step
         name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        uses: *download
+        with: *ci-infra-overlay-artifact-with
       - &make-ci-stable-scripts-ci-rfd-0284-runnable
         name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
@@ -1859,7 +1844,7 @@ jobs:
         timeout-minutes: 1
         if: ${{ steps.marker.outputs.path != '' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ${{ steps.place.outputs.free_retry_runner == '' && 'owned-pool-watch-refusals' || 'owned-pool-watch' }}
           path: ${{ steps.marker.outputs.path }}
@@ -2676,7 +2661,7 @@ jobs:
       - name: Hand the web bundles to this run's Mac jobs
         if: ${{ steps.web-bundle-r2.outputs.cache-hit != 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-web-bundles-${{ steps.web-bundle-key.outputs.key }}
           path: web-bundles-out
@@ -2753,7 +2738,7 @@ jobs:
       - name: Upload the reported tree wait marker
         if: ${{ !cancelled() && steps.unavailable.outputs.marker != '' && steps.unavailable.outputs.key != '' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-tree-wait-${{ steps.unavailable.outputs.key }}
           path: ${{ steps.unavailable.outputs.marker }}
@@ -2805,11 +2790,8 @@ jobs:
       - &lay-after-checkout-retry-step
         name: Lay ci-stable scripts/ci (RFD 0284)
         if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        uses: *download
+        with: *ci-infra-overlay-artifact-with
       - name: Make the laid scripts/ci runnable (RFD 0284)
         if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         working-directory: ${{ github.workspace }}
@@ -3263,7 +3245,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
         if: "env.CMUX_FAST_TIER_FLEET != 'report'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: *download
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
@@ -3447,7 +3429,7 @@ jobs:
 
       - name: Upload fast-tier timing receipt
         if: ${{ env.CMUX_FAST_TIER_FLEET != 'report' && ((always()) && steps.reuse.outputs.hit != 'true') }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-fast-tier.json
@@ -3464,7 +3446,7 @@ jobs:
       - name: Save the pass
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
@@ -3839,7 +3821,7 @@ jobs:
 
       - name: Upload fast-tier timing receipt
         if: ${{ (always()) && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-fast-tier-cargo-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-fast-tier-cargo.json
@@ -3848,7 +3830,7 @@ jobs:
 
       - name: Upload fast-tier cargo replay receipt
         if: ${{ always() && (steps.reuse.outputs.hit == 'true' || steps.planner-reuse.outputs.hit == 'true') }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-fast-tier-cargo-replay-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-fast-tier-cargo.json
@@ -3858,7 +3840,7 @@ jobs:
       # Why: note-442
       - name: Upload the fixit-compile patch
         if: ${{ failure() && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: fixit-compile-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fixit-compile
@@ -3877,7 +3859,7 @@ jobs:
       - name: Upload rebuild mirror observation
         if: ${{ always() && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && steps.reuse-key.outputs.mirror == 'true' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ci-rebuild-mirror-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-rebuild-result.json
@@ -3887,7 +3869,7 @@ jobs:
       - name: Save observed candidate pass
         if: ${{ success() && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && steps.rebuild-mirror.outputs.key != '' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ${{ steps.rebuild-mirror.outputs.key }}
           path: ${{ runner.temp }}/ci-rebuild-result.json
@@ -3903,7 +3885,7 @@ jobs:
       - name: Save the pass
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
@@ -4273,7 +4255,7 @@ jobs:
         id: web-bundle-artifact
         if: ${{ ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') && steps.reuse.outputs.hit != 'true') && needs.web-bundles.result == 'success' }}
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: *download
         with:
           name: cmux-next-web-bundles-${{ steps.web-bundle-key.outputs.key }}
           path: web-bundles-out
@@ -4308,7 +4290,7 @@ jobs:
       - name: Upload the test build measurement and log
         continue-on-error: true
         if: ${{ (always()) && steps.reuse.outputs.hit != 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-build-metrics-swift-test-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics
@@ -4360,7 +4342,7 @@ jobs:
       - &lay-ci-stable-scripts-ci-cmuxnext
         name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: *download
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
@@ -4434,7 +4416,7 @@ jobs:
 
       - name: Upload the regenerated files
         if: ${{ !cancelled() && steps.regenerate.outputs.patch == 'true' && steps.reuse.outputs.hit != 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-generated-patch
           path: ${{ runner.temp }}/generated/files
@@ -4464,7 +4446,7 @@ jobs:
       # Why: 2026-11-24-swift-test-15.md, note-239
       - name: Upload the test helper's crash reports
         if: ${{ (failure()) && steps.reuse.outputs.hit != 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: swift-test-crash-reports-${{ github.run_attempt }}
           path: ${{ runner.temp }}/swift-test-crash-reports
@@ -4479,7 +4461,7 @@ jobs:
       - name: Save the pass
         if: *reuse-generated-eligible
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
@@ -4781,7 +4763,7 @@ jobs:
         id: web-bundle-artifact
         if: ${{ ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') && needs.web-bundles.result == 'success') && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: *download
         with:
           name: cmux-next-web-bundles-${{ steps.web-bundle-key.outputs.key }}
           path: web-bundles-out
@@ -4831,7 +4813,7 @@ jobs:
       - name: Upload the test build measurement and log
         continue-on-error: true
         if: ${{ (always()) && steps.reuse.outputs.hit != 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-build-metrics-daemon-test-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics
@@ -4881,7 +4863,7 @@ jobs:
       - name: Upload the exports for the base autofix
         if: ${{ (steps.base-exports.outcome == 'success' && steps.base-exports.outputs.name != '') && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ${{ steps.base-exports.outputs.name }}
           path: ${{ runner.temp }}/base-exports
@@ -4927,7 +4909,7 @@ jobs:
       - &lay-ci-stable-scripts-ci-spm-cmuxnext
         name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: *download
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
@@ -4962,7 +4944,7 @@ jobs:
 
       - name: Upload the regenerated files
         if: ${{ (!cancelled() && steps.regenerate.outputs.patch == 'true') && steps.reuse.outputs.hit != 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-generated-patch
           path: ${{ runner.temp }}/generated/files
@@ -4991,7 +4973,7 @@ jobs:
 
       - name: Upload the test helper's crash reports
         if: ${{ (failure()) && steps.reuse.outputs.hit != 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: daemon-test-crash-reports-${{ github.run_attempt }}
           path: ${{ runner.temp }}/swift-test-crash-reports
@@ -5004,7 +4986,7 @@ jobs:
       - name: Save the pass
         if: *reuse-generated-eligible
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
@@ -5067,7 +5049,7 @@ jobs:
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: *download
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
@@ -5174,7 +5156,7 @@ jobs:
       - name: Upload the exports for the base autofix
         if: ${{ steps.base-exports.outcome == 'success' && steps.base-exports.outputs.name != '' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with: &base-exports-up
           name: ${{ steps.base-exports.outputs.name }}
           path: ${{ runner.temp }}/base-exports
@@ -5190,7 +5172,7 @@ jobs:
       - name: Upload the exports for the PR autofix
         if: ${{ steps.pr-exports.outcome == 'success' && steps.pr-exports.outputs.name != '' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with: &pr-exports-up
           name: ${{ steps.pr-exports.outputs.name }}
           path: ${{ runner.temp }}/pr-exports
@@ -5206,7 +5188,7 @@ jobs:
         run: bash scripts/ci/cmux-next-steps/generated-files-linux.sh regenerate
       - name: Upload the regenerated files
         if: ${{ steps.regenerate.outputs.patch == 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with: &patch-up
           name: cmux-next-generated-patch
           path: ${{ runner.temp }}/generated/files
@@ -5438,7 +5420,7 @@ jobs:
       - name: Upload the test build measurement and log
         continue-on-error: true
         if: ${{ (always()) && steps.reuse.outputs.hit != 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-build-metrics-generated-files-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics
@@ -5482,7 +5464,7 @@ jobs:
       - name: Upload the exports for the base autofix
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.base-exports.outcome == 'success' && steps.base-exports.outputs.name != '' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with: *base-exports-up
 
       - *lay-ci-stable-scripts-ci-spm-root
@@ -5501,7 +5483,7 @@ jobs:
       - name: Upload the exports for the PR autofix
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.pr-exports.outcome == 'success' && steps.pr-exports.outputs.name != '' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with: *pr-exports-up
 
       - *lay-ci-stable-scripts-ci-spm-root
@@ -5516,7 +5498,7 @@ jobs:
 
       - name: Upload the regenerated files
         if: ${{ (steps.regenerate.outputs.patch == 'true') && steps.reuse.outputs.hit != 'true' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with: *patch-up
 
       # Why: note-481
@@ -5545,7 +5527,7 @@ jobs:
       - name: Save the pass
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && steps.stale.outputs.autofixed != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
@@ -5866,7 +5848,7 @@ jobs:
       - name: Upload Release compile timing
         if: ${{ always() && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-release-compile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics/release
@@ -5914,7 +5896,7 @@ jobs:
       - name: Save the pass
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (!startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || steps.cef.outputs.dir != '') }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
@@ -6136,7 +6118,7 @@ jobs:
         run: bash scripts/ci/cmux-next-steps/dev-release-fleet-wait.sh
       - name: Upload the cmux NEXT DEV Release app
         if: steps.run.outputs.verdict == 'pass'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-dev-daily-unsigned-${{ inputs.dev_daily_sha }}
           path: ${{ steps.run.outputs.archive }}
@@ -6249,7 +6231,7 @@ jobs:
         id: hybrid-ref-pool-overlay
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: *download
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
@@ -6415,7 +6397,7 @@ jobs:
         id: web-bundle-artifact
         if: ${{ steps.web-bundle-key.outputs.key != '' && steps.fleet-app.outputs.ok != 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && needs.web-bundles.result == 'success' }}
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: *download
         with:
           name: cmux-next-web-bundles-${{ steps.web-bundle-key.outputs.key }}
           path: web-bundles-out
@@ -6503,7 +6485,7 @@ jobs:
       - name: Upload Debug scheme timing
         if: ${{ always() && inputs.dev_daily != true }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-scheme-compile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics/scheme
@@ -6578,7 +6560,7 @@ jobs:
       - name: Upload this host's cache record
         if: steps.dev-holder.outputs.holder != ''
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-dev-cas-holder-${{ steps.dev-holder.outputs.holder }}
           path: ${{ runner.temp }}/cmux-next-dev-cas-holder/holder.json
@@ -6589,7 +6571,7 @@ jobs:
       - name: Upload DEV daily compile timing
         if: ${{ always() && steps.compile-cmux-next-dev-release.outcome != 'skipped' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-dev-daily-compile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics/dev-daily
@@ -6598,7 +6580,7 @@ jobs:
 
       - name: Upload the cmux NEXT DEV Release app
         if: steps.compile-cmux-next-dev-release.outcome == 'success'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-dev-daily-unsigned-${{ inputs.dev_daily_sha || github.sha }}
           path: ${{ steps.compile-cmux-next-dev-release.outputs.archive }}
@@ -6626,7 +6608,7 @@ jobs:
       - name: Upload the DEV Release app record
         if: steps.dev-product-record.outcome == 'success'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-dev-release-product-${{ steps.dev-product.outputs.key }}
           path: ${{ runner.temp }}/cmux-next-dev-product-record/manifest.json
@@ -6646,7 +6628,7 @@ jobs:
       - name: Upload the crash gate samples
         if: ${{ always() && steps.crash-gate.outcome == 'failure' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-crash-gate-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/crash-gate/out
@@ -6665,7 +6647,7 @@ jobs:
 
       - name: Upload the exact cmux-next app for the trusted publisher
         if: ${{ always() && steps.dogfood-artifact.outputs.archive != '' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ${{ steps.dogfood-artifact.outputs.artifact_name }}
           path: ${{ steps.dogfood-artifact.outputs.archive }}
@@ -6703,7 +6685,7 @@ jobs:
         if: ${{ !cancelled() && steps.hybrid-ref-capture.outcome != 'skipped' }}
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ${{ steps.hybrid-ref-capture.outputs.complete != 'true' && 'hybrid-ref-capture-incomplete-' || 'hybrid-ref-capture-' }}${{ steps.hybrid-ref.outputs.key }}
           path: ${{ runner.temp }}/hybrid-ref-capture/manifest.json
@@ -7050,7 +7032,7 @@ jobs:
       - name: Record the compile cache seed
         if: steps.cas-seed.outputs.record != ''
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: ${{ steps.cas-seed.outputs.record }}
           path: ${{ runner.temp }}/cmux-next-dev-cas-record/manifest.json
@@ -7059,14 +7041,14 @@ jobs:
       - name: Upload DEV landing compile timing
         if: ${{ always() && steps.compile.outcome != 'skipped' }}
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-dev-landing-compile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics/dev-landing
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
       - name: Upload the cmux NEXT DEV Release app
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-dev-daily-unsigned-${{ github.sha }}
           path: ${{ steps.compile.outputs.archive }}
@@ -7090,7 +7072,7 @@ jobs:
       - name: Upload the DEV Release app record
         if: steps.dev-product-record.outcome == 'success'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-dev-release-product-${{ steps.dev-product.outputs.key }}
           path: ${{ runner.temp }}/cmux-next-dev-product-record/manifest.json
@@ -7110,7 +7092,7 @@ jobs:
       - name: Record this host's cache for the next landing's placement
         if: steps.report.outputs.holder != ''
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-dev-cas-holder-${{ steps.report.outputs.holder }}
           path: ${{ runner.temp }}/cmux-next-dev-cas-holder/holder.json
@@ -7168,7 +7150,7 @@ jobs:
       - name: Upload queue-delay receipt
         if: steps.receipt.outcome == 'success'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: *upload
         with:
           name: cmux-next-dev-handoff-${{ inputs.dev_daily_sha }}
           path: ${{ runner.temp }}/cmux-next-dev-handoff/receipt.json
@@ -7215,7 +7197,7 @@ jobs:
         # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: *download
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
