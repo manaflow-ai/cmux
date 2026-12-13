@@ -646,11 +646,25 @@ interface CmuxCalendarEvents { access: CmuxCalendarAccess; events: CmuxCalendarE
 interface CmuxEffectShown { shown: boolean; reason?: "reduce_motion" | "rate_limited" | "not_visible" | "inactive" }
 
 interface CmuxGlobal {
+  action: {
+    /** `action.list` (read, scope `actions:run`) */
+    list: CmuxOp<Record<string, never>, unknown>
+    /** `action.run` (mutation, scope `actions:run`) */
+    run: CmuxOp<{ id: string; args?: Record<string, unknown> }, unknown>
+  }
   agent: {
     /** `agent.list` (read, scope `agent:read`) */
     list: CmuxOp<{ machine?: string; session?: string; terminal_id?: string /* terminal_… */; terminal?: unknown; state?: Cmux.AgentState }, Array<Cmux.AgentSnapshot>>
     /** `agent.report` (mutation, scope `agent:write`) */
     report: CmuxOp<{ machine?: string; session?: string; terminal_id: string /* terminal_… */; state: Cmux.AgentState; source: "hook" | "socket"; source_session?: string; expected_revision?: string }, Cmux.MutationResult<Cmux.AgentSnapshot>>
+  }
+  agent_chat: {
+    /** `agent_chat.list` (read, scope `agent_chat:read`) */
+    list: CmuxOp<Record<string, never>, unknown>
+  }
+  agent_cli: {
+    /** `agent_cli.list` (read, scope `agent_cli:read`) */
+    list: CmuxOp<Record<string, never>, unknown>
   }
   agents: {
     /** `agents.check_updates` (read, scope `agents:read`, owner `app:cmux/agents`): Ask every machine for the latest versions of its agent CLIs. */
@@ -735,6 +749,22 @@ interface CmuxGlobal {
     list: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string }, Array<Cmux.BrowserSnapshot>>
     /** `browser.navigate` (mutation, scope `browser:write`) */
     navigate: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; browser: string; url: string; expected_revision?: string }, Cmux.MutationResult<Cmux.BrowserSnapshot>>
+    page: {
+      /** `browser.page.back` (mutation, scope `browser:write`) */
+      back: CmuxOp<{ tab?: string }, unknown>
+      /** `browser.page.eval` (mutation, scope `browser:execute`) */
+      eval: CmuxOp<{ tab?: string; script: string }, unknown>
+      /** `browser.page.forward` (mutation, scope `browser:write`) */
+      forward: CmuxOp<{ tab?: string }, unknown>
+      /** `browser.page.navigate` (mutation, scope `browser:write`) */
+      navigate: CmuxOp<{ tab?: string; url: string }, unknown>
+      /** `browser.page.new_tab` (mutation, scope `browser:write`) */
+      new_tab: CmuxOp<{ tab?: string; url?: string }, unknown>
+      /** `browser.page.reload` (mutation, scope `browser:write`) */
+      reload: CmuxOp<{ tab?: string }, unknown>
+      /** `browser.page.state` (read, scope `browser:read`) */
+      state: CmuxOp<{ tab?: string }, unknown>
+    }
     profile: {
       /** `browser.profile.create` (mutation, scope `browser:write`) */
       create: CmuxOp<{ machine?: string; session?: string; name: string; color?: string; icon?: string; index?: number }, Cmux.MutationResult<Cmux.BrowserProfileCreateResult>>
@@ -851,6 +881,10 @@ interface CmuxGlobal {
     /** `chief.update` (mutation, scope `chief:write`): Rename a chief, make it the default (clears the old default in the same commit), set its harness, place its brain on a paired server or clear that (brain_place, session only), or restore it within 30 days of archiving (archived: false). */
     update: CmuxOp<{ chief: Cmux.ChiefId; expected_rev: unknown; display_name?: string; is_default?: true; harness?: string | null; archived?: false; brain_place?: Cmux.ChiefBrainPlace | null; expected_revision?: string }, Cmux.MutationResult<Cmux.HomeChief>>
   }
+  clipboard: {
+    /** `clipboard.write` (mutation, scope `clipboard:write`) */
+    write: CmuxOp<{ text: string }, null>
+  }
   closed: {
     /** `closed.delete` (mutation, scope `closed:write`) */
     delete: CmuxOp<{ machine?: string; session?: string; closed?: Cmux.StateId; members?: Array<number>; all?: boolean; since_ms?: string; before_ms?: string; keep_newest?: number; expected_revision?: string }, Cmux.MutationResult<Cmux.ClosedDeleteResult>>
@@ -863,6 +897,10 @@ interface CmuxGlobal {
     allotment: {
       /** `cloud.allotment.get` (read, scope `cloud:read`): This team's Cloud allotment and the scheduler's proposal from metered use: scale the pooled monthly commit down, hold it or scale it up, with each member's use this month and over 14 days, and the reasons (unused seats, starts past the allotment, a runaway). A read. */
       get: CmuxOp<Record<string, never>, Cmux.CloudAllotmentView>
+    }
+    artifacts: {
+      /** `cloud.artifacts.read` (read, scope `cloud:read`) */
+      read: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.JsonValue>
     }
     auth: {
       /** `cloud.auth.status` (read, scope `cloud:read`, owner `app:cmux/cloud`): Whether cmux is signed in to cmux Cloud and which team requests use. cmux answers from its own sign-in; the app server never sees a token. */
@@ -905,12 +943,20 @@ interface CmuxGlobal {
     machine: {
       /** `cloud.machine.board` (read, scope `cloud:read`): The team board in one read: `machines`, `usage` and `audit` are exactly what GET /v1/machines, GET /v1/machines/usage (the last 30 days) and GET /v1/machines/audit (the newest 50 rows) answer the caller (TeamMachine[], MachineUsage, MachineAuditRow[]); `members` is the first 200 of the team's members by user id with their display names (team.members.list), or null when the caller may not read them; `self` is the caller's user id. The same access as those reads: a member of the team, or its billing role. */
       board: CmuxOp<Record<string, never>, { machines: Array<string>; usage: string; audit: Array<string>; members: Array<Cmux.BoardMember> | null; self: Cmux.UserId }>
+      /** `cloud.machine.chat_secrets` (mutation, scope `cloud:write`) */
+      chat_secrets: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue>; key_base64: string }, Cmux.MutationResult<Cmux.JsonValue>>
+      /** `cloud.machine.chief_resize` (mutation, scope `cloud:write`) */
+      chief_resize: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.MutationResult<Cmux.JsonValue>>
+      /** `cloud.machine.chief_start` (mutation, scope `cloud:write`) */
+      chief_start: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.MutationResult<Cmux.JsonValue>>
       /** `cloud.machine.connect` (mutation, scope `cloud:write`, owner `app:cmux/cloud`): Open the one private link (carrier) to a machine and return it. A second call while the link is up returns the same carrier and starts no new link. A paused machine is started first. Not a focus change. When the link goes down nothing reconnects by itself and nothing queues: call connect again, also with the same key: connect is never replayed from the ledger. */
       connect: CmuxOp<{ machine: string }, { machine: string; carrier: string; generation: number; state: "up"; socket: string; vm_kind: "owner" | "team" | "unknown" }>
       /** `cloud.machine.connect_info` (read, scope `cloud:read`): How `cmux link` reaches a machine (contract 1.7). Give exactly one of machine and host. Peer data comes in every bound state; a paused machine is state paused, not an error. cloud.machine.not_bound while it provisions. A read never mints a credential: the dial token comes from cloud.machine.link_token. vm_kind is the caller's kind on this machine (owner for its creator on any team, never an agent token; every other member is team). */
       connect_info: CmuxOp<{ machine?: Cmux.MachineId; host?: Cmux.HostId }, Cmux.CloudConnectInfo>
       /** `cloud.machine.disconnect` (mutation, scope `cloud:write`, owner `app:cmux/cloud`): End the link to a machine and forget it, also after a revocation. Every terminal of that machine on this Mac shows the disconnected state. The machine keeps running. */
       disconnect: CmuxOp<{ machine: string }, { machine: string; disconnected: boolean }>
+      /** `cloud.machine.fork` (mutation, scope `cloud:write`) */
+      fork: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.MutationResult<Cmux.JsonValue>>
       /** `cloud.machine.get` (read, scope `cloud:read`): One Cloud machine. */
       get: CmuxOp<{ machine: Cmux.MachineId }, Cmux.CloudMachine>
       idle_policy: {
@@ -927,6 +973,8 @@ interface CmuxGlobal {
       pause_all: CmuxOp<Record<string, never>, { machines: Array<{ machine: string; status: "pausing" | "paused" | "skipped" | "failed"; error?: { code: string; message: string; retryable?: boolean } }>; idempotency_key: string }>
       /** `cloud.machine.rename` (mutation, scope `cloud:write`): Rename a machine. */
       rename: CmuxOp<{ machine: Cmux.MachineId; name: string; expected_revision?: string }, Cmux.MutationResult<{ machine: Cmux.CloudMachine }>>
+      /** `cloud.machine.setup_desktop` (mutation, scope `cloud:write`) */
+      setup_desktop: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.MutationResult<Cmux.JsonValue>>
       /** `cloud.machine.start` (mutation, scope `cloud:write`): Start (resume) a paused machine (a machine that never bound answers cloud.machine.not_bound: delete it): answers status starting; cloud.machine.upsert brings running (or paused again with the error after a final provider failure). It takes an active slot (cloud.quota.exceeded {limit, used, resource, plan}); cloud.machine.not_paused {machine, state} for any other status. A money op: a signed-in person only; limited per team. After mutation.indeterminate, retry with the same idempotency key. Agent principals are refused; the client asks a person first. */
       start: CmuxOp<{ machine: Cmux.MachineId; expected_revision?: string }, Cmux.MutationResult<{ machine: Cmux.CloudMachine }>>
       /** `cloud.machine.upgrade` (mutation, scope `cloud:execute`): Move one classic machine onto cmux-next: install the daemon and bind it to the overlay. A failed upgrade leaves a working classic machine (cloud.upgrade.failed). After mutation.indeterminate, retry with the same idempotency key. Agent principals are refused; the client asks a person first. */
@@ -939,6 +987,26 @@ interface CmuxGlobal {
       start: CmuxOp<{ expected_revision?: string }, Cmux.MutationResult<{ state: "moving" | "moved" }>>
       /** `cloud.migration.status` (read, scope `cloud:read`): Whether this account has machines from cmux Cloud classic to move, and which were imported. */
       status: CmuxOp<Record<string, never>, { state: "none" | "available" | "moving" | "moved"; classic_count: number; imported: Array<Cmux.MachineId> }>
+    }
+    owner: {
+      /** `cloud.owner.account` (mutation, scope `cloud:write`) */
+      account: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.MutationResult<Cmux.JsonValue>>
+      /** `cloud.owner.github_clone_token` (mutation, scope `cloud:write`) */
+      github_clone_token: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.MutationResult<Cmux.JsonValue>>
+      /** `cloud.owner.github_complete` (mutation, scope `cloud:write`) */
+      github_complete: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.MutationResult<Cmux.JsonValue>>
+      /** `cloud.owner.github_connect` (mutation, scope `cloud:write`) */
+      github_connect: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.MutationResult<Cmux.JsonValue>>
+      /** `cloud.owner.github_list` (read, scope `cloud:read`) */
+      github_list: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.JsonValue>
+      /** `cloud.owner.github_repos` (read, scope `cloud:read`) */
+      github_repos: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.JsonValue>
+      /** `cloud.owner.op` (mutation, scope `cloud:write`) */
+      op: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.MutationResult<Cmux.JsonValue>>
+      /** `cloud.owner.slack` (mutation, scope `cloud:write`) */
+      slack: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.MutationResult<Cmux.JsonValue>>
+      /** `cloud.owner.slack_awake` (mutation, scope `cloud:write`) */
+      slack_awake: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.MutationResult<Cmux.JsonValue>>
     }
     plan: {
       /** `cloud.plan.get` (read, scope `cloud:read`): The team's plan: limits and usage this period. Read from the billing owner, never from a request. */
@@ -975,6 +1043,8 @@ interface CmuxGlobal {
       current: CmuxOp<Record<string, never>, Cmux.CloudUsageCurrent>
     }
     vm: {
+      /** `cloud.vm.agent_key_create` (mutation, scope `cloud:write`) */
+      agent_key_create: CmuxOp<{ machine?: string; session?: string; api: string; auth: "stack" | "owner" | "worker"; access_token: string; refresh_token?: string; team?: string; app_version?: string; local_only?: boolean; args?: Record<string, Cmux.JsonValue> }, Cmux.MutationResult<Cmux.JsonValue>>
       attention: {
         /** `cloud.vm.attention.emit` (mutation, scope `cloud:execute`): Send a durable APNs attention notification for a Cloud chat question, permission request, or completed turn. The HTTP request has no idempotency key; event_id is the stable replay key: a duplicate event_id and payload replays the original result, while reusing event_id with a different payload is an idempotency conflict. VM installs only (kind vm, grant vm-self, its own bound machine). */
         emit: CmuxOp<{ machine: Cmux.MachineId; event_id: string; kind: "question" | "permission" | "done"; session: string; title: string; body?: string; occurred_at: number }, Cmux.MutationResult<{ delivered: boolean; replayed: boolean; correlation_id?: string }>>
@@ -1016,6 +1086,20 @@ interface CmuxGlobal {
     save: CmuxOp<{ doc?: string }, unknown>
     /** `codemirror.toggle_read_only` (mutation, scope `codemirror:write`, owner `app:cmux/codemirror`): Turn read-only mode on or off in the focused editor. */
     toggle_read_only: CmuxOp<Record<string, never>, unknown>
+  }
+  coderouter: {
+    accounts: {
+      /** `coderouter.accounts.list` (read, scope `coderouter:read`) */
+      list: CmuxOp<Record<string, never>, unknown>
+    }
+    /** `coderouter.detect` (read, scope `coderouter:read`) */
+    detect: CmuxOp<Record<string, never>, unknown>
+    /** `coderouter.status` (read, scope `coderouter:read`) */
+    status: CmuxOp<Record<string, never>, unknown>
+    usage: {
+      /** `coderouter.usage.get` (read, scope `coderouter:read`) */
+      get: CmuxOp<Record<string, never>, unknown>
+    }
   }
   column: {
     /** `column.update` (mutation, scope `column:write`) */
@@ -1087,6 +1171,12 @@ interface CmuxGlobal {
   domain: {
     /** `domain.list` (read, scope `domain:read`): The team's claimed and verified email domains (owners and admins). */
     list: CmuxOp<Record<string, never>, { team: Cmux.TeamId; domains: Array<Cmux.TeamDomain>; revision: string }>
+  }
+  effect: {
+    /** `effect.shake` (mutation, scope `effect:write`) */
+    shake: CmuxOp<{ intensity?: number }, CmuxEffectShown>
+    /** `effect.sparks` (mutation, scope `effect:write`) */
+    sparks: CmuxOp<{ terminal?: string; intensity?: number; color?: string }, CmuxEffectShown>
   }
   feed: {
     /** `feed.adopt` (mutation, scope `feed:write`): Handoff: a daemon's local feed owner moves one of its items (same id) to the cloud owner after a reconnect. */
@@ -1259,6 +1349,8 @@ interface CmuxGlobal {
       /** `integration.policy.get` (read, scope `integration:read`): Read the team's integration policy (allowed providers, GitHub repository scope). */
       get: CmuxOp<Record<string, never>, Cmux.TeamIntegrationPolicy>
     }
+    /** `integration.request` (runtime, scope `integration:<provider>`) */
+    request: CmuxOp<{ provider: string; method: string; path: string; body?: unknown }, unknown>
   }
   invite: {
     /** `invite.approve_join` (mutation, scope `invite:write`): Approve (default) or decline a join that waits for approval (pending_approval). */
@@ -1271,6 +1363,10 @@ interface CmuxGlobal {
   keybindings: {
     /** `keybindings.get` (read, scope `keybindings:read`) */
     get: CmuxOp<{ machine?: string; session?: string }, Cmux.KeybindingsSnapshot>
+  }
+  language_packs: {
+    /** `language_packs.ensure` (read, scope `language_packs:read`) */
+    ensure: CmuxOp<{ machine?: string; session?: string; language: string; manifest: string; cache: string }, Cmux.LanguagePackState>
   }
   linear: {
     issue: {
@@ -1305,6 +1401,16 @@ interface CmuxGlobal {
       /** `mail.threads.peek` (read, scope `mail:read`): Row data for Gmail threads (subject, sender, date, snippet, unread) by id, for feed rows; held in client memory only. */
       peek: CmuxOp<{ connection: Cmux.ConnectionId; thread_ids: Array<string> }, string>
     }
+  }
+  media: {
+    /** `media.control` (mutation, scope `media:control`) */
+    control: CmuxOp<{ command: "play_pause" | "previous" | "next" } | { command: "seek"; seconds: number }, null>
+    /** `media.get` (read, scope `media:read`) */
+    get: CmuxOp<Record<string, never>, CmuxSignalMap["media.now_playing"]["value"]>
+  }
+  memory: {
+    /** `memory.search` (read, scope `memory:read`) */
+    search: CmuxOp<{ query: string }, unknown>
   }
   memory_app: {
     /** `memory_app.cycle_variant` (mutation, scope `memory_app:write`, owner `app:cmux/memory`): DEV/NIGHTLY: show the next design of the pane. */
@@ -1361,6 +1467,14 @@ interface CmuxGlobal {
     create: CmuxOp<{ machine?: string; session?: string; title: string; subtitle?: string; body: string; level?: Cmux.NotificationLevel; desktop?: boolean; reply?: boolean; terminal_id?: string /* terminal_… */; workspace_id?: string /* workspace_… */; expected_revision?: string }, Cmux.MutationResult<Cmux.NotificationSnapshot>>
     /** `notification.list` (read, scope `notification:read`) */
     list: CmuxOp<{ machine?: string; session?: string; limit?: number }, Array<Cmux.NotificationSnapshot>>
+  }
+  page: {
+    /** `page.follow` (mutation, scope `page:write`) */
+    follow: CmuxOp<{ tab?: string; label: string; new_split?: boolean }, { tab: string; followed: boolean; href: string | null }>
+    /** `page.hints` (mutation, scope `page:write`) */
+    hints: CmuxOp<{ tab?: string; action: "show" | "clear" }, { tab: string; hints: CmuxPageHint[] }>
+    /** `page.read` (read, scope `page:read`) */
+    read: CmuxOp<{ tab?: string }, CmuxPageRead>
   }
   palette_usage: {
     /** `palette_usage.forget` (mutation, scope `palette_usage:write`) */
@@ -1651,10 +1765,16 @@ interface CmuxGlobal {
     history: CmuxOp<{ machine?: string; session?: string }, Cmux.SettingsHistory>
     /** `settings.list` (read, scope `settings:read`) */
     list: CmuxOp<{ machine?: string; session?: string; section?: string }, Array<Cmux.JsonValue>>
+    /** `settings.reset_group` (mutation, scope `settings:write`) */
+    reset_group: CmuxOp<{ machine?: string; session?: string; group: string; if_revision?: string; origin?: "user" | "cli" | "mcp" | "script" | "remote" | "app" }, Cmux.MutationResult<Cmux.SettingsChange>>
+    /** `settings.restore` (mutation, scope `settings:write`) */
+    restore: CmuxOp<{ machine?: string; session?: string; if_revision?: string; origin?: "user" | "cli" | "mcp" | "script" | "remote" | "app"; revision: string }, Cmux.MutationResult<Cmux.SettingsChange>>
     /** `settings.schema` (read, scope `settings:read`) */
     schema: CmuxOp<{ machine?: string; session?: string }, Cmux.JsonValue>
     /** `settings.snapshot` (read, scope `settings:read`) */
     snapshot: CmuxOp<{ machine?: string; session?: string }, Cmux.JsonValue>
+    /** `settings.undo` (mutation, scope `settings:write`) */
+    undo: CmuxOp<{ machine?: string; session?: string; if_revision?: string; origin?: "user" | "cli" | "mcp" | "script" | "remote" | "app" }, Cmux.MutationResult<Cmux.SettingsChange>>
   }
   sidebar: {
     /** `sidebar.adopt` (mutation, scope `sidebar:write`) */
@@ -1718,6 +1838,16 @@ interface CmuxGlobal {
     /** `sidebar_view.resize` (mutation, scope `sidebar_view:write`) */
     resize: CmuxOp<{ machine?: string; session?: string; sidebar_view: string; cols: number; rows: number; expected_revision?: string }, Cmux.MutationResult<Cmux.SidebarViewSnapshot>>
   }
+  signal: {
+    /** `signal.publish` (mutation, scope `none`) */
+    publish: CmuxOp<{ name: string; value: unknown }, null>
+    /** `signal.read` (read, scope `none`) */
+    read: CmuxOp<{ name: string; params?: unknown }, unknown>
+    sources: {
+      /** `signal.sources.list` (read, scope `none`) */
+      list: CmuxOp<Record<string, never>, unknown>
+    }
+  }
   skills_app: {
     /** `skills_app.cycle_variant` (mutation, scope `skills_app:write`, owner `app:cmux/skills`): DEV/NIGHTLY: show the next design of the pane. */
     cycle_variant: CmuxOp<Record<string, never>, unknown>
@@ -1741,6 +1871,12 @@ interface CmuxGlobal {
     list: CmuxOp<{ machine?: string; session?: string }, Array<Cmux.StashSnapshot>>
     /** `stash.restore` (mutation, scope `stash:write`) */
     restore: CmuxOp<{ machine?: string; session?: string; stash: Cmux.StateId; members?: Array<Cmux.StateId>; target?: "here" | "new_workspace"; pane?: string /* pane_… */ }, Cmux.MutationResult<Cmux.StashRestoreResult>>
+  }
+  system_calendar: {
+    /** `system_calendar.events` (read, scope `system_calendar:read`) */
+    events: CmuxOp<{ days?: number; limit?: number }, CmuxCalendarEvents>
+    /** `system_calendar.request_access` (mutation, scope `system_calendar:read`) */
+    request_access: CmuxOp<Record<string, never>, { access: CmuxCalendarAccess }>
   }
   tab: {
     /** `tab.create_browser` (mutation, scope `workspace:write`) */
@@ -1873,7 +2009,7 @@ interface CmuxGlobal {
     /** `terminal.move` (mutation, scope `terminal:write`) */
     move: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; destination_workspace: unknown; destination_screen: unknown; destination_pane: unknown; index: number; expected_revision?: string }, Cmux.MutationResult<Cmux.TerminalSnapshot>>
     /** `terminal.output_read` (read, scope `terminal:read`) */
-    output_read: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; after?: string | "end"; max_bytes?: number; recovery?: string }, Cmux.TerminalOutputReadResult>
+    output_read: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; after?: unknown; max_bytes?: number; recovery?: string }, Cmux.TerminalOutputReadResult>
     process: {
       /** `terminal.process.get` (read, scope `terminal:read`) */
       get: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string }, Cmux.ProcessInfoResult>
@@ -2161,8 +2297,8 @@ interface CmuxView {
   /** The system font's design at the same type-scale size (heavy and rounded is the Lock Screen's time). */
   fontDesign(v: Bindable<"default" | "rounded" | "serif" | "monospaced">): this
   color(v: Bindable<string | null>): this; secondary(): this; lineLimit(v: Bindable<number>): this; truncation(v: Bindable<"head" | "middle" | "tail">): this
-  strikethrough(v?: Bindable<boolean>): this; marquee(delaySeconds?: number): this; fade(width: Bindable<number>): this
-  contentTransition(v: "numericText" | "opacity"): this
+  strikethrough(v?: Bindable<boolean>): this; contentTransition(v: "numericText" | "opacity"): this
+  marquee(delaySeconds?: number): this; fade(width: Bindable<number>): this
   padding(v?: Bindable<number | Record<string, number>>): this; paddingHorizontal(v: Bindable<number>): this; paddingVertical(v: Bindable<number>): this
   frame(v: Bindable<Record<string, number | string>>): this; layoutPriority(v: Bindable<number>): this; fixedSize(axis?: "both" | "horizontal" | "vertical"): this
   background(v: Bindable<CmuxFill | null>): this; hoverBackground(v: Bindable<string | null>): this; glass(level?: Bindable<"chrome" | "popover" | "menu" | "chip" | null>): this; cornerRadius(v: Bindable<number>): this
@@ -2253,12 +2389,7 @@ declare function HStack(propsOrChildren?: Record<string, unknown> | CmuxChildren
 declare function ZStack(propsOrChildren?: Record<string, unknown> | CmuxChildren, children?: CmuxChildren): CmuxView
 declare function LazyVStack(propsOrChildren?: Record<string, unknown> | CmuxChildren, children?: CmuxChildren): CmuxView
 declare function Group(propsOrChildren?: Record<string, unknown> | CmuxChildren, children?: CmuxChildren): CmuxView
-type CmuxDateTextStyle = "time" | "timer" | "relative" | "date" | "offset"
-/** A Text the host formats and ticks itself, like SwiftUI's `Text(date, style:)` (no render or scene batch per tick).
- * `date` is Unix ms; `time` "9:41 AM", `date` "November 16, 2026", `timer` "4:05", `relative` "2 hr, 23 min",
- * `offset` "+2 hours". The page's locale and time zone; `timeZone` (IANA) overrides the zone. */
-interface CmuxDateText { date: Bindable<number>; style?: Bindable<CmuxDateTextStyle>; timeZone?: Bindable<string> }
-declare function Text(text: Bindable<string | number | null | undefined> | CmuxDateText): CmuxView
+declare function Text(text: Bindable<string | number | null | undefined>): CmuxView
 declare function Icon(name: Bindable<string>): CmuxView
 declare function Image(source: Bindable<string> | { systemName: Bindable<string> }): CmuxView
 declare function Button(label: Bindable<string> | CmuxView, action?: () => unknown): CmuxView
@@ -2271,6 +2402,10 @@ declare function Rectangle(props?: Record<string, unknown>): CmuxView
 declare function RoundedRectangle(props?: Record<string, unknown>): CmuxView
 /** A stroke along its width: `strokeWidth` thick (1 by default) in `stroke` (the separator ink by default). */
 declare function Line(props?: Record<string, unknown>): CmuxView
+type CmuxDateTextStyle = "time" | "timer" | "relative" | "date" | "offset"
+/** A Text the host formats and ticks itself, like SwiftUI's `Text(date, style:)` (no render or scene batch per tick). */
+interface CmuxDateText { date: Bindable<number>; style?: Bindable<CmuxDateTextStyle>; timeZone?: Bindable<string> }
+declare function Text(text: Bindable<string | number | null | undefined> | CmuxDateText): CmuxView
 declare function ProgressView(value?: Bindable<number | null>): CmuxView
 declare function TextField(value: Bindable<string>, options?: { placeholder?: string; autofocus?: boolean; onSubmit?: (t: string) => unknown; onEdit?: (t: string) => unknown; onCancel?: () => unknown }): CmuxView
 declare function Row(props: { title: Bindable<string>; subtitle?: Bindable<string | null>; symbol?: Bindable<string | null>; badge?: Bindable<string | number | null>; unread?: Bindable<boolean>; selected?: Bindable<boolean>; tint?: Bindable<string | null>; accessory?: Bindable<string | null> }): CmuxView
