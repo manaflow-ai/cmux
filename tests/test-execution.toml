@@ -832,6 +832,10 @@ path = "tests/test_ci_owned_pool_rescue.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_rerun_bot_actors.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_tailscale_action_skips_fleet_hosts.py"
 lane = "linux-guard"
 

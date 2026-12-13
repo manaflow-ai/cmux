@@ -37,8 +37,9 @@ jobs:
     name: fleet compile-check
     if: ${{ github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_COMPILE_CHECK_GATEWAY != '' }}
     # The literal fallbacks never schedule: the job's if: skips outside manaflow-ai and when the variable is unset.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
-    container: ubuntu:24.04
+    # mac-gateway, a tailnet peer, as feat-cmux-next's twin (cmux#82151): a packed slot's compile-check submit goes to
+    # the controller's public OIDC route, which admits only a ci-step job with a step_key, so it never got a verdict.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_COMPILE_CHECK_GATEWAY (#54437)
     permissions:
       statuses: write
     timeout-minutes: 35  # the client waits up to 600 + 1200 s plus its own slack

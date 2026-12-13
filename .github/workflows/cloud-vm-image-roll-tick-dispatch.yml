@@ -135,8 +135,11 @@ jobs:
               const { data } = await github.rest.actions.listWorkflowRuns({
                 owner, repo, workflow_id: workflow, branch: source, status: 'queued', per_page: 5,
               });
+              // GitHub can count a queued run and list none (run 49070981179, 2026-12-13 05:18Z: total_count 1, an
+              // empty page): it is still left alone, and the notice names a run only when one is listed.
               if (data.total_count > 0) {
-                core.notice(`An image roll is already queued (run ${data.workflow_runs[0].id}); nothing to start`);
+                const queued = data.workflow_runs?.[0]?.id;
+                core.notice(`An image roll is already queued (${queued ? `run ${queued}` : 'counted, not yet listed'}); nothing to start`);
                 return;
               }
               await github.rest.actions.createWorkflowDispatch({
