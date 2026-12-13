@@ -1118,7 +1118,19 @@ async function installGraduated(ctx: Ctx): Promise<void> {
   const g = readGraduated();
   if (g.apt.length + g.npm.length === 0) return;
   const closure = graduatedClosure(ctx.lock, g);
-  if (Object.keys(closure).length > 0) await installUbuntuDebs(ctx, "graduated-apt", closure, "/tmp/graduated-apt.log");
+  if (Object.keys(closure).length > 0) {
+    try {
+      await installUbuntuDebs(ctx, "graduated-apt", closure, "/tmp/graduated-apt.log");
+    } catch (error) {
+      // A base image can move a dependency ahead of the dated closure after the lock was generated. Graduated
+      // packages are usage-derived and their checks below are the contract, so resolve their current versions from
+      // the live archive instead of making every base refresh wait for a relock PR.
+      ctx.L.log(`graduated locked closure did not fit the base (${String(error)}); retrying the graduated names from apt`);
+      const live = graduatedInstallCommand(g, APT_UPDATE_COMMAND);
+      ctx.result.graduated = (await ctx.L.step(ctx.vm, "graduated-live", `rm -rf /tmp/cmux-apt-no-index; ${live}`, 540_000)).trim().split("\n").at(-1);
+      return;
+    }
+  }
   const pinned = graduatedPinnedNames(ctx.lock, g);
   ctx.result.graduated = (await ctx.L.step(ctx.vm, "graduated", graduatedInstallCommand(g, APT_UPDATE_COMMAND, pinned), 540_000)).trim().split("\n").at(-1);
 }
