@@ -579,6 +579,13 @@ pub(crate) struct Gate {
     /// because only another source's frames were coming.
     last_pass: Option<std::time::Instant>,
     last_ask: Option<std::time::Instant>,
+    /// A source whose keyframe was rejected only because a frame had passed
+    /// less than [`GATE_STUCK`] before (a keyframe as new as the newest: on
+    /// a still page the Mac's switch keyframe, or a late copy on the route
+    /// it left), and when the gate will have been quiet that long. No other
+    /// frame may come on a still page, so that source asks once more then
+    /// ([`Self::asks_again`]).
+    held: Option<(u64, std::time::Instant)>,
 }
 
 /// Tabs whose newest timestamp the gate keeps.
@@ -638,7 +645,31 @@ impl Gate {
             self.last_ask = Some(now);
             return Admit::RejectAndAsk;
         }
+        if keyframe && behind == Some(0) && !stuck {
+            self.held = self.last_pass.map(|at| (id, at + GATE_STUCK));
+        }
         Admit::Reject
+    }
+
+    /// When source `id` should look again ([`Self::asks_again`]): its
+    /// keyframe was held back for coming too soon after a pass.
+    pub(crate) fn held_until(&self, id: u64) -> Option<std::time::Instant> {
+        self.held.filter(|(held, _)| *held == id).map(|(_, at)| at)
+    }
+
+    /// Whether source `id` should ask for a keyframe now: the one it sent
+    /// was rejected right after a pass, and nothing has passed since. The
+    /// Mac sends that source's route (it moved there at that keyframe) or
+    /// does not (a late copy: its ask is then not heard, [`routes::Table::hears`]);
+    /// either way one ask, once.
+    pub(crate) fn asks_again(&mut self, id: u64, now: std::time::Instant) -> bool {
+        let Some((held, at)) = self.held else { return false };
+        if held != id || now < at {
+            return false;
+        }
+        self.held = None;
+        let quiet = self.last_pass.is_none_or(|passed| now.duration_since(passed) >= GATE_STUCK);
+        quiet && self.current != Some(id)
     }
 }
 
@@ -718,6 +749,19 @@ impl InInner {
         current.is_some_and(|current| {
             current != id && self.sources().iter().any(|s| s.id == current && s.running)
         })
+    }
+
+    /// When source `id`'s receiver should call [`Self::asks_again`].
+    pub(crate) fn held_until(&self, id: u64) -> Option<std::time::Instant> {
+        self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner).held_until(id)
+    }
+
+    /// Whether source `id` asks for a keyframe again now ([`Gate::asks_again`]).
+    pub(crate) fn asks_again(&self, id: u64) -> bool {
+        self.gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .asks_again(id, std::time::Instant::now())
     }
 
     /// The carrier of the source whose frames pass now.
@@ -1006,6 +1050,50 @@ mod tests {
         assert_eq!(gate.admit(track, false, tab, 58_241_400, ms(290)), Admit::Pass);
         // A late copy on the route it left, right after, does not take it back.
         assert_eq!(gate.admit(tunnel, true, tab, 58_241_400, ms(300)), Admit::Reject);
+    }
+
+    /// The copy that passes above has to be asked for. On a still page no
+    /// other frame comes, so the gate cannot ask at a later rejection
+    /// ([`Admit::RejectAndAsk`]): the rejected source asks, once, when the
+    /// gate has been quiet for its 250 ms. (Until 2026-12-13 the tunnel
+    /// receiver's endless PLIs did it; with those gone the Mac sent on the
+    /// session and the phone waited on the tunnel.)
+    #[test]
+    fn a_still_pages_switch_keyframe_rejected_right_after_a_pass_asks_again_once_the_gate_is_quiet() {
+        let t0 = std::time::Instant::now();
+        let ms = |n| t0 + std::time::Duration::from_millis(n);
+        let (tunnel, track) = (1, 2);
+        let tab = Some(0x7a3d_70b3);
+        let mut gate = Gate::default();
+        assert_eq!(gate.admit(tunnel, true, tab, 58_241_389, ms(100)), Admit::Pass);
+        assert_eq!(gate.held_until(track), None);
+        assert_eq!(gate.admit(track, true, tab, 58_241_389, ms(110)), Admit::Reject);
+        assert_eq!(gate.held_until(track), Some(ms(350)));
+        assert_eq!(gate.held_until(tunnel), None);
+        assert!(!gate.asks_again(track, ms(200)), "not before the gate is quiet");
+        assert!(!gate.asks_again(tunnel, ms(350)), "the source that passes does not");
+        assert!(gate.asks_again(track, ms(350)));
+        assert!(!gate.asks_again(track, ms(700)), "once");
+        assert_eq!(gate.held_until(track), None);
+        assert_eq!(gate.admit(track, true, tab, 58_241_389, ms(380)), Admit::Pass);
+    }
+
+    /// A page that paints: the tunnel's frames kept passing, so the held
+    /// keyframe was a late copy and nothing is asked.
+    #[test]
+    fn a_held_keyframe_asks_nothing_when_frames_passed_meanwhile() {
+        let t0 = std::time::Instant::now();
+        let ms = |n| t0 + std::time::Duration::from_millis(n);
+        let mut gate = Gate::default();
+        assert_eq!(gate.admit(1, true, None, 1000, ms(0)), Admit::Pass);
+        assert_eq!(gate.admit(2, true, None, 1000, ms(10)), Admit::Reject);
+        assert_eq!(gate.admit(1, false, None, 1100, ms(200)), Admit::Pass);
+        assert!(!gate.asks_again(2, ms(250)));
+        assert_eq!(gate.held_until(2), None, "forgotten, not asked later");
+        // An older keyframe, or a P frame, is not held at all.
+        assert_eq!(gate.admit(2, true, None, 900, ms(260)), Admit::Reject);
+        assert_eq!(gate.admit(2, false, None, 1100, ms(270)), Admit::Reject);
+        assert_eq!(gate.held_until(2), None);
     }
 
     #[test]

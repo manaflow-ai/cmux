@@ -457,6 +457,9 @@ pub(crate) async fn run(
     let mut core = ReceiverCore::new(config);
     let mut overflows = 0u64;
     let mut path = carrier.path_changes();
+    // A keyframe of this source the gate held back for coming right after
+    // a pass: when to ask for another ([`InInner::asks_again`]).
+    let mut held: Option<std::time::Instant> = None;
     loop {
         if let Some(rtt) = rtt.as_ref().and_then(|r| *r.borrow()) {
             core.set_rtt(u64::try_from(rtt.as_micros()).unwrap_or(u64::MAX));
@@ -478,6 +481,22 @@ pub(crate) async fn run(
                 core.request_keyframe();
             }
             () = sleep => {}
+            () = async {
+                match held {
+                    Some(at) => tokio::time::sleep_until(at.into()).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                held = None;
+                if inner.asks_again(source) {
+                    tracing::info!(
+                        source,
+                        carrier = carrier.kind().name(),
+                        "media gate: a keyframe came right after a pass and nothing passed since; asking again"
+                    );
+                    core.request_keyframe();
+                }
+            }
             changed = async {
                 match path.as_mut() {
                     Some(path) => path.changed().await.is_ok(),
@@ -501,6 +520,7 @@ pub(crate) async fn run(
                 // Another source carries the video now (the Mac moves only
                 // at a keyframe): this source's late frames do not pass.
                 if !inner.admit(source, &frame) {
+                    held = inner.held_until(source);
                     continue;
                 }
                 subscribers.retain(|tx| match tx.try_send(frame.clone()) {
