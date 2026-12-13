@@ -62,11 +62,11 @@ fn a_filled_mirror_rolls_up_its_increments_and_drops_a_second_copy() {
     assert_eq!(consolidation(&[17 * G]), Consolidate::None);
     // A few increments beside the big pack wait.
     assert_eq!(consolidation(&[17 * G, 50 * M, 8 * M, 115 * M]), Consolidate::None);
-    // gcp-codex-lane-5, 2026-11-28: 72 increments, 3.5 GiB, beside the 17 GiB pack.
+    // 2026-11-28: a 72-increment fill, 3.5 GiB, beside the 17 GiB pack.
     let mut lane5 = vec![17 * G];
     lane5.extend(std::iter::repeat_n(50 * M, 72));
     assert_eq!(consolidation(&lane5), Consolidate::Geometric);
-    // fs-agent-lane-20: the repository several times over.
+    // A repository several times over.
     assert_eq!(consolidation(&[17 * G, 17 * G, 17 * G, 16 * G]), Consolidate::Full);
     assert_eq!(consolidation(&[17 * G, 5 * G]), Consolidate::Full);
 }
@@ -180,7 +180,7 @@ fn only_a_gone_fetchs_keep_counts_as_stale() {
     assert!(!keep_is_stale(&format!("fetch-pack {} on {here}", i32::MAX), None));
 }
 
-/// fs-agent-lane-34, 2026-11-27: a fill cut after `index-pack` left a 16 GB pack under its
+/// 2026-11-27: a fill cut after `index-pack` left a 16 GB pack under its
 /// `fetch-pack` lock. The clear drops the lock and nothing else, so a repack can drop the pack.
 #[test]
 fn a_cut_fetchs_lock_goes_and_its_pack_stays() {
@@ -320,7 +320,7 @@ fn packs(dir: &Path) -> Vec<String> {
     names
 }
 
-/// gcp-agent-lane-4, 2026-11-27: a fill timed out after its fetch wrote the whole pack and
+/// 2026-11-27: a fill timed out after its fetch wrote the whole pack and
 /// before it wrote a ref, and the next fill downloaded the whole repository again.
 #[tokio::test]
 async fn a_pack_a_cut_fill_finished_is_named_so_the_next_fill_fetches_only_the_rest() {
