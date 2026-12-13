@@ -156,7 +156,7 @@ await requireBrowserLane("transcript-pinned-bottom.test.ts", async () => {
   /// the reader's place. Not the offset: rows above the view mounted after a jump are measured later,
   /// and the anchor moves the offset by their estimate error in the frame that draws them, the row
   /// staying where it was.
-  const watchRow = (page: Page) =>
+  const watchRow = (page: Page, rowSelector = TRANSCRIPT_ROW) =>
     page.evaluate((rowSelector) => {
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       const view = scroller.getBoundingClientRect();
@@ -343,8 +343,6 @@ await requireBrowserLane("transcript-pinned-bottom.test.ts", async () => {
 
       const showRaw = (rows: Row[]) =>
         page.evaluate((shown) => (window as unknown as { __showRawRows(rows: unknown): void }).__showRawRows(shown), rows);
-      const showRawSync = (rows: Row[]) =>
-        page.evaluate((shown) => (window as unknown as { __showRowsSync(rows: unknown): void }).__showRowsSync(shown), rows);
       const tailSelector = `.acpmux-row[data-row-id="${tail.id}"]`;
 
       await showRaw(opened);
