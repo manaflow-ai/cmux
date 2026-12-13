@@ -58,6 +58,7 @@ GLOBAL_INPUTS = (
     "scripts/ci/select_package_tests.py",
     "scripts/cmux-next/compile-string-catalogs.sh",
     "scripts/cmux-next/pin-cmux-tui.sh",
+    "scripts/cmux-next/cmux-tui-tree-inputs.txt",  # pin-cmux-tui.sh reads it beside itself
     "scripts/ci/verify-binary-archs.sh",
     "scripts/download-prebuilt-ghosttykit.sh",
     "scripts/install-rust-ci.sh",
