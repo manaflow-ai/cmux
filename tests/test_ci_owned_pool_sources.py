@@ -46,6 +46,8 @@ ui-proof-stale-sweep.yml and feat-cmux-next's copy stayed on cmux-linux with no 
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import functools
 import json
 import os
@@ -168,6 +170,28 @@ def already_shallow_and_partial() -> bool:
     return is_shallow() and is_partial()
 
 
+@contextlib.contextmanager
+def fetch_lock():
+    """Hold the checkout's owned-pool-sources fetch lock, one run at a time across processes and worktrees.
+
+    The workflow-twins step (WorkflowTwins) and workflow-runner-guards (this whole file, then new_red_only.sh's base
+    re-run in a worktree) run side by side in the job's one checkout. A fetch into a shallow checkout rewrites the
+    shared .git/shallow under shallow.lock, and git gives up at once when another holds it: the base re-run in
+    post-merge batch 49068474539 (12-13) fetched neither branch that way. The lock file sits in the common git dir,
+    which every worktree of the checkout shares, and the kernel drops it when its holder exits.
+    """
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    if not common:
+        yield
+        return
+    with open(Path(common) / "cmux-owned-pool-sources-fetch.lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 @functools.cache
 def fetch_tip(name: str) -> str | None:
     """origin's current tip of branch name, as a private ref; None when it cannot be fetched. Once per run.
@@ -182,7 +206,8 @@ def fetch_tip(name: str) -> str | None:
     upload-pack and died on a missing blob ("could not fetch ... from promisor remote", cmux#40871).
     """
     private = PRIVATE_REFS + name
-    git("update-ref", "-d", private)
+    # No `update-ref -d` first: a neighbour run reads this same ref, and deleting it would pull it out from under those reads.
+    # The fetch's own exit says whether the ref now names origin's tip.
     if ON_CI and already_shallow_and_partial():
         args = ("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", f"+refs/heads/{name}:{private}")
     elif ON_CI and is_shallow():
@@ -191,12 +216,12 @@ def fetch_tip(name: str) -> str | None:
         args = ("fetch", "--no-tags", "--depth=1", "origin", f"+refs/heads/{name}:{private}")
     else:
         args = ("fetch", "--no-tags", "origin", f"+refs/heads/{name}:{private}")
-    # Three tries: the checkout's .git is shared with the steps running beside this one (and new_red_only.sh's base
-    # worktree), so a fetch can lose to another's shallow or ref lock. The base re-run in post-merge batch
-    # 49068474539 (12-13) fetched neither branch, so the head's long-standing twin drift read as a new red.
+    # fetch_lock() keeps this file's own runs from racing each other. The tries are a workaround on top of it, for a
+    # fetch by some other tool in the shared checkout, which does not take that lock.
     for pause in FETCH_PAUSES:
-        done = git(*args)
-        if has_ref(private):
+        with fetch_lock():
+            done = git(*args)
+        if done.returncode == 0 and has_ref(private):
             return private
         if pause:
             time.sleep(pause)
@@ -234,9 +259,12 @@ def fetch(ref: str) -> str | None:
         if listing.returncode != 0:
             return None
         blobs = [line.split()[2] for line in listing.stdout.splitlines() if line.split()[1:2] == ["blob"]]
-        if blobs and git("-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--filter=blob:none",
-                         "--stdin", "origin", stdin="\n".join(blobs) + "\n").returncode != 0:
-            return None
+        if blobs:
+            with fetch_lock():
+                done = git("-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--filter=blob:none",
+                           "--stdin", "origin", stdin="\n".join(blobs) + "\n")
+            if done.returncode != 0:
+                return None
     return private
 
 
