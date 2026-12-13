@@ -177,11 +177,18 @@ jobs:
         env:
           ROUTING_OVERLAY_REF: ${{ steps.routing-overlay.outputs.ref }}
           FULL_OVERLAY_REF: ${{ steps.full-overlay.outputs.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          set -euo pipefail
           if [[ "$FULL_OVERLAY_REF" != "$ROUTING_OVERLAY_REF" ]]; then
             echo "::error::the full checkout did not load the ci-infra/stable commit used for test routing"
             exit 1
           fi
+          # Check that other jobs laying copied tests can exercise the changed test bytes too.
+          d="${CMUX_CI_INFRA_CACHE:-$HOME/.cache/cmux-ci-infra}/$FULL_OVERLAY_REF"
+          awk '/^tests\//' "$RUNNER_TEMP/changed-tests-paths" > "$RUNNER_TEMP/changed-tests-to-stage"
+          python3 -I "$d/scripts/ci/staged_tests.py" check --root "$d" --tree "$GITHUB_WORKSPACE" \
+            --changed-file "$RUNNER_TEMP/changed-tests-to-stage" --base HEAD^1 --pr "${PR_NUMBER:-PR}"
           python3 tests/test_ci_changed_tests_full_tree.py
 
       - name: Route every changed test file (scripts/ci/changed_test_files.py)

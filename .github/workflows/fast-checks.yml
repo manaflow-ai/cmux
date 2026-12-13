@@ -1,6 +1,6 @@
 name: Fast checks
 # A run that tests a commit names it as <owner>/<repo>@<full sha>, so a receipt reader
-# (glaeda-gh wait run|pr --sha) can match it: a dispatched run's head_sha is the
+# (cmux-gh wait run|pr --sha) can match it: a dispatched run's head_sha is the
 # dispatch ref's tip (main), never the commit it tests. Only a tested_sha the
 # "Confirm the tested commit" step proves is named; a wrong claim fails the run.
 run-name: Fast checks ${{ inputs.source_sha }}${{ inputs.tested_sha && format(' tests {0}@{1}', github.repository, inputs.tested_sha) || '' }}

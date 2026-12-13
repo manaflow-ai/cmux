@@ -49,13 +49,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' && contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event) && github.event.workflow_run.path == '.github/workflows/main-compile-probe.yml') }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: ci-compile-attribution
-      public: true
-
   analyze:
     name: Analyze
     environment:
@@ -75,7 +68,6 @@ jobs:
       state: ${{ steps.analyze.outputs.state }}
       probes: ${{ steps.analyze.outputs.probes }}
       fix: ${{ steps.analyze.outputs.fix }}
-    needs: ci-infra-overlay
     steps:
       - name: Mint the cmux-bot token
         id: cmux-bot-token
@@ -104,16 +96,9 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Analyze
         id: analyze
         env:
@@ -172,7 +157,7 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
 
       - name: Download the report
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -182,17 +167,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "needs.analyze.outputs.state == 'red'"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "needs.analyze.outputs.state == 'red'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Comment on the culprits
         if: ${{ needs.analyze.outputs.state == 'red' }}
         env:
@@ -321,17 +298,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.app-token.outputs.token != ''"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.app-token.outputs.token != ''"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Pushed and opened by the org's App so the pull request's CI runs. A
       # fix-forward merges itself when its checks pass; a revert only of a
       # confirmed culprit, and never by itself.
@@ -395,19 +364,6 @@ jobs:
           fi
           echo "$KIND pull request: $url" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.pr.outputs.fix != '' || steps.pr.outputs.revert != ''"
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "steps.pr.outputs.fix != '' || steps.pr.outputs.revert != ''"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Link the pull request from the culprit comment
         if: ${{ steps.pr.outputs.fix != '' || steps.pr.outputs.revert != '' }}
         env:
