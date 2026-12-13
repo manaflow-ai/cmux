@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49091710475",
+  "recorded_at": "2026-12-13T09:30:58Z",
+  "reason": "cmux-tui fb8ab9c43f9e changes the image's cmux-tui (pinned 80cd5699a73c)",
+  "dry_run": false,
+  "cmux_tui": "fb8ab9c43f9e0e52ec1933d98505675a2baa92f9",
+  "fixes": [
+    {
+      "sha": "04fe08e9db3c20eb4c74e31730547e0c85d54575",
+      "mergedAt": "2026-12-13T08:51:58Z",
+      "subject": "acpmux: a new watch reads only a bounded window of a long chat (duress bigchat) (#77937)"
+    },
+    {
+      "sha": "0e4a254140a8c053f7bb57106a7c324f9ecbcc2c",
+      "mergedAt": "2026-12-13T08:30:08Z",
+      "subject": "feat(next): Cmd+Ctrl+Shift+= equalizes splits, as in classic (#82045)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T09:30:58Z",
+    "snapshot_id": "sh-cb7df441312845699f98977314c64adb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49091710475): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "df5809afcbc612185f0aa57922bbda37e9cbf526",
+    "image": "cloud-native-auto-fb8ab9c4-49091710475-1",
+    "revision": "ci-49091710475-1",
+    "at": "2026-12-13T09:30:58Z"
+  },
+  "rolled_back": false
+}
