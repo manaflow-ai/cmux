@@ -285,6 +285,29 @@ fn spread_defaults_off_and_is_stored() {
 }
 
 #[test]
+fn openrouter_picker_key_is_usable_locally_and_preserves_custom_endpoints() {
+    let d = dirs();
+    let mut params = json!({
+        "kind": "direct-api-key", "families": ["openrouter"],
+        "secret": "keychain:cmux-model-key/openrouter-a1234567", "servesCloud": false
+    });
+    let mut file = routes::file_from_json(&params).unwrap();
+    apply_picker_key_defaults(&mut file);
+    let route = routes::add(Some(&d.routes), "work", &file, false).unwrap();
+    assert!(route.is_openrouter());
+    assert!(standard_key_endpoint(&route.file).is_some());
+    assert_eq!(route.file.cloud_enabled, Some(false));
+    let env = routes::env_for(&route, "openrouter", &d.home).unwrap();
+    assert!(env.set.contains_key("OPENROUTER_API_KEY"));
+
+    params["openaiBaseUrl"] = json!("https://example.org/v1");
+    let mut custom = routes::file_from_json(&params).unwrap();
+    let original = custom.clone();
+    apply_picker_key_defaults(&mut custom);
+    assert_eq!(custom, original);
+}
+
+#[test]
 fn a_key_is_added_as_a_reference_and_listed_with_its_provider() {
     let d = dirs();
     let inline = add_key(
@@ -1338,6 +1361,40 @@ fn antigravity_sign_in_lists_antigravity_not_gemini_cli() {
     // Gemini CLI alone (no Antigravity sign-in) still lists.
     assert_eq!(ids(superseded_gemini(vec![row("gemini-login")])), ["gemini-login"]);
     assert_eq!(NATIVE_SIGN_INS[0], (Agent::Antigravity, "antigravity-login", "Antigravity"));
+}
+
+#[tokio::test]
+async fn openrouter_picker_browser_sign_in_can_cancel_without_a_key() {
+    let d = dirs();
+    let mut config: config::Config =
+        serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    config.path = Some(d.home.join("config.json"));
+    config.profile_sources = ProfileSources::none();
+    config.profile_sources.cmux_json = Some(d.routes.with_file_name("cmux.json"));
+    let store = crate::store::open(&config.store, &d.home).unwrap();
+    let hub = Hub::new(config, store);
+    let challenge = handle(
+        &hub,
+        Origin::Local,
+        method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN,
+        &json!({"provider": "openrouter"}),
+    )
+    .await
+    .unwrap();
+    let url = challenge["verification_url"].as_str().unwrap();
+    assert!(url.starts_with("https://openrouter.ai/auth?"));
+    assert!(url.contains("code_challenge_method=S256"));
+    assert!(!url.contains("code_verifier"));
+    let cancelled = handle(
+        &hub,
+        Origin::Local,
+        method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL,
+        &json!({"attempt": challenge["attempt"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cancelled["status"], "cancelled");
+    assert!(routes::load(Some(&d.routes)).0.is_empty());
 }
 
 #[tokio::test]
