@@ -23,6 +23,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "../../../../test/support/domTeardown";
 import { mountedSettled } from "../../../../test/support/mountedSettled";
 import type { AcpmuxRow } from "../model";
+import { watchDockMotion } from "./listDockMotion";
 
 const VIEW = 600;
 const ROW = 50;
