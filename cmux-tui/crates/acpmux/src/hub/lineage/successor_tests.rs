@@ -17,19 +17,19 @@ fn autocompact_reads_argv_then_env() {
         Some("400000".into())
     );
     assert_eq!(autocompact(&argv(&["claude", "--autocompact=380000"]), &[]), Some("380000".into()));
-    let env = BTreeMap::from([("SR2_AUTO_COMPACT_TOKENS".to_owned(), "400000".to_owned())]);
+    let env = BTreeMap::from([("GW_AUTO_COMPACT_TOKENS".to_owned(), "400000".to_owned())]);
     assert_eq!(
         autocompact(&argv(&["claude"]), &[&env]),
-        Some("SR2_AUTO_COMPACT_TOKENS=400000".into())
+        Some("GW_AUTO_COMPACT_TOKENS=400000".into())
     );
     assert_eq!(autocompact(&argv(&["claude"]), &[]), None);
 }
 
 fn meta(options: Value) -> SessionMeta {
     serde_json::from_value(json!({
-        "schema": META_SCHEMA, "id": "p", "name": "p", "harness": "claude-sr2", "cwd": "/tmp",
+        "schema": META_SCHEMA, "id": "p", "name": "p", "harness": "claude-gw", "cwd": "/tmp",
         "status": "idle", "createdAt": 1, "updatedAt": 1, "configOptions": options,
-        "harnessArgv": ["claude"], "spawnArgv": ["sr2", "claude", "--autocompact", "400000"],
+        "harnessArgv": ["claude"], "spawnArgv": ["gw", "claude", "--autocompact", "400000"],
     }))
     .unwrap()
 }
@@ -39,7 +39,7 @@ fn harness_from_copies_ultracode_and_codex_reasoning_effort() {
     let opt = |id: &str, v: &str| json!({"id": id, "currentValue": v});
     let claude = meta(json!([opt("effort", "xhigh"), opt("ultracode", "on")]));
     assert_eq!(harness_copy(&claude).effort.as_deref(), Some("ultracode"));
-    assert_eq!(harness_copy(&claude).harness.as_deref(), Some("claude-sr2"));
+    assert_eq!(harness_copy(&claude).harness.as_deref(), Some("claude-gw"));
     let codex = meta(json!([opt("reasoning_effort", "high")]));
     assert_eq!(harness_copy(&codex).effort.as_deref(), Some("high"));
 }
@@ -47,7 +47,7 @@ fn harness_from_copies_ultracode_and_codex_reasoning_effort() {
 #[test]
 fn the_launcher_and_cap_are_what_it_last_started_with() {
     let s = shape(&meta(json!([])), &Config::default());
-    assert_eq!(s.launcher.as_deref(), Some("sr2"));
+    assert_eq!(s.launcher.as_deref(), Some("gw"));
     assert_eq!(s.autocompact.as_deref(), Some("400000"));
 }
 

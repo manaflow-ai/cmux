@@ -71,10 +71,10 @@ fn the_route_is_its_name_its_gateway_or_direct() {
     assert_eq!(route_label(&none, None, None), "Direct (Anthropic)");
     let named = found(&[], &[], Some("router.example:443"));
     assert_eq!(route_label(&named, Some("Team router"), None), "Team router (router.example:443)");
-    let sr2 = found(&[], &[], Some("sr2-gateway.tail:4016"));
+    let gw = found(&[], &[], Some("model-gateway.tail:4016"));
     assert_eq!(
-        route_label(&sr2, None, Some("http://sr2-gateway.tail:4016")),
-        "SR2 gateway (sr2-gateway.tail:4016)"
+        route_label(&gw, None, Some("http://model-gateway.tail:4016")),
+        "Team gateway (model-gateway.tail:4016)"
     );
     let sub = found(&[], &[], Some("subrouter.example"));
     assert_eq!(
@@ -99,24 +99,30 @@ fn the_route_is_its_name_its_gateway_or_direct() {
 fn a_launcher_brings_its_own_sign_in_and_route() {
     let argv = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
     assert_eq!(
-        launcher(&argv(&["/usr/local/bin/sr2", "claude"])),
-        Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
+        launcher(&argv(&["/usr/local/bin/gw", "claude"])),
+        Some(("Team gateway sign-in (gw claude)".into(), "Team gateway (gw claude)".into()))
     );
     assert_eq!(
         launcher(&argv(&["sr", "claude", "proxy"])),
-        Some(("Subrouter account pool (sr claude proxy)", "Subrouter (sr claude proxy)"))
+        Some((
+            "Subrouter account pool (sr claude proxy)".into(),
+            "Subrouter (sr claude proxy)".into()
+        ))
     );
-    // The wrapper a harness profile runs (cmux#63167): `claude-sr2` execs `sr2 claude`.
+    // The wrapper a harness profile runs (cmux#63167): `claude-gw` execs `gw claude`.
     assert_eq!(
-        launcher(&argv(&["/Users/me/.local/bin/claude-sr2"])),
-        Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
+        launcher(&argv(&["/Users/me/.local/bin/claude-gw"])),
+        Some(("Team gateway sign-in (claude-gw)".into(), "Team gateway (claude-gw)".into()))
     );
     assert_eq!(
-        launcher(&argv(&["claude-sr2-pipe"])),
-        Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
+        launcher(&argv(&["claude-gw-pipe"])),
+        Some((
+            "Team gateway sign-in (claude-gw-pipe)".into(),
+            "Team gateway (claude-gw-pipe)".into()
+        ))
     );
-    // `sr2` alone launches Claude only with `claude` after it.
-    assert_eq!(launcher(&argv(&["sr2", "health"])), None);
+    // `gw` alone launches Claude only with `claude` after it.
+    assert_eq!(launcher(&argv(&["gw", "health"])), None);
     assert_eq!(launcher(&argv(&["claude"])), None);
     assert_eq!(launcher(&argv(&["/opt/homebrew/bin/claude"])), None);
 }
@@ -150,7 +156,7 @@ fn plan_limits_apply_to_a_subscription_or_a_router_only() {
     ));
     assert!(has_plan_limits(
         "Auth token (ANTHROPIC_AUTH_TOKEN, from its profile)",
-        "SR2 gateway (sr2-gateway:4016)"
+        "Team gateway (model-gateway:4016)"
     ));
     assert!(!has_plan_limits(
         "API key (ANTHROPIC_API_KEY, from the environment)",

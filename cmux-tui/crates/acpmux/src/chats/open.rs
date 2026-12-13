@@ -48,7 +48,7 @@ pub fn store_profiles(config: &Config, homes: &HarnessHomes) -> Vec<StoreProfile
         .iter()
         .filter(|(_, profile)| profile.kind != HarnessKind::Terminal)
         .filter_map(|(name, profile)| {
-            // Any Claude Code profile (`claude-sr2`) reads Claude's store and can adopt from it.
+            // Any Claude Code profile (`claude-gw`) reads Claude's store and can adopt from it.
             let family = store_family(name, profile);
             if family != "claude" && family != "codex" && family != "opencode" {
                 return None;

@@ -5,8 +5,8 @@
 //! its own prompt cache. A Chief starts a fresh Claude Code session for every
 //! turn, so without one stable session the gateway may put the next turn on
 //! another account and the whole cached prefix is written again (Oct 18-19:
-//! 52% of claude-sr2 Chief turns rewrote 38k-83k tokens). `sr claude proxy`
-//! turned `SUBROUTER_SESSION_KEY` into `X-Subrouter-Session`; `sr2 claude`
+//! 52% of claude-gw Chief turns rewrote 38k-83k tokens). `sr claude proxy`
+//! turned `SUBROUTER_SESSION_KEY` into `X-Subrouter-Session`; `gw claude`
 //! and plain routes do not, so acpmux adds the header itself for a preset
 //! that opts in with `SUBROUTER_SESSION_HEADER=1`. A subagent (one long
 //! session, already sticky by its own session id) does not opt in, so a

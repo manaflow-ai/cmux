@@ -8,7 +8,7 @@ fn run(pairs: &[(&str, &str)], launcher: bool) -> Option<String> {
     custom_headers(|k| env.get(k).cloned(), launcher, person)
 }
 
-const GATEWAY: (&str, &str) = ("ANTHROPIC_BASE_URL", "http://sr2-gateway.tail137216.ts.net:4016");
+const GATEWAY: (&str, &str) = ("ANTHROPIC_BASE_URL", "http://model-gateway.example.net:4016");
 
 #[test]
 fn a_persons_chat_on_the_gateway_asks_for_the_reserve() {
@@ -24,18 +24,8 @@ fn a_persons_chat_on_the_gateway_asks_for_the_reserve() {
 }
 
 #[test]
-fn the_sr2_launcher_gets_it_with_no_base_url() {
+fn a_gateway_launcher_gets_it_with_no_base_url() {
     assert_eq!(run(&[(PERSON_ENV, "1")], true).as_deref(), Some("X-Subrouter-Priority: person"));
-    assert!(is_sr2_launcher("sr2"));
-    assert!(is_sr2_launcher("/Users/leoli/bin/sr2"));
-    assert!(!is_sr2_launcher("claude"));
-    assert!(!is_sr2_launcher("/usr/local/bin/sr2-helper"));
-    // The app's default chat profile: argv ~/.local/bin/claude-sr2, profile
-    // claude-sr2 or claude-sr2-pipe, family derived as plain `claude`.
-    assert!(is_sr2_launcher("/Users/leoli/.local/bin/claude-sr2"));
-    assert!(is_sr2_launcher("claude-sr2-pipe"));
-    assert!(!is_sr2_launcher("claude"));
-    assert!(!is_sr2_launcher("claude-sr2x"));
 }
 
 #[test]
@@ -51,8 +41,7 @@ fn a_lane_never_carries_it() {
 }
 
 // Until 2026-11-24 this pass dropped the line subrouter_priority had just
-// set, so on sr2 a coordinator ran as a lane and its /compact got the
-// pool's 503.
+// set, so a coordinator ran as a lane and its /compact was refused.
 #[test]
 fn acpmuxs_own_class_survives_on_the_gateway() {
     let env = |value: &'static str, headers: &'static str| {

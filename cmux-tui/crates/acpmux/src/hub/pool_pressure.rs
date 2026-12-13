@@ -1,18 +1,17 @@
-//! Part of `Hub`; see `hub/mod.rs`. The sr2 gateway's model-pool pressure, as the fleet reads it
-//! (RFD cmuxterm-hq#24665 sections 3.2 and 3.6): a new Claude session started while Claude is
-//! short is warned and pointed at Codex, and an idle background lane sleeps sooner while the pool
-//! sheds. Nothing is refused for it, and a live conversation never changes harness.
+//! Part of `Hub`; see `hub/mod.rs`. A model gateway's capacity pressure (`model_gateway.rs`), as
+//! the fleet reads it (RFD cmuxterm-hq#24665 sections 3.2 and 3.6): a new Claude session started
+//! while Claude is short is warned and pointed at Codex, and an idle background lane sleeps sooner
+//! while the gateway sheds. Nothing is refused for it, and a live conversation never changes
+//! harness.
 //!
-//! On 2026-11-24 the sr2 pool's Codex had about 30 idle accounts all day while Claude had 0 to 2,
-//! and Claude sessions met 529s and "no non-exhausted claude accounts" 503s. Leo: "fix 529s
-//! properly with better designs".
+//! On 2026-11-24 a gateway's Codex had room all day while its Claude had almost none, and Claude
+//! sessions met 529s and 503s. Leo: "fix 529s properly with better designs".
 //!
-//! The verdict is leo-workspace `tools/sr2_pool.py` `pressure()`, which that tool writes into its
-//! cache of the gateway's `/_subrouter/health` (`SR2_POOL_CACHE`, else
-//! `~/.cache/sr2-pool/health.json`) each time lane placement or the elastic fleet reads it:
-//! `{"level": "ok"|"tight"|"shed", "why", "codex_room"}`. acpmux reads that file, never the
-//! gateway, and needs no credential. A file older than [`STALE`] or without a verdict means
-//! no pressure: everything behaves as before.
+//! The verdict is the deployment's pool tool's, written into a cache file the deployment names
+//! (`Gateway::pool_cache`, or the env in `Gateway::pool_cache_env`) each time lane placement or
+//! the elastic fleet reads it: `{"level": "ok"|"tight"|"shed", "why", "codex_room"}`. acpmux reads
+//! that file, never the gateway, and needs no credential. No file, a file older than [`STALE`] or
+//! one without a verdict means no pressure: everything behaves as before.
 //!
 //! - Admission (`admission.rs`): a Claude-family create while the level is tight or shed starts
 //!   as asked, with a warning (`poolPressure` in `_meta.acpmux.admission`) that suggests
@@ -34,7 +33,7 @@ use super::*;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// A verdict older than this is no verdict (sr2_pool's own `STALE`).
+/// A verdict older than this is no verdict (the pool tool's own `STALE`).
 const STALE: Duration = Duration::from_secs(600);
 /// How long a read of the cache file is kept: the idle pass asks on every wake.
 const KEEP: Duration = Duration::from_secs(20);
@@ -51,13 +50,13 @@ pub(crate) enum Level {
 pub(crate) struct Pressure {
     pub level: Level,
     pub why: String,
-    /// Codex is healthy enough to take new work (sr2_pool `codex_healthy`).
+    /// Codex is healthy enough to take new work (the pool tool's `codex_healthy`).
     pub codex_room: bool,
     /// Codex's `usable/total`, when known.
     pub codex: Option<String>,
 }
 
-/// The verdict in an sr2_pool cache document read at `now` (Unix seconds); None when there is
+/// The verdict in a pool cache document read at `now` (Unix seconds); None when there is
 /// none, it is `ok`, or the document is older than [`STALE`].
 pub(crate) fn parse(doc: &Value, now: f64) -> Option<Pressure> {
     let at = doc.get("at").and_then(Value::as_f64)?;
@@ -72,20 +71,15 @@ pub(crate) fn parse(doc: &Value, now: f64) -> Option<Pressure> {
     };
     Some(Pressure {
         level,
-        why: p.get("why").and_then(Value::as_str).unwrap_or("the sr2 pool is short").to_owned(),
+        why: p.get("why").and_then(Value::as_str).unwrap_or("the model gateway is short").to_owned(),
         codex_room: p.get("codex_room").and_then(Value::as_bool) == Some(true),
         codex: p.get("codex").and_then(Value::as_str).map(str::to_owned),
     })
 }
 
-/// Where sr2_pool keeps its cache.
+/// Where the deployment's pool tool keeps its cache (`Gateway::pool_cache`); none named, none.
 fn cache_path() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("SR2_POOL_CACHE").filter(|p| !p.is_empty()) {
-        return Some(PathBuf::from(p));
-    }
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(|h| PathBuf::from(h).join(".cache/sr2-pool/health.json"))
+    crate::model_gateway::get().pool_cache_path()
 }
 
 /// The verdict in the file at `path` now.
@@ -115,7 +109,7 @@ pub(crate) fn current() -> Option<Pressure> {
     fresh
 }
 
-/// Whether harness family `family` draws on the sr2 pool's Claude accounts.
+/// Whether harness family `family` draws on the gateway's Claude capacity.
 pub(crate) fn is_claude(family: &str) -> bool {
     family.trim().to_ascii_lowercase().starts_with("claude")
 }
@@ -135,7 +129,7 @@ pub(crate) fn warning(p: &Pressure) -> String {
         String::new()
     };
     format!(
-        "the sr2 model pool's Claude is {state} ({}); started on Claude as asked, and its turns may wait or meet 529s.{next}",
+        "the model gateway's Claude is {state} ({}); started on Claude as asked, and its turns may wait or meet 529s.{next}",
         p.why
     )
 }

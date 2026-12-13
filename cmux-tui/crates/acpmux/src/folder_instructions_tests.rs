@@ -160,13 +160,13 @@ fn a_huge_file_is_read_only_up_to_the_cap() {
 fn a_claude_code_profile_of_its_own_family_reads_claude_md() {
     let mut cfg = crate::config::Config::default();
     cfg.harnesses.insert(
-        "claude-sr2".into(),
+        "claude-gw".into(),
         serde_json::from_value(serde_json::json!({
-            "kind": "claude-stdio", "argv": ["sr2"], "family": "claude-sr2",
+            "kind": "claude-stdio", "argv": ["gw"], "family": "claude-gw",
         }))
         .unwrap(),
     );
-    let family = crate::context_inventory::family_for_folder(&cfg, "claude-sr2");
+    let family = crate::context_inventory::family_for_folder(&cfg, "claude-gw");
     assert_eq!(family, "claude");
     let dir = folder(&[("CLAUDE.md", "c"), ("AGENTS.md", "a")]);
     assert!(part(&family, dir.path()).is_none());

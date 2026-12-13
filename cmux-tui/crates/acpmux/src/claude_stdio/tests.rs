@@ -833,7 +833,7 @@ fn the_translator_starts_in_the_mode_the_process_runs_in() {
 
 /// A chat nothing chose a mode for (a pooled spare, a fresh cold start) on a profile that passes
 /// `--dangerously-skip-permissions` starts in Bypass permissions: acpmux sets no start mode over
-/// that pin, and spawned with `--permission-mode auto` a `claude-sr2` chat ran in Auto while the
+/// that pin, and spawned with `--permission-mode auto` a `claude-gw` chat ran in Auto while the
 /// composer named Bypass permissions. Any other profile starts in Claude Code's own Auto, and a
 /// `--permission-mode` the argv pins still wins.
 #[test]
@@ -841,7 +841,7 @@ fn an_unchosen_mode_is_the_profiles_skip_flag_else_claude_codes_own() {
     let profile = |argv: Value| -> crate::config::HarnessProfile {
         serde_json::from_value(json!({"kind": "claude-stdio", "argv": argv})).unwrap()
     };
-    let skips = profile(json!(["claude-sr2", "--dangerously-skip-permissions"]));
+    let skips = profile(json!(["claude-gw", "--dangerously-skip-permissions"]));
     assert_eq!(unchosen_mode(&skips), "bypassPermissions");
     let plan = spawn_plan(&skips, None, false, Some("fresh"), None, unchosen_mode(&skips), None);
     let at = plan.args.iter().position(|a| a == "--permission-mode").expect("a mode");
