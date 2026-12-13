@@ -38,6 +38,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: app-store-shelf-cargo-seed
