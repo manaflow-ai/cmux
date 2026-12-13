@@ -8,7 +8,8 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import type { BlockKind } from "./browser/transcript-block-lines.harness";
-import { WINDOW_CHUNK } from "../src/agent-session/acpmux/conversation/lineWindow";
+import { OUTPUT_BOX_LINES } from "../src/agent-session/acpmux/conversation/blockPartsModel";
+import { WINDOW_CHUNK, WINDOW_OVERSCAN } from "../src/agent-session/acpmux/conversation/lineWindow";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
@@ -141,6 +142,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
     });
 
   const measure = process.env.BLOCK_LINES_MEASURE === "1";
+  const maxMounted = (1 + 2 * WINDOW_OVERSCAN) * OUTPUT_BOX_LINES + 2 * WINDOW_CHUNK;
   for (const kind of ["shell", "output", "read"] as const) {
     test(`${kind}: the same lines at 1,000 and 10,000, and nothing moves while its box scrolls`, async () => {
       const seen: { lines: number; nodes: number }[] = [];
@@ -158,12 +160,12 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
             );
           expect(scrolled.drift).toBe(0);
           expect(scrolled.jumps).toBe(0);
-          expect(scrolled.mounted).toBeLessThanOrEqual(5 * WINDOW_CHUNK);
+          expect(scrolled.mounted).toBeLessThanOrEqual(maxMounted);
         } finally {
           await page.close();
         }
       }
-      expect(seen[0]!.lines).toBeLessThanOrEqual(5 * WINDOW_CHUNK);
+      expect(seen[0]!.lines).toBeLessThanOrEqual(maxMounted);
       expect(Math.abs(seen[1]!.nodes - seen[0]!.nodes)).toBeLessThanOrEqual(seen[0]!.nodes * 0.1);
     });
   }
@@ -225,7 +227,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
       // The finished output's 2,000-line tail (toolOutputModel.ts), every line of it.
       expect(numbers).toEqual(Array.from({ length: 2_000 }, (_, index) => 8_000 + index));
       expect(during).toBe(2_001);
-      expect(after).toBeLessThanOrEqual(5 * WINDOW_CHUNK);
+      expect(after).toBeLessThanOrEqual(maxMounted);
     } finally {
       await page.close();
     }
