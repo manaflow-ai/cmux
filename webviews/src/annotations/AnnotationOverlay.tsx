@@ -710,7 +710,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const [value, setValue] = useState(annotation.annotation ?? "");
   const [commandHeld, setCommandHeld] = useState(false);
   const [lines, setLines] = useState(1);
-  const multiline = lines > 1;
+  const visibleLines = Math.min(lines, EDITOR_MAX_LINES);
+  const scrollable = lines > EDITOR_MAX_LINES;
   const field = useRef<HTMLTextAreaElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   // The words as typed, for handlers bound before the next draw.
@@ -731,7 +732,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   }, []);
   const filesRow = files.length > 0 || reading > 0 || note !== undefined ? EDITOR_FILES : 0;
   const footer = (mode === "edit" ? EDITOR_FOOTER : 0) + filesRow;
-  const height = EDITOR_COLLAPSED + (Math.min(lines, EDITOR_MAX_LINES) - 1) * EDITOR_LINE + footer;
+  const height = EDITOR_COLLAPSED + (visibleLines - 1) * EDITOR_LINE + footer;
   // Files picked, pasted or dropped on the editor go on this comment, never the composer's prompt.
   const attach = (list: File[]) => {
     if (!store.attach || !list.length) return;
@@ -856,17 +857,37 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   }, [focusTick]);
 
   // The lines the words take at the field's width: measured wrapped at no height, before the paint.
+  // Re-measure when theme/UI scale changes as well as when text changes, so a larger text size cannot
+  // leave a stale one-line card clipping a multiline value.
   useLayoutEffect(() => {
     const node = field.current;
     if (!node) return;
-    const { whiteSpace, height: shown } = node.style;
-    node.style.whiteSpace = "pre-wrap";
-    node.style.height = "0px";
-    const taken = node.scrollHeight;
-    node.style.whiteSpace = whiteSpace;
-    node.style.height = shown;
-    setLines(Math.max(1, Math.round(taken / EDITOR_LINE)));
-  }, [value]);
+    const measure = () => {
+      const { height: shown } = node.style;
+      const scrollTop = node.scrollTop;
+      const linePx = Number.parseFloat(doc.defaultView?.getComputedStyle?.(node).lineHeight ?? "") || EDITOR_LINE;
+      node.style.height = "0px";
+      const taken = node.scrollHeight;
+      node.style.height = shown;
+      const next = Math.max(1, Math.round(taken / linePx));
+      node.scrollTop = next > EDITOR_MAX_LINES ? scrollTop : 0;
+      setLines((current) => (current === next ? current : next));
+    };
+    measure();
+    const view = doc.defaultView;
+    view?.addEventListener("resize", measure);
+    const root = doc.documentElement;
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : undefined;
+    observer?.observe(node);
+    observer?.observe(root);
+    const mutations = new MutationObserver(measure);
+    mutations.observe(root, { attributes: true, attributeFilter: ["class", "style"] });
+    return () => {
+      view?.removeEventListener("resize", measure);
+      observer?.disconnect();
+      mutations.disconnect();
+    };
+  }, [value, doc]);
 
   // Escape anywhere (no menu or dialog open) acts as it does in the field; a press outside keeps or
   // drops a new annotation by where it lands, and closes an opened one.
@@ -915,146 +936,155 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   // "introduce send button to individual annotations (keep save there too)").
   const canSend = Boolean(store.send);
   const sending = commandHeld && canSend;
+  const anchorTop = below ? top : top + height;
   return (
-    <Surface
-      role="card"
-      ref={frame}
-      className={`cv-annotation-editor${origin ? " cv-annotation-editor--anchored" : ""}`}
-      data-mode={mode}
-      data-attaches={attaches ? "" : undefined}
+    <div
+      className={`cv-annotation-editor-anchor${origin ? " cv-annotation-editor-anchor--anchored" : ""}`}
+      data-side={below ? "below" : "above"}
       style={{
         left: left - (origin?.x ?? 0),
-        top: top - (origin?.y ?? 0),
+        top: anchorTop - (origin?.y ?? 0),
         width: EDITOR_WIDTH,
-        height,
         visibility: hidden ? "hidden" : undefined,
       }}
-      // The entrance plays once: marked done, a shake after it never plays it again.
-      onAnimationEnd={(event) => {
-        if (event.animationName === "cv-annotation-editor-enter") event.currentTarget.setAttribute("data-entered", "");
-        if (event.animationName === "cv-annotation-shake") event.currentTarget.removeAttribute("data-shake");
-      }}
     >
-      <div className="cv-annotation-editor__body" style={{ height: height - footer }}>
-        {attaches ? (
-          <input
-            ref={chooser}
-            type="file"
-            multiple
-            hidden
-            aria-hidden="true"
-            tabIndex={-1}
-            onChange={(event) => {
-              const picked = Array.from(event.currentTarget.files ?? []);
-              event.currentTarget.value = "";
-              attach(picked);
-              focusField();
-            }}
-          />
-        ) : null}
-        <textarea
-          ref={field}
-          className="cv-annotation-editor__field"
-          data-multiline={multiline ? "" : undefined}
-          data-mode={mode}
-          value={value}
-          rows={1}
-          aria-label={labels.note}
-          placeholder={labels.placeholder}
-          onChange={(event) => {
-            valueRef.current = event.target.value;
-            setValue(event.target.value);
-          }}
-          onBlur={() => setCommandHeld(false)}
-          onPaste={(event) => {
-            // A pasted file or picture goes on the comment; pasted words stay the field's.
-            const pasted = Array.from(event.clipboardData?.files ?? []);
-            if (!attaches || !pasted.length) return;
-            event.preventDefault();
-            event.stopPropagation();
-            attach(pasted);
-          }}
-          onKeyUp={(event) => setCommandHeld(isMac ? event.metaKey : event.ctrlKey)}
-          onKeyDown={(event) => {
-            setCommandHeld(isMac ? event.metaKey : event.ctrlKey);
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              if ((isMac ? event.metaKey : event.ctrlKey) && canSend) sendNow();
-              else save();
-            }
-          }}
-        />
-        {mode === "create" && attaches ? (
-          <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} />
-        ) : null}
-        {mode === "create" ? (
-          <Button
-            bare
-            className="cv-annotation-editor__submit"
-            data-ready={value.trim() || files.length ? "" : undefined}
-            aria-label={sending ? labels.send : labels.comment}
-            title={canSend ? `${labels.add} ⏎  ·  ${labels.send} ${modifier}⏎` : `${labels.add} ⏎`}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => (sending ? sendNow() : save())}
-          >
-            {sending ? <ArrowUpIcon /> : <Icon name="action.confirm" size={16} />}
-          </Button>
-        ) : null}
-      </div>
-      {filesRow ? (
-        <AttachmentRow
-          files={files}
-          reading={reading}
-          note={note}
-          remove={(id) => store.detach?.(annotation.id, id)}
-          removeLabel={labels.removeAttachment}
-        />
-      ) : null}
-      {mode === "edit" ? (
-        <div className="cv-annotation-editor__footer" data-sends={canSend ? "" : undefined}>
-          <Button
-            bare
-            className="cv-annotation-editor__delete"
-            aria-label={labels.delete}
-            title={labels.delete}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={discard}
-          >
-            <Icon name="action.delete" size={16} />
-          </Button>
-          {attaches ? <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} /> : null}
-          <span className="cv-annotation-editor__spacer" />
-          <Button
-            bare
-            className="cv-annotation-editor__cancel"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={close}
-          >
-            {labels.cancel}
-          </Button>
-          <Button
-            bare
-            className="cv-annotation-editor__save"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={save}
-          >
-            {labels.save}
-          </Button>
-          {canSend ? (
+      <Surface
+        role="card"
+        ref={frame}
+        className="cv-annotation-editor"
+        data-mode={mode}
+        data-attaches={attaches ? "" : undefined}
+        style={{ "--cv-annotation-rows": visibleLines, "--cv-annotation-footer": `${footer}px` } as CSSProperties}
+        // The entrance plays once: marked done, a shake after it never plays it again.
+        onAnimationEnd={(event) => {
+          if (event.animationName === "cv-annotation-editor-enter")
+            event.currentTarget.setAttribute("data-entered", "");
+          if (event.animationName === "cv-annotation-shake") event.currentTarget.removeAttribute("data-shake");
+        }}
+      >
+        <div className="cv-annotation-editor__body">
+          {attaches ? (
+            <input
+              ref={chooser}
+              type="file"
+              multiple
+              hidden
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(event) => {
+                const picked = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = "";
+                attach(picked);
+                focusField();
+              }}
+            />
+          ) : null}
+          <div className="cv-annotation-editor__clip">
+            <textarea
+              ref={field}
+              className="cv-annotation-editor__field"
+              data-scrollable={scrollable ? "" : undefined}
+              data-mode={mode}
+              value={value}
+              rows={1}
+              aria-label={labels.note}
+              placeholder={labels.placeholder}
+              onChange={(event) => {
+                valueRef.current = event.target.value;
+                setValue(event.target.value);
+              }}
+              onBlur={() => setCommandHeld(false)}
+              onPaste={(event) => {
+                // A pasted file or picture goes on the comment; pasted words stay the field's.
+                const pasted = Array.from(event.clipboardData?.files ?? []);
+                if (!attaches || !pasted.length) return;
+                event.preventDefault();
+                event.stopPropagation();
+                attach(pasted);
+              }}
+              onKeyUp={(event) => setCommandHeld(isMac ? event.metaKey : event.ctrlKey)}
+              onKeyDown={(event) => {
+                setCommandHeld(isMac ? event.metaKey : event.ctrlKey);
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  if ((isMac ? event.metaKey : event.ctrlKey) && canSend) sendNow();
+                  else save();
+                }
+              }}
+            />
+          </div>
+          {mode === "create" && attaches ? (
+            <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} />
+          ) : null}
+          {mode === "create" ? (
             <Button
               bare
-              className="cv-annotation-editor__send"
-              title={`${labels.send} ${modifier}⏎`}
+              className="cv-annotation-editor__submit"
+              data-ready={value.trim() || files.length ? "" : undefined}
+              aria-label={sending ? labels.send : labels.comment}
+              title={canSend ? `${labels.add} ⏎  ·  ${labels.send} ${modifier}⏎` : `${labels.add} ⏎`}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={sendNow}
+              onClick={() => (sending ? sendNow() : save())}
             >
-              {labels.send}
+              {sending ? <ArrowUpIcon /> : <Icon name="action.confirm" size={16} />}
             </Button>
           ) : null}
         </div>
-      ) : null}
-    </Surface>
+        {filesRow ? (
+          <AttachmentRow
+            files={files}
+            reading={reading}
+            note={note}
+            remove={(id) => store.detach?.(annotation.id, id)}
+            removeLabel={labels.removeAttachment}
+          />
+        ) : null}
+        {mode === "edit" ? (
+          <div className="cv-annotation-editor__footer" data-sends={canSend ? "" : undefined}>
+            <Button
+              bare
+              className="cv-annotation-editor__delete"
+              aria-label={labels.delete}
+              title={labels.delete}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={discard}
+            >
+              <Icon name="action.delete" size={16} />
+            </Button>
+            {attaches ? <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} /> : null}
+            <span className="cv-annotation-editor__spacer" />
+            <Button
+              bare
+              className="cv-annotation-editor__cancel"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={close}
+            >
+              {labels.cancel}
+            </Button>
+            <Button
+              bare
+              className="cv-annotation-editor__save"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={save}
+            >
+              {labels.save}
+            </Button>
+            {canSend ? (
+              <Button
+                bare
+                className="cv-annotation-editor__send"
+                title={`${labels.send} ${modifier}⏎`}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={sendNow}
+              >
+                {labels.send}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </Surface>
+    </div>
   );
 }
 
