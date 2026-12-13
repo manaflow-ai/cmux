@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49109260323",
+  "recorded_at": "2026-12-13T12:38:56Z",
+  "reason": "cmux-tui 0cdad217cfb4 changes the image's cmux-tui (pinned 660c2d07568c)",
+  "dry_run": false,
+  "cmux_tui": "0cdad217cfb419d4fcc1fe5748684c77ef013c2d",
+  "fixes": [
+    {
+      "sha": "efe3e4281a2167a0c3be80fd682a08a607c9785a",
+      "mergedAt": "2026-12-13T04:02:43-08:00",
+      "subject": "cmux-wg: the phone link's lane ports are link ports (#81887)"
+    },
+    {
+      "sha": "295f8e628864ac4123b8c0894b1f80e0f7a9e008",
+      "mergedAt": "2026-12-13T04:00:33-08:00",
+      "subject": "acpmux tests: send_across_restart fixtures answer a send's fan-out note (#82193)"
+    },
+    {
+      "sha": "61bfba3bf9d60c8fa2420a1c012b81f97cc54d9e",
+      "mergedAt": "2026-12-13T03:54:57-08:00",
+      "subject": "cmux-wg hold tests: dial a port with the 60 s user timeout (7420 is a link port since #70609) (#82261)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T12:38:56Z",
+    "snapshot_id": "sh-ccb69f5c44a649d4bc2ec94c27d4ddb9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49109260323): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "025d143314c13df5d83c64aee0437879396887a7",
+    "image": "cloud-native-auto-0cdad217-49109260323-1",
+    "revision": "ci-49109260323-1",
+    "at": "2026-12-13T12:38:56Z"
+  },
+  "rolled_back": false
+}
