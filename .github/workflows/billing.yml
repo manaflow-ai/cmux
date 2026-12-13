@@ -620,14 +620,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh
-
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.IOS == 'true'"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+
       # The same watchdog and executed-test check as test-ios.yml's package
       # steps: a hang names the stuck test, and zero executed tests fails.
       - name: Billing package tests
@@ -650,7 +650,7 @@ jobs:
             echo "::group::swift test $package"
             python3 scripts/ci/hung_test_watchdog.py --silence-seconds 180 \
               --label "$name" --log "$log_path" -- swift test --package-path "$package"
-            ./scripts/ci/require_selected_test_execution.sh "$log_path" "$name"
+            bash scripts/ci/require_selected_test_execution.sh "$log_path" "$name"
             echo "::endgroup::"
           done
           if [[ "$found" -eq 0 ]]; then
@@ -789,7 +789,7 @@ jobs:
               ;;
           esac
           cd "$GITHUB_WORKSPACE"
-          ./scripts/ci/require_selected_test_execution.sh "$log_path" BillingStoreKitTests
+          bash scripts/ci/require_selected_test_execution.sh "$log_path" BillingStoreKitTests
 
       # The count a flake hunt reports, also after a red iteration.
       - name: StoreKit test case count

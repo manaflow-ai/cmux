@@ -203,6 +203,21 @@ def wait_exit(pid, timeout_s):
 
 # ---------------------------------------------------------------- stage attribution
 
+def descendants(procs, root_pid):
+    """root_pid and the processes under it, by ppid through procs."""
+    parents = dict((r["pid"], r["ppid"]) for r in procs)
+
+    def under(pid):
+        for _ in range(64):
+            if pid == root_pid:
+                return True
+            pid = parents.get(pid)
+            if pid is None:
+                return False
+        return False
+    return [r for r in procs if under(r["pid"])]
+
+
 def classify(procs):
     """(class, start, end) spans: compile, link and sign processes of a build."""
     by_pid = {}
@@ -1073,7 +1088,17 @@ class Loop:
                 self.finish_launch("old", old_p, old_out)  # the instance round 1 quits: its own launch is not a round
             else:
                 self.close_round(pending, self.finish_launch(pending["label"], old_p, old_out))
-            procs = self.watch.between(r0, r1)
+            # Only reload.sh's own tree: a compile anywhere else on the Mac (another build, a leftover swift-frontend)
+            # counted as this round's compile and, first in sweep's order, hid its link and sign. Step 36e026a1's r1 and
+            # r3 logged 163 s and 81 s of compile with no link or sign: 316 and 3 swift-frontends with no owner under
+            # reload.sh, while the build log held its usual 97 tasks (3 SwiftCompile CmuxNextApp).
+            seen = self.watch.between(r0, r1)
+            procs = descendants(seen, reload_pid)
+            mine = set((r["pid"], r["start"]) for r in procs)
+            stray = [r for r in seen if (r["pid"], r["start"]) not in mine]
+            if stray:
+                log(label, "outside reload.sh (not in its stages)", dict((c, round(v)) for c, v in
+                                                                         sweep(classify(stray), r0, r1).items()))
             signs = [e for c, _, e in classify(procs) if c == "sign" and e <= old_exit]
             span = quit_span(procs, reload_pid, old_exit, max(signs) if signs else r0 + 2000)
             if span is None:
@@ -1409,6 +1434,8 @@ def self_test():
     assert quit_span(procs, 10, 78, 45) == (50, 78)
     assert quit_span(procs, 10, 78, 60) is None
     assert classify(procs) == [("sign", 31, 45)]
+    stray = [{"pid": 90, "ppid": 1, "path": "/x/swift-frontend", "name": "swift-frontend", "start": 0, "end": 100}]
+    assert classify(descendants(procs + stray, 10)) == [("sign", 31, 45)]
     got = uncovered_by_process(procs, [("sign", 31, 45)], 0, 100, 10)
     assert got == {"python3": 55.0, "(none)": 31.0}, got
     procs[1]["argv"] = ["/usr/bin/python3", "-I", "/r/scripts/ci/nightly_version.py", "next-base"]
