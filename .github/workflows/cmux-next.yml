@@ -1470,6 +1470,11 @@ jobs:
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - &make-ci-stable-scripts-ci-rfd-0284-runnable
+        name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Give the deferred same-tree tiers a run that fills them
         env:
           GH_TOKEN: ${{ github.token }}
