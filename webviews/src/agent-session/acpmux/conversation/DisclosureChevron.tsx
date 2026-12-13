@@ -1,7 +1,8 @@
 // Message, thought and inner tool rows draw their disclosure chevron after the visible label words.
 // A top-level tool row instead places the same glyph at the row edge, after its status and duration
 // metadata. Both use the shared disclosure gap and glyph tokens in conversation.css; the browser
-// geometry tests measure the two row grammars separately.
+// geometry tests measure the two row grammars separately. This carries Leo's 2026-11-25 decision:
+// "chevron spacing bad".
 import { ChevronRight } from "./icons";
 
 export function DisclosureChevron({
