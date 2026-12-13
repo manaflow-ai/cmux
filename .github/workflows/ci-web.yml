@@ -2900,7 +2900,7 @@ jobs:
           # cold runner (cmux#65070, job 141117153828: 0 of 34 replayed, cancelled with no verdict). A smaller runner
           # runs them at its share (CMUX_WEB_TEST_SIZED_FOR_VCPU).
           CMUX_WEB_TEST_JOBS: "8"
-          CMUX_WEB_TEST_DEV_JOBS: "4"
+          CMUX_WEB_TEST_DEV_JOBS: ${{ github.base_ref == 'feat-cmux-next' && '6' || '4' }}
           CMUX_WEB_TEST_SIZED_FOR_VCPU: "16"
           CMUX_WEB_TEST_RETRIES: "0"
         run: |
