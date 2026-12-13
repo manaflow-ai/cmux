@@ -215,6 +215,8 @@ ROUTING_POLICY_PATHS = frozenset({
     ".github/workflows/ci.yml",
     ".github/workflows/ci-guards.yml",
     "scripts/ci/detect_ci_change_areas.py",
+    "scripts/ci/ci_source_refs.py",
+    "scripts/ci/ci_package_closure.py",
     "scripts/ci/detect_linux_guard_changes.py",
     "scripts/ci/workflow_guard_groups.py",
     "scripts/ci/workload_entrypoints.py",

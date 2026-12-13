@@ -6,6 +6,7 @@ The helper walk (ci_helper_areas in detect_ci_change_areas.py) read that as nami
 could not place a Swift file, and answered every area for scripts/ci/owned_build_state.py, which reaches
 sim.py (cmux tests/test_ci_change_areas.py, test_repository_helpers_route_by_where_they_run, 2026-12-12).
 """
+import ast  # the walk's parser, now in ci_source_refs.py; patched on the stdlib module
 import pathlib
 import subprocess
 import sys
@@ -234,16 +235,16 @@ class DottedNames(unittest.TestCase):
         text = "import subprocess\nimport sim\nRUN = 'scripts/nightly-sim/sim.py'\n"
         module._parsed_python.cache_clear()
         module._python_file_can_run.cache_clear()
-        real = module.ast.parse
+        real = ast.parse
         calls = []
-        module.ast.parse = lambda source, *a, **k: (calls.append(1), real(source, *a, **k))[1]
+        ast.parse = lambda source, *a, **k: (calls.append(1), real(source, *a, **k))[1]
         try:
             self.assertIs(module._python_names(text, "sim"), True)
             self.assertEqual(module._python_file_can_run(text), (True, False))
             self.assertIs(module._python_imports_or_names_file(text, "sim", {".py"}, {"nightly-sim"}), True)
             self.assertFalse(module._sys_path_only_outside_the_repository(text))
         finally:
-            module.ast.parse = real
+            ast.parse = real
         self.assertEqual(len(calls), 1)
 
     def test_the_router_lists_paths_it_routes_and_runs_none(self):

@@ -135,16 +135,21 @@ def run_misses(doc: dict, wf: str) -> list[str]:
     return out
 
 
+PRODUCER = WORKFLOWS / "ci-infra-overlay.yml"
+
+
 class ChangedTestsLayCopiedTests(unittest.TestCase):
+    @unittest.skipUnless(PRODUCER.is_file(), "artifact producer retired (RFD 0284)")
     def test_the_overlay_uploads_the_copied_tests_with_the_scripts(self) -> None:
-        doc = load(WORKFLOWS / "ci-infra-overlay.yml")
+        doc = load(PRODUCER)
         self.assertEqual(overlay_misses(doc), [])
         public = doc["jobs"]["fetch-public"]
         fetch = next(s for s in public["steps"] if s.get("id") == "fetch")
         self.assertIn(" /tests/ ", fetch["run"], "fetch-public's sparse checkout leaves out ci-infra/stable's tests/")
 
+    @unittest.skipUnless(PRODUCER.is_file(), "artifact producer retired (RFD 0284)")
     def test_the_overlay_keeps_a_commit_test_cmux_infra_staged(self) -> None:
-        self.assertEqual(keep_misses(load(WORKFLOWS / "ci-infra-overlay.yml")), [])
+        self.assertEqual(keep_misses(load(PRODUCER)), [])
 
     def test_every_attempt_lays_ci_stable(self) -> None:
         misses = []

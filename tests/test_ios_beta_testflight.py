@@ -57,11 +57,13 @@ def is_mint(step: dict) -> bool:
 # tests/test_supplychain_security.py, which wants every dispatchable job holding a credential in an environment).
 # ci-routing-agent has no protection rules, no reviewers and no secrets, so it gates nothing and adds nothing: the
 # guard still runs at once and still holds no secret but the read-only mint. Any other environment fails.
-ROUTING_ONLY = "${{ !contains(fromJSON('[\"pull_request\",\"merge_group\"]'), github.event_name) && 'ci-routing-agent' || '' }}"
+# cmux#76071 cuts the dead merge_group trigger (RFD 0217 R27), so the list may or may not still name it.
+ROUTING_ONLY = tuple("${{ !contains(fromJSON('[" + events + "]'), github.event_name) && 'ci-routing-agent' || '' }}"
+                     for events in ('"pull_request","merge_group"', '"pull_request"'))
 
 
 def holds_only_the_routing_environment(job: dict) -> bool:
-    return "environment" not in job or job["environment"] == ROUTING_ONLY
+    return "environment" not in job or job["environment"] in ROUTING_ONLY
 
 
 def steps_text(job: dict) -> str:
@@ -133,7 +135,7 @@ class Workflows(unittest.TestCase):
                 if "environment" not in job:
                     self.assertFalse(secret_steps, f"{path.name}:{name} reads a secret outside an environment")
                     continue
-                if not secret_steps and job["environment"] == ROUTING_ONLY:
+                if not secret_steps and job["environment"] in ROUTING_ONLY:
                     # Only the read-only mint (its permissions are all read: the quota test below), in an
                     # environment that holds nothing: no secret to order the people check before.
                     mints = [step for step in steps if is_mint(step)]
