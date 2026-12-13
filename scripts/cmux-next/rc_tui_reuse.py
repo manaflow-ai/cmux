@@ -447,14 +447,30 @@ def detect_supplement_r2(
     sha: str,
 ) -> dict[str, str]:
     with tempfile.TemporaryDirectory() as tmp:
-        dest = Path(tmp) / "manifest.json"
-        rc = _r2_download(uploader, endpoint_url, bucket, f"cmux-tui/{sha}/manifest.json", dest)
-        if rc == 22:
+        manifests: dict[str, dict[str, Any]] = {}
+        for prefix in ("cmux-tui", "cmux-relay", "chatmux-relay"):
+            dest = Path(tmp) / f"{prefix}-manifest.json"
+            rc = _r2_download(uploader, endpoint_url, bucket, f"{prefix}/{sha}/manifest.json", dest)
+            if rc == 22:
+                return {"supplement": "false", "manifest_name": "manifest.json"}
+            if rc != 0:
+                raise RuntimeError(f"could not check {prefix}/{sha}/manifest.json on R2 (exit {rc})")
+            try:
+                data = json.loads(dest.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(f"could not parse {prefix}/{sha}/manifest.json on R2") from exc
+            if not isinstance(data, dict):
+                raise RuntimeError(f"{prefix}/{sha}/manifest.json on R2 is not a JSON object")
+            manifests[prefix] = data
+
+        if not all(_manifest_has_tui_target(manifests["cmux-tui"], target) for target in BASE_TARGETS):
             return {"supplement": "false", "manifest_name": "manifest.json"}
-        if rc != 0:
-            raise RuntimeError(f"could not check cmux-tui/{sha}/manifest.json on R2 (exit {rc})")
-        data = json.loads(dest.read_text(encoding="utf-8"))
-        bins = data.get("binaries") if isinstance(data, dict) else None
+        if not all(_manifest_has_relay_target(manifests["cmux-relay"], target) for target in BASE_TARGETS):
+            return {"supplement": "false", "manifest_name": "manifest.json"}
+        if not all(_manifest_has_chatmux_target(manifests["chatmux-relay"], target) for target in BASE_TARGETS):
+            return {"supplement": "false", "manifest_name": "manifest.json"}
+
+        bins = manifests["cmux-tui"].get("binaries")
         if isinstance(bins, dict) and _is_hex64(bins.get("cmux-tui-x86_64-apple-darwin")):
             return {"supplement": "false", "manifest_name": "manifest.json"}
         return {"supplement": "true", "manifest_name": "manifest-universal.json"}

@@ -224,6 +224,22 @@ sys.exit(2)
             )
             self.assertEqual(det, {"supplement": "true", "manifest_name": "manifest-universal.json"})
 
+            # A cancelled publisher may leave only cmux-tui/ written. Do not
+            # enter supplement mode until all three reusable prefixes exist.
+            partial_bucket = tmp / "partial-r2"
+            partial_uploader = self._make_fake_uploader(tmp / "partial", partial_bucket)
+            partial_manifest = partial_bucket / f"cmux-tui/{base_commit}/manifest.json"
+            partial_manifest.parent.mkdir(parents=True, exist_ok=True)
+            cmux_tui_manifest_url = f"https://files.cmux.com/cmux-tui/{base_commit}/manifest.json"
+            partial_manifest.write_text(json.dumps(manifests[cmux_tui_manifest_url]), encoding="utf-8")
+            det = rc_tui_reuse.detect_supplement_r2(
+                uploader=partial_uploader,
+                endpoint_url="https://r2.invalid",
+                bucket="cmux-binaries",
+                sha=base_commit,
+            )
+            self.assertEqual(det, {"supplement": "false", "manifest_name": "manifest.json"})
+
             # Pre-populate freshly built x86_64 binary in assets/cmux-tui and ensure fetch_reused keeps it.
             assets = tmp / "assets"
             (assets / "cmux-tui").mkdir(parents=True)
