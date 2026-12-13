@@ -911,9 +911,19 @@ def test_workflow_runs_the_guard_from_main_and_gates_the_move() -> None:
     assert "&& 'release-surface-ack' || ''" in WORKFLOW
     assert "requested.startsWith('dry-run:')" in decide_script
     assert "ref: ${{ github.sha }}" in WORKFLOW
-    # promote-nightly-next moves a "needs-ack" decision like a "promote" one (scripts/ci/promote-nightly-next.mjs, #25995).
-    assert ("if: (steps.decide.outputs.action == 'promote' || steps.decide.outputs.action == 'needs-ack') && "
-            "steps.decide.outputs.dry_run != 'true'") in WORKFLOW
+    # promote-nightly-next moves a "needs-ack" decision like a "promote" one (scripts/ci/promote-nightly-next.mjs, #25995):
+    # the release App mint and the move both run on it, and never on a dry run. Read parsed, so a YAML anchor
+    # on the condition (&promote-or-ack-if) does not hide it.
+    import yaml
+
+    promote_steps = yaml.safe_load(WORKFLOW)["jobs"]["promote-nightly-next"]["steps"]
+    promote_or_ack = ("(steps.decide.outputs.action == 'promote' || steps.decide.outputs.action == 'needs-ack') && "
+                      "steps.decide.outputs.dry_run != 'true'")
+    mint = [step for step in promote_steps if step.get("id") == "app-token"]
+    move = [step for step in promote_steps if "promote-move.cjs" in str((step.get("with") or {}).get("script", ""))]
+    assert len(mint) == 1 and len(move) == 1, (mint, move)
+    assert mint[0]["if"] == promote_or_ack and move[0]["if"] == promote_or_ack, (mint[0].get("if"), move[0].get("if"))
+    required_script("promote-move.cjs")
     # The acked mover is retired (`if: false`): the first job moves a needs-ack decision itself (#25995).
     assert "promote-nightly-next-acked:" in WORKFLOW and "\n    if: false\n" in WORKFLOW
     assert "group: nightly-next-promote-ack-${{ github.run_id }}" in WORKFLOW
