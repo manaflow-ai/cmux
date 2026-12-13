@@ -1479,6 +1479,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - &make-ci-stable-scripts-ci-rfd-0284-runnable
+        name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Give the deferred same-tree tiers a run that fills them
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1830,6 +1835,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       # Why: note-133
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -2437,6 +2443,7 @@ jobs:
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       # Why: note-173
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -2731,6 +2738,7 @@ jobs:
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       # Why: note-34
       - name: Compile-check CmuxNext on the build fleet
         id: check
@@ -2796,6 +2804,7 @@ jobs:
           permission-organization-self-hosted-runners: read
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - name: Place the app compile on an idle gateway runner
         id: place
         continue-on-error: true
@@ -2838,6 +2847,7 @@ jobs:
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       # Why: note-181
       - name: Compile-check the app at the pull request's head on the build fleet
         id: check
@@ -2915,6 +2925,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
 
@@ -2978,6 +2989,7 @@ jobs:
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       # Why: note-560
       - name: Read the build fleet's fast tier verdict
         id: read
@@ -3020,6 +3032,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - run: scripts/ci/reset-stale-submodules.sh
       - continue-on-error: true
         timeout-minutes: 3
@@ -3379,14 +3392,12 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "startsWith(runner.name, 'fsr-')"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
       - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "startsWith(runner.name, 'fsr-')"
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
@@ -3808,6 +3819,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - run: scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
@@ -3928,6 +3940,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       # Why: note-221
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -4367,6 +4380,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - run: scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
@@ -4469,6 +4483,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       # Why: note-250
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -4980,6 +4995,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with: *generated-files-linux-checkout
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - name: Swift 6.2 toolchain
         run: bash scripts/ci/ensure-swift.sh
       - name: Trust workspace
@@ -5150,6 +5166,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       # Why: note-269
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -5538,6 +5555,7 @@ jobs:
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       # Why: note-281
       - name: Run the fast fleet compile check
         id: compile
@@ -5617,6 +5635,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - run: scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
@@ -5717,6 +5736,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       # Why: note-288
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -5906,6 +5926,7 @@ jobs:
           fetch-depth: 1
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       # Why: note-293
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -5974,6 +5995,7 @@ jobs:
           permission-organization-self-hosted-runners: read
           permission-actions: read
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - name: Place the DEV compile on the nearest cache
         id: place
         continue-on-error: true
@@ -6048,6 +6070,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - run: scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
@@ -6152,6 +6175,7 @@ jobs:
           submodules: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       # Why: note-304
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -6700,6 +6724,7 @@ jobs:
           permission-actions: read
           permission-checks: read
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - name: Post the same-tree status
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6739,6 +6764,7 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-cmux-bot-same-tree-status-token-with
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - name: Post the same-tree status
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6805,6 +6831,7 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-owned-pool-read-token-with
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - name: Place the compile
         id: place
         env:
@@ -6860,6 +6887,7 @@ jobs:
           persist-credentials: false
           submodules: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
       - name: Select Xcode
@@ -7264,6 +7292,7 @@ jobs:
           permission-pull-requests: read
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - name: Comment on the pull requests in the failing range
         env:
           GH_TOKEN: ${{ github.token }}
@@ -7305,6 +7334,7 @@ jobs:
         with: *mint-the-cmux-bot-read-token-with-2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - name: Find the one merge to revert
         id: find
         env:
@@ -7389,6 +7419,7 @@ jobs:
           permission-statuses: write
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - name: Wait for the fleet Release compile and publish cmux-next/compile
         id: wait
         timeout-minutes: 56
@@ -7452,6 +7483,7 @@ jobs:
         with: *mint-the-cmux-bot-status-token-with
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-ci-stable-scripts-ci-rfd-0284-runnable
       - name: Publish the fallback's verdict as cmux-next/compile
         timeout-minutes: 56
         env:
