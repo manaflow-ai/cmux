@@ -453,12 +453,21 @@ gate_pending() { # MESSAGE FIX
   fi
   gate_waiting_since=''
   waited_seconds=$(( $(date +%s) - full_wait_since ))
+  # 2026-12-13: cmuxterm-hq#56754 refused after 37 s of --wait 2400 "(after waiting 2400s)": the
+  # waiter had ended early (on a failed check) and the final pass named a check still running.
+  # A wait that ended before --wait says how long it ran and why, not that --wait ran out.
+  # Within 2 s of --wait it ran out (the waiter's own --timeout exit), whatever it exited.
+  if [ -n "$waiter_rc" ] && [ "$waiter_rc" -ne 0 ] && [ $(( waited_seconds + 2 )) -lt "$full_wait" ]; then
+    gate_checked="the wait ended after ${waited_seconds}s of --wait ${full_wait}s with ${1#not green: }"
+    refuse "$1 (the wait ended after ${waited_seconds}s of --wait ${full_wait}s: the waiter exited $waiter_rc)" "$2"
+  fi
   gate_checked="--wait ${full_wait}s ran out with ${1#not green: }"
   refuse "$1 (after waiting ${full_wait}s, --wait)" "$2"
 }
 full_wait_since=$(date +%s)
 full_gate_pending=''
 full_gate_final=0
+waiter_rc=''
 full_wait=$wait_seconds
 
 graphql_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
@@ -1495,7 +1504,8 @@ else
     if [ -n "$waiter" ] && [ "$full_left" -gt 0 ]; then
       printf 'note: waiting (up to %ss in all) for %s\n' "$full_wait" "${full_gate_pending#not green: }" >&2
       gate_waiting_since=$full_wait_since
-      "$waiter" wait pr "$repo#$num" --until landable --sha "$sha" --timeout "$full_left" >&2 || true
+      waiter_rc=0
+      "$waiter" wait pr "$repo#$num" --until landable --sha "$sha" --timeout "$full_left" >&2 || waiter_rc=$?
       gate_waiting_since=''
       if merged_at_pinned_head; then
         end_already_merged 'during the full gate wait'
