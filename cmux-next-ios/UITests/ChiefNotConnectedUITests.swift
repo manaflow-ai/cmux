@@ -9,7 +9,7 @@ import XCTest
 /// - The phone keeps none of it: the conversation's place says "Not Connected to <Mac>" in the
 ///   system's content-unavailable look, where the first-load spinner used to turn without end
 ///   (`chief-not-connected`, `chief-not-connected-unnamed`). It stays clear of the header and the
-///   message box with the keyboard up, scrolls at the largest text size, and the header's
+///   message box with the keyboard up, keeps both lines at the largest text size, and the header's
 ///   "Connecting…" line stays off while it shows.
 ///
 /// Mock data; each state is attached as a screenshot.
@@ -84,32 +84,28 @@ final class ChiefNotConnectedUITests: XCTestCase {
         attach(app, "chief-not-connected-unnamed")
     }
 
-    /// The largest accessibility text size: the title stays inside the screen's sides and over the
-    /// message box, and the line under it is reached by scrolling the state (the system's
-    /// content-unavailable view scrolls what does not fit).
+    /// The largest accessibility text size: the title and the line under it both show, inside the
+    /// screen's sides and over the message box. (The system's view drops the line when the two do
+    /// not fit, so the state's text stops growing at the first accessibility size.)
     @MainActor
-    func testLargestTextStaysOnTheScreen() {
+    func testLargestTextKeepsBothLines() {
         let app = launch("chief-not-connected", extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         defer { app.terminate() }
         let title = app.staticTexts[Self.title].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 30), "the not-connected title\n\(app.debugDescription)")
         pause(1)
         attach(app, "chief-not-connected-largest-text")
+        let line = app.staticTexts[Self.message].firstMatch
+        XCTAssertTrue(line.exists, "the line under the title\n\(app.debugDescription)")
         let screen = app.windows.firstMatch.frame
         let field = app.textViews["conversation.composer.text"].firstMatch
-        XCTAssertGreaterThanOrEqual(title.frame.minX, screen.minX, "the title inside the leading edge: \(title.frame)")
-        XCTAssertLessThanOrEqual(title.frame.maxX, screen.maxX, "the title inside the trailing edge: \(title.frame)")
-        let state = app.descendants(matching: .any)["conversation.unavailable"].firstMatch
-        XCTAssertLessThanOrEqual(state.frame.maxY, field.frame.minY + 1, "the state ends over the message box: \(state.frame), box \(field.frame)")
-        let line = app.staticTexts[Self.message].firstMatch
-        if !line.exists || line.frame.maxY > state.frame.maxY {
-            state.swipeUp()
-            pause(1)
-            attach(app, "chief-not-connected-largest-text-scrolled")
+        let header = app.buttons["conversation.header.name"].firstMatch
+        for (name, frame) in [("title", title.frame), ("line", line.frame)] {
+            XCTAssertGreaterThanOrEqual(frame.minX, screen.minX, "\(name) inside the leading edge: \(frame)")
+            XCTAssertLessThanOrEqual(frame.maxX, screen.maxX, "\(name) inside the trailing edge: \(frame)")
+            XCTAssertGreaterThanOrEqual(frame.minY, header.frame.maxY, "\(name) under the header: \(frame), header \(header.frame)")
+            XCTAssertLessThanOrEqual(frame.maxY, field.frame.minY, "\(name) over the message box: \(frame), box \(field.frame)")
         }
-        XCTAssertTrue(line.exists, "the line under the title, after scrolling to it\n\(app.debugDescription)")
-        XCTAssertGreaterThanOrEqual(line.frame.minX, screen.minX, "the line inside the leading edge: \(line.frame)")
-        XCTAssertLessThanOrEqual(line.frame.maxX, screen.maxX, "the line inside the trailing edge: \(line.frame)")
     }
 
     /// The phone keeps the conversation's newest messages: they show with no Mac connected, and

@@ -1038,9 +1038,11 @@ public final class LiveCoordinator {
                                       linked: linked)
         // The focused Mac's session exists before the focus moves to it.
         if let next { _ = session(for: next) }
+        let focus = focusedMacID, home = chiefHomeID
         setFocus(next?.id)
         // A pick that left the focus where it was (the picked Mac already had it) still moves Chief.
-        chiefFollowsFocus()
+        // Nothing else here touches Chief: with the same Mac as before, its link's serving opens it.
+        if focusedMacID == focus, chiefHome() != home { chiefFollowsFocus() }
         applyLinks()
     }
 

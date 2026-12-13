@@ -21,6 +21,12 @@ extension ConversationViewController {
         }
         let shown = UIContentUnavailableView(configuration: configuration)
         shown.accessibilityIdentifier = "conversation.unavailable"
+        // The system's view leaves out the line under the title when the two do not fit, and it
+        // does not scroll: at the largest accessibility sizes only the title was left (the title
+        // alone took 199 pt of the 541 between the header and the message box, iPhone 17 Pro).
+        // Its text grows as far as the first accessibility size, where both still fit; VoiceOver
+        // and the title's own words are unaffected.
+        shown.maximumContentSizeCategory = .accessibilityMedium
         // Over the transcript and its spinner, under the header, the composer and what they present.
         view.insertSubview(shown, belowSubview: header)
         unavailableView = shown
