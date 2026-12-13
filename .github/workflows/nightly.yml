@@ -315,7 +315,13 @@ jobs:
         env:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
         # Why: docs/ci/nightly-workflow-notes/2026-12-13-overlay-step-finds-its-script.md
-        run: s=scripts/ci/nightly-steps/use-local-cmux-infra.sh; [ -f "$s" ] || s=$(find . -maxdepth 4 -path "*/$s" -print -quit); if [ -n "$s" ]; then bash -e "$s"; else echo "cmux-infra local overlay, no copy of use-local-cmux-infra.sh in this job, in-tree scripts/ci"; fi
+        run: |
+          case "$GITHUB_JOB:$GITHUB_REF" in
+            runner-preflight:*) [ "$GITHUB_REPOSITORY" = manaflow-ai/cmux ] || exit 0 ;;
+            pick-nightly-build-runner:refs/heads/nightly-next|pick-nightly-build-runner:refs/heads/rc/*) cd .publish-tooling ;;
+            pick-nightly-build-runner:*) exit 0 ;; # no checkout on this ref
+          esac
+          bash -e scripts/ci/nightly-steps/use-local-cmux-infra.sh
 
       - name: Every routing label has an online runner
         id: census
