@@ -42,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
+import gh_expressions  # noqa: E402
 # The one sanctioned runs-on variable: the Linux overflow switch tail (`|| [vars.CI_GATE_LINUX ||]
 # vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`, cmux#75392, cmux#75445). It names a hosted overflow label, never a mini.
 from test_ci_linux_runs_on_no_variable import OVERFLOW_SWITCH as LINUX_OVERFLOW_SWITCH  # noqa: E402
@@ -1805,6 +1806,10 @@ def can_run_on_owned_runner(job: dict) -> bool:
     return False
 
 
+# A side checkout of the base's pool-token helper (tests/test_ci_infra_overlay_steps.py keeps the same set).
+AUXILIARY_CHECKOUTS = {".ci-pool-mint"}
+
+
 class ReusedWorkspaceSubmodules(unittest.TestCase):
     """A reused mini workspace keeps the previous job's submodule checkouts.
 
@@ -1825,6 +1830,14 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                      or step.get("uses") == "./.github/actions/ci-infra-lay")
                 and (step.get("with") or {}).get("path") == "scripts/ci")
 
+    def is_side_checkout(self, step: dict) -> bool:
+        """A sparse checkout of a few files into its own directory (the CI pool mint's .ci-pool-mint, #81195) is a
+        separate repository: it never moves the workspace's superproject or its submodules, so no reset follows it."""
+        with_ = step.get("with") or {}
+        path = str(with_.get("path") or "").strip().strip("/")
+        return (path not in ("", ".") and bool(str(with_.get("sparse-checkout") or "").strip())
+                and "submodules" not in with_)
+
     def on_failed_checkout(self, step: dict) -> bool:
         """A step of the failed checkout's retry: its condition is the failure, or the failure and more
         (#58337: release-compile re-borrows the host's git mirror on a glaeda runner before the retry)."""
@@ -1843,9 +1856,14 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                     continue
                 if str(step.get("with", {}).get("submodules", False)).lower() in ("true", "recursive"):
                     continue
+                # The CI pool token helper (cmux#81195) is a sparse checkout of three scripts into its own directory,
+                # not the workspace root: it holds no submodule, so no reset follows it
+                # (tests/test_ci_infra_overlay_steps.py AUXILIARY_CHECKOUTS).
+                if str((step.get("with") or {}).get("path", "")).rstrip("/") in AUXILIARY_CHECKOUTS:
+                    continue
                 # A failed checkout's retry pair (tests/test_cmux_next_checkout_retry.py)
                 # sits between the checkout and the reset, which follows either way.
-                if self.on_failed_checkout(step):
+                if self.on_failed_checkout(step) or self.is_side_checkout(step):
                     continue
                 checked.append(job_id)
                 with self.subTest(job=job_id):
@@ -3175,7 +3193,9 @@ FAST_TIER_REPORT_CLAUSE = (
     "&& needs.fast-tier-mac-fleet.outputs.verdict != 'queued' || "
     "contains(fromJSON('[\"success\",\"failure\",\"cancelled\"]'), needs.fast-tier-fleet.result) "
     "&& needs.fast-tier-fleet.outputs.verdict != 'queued' && needs.fast-tier-fleet.outputs.verdict != 'unavailable') "
-    "&& 'cmux-linux' || "
+    # cmux#80765 rung this report-only Linux arm: attempt 1 stays on cmux-linux, a re-run spills to Namespace
+    # (cmux#80361). The fast tier holds no secret off main, so the spill is allowed (tests/test_ci_owned_linux_spill.py).
+    "&& (github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-4x16') || "
     "(needs.fast-tier-mac-fleet.outputs.verdict || needs.fast-tier-fleet.outputs.verdict) == 'queued' && vars.CI_PR_POOL_OWNED == '1' && format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) || "
     "(needs.fast-tier-mac-fleet.outputs.verdict || needs.fast-tier-fleet.outputs.verdict) == 'queued' && "
     "(vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || "
@@ -4857,7 +4877,7 @@ esac
                 fake = root / "python3"
                 fake.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$ARGS_FILE"\n')
                 fake.chmod(0o755)
-                script = re.sub(r"\$\{\{.*?\}\}", tmp, step["run"])
+                script = gh_expressions.EXPRESSION.sub(tmp, step["run"])
                 env = git_fixture_env.fixture_env({"PATH": tmp, "RUNNER_TEMP": tmp,
                       "ARGS_FILE": str(root / "args"), "FFI_REPIN": repin})
                 # The fleet's Linux check can execute the same script with the pinned Bash 3.2 build.
