@@ -16,8 +16,10 @@ import Testing
 @Suite(.serialized) @MainActor struct ChiefOutboxKeptPictureTests {
     private let folder = FileManager.default.temporaryDirectory.appending(path: "chief-unsent-kept-\(UUID().uuidString)")
 
-    private func backend(_ daemon: FakeDaemon, kept: ChiefAttachmentBytes, scope: String) async throws -> ChiefDaemonBackend {
-        let link = MockMacLink { _, request in daemon.respond(request) }
+    /// A session reads Chief's engine as soon as it has the Mac's backend: ``ScriptedChiefMac``
+    /// answers that, and its ``FakeDaemon`` everything else.
+    private func backend(_ mac: ScriptedChiefMac, kept: ChiefAttachmentBytes, scope: String) async throws -> ChiefDaemonBackend {
+        let link = MockMacLink { _, request in mac.respond(request) }
         let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
         return ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief", keptBytes: kept, keptScope: scope)
     }
@@ -55,13 +57,14 @@ import Testing
         // The app is opened again and the link comes back: the outbox sends it over the real backend.
         let kept = UnsentStore(directory: folder)
         kept.activate(account: "acct_1")
-        let daemon = FakeDaemon()
+        let mac = ScriptedChiefMac([(true, ScriptedChiefMac.report)])
+        let daemon = mac.daemon
         let second = ChiefSession(backend: ChiefOfflineBackend(), unsent: kept)
         second.macID = "mac-studio"
         second.macName = "Studio"
         second.use(ChiefOfflineBackend())
         #expect(second.store.messages.last { $0.text == "the chart" }?.attachments.first?.localData == tinyPNG)
-        let live = try await backend(daemon, kept: disk.launch(), scope: scope)
+        let live = try await backend(mac, kept: disk.launch(), scope: scope)
         second.use(live)
         // The fake Mac's own records are read only once the send is over: it writes them on the
         // link's thread, and the session's row is what says the Mac answered.
@@ -79,7 +82,7 @@ import Testing
         second.store.stop()
 
         // The next launch draws it from disk, on the page itself.
-        let later = try await backend(daemon, kept: disk.launch(), scope: scope)
+        let later = try await backend(mac, kept: disk.launch(), scope: scope)
         var events = later.events().makeAsyncIterator()
         _ = await events.next()
         let page = try await later.newestPage(limit: ChiefDaemonBackend.newestPageSize)
