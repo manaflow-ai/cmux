@@ -20,12 +20,7 @@ import { userMessage } from "../../shared/userMessage";
 import { useSettingsState, useStore } from "../context";
 import { planName } from "../harnesses";
 import { Icon } from "../icons";
-import {
-  SETTINGS_SENTENCES,
-  type HarnessesRun,
-  type ModelsState,
-  type ProviderAccount,
-} from "../ops";
+import { SETTINGS_SENTENCES, type HarnessesRun, type ModelsState, type ProviderAccount } from "../ops";
 import { MAC_GOOGLE_SIGN_IN_HARNESS, providerById } from "../providerCatalog";
 import { t } from "../strings";
 import { ChatGPTBrowserForm, ChatGPTDeviceForm } from "./ChatGPTDevicePanel";
@@ -306,6 +301,7 @@ export function ModelProviderStack({
       </div>
 
       <div className="models-stack-children">
+        {/* visible-only-ok: one provider's sign-ins and keys, each added by hand (a handful), not a data feed. */}
         {stack.items.map((item, idx) => {
           if (item.kind === "connection") {
             const connection = item.connection;
