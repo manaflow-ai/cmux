@@ -115,10 +115,10 @@ pub(super) fn file_uri_path(uri: &str) -> Option<String> {
     let bytes = path.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
-    while at < bytes.len() {
+    while let Some(&byte) = bytes.get(at) {
         let hex = |byte: u8| char::from(byte).to_digit(16).and_then(|d| u8::try_from(d).ok());
         match (
-            bytes[at],
+            byte,
             bytes.get(at + 1).copied().and_then(hex),
             bytes.get(at + 2).copied().and_then(hex),
         ) {
