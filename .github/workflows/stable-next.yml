@@ -339,9 +339,10 @@ jobs:
             .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: ./.github/actions/ci-infra-lay
+        if: "${{ !cancelled() }}"
+        uses: ./.stable-tooling/.github/actions/ci-infra-lay
         with:
-          path: ".stable-tooling/scripts/ci"
+          path: scripts/ci
       - name: Crash-class concurrency rules
         run: scripts/ci/crash-class-gate.sh
       - name: Crash-class rule tests

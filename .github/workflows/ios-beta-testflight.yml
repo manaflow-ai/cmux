@@ -274,6 +274,7 @@ jobs:
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Pick an idle Xcode 27 fleet Mac, else the signer's Mac
+        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         id: pick
         continue-on-error: true
         timeout-minutes: 8

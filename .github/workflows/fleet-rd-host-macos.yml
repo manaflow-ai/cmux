@@ -135,6 +135,7 @@ jobs:
       # script's summary table, whatever the exit. Anything else (pending past the wait, no record, the controller
       # down or not yet deployed, a fleet fault, setup) is no verdict: a warning, and this check stays green.
       - name: Read cmux-rd-host's macOS fmt, clippy and tests from the fleet
+        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         env:
           REF: ${{ github.sha }}
           SINCE: ${{ needs.coalesce.outputs.base }}

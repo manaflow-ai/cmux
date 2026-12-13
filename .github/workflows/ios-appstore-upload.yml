@@ -199,7 +199,6 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.decide.outputs.upload == 'true' && github.event_name == 'schedule' && steps.decide.outputs.last_upload_sha != ''"
         timeout-minutes: 5
         if: "(steps.decide.outputs.upload == 'true' && github.event_name == 'schedule' && steps.decide.outputs.last_upload_sha != '') && (steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

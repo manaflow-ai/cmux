@@ -413,6 +413,7 @@ jobs:
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Write the note
+        if: "(steps.checkout-first.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         timeout-minutes: 10
         continue-on-error: true
         env:
