@@ -523,6 +523,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.pick.outputs.steps != ''"
         continue-on-error: true
+        timeout-minutes: 1
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
