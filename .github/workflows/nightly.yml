@@ -489,6 +489,7 @@ jobs:
       - *ci-infra-scripts-local
       - &bring-mirror-checkout-action
         name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
         # Why: 2026-12-13-decide-l491.md
         id: mirror-action
         continue-on-error: true
