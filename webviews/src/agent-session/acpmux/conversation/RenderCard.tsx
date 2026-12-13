@@ -24,22 +24,21 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const t = useT();
   const open = useContext(ArtifactContext);
   const { sessionId, onAction } = useContext(RenderActionContext);
-  const contentKey = call.path ? `path:${call.path}` : call.html;
-  const runKey = renderRunKey(sessionId, contentKey);
+  const runKey = call.path ? undefined : renderRunKey(sessionId, call.html);
   const endpoint = renderFrameURL();
   const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
   const effectiveHtml = call.html || loadedHtml || "";
   const { frame, height } = useRenderFrame(effectiveHtml, onAction ? { onAction } : undefined);
   const [expanded, setExpanded] = useState(false);
-  const [running, setRunning] = useState(() => ranRenders.has(runKey));
+  const [running, setRunning] = useState(() => runKey !== undefined && ranRenders.has(runKey));
   const [left, setLeft] = useState(false);
   const loads = useRef(0);
   useEffect(() => {
-    setRunning(ranRenders.has(runKey));
+    setRunning(runKey !== undefined && ranRenders.has(runKey));
     setLoadedHtml(call.html ? call.html : undefined);
     setLeft(false);
     loads.current = 0;
-  }, [runKey, call.html]);
+  }, [runKey, call.html, call.path]);
   useEffect(() => {
     if (!running || effectiveHtml || !call.path) return;
     let cancelled = false;
@@ -64,7 +63,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
     });
   };
   const run = () => {
-    rememberRanRender(runKey);
+    if (runKey !== undefined) rememberRanRender(runKey);
     loads.current = 0;
     setLeft(false);
     setRunning(true);
@@ -92,7 +91,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
               aria-label={t("render.run")}
               onClick={run}
             >
-              <PlayTriangle size={10} />
+              <PlayTriangle size={12} />
               <span className="cv-fit-label">{t("render.run")}</span>
             </button>
           )}

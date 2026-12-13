@@ -38,6 +38,19 @@ describe("gallery render-card CLI and HTML assembler", () => {
     expect(opts.variant).toBe("footer-open");
   });
 
+  test("setup data is restricted to still previews, never included in an interactive card", () => {
+    const args = ["agent-pane.streaming-thought/gemini", "--setup", "my-look"];
+    expect(() => parseRenderCardArgs(args)).toThrow(/requires --snapshot/);
+    expect(() => parseRenderCardArgs(["agent-pane.streaming-thought", "--setup", "--snapshot"])).toThrow(/directory/);
+    expect(parseRenderCardArgs([...args, "--snapshot"])).toMatchObject({
+      bare: true,
+      snapshot: true,
+      setup: "my-look",
+      variant: "gemini",
+      maxBytes: DEFAULT_MAX_HTML_BYTES,
+    });
+  });
+
   test("parseRenderCardArgs rejects invalid scheme or missing entry", () => {
     expect(() => parseRenderCardArgs([])).toThrow(/Missing gallery entry/);
     expect(() => parseRenderCardArgs(["pages.changelog.go-back", "--scheme", "sepia"])).toThrow(/--scheme/);

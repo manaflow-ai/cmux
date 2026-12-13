@@ -37,7 +37,7 @@ pub(super) fn descriptor() -> Value {
             "additionalProperties": false,
             "properties": {
                 "html": {"type": "string", "minLength": 1, "description": "Inline self-contained HTML, at most 1 MiB of UTF-8. Omit when passing path."},
-                "path": {"type": "string", "minLength": 1, "description": "Path to a local self-contained .html/.htm file (at most 1 MiB of UTF-8), absolute or relative to this chat's folder. Omit when passing html."},
+                "path": {"type": "string", "minLength": 1, "description": "Path to a local self-contained .html/.htm file (at most 1 MiB of UTF-8), absolute or relative to this chat's folder. File previews wait for Run. Omit when passing html."},
                 "title": {"type": "string", "maxLength": MAX_TITLE_CHARS},
                 "id": {"type": "string", "description": "The id an earlier render in this session returned: this page replaces it, drawn at this call. After the cmux server restarts (a resumed chat) an earlier id is refused; leave id out then."}
             }
@@ -152,10 +152,12 @@ pub(super) fn receipt(
         renders.insert(own.clone());
         own
     });
-    let message = if updated.is_some() {
-        "The cmux chat shows this page inline in your reply, running, in place of the page with this id; the earlier page stays a previous version in the side panel."
+    let message = if resolved_path.is_some() {
+        "The file preview waits for Run in the chat. Pass this id to render to update the preview."
+    } else if updated.is_some() {
+        "This page replaces the page with this id in the chat; the earlier page stays a previous version in the side panel."
     } else {
-        "The cmux chat shows this page inline in your reply, running. Pass this id to render to update the page in place."
+        "The cmux chat shows this page in your reply. Pass this id to render to update the page in place."
     };
     let mut receipt = Map::new();
     receipt.insert("rendered".into(), json!(true));
@@ -228,6 +230,7 @@ mod tests {
         assert_eq!(out["rendered"], true);
         assert_eq!(out["bytes"], page.len());
         assert_eq!(out["path"], path_str);
+        assert!(out["message"].as_str().is_some_and(|message| message.contains("waits for Run")));
         assert!(out.get("html").is_none(), "receipt must not echo HTML back into model context");
         let card_id = out["id"].as_str().unwrap().to_owned();
 
@@ -243,6 +246,7 @@ mod tests {
         .unwrap();
         assert_eq!(updated["updated"], true);
         assert_eq!(updated["id"], card_id);
+        assert_eq!(updated["message"], out["message"]);
 
         // shown() preserves path metadata for code_mode transcript replay
         let meta = shown(&args(json!({"path": path_str, "title": "Live Card"}))).unwrap();

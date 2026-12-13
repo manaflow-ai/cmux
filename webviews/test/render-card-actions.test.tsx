@@ -535,7 +535,7 @@ test("file-backed renders wait for Run and load the selected file instead of sta
     return { html: "<p>File preview</p>" };
   });
   try {
-    for (const path of ["/tmp/first.html", "/tmp/second.html"]) {
+    for (const path of ["/tmp/first.html", "/tmp/second.html", "/tmp/first.html"]) {
       const tool =
         path === "/tmp/first.html"
           ? { title: "mcp__cmux__render", inputSummary: JSON.stringify({ path }) }

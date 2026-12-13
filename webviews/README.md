@@ -20,6 +20,16 @@ React Compiler is enabled in `vite.config.ts` with the React 19 runtime target. 
 ./scripts/check-webviews-react-compiler.mjs
 ```
 
+## Inline gallery previews
+
+From `webviews/` on a browser-enabled Linux worker, capture a real gallery variant with a synthetic conversation:
+
+```sh
+bun run gallery:card agent-pane.streaming-thought/gemini --snapshot --setup ../examples/looks/basalt --scheme light --out preview.html --json
+```
+
+Replace the example with a trusted exported setup directory to apply its chat display settings, theme and pane stylesheet. Match the target pane with `--width` in CSS pixels and `--scheme light` or `dark`. The snapshot includes only a 2× PNG and its label, not the setup or the pane bundle. Check the visible content before sharing. Pass the HTML as `render`'s `html` for an inline preview; a local `path` waits for Run. Omit `--snapshot` and `--setup` for interactive entries small enough to fit the same 1 MiB limit.
+
 ## Dev server
 
 `bun run dev` serves every surface from one Vite+ server with hot reload; `http://127.0.0.1:4200/` lists them (`CMUX_WEBVIEWS_DEV_PORT` moves it):
