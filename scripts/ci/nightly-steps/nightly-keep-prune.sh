@@ -7,8 +7,8 @@
 #   - the newest CMUX_NIGHTLY_KEEP_RUNS (3), always;
 #   - any other run younger than CMUX_NIGHTLY_KEEP_MAX_AGE_MIN (1440, 24 h) while the kept total stays under
 #     CMUX_NIGHTLY_KEEP_MAX_GB (8).
-# Everything else goes. Age alone was the bound before, and the nightly builds about hourly: one builder held 13 runs,
-# 21.8 GiB, all under 24 h old, none of it declared. The byte cap is the bound now; the disk registry declares the
+# Everything else goes. Age alone was the bound before, and the nightly builds about hourly: a builder kept every run of the
+# last day, none of it declared. The byte cap is the bound now; the disk registry declares the
 # directory with the same budget.
 #
 # Usage: nightly-keep-prune.sh KEEP_ROOT   (prints each removed run; exits 0 when KEEP_ROOT is missing)

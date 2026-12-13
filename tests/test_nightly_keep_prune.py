@@ -1,6 +1,6 @@
 """scripts/ci/nightly-steps/nightly-keep-prune.sh: the nightly's kept products are bounded by bytes, not only by age.
 
-One builder held 13 kept runs (21.8 GiB), all under 24 h old, because age was the only bound and the nightly builds
+A builder kept every run of the last day because age was the only bound and the nightly builds
 about hourly.
 """
 from __future__ import annotations
