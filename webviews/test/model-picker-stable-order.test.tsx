@@ -7,8 +7,10 @@ import { JSDOM } from "jsdom";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
-import { ModelPicker } from "../src/agent-session/acpmux/ModelPicker";
+import { importWithDom } from "./support/importWithDom";
 import type { ModelPickerProps } from "../src/agent-session/acpmux/modelPickerLayout";
+
+const { ModelPicker } = await importWithDom(() => import("../src/agent-session/acpmux/ModelPicker"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
