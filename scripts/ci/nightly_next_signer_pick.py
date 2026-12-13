@@ -38,9 +38,9 @@ and a failed read of this run's own jobs keeps the pick without pending picks (a
 3. Else, and on ANY failure (no census, a read that fails, a malformed answer): host FALLBACK_HOST (the first of HOSTS)
    and the pin of the label alone, which is exactly the routing before this script (one group, either Mac).
 
-Reads, all bounded and none waiting on a rate limit: vars.CI_RUNNER_STATE (the runner census runner-heal publishes
+Bounded reads: vars.CI_RUNNER_STATE (the runner census runner-heal publishes
 every two minutes, no API call), then one listing of nightly.yml's runs on nightly-next and one jobs listing for
-each open loop run (at most MAX_RUNS). Each request has a READ_TIMEOUT and is never retried with the same token. The
+each open loop run (at most MAX_RUNS). Earlier job logs use gh_http with a READ_TIMEOUT budget per token. The
 reads go first as SPARE_READ_TOKEN (the glaeda-route App's read-only token decide already mints: its own hourly
 budget) and, on a 403 or 429 or with no spare, as the job's GITHUB_TOKEN (actions: read). With the GITHUB_TOKEN alone
 the shared budget ran dry and the pick fell back (run 45575194160, 2026-11-25: "HTTP Error 403: Forbidden"), so
@@ -73,6 +73,7 @@ from typing import Any, Callable, Collection, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+import gh_http  # noqa: E402
 import pr_runner_pool as pool  # noqa: E402
 from signing_runner import SIGNER_LABEL, member  # noqa: E402
 
@@ -627,8 +628,8 @@ def api_log(repo: str, tokens: Sequence[str]) -> Callable[[int], str]:
                                                       "User-Agent": "cmux-nightly-next-signer-pick"})
             request.add_unredirected_header("Authorization", f"Bearer {token}")
             try:
-                _, body, _ = deadline_http.request(request, READ_TIMEOUT, follow_redirects=True,
-                                                   max_bytes=LOG_MAX_BYTES, raise_errors=True)
+                _, body, _ = gh_http.request(request, READ_TIMEOUT, follow_redirects=True, max_bytes=LOG_MAX_BYTES,
+                                             raise_errors=True, budget_s=READ_TIMEOUT)
                 return body.decode("utf-8", "replace")
             except urllib.error.HTTPError as error:
                 last = error

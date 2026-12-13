@@ -154,7 +154,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
         census = {"schema": "runner-state/v1", "repository": env["GITHUB_REPOSITORY"], "complete": True,
                   "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(), "repository_runners": runners,
                   "runner_groups": {"glaeda-minis": []}, "scale_sets": {}}
-        env.update(GITHUB_TOKEN="fixture", GITHUB_RUN_ID="2", NIGHTLY_NEXT_SIGNER_ORDER="a,b",
+        env.update(SPARE_READ_TOKEN="spare", GITHUB_TOKEN="fixture", GITHUB_RUN_ID="2", NIGHTLY_NEXT_SIGNER_ORDER="a,b",
                    CI_RUNNER_STATE=base64.b64encode(gzip.compress(json.dumps(census).encode())).decode())
         # Only the transport is a fixture. Run the workflow's own command and sparse helper.
         transport = checkout / "scripts/ci/deadline_http.py"
@@ -166,8 +166,12 @@ def request(req, timeout, **kwargs):
     path = req.full_url.split("?")[0]
     if path.endswith("/actions/jobs/11/logs"):
         assert "Authorization" not in req.headers and kwargs["follow_redirects"]
+        assert kwargs["max_bytes"] == 4_000_000 and timeout <= 10
+        if req.get_header("Authorization") == "Bearer spare":
+            return 403, b"forbidden", {}
+        assert req.get_header("Authorization") == "Bearer fixture"
         if os.environ.get("LOG_MISSING"):
-            raise OSError("no log")
+            return 404, b"missing", {}
         return 200, b'nightly-next signer: host=b pin=["glaeda-trusted-next-signing","glaeda-runner-b-glaeda"]', {}
     if path.endswith("/nightly.yml/runs"):
         data = {"workflow_runs": [{"id": 1, "head_branch": "nightly-next", "event": "push", "status": "in_progress"}]}
