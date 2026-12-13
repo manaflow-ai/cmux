@@ -5956,6 +5956,15 @@ def fast_gates_base_shared(repo: str, run_id: int, log: str | None, github, evid
                      and run.get("status") == "completed" and run.get("conclusion") == "failure"
                      and (run.get("event") != "workflow_dispatch" or run.get("display_title") != own_title)),
                     key=lambda run: run.get("created_at") or "", reverse=True)
+    # A base the fast gates passed at, nearer the tested base than a red's commit, had fixed that red by then (cmux#82052's
+    # review F1): an older commit's red is no evidence once another PR's run (or the base's own) went green between it
+    # and the tested base. Detector: AFixAtTheTestedBaseWins in tests/test_base_red_fast_gates_base_shared.py.
+    fixed_at = min((nearest[run["head_sha"]] for run in listed.values()
+                    if run.get("id") != run_id and run.get("head_sha") in nearest
+                    and run.get("status") == "completed" and run.get("conclusion") == "success"
+                    and (run.get("event") != "workflow_dispatch" or run.get("display_title") != own_title)),
+                   default=len(nearest))
+    others = [run for run in others if nearest.get(run.get("head_sha"), -1) < fixed_at]
     others = sorted(others, key=lambda run: nearest.get(run.get("head_sha"), len(nearest)))[:FAST_GATES_SHARED_RUNS]
     left = list(failed)
     proof: list[str] = []
