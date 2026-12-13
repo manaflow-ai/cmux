@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
-"""Detector: NIGHTLY's hand-off jobs still get their CI scripts when the host's git mirror route stalls.
-
-Runs 48488239188 and 48494361771 (2026-12-10) failed when every git try stalled. The networked cmux-infra overlay
-step (nightly.yml &ci-infra-scripts) that bounded each git try and fell back to codeload is gone since
-manaflow-ai/cmux#79728 ("nightly use checked-in ci scripts"): the hand-off jobs now check out .publish-tooling at
-${{ github.sha }}. This keeps the fallback coverage on that replacement: a bounded, fail-soft host-mirror checkout
-is always followed by GitHub's actions/checkout of the same ref and path when the mirror did not serve it, and
-every hand-off job has a GitHub checkout route for its scripts.
-"""
+"""Nightly hand-off jobs can fetch their tooling and overlay when Git stalls."""
 from __future__ import annotations
 
+import os
+import subprocess
+import tarfile
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,6 +13,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WF = ROOT / ".github/workflows/nightly.yml"
+OVERLAY = ROOT / ".github/scripts/nightly/ci-infra-overlay.sh"
 TOOLING = ".publish-tooling"
 MIRROR = "./.github/actions/mirror-checkout"
 HANDOFF_JOBS = ("nightly-next-one", "nightly-next-prebuild", "nightly-next-build", "nightly-next-hedge")
@@ -35,10 +32,51 @@ def tooling(step: dict) -> bool:
 
 
 class CiScriptsFetchFallback(unittest.TestCase):
-    def test_the_removed_overlay_step_stays_removed(self):
-        for name, job in jobs().items():
-            for step in job.get("steps", []) or []:
-                self.assertFalse(str(step.get("name", "")).startswith("Run cmux-infra's CI scripts"), name)
+    def test_the_overlay_uses_codeload_after_bounded_git_attempts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace = root / "checkout"
+            dest = workspace / "scripts/ci"
+            dest.mkdir(parents=True)
+            (dest / "language_boundaries.py").touch()
+            source = root / "source"
+            (source / "scripts/ci").mkdir(parents=True)
+            (source / "scripts/ci/check.sh").write_text("echo overlaid\n")
+            pin, infra_sha = "a" * 40, "b" * 40
+            (source / ".cmux-infra-sha").write_text(infra_sha)
+            with tarfile.open(root / "overlay.tgz", "w:gz") as tar:
+                tar.add(source, arcname="cmux")
+            commands = {
+                "perl": 'test "$3" = 50 || exit 2\necho fetch >> "$RUNNER_TEMP/git-attempts"\nexit 1\n',
+                "curl": (
+                    'set -eu\n[ "$1" = -q ] && [ "$5" = 60 ] && [ "${10}" = -o ]\n'
+                    '[ "${14}" = "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$CI_INFRA_PIN" ]\n'
+                    'cp "$RUNNER_TEMP/overlay.tgz" "${11}"\nprintf 200\n'
+                ),
+                "sleep": "exit 0\n",
+            }
+            for name, script in commands.items():
+                exe = root / name
+                exe.write_text("#!/bin/bash\n" + script)
+                exe.chmod(0o755)
+            exports, summary = root / "env", root / "summary"
+            env = {
+                **os.environ,
+                "PATH": f"{root}:{os.environ['PATH']}",
+                "GITHUB_WORKSPACE": str(workspace),
+                "GITHUB_ENV": str(exports),
+                "GITHUB_STEP_SUMMARY": str(summary),
+                "RUNNER_TEMP": tmp,
+                "RUNNER_TOOL_CACHE": str(root / "cache"),
+                "CI_INFRA_PIN": pin,
+            }
+            result = subprocess.run(["bash", str(OVERLAY)], cwd=workspace, env=env,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / "git-attempts").read_text().splitlines(), ["fetch", "fetch"])
+            self.assertEqual((dest / "check.sh").read_text(), "echo overlaid\n")
+            self.assertIn(f"CI_INFRA_REF_SHA={pin}", exports.read_text())
+            self.assertIn("via codeload", summary.read_text())
 
     def test_a_mirror_checkout_of_the_scripts_falls_back_to_github(self):
         seen = 0

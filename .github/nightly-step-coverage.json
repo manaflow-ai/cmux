@@ -348,6 +348,10 @@
         }
       },
       "build-nightly-app": {
+        "Run cmux-infra's CI scripts at ci-stable, after warm checkout": {
+          "plumbing": true,
+          "note": "warm checkout clears the ignored overlay; lay it again before the job uses scripts/ci"
+        },
         "Resolve the iPhone host build identity": {
           "plumbing": true
         },
@@ -2151,6 +2155,10 @@
         }
       },
       "nightly-next-hedge": {
+        "Run cmux-infra's CI scripts at ci-stable, after warm checkout": {
+          "plumbing": true,
+          "note": "warm checkout clears the ignored overlay; lay it again before the job uses scripts/ci"
+        },
         "Restore pinned Node from the CI cache bucket": {
           "plumbing": true,
           "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
@@ -2566,6 +2574,10 @@
         }
       },
       "nightly-next-prebuild": {
+        "Run cmux-infra's CI scripts at ci-stable, after warm checkout": {
+          "plumbing": true,
+          "note": "warm checkout clears the ignored overlay; lay it again before the job uses scripts/ci"
+        },
         "Resolve the iPhone host build identity": {
           "plumbing": true
         },
@@ -2848,6 +2860,10 @@
         }
       },
       "nightly-next-one": {
+        "Run cmux-infra's CI scripts at ci-stable, after warm checkout": {
+          "plumbing": true,
+          "note": "warm checkout clears the ignored overlay; lay it again before the job uses scripts/ci"
+        },
         "Compare the signer shadow with the live signed app": {
           "nightly_only": "compares the fleet signer shadow's per-Mach-O manifest with the live signed app (RFD 0217); a pull request signs nothing; continue-on-error"
         },

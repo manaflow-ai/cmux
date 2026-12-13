@@ -81,7 +81,9 @@ def gaps(workflow_text):
             if sparse is None:
                 continue
             run = str(step.get("run", ""))
-            if "codeload.github.com" in run:
+            if "codeload.github.com" in run or str(step.get("name", "")).startswith(
+                "Run cmux-infra's CI scripts at ci-stable"
+            ):
                 # A fetched cmux-infra overlay lays the whole scripts/ci tree over the checkout.
                 sparse = None
                 continue
