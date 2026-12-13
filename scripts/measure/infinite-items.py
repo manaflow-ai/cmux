@@ -46,6 +46,7 @@ Measurement only: it signals and reads only the processes it started (its two da
 """
 
 import argparse
+import bisect
 import concurrent.futures
 import json
 import os
@@ -260,13 +261,22 @@ def thread_stack_pointers(pid):
     return sps
 
 
+def has_point(points, start, end):
+    """Whether sorted `points` holds one in [start, end)."""
+    i = bisect.bisect_left(points, start)
+    return i < len(points) and points[i] < end
+
+
 def smaps_kinds(pid):
     """One process's PSS in kB by mapping kind (its binary, heap, stacks, other files, anonymous), Linux only:
     where a role's per-process memory sits. Anonymous memory is split three ways: a malloc arena (glibc maps each at a 64 MB boundary), a
     thread's stack (the mapping a thread's stack pointer is in, or one above a guard page) and the rest."""
     kinds, name = {}, None
     prev_end, prev_guard = None, 0
-    sps = thread_stack_pointers(pid)
+    # Sorted, so each mapping finds the stack pointer in it by bisection: the all-live musl arm's tui (1,001 live
+    # terminals, thousands of threads, far more mappings) spent its 1800 s cap in a mappings x threads scan here
+    # (job 142113168586 went quiet at "865 of 1000 terminal tabs parked", the line before this window).
+    sps = sorted(thread_stack_pointers(pid))
     try:
         exe = os.path.realpath(f"/proc/{pid}/exe")
         with open(f"/proc/{pid}/smaps") as f:
@@ -280,7 +290,7 @@ def smaps_kinds(pid):
                     # A guard is a page or two (glibc's default, Rust's); an allocator's reserved tail (a mimalloc
                     # segment's, a glibc arena's) is far larger, and the mapping above it is heap, not a stack.
                     anon = ("arena" if start % (64 << 20) == 0 else
-                            "thread-stack" if any(start <= sp < end for sp in sps) else
+                            "thread-stack" if has_point(sps, start, end) else
                             "thread-stack" if 0 < prev_guard <= STACK_GUARD_MAX and prev_end == start else "anon")
                     name = ("binary" if path == exe else "heap" if path == "[heap]" else
                             "stack" if path.startswith("[stack") else anon if not path else
@@ -1134,7 +1144,7 @@ def slope(xs, ys):
 ROWS = []  # every PERF_ROW, printed again at the end as one {"rows": [...]} report (perf-cron's Linux part reads it)
 
 
-def perf_row(name, value, unit, floor=None):
+def perf_row(name, value, unit, floor=None, target=None):
     # --row-arm ARM names the rows infinite_items.ARM.nN.* so a second arm (the all-live one, --lazy-start=off) sits
     # beside the product arm's infinite_items.nN.* rows in one report instead of replacing them.
     arm = getattr(ARGS, "row_arm", "") if ARGS is not None else ""
@@ -1143,8 +1153,28 @@ def perf_row(name, value, unit, floor=None):
     row = {"name": name, "p50": round(value, 4), "p95": round(value, 4), "unit": unit}
     if floor is not None:
         row["floor"] = floor
+    if target is not None:
+        row["target"] = target
     ROWS.append(row)
     print("PERF_ROW " + json.dumps(row), flush=True)
+
+
+# Growth per hour of a simulated day (24 h), per daemon and in total: flat is the goal (Leo, 2026-11-14: "the dream of
+# never ever needing to close a tab or workspace or anything"; CMUX-571 infinite-items-flat: RAM bounded over days),
+# so each row's target is its noise floor, the per-day floors above over 24 h (MB/day 1.0 in total, 0.5 a daemon).
+MB_PER_H_ROLES = ("acpmux", "cmux-tui")
+MB_PER_H_FLOOR = {"total": round(1.0 / 24, 4), "acpmux": round(0.5 / 24, 4), "cmux-tui": round(0.5 / 24, 4)}
+
+
+def mb_per_h_rows(n, samples):
+    """(name, MB/h) of the total and of each MB_PER_H_ROLES daemon: the slope of its PSS over the simulated days / 24,
+    never negative (a shrinking day is 0 growth) (pure)."""
+    days = [s["day"] for s in samples]
+    out = [(f"infinite_items.n{n}.mb_per_h.total", slope(days, [s["total"]["pss_mb"] for s in samples]) / 24)]
+    for role in MB_PER_H_ROLES:
+        ys = [s["roles"].get(role, {}).get("pss_mb", 0) for s in samples]
+        out.append((f"infinite_items.n{n}.mb_per_h.{role}", slope(days, ys) / 24))
+    return [(name, max(0.0, v)) for name, v in out]
 
 
 # A ratio's denominator is at least its noise floor: an empty pair at 0.00 % CPU or 0 wakeups is no division by 0.
@@ -1381,6 +1411,9 @@ def report(results):
         perf_row(f"infinite_items.n{n}.wakeups_per_s", t["wakeups_per_s"], "count", floor=WAKEUPS_FLOOR)
         perf_row(f"infinite_items.n{n}.mb_per_day", max(0.0, mb_day), "MB", floor=1.0)
         perf_row(f"infinite_items.n{n}.disk_mb_per_day", max(0.0, disk_day), "MB", floor=0.1)
+        for name, value in mb_per_h_rows(n, r["samples"]):
+            floor = MB_PER_H_FLOOR[name.rsplit(".", 1)[1]]
+            perf_row(name, value, "MB/h", floor=floor, target=floor)
     per_item(results)
     print(json.dumps({"rows": ROWS}), flush=True)
 

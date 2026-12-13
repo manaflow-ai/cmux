@@ -49,6 +49,7 @@ headers_in=("$crates/acpmux-client/include/acpmux_client.h:CAcpmuxClientFFI"
             "$crates/cmux-app-ffi/include/cmux_motion_ffi.h:CCmuxMotionFFI"
             "$crates/cmux-app-ffi/include/cmux_wallpaper_ffi.h:CCmuxWallpaperFFI"
             "$crates/cmux-app-ffi/include/cmux_launch_record.h:CCmuxLaunchRecordFFI"
+            "$crates/cmux-launch-draft/include/cmux_launch_draft.h:CCmuxLaunchDraftFFI"
             "$crates/cmux-app-ffi/include/cmux_sign_clone_sweep.h:CCmuxSignCloneSweepFFI"
             "$crates/cmux-app-ffi/include/cmux_files_lister.h:CCmuxFilesListerFFI"
             "$crates/cmux-app-ffi/include/cmux_system_calendar.h:CCmuxSystemCalendarFFI"
@@ -111,7 +112,7 @@ for arch in ${CMUX_APP_FFI_ARCHS:-$(uname -m)}; do
 done
 installed="$(cd "$crate_dir" && rustup target list --installed)"
 for target in "${targets[@]}"; do
-  grep -Fxq "$target" <<<"$installed" || { echo "error: Rust target $target is not installed" >&2; exit 1; }
+  grep -Fxq "$target" < <(printf '%s\n' "$installed") || { echo "error: Rust target $target is not installed" >&2; exit 1; }
 done
 
 export CARGO_TARGET_DIR="$out_root/cargo"

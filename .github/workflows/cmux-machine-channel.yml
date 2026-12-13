@@ -69,6 +69,13 @@ on:
     branches: [feat-cmux-next]
     paths-ignore:
       - "cmux-tui/docs/**"
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "Build the current feat-cmux-next tip"
+        required: false
+        default: ""
+        type: string
   # pr-router.yml's caller job (scripts/ci/pr_router.json): a full-tier pull request head, built and never pointed.
   # The router's route job answers the plan (scripts/ci/cmux-machine-channel-pr-plan.sh) and passes it here, so
   # the plan job takes no runner on a pull request; with no answer (build empty) the plan job runs it instead.
@@ -104,6 +111,13 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-machine-channel
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # CI_POSTMERGE_BATCH (cmuxterm-hq RFD 0200's post-merge row, hq#40428; off unless the repo variable is 'on'):
   # the channel's build runs on the first feat-cmux-next push of each CI_POSTMERGE_BATCH_MINUTES window (default 30),
   # not on every push, so merge-to-channel latency grows by up to the window (goal cloud-fix-to-machine; Leo's call).
@@ -121,10 +135,10 @@ jobs:
   plan:
     name: does the machine channel need this commit
     # A pull request's router already answered (inputs.build): no runner here.
-    needs: [postmerge-batch]
+    needs: [ci-infra-overlay, postmerge-batch]
     # !cancelled(): a skipped postmerge-batch (the flag off, a pull request) still runs the plan.
     if: ${{ !cancelled() && needs.postmerge-batch.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && (inputs.build || '') == '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     # A merge waits here for its head's build still running (PR_HEAD_FAST_LANE, at most 25 min).
     timeout-minutes: 30
     # A push's stage group (see the header); a pull request's run is already one group of its own.
@@ -150,7 +164,39 @@ jobs:
       x86_64_matrix: ${{ steps.plan.outputs.x86_64_matrix }}
       aarch64_matrix: ${{ steps.plan.outputs.aarch64_matrix }}
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out from the host's git mirror
+        id: mirror
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          persist-credentials: false
+      - name: Drop a partial mirror checkout before falling back
+        if: steps.mirror-action.outputs.ready == 'true' && steps.mirror.outputs.served != 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' .git/objects/info/alternates; then rm -rf -- .git; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror.outputs.served != 'true'
         with:
           persist-credentials: false
           fetch-depth: 200
@@ -170,9 +216,36 @@ jobs:
       # PR_HEAD_FAST_LANE's lookup polls the API for up to 25 min: on the cmux-bot App's own budget, never
       # the repository's shared GITHUB_TOKEN quota (run 45761272633, 5a2862fb 05:29Z 2026-11-26: "pr-head:
       # lookup failed: HTTP Error 403: Forbidden", so the merge rebuilt; tests/test_ci_no_github_token_polling.py).
-      - name: Mint the PR head lookup's App token
-        id: app
+      - name: Take a CI pool token over the routing App (app)
+        id: app-pool
         if: ${{ github.event_name == 'push' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Leo, 2026-12-10: "we need that to be useing all our apps". Reads take a pool App token
+          # by headroom; none over POOL_FLOOR mints the App below as before. Writes keep their App.
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: &pool-pick |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; fi
+      - name: Mint the PR head lookup's App token
+        id: app-mint
+        if: ${{ (github.event_name == 'push') && steps.app-pool.outputs.token == '' }}
         continue-on-error: true
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
@@ -181,15 +254,31 @@ jobs:
           permission-actions: read
           permission-contents: read
           permission-pull-requests: read
+      - name: App token (app)
+        id: app
+        if: ${{ github.event_name == 'push' }}
+        env:
+          POOL: ${{ steps.app-pool.outputs.token }}
+          MINT: ${{ steps.app-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Compare with the channel
         id: plan
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          # QUOTA_FALLBACK (scripts/ci/cmux_machine_channel_lane.py): the lane and twin reads, never the 25-min
+          # PR head poll, ask once more on the run token when the App's quota is spent.
+          RUN_TOKEN: ${{ github.token }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
           # build-x86_64's linux_fat_runner, for its targets_matrix (tests/test_cmux_tui_select_targets.py).
-          CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-highmem-jit-x64' }}
+          CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER != '' && !contains(toJSON(fromJSON(vars.RUNNER_POOLS)._dead), vars.CMUX_CHANNEL_X86_64_RUNNER) && vars.CMUX_CHANNEL_X86_64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_16 }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -253,7 +342,7 @@ jobs:
           fi
           if [[ "$build" == true ]]; then
             # TWIN_BUILD (see the header): an earlier push with this tree key already builds it.
-            twin_run="$(GH_TOKEN="$GH_TOKEN" scripts/ci/timeout.sh 120 python3 -I scripts/ci/cmux_machine_channel_twin.py find "$GITHUB_SHA")" || twin_run=""
+            twin_run="$(GH_TOKEN="$GH_TOKEN" GH_FALLBACK_TOKEN="$RUN_TOKEN" scripts/ci/timeout.sh 120 python3 -I scripts/ci/cmux_machine_channel_twin.py find "$GITHUB_SHA")" || twin_run=""
             if [[ "$twin_run" =~ ^[0-9]+$ ]]; then
               echo "::notice title=machine channel takes an earlier push's build::run $twin_run builds this tree key"
               echo "twin_run=$twin_run" >> "$GITHUB_OUTPUT"
@@ -272,9 +361,16 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           # FREE_LANE (see the header): a free build lane, else the one that frees first; run_number % 3 when
           # the read fails.
-          lane="$(GH_TOKEN="$GH_TOKEN" scripts/ci/timeout.sh 60 python3 -I scripts/ci/cmux_machine_channel_lane.py pick)" || lane=""
+          lane="$(GH_TOKEN="$GH_TOKEN" GH_FALLBACK_TOKEN="$RUN_TOKEN" scripts/ci/timeout.sh 60 python3 -I scripts/ci/cmux_machine_channel_lane.py pick)" || lane=""
           [[ "$lane" =~ ^[0-2]$ ]] || lane=$(( GITHUB_RUN_NUMBER % 3 ))
           echo "lane=$lane" >> "$GITHUB_OUTPUT"
+
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi
 
   build-x86_64:
     # Shows as "build-machine-channel x86_64 lane N / build TARGET" on a push (FREE_LANE: the plan's lane reader
@@ -304,6 +400,9 @@ jobs:
       checkout_ref: ${{ github.event.pull_request.head.sha || '' }}
       package_npm: false
       package_pypi: false
+      # The channel is tree-addressed (TWIN_BUILD: a point names the newest commit with its build's tree key), so a
+      # leg whose tree a green feat-cmux-next leg already built reuses that result (scripts/ci/build_result.py).
+      reuse_by_tree: true
       include_windows: false
       target_set: ${{ inputs.x86_64_target_set || needs.plan.outputs.x86_64_target_set }}
       targets_matrix: ${{ needs.plan.outputs.x86_64_matrix }}
@@ -313,9 +412,13 @@ jobs:
       # HIGHMEM_X86_64: acpmux peaks 18.3 GiB and cmux-tui-core 8 GiB (run 46214229641, job 141195175906); on the
       # nightly JIT VM's 28 GiB MemAvailable cargo-groups.sh ran them one at a time and core waited 318 s. A
       # highmem-8 (62-64 GB, hq runner_pool.py HIGHMEM_JIT_LABEL) holds both. CMUX_CHANNEL_X86_64_RUNNER switches it
-      # back with no PR; a rerun (attempt 2+) takes the build JIT VM, the label this leg used before.
-      linux_fat_runner: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-highmem-jit-x64' }}
-      linux_retry_runner: cmux-gcp-build-jit-x64
+      # back with no PR; a rerun (attempt 2+) takes the build JIT VM, the label this leg used before. Its fallback is that
+      # build JIT VM too: cmux-need-build-highmem and cmux-owned-build-x64 had no online runner (2026-12-11).
+      # LIVE_POOL_RUNNER: the override is taken only while RUNNER_POOLS does not list it dead, else the live pool's
+      # linux_16 (docs/handbook/runner-label-stalled-silently.md: the variable held cmux-owned-build-x64, no runner
+      # online, and three build legs queued 55+ min while the Cloud channel fell 61 min behind main).
+      linux_fat_runner: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER != '' && !contains(toJSON(fromJSON(vars.RUNNER_POOLS)._dead), vars.CMUX_CHANNEL_X86_64_RUNNER) && vars.CMUX_CHANNEL_X86_64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_16 }}
+      linux_retry_runner: cmux-need-build-l
 
   build-aarch64:
     # Shows as "build-machine-channel aarch64 lane N / build TARGET" on a push, as build-x86_64.
@@ -352,6 +455,9 @@ jobs:
       checkout_ref: ${{ github.event.pull_request.head.sha || '' }}
       package_npm: false
       package_pypi: false
+      # The channel is tree-addressed (TWIN_BUILD: a point names the newest commit with its build's tree key), so a
+      # leg whose tree a green feat-cmux-next leg already built reuses that result (scripts/ci/build_result.py).
+      reuse_by_tree: true
       include_windows: false
       target_set: ${{ inputs.aarch64_target_set || needs.plan.outputs.aarch64_target_set }}
       targets_matrix: ${{ needs.plan.outputs.aarch64_matrix }}
@@ -366,24 +472,61 @@ jobs:
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: point the Cloud machine channel at this commit's x86_64 Linux build
     needs: [plan, build-x86_64]
-    # One channel writer of this workflow at a time on a push (both points share it); a pull request's run is already one group of its own.
-    concurrency:
-      group: cmux-machine-channel-point-${{ github.event_name == 'push' && github.ref || format('run-{0}', github.run_id) }}
-      cancel-in-progress: false
+    # NO_RUN_CANCEL: no job-level group per ref. GitHub keeps one pending job per group and cancels the one a newer
+    # push replaces, and a job cancelled that way cancels its whole run: a point waiting behind another run's point (or
+    # for a runner) took the run's aarch64 build with it, mid-compile, so on a busy branch no run reached the channel
+    # (seen 2026-12-05: an aarch64 build was cancelled seconds after its run's pending point-x86_64 was replaced).
+    # Concurrent writers are safe without it: cmux-machine-channel-point.sh replaces the channel only over the exact
+    # bytes it read (--replace-sha256; a lost race reads again) and only forward (web-ota-pointer.py newer), so a
+    # writer in another workflow or group cannot be overwritten either.
+    # Detector: tests/test_cmux_machine_channel_no_run_cancel.py.
     # This run's build (NO_SELF_WAITER), the merged PR head's (PR_HEAD_FAST_LANE) or the twin's; a pull request run points nothing.
     if: ${{ !cancelled() && github.event_name == 'push' && (needs.build-x86_64.result == 'success' || needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_x86_64_from != '') }}
-    # A pool runner, never Freestyle: `cmux-has-netem` is on every pool VM and on no fsr-* VM (docs/ci/cmux-next-workflow-notes.md
-    # note-206). Run 46098698250 (139abf15, 2026-11-28): on fsr-1795834231-bc4fc1 this job took 7 min of the merge's 25,
-    # checkout 103 s (77,525 files) and the 315 MB artifact 202 s (about 1.5 MB/s); point-linux on cmux-runner-pool-e4a-0261-2
-    # checked out in 13 s and downloaded both 315 MB and 321 MB artifacts in 7 s.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
+    # Owned-only (uses artifacts environment and R2/OTA signing secrets); neither Docker nor tc netem is needed, so
+    # cmux-has-netem is no longer required.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || 'cmux-linux' }} # owned-only: uses artifacts environment and R2/OTA signing secrets
     timeout-minutes: 10
+    outputs:
+      # The commit it pointed (TWIN_NO_WAITER: maybe a newer twin of this one); request-image-roll rolls it.
+      commit: ${{ steps.point.outputs.commit }}
     permissions:
       contents: read
       # Another run's artifacts (the merged PR head's build, PR_HEAD_FAST_LANE).
       actions: read
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out from the host's git mirror
+        id: mirror
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          persist-credentials: false
+      - name: Drop a partial mirror checkout before falling back
+        if: steps.mirror-action.outputs.ready == 'true' && steps.mirror.outputs.served != 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' .git/objects/info/alternates; then rm -rf -- .git; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror.outputs.served != 'true'
         with:
           persist-credentials: false
 
@@ -399,14 +542,30 @@ jobs:
           fi
 
       # Another run's artifacts list through the REST API: on the cmux-bot App's own budget (see plan).
-      - name: Mint the PR head download's App token
-        id: app
+      - name: Take a CI pool token over the routing App (app)
+        id: app-pool
         if: ${{ needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_x86_64_from != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: *pool-pick
+      - name: Mint the PR head download's App token
+        id: app-mint
+        if: ${{ (needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_x86_64_from != '') && steps.app-pool.outputs.token == '' }}
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: read
+      - name: App token (app)
+        id: app
+        if: ${{ needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_x86_64_from != '' }}
+        env:
+          POOL: ${{ steps.app-pool.outputs.token }}
+          MINT: ${{ steps.app-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Download the machine channel's Linux cmux-tui binaries
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -423,6 +582,15 @@ jobs:
           # this run's own artifacts through the runtime artifact service, as before cmux#56753.
           github-token: ${{ (needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_x86_64_from != '') && steps.app.outputs.token || '' }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       # The x86_64 machines' half: a set of two claims under its own name (cmux-machine-linux-bytes.sh).
       - name: Upload the Linux binaries and point the channel
         id: point
@@ -432,6 +600,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           # RFD 0224 phase 3, staged rollout: unset (the default), no rollout field is signed and every machine
           # takes the build, as before. Set, the build starts at this share or its predecessor's (first-pct).
           CLOUD_MACHINE_FIRST_PCT: ${{ vars.CLOUD_MACHINE_FIRST_PCT }}
@@ -465,6 +635,13 @@ jobs:
           rm -rf "$dir/binaries"
           scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir"
 
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi
+
   # Adds aarch64 after point-x86_64 (needs it, so the two never race on one commit's channel move).
   point-linux:
     # R2 credentials and the channel signing key.
@@ -473,12 +650,9 @@ jobs:
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: point the Cloud machine channel at this commit's Linux builds
     needs: [plan, build-x86_64, build-aarch64, point-x86_64]
-    # One channel writer of this workflow at a time on a push (both points share it); a pull request's run is already one group of its own.
-    concurrency:
-      group: cmux-machine-channel-point-${{ github.event_name == 'push' && github.ref || format('run-{0}', github.run_id) }}
-      cancel-in-progress: false
+    # No group per ref (NO_RUN_CANCEL, see point-x86_64): the point script's compare-and-swap keeps writers apart.
     if: ${{ !cancelled() && github.event_name == 'push' && ((needs.build-x86_64.result == 'success' && needs.build-aarch64.result == 'success') || needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_linux_from != '') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}  # a pool runner, as point-x86_64
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || 'cmux-linux' }} # owned-only: uses artifacts environment and R2/OTA signing secrets
     timeout-minutes: 10
     outputs:
       # The commit it pointed (TWIN_NO_WAITER: maybe a newer twin of this one); the image roll rolls it.
@@ -488,7 +662,39 @@ jobs:
       # Another run's artifacts (the merged PR head's build, PR_HEAD_FAST_LANE).
       actions: read
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out from the host's git mirror
+        id: mirror
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          persist-credentials: false
+      - name: Drop a partial mirror checkout before falling back
+        if: steps.mirror-action.outputs.ready == 'true' && steps.mirror.outputs.served != 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' .git/objects/info/alternates; then rm -rf -- .git; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror.outputs.served != 'true'
         with:
           persist-credentials: false
 
@@ -504,14 +710,30 @@ jobs:
           fi
 
       # Another run's artifacts list through the REST API: on the cmux-bot App's own budget (see plan).
-      - name: Mint the PR head download's App token
-        id: app
+      - name: Take a CI pool token over the routing App (app)
+        id: app-pool
         if: ${{ needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_linux_from != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: *pool-pick
+      - name: Mint the PR head download's App token
+        id: app-mint
+        if: ${{ (needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_linux_from != '') && steps.app-pool.outputs.token == '' }}
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: read
+      - name: App token (app)
+        id: app
+        if: ${{ needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_linux_from != '' }}
+        env:
+          POOL: ${{ steps.app-pool.outputs.token }}
+          MINT: ${{ steps.app-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Download the machine channel's Linux cmux-tui binaries
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -528,6 +750,15 @@ jobs:
           # this run's own artifacts through the runtime artifact service, as before cmux#56753.
           github-token: ${{ (needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_linux_from != '') && steps.app.outputs.token || '' }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Upload the Linux binaries and point the channel
         id: point
         env:
@@ -536,6 +767,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           # Staged rollout (RFD 0224 phase 3), as point-x86_64: unset, no rollout field. Set, this commit keeps the
           # share point-x86_64 signed (first-pct: the same commit's own share), so adding aarch64 never narrows it.
           CLOUD_MACHINE_FIRST_PCT: ${{ vars.CLOUD_MACHINE_FIRST_PCT }}
@@ -569,6 +802,13 @@ jobs:
           rm -rf "$dir/binaries"
           scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir"
 
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi
+
   # MACHINE_CHANNEL_ROLL: a feat-cmux-next build the channel now names asks for the Cloud VM image roll, so the
   # image follows the machine build and not only cmux-tui-artifacts.yml's publish (its one roll request). On
   # 2026-11-28 the artifacts channel sat at 02b3b98c (11-27 23:02Z) while every window run coalesced or was
@@ -576,11 +816,15 @@ jobs:
   # (bound 180) though this workflow had pointed the channel at e066eab5 by 11:32Z. The roll pins such a commit
   # from its machine/ files (images/cmux-vm/pin-cmux-tui.ts MACHINE_BUILD), drops a request whose binaries match
   # the pin, and keeps one pending roll (a newer request replaces it), so a request per point costs nothing extra.
+  # IMAGE_ROLL_ON_X86_64 (cmuxterm-hq handbook an-image-roll-waits-on-legs-it-does-not-consume): the image lock
+  # pins only the x86_64 musl programs (images/cmux-vm/pin-cmux-tui.ts TARGET), so the request waits on
+  # point-x86_64 alone, never on build-aarch64 or point-linux: an aarch64 leg that is slow, cancelled or red no
+  # longer holds the roll, and so no longer holds image-roll-settle's verdict on it.
   request-image-roll:
     name: request the Cloud VM image roll for this machine build
-    needs: [point-linux]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.point-linux.result == 'success' }}
-    runs-on: cmux-linux
+    needs: [point-x86_64]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.point-x86_64.result == 'success' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     # 65: the dispatch waits for the hourly reset only when every pool below has refused it (an hour at most).
     timeout-minutes: 65
     # No actions: write here: pr-router.yml calls this workflow with actions: read, and GitHub rejects a callee
@@ -588,7 +832,34 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out scripts/ci from the host's git mirror
+        id: mirror
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          sparse: scripts/ci
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror.outputs.served != 'true'
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
@@ -612,6 +883,12 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Dispatch the image roll
         env:
           GH_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
@@ -621,7 +898,7 @@ jobs:
           # when every one has refused does it wait, up to the reset, instead of dropping the build's roll.
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           GH_BUDGET_WAIT_MAX_SECONDS: 3600
-          COMMIT: ${{ needs.point-linux.outputs.commit || github.sha }}
+          COMMIT: ${{ needs.point-x86_64.outputs.commit || github.sha }}
         run: bash scripts/ci/gh_budget_wait.sh workflow run cloud-vm-image-roll.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$COMMIT"
 
   # The Cloud machine channel's journey verdict, minutes after point-x86_64 moves it, and its rollback to the
@@ -630,7 +907,7 @@ jobs:
   # bound off this workflow's jobs. A delivery step, not a gate: both callee jobs are continue-on-error.
   machine-channel-journey-baseline:
     needs: plan
-    if: ${{ github.event_name == 'push' && (needs.plan.outputs.build == 'true' || needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_run != '') }}
+    if: ${{ github.event_name == 'push' && (needs.plan.outputs.build == 'true' || needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_run != '') && !cancelled() && needs.plan.result == 'success' }}
     permissions:
       contents: read
     uses: ./.github/workflows/cloud-machine-channel-journey.yml
@@ -655,3 +932,4 @@ jobs:
       CF_R2_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
       CF_R2_ACCOUNT_ID: ${{ secrets.CF_R2_ACCOUNT_ID }}
       CMUX_WEB_OTA_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+      CMUX_WEB_OTA_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}

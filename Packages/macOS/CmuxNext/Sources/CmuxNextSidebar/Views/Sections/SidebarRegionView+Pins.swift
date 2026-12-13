@@ -2,7 +2,7 @@ import AppKit
 
 /// A region's workspace pins: the App's Pin/Unpin Workspace for its rows (`SidebarModel.workspacePin`).
 extension SidebarRegionView {
-    var pinHook: (isPinned: (WorkspaceID) -> Bool, toggle: (WorkspaceID) -> Void)? {
+    var pinHook: (isPinned: (WorkspaceID) -> Bool?, toggle: (WorkspaceID) -> Void)? {
         docList?.model.workspacePin ?? workspacePin?()
     }
 

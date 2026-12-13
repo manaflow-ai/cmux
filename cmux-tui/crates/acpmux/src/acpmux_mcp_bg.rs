@@ -44,7 +44,7 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not the command you sent (bg_list and bg_output read it back). Read it with bg_output.",
             "inputSchema": {"type": "object", "properties": {
-                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh)."},
+                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh). For file, PID or time conditions, use a bounded wait (wait_for if installed, otherwise cmux-gh wait). Use run_wait for task completion or GitHub checks."},
                 "cwd": {"type": "string", "description": "Working directory (default: chat folder)."},
                 "description": {"type": "string", "description": "Short task title for listings, output and completion."},
                 "notify": {"type": "boolean", "description": "Send exit status and last lines when it ends (default true); a running turn reads it at its next tool step."},
@@ -66,11 +66,11 @@ pub(super) fn tools() -> Vec<Value> {
             "inputSchema": {"type": "object", "properties": {"id": id, "description": description,
                 "force_other_owner": {"type": "boolean", "description": "Another caller's task: only if its owner asked or is gone, never as cleanup."}},
                 "required": ["id"]}}),
-        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (one shared poller; needs gh); one message when done: passed, or failed naming the jobs. Returns a task id at once. With id (bg-...) and timeoutSeconds instead, blocks until that task ends (max 1800 s), answering as bg_output.",
+        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (one shared poller; needs gh); one message when done: passed, failed naming the jobs, or timed out after 1800 s. Returns a task id at once. With id (bg-...), waits for that task to end (default 600 s, max 1800 s), answering as bg_output.",
             "inputSchema": {"type": "object", "properties": {
                 "repo": {"type": "string", "description": "OWNER/REPO."},
                 "id": {"type": "string", "description": "Instead of repo: a task id (bg-...)."},
-                "timeoutSeconds": {"type": "number", "minimum": 0, "description": "With id: how long to block (max 1800)."},
+                "timeoutSeconds": {"type": "number", "minimum": 0, "description": "With id: seconds to wait (default 600, max 1800, 0 reads immediately)."},
                 "run": {"type": "integer", "minimum": 1, "description": "The Actions run id to wait for."},
                 "pr": {"type": "integer", "minimum": 1, "description": "Instead of run: the PR whose checks to wait for."},
                 "sha": {"type": "string", "description": "With pr: the head the checks must be for; another head fails."},
@@ -90,12 +90,7 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
         _ => return error_result("arguments must be an object".to_owned()),
     };
     params.set("sessionId", json!(session));
-    // A background task's id given to run_wait (`{"id": "bg-..."}`): run_wait waits for GitHub,
-    // and a bg task's end already comes as a message, so read it as bg_output does and say so.
-    // With a timeout (`{"id": "bg-...", "timeoutSeconds": 900}`), it first blocks until the task
-    // ends or the bound passes (`TaskWait`), and says which.
-    let mut note = None;
-    let mut waited = None;
+    let mut task_wait = None;
     let name = match bg_task_given_to_run_wait(name, &params) {
         Some(task) => {
             let bound = match TaskWait::of(&params) {
@@ -107,17 +102,11 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
             if let Some(sub) = sub {
                 params.set("callerSubagent", sub);
             }
-            note = Some(match bound {
-                None => format!(
-                    "run_wait waits for a GitHub run or pull request (repo with run or pr); {task} is a background task, whose end comes to this chat as one message, so there is nothing to wait on. Its output so far, as bg_output {{\"id\": \"{task}\"}} reads it:"
-                ),
-                Some(bound) => {
-                    let waited_for = bound.wait(daemon, &params).await;
-                    let line = bound.line(&task, waited_for);
-                    waited = Some((bound, waited_for));
-                    line
-                }
-            });
+            if let Some(bound) = bound {
+                let millis = u64::try_from(bound.bound.as_millis()).unwrap_or(u64::MAX).max(1);
+                params.set("waitMs", json!(millis));
+            }
+            task_wait = Some((task, bound));
             "bg_output"
         }
         None => name,
@@ -135,6 +124,7 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
         let sub = params.get("callerSubagent").cloned().unwrap_or(Value::Null);
         params = json!({"sessionId": session, "command": wait.script(),
             "description": wait.description, "notify": true, "resultLine": true,
+            "timeoutSeconds": crate::bg_run::MAX_TIMEOUT_SECONDS,
             "callerSubagent": sub});
         return match daemon.request(method::MUX_BG_START, params).await {
             Ok(r) => {
@@ -192,7 +182,26 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
         },
         _ => None,
     };
-    match daemon.request(m, params).await {
+    // timeout: every bg tool answers from the daemon's own state at once; one that does not in
+    // BG_CALL_BOUND is stuck (2026-11-25: a bg_output held a lane's turn for 4 h), so it fails and
+    // the turn goes on.
+    let started = tokio::time::Instant::now();
+    let call_bound = task_wait
+        .as_ref()
+        .and_then(|(_, wait)| *wait)
+        .map_or(BG_CALL_BOUND, |wait| wait.bound + BG_CALL_BOUND);
+    let reply = match tokio::time::timeout(call_bound, daemon.request(m, params)).await {
+        Ok(reply) => reply,
+        Err(_) => {
+            // retry-prompt-ok: an MCP tool result the agent reads; a bg_start or bg_stop that did
+            // not answer may have applied, so calling it again is the agent's choice.
+            return error_result(format!(
+                "{name} did not answer within {} s; try again, or read the task with bg_list",
+                call_bound.as_secs()
+            ));
+        }
+    };
+    match reply {
         Ok(r) => {
             let (line, status) = outcome(name, &r);
             if let Some(page) = page {
@@ -209,12 +218,15 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
             structured.set("summary", json!(line));
             structured.set("status", json!(status));
             let mut text = format!("{line}\n{}", summary(name, &structured)).trim_end().to_owned();
-            if let Some(note) = &note {
-                text = format!("{note}\n{text}");
+            if let Some((task, bound)) = task_wait {
                 structured.set("redirectedFrom", json!("run_wait"));
-            }
-            if let Some((bound, waited)) = &waited {
-                structured.set("wait", bound.view(*waited));
+                if let Some(bound) = bound {
+                    let running =
+                        structured.get("state").and_then(Value::as_str) == Some("running");
+                    let elapsed = (started.elapsed(), running);
+                    text = format!("{}\n{text}", bound.line(&task, elapsed));
+                    structured.set("wait", bound.view(elapsed));
+                }
             }
             if let Some((given, stage)) = &dropped {
                 let notice = dropped_stage_notice(stage);
@@ -224,6 +236,11 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
                 structured.set("droppedStage", json!(stage));
                 structured.set("commandAsGiven", json!(given));
             }
+            if name == "bg_start"
+                && let Some(why) = structured.get("exitWarning").and_then(Value::as_str)
+            {
+                text.push_str(&format!("\n{}", exit_warning_text(why)));
+            }
             if by_subagent && name == "bg_start" && notifies {
                 text.push_str(&format!("\n{SUBAGENT_END}"));
                 // Claude Code shows the structured result, not the text, when there is one.
@@ -231,11 +248,16 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
             }
             ok(text, structured)
         }
-        Err(e) => match &note {
-            Some(note) => error_result(format!("{note}\n{e:#}")),
-            None => refusal(e),
-        },
+        Err(e) => refusal(e),
     }
+}
+
+/// What a `bg_start` result says when its command may hide a failure (`bg_exit_masking`): it
+/// still runs, and its end message will carry the same reason.
+fn exit_warning_text(why: &str) -> String {
+    format!(
+        "Warning: this command's exit may not be its own ({why}). It runs as given, and its end message says so. To keep its exit, end on the command itself (or `exit` with its status), drop `|| true`, and put `set -o pipefail;` before a pipe."
+    )
 }
 
 /// The background task id a `run_wait` call gives: a `bg-` value under `id`, `task`, `taskId`,
@@ -248,17 +270,18 @@ fn bg_task_given_to_run_wait(name: &str, params: &Value) -> Option<String> {
         return None;
     }
     ["id", "task", "taskId", "task_id", "run"].iter().find_map(|k| {
-        let v = params.get(*k)?.as_str()?.trim();
-        v.starts_with("bg-").then(|| v.to_owned())
+        let v = crate::bg_hook::task_id_from_ref(params.get(*k)?.as_str()?);
+        v.starts_with("bg-").then_some(v)
     })
 }
 
+/// The most one bg tool call (`bg_start`, `bg_list`, `bg_output`, `bg_stop`) waits for the daemon.
+const BG_CALL_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The most a `run_wait` on a background task blocks (`timeoutSeconds`); a longer bound is
 /// clamped to it, and the result says so.
-const TASK_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(1800);
-/// The first and the longest pause between two reads of the task's state while it runs.
-const TASK_LOOK_FIRST: std::time::Duration = std::time::Duration::from_millis(100);
-const TASK_LOOK_MAX: std::time::Duration = std::time::Duration::from_secs(2);
+pub(crate) const TASK_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(1800);
+const TASK_WAIT_DEFAULT_S: u64 = 600;
 
 /// How long a `run_wait` given a background task blocks for it to end: the bound the call gave
 /// under `timeoutSeconds`, `timeout` or `timeout_seconds` (seconds, a number or a numeric
@@ -272,53 +295,31 @@ struct TaskWait {
 }
 
 impl TaskWait {
-    /// The call's bound; `None` when it gives none (or 0), so the task is read at once.
+    /// The call's bound; zero reads at once, and an omitted bound waits ten minutes.
     fn of(params: &Value) -> Result<Option<Self>, String> {
-        let Some((key, v)) = ["timeoutSeconds", "timeout", "timeout_seconds"]
+        let asked = if let Some((key, v)) = ["timeoutSeconds", "timeout", "timeout_seconds"]
             .iter()
             .find_map(|k| params.get(*k).filter(|v| !v.is_null()).map(|v| (*k, v)))
-        else {
-            return Ok(None);
+        {
+            let asked = match v {
+                Value::String(s) => s.trim().trim_end_matches('s').parse::<f64>().ok(),
+                v => v.as_f64(),
+            };
+            asked.filter(|a| a.is_finite() && *a >= 0.0).ok_or_else(|| {
+                format!("{key} must be a number of seconds, 0 or more (it was {v})")
+            })?
+        } else {
+            TASK_WAIT_DEFAULT_S as f64
         };
-        let asked = match v {
-            Value::String(s) => s.trim().trim_end_matches('s').parse::<f64>().ok(),
-            v => v.as_f64(),
-        };
-        let asked = asked
-            .filter(|a| a.is_finite() && *a >= 0.0)
-            .ok_or_else(|| format!("{key} must be a number of seconds, 0 or more (it was {v})"))?;
         if asked == 0.0 {
             return Ok(None);
         }
-        let bound = std::time::Duration::from_secs_f64(asked).min(TASK_WAIT_MAX);
+        let bound = std::time::Duration::from_secs_f64(asked.min(TASK_WAIT_MAX.as_secs_f64()));
         Ok(Some(Self { asked, bound }))
     }
 
     fn clamped(&self) -> bool {
-        std::time::Duration::from_secs_f64(self.asked) > self.bound
-    }
-
-    /// Blocks until the task `params` names is no longer running or the bound passes: how long
-    /// it waited, and whether it timed out with the task still running. A read the daemon
-    /// refuses (no such task) ends the wait at once: the read after it says why.
-    async fn wait(&self, daemon: &Arc<Client>, params: &Value) -> (std::time::Duration, bool) {
-        let start = tokio::time::Instant::now();
-        let deadline = start + self.bound;
-        let mut look = params.clone();
-        look.set("maxBytes", json!(1));
-        let mut pause = TASK_LOOK_FIRST;
-        loop {
-            let running = match daemon.request(method::MUX_BG_OUTPUT, look.clone()).await {
-                Ok(r) => r.get("state").and_then(Value::as_str) == Some("running"),
-                Err(_) => return (start.elapsed(), false),
-            };
-            let now = tokio::time::Instant::now();
-            if !running || now >= deadline {
-                return (now - start, running);
-            }
-            tokio::time::sleep(pause.min(deadline - now)).await;
-            pause = (pause * 2).min(TASK_LOOK_MAX);
-        }
+        self.asked > TASK_WAIT_MAX.as_secs_f64()
     }
 
     /// The line the result starts with: how the wait ended, and a clamp when there was one.
@@ -502,7 +503,7 @@ fn dropped_stage_notice(stage: &str) -> String {
 /// and never with a heredoc or a backtick anywhere in the command. A `tail -f` (following IS
 /// progress) and a `tail` or `head` that is not the final stage (the caller's own filter) are left
 /// alone.
-fn without_trailing_truncation(command: &str) -> Option<(String, String)> {
+pub(crate) fn without_trailing_truncation(command: &str) -> Option<(String, String)> {
     // A heredoc's body is data, not pipeline: its text may hold anything.
     if command.contains("<<") {
         return None;
@@ -779,7 +780,10 @@ mod tests {
         assert_eq!((b.bound.as_secs(), b.clamped()), (900, false));
         assert_eq!(of(json!({"timeout": "60"})).unwrap().unwrap().bound.as_secs(), 60);
         assert_eq!(of(json!({"timeout_seconds": 1.5})).unwrap().unwrap().bound.as_millis(), 1500);
-        assert_eq!(of(json!({"id": "bg-1"})).unwrap(), None);
+        assert_eq!(
+            of(json!({"id": "bg-1"})).unwrap().unwrap().bound.as_secs(),
+            TASK_WAIT_DEFAULT_S
+        );
         assert_eq!(of(json!({"timeoutSeconds": 0})).unwrap(), None);
         let long = of(json!({"timeoutSeconds": 7200})).unwrap().unwrap();
         assert_eq!((long.bound, long.clamped()), (TASK_WAIT_MAX, true));
@@ -889,6 +893,19 @@ esac
         // The pinned-elsewhere call never waited: the one wait is the earlier call's.
         assert_eq!(calls.matches("--watch").count(), 1, "{calls}");
         assert!(calls.contains("run watch 7 --repo o/r --exit-status"), "{calls}");
+    }
+
+    /// A start whose command may hide its exit says why and how to keep it.
+    #[test]
+    fn a_masked_start_says_why_and_how_to_keep_its_exit() {
+        let text = exit_warning_text("|| true hides a failure");
+        assert!(
+            text.starts_with(
+                "Warning: this command's exit may not be its own (|| true hides a failure)."
+            ),
+            "{text}"
+        );
+        assert!(text.contains("set -o pipefail"), "{text}");
     }
 
     /// With glaeda-gh on PATH the wait is its daemon's (one poller for every session, PR events where GitHub
@@ -1300,9 +1317,10 @@ const GH_INTERVAL_S: u64 = 120;
 /// `why` names an outcome other than pass or fail. TARGET is `run OWNER/REPO/ID` or `pr OWNER/REPO#N`
 /// (with `--sha "$head"`), every value checked by `RunWait::of`.
 fn glaeda_wait(target: &str) -> String {
+    let timeout = crate::bg_run::MAX_TIMEOUT_SECONDS;
     format!(
-        "if command -v glaeda-gh >/dev/null 2>&1; then glaeda-gh wait {target} --timeout 21600 >/dev/null 2>&1; rc=$?; else rc=3; fi\n\
-         case $rc in 2) why='timed out after 6 h' ;; 4) why='conflicts with its base' ;; 6) why='no check ever reported' ;; 7) why='inconclusive' ;; esac"
+        "if command -v glaeda-gh >/dev/null 2>&1; then glaeda-gh wait {target} --timeout {timeout} >/dev/null 2>&1; rc=$?; else rc=3; fi\n\
+         case $rc in 2) why='timed out after {timeout} s' ;; 4) why='conflicts with its base' ;; 6) why='no check ever reported' ;; 7) why='inconclusive' ;; esac"
     )
 }
 
@@ -1338,12 +1356,12 @@ const SHARED_WATCH: &str = r#"shared_watch() {
 }"#;
 
 /// How long a refused head read waits at most for the quota to come back: the wait's own bound.
-const HEAD_READ_DEADLINE_S: u64 = 21600;
+const HEAD_READ_DEADLINE_S: u64 = crate::bg_run::MAX_TIMEOUT_SECONDS;
 
 /// `read_head`: sets `head` from READ (the `gh pr view` of the pinned pull request). A read the
 /// shared quota refused with its reset time (gh-quota exit 3, "... spent for read-pool until
 /// 06:26Z (reset)", or the broker's "retry after N s") sleeps until that reset and reads again,
-/// within the wait's own 6 h bound, instead of ending the wait on a false failure (cmuxterm-hq#16309
+/// within the wait's own bound, instead of ending the wait on a false failure (cmuxterm-hq#16309
 /// and #16265 twice in 10 minutes, 2026-11-21). Any other refusal, or a reset past the bound, returns
 /// false with `refusal` set to the read's last stderr line. A reset time already passed (the quota's
 /// reset slips) reads again after 60 s.

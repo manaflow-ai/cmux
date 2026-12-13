@@ -7,10 +7,12 @@
 //
 // Leo, 2026-11-25: "Should we be offering tokens/api keys for people to be accessing our stuff
 // with?" and "Convienient beats all. Just make good ui for it so people flow."
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { useStore } from "../context";
+import { useCardMemory, useStore } from "../context";
+import { EmptyCallout } from "./EmptyCallout";
+import { GroupHeader } from "./GroupHeader";
 import type {
   ApiToken,
   CreatedToken,
@@ -20,6 +22,7 @@ import type {
   TokenScope,
 } from "../ops";
 import { locale, t } from "../strings";
+import { tokensReadBound, tokensReadFailure } from "./developerTokensRead";
 import {
   branchOf,
   capText,
@@ -137,29 +140,36 @@ function CreatedPanel({
 }
 
 function ScopeChecks({ scopes, onChange }: { scopes: TokenScope[]; onChange: (scopes: TokenScope[]) => void }) {
+  const id = useId();
   return (
     <fieldset className="tokens-fieldset">
       <legend className="row-title">{t("settingsWindow.tokens.form.scopes")}</legend>
-      {TOKEN_SCOPES.map((scope) => (
-        <label key={scope} className="tokens-check">
-          <input
-            type="checkbox"
-            checked={scopes.includes(scope)}
-            data-tokens-scope-check={scope}
-            onChange={(event) =>
-              onChange(
-                event.target.checked
-                  ? TOKEN_SCOPES.filter((one) => one === scope || scopes.includes(one))
-                  : scopes.filter((one) => one !== scope),
-              )
-            }
-          />
-          <span>
-            <span className="tokens-check-title">{t(`settingsWindow.tokens.scope.${scope}`)}</span>
-            <span className="row-help">{t(`settingsWindow.tokens.scope.${scope}.help`)}</span>
-          </span>
-        </label>
-      ))}
+      {TOKEN_SCOPES.map((scope) => {
+        const inputId = `${id}-${scope}`;
+        const label = t(`settingsWindow.tokens.scope.${scope}`);
+        return (
+          <label key={scope} className="tokens-check" htmlFor={inputId}>
+            <input
+              id={inputId}
+              type="checkbox"
+              aria-label={label}
+              checked={scopes.includes(scope)}
+              data-tokens-scope-check={scope}
+              onChange={(event) =>
+                onChange(
+                  event.target.checked
+                    ? TOKEN_SCOPES.filter((one) => one === scope || scopes.includes(one))
+                    : scopes.filter((one) => one !== scope),
+                )
+              }
+            />
+            <span>
+              <span className="tokens-check-title">{label}</span>
+              <span className="row-help">{t(`settingsWindow.tokens.scope.${scope}.help`)}</span>
+            </span>
+          </label>
+        );
+      })}
     </fieldset>
   );
 }
@@ -599,19 +609,92 @@ function GithubGroup({
   );
 }
 
+/** Reads the list again: every way the card can end short of a list has one. */
+function RetryButton({ onRetry }: { onRetry: () => Promise<void> }) {
+  // retry-prompt-ok: Leo's approved proposal (2026-12-08) names "an error with Retry"; the card
+  // also reads again by itself with backoff, so the button only skips the wait.
+  return (
+    <Button
+      type="button"
+      variant="subtle"
+      size="sm"
+      className="button"
+      data-tokens-retry=""
+      onClick={() => void onRetry()}
+    >
+      {t("settingsWindow.tokens.retry")}
+    </Button>
+  );
+}
+
+function isSignInError(error: DeveloperTokensState["listError"]): boolean {
+  if (!error) return false;
+  if (error.code === "unauthenticated" || error.code === "sign_in_required") return true;
+  return /sign.?in|cmux login|exit status:\s*3/i.test(error.message ?? "");
+}
+
 export function DeveloperTokensCard() {
   const store = useStore();
-  const [state, setState] = useState<DeveloperTokensState | null>(null);
+  const [state, setState] = useCardMemory<DeveloperTokensState>("developerTokens");
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<CreatedToken | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const refresh = useCallback(async () => {
-    const { state: next } = await store.runTokens({ action: "refresh" });
-    setState(next);
-    setNow(Date.now());
-  }, [store]);
+  // Only the newest read writes the card (Retry while an older read still runs).
+  const reads = useRef(0);
+  // A failed read reads again by itself while the card is shown (backing off, jittered); Retry
+  // reads at once.
+  const again = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const failures = useRef(0);
+  // The card's one way out of "Checking your tokens…": the host's answer, its rejection, an answer
+  // with no state, or the bound, whichever comes first (Leo's NIGHTLY sat on "Checking" for good:
+  // nothing caught a rejected or unanswered read, and a null state put the card back to Checking).
+  // `quiet`: a read of its own keeps the error on screen until its answer lands.
+  const refresh = useCallback(
+    async function read(quiet = false): Promise<void> {
+      if (again.current) clearTimeout(again.current);
+      again.current = null;
+      const mine = ++reads.current;
+      if (!quiet) setState(null);
+      let answered = false;
+      const bound = setTimeout(() => {
+        if (answered || mine !== reads.current) return;
+        // The read may still land (a slow platform): its answer replaces this line.
+        setState(tokensReadFailure("timeout", "cmux didn’t answer in time."));
+      }, tokensReadBound.ms);
+      let next: DeveloperTokensState;
+      try {
+        const reply = await store.runTokens({ action: "refresh" });
+        answered = true;
+        if (mine !== reads.current) return;
+        next = reply.state ?? tokensReadFailure("error", "");
+      } catch (error) {
+        answered = true;
+        if (mine !== reads.current) return;
+        next = tokensReadFailure("error", error instanceof Error && error.message ? error.message : "");
+      } finally {
+        clearTimeout(bound);
+      }
+      setState(next);
+      setNow(Date.now());
+      // Signed out or no CLI: reading again changes nothing until the person acts.
+      if (next.problem !== "failed" || isSignInError(next.listError)) {
+        failures.current = 0;
+        return;
+      }
+      const delay = Math.min(60_000, tokensReadBound.againMs * 2 ** failures.current) * (0.75 + Math.random() * 0.5);
+      failures.current += 1;
+      again.current = setTimeout(() => void read(true), delay);
+    },
+    [store],
+  );
   useEffect(() => {
     void refresh();
+    return () => {
+      // Unmounted: no late answer writes the card, and nothing reads again.
+      reads.current += 1;
+      if (again.current) clearTimeout(again.current);
+      again.current = null;
+    };
   }, [refresh]);
   const run = useCallback<Run>(
     async (gesture) => {
@@ -619,7 +702,8 @@ export function DeveloperTokensCard() {
       const reply = await store.runTokens(gesture).catch(() => null);
       setBusy(false);
       if (!reply) return { ok: false, created: null };
-      setState(reply.state);
+      // A gesture whose after-read gave no state still ends in an error, never back to Checking.
+      setState(reply.state ?? tokensReadFailure("error", ""));
       setNow(Date.now());
       return { ok: reply.ok, created: reply.created };
     },
@@ -628,28 +712,52 @@ export function DeveloperTokensCard() {
   const listed = state && !state.problem ? state : null;
   const personal = listed?.tokens.filter((token) => token.owner === "me") ?? [];
   const team = listed?.tokens.filter((token) => token.owner === "team") ?? [];
+  const signInNeeded = state?.problem === "failed" && isSignInError(state.listError);
   return (
     <div className="hub-card" data-card="developerTokens">
       <section className="group" data-tokens-group="header">
-        <div className="group-title">{t("settingsWindow.tokens.title")}</div>
-        <div className="row-help">{t("settingsWindow.tokens.help")}</div>
+        <GroupHeader title={t("settingsWindow.tokens.title")} help={t("settingsWindow.tokens.help")} />
         {!state && (
-          <div className="row-help hub-note" data-tokens-checking="">
-            {t("settingsWindow.tokens.checking")}
+          <div className="rows">
+            <div className="row">
+              <div className="row-help" data-tokens-checking="">
+                {t("settingsWindow.tokens.checking")}
+              </div>
+            </div>
           </div>
         )}
         {state?.problem === "unavailable" && (
-          <div className="row-error hub-note" data-tokens-problem="unavailable">
-            {t("settingsWindow.tokens.problem.unavailable")}
+          <div className="rows">
+            <div className="row row-callout" data-tokens-problem="unavailable">
+              <EmptyCallout icon="token" body={t("settingsWindow.tokens.problem.unavailable")} />
+              <RetryButton onRetry={() => refresh()} />
+            </div>
           </div>
         )}
-        {state?.problem === "failed" && (
-          <div
-            className="row-error hub-note selectable"
-            role="alert"
-            data-tokens-problem={state.listError?.code ?? "failed"}
-          >
-            {state.listError?.message || t("settingsWindow.tokens.problem.failed")}
+        {signInNeeded && (
+          <div className="rows">
+            <div className="row row-callout" data-tokens-problem={state.listError?.code ?? "failed"}>
+              <EmptyCallout
+                icon="token"
+                body="Sign in to cmux to manage API tokens."
+                hint="Create personal or team tokens to call cmux from scripts and CI."
+              />
+              <RetryButton onRetry={() => refresh()} />
+            </div>
+          </div>
+        )}
+        {state?.problem === "failed" && !signInNeeded && (
+          <div className="rows">
+            <div className="row">
+              <div
+                className="row-error selectable"
+                role="alert"
+                data-tokens-problem={state.listError?.code ?? "failed"}
+              >
+                {state.listError?.message || t("settingsWindow.tokens.problem.failed")}
+              </div>
+              <RetryButton onRetry={() => refresh()} />
+            </div>
           </div>
         )}
         {state?.error && (

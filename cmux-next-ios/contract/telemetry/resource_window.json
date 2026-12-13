@@ -1,0 +1,48 @@
+{
+  "kind": "resource_window",
+  "version": 1,
+  "description": "Memory, thermal, power, disk and hang counters over a window.",
+  "fields": {
+    "foreground_ms": {
+      "type": "number",
+      "max": 86400000
+    },
+    "footprint_mb_max": {
+      "type": "number"
+    },
+    "footprint_mb_p50": {
+      "type": "number"
+    },
+    "avail_mb_min": {
+      "type": "number"
+    },
+    "mem_warnings": {
+      "type": "number"
+    },
+    "hangs": {
+      "type": "number"
+    },
+    "hang_ms_max": {
+      "type": "number"
+    },
+    "thermal_worst": {
+      "type": "code",
+      "values": [
+        "nominal",
+        "fair",
+        "serious",
+        "critical"
+      ]
+    },
+    "low_power": {
+      "type": "flag"
+    },
+    "disk_free_mb": {
+      "type": "number"
+    },
+    "cpu_pct_avg": {
+      "type": "number",
+      "max": 1000
+    }
+  }
+}

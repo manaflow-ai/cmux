@@ -7,16 +7,26 @@ name: private-names
 # where a match sits (title, body line, file:line), never what matched.
 #
 # pull_request, not pull_request_target: no code from the pull request runs (nothing is checked out), and a
-# fork's run has no secrets, so a fork's pull request is skipped. edited reruns it when a title or body changes.
+# fork's run has no secrets, so a fork's pull request is skipped. edited reruns it when a title, body or base changes.
+#
+# No reopened or ready_for_review: neither moves the head, the title, the body or the base, so each run re-read
+# exactly what the last run on that head read. An edit made while the pull request is closed or a draft still fires
+# edited. On 50 merged feat-cmux-next pull requests (2026-12-05) these two events started 10 private-names runs, for no new
+# answer; the PR routing jobs sampled with them waited a median 24.5 min for a Linux runner to run 0.6 min.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, edited]
 
 permissions: {}
 
-concurrency:
-  group: private-names-${{ github.event.pull_request.number }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+# No concurrency group. One with cancel-in-progress ended runs as cancelled, not failed, whenever a pull request
+# got two or more events inside a run's ~10 s: opening one and then editing its body twice is the usual shape. The
+# cancelled check run stays on the head commit beside the newer run's success, and anything that reads the head's
+# check runs (the bot-approve gate, the land queue) took the cancelled one as a red (#76115 runs 47717641274 and
+# 47717650008, #76273 runs 47743745481 and 47743752464, 2026-12-06/07). Without cancel-in-progress a group still
+# cancels a pending run when a third event arrives, so the group goes. Each run reads the title and body its own
+# event delivered, and GitHub's required-check rollup takes the newest run of a name, so the last event's run
+# decides, whatever order the runs finish in. The cost is one ~10 s run per event instead of the last one only.
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -24,12 +34,14 @@ env:
 
 jobs:
   check:
+    container: ${{ '' }}
     # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
-    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    # edited also fires for changes that move nothing this job reads; it runs only when the title, body or base moved.
+    if: ${{ (github.event.action != 'edited' || github.event.changes.title || github.event.changes.body || github.event.changes.base) && (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository) }}
     permissions:
       contents: read
       pull-requests: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-2x4') }} # frozen-label: holds a secret, the CI owner keeps it on our runners
     # The checker fetch's wait (at most 240 s) and the checker's PRIVATE_NAMES_READ_BOUND_S (300 s), inside 10 minutes.
     timeout-minutes: 10
     steps:
@@ -53,8 +65,13 @@ jobs:
             cmux
           permission-contents: read
           permission-pull-requests: read
+      # With CMUX_BOT_APP_ID set this mints the same App as the step above (same key, same repositories, same
+      # installation budget), so a second token bought nothing the first lacked and cost an API call and a step
+      # on every run. It now runs only when the cmux-bot mint gave no token or the variable is unset (then it is
+      # the routing App, a different budget).
       - name: Mint the private checker read token (routing App)
         id: route-token
+        if: steps.bot-token.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -124,6 +141,9 @@ jobs:
               [ -n "$token" ] || continue
               hqdir="$RUNNER_TEMP/hq-$name.git"
               gauth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 -w0)"
+              # A fresh directory every try: fetch_round calls this again after a rate-limit wait, and a
+              # reused runner can keep RUNNER_TEMP, so `remote add hq` on the old one failed "already exists".
+              rm -rf "$hqdir"
               if git init --quiet --bare "$hqdir" \
                   && git -C "$hqdir" remote add hq "https://github.com/${GITHUB_REPOSITORY_OWNER}/cmuxterm-hq.git" \
                   && GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$hqdir" -c "http.https://github.com/.extraheader=$gauth" \
@@ -168,7 +188,9 @@ jobs:
           # runner's mirror as an alternate and then runs its fetches without --depth or --filter. For these two
           # commits that fetch took about 2 minutes where a shallow blobless one takes seconds (job p50 12 s before
           # #61892, 131 s after; 263 runs in the 17:00Z hour, about 500 runner-minutes).
-          gitdir="$RUNNER_TEMP/head.git"
+          # A fresh directory per run: a reused runner can keep RUNNER_TEMP/head.git from an earlier job, and
+          # `remote add pr-head` then fails with "remote pr-head already exists" (#70447, run 47137967051).
+          gitdir="$(mktemp -d "$RUNNER_TEMP/head.XXXXXX")"
           git init --quiet --bare "$gitdir"
           git -C "$gitdir" remote add pr-head "https://github.com/${GITHUB_REPOSITORY}.git"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"

@@ -9,7 +9,7 @@ use crate::hub::NewRequest;
 
 fn hub() -> Arc<Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {
                         "fake": {"argv": ["python3", fake]},
                         "other": {"argv": ["python3", fake], "family": "other",
@@ -57,7 +57,7 @@ fn hub() -> Arc<Hub> {
 }
 
 fn to(harness: &str) -> Retarget {
-    Retarget { harness: harness.into(), model: None, remote: false }
+    Retarget { harness: harness.into(), model: None, remote: false, person: false }
 }
 
 /// The text the agent answered in `session`'s turns.
@@ -178,7 +178,7 @@ async fn a_fork_onto_an_unknown_harness_is_refused() {
 }
 
 fn to_model(harness: &str, model: &str) -> Retarget {
-    Retarget { harness: harness.into(), model: Some(model.into()), remote: false }
+    Retarget { harness: harness.into(), model: Some(model.into()), remote: false, person: false }
 }
 
 /// `${model}` in the target's defaults' env makes the model a spawn parameter, as `session/new`
@@ -284,7 +284,7 @@ async fn a_fork_carries_the_chats_cloud_credential_only_to_its_own_family() {
 /// do) and takes any `set_model`, as Claude Code does; each model set is logged to `calls`.
 fn lister_hub(calls: &std::path::Path) -> Arc<Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let lister = json!({"argv": ["python3", fake], "family": "lister",
                         "env": {"FAKE_PICKER": "1", "FAKE_PICKER_MODES": "claude",
                                 "FAKE_PICKER_INITIAL_MODE": "acceptEdits",
@@ -299,7 +299,7 @@ fn lister_hub(calls: &std::path::Path) -> Arc<Hub> {
     refuses_asking["env"]["FAKE_PICKER_INITIAL_MODE"] = json!("bypassPermissions");
     refuses_asking["env"]["FAKE_REFUSE_MODES"] = json!("default,acceptEdits,plan");
     let native = json!({"kind": "claude-stdio", "family": "claude",
-        "argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py")]});
+        "argv": ["python3", crate::manifest_path("/tests/fake_claude.py")]});
     // Another family whose modes (`normal`, `strict`) no list names: a chat in one asks.
     let moded = json!({"argv": ["python3", fake], "family": "moded",
                        "env": {"FAKE_PICKER": "1", "FAKE_PICKER_MODES": "1"}});
@@ -419,6 +419,243 @@ async fn a_fork_on_its_own_harness_runs_the_model_it_names() {
     assert_eq!(refused.code, -32602, "{}", refused.message);
     assert!(refused.message.contains("no-such-model"), "{}", refused.message);
     assert!(refused.message.contains("claude-sonnet-5-5"), "{}", refused.message);
+    assert_eq!(live(&hub), before, "a refused model change left a fork");
+}
+
+/// A Cloud v2 chat (the bridge harness) lists only its own agent's models once it has started,
+/// while its `session/fork` answer lists every agent's: the fork has no thread yet, so it can run
+/// any of them. A switch to another agent's model in a started Cloud chat (`claude/...` from a
+/// DeepSeek chat) forks onto it in place, as a local chat's does; it was refused before the fork
+/// was made, because the chat's list does not name it (cmux#76325). The fork's list names Claude
+/// Code by its aliases (`claude/opus`), and the bridge runs a release id too: one neither list
+/// names goes to the agent, and a model the agent refuses leaves no fork.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_runs_a_model_its_fork_lists_though_the_chat_does_not() {
+    use crate::config::{Config, StoreMode};
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls.jsonl");
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let cfg = json!({"harnesses": {"bridge": {"argv": ["python3", fake], "family": "bridge",
+                        "env": {"FAKE_PICKER": "1",
+                                "FAKE_MODELS": "deepseek/flash",
+                                "FAKE_FORK_MODELS": "deepseek/flash,claude/claude-fable-5-2,claude/opus,codex/gpt-5.6",
+                                "FAKE_REFUSE_ID": "claude/no-such-model",
+                                "FAKE_CALLS": calls.to_str().unwrap()}}},
+                     "defaultHarness": "bridge",
+                     "titles": {"generate": false}});
+    let mut cfg: Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let parent = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
+        .await
+        .unwrap();
+    hub.prompt(&parent, vec![json!({"type":"text", "text":"ONE"})], "test", false).await.unwrap();
+
+    let fork = hub
+        .fork_to(
+            &parent,
+            to_model("bridge", "claude/claude-fable-5-2"),
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(fork.meta().harness, "bridge");
+    assert_eq!(fork.meta().parent_id.as_deref(), Some(parent.id.as_str()));
+    let sid = fork.meta().agent_session_id.expect("started before the reply");
+    assert_eq!(last_model_set(&calls, &sid).as_deref(), Some("claude/claude-fable-5-2"));
+    let current =
+        |s: &Session| s.meta().models.and_then(|m| m["currentModelId"].as_str().map(str::to_owned));
+    assert_eq!(current(&fork).as_deref(), Some("claude/claude-fable-5-2"));
+    // The chat keeps its own model and list.
+    assert_eq!(current(&parent).as_deref(), Some("deepseek/flash"));
+    let parent_listed = parent.meta().models.unwrap()["availableModels"].as_array().unwrap().len();
+    assert_eq!(parent_listed, 1);
+
+    // Not listed in any spelling: the agent decides, as the bridge runs `claude/<release id>`.
+    let fork = hub
+        .fork_to(
+            &parent,
+            to_model("", "claude/claude-opus-5-5"),
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    let sid = fork.meta().agent_session_id.expect("started before the reply");
+    assert_eq!(last_model_set(&calls, &sid).as_deref(), Some("claude/claude-opus-5-5"));
+
+    let before = live(&hub);
+    let refused = hub
+        .fork_to(
+            &parent,
+            to_model("", "claude/no-such-model"),
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+        )
+        .await
+        .err()
+        .expect("refused");
+    assert_eq!(refused.code, -32602, "{}", refused.message);
+    assert!(refused.message.contains("claude/no-such-model"), "{}", refused.message);
+    assert_eq!(live(&hub), before, "a refused model change left a fork");
+}
+
+/// Even when the Cloud v2 bridge's `session/fork` lists the exact same models as the parent chat
+/// (no widening, e.g. only one agent's aliases are cached), `cloud-v2` still lets the bridge
+/// decide release ids (`claude/claude-fable-5-2`) and cross-agent picks (`codex/gpt-5.6`), and
+/// refreshes `modes` and `configOptions` from `session/set_model`'s reply.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cloud_v2_fork_runs_unlisted_models_without_widening_and_refreshes_modes_and_efforts() {
+    use crate::config::{Config, StoreMode};
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls.jsonl");
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let cfg = json!({"harnesses": {"cloud-v2": {"argv": ["python3", fake], "family": "cloud-v2",
+                        "env": {"FAKE_PICKER": "1",
+                                "FAKE_PICKER_MODES": "1",
+                                "FAKE_MODELS": "claude/deepseek-ai/deepseek-v41-flash-1017,claude/opus",
+                                "FAKE_FORK_MODELS": "claude/deepseek-ai/deepseek-v41-flash-1017,claude/opus",
+                                "FAKE_SET_MODEL_STATE": "1",
+                                "FAKE_REFUSE_ID": "claude/no-such-model",
+                                "FAKE_CALLS": calls.to_str().unwrap()}}},
+                     "defaultHarness": "cloud-v2",
+                     "titles": {"generate": false}});
+    let mut cfg: Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let parent = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
+        .await
+        .unwrap();
+    hub.prompt(&parent, vec![json!({"type":"text", "text":"ONE"})], "test", false).await.unwrap();
+
+    // Release id not in the alias list, with no list widening: still reaches the bridge.
+    let claude_fork = hub
+        .fork_to(
+            &parent,
+            to_model("cloud-v2", "claude/claude-fable-5-2"),
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    let sid = claude_fork.meta().agent_session_id.expect("started before the reply");
+    assert_eq!(last_model_set(&calls, &sid).as_deref(), Some("claude/claude-fable-5-2"));
+
+    // Cross-agent switch onto Codex: modes and configOptions refresh from `session/set_model`.
+    let codex_fork = hub
+        .fork_to(
+            &parent,
+            to_model("cloud-v2", "codex/gpt-5.6"),
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    let sid = codex_fork.meta().agent_session_id.expect("started before the reply");
+    assert_eq!(last_model_set(&calls, &sid).as_deref(), Some("codex/gpt-5.6"));
+    let meta = codex_fork.meta();
+    assert_eq!(
+        meta.modes.as_ref().and_then(|m| m["currentModeId"].as_str()),
+        Some("default"),
+        "expected refreshed modes from session/set_model"
+    );
+    let effort_opt = meta
+        .config_options
+        .as_deref()
+        .and_then(Value::as_array)
+        .and_then(|opts| opts.iter().find(|o| o["id"] == "effort"))
+        .expect("effort option");
+    assert_eq!(effort_opt["currentValue"].as_str(), Some("medium"));
+    let has_xhigh = effort_opt["options"]
+        .as_array()
+        .is_some_and(|opts| opts.iter().any(|o| o["value"].as_str() == Some("xhigh")));
+    assert!(has_xhigh, "expected Codex efforts from session/set_model: {effort_opt}");
+
+    // Cross-agent `cloud-v2` fork with an explicit target-agent mode not in parent's modes:
+    // deferred past parent pre-check and validated against the target agent's refreshed modes.
+    let codex_mode_fork = hub
+        .fork_with_start(
+            &parent,
+            None,
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+            super::fork_subagent::ForkStart {
+                model: Some("codex/gpt-5.6".into()),
+                mode: Some("bypassPermissions".into()),
+                person: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        crate::web_modes::mode_of(&codex_mode_fork.meta()).as_deref(),
+        Some("bypassPermissions")
+    );
+
+    // An invalid target-agent mode is still refused against the refreshed modes, leaving no fork.
+    let before_bad_mode = live(&hub);
+    let bad_mode = hub
+        .fork_with_start(
+            &parent,
+            None,
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+            super::fork_subagent::ForkStart {
+                model: Some("codex/gpt-5.6".into()),
+                mode: Some("no-such-mode".into()),
+                person: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .err()
+        .expect("invalid mode refused");
+    assert_eq!(bad_mode.code, -32602, "{}", bad_mode.message);
+    assert_eq!(live(&hub), before_bad_mode, "a refused mode change left a fork");
+
+    // Refused by the bridge: fails and leaves no fork behind.
+    let before = live(&hub);
+    let refused = hub
+        .fork_to(
+            &parent,
+            to_model("cloud-v2", "claude/no-such-model"),
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+        )
+        .await
+        .err()
+        .expect("refused");
+    assert_eq!(refused.code, -32602, "{}", refused.message);
     assert_eq!(live(&hub), before, "a refused model change left a fork");
 }
 
@@ -897,5 +1134,37 @@ async fn a_fork_in_plan_onto_a_harness_without_plan_keeps_its_start_mode() {
         .await
         .unwrap();
     assert_eq!(option_of(&fork, "collaboration_mode").as_deref(), Some("default"));
+    hub.shutdown_all().await;
+}
+
+/// Every `turn_result` records the harness that ran that turn, so after a cross-harness fork the
+/// copied parent turns still name the parent's harness while the fork's own turns name the new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_onto_another_harness_keeps_each_turns_harness_on_turn_result() {
+    let hub = hub();
+    let parent = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
+        .await
+        .unwrap();
+    hub.prompt(&parent, vec![json!({"type":"text", "text":"PARENT-TURN"})], "test", false)
+        .await
+        .unwrap();
+
+    let fork = hub
+        .fork_to(&parent, to("other"), None, None, Default::default(), None, true)
+        .await
+        .unwrap();
+    hub.prompt(&fork, vec![json!({"type":"text", "text":"FORK-TURN"})], "test", false)
+        .await
+        .unwrap();
+
+    let harnesses: Vec<Option<String>> = hub
+        .events(&fork.id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "turn_result")
+        .map(|e| e.msg.get("harness").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    assert_eq!(harnesses, vec![Some("fake".to_owned()), Some("other".to_owned())]);
     hub.shutdown_all().await;
 }

@@ -37,9 +37,9 @@ use crate::cursor::CursorEvent;
 use crate::desktop::{Point, Rect};
 use crate::engine::set_key;
 
-/// The stream's long side in pixels: sharp in the expanded card, scaled
-/// down by the surface in the small one.
-pub const LONG_SIDE: u32 = 960;
+/// The stream's long side in pixels: sharp in the enlarged card on a Retina
+/// screen (up to 60% of the pane), scaled down by the surface in the small one.
+pub const LONG_SIDE: u32 = 1600;
 /// Frames per second at most; a still window sends none.
 pub const FPS: u32 = 12;
 /// The most cards kept; the oldest done ones go first.
@@ -265,6 +265,34 @@ impl PreviewHub {
             // Restarting even for the same window fences frames already in
             // flight when one Computer Use session hands it to another.
             state.stream_generation = state.stream_generation.wrapping_add(1);
+        });
+    }
+
+    /// Keeps `session`'s live window rect fresh right before pointer events fire
+    /// (so cursor fractions match moved/resized windows and first clicks) without
+    /// restarting the ScreenCaptureKit stream when the session already targets
+    /// that window.
+    pub fn sync_window(&self, session: &str, label: &str, window: &str, rect: Rect, app: &str) {
+        self.change(|state, _| {
+            if !state.enabled {
+                return;
+            }
+            state.tick += 1;
+            let tick = state.tick;
+            let card = state.cards.entry(session.to_string()).or_default();
+            if !label.is_empty() {
+                card.label = label.to_string();
+            }
+            if !app.is_empty() {
+                card.app = app.to_string();
+            }
+            let same_window = card.window.as_deref() == Some(window);
+            card.window = Some(window.to_string());
+            card.rect = Some(rect);
+            card.touched = tick;
+            if !same_window {
+                state.stream_generation = state.stream_generation.wrapping_add(1);
+            }
         });
     }
 

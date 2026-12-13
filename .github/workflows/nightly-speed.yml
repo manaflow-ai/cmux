@@ -30,7 +30,7 @@ env:
 jobs:
   speed:
     if: github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       actions: read
@@ -49,6 +49,7 @@ jobs:
             tests/fleet_test_host.py
             tests/fixtures/nightly-speed
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       - name: Fetch feat-cmux-next's recent history
@@ -73,7 +74,6 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: cmuxterm-hq
           permission-issues: write
-
       - name: Record the nightlies published since the last record
         env:
           GH_TOKEN: ${{ github.token }}

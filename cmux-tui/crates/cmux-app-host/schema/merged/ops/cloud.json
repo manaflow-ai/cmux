@@ -153,10 +153,22 @@
       "risk": "destructive",
       "digest": "07ca5b0015f5a24b"
     },
+    "cloud.machine.board": {
+      "source": "cloud",
+      "owner": "cloud:CloudDO",
+      "class": "read",
+      "risk": "read",
+      "digest": "8011b74e05581e83"
+    },
     "cloud.machine.chat_access": {
       "source": "local",
       "class": "read",
       "digest": "26233692f33bc45e"
+    },
+    "cloud.machine.chat_secrets": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "8f07da4ef8804275"
     },
     "cloud.machine.chief_resize": {
       "source": "local",
@@ -320,6 +332,11 @@
       "class": "read",
       "risk": "read",
       "digest": "cd20633181c7f61b"
+    },
+    "cloud.owner.account": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "7dccbe57bdae2078"
     },
     "cloud.owner.acpmux_keyed_start": {
       "source": "local",

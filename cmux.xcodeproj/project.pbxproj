@@ -77,6 +77,7 @@
 			membershipExceptions = (
 				Info.plist,
 				InfoPlist.xcstrings,
+				ScreenSharingHelper/InfoPlist.xcstrings,
 				bin,
 				cmux-cli-path,
 				cmux-cli-path/zsh/.zshenv,
@@ -144,6 +145,10 @@
 				A5001017 /* ghostty.h */,
 				A5001042 /* Products */,
 				CE7A00000000000000000021 /* App */,
+				CE7A00000000000000000001 /* main.swift */,
+				DA7A10CA710E000000000002 /* InfoPlist.xcstrings */,
+				A11CE0050000000000000001 /* LICENSE */,
+				A5002001 /* THIRD_PARTY_LICENSES.md */,
 			);
 			sourceTree = "<group>";
 		};
@@ -414,6 +419,7 @@
 				"$(SRCROOT)/scripts/cmux-next/check-daemon-capabilities.sh",
 				"$(SRCROOT)/cmux-tui",
 				"$(CMUX_NEXT_TUI_BIN)",
+				"$(CMUX_NEXT_TUI_BIN_READY)",
 				"$(CMUX_TUI_CLIENT_LOCAL)",
 				"$(CMUX_NEXT_APP_HOST_BIN)",
 				"$(CMUX_NEXT_CLOUD_SERVER_BIN)",
@@ -463,6 +469,11 @@
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/cmux-tui.version",
 				"$(CMUX_NEXT_ACPMUX_BIN)",
 				"$(CMUX_NEXT_ACPMUX_BIN).ref",
+				"$(SRCROOT)/scripts/cmux-next/build-cloud-v2-bridge.sh",
+				"$(SRCROOT)/cloud-ts/out/cmux-cloud-v2-bridge",
+				"$(SRCROOT)/cloud-ts/out/cmux-cloud-v2-bridge.key",
+				"$(CMUX_NEXT_CLOUD_V2_BRIDGE_BIN)",
+				"$(CMUX_NEXT_CLOUD_V2_BRIDGE_REQUIRED)",
 			);
 			name = "Bundle acpmux";
 			outputFileListPaths = (
@@ -470,6 +481,7 @@
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/acpmux",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/acpmux.version",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/cmux-cloud-v2-bridge",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -1067,7 +1079,7 @@
 				CODE_SIGN_ENTITLEMENTS = "";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 108;
+				CURRENT_PROJECT_VERSION = 117;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -1078,7 +1090,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 2.0.0;
 				OTHER_LDFLAGS = (
 					"-lc++",
 					"-framework",
@@ -1121,7 +1133,7 @@
 				CODE_SIGN_ENTITLEMENTS = Resources/cmux.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 108;
+				CURRENT_PROJECT_VERSION = 117;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1131,7 +1143,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 2.0.0;
 				ONLY_ACTIVE_ARCH = NO;
 				OTHER_LDFLAGS = (
 					"-lc++",

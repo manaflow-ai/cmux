@@ -8,7 +8,9 @@ name: cmux-tui channel heal
 # its oldest missing feat-cmux-next commit is over HEAL_LAG_MIN (45) minutes old and no artifacts run on
 # feat-cmux-next is queued or running, reruns the newest failed run's failed jobs, or dispatches a run on the branch
 # (scripts/ci/cmux_tui_channel_heal.py). The point job stays the only writer and moves forward only, to a
-# daemon-tested tree. It runs on the repair pool (cmux-gcp-repair-jit-x64), set apart from the build pools.
+# daemon-tested tree. It runs on the repair pool (cmux-need-secret-repair), set apart from the build pools.
+# The same tick reads cmux-tui/channels/mac-live.json (what `cmux app try` and the NIGHTLY live update read), acts on
+# the larger lag and alarms on its own past MAC_LIVE_ALARM_MIN (180): on 2026-12-01 it sat over 2 h behind, unwatched.
 # vars.CMUX_TUI_CHANNEL_HEAL=0 turns it off.
 on:
   schedule:
@@ -32,14 +34,22 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-channel-heal
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   heal:
     name: heal the feat-cmux-next acpmux channel
     if: github.repository == 'manaflow-ai/cmux' && (vars.CMUX_TUI_CHANNEL_HEAL || '1') != '0'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds an actions-write token to rerun or dispatch the artifacts workflow; the repair pool, as cmux-next-package-deps-heal.yml
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: holds an actions-write token to rerun or dispatch the artifacts workflow; the repair pool, as cmux-next-package-deps-heal.yml
     timeout-minutes: 8
     permissions:
       actions: write
       contents: read
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -48,6 +58,12 @@ jobs:
           fetch-depth: 1500
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Read the channel and act once
         env:
           GH_TOKEN: ${{ github.token }}

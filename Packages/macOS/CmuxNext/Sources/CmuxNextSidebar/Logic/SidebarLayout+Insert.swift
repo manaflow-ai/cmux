@@ -4,6 +4,10 @@ import CoreGraphics
 // `SidebarLayout.make` 1.1 ms at 50 rows and 4.6 ms at 200). A create's row is one loose workspace row: the layout the
 // list shows takes it spliced in at its place, as `make` would lay it out, and the rows under it move down by its slot
 // (one vector add of their y, as a group's fold). No other row is built again, so the cost is the new row's.
+//
+// The rule is Rust's (`sidebar_layout_fold`), run on the rows the layout's handle holds (`SidebarLayoutChange`): the
+// change crosses with its own row and the nodes beside it, and only the new row comes back. Each insert and close
+// used to send every node and every row of the row's section as JSON and decode every row back.
 nonisolated extension SidebarLayout {
     /// Splices `insertion`'s workspace row into this layout, as `make(sections:metrics:options:)` lays it out with the
     /// row added to the sections; the rows after it move down by its slot and the section's later rows count one more
@@ -20,13 +24,28 @@ nonisolated extension SidebarLayout {
     ///     row has them yet, so the row goes before the first later node that has one.
     mutating func insertLoose(_ insertion: SidebarRowInsertion, metrics base: SidebarLayoutMetrics, options o: SidebarLayoutOptions,
                               pending: Set<Int> = []) -> Bool {
-        let section = insertion.section
-        let (m, label) = (base.resolved(for: o), SidebarLayout.machineLabel(section, options: o))
-        let ws = insertion.workspace.map { SidebarLayoutWire.Workspace($0, machine: label, metrics: m, options: o) }
-        let change = SidebarLayoutWire.Change(section: .init(section, metrics: m, options: o), node: insertion.node, workspace: ws)
-        let request = SidebarLayoutWire.Request(rule: "insert_loose", layout: .init(self, rows: [SidebarRow]()), metrics: base, options: .init(o),
-                                                insertion: change, pending: pending.sorted(), keycaps: !o.keycaps.isEmpty)
-        return splice(request, in: section.id) { id in insertion.workspace.flatMap { $0.id == id ? o.rowContent($0, machine: label) : nil } }
+        guard let ws = insertion.workspace else { return false }
+        let (section, k) = (insertion.section, insertion.node)
+        // The one row's content, made once for its height and its row; no other row's is looked up or made.
+        let content = o.splicedRowContent(ws, machine: SidebarLayout.machineLabel(section, options: o))
+        // The nodes the rule reads: the one before the row, and the later ones up to the first a batch does not add
+        // after it. At most the batch's size, never the section's.
+        var beside: [SidebarLayoutChange.Neighbour] = [], later: [Int] = []
+        if k > 0, k - 1 < section.nodes.count { beside.append(.init(k - 1, section.nodes[k - 1])) }
+        var after = k + 1
+        while after < section.nodes.count {
+            beside.append(.init(after, section.nodes[after]))
+            guard pending.contains(after) else { break }
+            later.append(after)
+            after += 1
+        }
+        let row = SidebarLayoutChange.RowRef(ws, height: base.resolved(for: o).height(for: content), treeFold: content.treeFold)
+        let op = SidebarLayoutChange.Insert(section: .init(section), node: k, workspace: row, nodes: beside, pending: later,
+                                            active: o.activeWorkspaceID?.rawValue, keycaps: !o.keycaps.isEmpty)
+        guard SidebarLayoutChange(metrics: base, options: o).apply(op, rows: 1 + beside.count, earlier: true, to: &self,
+                                                                   content: { $0 == ws.id ? content : nil }) else { return false }
+        SidebarPerfCounters.add(.layoutRows)
+        return true
     }
 
     /// Takes `removal`'s workspace row out of this layout, as `make(sections:metrics:options:)` lays out the sections
@@ -35,38 +54,10 @@ nonisolated extension SidebarLayout {
     /// and the list must be laid out again: the same cases as `insertLoose`, a section left with no row, or a row that
     /// is not its node's own row at the top level of the section in node order.
     mutating func removeLoose(_ removal: SidebarRowRemoval, metrics base: SidebarLayoutMetrics, options o: SidebarLayoutOptions) -> Bool {
-        let m = base.resolved(for: o)
-        let label = SidebarLayout.machineLabel(removal.section, options: o)
-        let change = SidebarLayoutWire.Change(section: .init(removal.section, metrics: m, options: o), node: removal.node,
-                                              workspace: .init(removal.workspace, machine: label, metrics: m, options: o))
-        let request = SidebarLayoutWire.Request(rule: "remove_loose", layout: .init(self, rows: [SidebarRow]()), metrics: base, options: .init(o),
-                                                removal: change,
-                                                keycaps: !o.keycaps.isEmpty)
-        return splice(request, in: removal.section.id) { _ in nil }
-    }
-
-    /// One loose-row rule of `sidebar_layout_fold` over `section`'s rows: the rule reads and renumbers only the
-    /// section's rows (its header, its nodes' rows, its folds), so only those go out and come back, and the rows after
-    /// them move here by the change in height. A row the reply keeps takes the content it drew; a new one `content`.
-    private mutating func splice(_ request: SidebarLayoutWire.Request, in section: SectionID,
-                                 content: (WorkspaceID) -> WorkspaceRowContent?) -> Bool {
-        let window = sectionRows(section)
-        var request = request
-        request.layout = .init(self, rows: rows[window])
-        guard let reply = SidebarLayoutWire.call(request) else { return false }
-        let drawn = Dictionary(rows[window].compactMap { row in row.content.map { (row.key, $0) } }, uniquingKeysWith: { first, _ in first })
-        replaceRows(window, with: reply.sidebarRows(content: { id in drawn[.workspace(id)] ?? content(id) }), shiftingFollowingBy: reply.totalHeight - totalHeight)
+        let op = SidebarLayoutChange.Remove(section: .init(removal.section), node: removal.node, workspace: .init(removal.workspace),
+                                            active: o.activeWorkspaceID?.rawValue, keycaps: !o.keycaps.isEmpty)
+        guard SidebarLayoutChange(metrics: base, options: o).apply(op, rows: 1, earlier: true, to: &self, content: { _ in nil }) else { return false }
         SidebarPerfCounters.add(.layoutRows)
         return true
-    }
-
-    /// The positions of `section`'s rows: contiguous, from its header (or first row) to its last.
-    private func sectionRows(_ section: SectionID) -> Range<Int> {
-        guard let first = position(of: .section(section)) ?? rows.firstIndex(where: { $0.section == section }) else {
-            return rows.endIndex..<rows.endIndex
-        }
-        var end = first
-        while end < rows.count, rows[end].section == section { end += 1 }
-        return first..<end
     }
 }

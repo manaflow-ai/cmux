@@ -23,6 +23,7 @@ import shlex
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 
@@ -30,6 +31,9 @@ ROOT = Path(__file__).resolve().parents[2]
 CUSTOMIZE_APP = "local/customize"
 HARNESS_ID = "rows-chat-widget-drawn"
 WIDGET_INTERFACE = "cmux.chat.widget/1"
+# How long the show asks for the opened workspace, and how often (chat-open-bench.py waits 15 s too).
+SHOW_WAIT_S = 15
+SHOW_POLL_S = 0.05
 
 
 def prepare_test_copy_config(config: Path) -> dict:
@@ -114,6 +118,20 @@ def _acpmux_socket(ctx) -> str | None:
         return None
 
 
+def _remove_harness(ctx) -> dict:
+    """Take the proof's harness back out of the user harness folder once the row is read.
+
+    The profile names a script in this step's work folder, and the folder outlives the step: on a display worker the
+    next step's side copy still listed `rows-chat-widget-drawn`, and the Chat move readback (run 47391950709) failed
+    every chat start on "can't open file .../ext-rows-nightly/work/chat-widget-agent.py" (a folder already gone).
+    `agent.harness.remove` moves the profile to the copy's harness backups (recoverable)."""
+    try:
+        return ctx.rpc("action.run", {"action": "agent.harness.remove", "args": {"id": HARNESS_ID}, "focus": False},
+                       timeout=30)
+    except Exception as error:  # noqa: BLE001 - cleanup is best effort; the reply is kept as evidence
+        return {"error": f"{type(error).__name__}: {error}"}
+
+
 def _start_transcript(ctx) -> dict:
     if not ctx.app:
         return {"ok": False, "error": "chat-widget drawing needs the running NIGHTLY app copy"}
@@ -149,17 +167,29 @@ def _start_transcript(ctx) -> dict:
         return {"ok": False, "harness": added, "socket": sock,
                 "acp": (made.stdout + made.stderr)[-1000:], "error": "acpmux did not create a session"}
     completed = _read_completed_tool(ctx, cli, session, env)
+    # The open answers once its handler ran (`wait` False), before the app makes the workspace, so its reply has no
+    # `created` id: from d2177fe1605 (2026-11-27) every open read "no workspace", and chat_widget's and composer's
+    # drawings failed before any capture (step 8d7d2eff62ae31fdcab55305). It names its own key, and the show asks
+    # for that key until the app lists it, as chat-open-bench.py open_workspace does.
+    key = str(uuid.uuid4())
     opened = ctx.rpc("action.run", {"action": "agent.openSessionWorkspace", "focus": False,
-                                     "wait": False, "args": {"session": session}}, timeout=60)
+                                     "wait": False, "args": {"session": session, "key": key}}, timeout=60)
     created = [value for value in opened.get("created", []) if str(value).startswith("ws_")]
-    workspace = created[0] if created else None
-    if workspace:
+    workspace = created[0] if created else (None if opened.get("error") else key)
+    shown, tries = {"error": "agent.openSessionWorkspace refused", "reply": opened}, 0
+    deadline = time.monotonic() + SHOW_WAIT_S
+    while workspace:
+        tries += 1
         shown = ctx.rpc("action.run", {"action": "goToWorkspace", "focus": True,
                                         "args": {"workspace": workspace}}, timeout=60)
-    else:
-        shown = {"error": "agent.openSessionWorkspace returned no workspace", "reply": opened}
+        if "not_found" not in json.dumps(shown.get("error")) or time.monotonic() > deadline:
+            break
+        time.sleep(SHOW_POLL_S)  # test script: the app has not listed the workspace yet
+    if workspace and shown.get("error"):
+        workspace = None
     return {"ok": bool(session and workspace and "error" not in shown and completed["ok"]), "harness": added, "socket": sock,
-            "session": session, "completed_tool": completed, "open": opened, "workspace": workspace, "shown": shown}
+            "session": session, "completed_tool": completed, "open": opened, "key": key, "workspace": workspace,
+            "shown": shown, "show_tries": tries}
 
 
 def _chat_views(ctx, base, marker: str) -> list[dict]:
@@ -239,15 +269,18 @@ def row_chat_widget_drawn(ctx, base) -> dict:
                       f"  return VStack([Text({json.dumps(marker)})])\n"
                       "}\n"
                       "globalThis.__cmuxAppExports = { renderCard }\n")})
-    transcript = _start_transcript(ctx)
-    views = []
-    deadline = time.monotonic() + 45
-    while transcript.get("ok") is True and time.monotonic() < deadline:
-        views = _chat_views(ctx, base, marker)
-        if views:
-            break
-        time.sleep(0.5)
-    capture = base.capture_marker(ctx, "chat-widget", marker) if views else {"drawn": False, "error": "no ready chat-widget view to capture"}
+    try:
+        transcript = _start_transcript(ctx)
+        views = []
+        deadline = time.monotonic() + 45
+        while transcript.get("ok") is True and time.monotonic() < deadline:
+            views = _chat_views(ctx, base, marker)
+            if views:
+                break
+            time.sleep(0.5)
+        capture = base.capture_marker(ctx, "chat-widget", marker) if views else {"drawn": False, "error": "no ready chat-widget view to capture"}
+    finally:
+        transcript_removed = _remove_harness(ctx)
     checks = {
         "installed": install.get("installed") is True,
         "experiment_enabled_in_copy": enabled.get("ok") is True,
@@ -256,7 +289,7 @@ def row_chat_widget_drawn(ctx, base) -> dict:
         "drawn_capture": capture.get("drawn") is True and bool(capture.get("captures")),
     }
     return {"checks": checks, "marker": marker, "install": install, "experiment": enabled,
-            "transcript": transcript, "views": views[:8], "capture": capture,
+            "transcript": transcript, "harness_removed": transcript_removed, "views": views[:8], "capture": capture,
             "evidence": "apps.views plus same-window PNG OCR; routing alone cannot pass"}
 
 

@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { useRowState, useStore } from "../context";
+import { useCardMemory, useRowState, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import type {
   AutocloudAction,
@@ -64,7 +64,6 @@ function blankSpec(): AutocloudSpec {
 function Status({ run }: { run: Pick<AutocloudRun, "tone" | "statusLabel"> }) {
   return (
     <span className="accounts-status devices-status" data-tone={TONE[run.tone]}>
-      <span className="accounts-dot" aria-hidden="true" />
       {run.statusLabel}
     </span>
   );
@@ -367,7 +366,6 @@ function PreviewBlock({ preview }: { preview: AutocloudPreview | null }) {
       ))}
       <div className="row-title">
         <span className="accounts-status devices-status" data-tone={preview.matches ? "success" : "neutral"}>
-          <span className="accounts-dot" aria-hidden="true" />
           {preview.matchText}
         </span>
       </div>
@@ -753,7 +751,7 @@ type Created = { url: string | null; secret: string; text?: string };
 export function AutomationsCard() {
   const store = useStore();
   const enabled = useRowState("labs.automations").value === true;
-  const [state, setState] = useState<AutocloudState | null>(null);
+  const [state, setState] = useCardMemory<AutocloudState>("automations");
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState<FormOpen | null>(null);
   const [runLog, setRunLog] = useState<{

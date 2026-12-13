@@ -88,14 +88,25 @@ pub async fn until_either<F: Future>(
             std::future::pending::<()>().await;
         }
     };
+    let stop = async {
+        tokio::select! {
+            () = fired(Some(cancel)) => {}
+            () = fired(also) => {}
+        }
+    };
+    until_stopped(stop, fut).await
+}
+
+/// [`until_cancelled`], cancelled once `stop` completes: a stop this daemon makes for its client,
+/// as the client's own cancel would (a phone's access on this Mac ended, `peer_forward.rs`).
+pub async fn until_stopped<F: Future>(stop: impl Future<Output = ()>, fut: F) -> Option<F::Output> {
     let flag = Arc::new(AtomicBool::new(false));
     let scoped = CANCELLED.scope(flag.clone(), fut);
     tokio::pin!(scoped);
     let out = tokio::select! {
         biased;
         out = &mut scoped => Some(out),
-        () = fired(Some(cancel)) => None,
-        () = fired(also) => None,
+        () = stop => None,
     };
     if out.is_none() {
         flag.store(true, Ordering::SeqCst);

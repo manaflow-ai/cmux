@@ -3098,12 +3098,8 @@ struct DelayProxy {
 }
 
 impl DelayProxy {
-    async fn start(target: SocketAddr, delay: Duration) -> Self {
-        Self::start_with(target, delay, None).await
-    }
-
-    /// [`Self::start`], each connection carrying at most `rate` bytes a second each way (one
-    /// TCP's share of a thin link: what queues in it waits its turn).
+    /// The proxy to `target`; with `rate`, each connection carries at most `rate` bytes a second
+    /// each way (one TCP's share of a thin link: what queues in it waits its turn).
     async fn start_with(target: SocketAddr, delay: Duration, rate: Option<u64>) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -4639,6 +4635,7 @@ impl acpmux::mesh::MeshHub for RingPort {
             Ok(acpmux::mesh::HeartbeatReply {
                 daemon_id: self.mesh.names[self.me].to_owned(),
                 ttl_seconds: 90,
+                ..Default::default()
             })
         })
     }

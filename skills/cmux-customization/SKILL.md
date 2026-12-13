@@ -53,6 +53,11 @@ person can try on, keep or revert.
 4. A PR that only adds or changes such a pack or default-off setting carries the `yolo-path` label and lands on
    green CI. Only the person's ask flips a default.
 
+A feature Leo asked for by name is not speculative: it ships on by default as a normal feature, never under an
+`experiments.` key or a Labs switch (Leo, 2026-12-01: "this is not an experiment. dont do off by default"). When
+unsure whether he asked for it, it is on. Default-off stays for a taste change nobody asked for and for changing an
+existing default (the cmux-ios skill's default-flip rule).
+
 ## Workflow
 
 1. Inspect the existing file.
@@ -338,10 +343,10 @@ install click.
   Put it back on purpose with `cmux apps place 'local/customize#cmux.section/1' --region bottom`.
 - `implements["cmux.session.info.section/1"]` is its one Session Info section; its
   render function gets `{ session_id, cwd, branch?, harness? }` as its argument.
-- Show or hide it in one step: Toggle Custom Sidebar (Cmd+Shift+P, Ctrl+Opt+Cmd+B, the
-  sidebar's right-click Options menu, or `cmux sidebar toggle-custom`). It flips the app's
-  hidden flag, which cmux keeps across relaunches; with no customize folder it writes the
-  starter template and the view appears.
+- Show or hide it in one step: Toggle Custom Sidebar (Cmd+Shift+P, the sidebar's
+  right-click Options menu, or `cmux sidebar toggle-custom`; bind a key in Settings > Keyboard Shortcuts). It flips the app's
+  hidden flag, which cmux keeps across relaunches; with no customize folder it does nothing
+  (it never creates one: copy `templates/starter` into the folder to start).
 - Scopes: read scopes (`integration:github:read`) are granted at install. Others
   (`actions:run`, `net:<host>`) need the person to turn them on in Settings > Apps.
 - Script errors: `cmux raw command --request-json '{"cmd":"apps-logs","app":"local/customize"}'`.

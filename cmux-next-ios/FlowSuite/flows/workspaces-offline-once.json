@@ -1,0 +1,23 @@
+{
+  "id": "workspaces-offline-once",
+  "title": "With every Mac offline, Workspaces says \"Your Macs are offline\" once: over the rows it kept, or as the page's centred empty state when it kept none, clear of the Offline · Retry pill",
+  "source": [
+    "regression:35"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspaceInboxTests",
+    "CmuxMobileWorkspacesTests/WorkspacesOfflineOnceTests"
+  ],
+  "ui": [
+    "WorkspacesOfflineOnceUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceInbox.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Screens.swift",
+    "cmux-next-ios/UITests/WorkspacesOfflineOnceUITests.swift"
+  ]
+}

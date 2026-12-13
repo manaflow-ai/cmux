@@ -78,6 +78,12 @@ Usage:
 Skip once, with a reason that names the evidence (logged in the push output):
     CMUX_WEB_LINT_SKIP_REASON="webviews check:text-focus is red on base 1a2b3c4" git push
 
+Hosts that lint remotely: CMUX_WEB_LINT_REMOTE=1 leaves the hook's web lint to CI, which runs this same file
+remotely (the pull request's `web lint (fast)` job, feat-cmux-next's web lint); the hook runs nothing, not even a
+lint tree. The lint never refuses a push, so on a loaded laptop it was minutes of CPU for a note: 2026-12-02 agents' pushes
+ran it about 5 minutes each at load 100+, and agents skipped it with CMUX_WEB_LINT_SKIP_REASON or --no-verify.
+A host whose agents build remotely sets it in their shells. CMUX_WEB_LINT_STRICT=1 still lints here.
+
 Hosts that run no heavy checks: a shared agent host or a laptop sets CMUX_LOCAL_HEAVY_CHECKS=0.
 There the hook installs nothing, builds nothing, compares nothing against a base, and runs only
 an allowlist: `vp fmt --check` exactly (LIGHT_COMMANDS), source-check scripts run as
@@ -275,6 +281,14 @@ def git(repo: Path, *args: str, check: bool = True, lazy: bool = True) -> str:
     """LAZY=False for a read of refs and commits only: see no_lazy_fetch()."""
     result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True,
                             env=None if lazy else no_lazy_fetch())
+    if check and result.returncode in (-9, -15, 137, 143):
+        # The host killed git (a lane VM's memory cap, `git worktree add` of a 49,000-file lint tree): no verdict.
+        # Exit 137 so the fast gates runner names it a kill, never a finding (2026-12-01: web lint "failed (exit 1)"
+        # 17 s in, right after this worktree add, on a push whose every other red was a kill).
+        print(f"::error title=web lint (infra)::web-lint: git {' '.join(args)[:160]} was killed "
+              f"(exit {result.returncode}): an infra error, likely out of memory, not a finding of this change; free "
+              "memory or rerun the gate", flush=True)
+        raise SystemExit(137)
     if check and result.returncode != 0:
         raise SystemExit(f"web-lint: git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout
@@ -1598,7 +1612,7 @@ def ensure_deps(repo: Path, directory: str, force: bool = False) -> Result | Non
     if command is None:
         return None
     if shutil.which(command[0]) is None:  # a relative PATH entry (node_modules/.bin/bun) is a real bun
-        return Result(directory, "bun install", 127, "bun is not on PATH; install bun 1.4 to run the web lint.", 0)
+        return Result(directory, "bun install", 127, f"{NO_BUN}; install bun 1.4 to run the web lint.", 0)
     started = time.monotonic()
     with phase(f"{directory}: bun install"):
         result = run_leaving_no_lockfile(command, repo / directory)
@@ -1664,12 +1678,15 @@ def setup_steps(repo: Path, plan: Plan, state: TreeState | None = None) -> list[
         stale = package is not None and any(state.installed(directory, build) != digests[build]
                                             for build in package.builds)
         command = deps_command(repo, directory, force=stale, state=state)
-        if command:
+        if command and shutil.which(command[0]) is None:  # ensure_deps() refuses it and the run stops after setup
+            steps.append((directory, f"{NO_BUN}: refused, no check runs"))
+        elif command:
             steps.append((directory, command))
     return steps
 
 
 NO_BUILD_TOOL = "neither npm nor bun is on PATH"
+NO_BUN = "bun is not on PATH"
 
 
 def ensure_build(repo: Path, build: LocalBuild, dependents: list[str]) -> tuple[str | None, Result | None]:
@@ -1839,7 +1856,7 @@ def plan_steps(repo: Path, plan: Plan, fix: bool, cache: bool, heavy: bool, mode
         setup = setup_steps(repo, plan, state)
     else:
         plan, setup = light_plan(repo, plan, mode, state.has_modules), []
-    if any(isinstance(step[1], str) for step in setup):  # a build that can't run stops the run (ensure_build)
+    if any(isinstance(step[1], str) for step in setup):  # a refused build or install stops the run before checks
         return plan, setup, [], []
     fixes = check_jobs(repo, plan, "check:fix", True, cache, heavy, mode, read) if fix else []
     return plan, setup, fixes, check_jobs(repo, plan, "check", False, cache, heavy, mode, read)
@@ -2252,9 +2269,12 @@ def shares_deps(repo: Path, sha: str, directory: str) -> bool:
 def load_compare():
     import importlib.util  # noqa: PLC0415  (only --new-only needs it; the hook's trusted copy never does)
     path = Path(__file__).resolve().parent / "ci" / "fast_gate_webviews_checks.py"
-    spec = importlib.util.spec_from_file_location("fast_gate_webviews_checks", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = sys.modules.get("fast_gate_webviews_checks")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+    if module is None:
+        spec = importlib.util.spec_from_file_location("fast_gate_webviews_checks", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["fast_gate_webviews_checks"] = module
+        spec.loader.exec_module(module)
     return module
 
 
@@ -2431,6 +2451,11 @@ def main(argv: list[str] | None = None) -> int:
 
     mode = "pre-push" if args.pre_push else "web-lint"
     if args.pre_push:
+        remote = os.environ.get("CMUX_WEB_LINT_REMOTE", "").strip().lower() in ("1", "true", "yes", "on")
+        if remote and os.environ.get("CMUX_WEB_LINT_STRICT", "").strip() != "1":
+            print("pre-push: web lint runs remotely on this host (CMUX_WEB_LINT_REMOTE=1): the pull request's "
+                  "`web lint (fast)` job and feat-cmux-next's web lint run it; nothing runs here.", file=sys.stderr)
+            return 0
         reason = os.environ.get("CMUX_WEB_LINT_SKIP_REASON", "").strip()
         if reason:
             if len(reason) < MIN_SKIP_REASON:
