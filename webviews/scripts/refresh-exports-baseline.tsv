@@ -106,7 +106,6 @@ src/pages/settings/components/BackgroundPlacementPreview.tsx	1
 src/pages/settings/components/ComputerUseCard.tsx	1
 src/pages/settings/components/ConsentPrompt.tsx	1
 src/pages/settings/components/EndpointForm.tsx	1
-src/pages/settings/components/GitHubAccountsCard.tsx	1
 src/pages/settings/components/GroupList.tsx	2
 src/pages/settings/components/HostCards.tsx	1
 src/pages/settings/components/HostSections.tsx	1
@@ -160,4 +159,3 @@ src/ui/menuTaste.galleryFixtures.tsx	5
 src/ui/motion/SlidingIndicator.tsx	1
 src/ui/motion/ViewSwap.tsx	1
 src/ui/surface/Surface.tsx	2
-src/viewer-empty/DiffEmptyState.tsx	2

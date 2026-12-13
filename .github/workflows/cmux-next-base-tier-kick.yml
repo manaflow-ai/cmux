@@ -38,6 +38,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && format('{0}', vars.CMUX_NEXT_BASE_TIER_COALESCE) != '0' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-base-tier-kick

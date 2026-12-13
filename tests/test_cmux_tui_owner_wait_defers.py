@@ -140,7 +140,11 @@ def run_wait(owner, script=None, **fake):
                            (os.path.join(tmp, "scripts", "ci", "cmux_tui_publisher_testing.py"),
                             open(os.path.join(ROOT, "scripts", "ci", "cmux_tui_publisher_testing.py")).read()),
                            (os.path.join(tmp, "scripts", "ci", "cmux_tui_owner_feed.py"),
-                            open(os.path.join(ROOT, "scripts", "ci", "cmux_tui_owner_feed.py")).read())):
+                            open(os.path.join(ROOT, "scripts", "ci", "cmux_tui_owner_feed.py")).read()),
+                           # The ci-stable copies of the two scripts above import run_bounded from this sibling
+                           # (RFD 0284), and the ci-stable overlay lays it beside them in the job.
+                           (os.path.join(tmp, "scripts", "ci", "ci_process_tree.py"),
+                            open(os.path.join(ROOT, "scripts", "ci", "ci_process_tree.py")).read())):
             with open(path, "w") as handle:
                 handle.write(body)
             os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
@@ -276,7 +280,12 @@ def check_run_feed():
     for name, fake in (("a stale feed", feed(delivery_minutes=10)), ("an owner the feed does not list", feed(owner="")),
                        ("a re-run with no job of its attempt", feed(attempt=2, jobs=())), ("no feed", "")):
         result, out, log = run_wait("4", FAKE_FEED=fake)
-        _check(result.returncode == 0 and "deferred=true" in out and api(log) >= 1 and "Actions reads in this step: 1" in result.stdout,
+        # Two reads, not one, since 112fb3c99c1c (#74915): the run read, then one jobs read to tell an
+        # owner that builds nothing from a builder (the run object carries no job list).
+        reads = [line for line in log.splitlines() if line.startswith("api ")]
+        _check(result.returncode == 0 and "deferred=true" in out and len(reads) == 2
+               and reads[0].endswith("/actions/runs/4") and reads[1].endswith("/actions/runs/4/jobs?per_page=100")
+               and "Actions reads in this step: 2" in result.stdout,
                f"{name}: the owner is read from the API as before ({out.strip()!r}, {log.strip()!r})")
     result, out, log = run_wait("4", FAKE_FEED=feed(), FAKE_OWNER_STATUS="completed", FAKE_OWNER_CONCLUSION="failure")
     _check("deferred=true" in out and api(log) == 0,

@@ -28,7 +28,11 @@ impl Hub {
         let mut point = self.read_inbox_point(session);
         // Every record through `through` is in the journal: a point saved at it skips them.
         let through = self.settled_seq(session);
-        let carry = self.inbox_point_saves(session);
+        // A point read valid at the settled seq already is the one this restore would save: it is
+        // replayed, not written again. Each restart rewrote every chat's point unchanged (1,316
+        // files, up to 24 MB each, in 11 s, 2026-12-12), each a path fseventsd holds.
+        let current = point.as_ref().is_some_and(|p| p.seq == through);
+        let carry = !current && self.inbox_point_saves(session);
         let mut seen: Vec<EventRecord> = Vec::new();
         let surge_on = self.surge_inbox_on();
         let mut counts = point.as_ref().map(|p| p.counts).unwrap_or_default();
