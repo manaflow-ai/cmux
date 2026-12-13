@@ -238,10 +238,9 @@ fn a_failed_seal_is_followed_by_a_whole_pack() {
 
 /// Each seal encodes the open tail, and the next seal names new chunks in their place (a longer
 /// tail, or a sealed segment). Nothing removed the tails a manifest stopped naming, so a chat's
-/// `history-pack` grew by a tail per 4 MiB of log: on 2026-12-13 a coordinator chat's pack held
-/// 2,873 chunks (281 MiB) of which its manifest named 1,227 (136 MiB), and the chat's store was
-/// 844 MiB against its 256 MiB budget. After every seal the store holds only what the manifest
-/// names (past the sweep's grace, zero under test).
+/// `history-pack` grew by a tail per 4 MiB of log: a long coordinator chat's pack held about
+/// twice what its manifest named, and its store stayed over its store budget. After every seal
+/// the store holds only what the manifest names (past the sweep's grace, zero under test).
 #[test]
 fn seals_leave_no_chunk_the_manifest_does_not_name() {
     let root = tempfile::tempdir().unwrap();
