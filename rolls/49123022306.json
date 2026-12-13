@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49123022306",
+  "recorded_at": "2026-12-13T14:56:03Z",
+  "reason": "cmux-tui 7a59266dafb6 changes the image's cmux-tui (pinned 46f0978f6104)",
+  "dry_run": false,
+  "cmux_tui": "7a59266dafb6b27833bfcddb5bcd2fd798f67cc6",
+  "fixes": [
+    {
+      "sha": "f96ad9ed2bb8bdb6d780739e95556a415a7f2742",
+      "mergedAt": "2026-12-13T06:12:09-08:00",
+      "subject": "cmux-tui stress mock: reserved names for pages on unlisted hosts (#82336)"
+    },
+    {
+      "sha": "49d58d3c1255187cec80d765e67a39c081625158",
+      "mergedAt": "2026-12-13T06:00:14-08:00",
+      "subject": "acpmux: a chat's open no longer scans its whole log for the prompt dedupe index (#82116)"
+    },
+    {
+      "sha": "d05f82542836775d57dcff47568d674370341f73",
+      "mergedAt": "2026-12-13T14:00:07Z",
+      "subject": "acpmux: re-bless the protocol IR and ABI surface snapshots (base red) (#82120)"
+    },
+    {
+      "sha": "e6d7793cb749d64c02354627351a4ef665c7b9f8",
+      "mergedAt": "2026-12-13T05:59:45-08:00",
+      "subject": "ios browser: a page whose reconnects bring the picture back keeps reconnecting; a still page with a live host is not probed (#82047)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T14:56:03Z",
+    "snapshot_id": "sh-fa114b7546d04aa888d0383f26ec03dd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49123022306): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "73cd97b7023df7bfcbfe2a390385c7e01030fbe6",
+    "image": "cloud-native-auto-7a59266d-49123022306-1",
+    "revision": "ci-49123022306-1",
+    "at": "2026-12-13T14:56:03Z"
+  },
+  "rolled_back": false
+}
