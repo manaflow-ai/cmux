@@ -1829,6 +1829,9 @@
         "Claim the whole Mac for signing": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
         },
+        "Initialize cmux-next notices submodule": {
+          "plumbing": true
+        },
         "Select Xcode": {
           "plumbing": true
         },

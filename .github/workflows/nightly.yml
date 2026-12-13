@@ -8438,6 +8438,7 @@ jobs:
         with:
           persist-credentials: false
       - *nightly-step-dup-8
+      - *legacy-route-shared-5
       - *select-xcode
       - *select-xcode-sdk
       - *set-up-node
