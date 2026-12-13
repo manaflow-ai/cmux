@@ -87,7 +87,7 @@ class TreeAuditTests(unittest.TestCase):
         self.assertEqual(commands, [])
         self.assertTrue(any("refuses uncovered breaks" in note for note in notes))
 
-    def test_every_here_command_names_a_tracked_script(self):
+    def test_every_here_command_names_an_available_script(self):
         tracked = set(generated_merge.tracked(ROOT))
         for family, entry in generated_merge.REGENERATE.items():
             ran = []
@@ -97,7 +97,10 @@ class TreeAuditTests(unittest.TestCase):
                 directory = command[4] if command[:2] == ("sh", "-c") else ""
                 for script in scripts:
                     path = f"{directory}/{script}" if directory else script
-                    self.assertIn(path, tracked, f"{family}: {path}")
+                    if path.startswith("scripts/ci/"):
+                        self.assertTrue((ROOT / path).is_file(), f"{family}: missing overlay script {path}")
+                    else:
+                        self.assertIn(path, tracked, f"{family}: {path}")
             if entry.where == "here":
                 self.assertTrue(ran, f"{family}: no command runs a generator")
 
