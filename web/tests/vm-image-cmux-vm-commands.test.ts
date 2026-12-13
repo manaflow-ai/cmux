@@ -830,6 +830,48 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
     return runChild("bash", ["-c", bake.tmpWritersCommand([dir])], { timeout: 30_000 });
   }
 
+  test("tmp-empty removes the bake's scratch and fails naming what is left", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "tmp-empty-"));
+    const scratch = path.join(dir, "cmux-out");
+    try {
+      mkdirSync(scratch);
+      const clean = await runChild("bash", ["-c", bake.tmpEmptyCommand([dir], [scratch])], { timeout: 30_000 });
+      expect(clean.stdout).toContain("tmp-no-writer");
+      expect(clean.status).toBe(0);
+      writeFileSync(path.join(dir, "opencode"), "x");
+      const left = await runChild("bash", ["-c", bake.tmpEmptyCommand([dir], [scratch])], { timeout: 30_000 });
+      expect(left.status).not.toBe(0);
+      expect(left.stdout + left.stderr).toContain(`written after clean: ${path.join(dir, "opencode")}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("tmp-empty's verdict and the names it prints come from one read (roll 49071227164 failed naming nothing)", async () => {
+    // A find that sees nothing on its first call and a file on every later one: a file written between two reads.
+    const dir = mkdtempSync(path.join(os.tmpdir(), "tmp-empty-race-"));
+    const bin = path.join(dir, "bin");
+    const watched = path.join(dir, "tmp");
+    const log = path.join(dir, "find.log");
+    try {
+      mkdirSync(bin);
+      mkdirSync(watched);
+      const realFind = (await runChild("bash", ["-c", "command -v find"], { timeout: 10_000 })).stdout.trim();
+      writeFileSync(
+        path.join(bin, "find"),
+        `#!/bin/bash\ncase "$1" in ${watched}) echo x >> ${log}; if [ "$(wc -l < ${log})" -gt 1 ]; then echo ${watched}/late; fi; exit 0;; esac\nexec ${realFind} "$@"\n`,
+        { mode: 0o755 },
+      );
+      const result = await runChild("bash", ["-c", `PATH=${bin}:$PATH; ${bake.tmpEmptyCommand([watched], [])}`], { timeout: 30_000 });
+      const out = result.stdout + result.stderr;
+      // One read: it saw nothing, so it passes; failing would have to name the file it saw.
+      expect(readFileSync(log, "utf8").trim().split("\n").length).toBe(1);
+      expect({ status: result.status, out }).toEqual({ status: 0, out: expect.stringContaining("tmp-no-writer") });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("passes when nothing was written after clean", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "tmp-writers-"));
     try {
