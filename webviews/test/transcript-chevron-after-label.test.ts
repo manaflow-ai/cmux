@@ -175,11 +175,18 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
         const glyph = path.getBoundingClientRect();
         let gap: number | null = null;
         let trail = false;
-        const tool =
+        const tool = chevron.parentElement;
+        const container = tool?.parentElement;
+        const tools = container?.matches(".cv-tools")
+          ? container
+          : container?.matches(".cv-tool-with-visual")
+            ? container.parentElement
+            : null;
+        const topLevelTool =
           chevron.matches(".cv-tool__chevron") &&
-          chevron.parentElement?.matches(".cv-tool") === true &&
-          chevron.parentElement.parentElement?.matches(".cv-tools") === true &&
-          chevron.parentElement.parentElement.parentElement?.matches(".acpmux-row") === true;
+          tool?.matches(".cv-tool") === true &&
+          tools?.matches(".cv-tools") === true &&
+          tools.parentElement?.matches(".acpmux-row") === true;
         let row: Element = chevron;
         // The nearest box around the chevron that holds words before it on its line: its own toggle,
         // or the line a chevron-only toggle sits on.
@@ -215,7 +222,7 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
           chip,
           preview,
           trail,
-          tool,
+          tool: topLevelTool,
           width: glyph.width,
           height: glyph.height,
           edge: line.right - glyph.right,

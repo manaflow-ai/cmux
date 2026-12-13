@@ -109,7 +109,10 @@ const checkChevronColumns: Play = async (ctx) => {
   await ctx.waitFor(() => root.querySelectorAll(".cv-tool__chevron").length > 0);
   const chevrons = [...root.querySelectorAll<HTMLElement>(".cv-tool__chevron")];
   const topLevelToolChevrons = chevrons.filter(
-    (caret) => caret.parentElement?.parentElement?.matches(".acpmux-row > .cv-tools > .cv-tool") === true,
+    (caret) =>
+      caret.parentElement?.matches(".cv-tools > .cv-tool, .cv-tool-with-visual > .cv-tool") === true &&
+      caret.parentElement.parentElement?.matches(".cv-tools") === true &&
+      caret.parentElement.parentElement.parentElement?.matches(".acpmux-row") === true,
   );
   if (!topLevelToolChevrons.length) throw new Error("Missing top-level tool disclosure caret");
 

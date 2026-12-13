@@ -66,7 +66,8 @@ await requireBrowserLane("agent-pane-transcript-chevron-column.test.ts", async (
           .locator("[data-chevron-column] .chevron-column-gallery__row")
           .evaluateAll((rows) =>
             rows.map((row) => {
-              const caret = row.querySelector<HTMLElement>(".cv-tool__chevron")!.getBoundingClientRect();
+              const caretElement = row.querySelector<HTMLElement>(".cv-tool__chevron")!;
+              const caret = caretElement.getBoundingClientRect();
               const label = row
                 .querySelector<HTMLElement>(
                   ".cv-tool__text, .cv-command__text, .cv-thought__label, .cv-agentmsg__preview",
@@ -75,7 +76,14 @@ await requireBrowserLane("agent-pane-transcript-chevron-column.test.ts", async (
               return {
                 gap: caret.left - label.right,
                 token: Number.parseFloat(getComputedStyle(row).getPropertyValue("--cv-disclosure-gap")),
-                tool: Boolean(row.querySelector(":scope > .cv-tools > .cv-tool > .cv-tool__chevron")),
+                tool: (() => {
+                  const tools = row.querySelector<HTMLElement>(":scope > .cv-tools");
+                  const tool = caretElement.parentElement;
+                  const container = tool?.parentElement;
+                  return (
+                    tools !== null && container !== null && (container === tools || container.parentElement === tools)
+                  );
+                })(),
                 edge: row.getBoundingClientRect().right - caret.right,
               };
             }),
