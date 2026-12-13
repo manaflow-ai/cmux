@@ -109,7 +109,12 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
         });
       }
     }
-    if (!running) record("mux", "turn_result", { status: "completed" });
+    record("mux", "turn_result", { status: "completed" });
+    if (running) {
+      // The next turn is running under it: its live line is the last row, the calls just above it.
+      record("mux", "user_message", { text: "Go on", promptId: "p-2" });
+      record("mux", "turn_started", {});
+    }
     behind = 0;
     opened = events.length;
   };
@@ -460,12 +465,14 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
   for (const [name] of engines)
     for (const [list, hash] of Object.entries(LISTS))
       test(`${name}, ${list} list: opening and closing a tool call at the bottom moves nothing but its output`, async () => {
-        const page = await browsers.get(name)!.newPage({ viewport: { width: 900, height: 640 } });
-        await installPaintedFrames(page);
         const results: (Awaited<ReturnType<typeof judge>> & { step: string; drift: number })[] = [];
         for (const state of ["idle", "working"] as const) {
           working = state === "working";
           history(0, true, working);
+          // A page per state: the same URL again is a same-document navigation in Chromium, which kept
+          // the idle state's chat and never drew the running one.
+          const page = await browsers.get(name)!.newPage({ viewport: { width: 900, height: 640 } });
+          await installPaintedFrames(page);
           await open(page, hash);
           await page.evaluate(() => {
             (window as unknown as { __judgeScroll?: boolean }).__judgeScroll = true;
@@ -473,7 +480,8 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
           // A finished turn folds its calls under "Worked for", and four commands under "Ran 4 commands": each
           // disclosure at the bottom opens in turn, then the last command's output, then each closes again.
           // Each step names its own header (a locator's `.last()` re-resolves once a fold adds headers).
-          const worked = ".acpmux-scroll .cv-worked.is-toggle";
+          // The ended turn's "Worked for" (a button); a running turn's live line keeps the same classes on a div.
+          const worked = ".acpmux-scroll button.cv-worked.is-toggle";
           const group = ".acpmux-scroll .cv-tool.is-toggle.is-run";
           const call = ".acpmux-scroll .cv-tool.is-toggle:not(.is-run)";
           const steps: [string, string][] = [
@@ -540,8 +548,9 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
             // fixed-wait: the fold plays and the rows settle.
             await page.waitForTimeout(900);
             const result = await judge(page, `${name}/${list}/${state}/${step}`);
+            const now = await expanded();
             console.log(
-              `MOVES_AS_ONE_CLICK ${JSON.stringify({ label: `${name}/${list}/${state}/${step}`, was, now: await expanded() })}`,
+              `MOVES_AS_ONE_CLICK ${JSON.stringify({ label: `${name}/${list}/${state}/${step}`, was, now })}`,
             );
             const after = (await head.boundingBox())!.y;
             console.log(
@@ -549,11 +558,13 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
             );
             // An open holds its header where it was clicked. A close at the very end pins the bottom and
             // pulls what is above it down (Leo, 2026-11-03), so only its motion is judged.
+            // The click took: the header the reader clicked changed its state.
+            expect({ step, toggled: was.split("|")[0] !== now.split("|")[0] }).toEqual({ step, toggled: true });
             results.push({ ...result, step, drift: step.endsWith("open") ? Math.abs(after - box.y) : 0 });
           }
+          await page.close();
         }
         working = false;
-        await page.close();
         for (const result of results) {
           // WebKit paints only frames that change: a fold that lands fast draws few.
           expect(result.frames).toBeGreaterThan(2);
