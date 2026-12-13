@@ -1110,6 +1110,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_nightly_publication_outcome.py
 
+      - name: Validate classic nightly runner timing and publish dependencies
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_job_dependencies.py
+
       - name: Validate the nightly-next tick re-runs a cancelled tip
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_cancelled_tip.py

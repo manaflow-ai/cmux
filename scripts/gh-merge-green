@@ -203,6 +203,10 @@ trap print_summary EXIT
 # never comes (2026-10-20: GraphQL and REST both spent, refused about 30 minutes later).
 rate_limit_seen=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-rate.XXXXXX")
 tmp_files+=("$rate_limit_seen")
+# The changed-file list, read once a run (rest_changed_files). Made here, not in the reader:
+# callers run it in $(...), whose tmp_files+= would not reach the EXIT trap.
+changed_files_cache=$(mktemp -d "${TMPDIR:-/tmp}/gh-merge-green-files.XXXXXX")
+tmp_files+=("$changed_files_cache")
 # By path: bash 3.2 runs the ERR trap for a failing `command gh` even under `||`.
 gh_bin=$(type -P gh || true)
 gh_bin=${gh_bin:-/nonexistent/gh}
@@ -663,6 +667,20 @@ graphql_pr_files_response() {
   jq -c '.data.repository.pullRequest.files.nodes' <<<"$response" 2>/dev/null
 }
 graphql_changed_files() { graphql_pr_files_response | jq -r '.[].path'; }
+# The PR's changed files over REST, read once a run and reused. The path filter, the vercel
+# gate, the fast gate and the merge freeze each read the same list: up to five identical
+# paginated calls, each one a wait on the gh hub that could outlast a 60 s caller (2026-12-12,
+# cmux#81684). The merge pins --match-head-commit, so a list read before a push cannot merge.
+# A failed read is not cached: the next caller retries, or takes its GraphQL fallback.
+rest_changed_files() {
+  local cache="$changed_files_cache/files"
+  if [ ! -f "$cache" ]; then
+    gh api --paginate "repos/$repo/pulls/$num/files?per_page=100" -q '.[].filename' >"$cache.part" 2>/dev/null \
+      || { rm -f "$cache.part"; return 1; }
+    mv "$cache.part" "$cache"
+  fi
+  cat "$cache"
+}
 git_patches() {
   local repo_dir="${GH_MERGE_GREEN_REPO_DIR:-$(git -C "$script_dir" rev-parse --show-toplevel 2>/dev/null || true)}" remote
   [ -n "$repo_dir" ] || return 1
@@ -747,7 +765,7 @@ if [ "$has_ci" -eq 1 ]; then must+=("ci-status"); fi
 needs_app_compile=0
 if [ "$base" = main ] && [ "$has_app_compile" -eq 1 ]; then
   # The files API paginates, unlike `gh pr diff` (HTTP 406 past 20000 lines); fail closed if it errors.
-  if ! files=$(gh api --paginate "repos/$repo/pulls/$num/files?per_page=100" -q '.[].filename' 2>/dev/null); then
+  if ! files=$(rest_changed_files); then
     if ! files=$(graphql_changed_files); then
       refuse "not green: cannot list changed files for $ref" 'restore GitHub API access or GraphQL access, then retry the exact-head check'
     fi
@@ -890,7 +908,7 @@ if [ "$base" = feat-cmux-next ]; then
   if [ -z "$next_verdicts" ]; then
     if ! next_workflow=$(gh api "repos/$repo/contents/.github/workflows/cmux-next.yml?ref=$sha" \
         -H 'Accept: application/vnd.github.raw' 2>/dev/null) || [ -z "$next_workflow" ] \
-      || ! next_files=$(gh api --paginate "repos/$repo/pulls/$num/files?per_page=100" -q '.[].filename' 2>/dev/null); then
+      || ! next_files=$(rest_changed_files); then
       refuse \
         "not green: no cmux-next run on $sha, and its paths filter or changed files cannot be read" \
         'restore GitHub API access, then retry the exact-head check'
@@ -986,7 +1004,7 @@ if [ "$has_ci" -eq 0 ]; then
     fi
   done <<<"$runs"
   if [ "$vercel_reported" -eq 1 ] && [ "$vercel_gate" = required ]; then
-    if ! changed_files=$(gh api --paginate "repos/$repo/pulls/$num/files?per_page=100" -q '.[].filename' 2>/dev/null); then
+    if ! changed_files=$(rest_changed_files); then
       refuse \
         "not green: cannot list changed files for $ref" \
         'restore GitHub API access, then retry the exact-head check'
@@ -1104,8 +1122,8 @@ gate_checked="${must[*]:-every reported check}"
 # touched compiles on the exact head, plus completed reds in the gating families.
 fast_gate() {
   local files files_list workflow covered=x gate_out gate_err reds excuse_errors excused
-  local covered_flag=()
-  if ! files=$(gh api --paginate "repos/$repo/pulls/$num/files?per_page=100" -q '.[].filename' 2>/dev/null); then
+  local covered_flag=() base_next_flag=()
+  if ! files=$(rest_changed_files); then
     if ! files=$(graphql_changed_files); then
       refuse \
         "not green: cannot list changed files for $ref" \
@@ -1136,6 +1154,9 @@ fast_gate() {
   if base_next_workflow=$(gh api "repos/$repo/contents/.github/workflows/cmux-next.yml?ref=$base" \
       -H 'Accept: application/vnd.github.raw' 2>/dev/null) && [ -n "$base_next_workflow" ]; then
     covered=$(next_paths_covered "$base_next_workflow" "$files" 2>/dev/null) || covered=x
+    # The base's copy also tells the gate whether the Mac fast tier runs on a pull request at all.
+    printf '%s\n' "$base_next_workflow" >"$workflow_dir/cmux-next.base.yml"
+    base_next_flag=(--base-next-workflow "$workflow_dir/cmux-next.base.yml")
   else
     echo "note: cannot read the $base paths filter of cmux-next.yml; waiting for path routing" >&2
     covered=x
@@ -1157,6 +1178,7 @@ fast_gate() {
   gate_out=$(python3 "$script_dir/ci/merge_fast_gate.py" "$repo" "$num" "$sha" --base "$base" \
       --next-workflow "$workflow_dir/cmux-next.yml" --ci-workflow "$workflow_dir/ci.yml" \
       --web-workflow "$workflow_dir/ci-web.yml" --files-from "$files_list" \
+      "${base_next_flag[@]+"${base_next_flag[@]}"}" \
       "${covered_flag[@]+"${covered_flag[@]}"}" --timeout "$wait_seconds" 2>"$gate_err") || gate_status=$?
   if [ "$gate_status" -ne 0 ]; then
     # The summary line says how long the gate really waited and, when --wait ran out, on what
@@ -1293,7 +1315,7 @@ fi
 # it through (docs/ci/merge-freeze.md). --override never lifts a freeze, and a
 # freeze state that cannot be read refuses. merge_freeze.py lists the changed
 # files itself, with both ends of a rename, and refuses a list GitHub cut short.
-if ! changed=$(gh api --paginate "repos/$repo/pulls/$num/files?per_page=100" -q '.[].filename' 2>/dev/null); then
+if ! changed=$(rest_changed_files); then
   if ! changed=$(graphql_changed_files); then
     refuse "not merged: cannot list changed files for $ref" 'restore GitHub API access or GraphQL access, then retry'
   fi
@@ -1634,6 +1656,12 @@ rest_merge_method() {
   printf '%s\n' "$method"
 }
 
+# True when the PR is merged and its head is the pinned head: a merge whose answer was lost.
+merged_at_pinned_head() {
+  local state
+  state=$(gh pr view "$num" --repo "$repo" --json state,headRefOid 2>/dev/null | jq -r '.state + " " + .headRefOid') || return 1
+  [ "$state" = "MERGED $sha" ]
+}
 merge_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
 if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge_error_file"; then
   if graphql_quota_error "$merge_error_file"; then
@@ -1658,10 +1686,27 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
     rm -f "$merge_error_file"
     # The shim's own progress notes ("gh-quota: waiting up to 80s for the gh hub ...") are not gh's reason.
     merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | grep -Ev '^gh-quota: (waiting up to|still waiting on)' | head -n 1 || true)
-    refuse_with_details \
-      "not merged: gh pr merge refused $ref at $sha: ${merge_reason:-no error text}" \
-      "$merge_error" \
-      'repair what gh pr merge names, then retry the exact head'
+    # gh pr merge's answer can be lost while the merge goes on: on a chat-only host the gh-quota shim hands
+    # the merge to the land executor and stops listening after its bound. cmux-infra#6606 merged at
+    # 22:12:35Z while this printed "not merged ... refused" (2026-12-12). Read the PR before refusing:
+    # merged at this head is a merge; a merge the executor still owns ends on that handoff (exit 75, no
+    # verdict), never on "refused".
+    if merged_at_pinned_head; then
+      echo "note: gh pr merge gave no clean answer ($merge_reason), but $ref is merged at $sha" >&2
+    elif grep -Eq 'gave no answer in [0-9]+s; .* may be on the land queue' <<<"$merge_error"; then
+      # Only the shim's own "no answer, may be on the land queue" is a handoff; an executor that answered
+      # with a refusal still refuses below. No wait here: the executor owns it now and a poll would spend
+      # the shared API budget; the waker line names where its answer lands.
+      waker=$(grep -Eo 'cmux-gh land status [^ )]+' <<<"$merge_error" | head -n 1 || true)
+      outcome="handed off to the land executor at $sha, not merged yet; it owns the merge now (read it: ${waker:-cmux-gh land status $ref}; do not re-run)"
+      printf 'note: %s is with the land executor: %s\n' "$ref" "$merge_reason" >&2
+      exit 75
+    else
+      refuse_with_details \
+        "not merged: gh pr merge refused $ref at $sha: ${merge_reason:-no error text}" \
+        "$merge_error" \
+        'repair what gh pr merge names, then retry the exact head'
+    fi
   fi
 fi
 rm -f "$merge_error_file"
