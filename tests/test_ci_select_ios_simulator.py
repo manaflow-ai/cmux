@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import itertools
 import json
 import re
 import subprocess
@@ -264,14 +265,15 @@ class SelectIOSSimulator(unittest.TestCase):
         ]
         devicetypes = [{"name": "iPhone 17", "identifier": IPHONE_17}, {"name": "iPhone 19", "identifier": iphone_19},
                        {"name": "iPad Pro 13-inch (M4)", "identifier": ipad}]
-        for env in ({}, {"GLAEDA_SIM_SLOT": "0"}):
-            for family, type_id in (("ipad", ipad), ("iphone", IPHONE_17)):
-                with self.subTest(family=family, **env):
-                    fake = FakeSimctl(sdk="27.2", runtimes=runtimes, devicetypes=devicetypes)
-                    out = self.select(fake, DEVICE_FAMILY=family, **env)
-                    [(runtime, device)] = [(r, d) for r, items in fake.devices.items() for d in items
-                                           if d["udid"] == out["SIMULATOR_ID"]]
-                    self.assertEqual((runtime, device["deviceTypeIdentifier"]), (general, type_id))
+        # simctl's order is not a contract (max() keeps the first of a tie): both orders.
+        for order, env, (family, type_id) in itertools.product(
+                (runtimes, runtimes[::-1]), ({}, {"GLAEDA_SIM_SLOT": "0"}), (("ipad", ipad), ("iphone", IPHONE_17))):
+            with self.subTest(first=order[0]["identifier"], family=family, **env):
+                fake = FakeSimctl(sdk="27.2", runtimes=order, devicetypes=devicetypes)
+                out = self.select(fake, DEVICE_FAMILY=family, **env)
+                [(runtime, device)] = [(r, d) for r, items in fake.devices.items() for d in items
+                                       if d["udid"] == out["SIMULATOR_ID"]]
+                self.assertEqual((runtime, device["deviceTypeIdentifier"]), (general, type_id))
 
     def test_a_malformed_slot_fails(self):
         with self.assertRaises(SystemExit):
