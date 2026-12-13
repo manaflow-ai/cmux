@@ -31,7 +31,8 @@ permissions:
 
 concurrency:
   group: cmux-browser-host-chromium-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -43,8 +44,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-browser-host-chromium
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   chromium:
     name: browser host real-Chromium tests
@@ -89,7 +89,7 @@ jobs:
       - name: Install Xvfb for the headful tests
         run: |
           set -euo pipefail
-          command -v Xvfb >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q xvfb; }
+          command -v Xvfb >/dev/null || { bash scripts/ci/apt-retry.sh -y -q xvfb; }
           command -v Xvfb
 
       - name: Set up pinned Rust

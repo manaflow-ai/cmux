@@ -115,9 +115,13 @@ def prepare(app: Path, config: Path, out: Path, *, proof: str = "mvp", build: st
         env = {k: v for k, v in os.environ.items() if k != "CMUX_CI_SIGNIN_FILE"}
         env.update({k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()})
         # With an explicit state root, CloudConfiguration and the bundled CLI scope credentials to that root.
+        # Else the app's FileManager home: CFFIXED_USER_HOME when set, the account's home otherwise. Never HOME:
+        # Foundation ignores it, so a fleet step's HOME (which `open` hands the copy) held a session the copy
+        # never read, and its device hub never started (screen-share-vs-pair app=nightly: signed_in false).
         state_root = env.get("CMUX_NEXT_STATE_ROOT", "").strip()
+        fixed_home = env.get("CFFIXED_USER_HOME", "").strip()
         home = (state_root.rstrip("/") or "/") if state_root.startswith("/") else (
-            env.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+            fixed_home if fixed_home.startswith("/") else pwd.getpwuid(os.getuid()).pw_dir
         )
         store = e2e.mac_token_store(str(app), bundle, str(app / "Contents" / "MacOS" / exe), env, session["project"],
                                     home)
@@ -930,11 +934,38 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
                 return True
         return False
 
+    def redact(text):
+        text = text.replace(str(target), "<target>").replace(str(folder), "<seed>").replace(target.name, "<target-name>")
+        return re.sub(r"(?<![>\w])/(?:[^/\s]+/)+", "<path>/", text)[:120]
+
+    def folder_controls(seen):
+        # What the composer drew where the folder should be: the Folder button and any row with a path or the
+        # folder's name. Runs 49053933893..49065691762 failed folder=False with nothing more to go on.
+        shown = []
+        for item in seen:
+            fields = texts(item)
+            button = str(item.get("role", "")).lower() in ("button", "axbutton")
+            if (button and any(f.startswith("Folder") for f in fields)) or any(
+                    "/" in f or target.name in f for f in fields):
+                shown.append([redact(f) for f in dict.fromkeys(fields)])
+        return shown[:6]
+
+    def outline_row(item):
+        # The row as read, minus descriptions (an account's words sit there) and with the run's paths replaced.
+        fields = [str(item[k]).strip() for k in ("label", "title", "value", "name", "help", "placeholder")
+                  if isinstance(item.get(k), (str, int, float)) and str(item[k]).strip()]
+        text = " | ".join(dict.fromkeys(fields))
+        text = text.replace(str(target), "<target>").replace(str(folder), "<seed>").replace(target.name, "<target-name>")
+        text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "<email>", text)
+        text = re.sub(r"(?<![>\w])/(?:[^/\s]+/)+", "<path>/", text)
+        return f"{item.get('role')} | {text}"[:200] if fields else ""
+
     def wait_for_folder(timeout, *, before_send):
         failure = RigFailure("no accessibility read for the Cloud folder")
+        last_seen: list = []
 
         def picked():
-            nonlocal failure
+            nonlocal failure, last_seen
             seen = nodes(pid, wid)
             if LAST_READ.get("truncated") or LAST_READ.get("errors") or not any(texts(item) for item in seen):
                 failure = RigFailure(f"incomplete accessibility read for the Cloud folder ({len(seen)} AX nodes)")
@@ -945,12 +976,21 @@ def cloud_first_send(args, pid: int, sock: str, receipt: dict) -> None:
             if not picker_open and folder_visible and (cloud_selected or not before_send):
                 return seen
             phase = "before send" if before_send else "after reply"
+            proof["folder_shown"] = folder_controls(seen)
+            last_seen = seen
             failure = ProductFailure(f"could not verify the Cloud folder {phase} ({len(seen)} AX nodes; "
                                      f"cloud={cloud_selected}, folder={folder_visible}, picker_open={picker_open})")
             return None
 
         selected = lkr.wait_for(picked, timeout, step=0.5)
         if not selected:
+            if isinstance(failure, ProductFailure) and last_seen:
+                # Runs 49061035355 and 49076594830 showed no Folder button after the pick; folder_shown alone could
+                # not say what the composer drew instead. The whole outline goes in the report beside result.json.
+                rows = [row for row in map(outline_row, last_seen) if row]
+                Path(args.out).mkdir(parents=True, exist_ok=True)
+                (Path(args.out) / "outline-folder-miss.txt").write_text("\n".join(rows) + "\n")
+                proof["outline"] = "outline-folder-miss.txt"
             raise failure
         return selected
 

@@ -378,6 +378,7 @@ GALLERY_UP_SECONDS = 180
 # The gallery's ranker of touched entries; a tree without it (a branch off main) has no gallery to shoot.
 GALLERY_RANKER = "webviews/scripts/gallery/touched.ts"
 STRINGS_GENERATOR = "scripts/pages/gen-strings.mjs"  # under webviews/; writes the gitignored generated/strings.json
+GITHUB_REFS_GENERATOR = "scripts/gen-github-refs-wasm.mjs"
 # These outputs are imported while the gallery ranks touched entries and derives the pane's stylesheet graph. They are
 # ignored build products, so a resident sparse tree can have the same source digest while one has been removed.
 GALLERY_GENERATED_ARTIFACTS = (
@@ -386,6 +387,7 @@ GALLERY_GENERATED_ARTIFACTS = (
     "webviews/src/ui/designTokens.generated.ts",
     "webviews/src/ui/featureTips/tips.generated.json",
 )
+GITHUB_REFS_ARTIFACT = "webviews/src/githubRefs.wasm.ts"
 SEND_SECONDS = 60
 # The census publish (state_put of a doc up to PUBLISH_MAX through the broker) runs on the publisher's own thread, so a
 # long bound costs no look. At SEND_SECONDS it timed out 417 times in two days on the two web workers (11-28..11-29)
@@ -472,6 +474,19 @@ def tail(text, most: int = 400) -> str:
     if isinstance(text, bytes):
         text = text.decode("utf-8", "replace")
     return " ".join((text or "").split())[-most:]
+
+
+def error_excerpt(text, most: int = 500) -> str:
+    """Keep the error's identifying prefix and its final stderr tail in bounded receipts and notices."""
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    compact = " ".join((text or "").split())
+    if len(compact) <= most:
+        return compact
+    marker = " … "
+    head = min(160, max(1, (most - len(marker)) // 2))
+    tail_length = most - len(marker) - head
+    return f"{compact[:head]}{marker}{compact[-tail_length:]}"
 
 
 def pixel_diff(before: Path, after: Path) -> dict | None:
@@ -816,6 +831,11 @@ class Gallery:
             run([self.worker.bun(), STRINGS_GENERATOR, "--best-effort"], cwd=self.tree / "webviews",
                 timeout=INSTALL_SECONDS, what="gen-strings")
             self.strings_hash = strings
+        # The output is ignored and survives branch checkouts. Always ask the generator to validate its source key so
+        # a module made for the previous checkout cannot poison touched.ts; a current module takes the generator's
+        # fast path without compiling.
+        run([self.worker.bun(), GITHUB_REFS_GENERATOR, "--best-effort"], cwd=self.tree / "webviews",
+            timeout=INSTALL_SECONDS, what="gen-github-refs-wasm")
         return ran
 
     def strings_digest(self) -> str:
@@ -2146,7 +2166,7 @@ class Worker:
     def refuse(self, req: dict, why: str, received: float | None = None) -> dict:
         """REQ's receipt with WHY and no look: nothing fetched, nothing shot."""
         receipt = self.new_receipt(req)
-        receipt["error"] = why[:500]
+        receipt["error"] = error_excerpt(why)
         receipt["stages"] = {"queue": round(time.monotonic() - received, 3) if received is not None else 0.0}
         self.write_receipt(receipt)
         log(f"{req.get('head_sha', '')[:12]}: {receipt['error']}")
@@ -2179,7 +2199,7 @@ class Worker:
         try:
             self._look(req, receipt, stages)
         except LookError as err:
-            receipt["error"] = str(err)[:500]
+            receipt["error"] = error_excerpt(str(err))
             log(f"{req.get('head_sha', '')[:12]}: {receipt['error']}")
             if isinstance(err, NoShotError) and PUSHER_ERROR in receipt["error"]:
                 self.post_error(req, receipt)
@@ -2292,7 +2312,7 @@ class Worker:
         if planned["needs_build"]:
             errors.append(needs_build_reason(planned))  # last: the 500-character error keeps the web side's why
         if errors:
-            receipt["error"] = "; ".join(errors)[:500]
+            receipt["error"] = error_excerpt("; ".join(errors))
         if not any(s.get("before") and s.get("after") for s in scenes):
             raise NoShotError(receipt.get("error") or "no scene was shot")
         with stages("send"):
@@ -2327,11 +2347,11 @@ class Worker:
                 if shot:
                     receipt["swift_posted_at"] = utc_now()
                 if run.error:
-                    receipt["error"] = "; ".join(x for x in (f"swift: {run.error}", receipt.get("error")) if x)[:500]
+                    receipt["error"] = error_excerpt("; ".join(x for x in (f"swift: {run.error}", receipt.get("error")) if x))
                 receipt["swift_sent_to"] = sent
         except LookError as err:
             with self.receipt_lock:
-                receipt["error"] = "; ".join(x for x in (receipt.get("error"), f"swift follow-up: {err}") if x)[:500]
+                receipt["error"] = error_excerpt("; ".join(x for x in (receipt.get("error"), f"swift follow-up: {err}") if x))
         except Exception as err:
             log(f"{head}: swift follow-up: {type(err).__name__}: {err}")
         self.write_receipt(receipt)
@@ -2382,7 +2402,7 @@ class Worker:
             receipt["sent_to"] = self.send(send_targets(req), text)
             receipt["error_posted_at"] = utc_now()
         except LookError as err:
-            receipt["error"] = f"{receipt['error']}; the error note: {err}"[:500]
+            receipt["error"] = error_excerpt(f"{receipt['error']}; the error note: {err}")
 
     def publish_media(self, req: dict, scenes: list[dict], receipt: dict) -> None:
         """Each changed scene's before and after, onto the push's open PR on pr-media (lane-gh call media), so a
