@@ -98,7 +98,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       # The repo token's hourly quota is shared by every workflow and runs out (46116606886, 46125947911):
       # resolve then answers with the last list it read, carried here between runs. The repo's caches sit at GitHub's
       # 10 GB limit, so a list this small is evicted within the hour (46137212890's was gone for 46141489174);
@@ -159,10 +159,8 @@ jobs:
           MINT: ${{ steps.app-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Read the last 3 phone builds
         id: resolve
@@ -212,10 +210,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install build tools
         run: |
@@ -267,10 +263,8 @@ jobs:
           path: .old-phones/trees/${{ needs.phones.outputs.sha3 }}
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Swift 6.2 toolchain
         run: bash scripts/ci/ensure-swift.sh
