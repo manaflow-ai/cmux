@@ -626,7 +626,7 @@ struct AgentPaneMediaNoAutoActionTests {
         var opened: [URL] = []
         for url in hostile {
             #expect(!AgentPaneNavigation.openOutside(url, gestures: gestures, open: { opened.append($0) },
-                                                     openApp: { opened.append($0); return true }))
+                                                     openApp: { url, _ in opened.append(url); return true }))
         }
         #expect(opened.isEmpty, "\(opened)")
     }
