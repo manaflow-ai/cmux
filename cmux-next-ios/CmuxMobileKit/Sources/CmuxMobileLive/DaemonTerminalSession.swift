@@ -58,7 +58,18 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// terminal by ``terminalID`` (`resolve-terminal`).
     public private(set) var surface: Int
     /// The Mac terminal's durable id (`terminal_id`, `term_…`), when known.
-    public let terminalID: String?
+    public private(set) var terminalID: String?
+    /// Made from what the phone kept of this tab (`KeptTerminals`), before its Mac's list was read
+    /// in this run: the surface and the terminal id are a guess until the Mac confirms them. The
+    /// first attach asks where the terminal is and goes on only when it is on this surface; any
+    /// other answer waits for the list (``waitsForList``, ``listed(terminalID:)``). False once the
+    /// list named the tab.
+    public private(set) var fromKept: Bool
+    /// The Mac did not confirm the kept terminal on this surface: nothing is attached and nothing
+    /// is tried until the list names the tab (``listed(terminalID:)``).
+    public private(set) var waitsForList = false
+    /// The kept terminal was not confirmed (told once, on the main actor): its owner forgets it.
+    public var onKeptStale: (@MainActor () -> Void)?
     public private(set) var programName: String
     public private(set) var isAlternateScreen = false
     /// The Mac terminal's rows (`vt-state`, `resized`), else the size asked for.
@@ -367,10 +378,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         clientInfo: [String: String] = [:],
         clock: any Clock<Duration> = ContinuousClock(),
         open: @escaping @Sendable () async throws -> DaemonClient,
-        openInput: (@Sendable () async throws -> DaemonClient)? = nil
+        openInput: (@Sendable () async throws -> DaemonClient)? = nil,
+        fromKept: Bool = false
     ) {
         self.surface = surface
         self.terminalID = terminalID
+        self.fromKept = fromKept && terminalID != nil
         self.clock = clock
         instants = ClockInstants(clock)
         lineParser = DaemonTerminalEventParser(surface: surface)
@@ -718,6 +731,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         }
         handler?(.connection(connectionState))
         Task { await attach() }
+    }
+
+    /// The Mac's list named this tab: `terminalID` is the terminal it shows there (nil: the list
+    /// gives none). The end of ``fromKept``.
+    public func listed(terminalID listed: String?) {
     }
 
     /// Where the terminal is now, asked by its durable id before a reattach.

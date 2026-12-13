@@ -1275,6 +1275,11 @@ extension LiveCoordinator {
         return terminal
     }
 
+    /// The Mac's whole list came: every session made from what the phone kept (`KeptTerminals`)
+    /// hears what the list says of its tab.
+    func terminalsListed(_ tree: DaemonTree, session: MacSession) {
+    }
+
     /// Whether the phone holds (or is opening) a link to the Mac.
     public func isLinked(macID: String) -> Bool {
         sessions[macID]?.link.target != nil
