@@ -18,6 +18,11 @@ case "$duration" in ''|*[!0-9]*) echo "duration must be a positive integer" >&2;
 case "$rows" in ''|*[!0-9]*) echo "rows must be a positive integer" >&2; exit 2 ;; esac
 [ "$duration" -gt 0 ] || { echo "duration must be positive" >&2; exit 2; }
 [ "$rows" -gt 0 ] || { echo "rows must be positive" >&2; exit 2; }
+case "$tag" in
+  ''|*[!A-Za-z0-9._-]*) echo "tag must contain only letters, numbers, '.', '_' or '-'" >&2; exit 2 ;;
+esac
+duration=$((10#$duration))
+rows=$((10#$rows))
 
 root="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 cd "$root"
@@ -30,44 +35,50 @@ account_home="$(perl -e 'print((getpwuid($<))[7])' 2>/dev/null || true)"
 for tool_dir in "$account_home/.bun/bin" "$account_home/.local/node/bin"; do
   [ -n "$account_home" ] && [ -d "$tool_dir" ] && export PATH="$tool_dir:$PATH"
 done
+command -v bun >/dev/null 2>&1 || {
+  echo "bun is required on the CI fleet Mac; use the runner's setup-bun environment" >&2
+  exit 1
+}
+
+tag_slug="$(printf '%s' "$tag" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//; s/-+/-/g')"
+[ -n "$tag_slug" ] || tag_slug=agent
 
 app_pid=""
 fixture_dir="${account_home:-$HOME}/.config/cmux/sidebars"
-fixture="$fixture_dir/$tag.js"
+fixture="$fixture_dir/$tag_slug.js"
 backup="$work/fixture.js"
+fixture_temp="$fixture.tmp.$$"
 had_fixture=0
+fixture_replaced=0
 cleanup() {
   if [ -n "$app_pid" ] && kill -0 "$app_pid" 2>/dev/null; then
     kill "$app_pid" 2>/dev/null || true
   fi
-  if [ "$had_fixture" -eq 1 ]; then
-    cp "$backup" "$fixture"
-  else
-    rm -f "$fixture"
+  if [ "$fixture_replaced" -eq 1 ]; then
+    if [ "$had_fixture" -eq 1 ]; then
+      cp "$backup" "$fixture"
+    else
+      rm -f "$fixture"
+    fi
   fi
+  rm -f "$fixture_temp"
   rm -rf "$work"
 }
 trap cleanup EXIT
 
-for sub in ghostty ghostty-next; do
-  [ -e "$sub/.git" ] || git submodule update --init --depth 1 "$sub" >/dev/null
-done
+[ -e "ghostty/.git" ] || git submodule update --init --depth 1 ghostty >/dev/null
 if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
   if [ -z "${GHOSTTYKIT_ARCHIVE_CACHE_DIR:-}" ] && [ -n "${CI_SHARED_CACHE_DIR:-}" ]; then
     export GHOSTTYKIT_ARCHIVE_CACHE_DIR="$CI_SHARED_CACHE_DIR/ghosttykit-archives"
   fi
   ./scripts/download-prebuilt-ghosttykit.sh
 fi
-RUNNER_TEMP="$work" GITHUB_PATH="$work/bun-path" ./scripts/cmux-next/private-bun.sh
-PATH="$(tail -n 1 "$work/bun-path"):$PATH"
-export PATH
-
 mkdir -p "$fixture_dir"
 if [ -e "$fixture" ]; then
   had_fixture=1
   cp "$fixture" "$backup"
 fi
-cat > "$fixture" <<EOF
+cat > "$fixture_temp" <<EOF
 const rows = computed(() => {
   const workspaces = data.workspaces() ?? [];
   const result = [];
@@ -95,12 +106,14 @@ sidebar(() =>
   { surface: "glass" }
 )
 EOF
+mv "$fixture_temp" "$fixture"
+fixture_replaced=1
 
 CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --release --launch 2>&1 | tee "$work/reload.log"
 app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$work/reload.log" | tail -n 1)"
 [ -n "$app" ] && [ -d "$app" ] || { echo "reload printed no tagged app path" >&2; exit 1; }
 
-socket="/tmp/cmux-debug-$tag.sock"
+socket="/tmp/cmux-debug-$tag_slug.sock"
 glaeda-gh wait file "$socket" --exists --timeout 90 || {
   echo "timed out waiting for $socket" >&2
   exit 1
@@ -120,43 +133,95 @@ cpu_pid=$!
 wait "$sample_pid" || sample_status=$?
 wait "$cpu_pid" || true
 
-sample_count="$(awk '/Total number of samples:/ {print $5; exit}' "$sample_file" 2>/dev/null || true)"
-sample_count="${sample_count:-0}"
-attributegraph_samples="$(grep -c 'AttributeGraph' "$sample_file" 2>/dev/null || true)"
+if [ "$sample_status" -ne 0 ] || [ ! -s "$sample_file" ]; then
+  echo "sample failed (exit $sample_status) or produced no report" >&2
+  if [ "$sample_status" -ne 0 ]; then
+    exit "$sample_status"
+  fi
+  exit 1
+fi
+sample_count="$(awk '
+/Total number in stack/ {
+  for (i = 1; i <= NF; i++) {
+    value = $i
+    gsub(/[^0-9]/, "", value)
+    if (value != "") { print value; exit }
+  }
+}' "$sample_file")"
+if ! [[ "$sample_count" =~ ^[0-9]+$ ]] || [ "$sample_count" -le 0 ]; then
+  echo "sample report has no positive 'Total number in stack' count" >&2
+  exit 1
+fi
+attributegraph_samples="$(awk '
+/^Call graph:/ { in_call_graph = 1; next }
+in_call_graph && /^Total number in stack/ { exit }
+in_call_graph && /AttributeGraph/ && !found {
+  value = $1
+  gsub(/[^0-9]/, "", value)
+  if (value != "") { print value; found = 1; exit }
+}
+END { if (!found) print 0 }
+' "$sample_file")"
+if ! [[ "$attributegraph_samples" =~ ^[0-9]+$ ]]; then
+  echo "sample report has an invalid AttributeGraph frame count" >&2
+  exit 1
+fi
 attributegraph_percent="$(awk -v count="$attributegraph_samples" -v total="$sample_count" 'BEGIN { if (total > 0) printf "%.2f", 100 * count / total; else print "0.00" }')"
 cpu_average="$(awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9.]+$/ {sum += $2; count += 1} END {if (count) printf "%.2f", sum / count; else print "0.00"}' "$cpu_file")"
 machine="$(scutil --get ComputerName 2>/dev/null || hostname)"
 macos="$(sw_vers -productVersion)"
 
-cat > "$out/measurement.json" <<EOF
-{
-  "repository": "manaflow-ai/cmux",
-  "sha": "$sha",
-  "configuration": "Release",
-  "tag": "$tag",
-  "fixture": "$fixture",
-  "machine": "$machine",
-  "macos": "$macos",
-  "duration_seconds": $duration,
-  "workload_rows_per_workspace": $rows,
-  "sample_exit": $sample_status,
-  "sample_count": $sample_count,
-  "attributegraph_stack_lines": $attributegraph_samples,
-  "attributegraph_stack_percent": $attributegraph_percent,
-  "process_cpu_average_percent": $cpu_average
+MEASUREMENT_JSON="$out/measurement.json" \
+MEASUREMENT_SHA="$sha" \
+MEASUREMENT_TAG="$tag" \
+MEASUREMENT_TAG_SLUG="$tag_slug" \
+MEASUREMENT_FIXTURE="$fixture" \
+MEASUREMENT_MACHINE="$machine" \
+MEASUREMENT_MACOS="$macos" \
+MEASUREMENT_DURATION="$duration" \
+MEASUREMENT_ROWS="$rows" \
+MEASUREMENT_SAMPLE_EXIT="$sample_status" \
+MEASUREMENT_SAMPLE_COUNT="$sample_count" \
+MEASUREMENT_ATTRIBUTEGRAPH_SAMPLES="$attributegraph_samples" \
+MEASUREMENT_ATTRIBUTEGRAPH_PERCENT="$attributegraph_percent" \
+MEASUREMENT_CPU_AVERAGE="$cpu_average" \
+python3 - <<'PY'
+import json
+import os
+
+payload = {
+    "repository": "manaflow-ai/cmux",
+    "sha": os.environ["MEASUREMENT_SHA"],
+    "configuration": "Release",
+    "tag": os.environ["MEASUREMENT_TAG"],
+    "tag_slug": os.environ["MEASUREMENT_TAG_SLUG"],
+    "fixture": os.environ["MEASUREMENT_FIXTURE"],
+    "machine": os.environ["MEASUREMENT_MACHINE"],
+    "macos": os.environ["MEASUREMENT_MACOS"],
+    "duration_seconds": int(os.environ["MEASUREMENT_DURATION"]),
+    "workload_rows_per_workspace": int(os.environ["MEASUREMENT_ROWS"]),
+    "sample_exit": int(os.environ["MEASUREMENT_SAMPLE_EXIT"]),
+    "sample_count": int(os.environ["MEASUREMENT_SAMPLE_COUNT"]),
+    "attributegraph_stack_samples_inclusive": int(os.environ["MEASUREMENT_ATTRIBUTEGRAPH_SAMPLES"]),
+    "attributegraph_stack_percent": float(os.environ["MEASUREMENT_ATTRIBUTEGRAPH_PERCENT"]),
+    "process_cpu_average_percent": float(os.environ["MEASUREMENT_CPU_AVERAGE"]),
 }
-EOF
+with open(os.environ["MEASUREMENT_JSON"], "w", encoding="utf-8") as output:
+    json.dump(payload, output, indent=2)
+    output.write("\n")
+PY
 cat > "$out/MEASUREMENT.md" <<EOF
 # Custom sidebar AttributeGraph measurement
 
-- Repository/head: `manaflow-ai/cmux` at `$sha`
-- Configuration: Release, tagged app `$tag`
-- Workload: `$rows` repeated rows per live workspace from `data.workspaces()`; sampled for `$duration`s
-- Machine: `$machine` running macOS `$macos`
-- Process CPU average: `$cpu_average`%
-- `sample` total samples: `$sample_count`
-- `AttributeGraph` stack lines: `$attributegraph_samples` (`$attributegraph_percent`% of total samples)
-- Sample exit: `$sample_status`
+- Repository/head: \`manaflow-ai/cmux\` at \`$sha\`
+- Configuration: Release, tagged app \`$tag\` (socket slug \`$tag_slug\`)
+- Workload: \`$rows\` repeated rows per live workspace from \`data.workspaces()\`; sampled for \`$duration\`s
+- Machine: \`$machine\` running macOS \`$macos\`
+- Process CPU average: \`$cpu_average\`%
+- \`sample\` total samples: \`$sample_count\`
+- \`AttributeGraph\` inclusive stack samples: \`$attributegraph_samples\` (\`$attributegraph_percent\`% of total samples)
+- Counting definition: one count from the first matching \`AttributeGraph\` frame in the aggregated call graph; each sampled stack contributes at most once.
+- Sample exit: \`$sample_status\`
 
 The fixture was restored after the run. The installed cmux app was not launched or profiled.
 EOF
