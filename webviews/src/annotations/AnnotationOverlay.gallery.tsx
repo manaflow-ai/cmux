@@ -8,31 +8,12 @@ import {
   type AnnotationLabels,
   type AnnotationOverlayStore,
   type AnnotationSurface,
-  type OverlayAttachment,
   type OverlayCandidate,
   type OverlayEditing,
 } from "./AnnotationOverlay";
 
-type Sample = {
-  id: string;
-  annotation?: string;
-  number?: number;
-  word: string;
-  attachments?: readonly OverlayAttachment[];
-};
-type Props = { editing?: "create" | "edit"; comment?: string; files?: boolean; scroll?: boolean; above?: boolean };
-
-// A 16 px grey PNG and a log file: the chips a comment's files draw.
-const FILES: OverlayAttachment[] = [
-  {
-    id: "f1",
-    name: "upload-error.png",
-    kind: "image",
-    mimeType: "image/png",
-    data: "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGPomLmKJMQwqmFUw/DVAADiMssQBwCLowAAAABJRU5ErkJggg==",
-  },
-  { id: "f2", name: "retry-trace-2026-12-12.log", kind: "text", mimeType: "text/plain" },
-];
+type Sample = { id: string; annotation?: string; number?: number; word: string };
+type Props = { editing?: "create" | "edit"; comment?: string; scroll?: boolean; above?: boolean };
 
 const LABELS: AnnotationLabels = {
   addToChat: "Add to chat",
@@ -45,8 +26,6 @@ const LABELS: AnnotationLabels = {
   delete: "Delete",
   cancel: "Cancel",
   save: "Save",
-  attach: "Attach files",
-  removeAttachment: (name) => `Remove ${name}`,
 };
 
 // Replies above the annotated one, so a scrolling variant has content to scroll through.
@@ -58,12 +37,12 @@ const EARLIER = [
 const TEXT =
   "Retry uploads three times, then give up and show the error. The client reads the limit from its config, so a slow network can raise it without a new build.";
 
-function OverlayStage({ editing, comment, files, scroll, above }: Props) {
+function OverlayStage({ editing, comment, scroll, above }: Props) {
   const root = useRef<HTMLParagraphElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [samples, setSamples] = useState<Sample[]>([
     { id: "a1", word: "three times", number: 1, annotation: "Take this from config." },
-    { id: "a2", word: "without a new build", number: 2, annotation: comment, attachments: files ? FILES : undefined },
+    { id: "a2", word: "without a new build", number: 2, annotation: comment },
   ]);
   const [open, setOpen] = useState<OverlayEditing | undefined>(
     editing ? { id: above ? "a1" : "a2", mode: editing } : undefined,
@@ -93,13 +72,6 @@ function OverlayStage({ editing, comment, files, scroll, above }: Props) {
     remove: (id) => setSamples((list) => list.filter((item) => item.id !== id)),
     open: setOpen,
     focus: () => undefined,
-    attach: async () => undefined,
-    detach: (id, fileId) =>
-      setSamples((list) =>
-        list.map((item) =>
-          item.id === id ? { ...item, attachments: item.attachments?.filter((file) => file.id !== fileId) } : item,
-        ),
-      ),
   };
   return (
     <div
@@ -152,11 +124,7 @@ export default componentEntry<Props>({
     },
     "editor-edit": {
       props: { editing: "edit", comment: "Say which config key." },
-      note: "An annotation opened again: Delete, Attach, Cancel and Save under its comment.",
-    },
-    "editor-files": {
-      props: { editing: "create", comment: "This is the error it shows.", files: true },
-      note: "A new comment with two files: a picture's thumbnail and a log's glyph, each with its x; Attach left of Send.",
+      note: "An annotation opened again: Delete, Cancel and Save under its comment.",
     },
     "editor-scroll": {
       props: { editing: "create", comment: "Follows the words.", scroll: true },
@@ -165,10 +133,6 @@ export default componentEntry<Props>({
     "editor-above": {
       props: { editing: "create", comment: "Take it from config.", above: true },
       note: "Free space above the words: the comment editor sits 8 px above the marked words, as designed.",
-    },
-    "editor-edit-files": {
-      props: { editing: "edit", comment: "Say which config key.", files: true },
-      note: "An annotation opened again with its files, between its words and its buttons.",
     },
   },
 });

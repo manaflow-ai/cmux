@@ -17,29 +17,6 @@
       }
     },
     {
-      "name": "annotation-editor-files",
-      "entry": "annotations.overlay",
-      "variant": "editor-files",
-      "width": 640,
-      "height": 320,
-      "deviceScaleFactor": 2,
-      "arms": {
-        "default": "",
-        "custom": ":root, body { --cmux-app-accent: #8b5cf6; --cmux-app-on-accent: #ffffff; --cmux-app-accent-text: #7c3aed; --agent-accent: #8b5cf6; }"
-      }
-    },
-    {
-      "name": "annotation-editor-edit-files",
-      "entry": "annotations.overlay",
-      "variant": "editor-edit-files",
-      "width": 640,
-      "height": 320,
-      "deviceScaleFactor": 2,
-      "arms": {
-        "default": ""
-      }
-    },
-    {
       "name": "annotation-markers",
       "entry": "annotations.overlay",
       "variant": "markers",
