@@ -460,7 +460,7 @@ pub mod parent_watch;
 pub mod parse_budget;
 pub mod path_canon;
 pub mod peer;
-pub mod peer_health;
+pub(crate) use peer::health as peer_health;
 pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;

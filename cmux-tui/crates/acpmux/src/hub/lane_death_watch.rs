@@ -174,7 +174,7 @@ impl Hub {
         due.into_iter().chain(retry).min()
     }
 
-    fn annotate_no_progress(
+    pub(super) fn annotate_no_progress(
         &self,
         values: Vec<(String, String, Value)>,
         now_ms: u64,
@@ -182,9 +182,9 @@ impl Hub {
         values
             .into_iter()
             .map(|(key, host, mut row)| {
-                if row["status"] == "running"
-                    && row.get("stuckSince").and_then(Value::as_u64).is_none()
+                if let Some(stalled) = crate::lane_death_watch::stalled_turn_since(&row)
                     && let Some((at, health)) = self.latest_health(&host)
+                    && at.saturating_sub(stalled) >= GRACE_MS
                     && let Some(since) = crate::lane_death_watch::no_progress_since(
                         &health,
                         at,
@@ -194,7 +194,7 @@ impl Hub {
                     )
                 {
                     row["stuckReason"] = json!("host_no_progress");
-                    row["stuckSince"] = json!(since);
+                    row["stuckSince"] = json!(since.max(stalled));
                 }
                 (key, host, row)
             })

@@ -638,6 +638,75 @@ async fn a_pushed_reading_fills_the_host_row_and_spares_the_pull() {
     assert!(hub.mesh_health_hosts(now).pull.contains(&"machine-b".to_owned()));
 }
 
+#[tokio::test]
+async fn lane_death_watch_requires_the_current_turn_to_have_stalled_at_sample_time() {
+    use crate::lane_death_watch::{GRACE_MS, dead_why};
+
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let sample = now - 1_000;
+    let old = sample - 2 * GRACE_MS;
+    let stalled = sample - GRACE_MS;
+    let mut pushed = book();
+    let daemon = pushed.daemons.iter_mut().find(|daemon| daemon.daemon_id == "d-b").unwrap();
+    daemon.health = Some(json!({"progressSessions": 2, "progressAgeMs": sample - old}));
+    daemon.health_at = Some(sample);
+    hub.apply_mesh_book(pushed, "person-1", Some("d-a"));
+    let annotate = |row| {
+        let rows = hub.annotate_no_progress(vec![(B_ID.into(), "machine-b".into(), row)], now);
+        rows.into_iter().next().unwrap().2
+    };
+    let running = |start, since| {
+        json!({"status": "running", "turn": {"startedAt": start, "stalledSince": since}})
+    };
+    let mut waiting = running(old, stalled);
+    waiting["pendingPermissions"] = json!(1);
+    let mut working = running(old, stalled);
+    working["turn"]["wchan"] = json!({"startedAt": old});
+    for row in [
+        json!({"status": "running", "turn": {"startedAt": now}}),
+        json!({"status": "running", "turn": {"startedAt": old}}),
+        json!({"status": "running", "via": "hub", "updatedAt": old}),
+        running(now, old),
+        running(0, old),
+        running(old, stalled + 1),
+        waiting,
+        working,
+    ] {
+        assert_eq!(annotate(row.clone()), row);
+    }
+    let explicit = json!({"status": "running", "stuckSince": old, "stuckReason": "explicit"});
+    assert_eq!(annotate(explicit.clone()), explicit);
+    let row = annotate(running(old, stalled));
+    assert_eq!(row["stuckReason"], "host_no_progress");
+    assert_eq!(dead_why(&row, now, GRACE_MS).unwrap().since_ms, stalled);
+    hub.hub_health.lock().unwrap().answered(
+        "machine-b",
+        Some(json!({"progressSessions": 2, "progressAgeMs": 1})),
+        now,
+    );
+    assert_eq!(annotate(running(old, stalled)), running(old, stalled));
+}
+
+#[tokio::test]
+async fn a_new_pushed_reading_wakes_health_consumers() {
+    let hub = hub();
+    let now = crate::store::now_ms();
+    let mut pushed = book();
+    let daemon = pushed.daemons.iter_mut().find(|d| d.daemon_id == "d-b").unwrap();
+    daemon.health = Some(json!({"cpus": 8}));
+    daemon.health_at = Some(now);
+
+    let waiter = tokio::spawn(async { crate::peer_health::changes().notified().await });
+    tokio::task::yield_now().await;
+    hub.apply_mesh_book(pushed, "person-1", Some("d-a"));
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
+        .await
+        .expect("health change notification")
+        .expect("health waiter task");
+}
+
 /// A just-started daemon's `transfer_hub {resolve}` waits for its first book read rather than
 /// calling a listed machine unlisted (session-move-gcp, 2026-11-27 00:52Z: a move 3 s after a
 /// restart), and a later one answers from the read list at once.

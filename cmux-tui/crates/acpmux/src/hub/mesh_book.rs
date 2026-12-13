@@ -725,7 +725,7 @@ impl Hub {
         pushed: BTreeMap<String, (u64, Value)>,
     ) {
         let now = now_ms();
-        let (gone, changed, moved, came, left) = {
+        let (gone, changed, moved, came, left, pushed_changed) = {
             let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             book.reads = book.reads.wrapping_add(1);
             let read = book.reads;
@@ -806,9 +806,13 @@ impl Hub {
                 Default::default()
             };
             book.hosts = hosts;
+            let pushed_changed = book.pushed != pushed;
             book.pushed = pushed;
-            (gone, changed, moved, came, left)
+            (gone, changed, moved, came, left, pushed_changed)
         };
+        if pushed_changed {
+            crate::peer_health::changes().notify_waiters();
+        }
         if !gone.is_empty() || !changed.is_empty() || moved {
             self.remote_sessions.write().writes += 1;
         }
