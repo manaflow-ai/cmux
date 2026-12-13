@@ -11,8 +11,10 @@ scripts/cmux-next/tests/pin-cmux-tui-resolve-newest.test.sh, which this guard
 also runs) and records the tree and commit it used.
 """
 
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved step scripts back inline)
@@ -59,6 +61,80 @@ def expand_uses_aliases(source: str) -> str:
 
 
 text = expand_uses_aliases(text)
+
+
+def expand_key_aliases(source: str) -> str:
+    """Resolve `key: &name` anchors and `key: *name` aliases as YAML (and so GitHub) does, so every
+    checkout's `ref:` is read as the value it runs with. A scalar anchor (`ref: &tui-build-sha-ref ${{ ... }}`,
+    #25948) loses its `&name` marker and each `ref: *tui-build-sha-ref` becomes that value; a mapping anchor
+    (`with: &build-ref-no-submodules` and its deeper block) is written out under each `with: *name`, re-indented,
+    with the aliases inside it already resolved. An alias of a name not anchored above it is left as written."""
+    key_anchor = re.compile(r"^( *)((?:- )?[A-Za-z0-9_.-]+): &([A-Za-z0-9_-]+)(?: (.*))?$")
+    key_alias = re.compile(r"^( *)((?:- )?[A-Za-z0-9_.-]+): \*([A-Za-z0-9_-]+)\s*$")
+    anchors: dict[str, tuple["str | None", "str | list[str]"]] = {}
+    open_blocks: list[tuple[str, str, int, int]] = []  # (name, header, key column, out index of its body)
+    out: list[str] = []
+    # An alias inside a flow collection (`env: {KEY: *zig-key}`) stays an alias, so its anchor keeps its marker
+    # there; only block aliases (`key: *name`, a whole value) are written out.
+    flow_names = {name for line in source.split("\n") if not key_alias.match(line) and not re.match(r"^ *- \*", line)
+                  for name in re.findall(r"(?<![\w&*])\*([A-Za-z0-9_-]+)", line.split(" #")[0])}
+
+    def close(upto_indent: int) -> None:
+        # A block ends at the first non-blank line indented no deeper than its key.
+        while open_blocks and open_blocks[-1][2] >= upto_indent:
+            name, header, base, start = open_blocks.pop()
+            end = len(out)
+            while end > start and not out[end - 1].strip():
+                end -= 1
+            anchors[name] = (header, [line[base:] if line.strip() else "" for line in out[start:end]])
+
+    for line in source.split("\n"):
+        if line.strip():
+            close(len(line) - len(line.lstrip(" ")))
+        anchor = key_anchor.match(line)
+        if anchor:
+            indent, key, name, value = anchor.groups()
+            value = (value or "").rstrip()
+            if value and not re.fullmatch(r"[|>][-+]?", value):
+                anchors[name] = (None, value)
+                out.append(f"{indent}{key}: &{name} {value}" if name in flow_names else f"{indent}{key}: {value}")
+            else:
+                # A mapping, or a `|`/`>` block scalar: its body is the deeper lines below.
+                out.append(f"{indent}{key}:" + (f" {value}" if value else ""))
+                open_blocks.append((name, value, len(indent) + (2 if key.startswith("- ") else 0), len(out)))
+            continue
+        alias = key_alias.match(line)
+        if alias and alias.group(3) in anchors:
+            indent, key, name = alias.groups()
+            header, value = anchors[name]
+            if header is None:
+                out.append(f"{indent}{key}: {value}")
+            else:
+                base = indent + ("  " if key.startswith("- ") else "")
+                out.append(f"{indent}{key}:" + (f" {header}" if header else ""))
+                # A copy carries no anchors of its own (YAML anchors name one node; an alias copies its value).
+                out.extend(re.sub(r"^( *(?:- )?(?:[A-Za-z0-9_.-]+: )?)&[A-Za-z0-9_-]+(?: |$)", r"\1", f"{base}{body}").rstrip()
+                           if body else "" for body in value)
+            continue
+        out.append(line)
+    close(-1)
+    return "\n".join(out)
+
+
+text = expand_key_aliases(text)
+_raw = (ROOT / ".github/workflows/nightly.yml").read_text()
+check(yaml.safe_load(expand_key_aliases(_raw)) == yaml.safe_load(_raw),
+      "nightly.yml with its anchors written out must load as the same workflow")
+# Self-checks: the expansion reads aliases as YAML does.
+_sample = ("    steps:\n      - uses: actions/checkout@x\n        with: &pinned\n          ref: &build-ref ${{ b }}\n"
+           "          submodules: false\n      - uses: actions/checkout@x\n        with: *pinned\n"
+           "      - uses: actions/checkout@x\n        with:\n          ref: *build-ref\n"
+           "      - run: &script |\n          echo one\n\n          echo two\n      - run: *script\n")
+_expanded = expand_key_aliases(_sample)
+check(yaml.safe_load(_expanded) == yaml.safe_load(_sample) and not re.search(r"[&*][a-z]", _expanded),
+      f"expand_key_aliases must write out scalar and mapping aliases as YAML reads them:\n{_expanded}")
+check(re.findall(r"^\s+ref: (.*)$", _expanded, re.MULTILINE) == ["${{ b }}"] * 3,
+      "every aliased checkout ref must read as its anchored value")
 # The job block: from its key to the next job key (two-space indent), no YAML module needed.
 match = re.search(r"^  resolve-nightly-cmux-tui-client:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)", text, re.MULTILINE | re.DOTALL)
 job = match.group(1) if match else ""
@@ -129,17 +205,27 @@ workflow_sha = "${{ github.sha }}"
 matrix_tools = {
     ".gitmodules", "scripts/ci/macos_matrix_gate.py", "scripts/ci/github_refusal.py",
     "scripts/ci/nightly-steps/macos-matrix-gate.sh", "scripts/ci/nightly-steps/toolchain-verify.sh",
-    "scripts/ci/lib/signing-runtime-guard.sh", "scripts/fuzz/macos-matrix", "rust-toolchain.toml",
+    "scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh",
+    "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",
+    "scripts/fuzz/macos-matrix", "rust-toolchain.toml",
     "**/rust-toolchain.toml", ".node-version", ".node-version-22",
 }
+# Each job's tooling checkouts, in order, with the exact sparse paths of each (one set: every checkout).
+admission_tools = {"scripts/ci", ".github/scripts/nightly"}
 tool_checkouts = {
-    "admit-nightly-next-source": (1, {"scripts/ci"}),
-    "release-unadopted-nightly-next-source": (1, {"scripts/ci"}),
+    "admit-nightly-next-source": (1, admission_tools),
+    "release-unadopted-nightly-next-source": (1, admission_tools),
+    "admit-manual-nightly-next-source": (1, admission_tools),
+    "release-manual-nightly-next-source": (1, admission_tools),
+    # Supersedes queued nightly-next runs before anything builds; it ships nothing.
+    "supersede-queued-nightly-next": (1, {"scripts/ci"}),
     "macos-matrix-vm": (1, matrix_tools),
     "macos-matrix-vm-fallback": (1, matrix_tools),
-    "publish-nightly-reel": (2, {"scripts", ".github/actions/pr-media-publish"}),
+    # The host git mirror first, then actions/checkout, which also names cmux-infra's scripts/ci overlay path.
+    "publish-nightly-reel": (2, [{"scripts", ".github/actions/pr-media-publish"},
+                                 {"scripts", ".github/actions/pr-media-publish", "/scripts/ci/"}]),
     # The shadow comparison reads recent git history. It produces no public release.
-    "shadow-release-publisher": (1, set()),
+    "shadow-release-publisher": (1, {"/*", "!/cmux-next-ios/verify/"}),
 }
 for name, (count, sparse_paths) in tool_checkouts.items():
     if name not in workflow_jobs:
@@ -149,13 +235,14 @@ for name, (count, sparse_paths) in tool_checkouts.items():
         if step.get("uses", "").startswith(("actions/checkout@", "./.github/actions/mirror-checkout"))
     ]
     check(len(checkouts) == count, f"{name} must keep its tooling checkout")
-    for checkout in checkouts:
+    for index, checkout in enumerate(checkouts):
+        expected_paths = sparse_paths[index] if isinstance(sparse_paths, list) and index < len(sparse_paths) else sparse_paths
         ref = workflow_sha
         if name == "publish-nightly-reel" and not any(step.get("id") == "clips" for step in workflow_jobs[name]["steps"]):
             ref = "${{ needs.published-build.outputs.resolve_build_sha }}"
         check(checkout.get("ref") == ref, f"{name} must pin its tooling checkout to {ref}")
         sparse = checkout.get("sparse-checkout", checkout.get("sparse", ""))
-        check(set(sparse.split()) == sparse_paths, f"{name} must check out its expected tooling paths")
+        check(set(sparse.split()) == expected_paths, f"{name} must check out its expected tooling paths: {sorted(set(sparse.split()))}")
 exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-variant","republish-nightly-next", "attest-nightly-remote-daemon", "decide", "runner-preflight", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
           "find-nightly-next-recovery", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
           "sign-nightly-identity-legacy", "verify-nightly-identity-legacy", "verify-nightly-identity-legacy-pool",
@@ -305,6 +392,13 @@ for name in shipping:
                 check("path: .nightly-signing-control" in control.group(0),
                       "signing controls must not replace the original source checkout")
             body = body.replace(control.group(0), "")
+    # The fleet signer shadow (RFD 0265) signs a copy beside the real signer and ships nothing: its `ref` input
+    # names the workflow commit for its own submit script and entitlements. It stays continue-on-error, so it
+    # can never gate or replace what ships; any other step's ref still has to be the resolved build commit.
+    for shadow in re.findall(r"^      - name: [^\n]*\n(?:        [^\n]*\n)*?        uses: \./\.github/actions/nightly-sign-shadow\n"
+                             r"(?:        [^\n]*\n)*", body, re.MULTILINE):
+        if "continue-on-error: true" in shadow and re.search(r"^          ref: \$\{\{ github\.sha \}\}$", shadow, re.MULTILINE):
+            body = body.replace(shadow, "")
     for ref in re.findall(r"^\s+ref: (.*)$", body, re.MULTILINE):
         check(ref.strip() in allowed, f"{name} checks out {ref.strip()}, not the resolved build commit")
     # hq#26225's app-input manifest step reads the tip only to compare: app_build_manifest.py writes nothing unless
@@ -364,7 +458,71 @@ test = ROOT / "scripts/cmux-next/tests/pin-cmux-tui-resolve-newest.test.sh"
 result = subprocess.run(["bash", str(test)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 check(result.returncode == 0, f"{test.name} failed:\n{result.stdout}{result.stderr}")
 
+
+def check_tree_read_pool():
+    readers = {"Resolve cmux-tui client commit", "Prefetch the cmux-tui client while the tree publishes",
+               "Bundle the cmux-tui client"}
+    seen = set()
+    for name, job in workflow_jobs.items():
+        pool_at = -1
+        for i, step in enumerate(job.get("steps", [])):
+            step_name = step.get("name")
+            if step_name == "Select the GitHub App pool for cmux-tui tree reads":
+                pool_at = i
+                tokens = step.get("env", {}).get("CI_POOL_TOKENS", "")
+                for token in (*[f"CI_POOL_TOKEN_{n}" for n in range(1, 6)], "CI_READ_POOL_TOKEN_1"):
+                    check(f"secrets.{token} " in tokens, f"{name} tree pool must include {token}")
+                check(step.get("run") == "python3 scripts/ci/ci_pool_tokens.py", f"{name} must reuse the pool picker")
+            if step_name not in readers:
+                continue
+            seen.add(step_name)
+            env = step.get("env", {})
+            check(0 <= pool_at < i, f"{name}/{step_name} must select the read pool first")
+            check(env.get("CMUX_TUI_TREE_READ_TOKEN") == "${{ env.CI_POOL_GH_TOKEN }}"
+                  and env.get("CMUX_TUI_TREE_READ_SPARES") == "${{ env.CI_POOL_GH_TOKEN_SPARES }}",
+                  f"{name}/{step_name} must forward the ordered tree read pool")
+            if step_name == "Bundle the cmux-tui client":
+                check(env.get("GH_TOKEN") == "${{ github.token }}"
+                      and "steps.tree-dispatch-token.outputs.token" in env.get("GH_TOKEN_SPARES", ""),
+                      f"{name} must keep dispatch on its Actions-write credentials")
+    check(seen == readers, "the resolver, prefetch and bundle must all use the tree read pool")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp)
+        calls = path / "calls"
+        curl = path / "curl"
+        curl.write_text('''#!/usr/bin/env bash
+while (( $# )); do
+  case "$1" in
+    -D) headers="$2"; shift 2 ;;
+    -H) [[ "$2" != Authorization:* ]] || token="${2##* }"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+echo "$token" >> "$TREE_TEST_CALLS"
+case "$token" in
+  expired) printf 'HTTP/2 401\\r\\n' > "$headers" ;;
+  spent) printf 'HTTP/2 403\\r\\nX-RateLimit-Remaining: 0\\r\\n' > "$headers" ;;
+  live|workflow) printf 'HTTP/2 200\\r\\n' > "$headers"; echo '{"workflow_runs":[]}' ;;
+  *) exit 2 ;;
+esac
+''')
+        curl.chmod(0o700)
+        env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}", TREE_TEST_CALLS=str(calls),
+                   GH_TOKEN="workflow", GH_TOKEN_SPARES="dispatch", CMUX_TUI_TREE_READ_SPARES="spent")
+        pin = ROOT / "scripts/cmux-next/pin-cmux-tui.sh"
+        for primary, expected in (("live", ["live"]), ("expired", ["expired", "spent", "workflow"]),
+                                  ("", ["workflow"])):
+            calls.write_text("")
+            result = subprocess.run(["bash", str(pin), "runs-state", "1" * 40], cwd=ROOT,
+                                    env=dict(env, CMUX_TUI_TREE_READ_TOKEN=primary),
+                                    capture_output=True, text=True, timeout=15)
+            check(result.returncode == 0 and result.stdout.strip() == "none" and calls.read_text().splitlines() == expected,
+                  f"tree reads with primary {primary!r} must use {expected}: {result.stdout}{result.stderr}")
+
+
 if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    check_tree_read_pool()
     if failures:
         print("FAIL: nightly cmux-tui resolve\n  " + "\n  ".join(failures))
         sys.exit(1)

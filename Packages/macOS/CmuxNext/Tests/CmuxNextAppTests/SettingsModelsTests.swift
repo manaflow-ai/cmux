@@ -593,6 +593,64 @@ import Testing
     }
 
     @Test(arguments: [false, true])
+    func aDisabledPlanTurnsOnDuringCloudBrowserSignIn(cloud: Bool) async throws {
+        let daemon = Daemon()
+        daemon.savedPlanEnabled.withLock { $0 = false }
+        daemon.waits.withLock { $0 = ["done"] }
+        let models = make(daemon: daemon)
+        _ = await models.loadedState()
+        _ = try await models.run(["action": "connectChatGPT", "id": "chatgpt-1", "servesCloud": .bool(cloud)], context: click)
+        await models.chatgptTask?.value
+
+        let calls = daemon.calls.withLock { $0 }
+        let methods = calls.map(\.method)
+        if cloud {
+            let enabled = try #require(methods.firstIndex(of: AcpmuxHarnessMethod.accountSet.rawValue))
+            let began = try #require(methods.firstIndex(of: AcpmuxHarnessMethod.chatgptBegin.rawValue))
+            #expect(enabled < began)
+            #expect(calls[enabled].params == ["id": "chatgpt-1", "enabled": "true", "instance": "fixture-plan"])
+        } else {
+            #expect(!methods.contains(AcpmuxHarnessMethod.accountSet.rawValue))
+        }
+        #expect(calls.first(where: { $0.method == AcpmuxHarnessMethod.chatgptBegin.rawValue })?.params == ["id": "chatgpt-1"])
+        #expect(models.state["chatgpt"] == ["attempt": .null, "error": .null])
+    }
+
+    @Test func browserBeginRefusalPreservesItsTargetAndError() async throws {
+        let daemon = Daemon()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.chatgptBegin.rawValue] = .failure(
+                AcpmuxRPCError(code: -32602, name: "chatgpt.denied", message: "refused"))
+        }
+        let models = make(daemon: daemon)
+        _ = await models.loadedState()
+        let refusal = await #expect(throws: PageError.self) {
+            _ = try await models.run(["action": "connectChatGPT", "id": "chatgpt-1"], context: click)
+        }
+        #expect(refusal?.code == "cmux.models.chatgpt.denied")
+        #expect(models.state["chatgpt"] == ["attempt": .null, "error": "chatgpt.denied", "target": "chatgpt-1"])
+    }
+
+    @Test func browserWaitWrongAccountPreservesItsTargetAndAccounts() async throws {
+        let daemon = Daemon()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.chatgptWait.rawValue] = .success(
+                Data(#"{"status":"failed","error":"different_account","actual":"other@example.com","expected":"first@example.com"}"#.utf8))
+        }
+        let models = make(daemon: daemon)
+        _ = await models.loadedState()
+        _ = try await models.run(["action": "connectChatGPT", "id": "chatgpt-1"], context: click)
+        await models.chatgptTask?.value
+        #expect(models.state["chatgpt"] == [
+            "attempt": .null,
+            "error": "different_account",
+            "target": "chatgpt-1",
+            "actual": "other@example.com",
+            "expected": "first@example.com",
+        ])
+    }
+
+    @Test(arguments: [false, true])
     func reauthenticatingADisabledPlanKeepsItDisabled(cancel: Bool) async throws {
         let daemon = Daemon()
         daemon.signedInPlan.withLock { $0 = true }

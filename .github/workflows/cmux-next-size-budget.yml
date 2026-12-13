@@ -261,6 +261,9 @@ jobs:
             /release-notes/next/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
             /.gitmodules
+      # The rebuild below runs build-web-bundles.sh, whose wasm step runs cargo on the cmux-tui workspace.
+      - name: Add the cmux-tui workspace cargo loads
+        run: python3 scripts/cmux-next/sparse_cargo_paths.py --add
       # The base is a feat-cmux-next commit, so cmux-next-web-bundle-publish.yml has usually
       # published its bundles already (same key, same pinned toolchain): fetch, don't rebuild.
       - name: The base's published web bundles
@@ -315,6 +318,8 @@ jobs:
             /cmux-tui/rust-toolchain.toml
             /.node-version*
             /.gitmodules
+            scripts/ci/toolchain-r2.sh
+            scripts/cmux-next/bundle-size-pr.py
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
