@@ -1,0 +1,20 @@
+{
+  "id": "workspaces-minute-tick-only-while-shown",
+  "title": "The Workspaces list redraws its relative times on the minute only while it shows: in a tab that is not selected, or under a pushed workspace page, a minute tick rebuilds none of its rows and does not run the page's body (the first tick after launch included), and shown again it reads the clock at once",
+  "source": [
+    "aziz:conversation-late-frames"
+  ],
+  "kit": [
+    "CmuxMobileModelTests/SurfaceMinuteClockTests",
+    "CmuxMobileWorkspacesTests/WorkspacesMinuteTickTests",
+    "CmuxMobileWorkspacesTests/MacFolderPromptsTests"
+  ],
+  "ui": [],
+  "swift": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MinuteClock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/MacFolderBrowser.swift"
+  ]
+}

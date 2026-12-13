@@ -28,7 +28,8 @@ on:
 
 concurrency:
   group: pool-build-path-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 permissions:
   contents: read
@@ -73,14 +74,20 @@ jobs:
             echo "the change does not reach $ROOT: nothing to compile"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.reach.outputs.hit == 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install Linux build dependencies
         if: ${{ steps.reach.outputs.hit == 'true' }}
         run: |
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Set up pinned Rust
@@ -106,13 +113,6 @@ jobs:
           key: ${{ env.ROOT }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/crates/cmux-app-ffi/Cargo.lock', 'cmux-tui/crates/cmux-app-ffi/rust-toolchain.toml', '.cargo/config.toml') }}
           save-if: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "steps.reach.outputs.hit == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: cargo check --workspace --all-targets
         if: ${{ steps.reach.outputs.hit == 'true' }}
         working-directory: ${{ env.ROOT }}

@@ -3,6 +3,7 @@ import CmuxMobileDesign
 import CmuxMobileMarkdown
 import CmuxMobileModel
 import UIKit
+import os
 
 /// What a native transcript row is laid out for: its width, the text size and the
 /// person's code-wrap setting. A layout is kept until one of these changes.
@@ -141,6 +142,8 @@ struct ChatNativeLayout: @unchecked Sendable {
                                     height: 8 + size.height + 20)
         case .block(_, let block):
             return make(block.kind, expanded: expanded, width: width, styles: styles, wrapCode: environment.wrapCode)
+        case .steer where !ChatListEngine.moreNativeKinds:
+            return nil
         default:
             return ChatNativeWidgets(width: width, styles: styles).make(kind, id: id, expanded: expanded)
         }
@@ -569,6 +572,9 @@ final class ChatNativeLayouts {
         return entry.layout?.height
     }
 
+    /// The row's layout if it is made (never made here: `ChatRowLookup.pictureWindow`).
+    func made(_ id: String) -> ChatNativeLayout? { entries[id]?.layout }
+
     /// The row's layout, made here if missing (nil: SwiftUI, or no environment yet).
     @discardableResult
     func makeNow(_ row: ChatRow, revision: Int, expanded: Bool) -> ChatNativeLayout? {
@@ -608,6 +614,31 @@ final class ChatNativeLayouts {
         madeNow += fresh.count
     }
 
+    /// Lays one row out off the main thread and hands the layout to `done` without keeping it: the
+    /// streaming answer's last block, whose row shows the text it was last laid out with until
+    /// `install` makes this one the row's. False: no environment yet, nothing was started.
+    /// `draw` (`devswitch.chat.tailPicture` at `ahead`): its text is drawn there too, for the labels
+    /// that show pictures (`ChatRowPictures`), and handed over with it.
+    func makeAside(_ kind: ChatRow.Kind, id: String, expanded: Bool, draw: ChatRowPictures.Look? = nil,
+                   done: @escaping @MainActor (ChatNativeLayout?, ChatNativeEnvironment, [ChatTextPicture?]?) -> Void) -> Bool {
+        guard let environment else { return false }
+        Task {
+            let made = await Task.detached(priority: .userInitiated) { () -> (ChatNativeLayout?, [ChatTextPicture?]?) in
+                let layout = ChatNativeLayout.make(kind, id: id, expanded: expanded, environment: environment)
+                guard let draw, let layout else { return (layout, nil) }
+                return (layout, ChatRowPictures.draw(layout.pictureTexts, for: draw))
+            }.value
+            done(made.0, environment, made.1)
+        }
+        return true
+    }
+
+    /// A layout made aside (`makeAside`) becomes the row's, at the revision its text now has.
+    func install(_ id: String, revision: Int, expanded: Bool, layout: ChatNativeLayout?) {
+        entries[id] = Entry(revision: revision, expanded: expanded, layout: layout)
+        madeOffMain += 1
+    }
+
     /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).
     func prepare(_ jobs: [Job], urgent: Bool, ready: @escaping @MainActor ([String]) -> Void) {
         guard let environment else { return }
@@ -645,9 +676,84 @@ enum ChatSymbols {
     static func image(_ name: String, _ font: UIFont) -> UIImage? {
         let key = "\(name)|\(font.pointSize)|\(font.fontName)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
+        #if DEBUG
+        // The open bench: what a first lookup on the main thread costs it (the catalog lookup, and the
+        // glyph's document read that the size asks for next).
+        let timed = pthread_main_np() != 0 && MainActor.assumeIsolated { ChatOpenTrace.isOn }
+        let before = timed ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
+        let beforeWall = timed ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0
+        #endif
         guard let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(font: font)) else { return nil }
         cache.setObject(image, forKey: key)
+        ChatSymbolList.note(name, font)
+        #if DEBUG
+        if timed {
+            _ = image.size
+            let spent = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - before) / 1e6
+            let wall = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - beforeWall) / 1e6
+            MainActor.assumeIsolated { ChatOpenTrace.add("sym.missMain", cpu: spent, wall: wall) }
+        }
+        #endif
         return image
+    }
+}
+
+/// The symbols chat rows asked for, with their fonts, kept for the next launch: `ChatOpenWarmUp`
+/// looks them up off the main thread after launch, so the first rows a chat lays out on the main
+/// thread find them made. Kept only while the warm-up is on (`devswitch.chat.openWarm`).
+enum ChatSymbolList {
+    static let key = "cmuxMobile.chat.symbolList"
+    static let limit = 96
+
+    private struct State {
+        var seen: Set<String>?
+        var saving = false
+    }
+
+    private static let state = OSAllocatedUnfairLock(initialState: State())
+
+    private static func stored() -> Set<String> {
+        Set((UserDefaults.standard.stringArray(forKey: key) ?? []).prefix(limit))
+    }
+
+    /// A symbol made for the first time this launch. System fonts only: the entry holds the size
+    /// and weight the font is made from again, and its name to check it by.
+    static func note(_ name: String, _ font: UIFont) {
+        guard ChatOpenWarmUp.mode != .off else { return }
+        let traits = font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
+        let weight = (traits?[.weight] as? NSNumber)?.doubleValue ?? 0
+        let entry = "\(name)|\(Double(font.pointSize))|\(weight)|\(font.fontName)"
+        let save = state.withLock { state -> Bool in
+            var seen = state.seen ?? stored()
+            defer { state.seen = seen }
+            guard seen.count < limit, seen.insert(entry).inserted, !state.saving else { return false }
+            state.saving = true
+            return true
+        }
+        guard save else { return }
+        // One write for the burst of first lookups a chat's first rows make.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+            let list = state.withLock { state -> [String] in
+                state.saving = false
+                return (state.seen ?? []).sorted()
+            }
+            UserDefaults.standard.set(list, forKey: key)
+        }
+    }
+
+    /// Makes every kept symbol (and reads its size, which reads the glyph's document). Off the
+    /// main thread. Returns how many it made.
+    static func warm() -> Int {
+        var made = 0
+        for entry in stored().sorted() {
+            let parts = entry.split(separator: "|", omittingEmptySubsequences: false)
+            guard parts.count == 4, let size = Double(parts[1]), let weight = Double(parts[2]), size > 0 else { continue }
+            let font = UIFont.systemFont(ofSize: size, weight: UIFont.Weight(weight))
+            guard font.fontName == parts[3], let image = ChatSymbols.image(String(parts[0]), font) else { continue }
+            _ = image.size
+            made += 1
+        }
+        return made
     }
 }
 #endif
