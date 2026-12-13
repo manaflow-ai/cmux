@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
-# Runs the tests that read cmux-next.yml on this head, then reruns its reds with the base's workflows; prints reds this change causes.
+# workflow-alias-reds.sh BASE_SHA [TEST_FILE...]: the reds an aliasing change to .github/workflows/cmux-next.yml causes.
+# Runs the same test set twice, once on this head and once with BASE_SHA's cmux-next.yml, and prints the reds only the
+# head has. Both runs are the same full set, so test-order effects show on both sides. Default set: every test that
+# names cmux-next.yml.
+# Run: cmux-ci test --route fleet -- "set -o pipefail; bash scripts/measure/workflow-alias-reds.sh BASE_SHA"
 set -o pipefail
+base="${1:?usage: workflow-alias-reds.sh BASE_SHA [TEST_FILE...]}"; shift
 V=$(mktemp -d)/v
 "$(python3 -c 'import os, sys; print(os.path.realpath(sys.executable))')" -m venv "$V" && "$V/bin/pip" install -q pytest pyyaml pytest-xdist || exit 3
-T=$(grep -l -E "cmux-next\.yml|repeated_scalars|workflow_file_size" tests/test_*.py | grep -v -E "test_check_ghostty_zig_workflows|test_nightly_next_supersede")
-"$V/bin/python" -m pytest -q -n 8 -p no:cacheprovider -rf $T > /tmp/head.out 2>&1
-grep -E "^FAILED " /tmp/head.out | sed 's/^FAILED //; s/ - .*//' | sort -u > /tmp/head.fail
-echo "head reds: $(wc -l < /tmp/head.fail)"
-git checkout -q "${1:?usage: workflow-alias-reds.sh BASE_SHA}" -- .github/workflows/cmux-next.yml
-"$V/bin/python" -m pytest -q -n 8 -p no:cacheprovider -rf $(cat /tmp/head.fail) > /tmp/base.out 2>&1
-grep -E "^FAILED " /tmp/base.out | sed 's/^FAILED //; s/ - .*//' | sort -u > /tmp/base.fail
-git checkout -q HEAD -- .github/workflows/cmux-next.yml
-comm -23 /tmp/head.fail /tmp/base.fail > /tmp/ours.fail
-echo "reds this change causes: $(wc -l < /tmp/ours.fail)"
-cat /tmp/ours.fail
-for t in $(cat /tmp/ours.fail); do grep -A25 "_ ${t##*::} _" /tmp/head.out | grep -E "^E " | head -3; done
-test ! -s /tmp/ours.fail
+if [ $# -gt 0 ]; then T="$*"; else
+  T=$(grep -l -E "cmux-next\.yml|repeated_scalars|workflow_file_size" tests/test_*.py | grep -v -E "test_check_ghostty_zig_workflows|test_nightly_next_supersede")
+fi
+run() { "$V/bin/python" -m pytest -q -n 8 -p no:cacheprovider -rf $T > "$1.out" 2>&1; grep -E "^FAILED " "$1.out" | sed 's/^FAILED //; s/ - .*//' | sort -u > "$1.fail"; }
+W=$(mktemp -d)
+run "$W/head"
+echo "head reds: $(wc -l < "$W/head.fail")"
+cp .github/workflows/cmux-next.yml "$W/head.yml"
+git show "$base:.github/workflows/cmux-next.yml" > .github/workflows/cmux-next.yml
+run "$W/base"
+cp "$W/head.yml" .github/workflows/cmux-next.yml
+echo "base reds: $(wc -l < "$W/base.fail")"
+comm -23 "$W/head.fail" "$W/base.fail" > "$W/ours.fail"
+echo "reds this change causes: $(wc -l < "$W/ours.fail")"
+cat "$W/ours.fail"
+grep -E "^E " "$W/head.out" | sort | uniq -c | sort -rn | head -10
+test ! -s "$W/ours.fail"
