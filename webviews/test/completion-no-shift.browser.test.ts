@@ -38,127 +38,127 @@ import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
-const PAGE = "/__completion-no-shift.html";
-const HARNESS = "/__completion-no-shift.harness.js";
+await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
+  const PAGE = "/__completion-no-shift.html";
+  const HARNESS = "/__completion-no-shift.harness.js";
 
-/// The pane's transcript as App.tsx draws it for a chat at a detail level. Plain JS (no JSX), so Vite
-/// serves it from memory with no React transform. `window.__completion.show(rows, working, sync)`.
-const HARNESS_SOURCE = `
-import { createElement as h } from "react";
-import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
-import { VirtualTranscript } from "/src/agent-session/acpmux/App.tsx";
-import { turnViewFrom } from "/src/agent-session/acpmux/conversation/turns.ts";
-import { viewFolds, NO_FOLD_TOGGLES } from "/src/agent-session/acpmux/conversation/viewFolds.ts";
-import { shapeThoughts, withTurnEndKept } from "/src/agent-session/acpmux/conversation/thoughts.ts";
-import { TurnEndKeep, withoutTurnEndHidden } from "/src/agent-session/acpmux/conversation/turnEndKeep.ts";
-import { foldsToHold, withHeldFolds } from "/src/agent-session/acpmux/conversation/turnEndHold.ts";
-const turnEndKeep = new TurnEndKeep();
-let lastShown;
-import { showsThoughts, transcriptViewOfDetail } from "/src/agent-session/acpmux/chatDetail.ts";
-import { setChatDetail } from "/src/agent-session/acpmux/conversation/chatDetailChoice.ts";
-import "/src/pages/shared/desktop.css";
-import "/src/ui/popupSurface.css";
-import "/src/agent-session/shared/styles.css";
-import "/src/agent-session/acpmux/styles.css";
-import "katex/dist/katex.min.css";
-import "/src/agent-session/acpmux/conversation/conversation.css";
-import "/src/agent-session/acpmux/chips/chips.css";
-import "/src/agent-session/acpmux/previewCard/previewCard.css";
-import "/src/agent-session/acpmux/changes/changes.css";
-import "/src/agent-session/acpmux/turnChanges/turnChanges.css";
-import "/src/agent-session/acpmux/summary/summary.css";
-import "/src/agent-session/acpmux/subagents/subagents.css";
-import "/src/agent-session/acpmux/composerControls.css";
-import "/src/agent-session/acpmux/composerStates.css";
-import "/src/agent-session/acpmux/bottomStack.css";
-import "/src/agent-session/acpmux/markdownField.css";
+  /// The pane's transcript as App.tsx draws it for a chat at a detail level. Plain JS (no JSX), so Vite
+  /// serves it from memory with no React transform. `window.__completion.show(rows, working, sync)`.
+  const HARNESS_SOURCE = `
+  import { createElement as h } from "react";
+  import { flushSync } from "react-dom";
+  import { createRoot } from "react-dom/client";
+  import { VirtualTranscript } from "/src/agent-session/acpmux/App.tsx";
+  import { turnViewFrom } from "/src/agent-session/acpmux/conversation/turns.ts";
+  import { viewFolds, NO_FOLD_TOGGLES } from "/src/agent-session/acpmux/conversation/viewFolds.ts";
+  import { shapeThoughts, withTurnEndKept } from "/src/agent-session/acpmux/conversation/thoughts.ts";
+  import { TurnEndKeep, withoutTurnEndHidden } from "/src/agent-session/acpmux/conversation/turnEndKeep.ts";
+  import { foldsToHold, withHeldFolds } from "/src/agent-session/acpmux/conversation/turnEndHold.ts";
+  const turnEndKeep = new TurnEndKeep();
+  let lastShown;
+  import { showsThoughts, transcriptViewOfDetail } from "/src/agent-session/acpmux/chatDetail.ts";
+  import { setChatDetail } from "/src/agent-session/acpmux/conversation/chatDetailChoice.ts";
+  import "/src/pages/shared/desktop.css";
+  import "/src/ui/popupSurface.css";
+  import "/src/agent-session/shared/styles.css";
+  import "/src/agent-session/acpmux/styles.css";
+  import "katex/dist/katex.min.css";
+  import "/src/agent-session/acpmux/conversation/conversation.css";
+  import "/src/agent-session/acpmux/chips/chips.css";
+  import "/src/agent-session/acpmux/previewCard/previewCard.css";
+  import "/src/agent-session/acpmux/changes/changes.css";
+  import "/src/agent-session/acpmux/turnChanges/turnChanges.css";
+  import "/src/agent-session/acpmux/summary/summary.css";
+  import "/src/agent-session/acpmux/subagents/subagents.css";
+  import "/src/agent-session/acpmux/composerControls.css";
+  import "/src/agent-session/acpmux/composerStates.css";
+  import "/src/agent-session/acpmux/bottomStack.css";
+  import "/src/agent-session/acpmux/markdownField.css";
 
-const SESSION = "session-1";
-const root = document.getElementById("root");
-document.documentElement.style.height = document.body.style.height = "100%";
-document.body.style.margin = "0";
-Object.assign(root.style, { height: "100%", display: "flex", flexDirection: "column" });
-const view = createRoot(root);
-const expanded = new Set();
-let detail = "normal";
-let folds = viewFolds(transcriptViewOfDetail(detail), expanded, NO_FOLD_TOGGLES);
-window.__completion = {
-  detail(level) {
-    detail = level;
-    setChatDetail(SESSION, level);
-    folds = viewFolds(transcriptViewOfDetail(level), expanded, NO_FOLD_TOGGLES);
-  },
-  show(rows, working, sync) {
-    // As App.tsx shapes them: what the turn end would take off screen stays, and the work rows the
-    // live turn never drew stay undrawn (turnEndKeep.ts), read from the rows on screen now.
-    const onScreen = [...document.querySelectorAll(".acpmux-row[data-row-id]")]
-      .filter((node) => {
-        const box = node.getBoundingClientRect();
-        return box.bottom > 0 && box.top < window.innerHeight && box.height > 0;
-      })
-      .map((node) => node.getAttribute("data-row-id"));
-    const kept = turnEndKeep.keptFor(SESSION, working, rows, onScreen.length > 0 ? onScreen : undefined);
-    const shaped = shapeThoughts(
-      withTurnEndKept(withoutTurnEndHidden(rows, turnEndKeep.hidden), kept),
-      working,
-      showsThoughts(detail),
-    );
-    // The folds the end holds join the pane's, as useTurnActions heldOpen does.
-    let shown = turnViewFrom(shaped, withHeldFolds(folds, turnEndKeep.folds), { working });
-    // The pass that saw the turn end holds each fold it would close over rows on screen, as
-    // pane/useTurnActions.ts does for a reader at the latest row (VirtualTranscript \`onScreenNow\`).
-    if (turnEndKeep.takeEnded()) {
-      const screen = [...document.querySelectorAll(".acpmux-row[data-row-id]")]
+  const SESSION = "session-1";
+  const root = document.getElementById("root");
+  document.documentElement.style.height = document.body.style.height = "100%";
+  document.body.style.margin = "0";
+  Object.assign(root.style, { height: "100%", display: "flex", flexDirection: "column" });
+  const view = createRoot(root);
+  const expanded = new Set();
+  let detail = "normal";
+  let folds = viewFolds(transcriptViewOfDetail(detail), expanded, NO_FOLD_TOGGLES);
+  window.__completion = {
+    detail(level) {
+      detail = level;
+      setChatDetail(SESSION, level);
+      folds = viewFolds(transcriptViewOfDetail(level), expanded, NO_FOLD_TOGGLES);
+    },
+    show(rows, working, sync) {
+      // As App.tsx shapes them: what the turn end would take off screen stays, and the work rows the
+      // live turn never drew stay undrawn (turnEndKeep.ts), read from the rows on screen now.
+      const onScreen = [...document.querySelectorAll(".acpmux-row[data-row-id]")]
         .filter((node) => {
           const box = node.getBoundingClientRect();
           return box.bottom > 0 && box.top < window.innerHeight && box.height > 0;
         })
         .map((node) => node.getAttribute("data-row-id"));
-      const worked = new Set();
-      const held = foldsToHold(shaped, shown.rows, lastShown?.rows, shown.reusedRows, screen, folds, worked);
-      if (held.length > 0 || worked.size > 0) {
-        const drawn = new Set(shown.rows.map((each) => each.id));
-        turnEndKeep.hold([...held, ...worked], screen.filter((id) => !drawn.has(id)));
-        shown = turnViewFrom(shaped, withHeldFolds(folds, turnEndKeep.folds), { working });
-      }
-    }
-    lastShown = shown;
-    const element = h(VirtualTranscript, {
-      rows: shown.rows,
-      sessionId: SESSION,
-      working,
-      expanded: folds,
-      onToggleActivity: () => {},
-      sends: 0,
-      canLoadOlder: false,
-      onLoadOlder: () => new Promise(() => {}),
-    });
-    if (sync) flushSync(() => view.render(element));
-    else view.render(element);
-  },
-};
-`;
-
-const harnessPlugin = (): Plugin => ({
-  name: "completion-no-shift-harness",
-  resolveId: (id) => (id === HARNESS ? HARNESS : undefined),
-  load: (id) => (id === HARNESS ? HARNESS_SOURCE : undefined),
-  configureServer(server) {
-    server.middlewares.use(async (request, response, next) => {
-      if (request.url?.split("?")[0] !== PAGE) return next();
-      const html = await server.transformIndexHtml(
-        PAGE,
-        `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>completion no shift</title></head>` +
-          `<body><div id="root"></div><script type="module" src="${HARNESS}"></script></body></html>`,
+      const kept = turnEndKeep.keptFor(SESSION, working, rows, onScreen.length > 0 ? onScreen : undefined);
+      const shaped = shapeThoughts(
+        withTurnEndKept(withoutTurnEndHidden(rows, turnEndKeep.hidden), kept),
+        working,
+        showsThoughts(detail),
       );
-      response.setHeader("Content-Type", "text/html");
-      response.end(html);
-    });
-  },
-});
+      // The folds the end holds join the pane's, as useTurnActions heldOpen does.
+      let shown = turnViewFrom(shaped, withHeldFolds(folds, turnEndKeep.folds), { working });
+      // The pass that saw the turn end holds each fold it would close over rows on screen, as
+      // pane/useTurnActions.ts does for a reader at the latest row (VirtualTranscript \`onScreenNow\`).
+      if (turnEndKeep.takeEnded()) {
+        const screen = [...document.querySelectorAll(".acpmux-row[data-row-id]")]
+          .filter((node) => {
+            const box = node.getBoundingClientRect();
+            return box.bottom > 0 && box.top < window.innerHeight && box.height > 0;
+          })
+          .map((node) => node.getAttribute("data-row-id"));
+        const worked = new Set();
+        const held = foldsToHold(shaped, shown.rows, lastShown?.rows, shown.reusedRows, screen, folds, worked);
+        if (held.length > 0 || worked.size > 0) {
+          const drawn = new Set(shown.rows.map((each) => each.id));
+          turnEndKeep.hold([...held, ...worked], screen.filter((id) => !drawn.has(id)));
+          shown = turnViewFrom(shaped, withHeldFolds(folds, turnEndKeep.folds), { working });
+        }
+      }
+      lastShown = shown;
+      const element = h(VirtualTranscript, {
+        rows: shown.rows,
+        sessionId: SESSION,
+        working,
+        expanded: folds,
+        onToggleActivity: () => {},
+        sends: 0,
+        canLoadOlder: false,
+        onLoadOlder: () => new Promise(() => {}),
+      });
+      if (sync) flushSync(() => view.render(element));
+      else view.render(element);
+    },
+  };
+  `;
 
-await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
+  const harnessPlugin = (): Plugin => ({
+    name: "completion-no-shift-harness",
+    resolveId: (id) => (id === HARNESS ? HARNESS : undefined),
+    load: (id) => (id === HARNESS ? HARNESS_SOURCE : undefined),
+    configureServer(server) {
+      server.middlewares.use(async (request, response, next) => {
+        if (request.url?.split("?")[0] !== PAGE) return next();
+        const html = await server.transformIndexHtml(
+          PAGE,
+          `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>completion no shift</title></head>` +
+            `<body><div id="root"></div><script type="module" src="${HARNESS}"></script></body></html>`,
+        );
+        response.setHeader("Content-Type", "text/html");
+        response.end(html);
+      });
+    },
+  });
+
   setDefaultTimeout(120_000);
   const engines: [string, BrowserType][] = [];
   for (const engine of [

@@ -95,7 +95,19 @@ class CloudFirstSendTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.check_first_send(Path(tmp).resolve(), "cloud-start-timing")
 
-    def check_first_send(self, folder, mode):
+    def test_folder_selection_requires_a_complete_cloud_composer_before_send(self):
+        for case, status, reason in [
+            ("wrong parent", 1, "folder=False"),
+            ("unrelated path", 1, "folder=False"),
+            ("changed computer", 1, "cloud=False"),
+            ("picker open", 1, "picker_open=True"),
+            ("partial", 3, "incomplete"),
+            ("empty", 3, "incomplete"),
+        ]:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                self.check_first_send(Path(tmp).resolve(), "cloud-start-timing", case, status, reason)
+
+    def check_first_send(self, folder, mode, case=None, status=0, reason=None):
         reconnect = mode == "first-send-reconnect"
         app = folder / "copy.app"
         daemon = app / "Contents/Resources/bin/acpmux"
@@ -129,8 +141,25 @@ class CloudFirstSendTest(unittest.TestCase):
                         element(5, "AXRow", f"Use {folder / dirname}")]
             rows = [element(1, "AXButton", "Computer: " + ("Cloud" if state["cloud"] else "This Mac")),
                     element(2, "AXButton", "Folder"), element(6, "AXTextArea", "Type a question")]
-            if state["folder"]:
+            rows[0]["description"] = "private account"
+            if state["folder"] and reconnect:
                 rows.append(element(7, "AXStaticText", dirname))
+            elif state["folder"]:
+                rows[1]["help"] = str(folder / dirname)
+                if case == "wrong parent":
+                    rows[1]["help"] = str(folder / "other" / dirname)
+                elif case == "unrelated path":
+                    rows.append(element(7, "AXStaticText", rows[1].pop("help")))
+                elif case == "changed computer":
+                    rows[0]["label"] = "Computer: This Mac"
+                    rows.append(element(7, "AXStaticText", "Computer: Cloud"))
+                elif case == "picker open":
+                    rows.append(element(4, "AXComboBox", "Search folders or type a path"))
+                elif case == "partial":
+                    rb.LAST_READ["truncated"] = [7]
+                elif case == "empty":
+                    rb.LAST_READ["errors"] = ["private account"]
+                    return []
             if state["page"] == "reply":
                 rows.append(element(8, "AXStaticText", expected))
             return rows
@@ -221,6 +250,7 @@ class CloudFirstSendTest(unittest.TestCase):
             patch.object(rb.importlib.util, "spec_from_file_location", side_effect=lambda name, _path: specs[name]),
             patch.object(rb.importlib.util, "module_from_spec", return_value=SimpleNamespace()),
             patch.object(rb, "nodes", side_effect=nodes),
+            patch.dict(rb.LAST_READ, clear=True),
             patch.object(rb, "window_id", return_value=7),
             patch.object(rb, "process_executable", side_effect=executable),
             patch.object(rb.os, "kill", side_effect=kill),
@@ -230,13 +260,30 @@ class CloudFirstSendTest(unittest.TestCase):
             patch.object(rb.lkr, "wait_for", side_effect=lambda fn, *_a, **_kw: fn()),
             patch.object(rb.time, "sleep"),
         ):
-            self.assertEqual(rb.run(args), 0)
+            self.assertEqual(rb.run(args), status)
 
+        receipt = json.loads((folder / "result.json").read_text())
+        if reason:
+            self.assertEqual(actions, ["New Tab", "pick folder", "close driver"])
+            self.assertIsNone(state["prompt"])
+            failure = receipt["rig_error" if status == 3 else "product_failure"]
+            self.assertIn(reason, failure)
+            self.assertNotIn(str(folder), failure)
+            self.assertNotIn("private account", failure)
+            shown = receipt["steps"][-1].get("folder_shown")
+            # A folder miss names what the Folder button and the composer's rows showed instead, the run's paths
+            # replaced by placeholders, so the next red says whether the pick was lost or drawn differently.
+            if case == "wrong parent":
+                self.assertEqual(shown, [["Folder", "<seed>/other/<target-name>"]])
+            elif case == "unrelated path":
+                self.assertEqual(shown, [["Folder"], ["<target>"]])
+            self.assertNotIn(str(folder), json.dumps(receipt))
+            self.assertNotIn("private account", json.dumps(receipt))
+            return
         expected_actions = ["New Tab", "pick folder", "Send", "delete proof chat", "close driver"]
         if reconnect:
             expected_actions.insert(2, "daemon exit")
         self.assertEqual(actions, expected_actions)
-        receipt = json.loads((folder / "result.json").read_text())
         self.assertTrue(receipt["signed_in"])
         self.assertEqual(receipt["expected_source"], source)
         proof = receipt["steps"][-1]
@@ -247,6 +294,8 @@ class CloudFirstSendTest(unittest.TestCase):
             self.assertTrue(proof["folder_before_disconnect"])
             self.assertTrue(proof["folder_readback"])
         else:
+            self.assertEqual(proof["initial_run_picker"], "Computer: This Mac")
+            self.assertNotIn("private account", str(receipt))
             for field in ("setup_s", "new_tab_s", "runs_on_s", "reply_s", "new_tab_to_reply_s",
                           "cloud_selection_to_send_s"):
                 self.assertGreaterEqual(proof[field], 0)
@@ -259,6 +308,58 @@ class CloudFirstSendTest(unittest.TestCase):
 
 
 class ReadTest(unittest.TestCase):
+    def test_refused_action_stops_without_exposing_the_driver_payload(self):
+        def refused(tool, args):
+            return {"status": "refused", "refusal": {"message": "private account"}}
+
+        with patch.object(rb, "CUA_DRIVER", SimpleNamespace(call=refused)):
+            with self.assertRaises(rb.RigFailure) as failure:
+                rb.press(1, {"_window": 7, "element_index": 1})
+        self.assertIn("refused click", str(failure.exception))
+        self.assertNotIn("private account", str(failure.exception))
+
+    def test_unindexed_structured_row_keeps_the_markdown_click_target(self):
+        fake = FakeCua({"elements": [{"role": "AXRow", "label": "Cloud"}],
+                        "tree_markdown": '- [4] AXRow "Cloud"', "snapshot_id": "latest"})
+        with patch.object(rb, "CUA_DRIVER", SimpleNamespace(call=fake)), \
+                patch.object(rb.lkr, "wait_for", lambda fn, *args, **kwargs: fn()):
+            rb.click_control(1, 7, "Cloud")
+        self.assertEqual(fake.calls[-1], ("click", {"pid": 1, "window_id": 7, "element_token": "latest:4"}))
+
+    def test_markdown_value_and_description_keep_their_own_click_target(self):
+        for row in ('- [4] AXRow "Location" = "Cloud"', '- [4] AXRow (Cloud)'):
+            fake = FakeCua({"elements_complete": False, "truncated": False, "snapshot_id": "current",
+                            "tree_markdown": '- [3] AXRow "AutoCloud"\n' + row})
+            with self.subTest(row=row), patch.object(rb, "CUA_DRIVER", SimpleNamespace(call=fake)), \
+                    patch.object(rb.lkr, "wait_for", lambda fn, *args, **kwargs: fn()):
+                rb.click_control(1, 7, "Cloud")
+                self.assertEqual(fake.calls[-1], ("click", {"pid": 1, "window_id": 7, "element_token": "current:4"}))
+
+    def test_missing_control_uses_the_walk_not_the_structured_element_subset(self):
+        for metadata, error in [({"truncated": False, "nodes_pending": 0}, rb.ProductFailure),
+                                ({"truncated": True}, rb.RigFailure), ({"nodes_pending": 2}, rb.RigFailure),
+                                ({"tree_markdown": ""}, rb.RigFailure)]:
+            fake = FakeCua({"elements_complete": False, "elements": [{"role": "AXButton", "label": "This Mac"}],
+                            "tree_markdown": '- [1] AXButton "This Mac"\n- AXStaticText "private account"', **metadata})
+            with self.subTest(metadata=metadata), patch.object(rb, "CUA_DRIVER", SimpleNamespace(call=fake)), \
+                    patch.object(rb.lkr, "wait_for", lambda fn, *args, **kwargs: fn()):
+                with self.assertRaises(error) as failure:
+                    rb.click_control(1, 7, "Cloud")
+                self.assertNotIn("private account", str(failure.exception))
+                self.assertEqual([tool for tool, _ in fake.calls], ["get_window_state"])
+
+    def test_missing_control_requires_a_complete_read_and_no_visible_match(self):
+        for label, cut, error in [("Cloud", False, rb.RigFailure), ("This Mac", True, rb.RigFailure),
+                                  ("This Mac", False, rb.ProductFailure)]:
+            fake = FakeCua({"elements": [{"role": "AXRow", "label": label},
+                                         {"role": "AXStaticText", "label": "private account"}], "truncated": cut})
+            with self.subTest(label=label, cut=cut), patch.object(rb, "CUA_DRIVER", SimpleNamespace(call=fake)), \
+                    patch.object(rb.lkr, "wait_for", lambda fn, *args, **kwargs: fn()):
+                with self.assertRaises(error) as failure:
+                    rb.click_control(1, 7, "Cloud")
+                self.assertNotIn("private account", str(failure.exception))
+                self.assertEqual([tool for tool, _ in fake.calls], ["get_window_state"])
+
     def read(self, state):
         fake = FakeCua(state)
         old, rb.lkr.cua = rb.lkr.cua, fake
@@ -461,6 +562,16 @@ class ReadTest(unittest.TestCase):
         self.assertIn('CMUX_NEXT_ACCESSIBILITY=1 "$side" launch', script)
         side = (ROOT / "scripts/cmux-next/side-instance.sh").read_text()
         self.assertIn("--env CMUX_NEXT_ACCESSIBILITY=1", side)
+
+    def test_the_copy_and_cli_share_an_isolated_state_root(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn('CMUX_NEXT_STATE_ROOT="$CMUX_SIDE_ROOT/state"', script)
+        self.assertIn('mkdir -m 700 "$CMUX_NEXT_STATE_ROOT"', script)
+        self.assertIn('--bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT"', script)
+
+    def test_the_copy_bundles_the_cloud_release_flag(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn("--bundle-env CMUX_FEATURE_FLAGS=cloud-environments-release=true", script)
 
     def test_sentinel_only_models_stop_the_rig_before_the_ui_flow(self):
         script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()

@@ -82,6 +82,13 @@ DEFAULT_DURATION_S = 300.0
 PATHS_WEIGHT = 0.35      # a workflow with a `paths:` filter starts on this share of pushes (same for base and head)
 # Labels a listed runner never carries but a vendor or GitHub fleet serves on demand.
 ELASTIC = re.compile(r"^(ubuntu-|windows-|macos-|blacksmith-|nscloud-|namespace-|depot-|warp-|buildjet-)", re.I)
+# OWNED_JIT_ELASTIC (2026-12-13): owned_elastic_runners registers one JIT runner per queued job (HOST-el-<8 hex>) and
+# deletes it after, so the census holds only the few alive at that second. Replayed as fixed servers, a label only JIT
+# runners carry looked like one runner: cmux-need-secret-deploy read "1 online runner, p95 wait 25594 s" in NOW's
+# routing-drift while its real jobs (image roll 49066811921, 04:29Z) started within a minute. A label set whose every
+# listed carrier is a JIT runner scales on demand like a vendor pool, after the elastic tick and registration.
+OWNED_JIT = re.compile(r"-el-[0-9a-f]{8}$")
+OWNED_JIT_START_S = 60.0  # owned_elastic_runners' 10 s tick plus a JIT registration and listener start
 GENERIC = {"self-hosted", "linux", "x64", "arm64", "macos", "windows"}
 
 
@@ -402,6 +409,7 @@ def replay(jobs: list[Job], runners: list[dict], durations: Mapping[str, float],
                 busy0[r["labels"]] += 1
     sig_list = list(sigs)
     free = {s: sigs[s] for s in sig_list}
+    jit_only = {key for key in {j.labels for j in jobs} if _owned_jit(key, runners)}
     sets: dict[tuple, list[int]] = {}
     for j in jobs:
         if j.labels not in sets:
@@ -447,6 +455,11 @@ def replay(jobs: list[Job], runners: list[dict], durations: Mapping[str, float],
                 # a vendor or hosted pool scales on demand: it starts after its boot delay, holds no listed runner
                 stats[j.labels]["jobs"] += 1
                 stats[j.labels]["waits"].append(ELASTIC_BOOT_S)
+                continue
+            if j.labels in jit_only:
+                # OWNED_JIT_ELASTIC: one JIT runner per queued job, so no listed runner bounds it
+                stats[j.labels]["jobs"] += 1
+                stats[j.labels]["waits"].append(OWNED_JIT_START_S)
                 continue
             if not sets.get(j.labels):
                 stats[j.labels]["jobs"] += 1
@@ -503,6 +516,13 @@ def replay(jobs: list[Job], runners: list[dict], durations: Mapping[str, float],
 def _elastic(labels: tuple[str, ...]) -> bool:
     """A label set a vendor or GitHub-hosted pool serves: any of its labels names one (blacksmith-*, ubuntu-*, ...)."""
     return any(ELASTIC.match(l) for l in labels)
+
+
+def _owned_jit(labels: tuple[str, ...], runners: list[dict]) -> bool:
+    """OWNED_JIT_ELASTIC: at least one listed runner carries LABELS, and every one that does is a per-job JIT runner."""
+    want = {l for l in labels if not l.startswith("group:")}
+    carriers = [r for r in runners if want <= r["labels"]]
+    return bool(carriers) and all(OWNED_JIT.search(str(r.get("name") or "")) for r in carriers)
 
 
 def _guess(j: Job) -> float:
