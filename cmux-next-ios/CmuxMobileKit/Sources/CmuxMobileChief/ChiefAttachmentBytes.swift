@@ -53,7 +53,9 @@ public final class ChiefAttachmentBytes: @unchecked Sendable {
         }
         if let held { return held }
         // Checked against its hash when it was kept; mapped, so a large picture costs no read here.
-        return nil
+        guard let scope, let data = files?.data(scope: scope, hash: hash) else { return nil }
+        hold(data, hash: hash)
+        return data
     }
 
     /// Keeps `data` when `hash` is its SHA-256 and it fits; anything else is not kept. With a
@@ -61,6 +63,8 @@ public final class ChiefAttachmentBytes: @unchecked Sendable {
     public func keep(_ data: Data, hash: String, scope: String? = nil) {
         guard !data.isEmpty, Self.sha256(data) == hash.lowercased() else { return }
         hold(data, hash: hash)
+        guard let scope, let files, !files.holds(scope: scope, hash: hash) else { return }
+        files.keep(data, scope: scope, hash: hash)
     }
 
     /// Keeps bytes known to be `hash`'s for this run, when they fit.

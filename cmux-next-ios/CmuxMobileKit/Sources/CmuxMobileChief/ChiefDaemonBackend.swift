@@ -344,6 +344,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             // its own picture back from the Mac.
             if video == nil {
                 attachmentBytes[hash] = data
+                keptBytes.keep(data, hash: hash, scope: keptScope)
             }
             var part: [String: Any] = [
                 "type": "attachment", "hash": hash, "name": name, "mime_type": mimeType, "byte_count": data.count,
@@ -361,6 +362,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             }
             if let posterHash = ChiefWire.posterHash(part), let poster, posterHash == poster.hash {
                 attachmentBytes[posterHash] = poster.data
+                keptBytes.keep(poster.data, hash: posterHash, scope: keptScope)
             }
             let attachment = wire.attachment(part, bytes: data, poster: ChiefWire.posterHash(part).flatMap { attachmentBytes[$0] }) ?? ConversationAttachment(
                 id: "att:\(hash)", kind: .file, width: 0, height: 0, url: nil, localData: data, file: file
