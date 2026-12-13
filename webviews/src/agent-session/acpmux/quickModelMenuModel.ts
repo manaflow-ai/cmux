@@ -406,8 +406,7 @@ export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | unde
       !route.setUp &&
       (!route.unavailable || route.launch) &&
       !isInternalTransportRoute(route),
-      !route.logIn &&
-      !(hasWorkingAntigravity && route.id === "gemini"),
+    !route.logIn && !(hasWorkingAntigravity && route.id === "gemini"),
   );
   const hasSr2 = (owner ? isSr2Route(owner) : false) || candidates.some(isSr2Route);
   if (!hasSr2) return [];
