@@ -47,7 +47,57 @@ def missing_lay_paths(workflows: dict[str, dict]) -> list[str]:
     return bad
 
 
+def ungated_lays(workflows: dict[str, dict]) -> list[str]:
+    """LAY_NEEDS_A_CHECKOUT (2026-12-13): a lay step after checkouts that are ALL gated runs with no action on disk
+    when none of them ran, unless it carries the gate too. cmux-tui-artifacts' tree-owner-wait checked out only for an
+    owner (owner_run_id != ''), laid always, and failed "Can't find 'action.yml'" with no owner (run 49117885839)."""
+    bad = []
+    for wf, doc in sorted(workflows.items()):
+        for name, job in ((doc or {}).get("jobs") or {}).items():
+            steps = [s for s in (job or {}).get("steps") or [] if isinstance(s, dict)]
+            checkouts = []
+            for step in steps:
+                uses = str(step.get("uses", ""))
+                if uses == "./" + LAY:
+                    gates = [str(c.get("if") or "") for c in checkouts]
+                    if checkouts and all(gates):
+                        shared = [g for g in _conjuncts(gates[0]) if all(g in _conjuncts(o) for o in gates[1:])]
+                        own = _conjuncts(str(step.get("if") or ""))
+                        if shared and not any(g in own for g in shared):
+                            bad.append(f"{wf}: {name}: step {step.get('name') or uses}")
+                    break
+                if uses == "./.github/actions/mirror-checkout" or uses.startswith("actions/checkout@"):
+                    checkouts.append(step)
+    return bad
+
+
+def _conjuncts(expr: str) -> list[str]:
+    """The terms of an `a && (b)` gate, outer parentheses stripped (only the shape these gates use)."""
+    expr = expr.strip()
+    if expr.startswith("${{") and expr.endswith("}}"):
+        expr = expr[3:-2].strip()
+    return [t.strip().strip("()").strip() for t in expr.split("&&") if t.strip()]
+
+
 class CiInfraLayCheckoutSparse(unittest.TestCase):
+    def test_a_lay_after_gated_checkouts_carries_their_gate(self) -> None:
+        workflows = {p.name: yaml.load(p.read_text(), Loader=yaml.BaseLoader)
+                     for p in sorted((ROOT / ".github/workflows").glob("*.yml"))}
+        self.assertEqual(ungated_lays(workflows), [])
+        gate = "needs.p.outputs.owner_run_id != ''"
+        job = {"steps": [
+            {"uses": "./.github/actions/mirror-checkout", "if": f"steps.m.outputs.ready == 'true' && ({gate})"},
+            {"uses": "actions/checkout@abc", "if": f"steps.m.outputs.served != 'true' && ({gate})"},
+            {"uses": "./" + LAY},
+        ]}
+        self.assertEqual(len(ungated_lays({"w.yml": {"jobs": {"j": job}}})), 1)
+        job["steps"][2]["if"] = gate
+        self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": job}}}), [])
+        del job["steps"][1]["if"]  # an ungated fallback checkout always runs
+        del job["steps"][2]["if"]
+        self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": job}}}), [])
+
+
     def test_every_sparse_checkout_before_the_lay_carries_the_action(self) -> None:
         workflows = {p.name: yaml.load(p.read_text(), Loader=yaml.BaseLoader)
                      for p in sorted((ROOT / ".github/workflows").glob("*.yml"))}
