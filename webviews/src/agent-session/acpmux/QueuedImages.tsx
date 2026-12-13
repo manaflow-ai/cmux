@@ -33,6 +33,7 @@ import { dataUrl } from "./conversation/imageViewerModel";
 import { postNative } from "./native";
 import { readLinkedImage } from "./chips/host";
 import { sentImageEntry } from "./conversation/imageEntries";
+import { Tooltip } from "../../ui/Tooltip";
 
 /// How many times a failed read is tried again, and the first wait (it doubles each time).
 export const READ_RETRIES = 4;
@@ -160,15 +161,12 @@ function QueuedFileChip({ file }: { file: QueuedFileAttachment }) {
       <FileDoc size={12} />
     );
   return (
-    <span
-      className="acpmux-queued-file"
-      data-attachment-kind={file.kind}
-      /* tooltip-allow: chip filename may truncate; full path or name is secondary detail */
-      title={file.path ?? file.name}
-    >
-      {icon}
-      <span className="acpmux-queued-file-name">{file.name}</span>
-    </span>
+    <Tooltip label={file.path ?? file.name}>
+      <span className="acpmux-queued-file" data-attachment-kind={file.kind}>
+        {icon}
+        <span className="acpmux-queued-file-name">{file.name}</span>
+      </span>
+    </Tooltip>
   );
 }
 
@@ -293,59 +291,65 @@ function QueuedImage({
       data-thumbnail={thumbnail}
       data-video={video ? "" : undefined}
     >
-      <button
-        ref={tile}
-        type="button"
-        className="acpmux-queued-image"
-        /* tooltip-allow: an image thumbnail shows no name */ title={label}
-        aria-label={label || t("image.view")}
-        disabled={!src}
-        onMouseDown={keepFocus}
-        // ui-allow: the edit's Esc, from an image (the field's Esc is QueuedEdit's).
-        onKeyDown={onEscape}
-        onClick={() => src && openImage?.(src, label)}
-      >
-        {src ? (
-          <img
-            src={src}
-            alt=""
-            decoding="async"
-            onLoad={() => setDrawn({ src, ok: true })}
-            onError={() => setDrawn({ src, ok: false })}
-          />
-        ) : (
-          <span className="acpmux-queued-image-empty" />
-        )}
-        {/* One corner chip, the play glyph and the length, on the composer's video scrim
+      <Tooltip label={label}>
+        <button
+          ref={tile}
+          type="button"
+          className="acpmux-queued-image"
+          aria-label={label || t("image.view")}
+          disabled={!src}
+          onMouseDown={keepFocus}
+          // ui-allow: the edit's Esc, from an image (the field's Esc is QueuedEdit's).
+          onKeyDown={onEscape}
+          onClick={() => src && openImage?.(src, label)}
+        >
+          {src ? (
+            <img
+              src={src}
+              alt=""
+              decoding="async"
+              onLoad={() => setDrawn({ src, ok: true })}
+              onError={() => setDrawn({ src, ok: false })}
+            />
+          ) : (
+            <span className="acpmux-queued-image-empty" />
+          )}
+          {/* One corner chip, the play glyph and the length, on the composer's video scrim
             (composerAttachments.css): a 36px tile has no room for a centred glyph as well. A tile too
             narrow for the length keeps the glyph alone (composer/videoLengthFit.ts). */}
-        {video && (
-          <span className="acpmux-attachment-video-length acpmux-queued-video" data-video-length="" aria-hidden="true">
-            <PlayTriangle size={12} />
-            {length && <span className="acpmux-queued-video-time">{length}</span>}
-          </span>
-        )}
-      </button>
-      {onRemove && (
-        <button
-          type="button"
-          className="acpmux-queued-image-remove"
-          aria-label={t("composer.removeAttachment", { name: label })}
-          title={t("composer.removeAttachment", { name: label })}
-          onMouseDown={keepFocus}
-          // ui-allow: the edit's Esc, from an image's remove control (the field's Esc is QueuedEdit's).
-          onKeyDown={onEscape}
-          onClick={(event) => {
-            // Removed from the keyboard: focus goes back to the edit's field, where Return saves.
-            if (document.activeElement === event.currentTarget) {
-              const field = event.currentTarget.closest(".acpmux-queued-images")?.parentElement;
-              field?.querySelector<HTMLElement>(".acpmux-queued-edit")?.focus();
-            }
-            onRemove();
-          }}
-        >
-          <RemoveGlyph />
+          {video && (
+            <span
+              className="acpmux-attachment-video-length acpmux-queued-video"
+              data-video-length=""
+              aria-hidden="true"
+            >
+              <PlayTriangle size={12} />
+              {length && <span className="acpmux-queued-video-time">{length}</span>}
+            </span>
+          )}
         </button>
+      </Tooltip>
+      {onRemove && (
+        <Tooltip label={t("composer.removeAttachment", { name: label })}>
+          <button
+            type="button"
+            className="acpmux-queued-image-remove"
+            aria-label={t("composer.removeAttachment", { name: label })}
+            onMouseDown={keepFocus}
+            // ui-allow: the edit's Esc, from an image's remove control (the field's Esc is QueuedEdit's).
+            onKeyDown={onEscape}
+            onClick={(event) => {
+              // Removed from the keyboard: focus goes back to the edit's field, where Return saves.
+              if (document.activeElement === event.currentTarget) {
+                const field = event.currentTarget.closest(".acpmux-queued-images")?.parentElement;
+                field?.querySelector<HTMLElement>(".acpmux-queued-edit")?.focus();
+              }
+              onRemove();
+            }}
+          >
+            <RemoveGlyph />
+          </button>
+        </Tooltip>
       )}
     </span>
   );

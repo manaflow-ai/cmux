@@ -2394,8 +2394,10 @@ function Columns({
       <Button
         bare
         ref={(node) => {
-          button.current = node;
-          trigger.current = node;
+          // Base UI types the ref as HTMLElement; bare Button renders a <button>.
+          const el = node as HTMLButtonElement | null;
+          button.current = el;
+          trigger.current = el;
         }}
         type="button"
         className="ui-button acpmux-picker-button"

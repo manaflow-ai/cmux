@@ -10,14 +10,17 @@ import { Icon } from "../icons/Icon";
 import type { ModelSwitch, ModelSwitchSide } from "../model";
 import { ModelSwitchCatalog, modelSwitchSideDisplay } from "../modelSwitch";
 import "./ModelSwitchLine.css";
+import { Tooltip } from "../../../ui/Tooltip";
 
 function Side({ side }: { side: ModelSwitchSide }) {
   const { name, title } = modelSwitchSideDisplay(side, use(ModelSwitchCatalog));
   return (
-    <span className="cv-model-switch__side" title={title}>
-      <AgentMark agent={side.harness} size={14} />
-      <span className="cv-model-switch__name">{name}</span>
-    </span>
+    <Tooltip label={title}>
+      <span className="cv-model-switch__side">
+        <AgentMark agent={side.harness} size={14} />
+        <span className="cv-model-switch__name">{name}</span>
+      </span>
+    </Tooltip>
   );
 }
 
