@@ -20,7 +20,7 @@ final class SearchTabUITests: XCTestCase {
         let app = launch(appearance: appearance)
         let bar = app.tabBars.firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 30), "the shell's tab bar shows")
-        let search = bar.buttons["Search"]
+        let search = app.searchTab
         XCTAssertTrue(search.waitForExistence(timeout: 10), "a Search tab in the bar")
         // Apart, at the trailing end: right of every other tab.
         for title in ["Chief", "Workspaces", "Settings"] {
@@ -79,7 +79,7 @@ final class SearchTabUITests: XCTestCase {
         attach(app, "search-opened-\(name)")
 
         // Back to Search: the query is still there, focused again.
-        if bar.buttons["Search"].exists { bar.buttons["Search"].tap() } else { app.buttons["Search"].firstMatch.tap() }
+        app.searchTab.tap()
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(app.searchFields.firstMatch.value as? String, "cmux", "the query stays")
         XCTAssertTrue(app.buttons["search.row.ws-cmux"].waitForExistence(timeout: 10))
@@ -108,6 +108,15 @@ final class SearchTabUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+private extension XCUIApplication {
+    /// The Search tab: a button in the bar, or (drawn apart at its trailing end) a radio button.
+    var searchTab: XCUIElement {
+        let types = [XCUIElement.ElementType.button, .radioButton].map(\.rawValue)
+        return descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Search' AND elementType IN %@", types)).firstMatch
     }
 }
 

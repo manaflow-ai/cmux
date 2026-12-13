@@ -68,8 +68,9 @@ struct ShellTabs: View {
                 .modifier(TabBarVisibility(shell: shell, tab: .settings))
                 .modifier(TabBarProbeHost())
             }
-            // iOS 26 draws the search role apart, bottom right, and turns the bar into the
-            // search field while it is selected (``SearchTabContent``).
+            // The search role, drawn apart at the bar's trailing end (with
+            // `tabViewSearchActivation(.searchTabSelection)` below); while it is selected the bar
+            // gives way to the search field (``SearchTabContent``).
             Tab("Search", systemImage: "magnifyingglass", value: RootTab.search, role: .search) {
                 SearchTabContent(shell: shell)
                     .modifier(TabBarVisibility(shell: shell, tab: .search))
@@ -77,6 +78,10 @@ struct ShellTabs: View {
             }
         }
         .tabBarMinimizeBehavior(.never)
+        // Picking the Search tab activates its field. It is also what draws the tab apart, bottom
+        // right: without it iOS 27 lays Search out inline as one more tab (checked on an iOS 27.2
+        // simulator, 2026-12-13).
+        .tabViewSearchActivation(.searchTabSelection)
         .onChange(of: feedSwitch) { _, value in shell.feedEnabled = FeedGate.isEnabled(stored: value.isEmpty ? nil : value) }
         // From launch, before a restore or a notification opens a workspace.
         .onChange(of: layoutClass, initial: true) { _, layout in shell.workspacesSplit = layout == .wide }
