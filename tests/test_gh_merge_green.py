@@ -1624,7 +1624,7 @@ class InstalledHelperRegression(unittest.TestCase):
         """2026-12-13: cmuxterm-hq#56754 under --wait 2400 refused after 37 s, saying "(after waiting
         2400s, --wait)": `cmux-gh wait --until landable` had ended on a failed check (a sibling job, since
         rerun), and the final pass named the check still in progress as if the whole wait had run out."""
-        name = "Tooling tests"
+        name = "cmux-next swift test"  # hq#56754 named "Tooling tests"
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "merged"
             result = self.run_helper(directory, marker, extra_checks=[(name, "in_progress", "")],
