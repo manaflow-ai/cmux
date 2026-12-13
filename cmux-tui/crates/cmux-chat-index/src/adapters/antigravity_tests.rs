@@ -98,3 +98,76 @@ fn only_the_summary_database_is_a_store_file() {
     assert_eq!(classify(&["conversations", "c1.db"]), PathRole::Ignore);
     assert_eq!(classify(&["antigravity_state.pbtxt"]), PathRole::Ignore);
 }
+
+#[test]
+fn recent_cutoff_uses_instants_and_stable_ids() {
+    let root = store(&[
+        ("newest", "", "", 0, "2026-10-01 09:00:00-02:00", "[]", 0),
+        ("older", "", "", 0, "2026-10-01 12:00:00+02:00", "[]", 0),
+        ("fraction", "", "", 0, "2026-10-01 10:00:00.5Z", "[]", 0),
+    ]);
+    let conn = Connection::open(root.path().join(DB)).unwrap();
+    for n in (0..RECENT).rev() {
+        conn.execute(
+            "INSERT INTO conversation_summaries (conversation_id, last_modified_time, workspace_uris)
+             VALUES (?1, ?2, '[]')",
+            (format!("tie-{n:04}"), "2026-10-01 10:00:00.500000+00:00"),
+        )
+        .unwrap();
+    }
+    drop(conn);
+    let result = entries(root.path());
+    assert_eq!(result.len(), RECENT);
+    assert_eq!(result[0].session_id, "newest");
+    assert_eq!(result[1].session_id, "fraction");
+    assert_eq!(result.last().unwrap().session_id, format!("tie-{:04}", RECENT - 3));
+    assert!(!result.iter().any(|entry| entry.session_id == "older"));
+    assert_eq!(result, entries(root.path()));
+}
+
+#[test]
+fn index_follows_wal_updates_and_keeps_rows_on_read_failure() {
+    use crate::{ChatIndex, ChatRoot, RootSource};
+    let root = store(&[("c1", "first", "", 1, "2026-10-01 10:00:00Z", "[]", 0)]);
+    let db = root.path().join(DB);
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+    let chat_root = ChatRoot {
+        harness: AdapterKind::Antigravity,
+        path: root.path().to_path_buf(),
+        real_path: root.path().canonicalize().unwrap(),
+        source: RootSource::Default,
+        aliases: Vec::new(),
+        accounts: Vec::new(),
+    };
+    let mut index = ChatIndex::new(vec![chat_root]);
+    index.rescan_all();
+    assert_eq!(index.chats().len(), 1);
+    assert_eq!(index.chats()[0].entry.resume, Resume::ReadOnly);
+    let wal = root.path().join("conversation_summaries.db-wal");
+    // Repeated updates exercise the path used while the desktop app keeps its DB open.
+    for round in 0..32 {
+        let title = format!("update {round}");
+        conn.execute("UPDATE conversation_summaries SET title = ?1", [&title]).unwrap();
+        index.paths_changed(std::slice::from_ref(&wal));
+        assert_eq!(index.chats()[0].entry.title.as_deref(), Some(title.as_str()));
+    }
+    conn.execute("UPDATE conversation_summaries SET step_count = 'invalid'", []).unwrap();
+    index.paths_changed(std::slice::from_ref(&wal));
+    assert_eq!(index.chats()[0].entry.title.as_deref(), Some("update 31"));
+    conn.execute("DELETE FROM conversation_summaries", []).unwrap();
+    index.paths_changed(std::slice::from_ref(&wal));
+    assert!(index.chats().is_empty());
+    conn.execute(
+        "INSERT INTO conversation_summaries (conversation_id, last_modified_time, workspace_uris)
+         VALUES ('replacement', '2026-10-01 11:00:00Z', '[]')",
+        [],
+    )
+    .unwrap();
+    index.paths_changed(std::slice::from_ref(&wal));
+    assert_eq!(index.chats().len(), 1);
+    drop(conn);
+    std::fs::remove_file(&db).unwrap();
+    index.paths_changed(&[db]);
+    assert!(index.chats().is_empty());
+}

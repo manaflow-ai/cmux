@@ -47,9 +47,11 @@ fn query(conn: &Connection, db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
     }
     let col = |name: &'static str| pick(&cols, name);
     let top_level = if cols.contains("nesting_depth") { "nesting_depth = 0" } else { "1 = 1" };
+    // Normalize offsets and fractional precision before the cutoff; equal instants
+    // use a stable id order so repeated scans select the same conversations.
     let sql = format!(
         "SELECT conversation_id, {title}, {preview}, {steps}, last_modified_time, {folders} \
-         FROM {TABLE} WHERE {top_level} ORDER BY last_modified_time DESC LIMIT {RECENT}",
+         FROM {TABLE} WHERE {top_level} ORDER BY julianday(last_modified_time) DESC, conversation_id ASC LIMIT {RECENT}",
         title = col("title"),
         preview = col("preview"),
         steps = col("step_count"),
