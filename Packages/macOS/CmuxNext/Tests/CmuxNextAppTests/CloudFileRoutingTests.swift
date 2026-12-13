@@ -74,7 +74,7 @@ struct CloudFileRoutingTests {
         delegate.services = services
         let path = "/home/cmux/\(UUID().uuidString)/notes.md"
         await delegate.openMachineLink(path, cwd: "/home/cmux", on: daemon,
-            (option: false, other: false, tab: ActionTargetRef(kind: .tab, id: terminal.id)))
+            (option: false, other: false, split: false, tab: ActionTargetRef(kind: .tab, id: terminal.id)))
         let pages = services.viewers.markdownPages
         let key = try #require(pages.debugTabs.first { $0.file?.path == path }?.key,
                                "an offline path must show the remote page's machine-specific error")
@@ -101,7 +101,7 @@ struct CloudFileRoutingTests {
             return
         }
         await delegate.openMachineLink(text, cwd: "/home/cmux/project", on: fixture.pane.daemon,
-            (option: false, other: false, tab: ActionTargetRef(kind: .tab, id: terminal.id)))
+            (option: false, other: false, split: false, tab: ActionTargetRef(kind: .tab, id: terminal.id)))
         #expect(opened == [expected])
         #expect(services.viewers.editorPages.debugTabs.isEmpty)
         #expect(services.viewers.markdownPages.debugTabs.isEmpty)

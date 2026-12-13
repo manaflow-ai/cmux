@@ -104,7 +104,7 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
                 let position = TerminalLinkResolver().location(text).map { FilePosition(line: $0.line, column: $0.column ?? 1) }
                 LinkRouter.shared.record("file:\(url.path)" + (position.map { ":\($0.pageText)" } ?? ""))
                 guard let services = self?.services else { return }
-                services.linkOpener.openFile(url, from: services.linkOpener.source(tab: request.tab?.id), at: position)
+                services.linkOpener.openFile(url, from: services.linkOpener.source(tab: request.tab?.id), at: position, splitRight: request.split)
             case nil: break
             }
         }
@@ -116,7 +116,7 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
     /// file opens in its page, read from that machine; else a web link opens as anywhere. Nothing of
     /// this Mac's disk is read, and a folder opens nothing (Finder shows this Mac).
     func openMachineLink(_ text: String, cwd: String?, on machine: DaemonService,
-                                 _ request: (option: Bool, other: Bool, tab: ActionTargetRef?)) async {
+                                 _ request: (option: Bool, other: Bool, split: Bool, tab: ActionTargetRef?)) async {
         guard let services else { return }
         let files = services.agentGit.link(for: machine)
         for path in TerminalLinkResolver().remoteCandidates(text, cwd: cwd) {
@@ -129,7 +129,7 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
             }
             let position = TerminalLinkResolver().location(text).map { FilePosition(line: $0.line, column: $0.column ?? 1) }
             services.linkOpener.openFile(URL(fileURLWithPath: path), on: machine, from: services.linkOpener.source(tab: request.tab?.id),
-                                         at: position)
+                                         at: position, splitRight: request.split)
             return
         }
         if case .url(let url)? = TerminalLinkResolver().resolve(text, cwd: nil, allowsLocalFiles: false) { await openWeb(url, request) }
@@ -175,25 +175,25 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
 
     /// What the click carried: Cmd-Option (`browserProfile.openLink` without a profile: the
     /// palette lists them; a plain Cmd-click uses the workspace's profile), Shift-Command (the
-    /// browser the link setting does not pick) and the clicked tab. Read now: the click is the
-    /// current event only during the delegate call.
-    private func linkRequest(_ session: TerminalSession) -> (option: Bool, other: Bool, tab: ActionTargetRef?) {
-        let flags = NSApp.currentEvent?.modifierFlags ?? []
-        return (flags.contains(.option), LinkRouter.isOtherTarget(flags), services.flatMap { target(of: session, in: $0) })
+    /// browser the link setting does not pick), Shift alone (the split on the right) and the clicked tab. Read now: the
+    /// click's keys are the view's during its release (``TerminalSurfaceModel/linkClickFlags``), else the current event's.
+    private func linkRequest(_ session: TerminalSession) -> (option: Bool, other: Bool, split: Bool, tab: ActionTargetRef?) {
+        let flags = session.model.linkClickFlags ?? NSApp.currentEvent?.modifierFlags ?? []
+        return (flags.contains(.option), LinkRouter.isOtherTarget(flags), LinkRouter.opensInSplit(flags), services.flatMap { target(of: session, in: $0) })
     }
 
     /// Cmd-Option asks for cmux (a profile), so only the external rules and host list route it out;
     /// every other link goes through the shared rule (``LinkRouter``).
-    private func openWeb(_ url: URL, _ request: (option: Bool, other: Bool, tab: ActionTargetRef?)) async {
-        // An app whose opener takes the link (`cmux.opener/1`; the daemon picks it) opens it instead.
-        if !request.option, let apps = services?.apps.client, await apps.openLink(url) != nil { return }
+    private func openWeb(_ url: URL, _ request: (option: Bool, other: Bool, split: Bool, tab: ActionTargetRef?)) async {
+        // An app whose opener takes the link (`cmux.opener/1`; the daemon picks it) opens it instead; not a Shift-click's (the split on the right).
+        if !request.option, !request.split, let apps = services?.apps.client, await apps.openLink(url) != nil { return }
         if let services, url.scheme == "http" || url.scheme == "https", request.option, services.browserProfiles.ordered.count > 1,
            LinkRouter.shared.target(for: url, explicit: true) == .cmuxBrowser {
             services.registry.perform("browserProfile.openLink", invocation: ActionInvocation(
                 target: request.tab, arguments: ["url": .string(url.absoluteString)]))
             return
         }
-        LinkRouter.shared.open(url, otherTarget: request.other, explicit: request.option, source: request.tab?.id)
+        LinkRouter.shared.open(url, otherTarget: request.other, explicit: request.option, split: request.split, source: request.tab?.id)
     }
 
     /// Every surface's links go through ``LinkRouter`` (cx-ir3z4), wired here once: a Chief
@@ -217,6 +217,7 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
             let fromChat = source.map { services.agentTabs.isAgentTab($0) } ?? false
             services.linkOpener.openWeb(url, from: pane, background: background, reusesTab: fromChat)
         }
+        router.splitOpener = { [weak services] url, source in services?.registry.perform("browser.link.openInSplit", invocation: ActionInvocation(target: source.map { ActionTargetRef(kind: .tab, id: $0) }, arguments: ["url": .string(url.absoluteString)])) ?? false } // a Shift-click: Open Link in Split Right, as its menu row, the palette and the CLI
         router.openProgramLink = { [weak services] url, source in services?.linkOpener.source(tab: source).map { $0.services.linkOpener.openWeb(url, from: $0, background: true, revealing: true) } ?? false }
         router.prepareCmuxPage = { [weak services] url, source, open in services.map { BrowserProfileLinkSession(services: $0).openSignedIn(url, source: source, open: open) } ?? open() }
     }

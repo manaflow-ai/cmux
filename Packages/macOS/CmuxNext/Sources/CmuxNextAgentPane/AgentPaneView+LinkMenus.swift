@@ -62,10 +62,10 @@ extension AgentPaneView {
     /// `debug.terminal.links agentLink` (DEBUG): opens `url` as a click on a link in an agent
     /// chat does: the gesture rule (one recorded click), then the pane's own opener (the shared
     /// link rule). True when it opened.
-    public static func debugOpenClickedLink(_ url: URL) -> Bool {
+    public static func debugOpenClickedLink(_ url: URL, modifiers: NSEvent.ModifierFlags = []) -> Bool {
         let gestures = AgentPaneUserGestures()
         gestures.record(click: true)
-        return AgentPaneNavigation.openOutside(url, gestures: gestures) { routedOpenURL($0, []) }
+        return AgentPaneNavigation.openOutside(url, gestures: gestures) { routedOpenURL($0, modifiers) }
     }
 }
 #endif

@@ -20,7 +20,7 @@ enum TerminalLinkMenu {
             entries: registry.contextMenuEntries(for: .browserLink, removing: pageOnly),
             arguments: ["url": .string(link.absoluteString)]
         )
-        let rows = menu.items
+        let rows = menu.items.map(ContextMenuClickHints.decorated)  // Shift-click opens Split Right here: its row says so
         menu.removeAllItems()
         return rows.isEmpty ? [] : rows + [.separator()]
     }

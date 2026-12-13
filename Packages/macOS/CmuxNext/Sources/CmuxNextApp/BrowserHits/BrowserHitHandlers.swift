@@ -60,6 +60,7 @@ enum BrowserHitHandlers {
             let services = context.services
             let profile = Self.page(invocation, context).flatMap { services.cache.key(of: $0) }.flatMap { services.cache.tabModel($0) }
                 .map { services.browserProfiles.profileID(ofTab: $0) }
+            if services.cache.browserTabs.refusal(for: url) == nil, services.cache.browserTabs.refusal(in: pane.pane) == nil, case .pane(let right) = services.linkOpener.target(from: pane, kind: .browser, split: true), right != pane.layoutPaneID, services.linkOpener.openWeb(url, from: pane, background: !invocation.allowsViewChange, profile: profile, splitRight: true) { return .done } // a pane already on the right (an earlier Shift-click's split) takes it as a tab: Shift-clicks never stack columns; a refusal throws below
             return try BrowserHandlers.splitBrowser(from: pane, direction: .right, url: url, profile: profile,
                                                     byPerson: invocation.origin == .user, context: context)
         })

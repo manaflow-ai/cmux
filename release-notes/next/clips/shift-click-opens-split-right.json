@@ -1,0 +1,15 @@
+{
+  "caption": "Shift-click a link in a terminal: it opens in a split on the right, and the next one opens as a tab there.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A workspace of its own", "cmux": ["workspace", "new", "--name", "Links"], "shot": false},
+    {"title": "Show it", "cmux": ["workspace", "name:Links", "focus"], "wait": 1.5, "shot": false},
+    {"title": "The terminal prints two links", "daemon": true, "cmux": ["workspace", "name:Links", "pane", "current", "tab", "current", "terminal", "current", "write", "--text", "clear; printf 'https://example.com/docs\\nhttps://example.com/blog\\n'\r"], "wait": 2},
+    {"title": "Shift held over the first link", "rpc": {"method": "debug.terminal.links", "params": {"hover": [4, 0], "keys": ["shift"]}}, "wait": 1},
+    {"title": "Shift-click it: a split on the right", "rpc": {"method": "debug.terminal.links", "params": {"click": [4, 0], "keys": ["shift"]}}, "wait": 3, "clip": true},
+    {"title": "Shift-click the second: a tab in that split", "rpc": {"method": "debug.terminal.links", "params": {"click": [4, 1], "keys": ["shift"]}}, "wait": 3, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.19, 0, 0.81, 0.9]
+}
