@@ -23,6 +23,7 @@ import {
 } from "../../dev-server/galleryHost";
 import { readGoldenLooks } from "../../dev-server/goldenLooks";
 import { jsonDevSourceMap } from "../../dev-server/jsonDevSourceMap.mjs";
+import { artifactRuntimeVite } from "../agent-pane/artifactRuntimePlugin.mjs";
 import { packedShikiData } from "../packed-shiki-data.mjs";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, type GhosttyTheme } from "../../src/gallery/theme/ghostty";
 import type { GalleryEntry } from "../../src/gallery/format";
@@ -353,7 +354,7 @@ function generateVirtualEntry(input: {
   const paneStringsPath = path.join(webviewsRoot, "src/gallery/frame/paneStrings.ts");
   const spec = hostImportSpec(input.host);
   const hostImport = spec
-    ? `import { ${spec.exportName} } from ${JSON.stringify(path.resolve(webviewsRoot, spec.modulePath.replace(/^\.\.\//, "")))};`
+    ? `import { ${spec.exportName} } from ${JSON.stringify(path.resolve(import.meta.dir, spec.modulePath))};`
     : "";
   const paneStringsImport = input.needsPaneCss
     ? `import { installPaneStrings } from ${JSON.stringify(paneStringsPath)};`
@@ -492,6 +493,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
         lightTheme: light,
         options,
       }),
+      artifactRuntimeVite(),
       react(),
       jsonDevSourceMap(),
       tailwindcss(),
