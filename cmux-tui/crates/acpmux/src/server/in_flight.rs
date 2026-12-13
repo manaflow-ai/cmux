@@ -349,11 +349,20 @@ impl InFlight {
         // Counted owed before its entry leaves the map: a capture that finds the map without it
         // finds it owed (`Self::running_unless_owed`), never neither while its answer is unqueued.
         ticket.owed.mark();
+        // Owed before the entry leaves the map, so a check that reads the map and then the count
+        // ([`Self::quiet`]) never sees neither: a fence pushed then would leave the answer behind.
+        ticket.owed.mark();
         let sends = self.claim(claim);
         if !sends {
             ticket.owed.unmark();
         }
         sends
+    }
+
+    /// Whether no request is in flight and every answer [`Self::finish`] took is queued: the map
+    /// is read before the count, and [`Self::finish`] counts an answer before it takes it off.
+    pub(crate) fn quiet(&self) -> bool {
+        self.is_idle() && self.owed() == 0
     }
 
     /// How many answers [`Self::finish`] took off the map are not queued yet: each counts until

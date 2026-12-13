@@ -32,6 +32,9 @@
 // `harnessSwitch` is Debug Settings' "Allow switching harness in a started chat" (Swift
 // AgentPaneTunables.harnessSwitchInStartedChat, off by default; no cmux.json key): off, a chat with
 // a message keeps its harness and its model menu lists that harness's models alone (ComposerPickers).
+// `boundedChatWindow` is an optional agent-chat history window (off by default; no cmux.json key):
+// when enabled, a daemon offering `turn-window-v1` serves older history in whole-turn windows and
+// the scrollbar follows the loaded window. The host may set it through the same composer event.
 // `showMachineLoadWarnings` is the user setting for the Computer menu's cached host-health detail.
 // `composerRing` is `agentPane.composerRing` ("context" by default): what the ring at the end of the
 // quiet row shows, the chat's context window or the account's plan usage limits (5-hour, weekly;
@@ -89,6 +92,7 @@ export type ComposerSettings = {
   plainFooter: boolean;
   harnessPlacement: HarnessPlacement;
   harnessSwitch: boolean;
+  boundedChatWindow: boolean;
   showMachineLoadWarnings: boolean;
   newChatsIn: NewChatPlace;
   composerRing: ComposerRing;
@@ -113,6 +117,7 @@ export const DEFAULT_COMPOSER: ComposerSettings = {
   plainFooter: true,
   harnessPlacement: "symbols",
   harnessSwitch: false,
+  boundedChatWindow: false,
   showMachineLoadWarnings: true,
   newChatsIn: "local",
   composerRing: "context",
@@ -131,6 +136,7 @@ type ComposerFlag =
   | "reasoningSlider"
   | "plainFooter"
   | "harnessSwitch"
+  | "boundedChatWindow"
   | "scrollToBottomOnSend"
   | "showMachineLoadWarnings"
   | "cloudEnvironments";
@@ -162,6 +168,7 @@ export function readComposerSettings(value: unknown): ComposerSettings {
         ? raw.harnessPlacement
         : "symbols",
     harnessSwitch: flag("harnessSwitch"),
+    boundedChatWindow: flag("boundedChatWindow"),
     showMachineLoadWarnings: flag("showMachineLoadWarnings"),
     newChatsIn: raw.newChatsIn === "cloud" ? "cloud" : "local",
     composerRing: raw.composerRing === "planUsage" ? "planUsage" : "context",
