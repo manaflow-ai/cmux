@@ -7553,6 +7553,7 @@ jobs:
         timeout-minutes: 5
         env:
           BUDGET_VARIANT: *same-budget-variant-75
+          GH_DOWNLOAD_TOKEN: ${{ github.token }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"
       - name: Hand the deltas job its inputs
         id: deltas-inputs
@@ -7651,6 +7652,7 @@ jobs:
           RESULT: ${{ needs.nightly-next-one.result }}
         run: echo "::error::nightly-next-one ended $RESULT; nothing to publish" && exit 1
       - *clean-owned-workdir
+      - *github-token-for-git
       - name: Checkout the workflow's scripts
         if: ${{ !env.LEFT_SLOT }}
         uses: *a-checkout

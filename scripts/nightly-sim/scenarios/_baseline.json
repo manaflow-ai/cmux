@@ -38,6 +38,7 @@
   "nightly-next-prebuild": 15,
   "nightly-next-build": 15,
   "nightly-next-one": 25,
+  "nightly-next-one-publish": 10,
   "nightly App Store shelf": 10
  },
  "jobs": {
@@ -99,7 +100,9 @@
      "build": "{run_id}01",
      "tip_sha": "{sha}"
     }
-   },
+   }
+  },
+  "nightly-next-one-publish": {
    "upload_next_appcasts": {
     "outputs": {
      "feed_written": "true",

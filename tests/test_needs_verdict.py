@@ -124,6 +124,8 @@ NOT_MERGE_GATES = {
     ("nightly.yml", "nightly-next-hedge-verdict"): "nightly, not a merge gate",
     ("nightly.yml", "nightly-next-one"): "nightly, not a merge gate: its slot step reads nightly-next-build's "
                                          "result only to reuse a prebuilt app",
+    ("nightly.yml", "nightly-next-one-publish"): "nightly, not a merge gate: a publish that stops when the signer it "
+                                                 "publishes for (nightly-next-one, RFD 0217) did not succeed",
     ("screen-share-remote-commands-timing.yml", "comment"): "a workflow_dispatch timing comment, not a gate",
     ("screen-stream-eval.yml", "gate-fallback"): "a workflow_dispatch eval, not a merge gate",
 }

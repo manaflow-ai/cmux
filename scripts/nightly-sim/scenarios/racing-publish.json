@@ -9,10 +9,13 @@
    "jobs": {
     "nightly-next-one": {
      "duration": 20
+    },
+    "nightly-next-one-publish": {
+     "duration": 15
     }
    },
    "steps": {
-    "nightly-next-one": {
+    "nightly-next-one-publish": {
      "lease": {
       "outcome": "skipped"
      }
@@ -39,7 +42,7 @@
     }
    },
    "steps": {
-    "nightly-next-one": {
+    "nightly-next-one-publish": {
      "lease": {
       "outcome": "skipped"
      }

@@ -64,7 +64,7 @@ class WorkflowTests(unittest.TestCase):
                          "${{ vars.NIGHTLY_COMPONENT_GATES }}")
 
     def test_both_publication_gates_read_the_switch(self) -> None:
-        for job in ("publish-nightly", "nightly-next-one"):
+        for job in ("publish-nightly", "nightly-next-one-publish"):
             gate = self.step(job, id="gate")
             self.assertEqual(gate["env"].get("NIGHTLY_COMPONENT_GATES"), "${{ vars.NIGHTLY_COMPONENT_GATES }}", job)
 
@@ -81,7 +81,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(again["with"]["ref"], steps[first]["with"]["ref"])
 
     def test_visual_gate_never_holds_the_publish(self) -> None:
-        for job in ("publish-nightly", "nightly-next-one"):
+        for job in ("publish-nightly", "nightly-next-one", "nightly-next-one-publish"):
             needs = self.jobs[job].get("needs") or []
             self.assertFalse([n for n in needs if "visual" in n], f"{job} must not wait on the visual gate")
 
