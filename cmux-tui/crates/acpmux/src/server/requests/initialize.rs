@@ -173,6 +173,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_WARM,
     method::MUX_WATCH,
     method::MUX_WHO_ELSE,
+    method::MUX_WORKSPACE_ROSTER,
     method::MUX_WORKFLOWS,
     method::MUX_WORKTREE_CLEAN,
     method::MUX_WORKTREE_REPORT,
@@ -192,7 +193,7 @@ const FEATURES: &[&str] = &[
     "eventPaging",
     "eventStream",
     "harnessInventory",
-    crate::cli::last_reply::LAST_REPLY_FEATURE,
+    crate::last_reply::LAST_REPLY_FEATURE,
     "messageSuperseded",
     "permissionGroups",
     "personChallenge",
@@ -201,7 +202,7 @@ const FEATURES: &[&str] = &[
     "promptAccepted",
     "promptWithdraw",
     "queueEdit",
-    crate::cli::last_reply::REPLY_SLOT_FEATURE,
+    crate::last_reply::REPLY_SLOT_FEATURE,
     "sessionTransfer",
     "steerInterrupt",
     "surfaces",
@@ -321,7 +322,10 @@ pub(super) fn initialize(
         // The daemon run decision proofs bind (`hub/person.rs`).
         "personInstance": hub.person.instance(),
         "extensions": EXTENSIONS, "operations": crate::hub::HANDOFF_OPERATIONS.iter().chain(crate::hub::PERMISSION_GROUP_OPERATIONS.iter()).chain(super::super::fork_through::FORK_OPERATIONS.iter()).collect::<Vec<_>>(), "handoff": {"maxCapsuleBytes": crate::hub::MAX_CAPSULE_BYTES},
-        "features": FEATURES, "trustGate": true}}
+        "features": FEATURES, "trustGate": true,
+        // The phone refusal reasons this acpmux sends beyond `device.revoked` (`pairing.rs`), to
+        // every connection: a phone tells them from an acpmux that sends only that one.
+        "reasons": super::super::pairing::REASONS}}
     });
     // The `acpmux.v2` surfaces this run serves (read once, at start: `daemon.rs` `v2_handle`), to
     // a local client: it asks for a v2 surface only where one is on. The pane asked for its chat

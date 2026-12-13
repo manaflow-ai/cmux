@@ -301,6 +301,13 @@ concurrency:
   cancel-in-progress: true
 
 {API_CALL_LOG_ENV}jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: docs-only-fallback
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{{{ secrets.CI_INFRA_DEPLOY_KEY }}}}
+
   gate:
     name: docs-only fallback gate
     # Into feat-cmux-next a label event for any other label skips with no runner
@@ -314,6 +321,7 @@ concurrency:
       pull-requests: read
     outputs:
       missing: ${{{{ steps.plan.outputs.missing }}}}
+    needs: ci-infra-overlay
     steps:
       - name: Checkout the planner
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -332,6 +340,12 @@ concurrency:
             .gitmodules
             scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: List the workflows that should have started and did not
         id: plan
         env:

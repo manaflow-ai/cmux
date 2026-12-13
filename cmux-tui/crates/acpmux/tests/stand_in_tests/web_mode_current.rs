@@ -4,7 +4,6 @@
 //! queued prompt is dispatched. Reads stay; the unix socket and the local
 //! app keep full control.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

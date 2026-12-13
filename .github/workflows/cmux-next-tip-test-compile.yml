@@ -72,7 +72,7 @@ jobs:
     with:
       name: cmux-next-tip-test-compile
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   plan:
     name: tip test-compile plan
@@ -164,11 +164,13 @@ jobs:
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route
     # to the controller"), so a job that fetches the fleet client runs on the gateway runner.
     # tests/test_ci_gateway_jobs_on_linux.py fails a fleet-client job that names only cmux-linux.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     permissions:
       contents: read
       actions: read
     # The queue limit (45 min) plus the step's run limit (40 min) and the report.
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 95
     outputs:
       verdict: ${{ steps.compile.outputs.verdict }}
@@ -201,6 +203,8 @@ jobs:
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
             /.gitmodules
+            scripts/ci/deadline_http.py
+            scripts/ci/tip-test-compile.sh
           sparse-checkout-cone-mode: false
 
       - uses: ./.fleet-client-src/.github/actions/fleet-client

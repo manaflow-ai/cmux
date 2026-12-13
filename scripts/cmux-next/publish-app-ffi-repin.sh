@@ -375,12 +375,16 @@ proven_pr_pin() {
   fi
   runs="$(GH_TOKEN="${READ_TOKEN:?READ_TOKEN reads the checks at the head}" \
     gh_retry python3 scripts/ci/gh_pages.py "repos/$GITHUB_REPOSITORY/commits/$previous/check-runs")" || return 1
-  if jq -e '[.[] | select(.name | startswith("cmux-next fast tier"))]
-      | any(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")' < <(printf '%s\n' "$runs") >/dev/null; then
+  # Only the newest check-run of each name counts: a run that a newer run of the same head superseded (concurrency
+  # cancel) leaves "cancelled" fast tier checks behind. 2026-12-10: #79025's head 03d37b76 kept them from run
+  # 48459257677 (cancelled 02:47:04Z) beside the newer runs' skipped ones; each re-pin run read that as a failed
+  # fast tier and kept the pin on the pull request while the app FFI pin fell 300 min behind main.
+  runs="$(jq '[.[] | select(.name | startswith("cmux-next fast tier"))] | group_by(.name) | map(max_by(.id))' < <(printf '%s\n' "$runs"))" || return 1
+  if jq -e 'any(.[]; .conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")' < <(printf '%s\n' "$runs") >/dev/null; then
     echo "the re-pin branch's head ${previous:0:12} has a failed cmux-next fast tier; its pin stays on the pull request"
     return 1
   fi
-  if jq -e '[.[] | select(.name | startswith("cmux-next fast tier"))] | any(.conclusion == "success")' < <(printf '%s\n' "$runs") >/dev/null; then
+  if jq -e 'any(.[]; .conclusion == "success")' < <(printf '%s\n' "$runs") >/dev/null; then
     return 0
   fi
   # Since #53487 (2026-11-24) the cmux-next fast tier runs only on feat-cmux-next pushes, and pr-router's nightly gate

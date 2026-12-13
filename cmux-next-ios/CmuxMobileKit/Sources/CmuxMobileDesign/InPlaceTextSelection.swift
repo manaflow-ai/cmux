@@ -84,6 +84,8 @@ public final class InPlaceTextSelection: NSObject {
         loupe = nil
         pressing = false
         anchor = nil
+        scrollPan?.removeTarget(self, action: #selector(scrolled(_:)))
+        scrollPan = nil
         guard let overlay else { return }
         self.overlay = nil
         overlay.onResign = nil
@@ -119,21 +121,8 @@ public final class InPlaceTextSelection: NSObject {
     }
 
     private func begin(at press: UILongPressGestureRecognizer) {
-        guard let host, let label = label(at: press.location(in: host)), let parent = label.superview else { return }
-        if Self.current !== self { Self.current?.end() }
-        end()
-        let view = StandInTextView(standingInFor: label)
-        view.delegate = self
-        view.addInteraction(menu)
-        parent.insertSubview(view, aboveSubview: label)
-        label.alpha = 0
-        overlay = view
-        heldLabel = label
-        Self.current = self
+        guard let host, let label = label(at: press.location(in: host)), let view = standIn(for: label) else { return }
         pressing = true
-        view.onResign = { [weak self] in self?.end() }
-        host.window?.addGestureRecognizer(outsideTap)
-        _ = view.becomeFirstResponder()
         let point = press.location(in: view)
         guard let word = Self.word(in: view, at: point) else { end(); return }
         anchor = word
@@ -145,6 +134,54 @@ public final class InPlaceTextSelection: NSObject {
         // f0fe88a219ecf80750d04c72). VoiceOver moves to the selection.
         UIAccessibility.post(notification: .layoutChanged, argument: view)
         onChange?(true)
+    }
+
+    /// Select Text from a message's menu (a user message, whose hold opens its menu, Aziz 2026-12-10):
+    /// all of `label`'s text selected in place, with handles to narrow it and the edit menu over it.
+    /// A tap elsewhere ends it, as a hold's selection; so does `scrollPan` (the list's scroll) beginning.
+    public func selectAll(in label: UILabel, endingOn scrollPan: UIPanGestureRecognizer?) {
+        guard let view = standIn(for: label) else { return }
+        view.selectedTextRange = view.textRange(from: view.beginningOfDocument, to: view.endOfDocument)
+        UISelectionFeedbackGenerator().selectionChanged()
+        UIAccessibility.post(notification: .layoutChanged, argument: view)
+        if let scrollPan {
+            scrollPan.addTarget(self, action: #selector(scrolled(_:)))
+            self.scrollPan = scrollPan
+        }
+        onChange?(true)
+        guard let range = view.selectedTextRange, !range.isEmpty else { return }
+        let rect = Self.rect(of: range, in: view)
+        menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: rect.midX, y: rect.minY)))
+    }
+
+    /// The read-only text view that stands in for `label` while a selection lives, made first
+    /// responder over it (the label hides under it). Any other live selection ends first.
+    private func standIn(for label: UILabel) -> StandInTextView? {
+        guard let host, let parent = label.superview, (label.attributedText?.length ?? 0) > 0 else { return nil }
+        if Self.current !== self { Self.current?.end() }
+        end()
+        let view = StandInTextView(standingInFor: label)
+        view.delegate = self
+        view.addInteraction(menu)
+        parent.insertSubview(view, aboveSubview: label)
+        label.alpha = 0
+        overlay = view
+        heldLabel = label
+        Self.current = self
+        view.onResign = { [weak self] in self?.end() }
+        host.window?.addGestureRecognizer(outsideTap)
+        _ = view.becomeFirstResponder()
+        return view
+    }
+
+    /// The list's scroll pan a Select Text selection ends on (a hold's selection has none: it stays
+    /// while the person reads on, as text does in Notes). The caller names it: the Telegram-style
+    /// list's pan is not on a scroll view above the row.
+    private weak var scrollPan: UIPanGestureRecognizer?
+
+    @objc private func scrolled(_ pan: UIPanGestureRecognizer) {
+        guard pan.state == .began, overlay != nil else { return }
+        end()
     }
 
     private func extend(to press: UILongPressGestureRecognizer) {

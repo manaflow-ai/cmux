@@ -24,6 +24,13 @@ class ChangedTestsFullTree(unittest.TestCase):
         for rel in (".node-version", "scripts/cmux-next/settings-exports.txt", ".github/actions/cache-restore/action.yml"):
             self.assertTrue((ROOT / rel).exists(), rel)
 
+    def test_changed_tests_run_from_the_pull_request_checkout(self):
+        text = (ROOT / ".github/workflows/changed-tests.yml").read_text()
+        self.assertNotIn("ci-infra-overlay", text)
+        self.assertNotIn("Lay ci-stable copied tests", text)
+        self.assertNotIn("Restore changed test files from the pull request", text)
+        self.assertIn("- name: Route every changed test file", text)
+
 
 if __name__ == "__main__":
     unittest.main()

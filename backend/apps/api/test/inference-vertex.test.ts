@@ -43,7 +43,7 @@ const record = (reply: () => Response) => {
 const toolCallReply = () =>
   Response.json({
     id: "v1",
-    choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", tool_calls: [{ id: "call_1", type: "function", function: { name: "get_weather", arguments: '{"city":"Paris"}' }, extra_content: { google: { thought_signature: SIG } } }] } }],
+    choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", reasoning_content: "I should check the weather tool.", tool_calls: [{ id: "call_1", type: "function", function: { name: "get_weather", arguments: '{"city":"Paris"}' }, extra_content: { google: { thought_signature: SIG } } }] } }],
     usage: { prompt_tokens: 90, completion_tokens: 22, total_tokens: 195, completion_tokens_details: { reasoning_tokens: 83 } }
   })
 
@@ -96,6 +96,8 @@ describe("Gemini 4 Neon on our Vertex AI", () => {
     const first = await send(t, "/v1/inference/v1/messages", { model: NEON, max_tokens: 64, tools: TOOLS, messages: [{ role: "user", content: "Weather in Paris?" }] })
     expect(first.status).toBe(200)
     const reply = JSON.parse(first.text)
+    expect(reply.content.map((b: any) => b.type)).toEqual(["thinking", "tool_use"])
+    expect(reply.content[0].thinking).toBe("I should check the weather tool.")
     const use = reply.content.find((b: any) => b.type === "tool_use")
     expect(use.name).toBe("get_weather")
     expect(use.id).toMatch(/^[A-Za-z0-9_-]+$/)
@@ -108,13 +110,14 @@ describe("Gemini 4 Neon on our Vertex AI", () => {
       tools: TOOLS,
       messages: [
         { role: "user", content: "Weather in Paris?" },
-        { role: "assistant", content: [use] },
+        { role: "assistant", content: [{ type: "thinking", thinking: reply.content[0].thinking }, use] },
         { role: "user", content: [{ type: "tool_result", tool_use_id: use.id, content: "12 C, rain" }] }
       ]
     })
     expect(second.status).toBe(200)
     const sent = seen[1]!.body.messages as Array<any>
     const assistant = sent.find((m) => m.role === "assistant")
+    expect(assistant.reasoning_content).toBe("I should check the weather tool.")
     expect(assistant.tool_calls[0].id).toBe("call_1")
     expect(assistant.tool_calls[0].extra_content).toEqual({ google: { thought_signature: SIG } })
     expect(sent.find((m) => m.role === "tool").tool_call_id).toBe("call_1")
@@ -123,16 +126,25 @@ describe("Gemini 4 Neon on our Vertex AI", () => {
   it("streams a tool_use block whose id carries the signature", async () => {
     const { t } = await paidPerson("vertex-messages-stream")
     const chunks = [
+      { id: "s1", choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "First thought." } }] },
       { id: "s1", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "call_9", type: "function", function: { name: "get_weather", arguments: '{"city":"Paris"}' }, extra_content: { google: { thought_signature: SIG } } }] } }] },
+      { id: "s1", choices: [{ index: 0, delta: { role: "assistant", reasoning: "Second thought." } }] },
+      { id: "s1", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 1, id: "call_10", type: "function", function: { name: "get_weather", arguments: '{"city":"Berlin"}' }, extra_content: { google: { thought_signature: SIG } } }] } }] },
       { id: "s1", choices: [{ index: 0, delta: { content: "" }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 90, completion_tokens: 22, total_tokens: 169 } }
     ]
     const sse = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n"
     record(() => new Response(sse, { headers: { "content-type": "text/event-stream" } }))
     const r = await send(t, "/v1/inference/v1/messages", { model: NEON, max_tokens: 64, stream: true, tools: TOOLS, messages: [{ role: "user", content: "Weather?" }] })
     expect(r.status).toBe(200)
-    const start = r.text.split("\n").find((l) => l.startsWith("data:") && l.includes('"content_block_start"') && l.includes("tool_use"))!
-    const block = JSON.parse(start.slice(5)).content_block
+    const starts = r.text.split("\n").filter((l) => l.startsWith("data:") && l.includes('"content_block_start"') && l.includes("tool_use"))
+    expect(starts).toHaveLength(2)
+    const block = JSON.parse(starts[0]!.slice(5)).content_block
+    const secondBlock = JSON.parse(starts[1]!.slice(5)).content_block
+    expect(r.text.indexOf('"type":"thinking"')).toBeLessThan(r.text.indexOf('"type":"tool_use"'))
+    expect(r.text).toContain('"thinking":"First thought."')
+    expect(r.text).toContain('"thinking":"Second thought."')
     expect(splitToolId(block.id)).toEqual({ id: "call_9", signature: SIG })
+    expect(splitToolId(secondBlock.id)).toEqual({ id: "call_10", signature: SIG })
     expect(r.text).toContain('"stop_reason":"tool_use"')
   })
 })

@@ -385,6 +385,8 @@ export class MockSettingsProvider {
   accountDeleted = false;
   /** Holds `cmux.settings.host.lists` until it settles: a test's host that answers after the values. */
   holdHost: Promise<void> | null = null;
+  /** Holds every `cmux.settings.tokens.run` until it settles (a host that never answers the list). */
+  holdTokens: Promise<void> | null = null;
 
   /** Every catalog action the page ran, with its arguments, in order (tests). */
   readonly actionsRun: Array<{ action: string; args: Params }> = [];
@@ -1299,7 +1301,8 @@ export class MockSettingsProvider {
         return {};
       },
       "cmux.settings.tokens.state": () => this.tokens,
-      "cmux.settings.tokens.run": (params) => {
+      "cmux.settings.tokens.run": async (params) => {
+        if (this.holdTokens) await this.holdTokens;
         const run = params as DeveloperTokensRun;
         if (run.action !== "refresh") this.tokensRuns.push(run);
         const { state, created } = runMockTokens(this.tokens, run);

@@ -143,6 +143,7 @@ agent reads (a response has "method": null), so a test counts what reached the a
 A rate-limit storm (tests/hub_integration/auto_resume_429_storm.rs):
 FAKE_RATE_LIMIT_FILE=<path>: while <path> exists, every prompt fails with the account's 429, naming
 no reset, as a model endpoint that refuses every request on a spent account limit.
+FAKE_RATE_LIMIT_DELAY_MS=<ms>: that refusal comes that many ms after the prompt.
 FAKE_UPSTREAM_URL=<url>: every prompt is a model call to a fake Anthropic upstream at <url> (the
 529-storm chaos test's, tests/hub_integration/auto_resume_529_chaos.rs); see `upstream_turn`.
 FAKE_CAPACITY_FILE=<path>: while <path> exists, every prompt, `/compact` too, fails with a capacity
@@ -193,6 +194,8 @@ def counted(target):
 capacity_storm = [0]
 cancelled = set()
 failed_once = set()
+# "cap-fail-then-hold:": the chats whose continuation answers, then holds its turn open.
+cap_holds = set()
 # "goal:" and "/goal": each session's goal as Codex reports it (session_info_update _meta.goal).
 goals = {}
 cap_failures = {}
@@ -1019,6 +1022,9 @@ def handle_prompt(rid, params):
         return
     limit_file = os.environ.get("FAKE_RATE_LIMIT_FILE")
     if limit_file and os.path.exists(limit_file):
+        # FAKE_RATE_LIMIT_DELAY_MS: the refusal comes that late, as Claude Code answers a 429 only
+        # after its own retries; a steer can reach the turn meanwhile.
+        time.sleep(int(os.environ.get("FAKE_RATE_LIMIT_DELAY_MS", "0")) / 1000)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "API Error: Request rejected (429) · This request would exceed your account's rate limit"}})
         return
     # Recovery fixtures: preserve the session, fail the first turn with the supplied
@@ -1064,6 +1070,26 @@ def handle_prompt(rid, params):
     if text.startswith("cap-fail-once:") and sid not in failed_once:
         failed_once.add(sid)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "API Error: 503 no non-exhausted claude accounts available. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:4016). (error type server_error, HTTP 503)"}})
+        return
+    # "cap-fail-then-hold: X" fails that prompt once as "cap-fail-once" does; a second after its
+    # continuation arrives, its model answers one chunk, then the turn runs until session/cancel
+    # (at most 30 s): a test reads the chat while capacity is back and the continuation runs.
+    if text.startswith("cap-fail-then-hold:") and sid not in failed_once:
+        failed_once.add(sid)
+        cap_holds.add(sid)
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "API Error: 503 no non-exhausted claude accounts available. This is a server-side issue, usually temporary — try again in a moment. (error type server_error, HTTP 503)"}})
+        return
+    if sid in cap_holds and "Your previous turn was cut off by" in text:
+        cap_holds.discard(sid)
+        time.sleep(1.0)
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "back "}})
+        for _ in range(600):
+            if sid in cancelled:
+                cancelled.discard(sid)
+                send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
+                return
+            time.sleep(0.05)
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     # "cap-fail-three: X" keeps the SR2 capacity error across the first three
     # turns.  The fourth prompt succeeds so liveness tests can verify that a
@@ -2779,7 +2805,20 @@ def main():
             elif m == "session/set_model" and params.get("modelId") == os.environ.get("FAKE_REFUSE_ID"):
                 send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "model not available"}})
             elif m == "session/set_model":
-                send({"jsonrpc": "2.0", "id": rid, "result": {}})
+                result = {}
+                # FAKE_SET_MODEL_STATE=1: changing model refreshes the target agent's modes and
+                # effort levels, as the Cloud v2 bridge does when a fork crosses agent families.
+                if os.environ.get("FAKE_SET_MODEL_STATE") == "1":
+                    result = {
+                        "modes": {"currentModeId": "default", "availableModes": [
+                            {"id": "default", "name": "Default"},
+                            {"id": "bypassPermissions", "name": "Bypass Permissions"}]},
+                        "configOptions": [{"id": "effort", "name": "Reasoning", "category": "thought_level",
+                                            "type": "select", "currentValue": "medium",
+                                            "options": [{"value": v, "name": v}
+                                                        for v in ("low", "medium", "high", "xhigh")]}],
+                    }
+                send({"jsonrpc": "2.0", "id": rid, "result": result})
                 if claude_like:
                     update(sid, {"sessionUpdate": "config_option_update", "configOptions": options})
             elif params.get("configId") == "model" and claude_like:
@@ -3119,6 +3158,12 @@ def main():
                      "options": [{"value": v, "name": v} for v in ("low", "medium", "high")]},
                     {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default",
                      "options": [{"value": v, "name": n} for v, n in CLAUDE_MODELS]}]
+            # FAKE_FORK_MODELS=<id,id>: a fork can expose the bridge's account-wide models before
+            # its first prompt, even when the parent session listed only its current agent's model.
+            if os.environ.get("FAKE_FORK_MODELS"):
+                ids = [i for i in os.environ["FAKE_FORK_MODELS"].split(",") if i]
+                result["models"] = {"currentModelId": ids[0],
+                                    "availableModels": [{"modelId": i, "name": i} for i in ids]}
             if os.environ.get("FAKE_FORK_DELAY_MS"):
                 reply = {"jsonrpc": "2.0", "id": rid, "result": result}
                 threading.Timer(int(os.environ["FAKE_FORK_DELAY_MS"]) / 1000, send, args=(reply,)).start()

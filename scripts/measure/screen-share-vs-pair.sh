@@ -87,10 +87,23 @@
 # mode=encode-ab  no viewer and no partner=: run cmux-tui/crates/cmux-rd-host/scripts/encode-gap-ab.sh on this Mac
 #             (VideoToolbox encode back to back vs 150 ms key-press gaps, the power hint unset/0/1) and put its
 #             encode-gap-ab.jsonl and log in report.tgz.
+# app=nightly  (a peer-token= pair, both halves sent with `cmux-ci run --sign-in agent`) the presented leg through
+#             the published NIGHTLY on both Macs: each half copies it into a side instance
+#             (scripts/cmux-next/side-instance.sh, its own bundle id and data; the Mac's own apps are untouched), signs
+#             the copy in with the step's agent session (cloud-mvp-nightly-readback.py prepare: the refresh token goes to
+#             the copy's own token store, never argv, environment or logs), sets its Screen Sharing profile to profile=,
+#             and launches it on the main display. The host half then passes --app-viewer (the viewer's copy) and
+#             --app-host-app (its own), so Total ends at the frame the viewer's NIGHTLY presents in its Mac Screen
+#             pane, and the host's NIGHTLY shares its display. The copies sit at /private/tmp/ssvp-side-<token hash>
+#             on each Mac and go when the half ends. The Cloud backend follows the session's Stack project, as
+#             cloud-move-latency.sh does (production: prod). app-build=N takes that NIGHTLY build (default: the newest
+#             in the feed; the workflow reads it once for both halves). The label gains `-appnightly`.
+#             Leo: "Ok well we can't be letting important rfds like that take breaks".
+#   gh workflow run screen-share-ultra-presented.yml --ref feat-cmux-next -f host_worker=HOST -f viewer_worker=VIEWER
 # Exit: 0 measured, 1 the run failed, 2 bad arguments, 3 the partner is unreachable or the tools did not build.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
-mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" ultra_guard="" ultra_min_qp="" ultra_max_qp="" ultra_speed="" ultra_quality="" timing_log=0 vdisplay_hz="" suffix_vd=""
+mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" ultra_guard="" ultra_min_qp="" ultra_max_qp="" ultra_speed="" ultra_quality="" timing_log=0 vdisplay_hz="" suffix_vd="" app_mode="" app_build=""
 for arg in "$@"; do
   case "$arg" in
     mode=probe|mode=run|mode=encode-ab) mode="${arg#mode=}" ;;
@@ -122,6 +135,8 @@ for arg in "$@"; do
     ultra-speed=0|ultra-speed=1) ultra_speed="${arg#ultra-speed=}" ;;
     ultra-quality=0|ultra-quality=1|ultra-quality=1.0|ultra-quality=0.[0-9]|ultra-quality=0.[0-9][0-9]) ultra_quality="${arg#ultra-quality=}" ;;
     timing-log=0|timing-log=1) timing_log="${arg#timing-log=}" ;;
+    app=nightly) app_mode=nightly ;;
+    app-build=*) app_build="${arg#app-build=}" ;;
     *) echo "screen-share-vs-pair.sh: unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -136,6 +151,10 @@ done
 [[ -z "$stats_ms" || "$stats_ms" =~ ^[0-9]{2,5}$ ]] || { echo "stats-ms= is milliseconds (10 to 99999)" >&2; exit 2; }
 [[ -z "$scene" || "$source" == synthetic ]] || { echo "scene= needs source=synthetic" >&2; exit 2; }
 [[ "$role" == host || -n "$peer_token" ]] || { echo "role=viewer needs peer-token=" >&2; exit 2; }
+[[ -z "$app_build" || "$app_build" =~ ^[0-9]{1,20}$ ]] || { echo "app-build= is a NIGHTLY build number" >&2; exit 2; }
+[[ -z "$app_mode" || -n "$peer_token" ]] || { echo "app=nightly runs on a --pair job (peer-token=)" >&2; exit 2; }
+[[ -z "$app_mode" || -n "${CMUX_CI_SIGNIN_FILE:-}" ]] \
+  || { echo "SSVP FAIL rig: app=nightly needs CMUX_CI_SIGNIN_FILE (send both halves with cmux-ci run --sign-in agent)"; exit 3; }
 [[ "$role" == viewer ]] && mode=run partner=peer
 [[ -n "$mode" ]] || { echo "screen-share-vs-pair.sh: mode=probe, mode=run or mode=encode-ab" >&2; exit 2; }
 if [[ "$mode" == encode-ab ]]; then
@@ -194,11 +213,81 @@ vd_stop() {
   kill "$vd_pid" 2>/dev/null; wait "$vd_pid" 2>/dev/null
   vd_pid=""
 }
-trap 'viewer_done; rig_quit; vd_stop; [[ -n "$rig_root" ]] && rm -rf "$rig_root"; rm -rf "$work"' EXIT
+# app=nightly: this half's NIGHTLY side copy (side_up makes, signs in and launches it; side_down stops and removes it).
+# The one absolute root both halves of a --pair job agree on, named from this run's secret peer token (so no other
+# account can guess it first): the rig's root, and with -side the NIGHTLY copies' root.
+token_root=""
+[[ -n "$peer_token" ]] && token_root="/tmp/ssvp-rd-$(printf '%s' "$peer_token" | shasum -a 256 | cut -c1-12)"
+side_sh=scripts/cmux-next/side-instance.sh side_root="" side_name="" side_app=""
+if [[ -n "$app_mode" ]]; then
+  # Named from the token, as rig_root is, so the host half knows the viewer's copy path; space-free and short
+  # enough for the copy's control socket. Each Mac has its own.
+  side_root="/private$token_root-side"
+  export CMUX_SIDE_ROOT="$side_root"
+  # The copy can only use a session of its backend's Stack project (cloud-move-latency.sh).
+  case "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("project",""))' "$CMUX_CI_SIGNIN_FILE" 2>/dev/null)" in
+    454ecd03-1db2-4050-845e-4ce5b0cd9895) export CMUX_NEXT_CLOUD_BACKEND=staging ;;
+    9790718f-14cd-4f7e-824d-eaf527a82b82) export CMUX_NEXT_CLOUD_BACKEND=prod ;;
+    *) unset CMUX_NEXT_CLOUD_BACKEND ;;
+  esac
+fi
+side_down() {
+  [[ -n "$side_name" ]] || return 0
+  [[ -n "$side_app" ]] && python3 scripts/measure/cloud-mvp-nightly-readback.py keychain-end --app "$side_app" \
+    --config "$side_root/$side_name/config" --out "$work" >/dev/null 2>&1
+  "$side_sh" stop "$side_name" >/dev/null 2>&1 || true
+  "$side_sh" remove "$side_name" >/dev/null 2>&1 || true
+  side_name=""
+}
+# side_up host|viewer: the NIGHTLY copied, signed in, its profile set and launched; sets side_app. Fails naming why.
+side_up() {
+  local who="$1" dmg mnt="$work/mnt-app" out="$work/side-$1"
+  mkdir -p "$side_root" "$out" "$work/nightly-app" && chmod 700 "$side_root"
+  if [[ -n "$app_build" ]]; then
+    dmg="https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-$app_build.dmg"
+  else
+    dmg="$(curl -fsSL --retry 3 --retry-all-errors https://files-next.cmux.com/nightly-next/appcast-arm64.xml \
+      | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
+  fi
+  [[ "$dmg" == https://* ]] || { echo "SSVP app FAIL rig: no NIGHTLY DMG in the feed"; return 1; }
+  mkdir -p "$mnt"
+  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/app.dmg" "$dmg" \
+    && hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/app.dmg" >/dev/null \
+    && ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/nightly-app/cmux NIGHTLY.app"
+  local got=$?
+  hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ "$got" == 0 ]] || { echo "SSVP app FAIL rig: could not copy the NIGHTLY out of $dmg"; return 1; }
+  side_name="ssvp-$who"
+  "$side_sh" make "$side_name" --from "$work/nightly-app/cmux NIGHTLY.app" --label "cmux ssvp $who" --neutral-shell \
+    >>"$work/side.log" 2>&1 || { echo "SSVP app FAIL rig: side-instance make: $(tail -3 "$work/side.log" | tr '\n' ' ')"; return 1; }
+  side_app="$("$side_sh" path "$side_name")"
+  python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$side_app" --config "$side_root/$side_name/config" \
+    --out "$out" 2>&1 | sed 's/^CMR /SSVP app /'
+  [[ "${PIPESTATUS[0]}" == 0 && -s "$out/token-store-path" ]] || { echo "SSVP app FAIL rig: the $who copy was not signed in"; return 1; }
+  rm -f "$out/token-store-path"
+  # remote.screenSharingProfile is a user-only setting: the copy's own cmux-next.json carries it (as
+  # screen-share-vs.py app launch writes it for an app it starts).
+  python3 -I - "$side_root/$side_name/config/cmux-next.json" "$profile" <<'PY' || { echo "SSVP app FAIL rig: the profile setting"; return 1; }
+import json, os, sys
+path, profile = sys.argv[1], {"standard": "balanced", "ultra": "ultra"}.get(sys.argv[2])
+root = json.load(open(path)) if os.path.isfile(path) and open(path).read().strip() else {}
+if profile:
+    root.setdefault("remote", {})["screenSharingProfile"] = profile
+json.dump(root, open(path, "w"), indent=2)
+PY
+  local env=(--env CMUX_NEXT_SOCKET_MODE=automation --env CMUX_NEXT_TEST_WINDOW_FRAME=0,0,1500,950)
+  [[ -n "${CMUX_NEXT_CLOUD_BACKEND:-}" ]] && env+=(--env "CMUX_NEXT_CLOUD_BACKEND=$CMUX_NEXT_CLOUD_BACKEND")
+  # --shown: on the real main display; the presented leg refuses a window off the primary display.
+  "$side_sh" launch "$side_name" --shown "${env[@]}" -- --skip-onboarding >>"$work/side.log" 2>&1 \
+    || { echo "SSVP app FAIL rig: side-instance launch: $(tail -3 "$work/side.log" | tr '\n' ' ')"; return 1; }
+  echo "SSVP app $who NIGHTLY $(plutil -extract CFBundleVersion raw -o - "$side_app/Contents/Info.plist" 2>/dev/null) \
+backend=${CMUX_NEXT_CLOUD_BACKEND:-default} profile=${profile:-none} at $side_app"
+}
+trap 'viewer_done; rig_quit; vd_stop; side_down; [[ -n "$rig_root" ]] && rm -rf "$rig_root"; [[ -n "$side_root" ]] && rm -rf "$side_root"; rm -rf "$work"' EXIT
 mkdir -p "$out"
 self=$(hostname -s)
 self_ip=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)
-pack() { tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls run.jsonl run.log probe.txt rig.log host-timing.jsonl 2>/dev/null); }
+pack() { tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls run.jsonl run.log probe.txt rig.log host-timing.jsonl side.log 2>/dev/null); }
 
 {
   echo "SSVP self $self ip=${self_ip:-?} user=$(id -un)"
@@ -206,7 +295,7 @@ pack() { tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls run.jsonl run.
   # The main display's mode and every refresh rate it offers at that pixel size: a 60 Hz-only display
   # floors the key-to-frame time near 40 ms (capture plus present wait a refresh each), and max-refresh=1
   # can only raise to a rate listed here. `offered=60` on the host means a faster display, not a flag.
-  echo "SSVP display $(perl -e 'alarm 120; exec @ARGV' xcrun swift - 2>&1 <<'SWIFT' | tail -1
+  echo "SSVP display $(perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 120 xcrun swift - 2>&1 <<'SWIFT' | tail -1
 import CoreGraphics
 import Foundation
 let id = CGMainDisplayID()
@@ -233,7 +322,7 @@ if [[ -n "$peer_token" ]]; then
   printf '%s\n' "$peer_token" >"$work/peer-token"; chmod 600 "$work/peer-token"
   # Each cmux-ci step has its own HOME, so the two halves share no home-relative --root: both use one
   # absolute path, named from the token so both halves agree on it, and each removes it when done.
-  rig_root="/tmp/ssvp-rd-$(printf '%s' "$peer_token" | shasum -a 256 | cut -c1-12)"
+  rig_root="$token_root"
 elif [[ "$partner" == self ]]; then
   # partner=self: host and viewer share this step's HOME, which on a fleet worker sits under
   # "/Library/Application Support/...": the home-relative default root had a space, and every unquoted
@@ -250,6 +339,12 @@ root_args=()
 [[ -n "$rig_root" ]] && root_args=(--root "$rig_root")
 if [[ "$role" == viewer ]]; then
   [[ -n "$self_ip" ]] || { echo "SSVP no LAN address on $self" | tee -a "$work/probe.txt"; pack; exit 3; }
+  # app=nightly: the viewing NIGHTLY copy is up and signed in before the host half dials, which opens its pane.
+  if [[ -n "$app_mode" ]]; then
+    side_up viewer >"$work/side-up.log" 2>&1; up=$?  # not in a pipe: side_down needs side_name here
+    tee -a "$work/probe.txt" <"$work/side-up.log"
+    [[ "$up" == 0 ]] || { pack; exit 3; }
+  fi
   echo "SSVP viewer serving $self_ip:$peer_port for ${hold_s} s" | tee -a "$work/probe.txt"
   # What decides whether the host half's dial lands: this Mac's Application Firewall (read only) and a
   # connect to its own LAN address once the server listens (a refused self-connect is a bind problem).
@@ -442,6 +537,16 @@ if [[ "$host" == nightly ]]; then
   echo "SSVP host NIGHTLY ${version:-?} $dmg helper=$helper helper_version=${helper_version:-?}" | tee -a "$work/probe.txt"
 fi
 
+app_args=()
+if [[ -n "$app_mode" ]]; then
+  # Not in a pipe: side_up sets side_name and side_app here, for the leg and side_down.
+  side_up host >"$work/side-up.log" 2>&1; up=$?
+  tee -a "$work/probe.txt" <"$work/side-up.log"
+  [[ "$up" == 0 ]] || { pack; exit 3; }
+  # The host copy's bundled `cmux` (the presented leg starts the rig in it) dials the copy's own socket.
+  eval "$("$side_sh" cli-env "$side_name")" || { echo "SSVP app FAIL rig: cli-env" | tee -a "$work/probe.txt"; pack; exit 3; }
+  app_args=(--app-viewer "$side_root/ssvp-viewer/cmux ssvp viewer.app" --app-host-app "$side_app")
+fi
 link=wired loss_args=() profile_args=() suffix=
 [[ "$host_ip_kind" == tailnet ]] && link=wired-tailnet
 [[ "$partner" == self ]] && link=loopback
@@ -461,6 +566,7 @@ suffix+="$suffix_vd"
 [[ -n "$ultra_quality" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_QUALITY=$ultra_quality"); suffix+="-q$ultra_quality"; }
 [[ "$timing_log" == 1 ]] && rate_args+=(--keep-timing "$work/host-timing.jsonl")
 [[ "$max_fps" != 60 ]] && suffix+="-fps$max_fps"
+[[ -n "$app_mode" ]] && suffix+="-app$app_mode"
 if [[ "$loss" != 0 ]]; then
   link="loss${loss}" loss_args=(--host-test-loss "$loss")
 fi
@@ -474,7 +580,7 @@ for kind in ${inputs//,/ }; do
     --tools "$work/tools" ${host_args[@]+"${host_args[@]}"} --stacks cmux --source "$source" --link "$link" \
     ${loss_args[@]+"${loss_args[@]}"} ${profile_args[@]+"${profile_args[@]}"} ${env_args[@]+"${env_args[@]}"} ${rate_args[@]+"${rate_args[@]}"} --max-fps "$max_fps" --cmux-input "$kind" --samples "$samples" \
     --fps-trials "$legfps" --trials "$trials" --label "pair-job-$host-$kind$suffix" --rev "$(git rev-parse HEAD)" \
-    ${root_args[@]+"${root_args[@]}"} \
+    ${root_args[@]+"${root_args[@]}"} ${app_args[@]+"${app_args[@]}"} \
     --out "$work/run-$kind.jsonl" 2>&1 | tee -a "$work/run.log"
   leg=${PIPESTATUS[0]}
   cat "$work/run-$kind.jsonl" >>"$work/run.jsonl" 2>/dev/null
