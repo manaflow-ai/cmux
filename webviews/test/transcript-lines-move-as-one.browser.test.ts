@@ -471,7 +471,19 @@ await requireBrowserLane("transcript-lines-move-as-one.browser.test.ts", async (
             (window as unknown as { __judgeScroll?: boolean }).__judgeScroll = true;
           });
           const head = page.locator(".acpmux-scroll .cv-tool.is-toggle").last();
-          await head.waitFor();
+          await head.waitFor({ timeout: 8000 }).catch(async (error) => {
+            const shape = await page.evaluate(() =>
+              [...document.querySelectorAll(".acpmux-scroll [data-row-id]")].map(
+                (row) =>
+                  `${row.getAttribute("data-row-id")}: ${[...row.querySelectorAll("[class]")]
+                    .slice(0, 6)
+                    .map((n) => `${n.tagName}.${String(n.className).replace(/ /g, ".")}`)
+                    .join(" ")} | ${(row.textContent ?? "").slice(0, 80)}`,
+              ),
+            );
+            console.log(`MOVES_AS_ONE_ROWS ${JSON.stringify(shape)}`);
+            throw error;
+          });
           for (const step of ["open", "close"] as const) {
             const before = (await head.boundingBox())!.y;
             await probe(page);
