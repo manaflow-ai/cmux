@@ -65,7 +65,8 @@ on:
 
 concurrency:
   group: cmux-next-crash-class-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 permissions:
   contents: read

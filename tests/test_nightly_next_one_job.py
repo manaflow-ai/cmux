@@ -720,10 +720,13 @@ echo provenance > "$2.ref"
         self.assertIs(steps[hand].get("continue-on-error"), True)
         self.assertIn("feed_written == 'true'", one_line(steps[hand].get("if")))
         self.assertIn("newer-push-waiting.sh", steps[hand]["run"])
-        for name in ("Bundle size budget", "Refuse stray processes before the notary key",
-                     "Hand the deltas job its inputs"):
+        for name in ("Refuse stray processes before the notary key", "Hand the deltas job its inputs"):
             self.assertGreater(names.index(name), hand, name)
             self.assertIn("!env.NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
+        # cmux#82049: the bundle size report runs after the feed even when a newer push waits.
+        size = names.index("Bundle size budget")
+        self.assertGreater(size, hand)
+        self.assertNotIn("NEWER_PUSH_WAITING", one_line(steps[size].get("if")))
         pkg = names.index("Build, sign, notarize and upload the pre-warming .pkg")
         self.assertGreater(pkg, names.index("Refuse stray processes before the notary key"))
         self.assertIn("steps.one-pkg-fence.outcome == 'success'", one_line(steps[pkg].get("if")))

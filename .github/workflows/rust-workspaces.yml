@@ -128,6 +128,7 @@ on:
       - "schemas/tab-strip-commands/vectors.json"
       - "schemas/theme/slots.json"
       - "schemas/theme/theme-ink-vectors.json"
+      - "schemas/theme/theme-sides.json"
       - "schemas/transcript-look/transcript-look.json"
       - "schemas/window-registry-store/vectors.json"
       - "schemas/window-registry/vectors.json"
