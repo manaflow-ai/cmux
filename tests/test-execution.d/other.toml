@@ -332,6 +332,11 @@ path = "tests/test_device_glyph_generator.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_dhat_top.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dhat_top.py"
+
+[[test]]
 path = "tests/test_dict_literals_no_repeated_keys.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dict_literals_no_repeated_keys.py"
@@ -510,9 +515,14 @@ path = "tests/test_github_git_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_github_refs_wasm_cache.py"
+lane = "manual"
+reason = "Red at feat-cmux-next 2026-12-11 (not run green here: the local sparse checkout lacks webviews/scripts/gen-github-refs-wasm.mjs); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_github_refs_wasm_cache.py"
+
+[[test]]
 path = "tests/test_github_refs_wasm_sparse.py"
 lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_github_refs_wasm_sparse.py"
+reason = "Red at feat-cmux-next 2026-12-11 (not run green here: the local sparse checkout lacks webviews/scripts/gen-github-refs-wasm.mjs); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_github_refs_wasm_sparse.py"
 
 [[test]]
 path = "tests/test_github_release_publication.py"
@@ -1080,11 +1090,6 @@ lane = "manual"
 reason = "Bounded pre-push tier: cmux-ci test -- python3 tests/test_prepush_fast_tier.py; sandbox behavior needs warm Bun and Linux bubblewrap."
 
 [[test]]
-path = "tests/test_prepush_infra_copy.py"
-lane = "manual"
-reason = "Pins the pre-push gate layer that refuses an edit to the cmux-infra copy under scripts/ci before the push. Run python3 tests/test_prepush_infra_copy.py after changing infra_copy_drift (under a second)."
-
-[[test]]
 path = "tests/test_prepush_no_verdict_never_subtracts.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins that each layer of scripts/cmux-next/prepush-gate.py that subtracts the base's findings never subtracts a run that gave no verdict (a crash or a timeout alike on both sides); run python3 tests/test_prepush_no_verdict_never_subtracts.py yourself after changing one (a few seconds, no build)."
@@ -1178,6 +1183,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_rc_intel_mac_support.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_rc_tui_reuse.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1346,6 +1355,16 @@ lane = "linux-guard"
 path = "tests/test_scroll_measurement_metrics.py"
 lane = "manual"
 reason = "Run through cmux-ci after changing native scroll receipt validation; isolated Python checks launch no app. Kept out of CI under the 2026-10-23 no-new-CI rule, since lifted."
+
+[[test]]
+path = "tests/test_secret_jobs_owned_only.py"
+lane = "manual"
+reason = "Red at feat-cmux-next 2026-12-11 (secret-holding jobs list differs (app-quota-reading.yml read, bench-base, ...)); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_secret_jobs_owned_only.py"
+
+[[test]]
+path = "tests/test_secret_jobs_owned_only_overflow.py"
+lane = "manual"
+reason = "Red at feat-cmux-next 2026-12-12 (22 secret-holding jobs read a vendor label: backend.yml vitess-development, ...); wire it into ci-guards.yml Validate the workflow guards no step ran (2026-12-12) once it passes. Run it: python3 tests/test_secret_jobs_owned_only_overflow.py"
 
 [[test]]
 path = "tests/test_seed_decide.py"
