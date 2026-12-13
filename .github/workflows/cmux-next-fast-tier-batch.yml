@@ -38,6 +38,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ ((inputs.only == '' || inputs.only == 'cargo') && github.repository == 'manaflow-ai/cmux') || ((inputs.only == '' || inputs.only == 'swift-fleet' || inputs.only == 'swift') && github.repository == 'manaflow-ai/cmux' && vars.CI_COMPILE_CHECK_GATEWAY != '') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-fast-tier-batch

@@ -57,6 +57,18 @@ pub unsafe fn process_main() -> Result<()> {
         // SAFETY: as above, before any thread exists.
         unsafe { std::env::remove_var(key) };
     }
+    // A HOME that is another account's folder (a privileged updater's restart can leave
+    // HOME=/var/root) becomes this account's own, before anything reads it.
+    #[cfg(unix)]
+    if let Some(home) = crate::daemon::foreign_home_replacement() {
+        eprintln!(
+            "acpmux: HOME {:?} is another account's; using {}",
+            std::env::var_os("HOME"),
+            home.display()
+        );
+        // SAFETY: as above, before any thread exists.
+        unsafe { std::env::set_var("HOME", &home) };
+    }
     // gh runs through the gh-quota shim in everything this process starts (`gh_shim_path.rs`).
     #[cfg(unix)]
     // SAFETY: as above, before any thread exists.
