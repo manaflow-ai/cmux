@@ -2078,6 +2078,22 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     position = await client.receivedPosition
                     continue
                 }
+                // The ping may have spanned a link outage, or waits behind an upload's bytes:
+                // the link says which (``TerminalLinkCheck``).
+                if let link = self.linkCheck {
+                    switch await self.askLink(link, client: client) {
+                    case nil: return
+                    case .stuck: break
+                    case .answered:
+                        provenAt = instants.now()
+                        position = await client.receivedPosition
+                        continue
+                    case .linkSilent:
+                        log.notice("surface \(self.surface, privacy: .public): ping unanswered and the link's own ping too; the link is checked, the channel stays")
+                        self.onLinkSuspect?()
+                        continue
+                    }
+                }
                 log.error("surface \(self.surface, privacy: .public): attach channel silent (\(stalled ? "send unanswered" : "no frame", privacy: .public), ping unanswered for \(timeout, privacy: .public)); reattaching")
                 self.liveness = nil
                 self.channelEnded(client)
@@ -2085,6 +2101,58 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 return
             }
         }
+    }
+
+    private enum LinkAnswer { case answered, stuck, linkSilent }
+
+    /// After a ping the channel did not answer in time: pings the channel again, then the link
+    /// itself (``TerminalLinkCheck``). The channel answering first: slow, not stuck. The link's
+    /// pong first and no answer within ``livenessLinkGrace`` of it: stuck. Neither within
+    /// ``livenessLinkWait``: the link is silent or full. Nil when the check ended meanwhile.
+    private func askLink(_ link: TerminalLinkCheck, client: DaemonClient) async -> LinkAnswer? {
+        enum Heard: Sendable { case channel, link, late }
+        let clock = clock
+        let wait = livenessLinkWait, grace = livenessLinkGrace
+        let (heard, feed) = AsyncStream<Heard>.makeStream()
+        livenessWait = .link
+        // The channel's ping is written before the link's: the same stream carries them in order.
+        let channelPing = Task {
+            if (try? await client.request("ping", deadline: wait, clock: clock)) != nil { feed.yield(.channel) }
+        }
+        let linkPing = Task { if await link.pong() { feed.yield(.link) } }
+        let timer = Task {
+            try? await clock.sleep(for: wait)
+            feed.yield(.late)
+        }
+        defer {
+            timer.cancel()
+            linkPing.cancel()
+            _ = channelPing
+            feed.finish()
+        }
+        var first: Heard = .late
+        for await next in heard { first = next; break }
+        guard !Task.isCancelled, self.client === client else { return nil }
+        var answer: LinkAnswer
+        switch first {
+        case .channel: answer = .answered
+        case .late: answer = .linkSilent
+        case .link:
+            livenessWait = .grace
+            let graceTimer = Task {
+                try? await clock.sleep(for: grace)
+                feed.yield(.late)
+            }
+            answer = .stuck
+            for await next in heard {
+                if next == .channel { answer = .answered }
+                if next != .link { break }
+            }
+            graceTimer.cancel()
+            guard !Task.isCancelled, self.client === client else { return nil }
+        }
+        livenessWait = nil
+        return answer
     }
 
     private func stopLiveness() {
