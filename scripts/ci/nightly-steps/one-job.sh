@@ -170,6 +170,8 @@ case "${1:-}" in
     ;;
   source)
     [[ "$NIGHTLY_BUILD" =~ ^[0-9]+$ && "$BUILD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid build $NIGHTLY_BUILD at $BUILD_SHA" >&2; exit 1; }
+    # BUILD_SHA is local to this step. Give wipe the exact SHA selected for publication.
+    echo "CMUX_NIGHTLY_PRODUCT_SHA=$BUILD_SHA" >> "$GITHUB_ENV"
     # nightly-out (and cef-runtime, language-packs): what publish-nightly downloads, from this workspace.
     mkdir -p nightly-out
     cp -c final-dmg/* remote-daemon-assets/cmuxd-remote-* nightly-out/ 2>/dev/null || \
@@ -204,55 +206,14 @@ case "${1:-}" in
     # holds the keychain and the key files). Leo, 2026-12-11: "throwing away asap is not good. it needs grace
     # periods/etc. i mean, if it built successfully, we often ought to just keep that." The signed app, the final
     # DMG, nightly-out and the tested digests move (same volume: no copy) to CMUX_NIGHTLY_KEEP_DIR/RUN-ATTEMPT-JOB;
-    # the newest CMUX_NIGHTLY_KEEP_RUNS (3) and any younger than 24 h stay; nothing is kept when the volume has under
-    # CMUX_NIGHTLY_KEEP_MIN_FREE_GB (30) free. CMUX_NIGHTLY_KEEP=off: wiped as before.
-    keep_root="${CMUX_NIGHTLY_KEEP_DIR:-${HOME:-/nonexistent}/.cmux-nightly-kept}"
+    # a confirmed full disk discards the fresh output only after expired products are reclaimed oldest-first.
     preserve_products=false
     if [ "${CMUX_NIGHTLY_KEEP:-on}" != off ] && [ -n "${GITHUB_RUN_ID:-}" ] &&
        { [ -d signed ] || [ -d final-dmg ] || [ -d nightly-out ] || [ -d tested ]; }; then
-      keep="$keep_root/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-job}"
-      free_kb="$(df -Pk . 2>/dev/null | awk 'NR == 2 {print $4}')" || free_kb=
-      if [[ "$free_kb" =~ ^[0-9]+$ ]] &&
-         [ "$(( free_kb / 1048576 ))" -lt "${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}" ]; then
-        echo "not keeping this job's products: $(( free_kb / 1048576 )) GB free, under CMUX_NIGHTLY_KEEP_MIN_FREE_GB ${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}"
-      else
-        preserve_products=true
-        if mkdir -p "$keep_root" && mkdir "$keep"; then
-          complete=true
-          for d in signed final-dmg nightly-out tested; do
-            if [ -e "$d" ] || [ -L "$d" ]; then
-              if [ -d "$d" ] && [ ! -L "$d" ] && mv "$d" "$keep/$d" &&
-                 [ -d "$keep/$d" ] && [ ! -e "$d" ] && [ ! -L "$d" ]; then
-                :
-              else
-                complete=false
-                echo "::warning::Nightly retention could not confirm $d; leaving any remaining original in the workspace"
-              fi
-            fi
-          done
-          if [ "$complete" = true ]; then
-            if receipt="$(mktemp "$keep/.kept.XXXXXXXX")" &&
-               printf 'run=%s attempt=%s job=%s build_sha=%s build=%s kept=%s\n' "$GITHUB_RUN_ID" "${GITHUB_RUN_ATTEMPT:-1}" \
-                 "${GITHUB_JOB:-}" "${BUILD_SHA:-}" "${NIGHTLY_BUILD:-}" "$(date -u +%FT%TZ)" > "$receipt" &&
-               mv "$receipt" "$keep/kept.txt"; then
-              echo "kept this job's products in $keep"
-            else
-              [ -z "${receipt:-}" ] || rm -f "$receipt"
-              echo "::warning::Nightly products moved to $keep but no complete retention receipt was written"
-            fi
-          fi
-        else
-          echo "::warning::Nightly retention could not create a new directory at $keep; leaving original products in the workspace"
-        fi
-      fi
-      n=0
-      while IFS= read -r old; do
-        n=$((n + 1))
-        [ "$n" -gt "${CMUX_NIGHTLY_KEEP_RUNS:-3}" ] || continue
-        [ -n "$(find "$old" -maxdepth 0 -mmin +1440 2>/dev/null)" ] || continue
-        chmod -R u+w "$old" 2>/dev/null || true
-        rm -rf "$old"
-      done < <(ls -1dt "$keep_root"/*/ 2>/dev/null)
+      status=0
+      python3 "$(dirname "$0")/../builder_products.py" nightly || status=$?
+      # Only FULL authorizes deletion. A failed move or missing receipt must leave the originals alone.
+      if [ "$status" -ne 3 ]; then preserve_products=true; fi
     fi
     if [ "$preserve_products" = false ]; then
       rm -rf signed final-dmg nightly-out tested

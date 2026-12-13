@@ -16,4 +16,5 @@ fi
 # Why: note-459
 archive="$RUNNER_TEMP/cmux-next-dev-daily-unsigned-${DEV_DAILY_SHA}.app.zip"
 scripts/cmux-next/compile-dev-release.sh "$archive"
+python3 scripts/ci/builder_products.py dev "$archive" "$DEV_DAILY_SHA" || true
 echo "archive=$archive" >> "$GITHUB_OUTPUT"

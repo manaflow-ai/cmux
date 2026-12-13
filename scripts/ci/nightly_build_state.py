@@ -73,6 +73,7 @@ import sys
 import time
 from typing import Mapping
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from builder_products import reclaim_before_cache_drop  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
 
 STATE_ROOT = 'Library/Caches/cmux-nightly-next'
@@ -794,7 +795,7 @@ def seed_packages(packages: Path, workspace: Path) -> None:
 
 # Written by run-xcodebuild-with-diagnostics.sh when the Xcode build service crashed in a build on ROOT.
 HOST_CRASH_MARK = 'xcode-service-crashed'
-# Above this share of the data volume used AND under HOST_DISK_MIN_FREE_GIB free, a host build drops its CAS first
+# Above this share of the data volume used AND under HOST_DISK_MIN_FREE_GIB free, a host build drops its CAS after expired products
 # (never its DerivedData: a clean build writes it back, module docstring). One signer Mac ran at 95-97% (30 GiB free, 10 GiB eaten per run) while every build crashed,
 # 2026-11-27. The share alone is the wrong test on a big shared container: at 90-98% used the builders still had
 # 47-93 GiB free, and the prune freed 4-11 GiB a build then wrote back, so it only turned an incremental build into a
@@ -899,6 +900,9 @@ def prune_host(root: Path, workspace: Path | None = None) -> str:
         keep = {hashlib.sha256(f'{workspace.resolve()}'.encode()).hexdigest()[:32]} if workspace else set()
         evict_idle_identities(root.parent, keep)
     why = prune_reason(root)
+    if why:
+        reclaim_before_cache_drop(root, lambda: prune_reason(root))
+        why = prune_reason(root)
     if not why:
         return ''
     cache = root / 'CompilationCache'

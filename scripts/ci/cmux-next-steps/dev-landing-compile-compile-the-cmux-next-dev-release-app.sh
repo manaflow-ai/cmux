@@ -9,5 +9,6 @@ if [[ -n "$REUSED_ARCHIVE" && -f "$REUSED_ARCHIVE" ]]; then
   mv -f "$REUSED_ARCHIVE" "$archive"
 else
   scripts/cmux-next/compile-dev-release.sh "$archive"
+  python3 scripts/ci/builder_products.py dev "$archive" "$GITHUB_SHA" || true
 fi
 echo "archive=$archive" >> "$GITHUB_OUTPUT"
