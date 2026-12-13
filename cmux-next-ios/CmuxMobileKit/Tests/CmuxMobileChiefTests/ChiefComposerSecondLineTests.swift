@@ -69,11 +69,13 @@ struct ChiefComposerSecondLineTests {
         defer { host.close() }
         let composer = host.controller.composer
         let textView = composer.textView
-        composer.maximumFieldHeight = ConversationTheme.composerMinHeight + 3 * ConversationTheme.lineHeight
-        for line in 1...10 {
+        // Taller than the window: past the tallest field the host allows (it sets
+        // `maximumFieldHeight` from the space above the composer on every layout).
+        for line in 1...60 {
             textView.insertText(line == 1 ? "line 1" : "\nline \(line)")
             host.settle()
         }
+        #expect(composer.fieldHeight == composer.maximumFieldHeight, "the field stops at its tallest")
         #expect(textView.contentSize.height > textView.bounds.height + 0.5, "the draft scrolls inside the field")
         let caret = textView.caretRect(for: textView.endOfDocument)
         let visible = CGRect(origin: textView.contentOffset, size: textView.bounds.size)
