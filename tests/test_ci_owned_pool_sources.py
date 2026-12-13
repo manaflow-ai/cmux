@@ -56,6 +56,7 @@ import sys
 import tempfile
 import textwrap
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -183,15 +184,22 @@ def fetch_tip(name: str) -> str | None:
     private = PRIVATE_REFS + name
     git("update-ref", "-d", private)
     if ON_CI and already_shallow_and_partial():
-        done = git("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", f"+refs/heads/{name}:{private}")
+        args = ("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", f"+refs/heads/{name}:{private}")
     elif ON_CI and is_shallow():
         # A shallow full checkout (the PR pipeline's fetch-depth 2): a plain fetch walks the other branch's whole
         # history into it (45 s, then refused, in the 11-28 probe) and --depth=1 keeps it as shallow as it was.
-        done = git("fetch", "--no-tags", "--depth=1", "origin", f"+refs/heads/{name}:{private}")
+        args = ("fetch", "--no-tags", "--depth=1", "origin", f"+refs/heads/{name}:{private}")
     else:
-        done = git("fetch", "--no-tags", "origin", f"+refs/heads/{name}:{private}")
-    if has_ref(private):
-        return private
+        args = ("fetch", "--no-tags", "origin", f"+refs/heads/{name}:{private}")
+    # Three tries: the checkout's .git is shared with the steps running beside this one (and new_red_only.sh's base
+    # worktree), so a fetch can lose to another's shallow or ref lock. The base re-run in post-merge batch
+    # 49068474539 (12-13) fetched neither branch, so the head's long-standing twin drift read as a new red.
+    for pause in (2, 5, 0):
+        done = git(*args)
+        if has_ref(private):
+            return private
+        if pause:
+            time.sleep(pause)
     # Why it failed, for the "is not available" failures: the base re-run of new_red_only.sh (12-13, run 49068474539)
     # could fetch neither branch and said nothing more.
     FETCH_ERRORS[name] = " ".join((done.stderr or done.stdout or f"git fetch exit {done.returncode}").split())[-400:]
