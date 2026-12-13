@@ -310,9 +310,37 @@ class EvaluateTests(unittest.TestCase):
         api = Api(runs, {1: [one("in_progress", "cmux15-glaeda")]})
         host, pin, why = pick_mod.evaluate(env(), api, now=NOW)
         self.assertEqual(host, "ultra1", why)
-        # the listing, the two open loop runs, and the one finished loop run (its last outcome)
-        self.assertEqual(len(api.paths), 4, api.paths)
+        # the listing, the two open loop runs, the one finished loop run (its last outcome), and the open runs off
+        # nightly-next (LIVE_MAIN_BUILDS; none here)
+        self.assertEqual(len(api.paths), 5, api.paths)
         self.assertFalse(any("/runs/500/" in p or "/runs/4/" in p for p in api.paths), api.paths)
+
+    def test_main_nightly_build_started_after_the_census_is_a_long_drain(self):
+        """LIVE_MAIN_BUILDS: runs 49061041681 and 49061506926 (2026-12-13) took a signer as wholly idle while main.s
+        scheduled nightly built on its trusted-main runner, which the census (older than the build) showed idle."""
+        runners = fleet(cmux15_glaeda_trusted_main=runner("cmux15-glaeda-trusted-main", signer=False),
+                        ultra1_glaeda=runner("ultra1-glaeda", busy=True))
+        main_run = {"id": 77, "status": "in_progress", "event": "schedule", "display_title": "Nightly",
+                    "head_branch": "main"}
+        build = {"name": "build-nightly-app", "status": "in_progress", "runner_name": "cmux15-glaeda-trusted-main",
+                 "started_at": "2026-12-13T03:30:56Z"}
+        api = Api([loop_run(1), main_run], {1: [one("in_progress", "ultra1-glaeda")], 77: [build]})
+        (host, _, why), _ = pick_mod.evaluate_all(env(runners), api, now=NOW)
+        self.assertNotIn("an idle signer with no nightly-next-one", why)
+        self.assertIn("actions/runs/77/jobs?filter=latest&per_page=100", api.paths)
+        # without the main build cmux15 is the wholly idle pick
+        (host, _, why), _ = pick_mod.evaluate_all(env(runners), Api([loop_run(1), main_run],
+                                                  {1: [one("in_progress", "ultra1-glaeda")]}), now=NOW)
+        self.assertEqual(host, "cmux15", why)
+        self.assertIn("an idle signer with no nightly-next-one", why)
+
+    def test_a_failed_main_build_read_keeps_the_pick(self):
+        def get(path):
+            if "status=in_progress" in path:
+                raise TimeoutError("read timed out")
+            return Api([], {})(path)
+        (host, _, why), _ = pick_mod.evaluate_all(env(), get=get, now=NOW)
+        self.assertEqual(host, "cmux15", why)
 
     def test_live_sibling_job_overrides_an_idle_census(self):
         runners = [runner("maca-glaeda"), runner("maca-glaeda-1"), runner("macb-glaeda")]
@@ -327,7 +355,7 @@ class EvaluateTests(unittest.TestCase):
                     chosen, hedge = pick_mod.evaluate_all(env(runners), api, now=NOW)
                     self.assertEqual(chosen[0], primary, chosen[2])
                     self.assertEqual(hedge[0], hedge_host, hedge[2])
-                    self.assertEqual(len(api.paths), 2, api.paths)
+                    self.assertEqual(len(api.paths), 3, api.paths)  # and LIVE_MAIN_BUILDS' listing
 
     def test_active_unlisted_sibling_is_not_a_free_hedge(self):
         job = {"name": "sign-live-code-variant", "status": "in_progress",
