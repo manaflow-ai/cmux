@@ -3,8 +3,8 @@
 // other agents (an `acpmux send` among them) and calls to the cmux-subsessions tools as cards,
 // and everything else as its own row.
 import { pathKey, type AcpmuxActivity, type AcpmuxRow } from "../model";
-import { editedPaths, isBareShellName } from "../toolPaths";
 import type { Translate } from "../i18n";
+import { editedPaths, isBareShellName } from "../toolPaths";
 import { toolKind } from "../toolNames";
 import { acpmuxMcpSends } from "./acpmuxMcpSends";
 import { acpmuxSendCalls, recordedMessageBodyChangesForTool, type AcpmuxSendCallPart } from "./acpmuxSends";
