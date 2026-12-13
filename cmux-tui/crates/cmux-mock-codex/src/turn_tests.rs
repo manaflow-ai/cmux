@@ -88,9 +88,13 @@ fn the_edit_diff_matches_its_before_text() {
 #[test]
 fn argv_is_parsed_as_codex_parses_it() {
     let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    assert_eq!(command(&v(&["app-server"])), Command::AppServer);
-    assert_eq!(command(&v(&["-c", "model=x", "app-server"])), Command::AppServer);
-    assert_eq!(command(&v(&["--enable=foo", "app-server"])), Command::AppServer);
+    assert_eq!(command(&v(&["app-server"])), Command::AppServer(vec![]));
+    assert_eq!(command(&v(&["-c", "model=x", "app-server"])), Command::AppServer(vec![]));
+    assert_eq!(command(&v(&["--enable=foo", "app-server"])), Command::AppServer(vec![]));
+    assert_eq!(
+        command(&v(&["app-server", "--listen", "unix:///run/x.sock"])),
+        Command::AppServer(v(&["--listen", "unix:///run/x.sock"]))
+    );
     assert_eq!(command(&v(&["login", "status"])), Command::LoginStatus);
     assert_eq!(command(&v(&["--version"])), Command::Version);
     assert_eq!(command(&v(&["exec", "hi"])), Command::Exec(v(&["hi"])));
@@ -106,6 +110,40 @@ fn config_reads_its_knobs() {
     });
     assert_eq!(cfg.speed, 4.0);
     assert_eq!(cfg.approval_timeout, Some(std::time::Duration::from_secs(90)));
+    assert!(!cfg.pool, "the shared server is offered only when asked");
     let bad = crate::config::Config::from_lookup(|_| Some("-1".into()));
     assert_eq!(bad.speed, 1.0);
+    assert!(!bad.pool);
+    for (value, on) in [("1", true), ("true", true), ("on", true), ("0", false), ("", false)] {
+        let cfg = crate::config::Config::from_lookup(|k| {
+            (k == "CMUX_MOCK_CODEX_POOL").then(|| value.to_owned())
+        });
+        assert_eq!(cfg.pool, on, "{value:?}");
+    }
+}
+
+/// acpmux asks `app-server --help` whether a Codex can be shared, then its keeper runs
+/// `app-server [-c k=v] --listen unix://PATH` (`codex_pool.rs`).
+#[test]
+fn app_server_serves_stdio_unless_told_to_listen() {
+    use crate::{Serving, serving};
+    let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    // Without the knob nothing changes: the help is not offered, and stdio is served as before.
+    assert_eq!(serving(&[], false), Serving::Stdio);
+    assert_eq!(serving(&v(&["--help"]), false), Serving::Stdio);
+    assert_eq!(serving(&v(&["-c", "a=b"]), true), Serving::Stdio);
+    assert_eq!(serving(&v(&["--listen", "stdio://"]), true), Serving::Stdio);
+    // With it the help names the socket transport acpmux looks for.
+    assert_eq!(serving(&v(&["--help"]), true), Serving::Help);
+    assert_eq!(serving(&v(&["-h"]), true), Serving::Help);
+    assert!(crate::HELP.contains("unix://"));
+    // The keeper's command line, with the unload delay it adds before `--listen`.
+    let keeper = v(&["-c", "thread_unload_delay_secs=5", "--listen", "unix:///run/pool/k-0.sock"]);
+    for pool in [true, false] {
+        assert_eq!(serving(&keeper, pool), Serving::Listen("/run/pool/k-0.sock".into()));
+    }
+    assert_eq!(serving(&v(&["--listen=unix:///s"]), true), Serving::Listen("/s".into()));
+    for url in ["ws://127.0.0.1:1", "unix://", ""] {
+        assert!(matches!(serving(&v(&["--listen", url]), true), Serving::Refused(_)), "{url}");
+    }
 }

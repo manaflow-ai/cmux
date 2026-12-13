@@ -186,19 +186,14 @@ extension VerticalTabListView {
     private func drawClose(in rect: CGRect, hovered: Bool, pressed: Bool) {
         if hovered || pressed, let fill = ChromeHover.fillColor(.init(hovering: hovered, pressed: pressed)) {
             fill.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+            let radius = min(Metrics.buttonCornerRadius(proportionalTo: rect.width), rect.height / 2)
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
         }
-        let side = TabTunables.closeGlyphSize.value
-        let glyph = CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
-        let path = NSBezierPath()
-        path.move(to: CGPoint(x: glyph.minX, y: glyph.minY))
-        path.line(to: CGPoint(x: glyph.maxX, y: glyph.maxY))
-        path.move(to: CGPoint(x: glyph.maxX, y: glyph.minY))
-        path.line(to: CGPoint(x: glyph.minX, y: glyph.maxY))
-        path.lineWidth = 1.25
-        path.lineCapStyle = .round
-        (hovered ? Palette.textPrimary : Palette.textSecondary).setStroke()
-        path.stroke()
+        let side = min(TabTunables.closeGlyphSize.value, rect.width)
+        let tint = hovered || pressed ? Palette.textPrimary : Palette.textSecondary
+        if let image = TabPackIconCache.shared.image(name: .actionClose, tint: tint, size: side, scale: scale) {
+            draw(image, in: CGRect(x: pixel(rect.midX - side / 2), y: pixel(rect.midY - side / 2), width: side, height: side))
+        }
     }
 
     // MARK: Groups and New Tab
@@ -255,7 +250,8 @@ extension VerticalTabListView {
     /// Paints a group header's pill (glass with its rim, or the solid fill) and returns the ink for its name and icon.
     /// The row's own hover fill sits behind the pill, so the glass takes no hover step of its own.
     private func drawGroupPill(_ group: TabGroupItem, in pill: CGRect) -> NSColor {
-        let radius = pill.height / 2
+        let isUnnamedSquare = group.name.isEmpty && group.icon == nil
+        let radius = isUnnamedSquare ? TabStripMetrics.groupSquareCornerRadius(side: pill.height) : pill.height / 2
         let tokens = themeTokens
         let opaque = ReduceTransparency.shared.isEnabled
         guard let paint = GroupChipGlass.current.paint(tint: group.tint, tokens: tokens, opaque: opaque) else {
@@ -323,14 +319,14 @@ extension VerticalTabListView {
     func closeFrame(_ row: Row) -> CGRect? {
         guard showsTitles, case .tab(let id) = row.kind, let item = model.tab(id), item.isClosable,
               hovered == row.kind || id == model.selectedID else { return nil }
-        let side = TabTunables.closeButtonSize.value
+        let side = min(TabTunables.closeButtonSize.value, row.frame.height)
         return CGRect(x: row.frame.maxX - Metrics.space1 - side, y: row.frame.midY - side / 2, width: side, height: side)
     }
 
     /// A tab row's speaker button (content coordinates) while the tab plays sound or is muted.
     func audioFrame(_ row: Row) -> CGRect? {
         guard showsTitles, case .tab(let id) = row.kind, model.tab(id)?.audio != nil else { return nil }
-        let side = TabTunables.closeButtonSize.value
+        let side = min(TabTunables.closeButtonSize.value, row.frame.height)
         let end = closeFrame(row)?.minX ?? row.frame.maxX - Metrics.space1
         return CGRect(x: end - side, y: row.frame.midY - side / 2, width: side, height: side)
     }

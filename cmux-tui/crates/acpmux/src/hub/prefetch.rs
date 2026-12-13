@@ -12,7 +12,8 @@
 //! prompt and 49% when a first prompt says "read"/"see"/"look at"/"follow" before the path
 //! (`/home/cmux/harness-magic/tools/prefetch_hist.py` over 118 Claude transcripts, 517 named
 //! files). A later prompt therefore fetches only a cued path or a `path:line`; the first fetches
-//! every named file, cued ones first, within the budget.
+//! named files within the budget, cued ones first. An executable used only to start an inline
+//! command with arguments is skipped.
 //!
 //! Skipped: binaries, files over [`MAX_READ_BYTES`], a whole file over the per-file budget (a
 //! `path:line` still gets its window), secret-looking files (`.env*`, credentials, keys) and key
@@ -85,6 +86,8 @@ pub struct Ref {
     pub lines: Option<(usize, usize)>,
     /// A read verb comes right before it ("read X", "see X").
     pub cued: bool,
+    /// Every occurrence is the first word of an inline command without a read cue.
+    command_only: bool,
 }
 
 fn is_separator(c: char) -> bool {
@@ -178,6 +181,17 @@ fn cued_before(text: &str, at: usize) -> bool {
         || before.contains("look at")
 }
 
+/// The end of a single-backtick span on this line, given its opening backtick.
+fn inline_code_end(text: &str, at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.get(at.wrapping_sub(1)) == Some(&b'`') {
+        return None;
+    }
+    let end = at + 1 + text.get(at + 1..)?.find(['`', '\n'])?;
+    (end > at + 1 && bytes.get(end) == Some(&b'`') && bytes.get(end + 1) != Some(&b'`'))
+        .then_some(end)
+}
+
 /// The file references in `text`, in order of appearance, one per distinct path and lines.
 pub fn extract(text: &str) -> Vec<Ref> {
     let text = if text.len() > MAX_PROMPT_BYTES {
@@ -191,19 +205,27 @@ pub fn extract(text: &str) -> Vec<Ref> {
     };
     let mut out: Vec<Ref> = Vec::new();
     let mut start = None;
-    let push = |s: usize, e: usize, out: &mut Vec<Ref>| {
-        let raw = text
-            .get(s..e)
-            .unwrap_or_default()
-            .trim_start_matches('@')
-            .trim_end_matches(['.', ',', ':', ';', '!', '?']);
+    let mut inline_code = None;
+    let push = |s: usize, e: usize, inline_code: Option<(usize, usize)>, out: &mut Vec<Ref>| {
+        let token = text.get(s..e).unwrap_or_default();
+        let raw = token.trim_start_matches('@').trim_end_matches(['.', ',', ':', ';', '!', '?']);
         let (path, lines) = split_lines(raw);
         if !looks_like_path(path) {
             return;
         }
-        let r = Ref { path: path.to_owned(), lines, cued: cued_before(text, s) };
+        let cued = cued_before(text, s);
+        let command_only = !cued
+            && token == path
+            && inline_code.is_some_and(|(from, to)| {
+                from == s
+                    && text.get(e..to).is_some_and(|tail| {
+                        tail.starts_with(char::is_whitespace) && !tail.trim().is_empty()
+                    })
+            });
+        let r = Ref { path: path.to_owned(), lines, cued, command_only };
         if let Some(seen) = out.iter_mut().find(|o| o.path == r.path && o.lines == r.lines) {
             seen.cued |= r.cued;
+            seen.command_only &= r.command_only;
         } else {
             out.push(r);
         }
@@ -211,14 +233,21 @@ pub fn extract(text: &str) -> Vec<Ref> {
     for (i, c) in text.char_indices() {
         if is_separator(c) {
             if let Some(s) = start.take() {
-                push(s, i, &mut out);
+                push(s, i, inline_code, &mut out);
+            }
+            if c == '`' {
+                inline_code = if inline_code.is_some() {
+                    None
+                } else {
+                    inline_code_end(text, i).map(|end| (i + 1, end))
+                };
             }
         } else if start.is_none() {
             start = Some(i);
         }
     }
     if let Some(s) = start {
-        push(s, text.len(), &mut out);
+        push(s, text.len(), inline_code, &mut out);
     }
     out
 }
@@ -266,14 +295,14 @@ pub fn secret_looking(path: &Path) -> bool {
         )
 }
 
-/// `raw` resolved to an existing regular file under one of `roots`.
+/// `raw` resolved to an existing regular file under one of `roots`, with its metadata.
 fn resolve(
     raw: &str,
     cwd: &Path,
     git: Option<&Path>,
     home: Option<&Path>,
     roots: &[PathBuf],
-) -> Option<PathBuf> {
+) -> Option<(PathBuf, std::fs::Metadata)> {
     let candidates: Vec<PathBuf> = if let Some(rest) = raw.strip_prefix("~/") {
         vec![home?.join(rest)]
     } else if raw.starts_with('/') {
@@ -284,7 +313,7 @@ fn resolve(
     candidates.into_iter().find_map(|c| {
         let canon = std::fs::canonicalize(&c).ok()?;
         let meta = std::fs::metadata(&canon).ok()?;
-        (meta.is_file() && roots.iter().any(|r| canon.starts_with(r))).then_some(canon)
+        (meta.is_file() && roots.iter().any(|r| canon.starts_with(r))).then_some((canon, meta))
     })
 }
 
@@ -413,7 +442,7 @@ numbered as a Read shows them, each with its git blob id. Use them instead of re
 read one again only to see lines not shown here or after it changes.\n";
 
 /// The prefetch for `text`, a session in `cwd`: None when nothing is worth attaching.
-/// `first`: the session's first prompt, which fetches every named file, not only cued ones.
+/// `first`: the session's first prompt, which also considers uncued file references.
 pub fn plan(text: &str, cwd: &Path, home: Option<&Path>, first: bool) -> Option<Plan> {
     plan_within(
         text,
@@ -451,9 +480,20 @@ pub fn plan_within(
         {
             continue;
         }
-        let Some(path) = resolve(&r.path, &cwd, git.as_deref(), home.as_deref(), &roots) else {
+        let Some((path, metadata)) =
+            resolve(&r.path, &cwd, git.as_deref(), home.as_deref(), &roots)
+        else {
             continue;
         };
+        #[cfg(unix)]
+        if r.command_only {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o111 != 0 {
+                continue;
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = metadata;
         if secret_looking(&path) {
             continue;
         }

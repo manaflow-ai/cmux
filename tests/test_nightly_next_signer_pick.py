@@ -16,6 +16,7 @@ import json
 import re
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -177,6 +178,42 @@ class PickTests(unittest.TestCase):
         self.assertEqual(host, "ultra1", why)
         self.assertIn("tail job", why)
 
+    def test_a_tie_between_tail_hosts_goes_to_the_signer_order_not_the_name(self):
+        """Run 47855180202's pick, 2026-12-07 15:33Z: ultra2 and ultra1 both busy with a tail, ultra2 first in
+        NIGHTLY_NEXT_SIGNER_ORDER; the tie went to the name (ultra1)."""
+        runners = [runner("ultra2-glaeda", busy=True), runner("ultra1-glaeda", busy=True)]
+        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order("ultra2,ultra1")):
+            host, pin, why = pick_mod.pick(runners, [])
+        self.assertEqual(host, "ultra2", why)
+        self.assert_pin(pin, "ultra2-glaeda")
+        self.assertIn("tail job", why)
+
+    def test_a_long_tail_ranks_with_the_builds_not_before_them(self):
+        """LONG_TAIL_IS_A_BUILD: sign-live-code-variant holds the whole Mac 22 to 71 min; run 47855180202's
+        nightly-next-one waited 58 min on ultra1 behind run 47848780823's while ultra2 freed up in minutes."""
+        runners = [runner("ultra2-glaeda", busy=True), runner("ultra1-glaeda", busy=True),
+                   runner("ultra1-glaeda-1", busy=True)]
+        live = {"name": "sign-live-code-variant", "status": "in_progress", "runner_name": "ultra1-glaeda-1",
+                "started_at": "2026-12-07T15:38:00Z"}
+        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order("ultra1,ultra2")):
+            with self.subTest("a short tail on ultra2 beats a long one on ultra1, order notwithstanding"):
+                host, _, why = pick_mod.pick(runners, [live])
+                self.assertEqual(host, "ultra2", why)
+            with self.subTest("a finishing build beats the long tail"):
+                holders = [live, one("in_progress", "ultra2-glaeda", steps=FINISHING, started="2026-12-07T15:10:00Z")]
+                host, _, why = pick_mod.pick(runners, holders)
+                self.assertEqual(host, "ultra2", why)
+                self.assertIn("notarizing or publishing", why)
+            with self.subTest("against a build, the one that started first"):
+                holders = [live, one("in_progress", "ultra2-glaeda", started="2026-12-07T15:40:00Z")]
+                host, _, why = pick_mod.pick(runners, holders)
+                self.assertEqual(host, "ultra1", why)
+                self.assertIn("long tail sign-live-code-variant", why)
+            with self.subTest("a finished long tail is no tail"):
+                host, _, why = pick_mod.pick(runners, [{**live, "status": "completed"}])
+                self.assertEqual(host, "ultra1", why)
+                self.assertIn("busy only with a signer tail job", why)
+
     def test_never_a_second_waiting_build_on_one_host(self):
         runners = fleet(cmux15_glaeda=runner("cmux15-glaeda", busy=True), ultra1_glaeda=runner("ultra1-glaeda", busy=True))
         holders = [one("in_progress", "cmux15-glaeda", steps=FINISHING),
@@ -212,6 +249,59 @@ class PickTests(unittest.TestCase):
         self.assertEqual((host, pin), ("cmux15", LABEL_ONLY), why)
 
 
+class SignerOrderTests(unittest.TestCase):
+    """SIGNER_ORDER: the repository variable NIGHTLY_NEXT_SIGNER_ORDER puts the fastest signer first."""
+
+    def test_the_variable_s_hosts_go_first_then_the_rest(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        self.assertEqual(pick_mod.host_order(second), (second, first))
+        self.assertEqual(pick_mod.host_order(f" {second} , {first} "), (second, first))
+        self.assertEqual(pick_mod.host_order("other-mac"), ("other-mac", first, second))
+
+    def test_unset_or_malformed_keeps_hosts_as_written(self):
+        for raw in (None, "", " , ", "Bad Name", "a;b", "-x"):
+            with self.subTest(raw=raw):
+                self.assertEqual(pick_mod.host_order(raw), pick_mod.DEFAULT_HOSTS)
+
+    def test_the_pick_follows_the_order(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order(second)):
+            host, pin, why = pick_mod.pick(fleet(), [])
+            self.assertEqual(host, second, why)
+            self.assertEqual(json.loads(pin)[0], SIGNER)
+            # the order's first host building: the next free signer takes it, as before
+            runners = fleet(**{f"{second}_glaeda": runner(f"{second}-glaeda", busy=True)})
+            host, _, why = pick_mod.pick(runners, [one("in_progress", f"{second}-glaeda")])
+            self.assertEqual(host, first, why)
+
+    def test_the_workflow_passes_the_variable_to_the_pick(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("NIGHTLY_NEXT_SIGNER_ORDER: ${{ vars.NIGHTLY_NEXT_SIGNER_ORDER }}", text)
+
+
+class ReservedHostTests(unittest.TestCase):
+    """NIGHTLY_NEXT_SIGNER_EXCLUDE: a reserved host is never picked and never hedges, even with signer runners online."""
+
+    def test_host_set_drops_malformed_names(self):
+        self.assertEqual(pick_mod.host_set(" spare-mac , ,Bad Name,ultra1"), frozenset({"spare-mac", "ultra1"}))
+        self.assertEqual(pick_mod.host_set(None), frozenset())
+
+    def test_a_reserved_host_is_never_picked_or_hedged(self):
+        runners = fleet(**{"spare_mac_glaeda": runner("spare-mac-glaeda")})
+        self.assertIn("spare-mac", pick_mod.signers(runners))
+        with mock.patch.object(pick_mod, "EXCLUDED", frozenset({"spare-mac"})):
+            self.assertNotIn("spare-mac", pick_mod.signers(runners))
+            host, pin, _ = pick_mod.pick(runners, [])
+            self.assertNotEqual(host, "spare-mac")
+            self.assertNotIn("spare-mac", pin)
+            other = next(h for h in pick_mod.signers(runners) if h != host)
+            self.assertNotEqual(pick_mod.hedge(runners, [], other)[0], "spare-mac")
+
+    def test_workflow_passes_the_variable(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("NIGHTLY_NEXT_SIGNER_EXCLUDE: ${{ vars.NIGHTLY_NEXT_SIGNER_EXCLUDE }}", text)
+
+
 class EvaluateTests(unittest.TestCase):
     def test_reads_one_listing_and_each_open_loop_run_s_jobs(self):
         runs = [loop_run(1), loop_run(2, event="workflow_dispatch", title="Retry nightly-next (1 of 2)"),
@@ -223,6 +313,28 @@ class EvaluateTests(unittest.TestCase):
         # the listing, the two open loop runs, and the one finished loop run (its last outcome)
         self.assertEqual(len(api.paths), 4, api.paths)
         self.assertFalse(any("/runs/500/" in p or "/runs/4/" in p for p in api.paths), api.paths)
+
+    def test_live_sibling_job_overrides_an_idle_census(self):
+        runners = [runner("maca-glaeda"), runner("maca-glaeda-1"), runner("macb-glaeda")]
+        retry = loop_run(1, event="workflow_dispatch", title="Retry nightly-next (2 of 2)")
+        variant = {"name": "sign-live-code-variant", "runner_name": "maca-glaeda-1"}
+        with mock.patch.object(pick_mod, "HOSTS", ("maca", "macb")):
+            for status, primary, hedge_host in (("in_progress", "macb", ""),
+                                                ("completed", "maca", "macb"),
+                                                ("queued", "maca", "macb")):
+                with self.subTest(status=status):
+                    api = Api([retry], {1: [dict(variant, status=status)]})
+                    chosen, hedge = pick_mod.evaluate_all(env(runners), api, now=NOW)
+                    self.assertEqual(chosen[0], primary, chosen[2])
+                    self.assertEqual(hedge[0], hedge_host, hedge[2])
+                    self.assertEqual(len(api.paths), 2, api.paths)
+
+    def test_active_unlisted_sibling_is_not_a_free_hedge(self):
+        job = {"name": "sign-live-code-variant", "status": "in_progress",
+               "runner_name": "maca-glaeda-new"}
+        signers = [runner(n) for n in ("maca-glaeda", "maca-glaeda-1", "macb-glaeda", "macb-glaeda-1")]
+        host, pin, why = pick_mod.hedge(signers, [job], "macb")
+        self.assertEqual((host, pin), ("", ""), why)
 
     def test_a_pick_whose_build_job_is_not_listed_yet_claims_its_host(self):
         """2026-11-29: the picks of runs 46240410133 and 46240936075 ran 6 s apart; both saw no nightly-next-one,
@@ -415,6 +527,14 @@ class GuestPinTests(unittest.TestCase):
         self.assertEqual(pick_mod.guest_pin_for("ultra1", pin),
                          '["glaeda-trusted-next-compile-guest","glaeda-host-ultra1-compile-guest"]')
 
+    def test_no_guest_pin_when_no_runner_carries_the_guest_label(self):
+        pin = pick_mod.pin_for("ultra1-glaeda") if False else '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
+        have = {"glaeda-host-ultra1-compile-guest"}
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, have),
+                         '["glaeda-trusted-next-compile-guest","glaeda-host-ultra1-compile-guest"]')
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, set()), "")
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, {"glaeda-host-other-compile-guest"}), "")
+
     def test_no_guest_for_the_label_alone_fallback_or_an_unknown_host(self):
         self.assertEqual(pick_mod.guest_pin_for("cmux15", LABEL_ONLY), "")
         self.assertEqual(pick_mod.guest_pin_for("evil", '["glaeda-trusted-next-signing","x"]'), "")
@@ -486,7 +606,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/nightly-next'", self.pick["if"])
         self.assertEqual(self.pick.get("permissions"), {"actions": "read", "contents": "read"})
         self.assertIn("pick-nightly-next-signer", self.one["needs"])
-        self.assertIn("vars.CI_NIGHTLY_MINI == ''", self.pick["if"])
+        # The pick's `if` no longer reads vars.CI_NIGHTLY_MINI (nightly.yml replaced it with `true`): the pick runs
+        # whether or not the mini variable is set.
+        self.assertNotIn("vars.CI_NIGHTLY_MINI", self.pick["if"])
         self.assertTrue(self.pick.get("continue-on-error"))
         self.assertLessEqual(int(self.pick.get("timeout-minutes", 99)), 5)
         self.assertIn("nightly_next_signer_pick.py", text)
@@ -497,6 +619,71 @@ class WorkflowTests(unittest.TestCase):
         for step in pick_mod.FINISH_STEPS:
             self.assertIn(step, names)
 
+
+
+class OverloadedHostTests(unittest.TestCase):
+    """NIGHTLY_NEXT_SIGNER_LOAD: a signer whose load is over its cores goes after every other one."""
+
+    def load(self, minutes_ago=5, **hosts):
+        generated = (NOW - dt.timedelta(minutes=minutes_ago)).isoformat().replace("+00:00", "Z")
+        return json.dumps({"generated_at": generated, "hosts": hosts})
+
+    def test_load_over_cores_is_overloaded(self):
+        raw = self.load(cmux15={"load1": 105, "cores": 30}, ultra1={"load1": 3, "cores": 30})
+        self.assertEqual(pick_mod.overloaded_hosts(raw, NOW), {"cmux15"})
+
+    def test_a_stale_or_malformed_reading_demotes_nothing(self):
+        for raw in (self.load(minutes_ago=31, cmux15={"load1": 105, "cores": 30}), "", "{", "[]",
+                    json.dumps({"hosts": {"cmux15": {"load1": 105, "cores": 30}}})):
+            with self.subTest(raw=raw):
+                self.assertEqual(pick_mod.overloaded_hosts(raw, NOW), frozenset())
+
+    def test_the_pick_takes_the_quiet_host_over_the_overloaded_one(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        host, _, why = pick_mod.pick(fleet(), [], {first})
+        self.assertEqual(host, second, why)
+
+    def test_the_workflow_passes_the_variable_to_the_pick(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("NIGHTLY_NEXT_SIGNER_LOAD: ${{ vars.NIGHTLY_NEXT_SIGNER_LOAD }}", text)
+
+    def test_a_host_without_a_load_reading_does_not_hide_the_others(self):
+        raw = self.load(busy_mac={"load1": 105, "cores": 30}, roomy_mac={"free_gb": 145.0})
+        self.assertEqual(pick_mod.overloaded_hosts(raw, NOW), {"busy_mac"})
+
+
+class LowDiskHostTests(unittest.TestCase):
+    """NIGHTLY_NEXT_SIGNER_LOAD free_gb: a signer under DISK_FLOOR_GB free goes after every other one (run 47935585158:
+    a signer started a Release nightly build at 18.2 GB free and ran out of disk mid-compile)."""
+
+    load = OverloadedHostTests.load
+
+    def test_free_disk_under_the_floor_is_low(self):
+        raw = self.load(full_mac={"load1": 3, "cores": 30, "free_gb": 11.8}, roomy_mac={"load1": 3, "cores": 30, "free_gb": 145.0},
+                        edge_mac={"free_gb": 46.2}, no_disk_mac={"load1": 3, "cores": 30})
+        self.assertEqual(pick_mod.low_disk_hosts(raw, NOW), {"full_mac"})
+
+    def test_the_floor_is_over_the_failed_build_s_free_space(self):
+        self.assertGreater(pick_mod.DISK_FLOOR_GB, 18.2)
+
+    def test_a_stale_missing_or_malformed_reading_demotes_nothing(self):
+        for raw in (self.load(minutes_ago=31, full_mac={"free_gb": 1.0}), "", "{", "[]", None,
+                    self.load(full_mac={"free_gb": "lots"}), self.load(full_mac={"free_gb": None}),
+                    self.load(full_mac={"load1": 3, "cores": 30}),
+                    json.dumps({"hosts": {"full_mac": {"free_gb": 1.0}}})):
+            with self.subTest(raw=raw):
+                self.assertEqual(pick_mod.low_disk_hosts(raw, NOW), frozenset())
+
+    def test_evaluate_all_passes_a_low_disk_host_over_for_a_free_one(self):
+        (first, _, why), _ = pick_mod.evaluate_all(env(), get=Api([], {}), now=NOW)  # both free: the order's first
+        (_, (second, _, _)) = pick_mod.evaluate_all(env(), get=Api([], {}), now=NOW)  # and the hedge is the other
+        self.assertTrue(first and second and first != second, why)
+        raw = self.load(**{first: {"load1": 3, "cores": 30, "free_gb": 11.8}, second: {"load1": 3, "cores": 30, "free_gb": 145.0}})
+        (host, _, why), _ = pick_mod.evaluate_all(env(NIGHTLY_NEXT_SIGNER_LOAD=raw), get=Api([], {}), now=NOW)
+        self.assertEqual(host, second, why)
+        stale = self.load(minutes_ago=31, **{first: {"free_gb": 11.8}})
+        (host, _, why), _ = pick_mod.evaluate_all(env(NIGHTLY_NEXT_SIGNER_LOAD=stale), get=Api([], {}), now=NOW)
+        self.assertEqual(host, first, why)
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,8 +12,15 @@
 //!
 //! `epoch` is random per daemon run. A cursor from another run, or one older than the ring holds,
 //! gets the whole tree with a fresh cursor, as `list-workspaces` answers today.
+//!
+//! A held list snapshot (`list-workspaces-snapshot-v1`, server/list_workspaces_snapshot.rs) pins
+//! the cursor its first page gave ([`DeltaPin`]): while it is held, the ring keeps every seq past
+//! that cursor, up to [`WORKSPACE_DELTA_PINNED_IDS`] ids, so the catch-up after the snapshot's
+//! pages is answered however much changed while they were read (a phone on a slow or dropping
+//! link reads them for minutes). Unpinned, a batch past [`WORKSPACE_DELTA_RING_IDS`] ids left
+//! the ring at once and the catch-up was `since_stale`: the phone read the whole list again.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,8 +31,36 @@ use serde_json::{Map, Value, json};
 pub const WORKSPACE_LIST_DELTA_CAPABILITY: &str = "workspace-list-delta-v1";
 
 /// The changed or removed ids the ring holds at most. Past it, the oldest seqs leave the ring,
-/// and a cursor from before them gets the whole tree.
+/// and a cursor from before them gets the whole tree. The newest seq never leaves, whatever
+/// its size (one read's ids are at most the tree's workspaces).
 pub(crate) const WORKSPACE_DELTA_RING_IDS: usize = 256;
+
+/// The ids the ring holds at most while a held list snapshot pins a cursor: 512 KiB of ids
+/// (8 bytes each), whatever the number of snapshots held (they share the one ring). On a Mac of
+/// 3,500 workspaces that is every row changing 18 times while a snapshot is held. Past it the
+/// oldest seqs leave as they do unpinned, and a pinned cursor from before them is `since_stale`.
+pub(crate) const WORKSPACE_DELTA_PINNED_IDS: usize = 65_536;
+
+/// The cursors that held list snapshots gave, by seq: how many snapshots pin each.
+type Pins = Arc<Mutex<BTreeMap<u64, usize>>>;
+
+/// Keeps the ring answering one cursor (a held list snapshot's) until it is dropped.
+pub(crate) struct DeltaPin {
+    pins: Pins,
+    seq: u64,
+}
+
+impl Drop for DeltaPin {
+    fn drop(&mut self) {
+        let mut pins = self.pins.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = pins.get_mut(&self.seq) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                pins.remove(&self.seq);
+            }
+        }
+    }
+}
 
 /// A client's cursor (`since`): the `epoch` and `seq` of the last reply it applied.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -52,6 +87,7 @@ pub(crate) struct WorkspaceDeltaRing {
     ring: VecDeque<(u64, Vec<u64>)>,
     held: usize,
     capacity: usize,
+    pinned_capacity: usize,
     baseline: bool,
     entries: HashMap<u64, u64>,
     order: Vec<u64>,
@@ -69,6 +105,7 @@ impl WorkspaceDeltaRing {
             ring: VecDeque::new(),
             held: 0,
             capacity: capacity.max(1),
+            pinned_capacity: WORKSPACE_DELTA_PINNED_IDS.max(capacity),
             baseline: false,
             entries: HashMap::new(),
             order: Vec::new(),
@@ -76,6 +113,19 @@ impl WorkspaceDeltaRing {
             order_seq: 0,
             groups_seq: 0,
         }
+    }
+
+    /// The ids held at most while a cursor is pinned (a test's small ring).
+    #[cfg(test)]
+    pub(crate) fn with_pinned_capacity(mut self, ids: usize) -> Self {
+        self.pinned_capacity = ids.max(self.capacity);
+        self
+    }
+
+    /// The ids the ring holds now.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        self.held
     }
 
     pub(crate) fn epoch(&self) -> &str {
@@ -88,7 +138,20 @@ impl WorkspaceDeltaRing {
 
     /// Records a read of the tree: `entries` are each workspace's id and the digest of its
     /// entry, in the tree's order. Moves `seq` when anything differs from the last read.
+    #[cfg(test)]
     pub(crate) fn record(&mut self, entries: &[(u64, u64)], groups: u64) -> u64 {
+        self.record_pinned(entries, groups, None)
+    }
+
+    /// [`Self::record`] while the cursor at seq `pinned` (the oldest a held list snapshot gave)
+    /// must stay answerable: the seqs past it stay in the ring beyond its capacity, up to the
+    /// pinned capacity.
+    pub(crate) fn record_pinned(
+        &mut self,
+        entries: &[(u64, u64)],
+        groups: u64,
+        pinned: Option<u64>,
+    ) -> u64 {
         let order = entries.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         let digests = entries.iter().copied().collect::<HashMap<_, _>>();
         if !self.baseline {
@@ -120,7 +183,16 @@ impl WorkspaceDeltaRing {
         }
         self.held += ids.len();
         self.ring.push_back((self.seq, ids));
-        while self.held > self.capacity {
+        // The newest batch always stays: a reader whose cursor is the read before it (a phone
+        // that asks `since` for each list) is answered however many rows that one read found
+        // changed. Dropped with the rest, a batch past the capacity left the ring in the read
+        // that made it, and that reader was told `since_stale` and read the whole list again.
+        while self.held > self.capacity && self.ring.len() > 1 {
+            let needed =
+                self.ring.front().is_some_and(|(seq, _)| pinned.is_some_and(|at| *seq > at));
+            if needed && self.held <= self.pinned_capacity {
+                break;
+            }
             let Some((seq, ids)) = self.ring.pop_front() else { break };
             self.held -= ids.len();
             self.floor = seq;
@@ -159,6 +231,8 @@ impl WorkspaceDeltaRing {
 /// and answers at a time, so the digests always follow the trees in the order they were read.
 pub(crate) struct WorkspaceDelta {
     state: Mutex<WorkspaceDeltaState>,
+    /// Locked after `state`, or alone.
+    pins: Pins,
 }
 
 struct WorkspaceDeltaState {
@@ -180,11 +254,18 @@ impl WorkspaceDelta {
                 ring: WorkspaceDeltaRing::new(random_epoch(), capacity),
                 read: None,
             }),
+            pins: Pins::default(),
         }
+    }
+
+    /// The oldest cursor a held list snapshot pins.
+    fn oldest_pin(&self) -> Option<u64> {
+        self.pins.lock().unwrap_or_else(PoisonError::into_inner).keys().next().copied()
     }
 }
 
-fn random_epoch() -> String {
+/// 16 random hex digits (a daemon run's epoch; a list snapshot's id).
+pub(crate) fn random_epoch() -> String {
     let mut bytes = [0u8; 8];
     if getrandom::fill(&mut bytes).is_err() {
         let nanos = std::time::SystemTime::now()
@@ -222,13 +303,28 @@ impl WorkspaceDelta {
     /// `read_tree` only when the revision moved since the last read), diffed against the ring
     /// and answered for `since`. `server` passes its tree read, so this state holds no server
     /// type and `Mux` holds it without depending on `server`.
-    pub(crate) fn reply(
+    ///
+    /// With `stale_without_tree` (a `since` that came with `limit`: the catch-up
+    /// after a snapshot's pages, `list-workspaces-snapshot-v1`), a cursor the ring cannot answer
+    /// gets `{"since_stale": true}` instead of the whole tree, so no reply to a phone that reads
+    /// its list as pages is ever the whole tree. A cursor that cannot be answered before the read
+    /// (another daemon run, a seq the ring never gave out) is refused with no read of the tree.
+    pub(crate) fn reply_or_stale(
         &self,
         revision: impl FnOnce() -> String,
         read_tree: impl FnOnce() -> anyhow::Result<Value>,
         since: &DeltaCursor,
+        stale_without_tree: bool,
     ) -> anyhow::Result<Value> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if stale_without_tree
+            && (!state.ring.baseline
+                || since.epoch != state.ring.epoch
+                || since.seq > state.ring.seq
+                || since.seq < state.ring.floor)
+        {
+            return Ok(stale_reply(state.ring.epoch(), state.ring.seq()));
+        }
         let revision = revision();
         let tree = match &state.read {
             // Nothing the tree shows changed since the last read: answer from it, with no read.
@@ -236,7 +332,8 @@ impl WorkspaceDelta {
             _ => {
                 let tree = Arc::new(read_tree()?);
                 let (entries, groups) = digests_of(&tree);
-                state.ring.record(&entries, groups);
+                let pinned = self.oldest_pin();
+                state.ring.record_pinned(&entries, groups, pinned);
                 state.read = Some((revision, tree.clone()));
                 tree
             }
@@ -245,6 +342,9 @@ impl WorkspaceDelta {
         let delta = state.ring.since(since);
         drop(state);
         let Some(delta) = delta else {
+            if stale_without_tree {
+                return Ok(stale_reply(&epoch, seq));
+            }
             let mut whole = Value::clone(&tree);
             whole.set("epoch", json!(epoch));
             whole.set("seq", json!(seq));
@@ -252,6 +352,53 @@ impl WorkspaceDelta {
         };
         Ok(delta_reply(&tree, &delta, epoch, seq))
     }
+
+    /// The ring's cursor as of the tree now, pinned, for a list snapshot's first page
+    /// (`list-workspaces-snapshot-v1`): the `since` catch-up after the snapshot's pages starts
+    /// from it. The tree is read when the revision moved since the ring's last read, so the
+    /// cursor is the tree as the snapshot copies it (the caller copies right after; a change in
+    /// between is in both, and the catch-up sends that row again). Left at the ring's last read,
+    /// the catch-up carried every row that changed since then, the snapshot's own rows included:
+    /// on a Mac nobody had listed for a while, more than the ring holds, so `since_stale`.
+    ///
+    /// The ring keeps answering the cursor until the [`DeltaPin`] is dropped (the snapshot's
+    /// release), within [`WORKSPACE_DELTA_PINNED_IDS`].
+    pub(crate) fn pinned_cursor(
+        &self,
+        revision: impl FnOnce() -> String,
+        read_tree: impl FnOnce() -> anyhow::Result<Value>,
+    ) -> anyhow::Result<(DeltaCursor, DeltaPin)> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let revision = revision();
+        if state.read.as_ref().is_none_or(|(read_at, _)| *read_at != revision) {
+            let tree = Arc::new(read_tree()?);
+            let (entries, groups) = digests_of(&tree);
+            let pinned = self.oldest_pin();
+            state.ring.record_pinned(&entries, groups, pinned);
+            state.read = Some((revision, tree));
+        }
+        let seq = state.ring.seq();
+        // Under the ring's lock: no read drops this seq's successors before the pin holds them.
+        *self.pins.lock().unwrap_or_else(PoisonError::into_inner).entry(seq).or_insert(0) += 1;
+        Ok((
+            DeltaCursor { epoch: state.ring.epoch().to_string(), seq },
+            DeltaPin { pins: Arc::clone(&self.pins), seq },
+        ))
+    }
+
+    /// How many ids the ring holds, and how many cursors are pinned.
+    #[cfg(test)]
+    pub(crate) fn held_and_pins(&self) -> (usize, usize) {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let pins = self.pins.lock().unwrap_or_else(PoisonError::into_inner);
+        (state.ring.held(), pins.values().sum())
+    }
+}
+
+/// `{"since_stale": true}`: the ring cannot answer the cursor; the client keeps what it holds
+/// and reads the list again later (`known`).
+pub(crate) fn stale_reply(epoch: &str, seq: u64) -> Value {
+    json!({"since_stale": true, "workspaces": [], "epoch": epoch, "seq": seq})
 }
 
 /// The reply for `delta` against `tree`: the identity and revisions of the whole tree, its
@@ -266,7 +413,8 @@ fn delta_reply(tree: &Value, delta: &Delta, epoch: String, seq: u64) -> Value {
             }
         }
     }
-    let entries = tree.get("workspaces").and_then(Value::as_array).cloned().unwrap_or_default();
+    let entries =
+        tree.get("workspaces").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let changed = entries
         .iter()
         .filter(|entry| entry_id(entry).is_some_and(|id| delta.ids.contains(&id)))
@@ -278,7 +426,7 @@ fn delta_reply(tree: &Value, delta: &Delta, epoch: String, seq: u64) -> Value {
         reply.insert("groups".into(), tree.get("groups").cloned().unwrap_or(json!([])));
     }
     if delta.order {
-        reply.insert("order".into(), json!(present_in_order(&entries)));
+        reply.insert("order".into(), json!(present_in_order(entries)));
     }
     reply.insert("delta".into(), json!(true));
     reply.insert("epoch".into(), json!(epoch));

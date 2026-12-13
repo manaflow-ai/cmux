@@ -15,13 +15,22 @@ import Foundation
 /// events into store events. A `rev` gap means events were missed: the store
 /// is told to refetch. The phone never creates Chief: the Mac does, with its
 /// own idempotent request, when Home opens.
-public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Sendable {
+public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVideoBackend, ChiefFailureSource, @unchecked Sendable {
     let core: Core
 
+    /// `movies`: reads the Mac's recordings a message names on lines of their own (``ChiefLocalVideo``); nil: they stay links.
     public init(client: DaemonClient, identity: ChiefIdentity = .standard, conversationID: String? = nil,
-                preferences: ChiefPreferences = ChiefPreferences()) {
-        core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences)
+                preferences: ChiefPreferences = ChiefPreferences(), movies: ChiefMacMovies? = nil,
+                keptBytes: ChiefAttachmentBytes = .shared) {
+        core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences, movies: movies,
+                    keptBytes: keptBytes)
         control = ChiefControl(client: client)
+    }
+
+    /// Reads the Mac's recordings a message names on lines of their own over `movies` from now on
+    /// (``ChiefSession`` passes its Mac file reader); nil: they stay links.
+    public func useMovies(_ movies: ChiefMacMovies?) {
+        core.movieSource.set(movies)
     }
 
     /// The brain's engine controls (model, harness, effort, stop) on the same channel.
@@ -39,8 +48,20 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
     /// Chief's failed turns with the brain's raw error, by message id.
     public var failureLog: ChiefFailureLog { core.failureLog }
 
+    /// The newest page a connection reads with its first snapshot: the phone store's page
+    /// (`ConversationStore.defaultPageSize`, a main-actor value this one must equal: a test holds
+    /// them together). The history sync pages by it too, so after a reconnect with fewer new
+    /// messages than this it reads nothing more.
+    public static let newestPageSize = 50
+
     /// The link service of the Chief owner (cmux-mobile-host `chief`).
     public static let service = "chief"
+
+    /// The conversation a Mac's `conversation-list` shows as Chief (the oldest with Chief and me in
+    /// it), nil when the Mac has not started Chief.
+    public static func chiefConversation(in conversations: [[String: Any]], identity: ChiefIdentity = .standard) -> String? {
+        ChiefWire(identity: identity).chiefConversation(in: conversations)
+    }
 
     /// Opens the `chief` channel on `link`.
     public static func open(link: any MacLink, identity: ChiefIdentity = .standard) async throws -> ChiefDaemonBackend {
@@ -76,6 +97,18 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
 
     public func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
         try await core.history(beforeSeq: beforeSeq, limit: limit)
+    }
+
+    /// A page for the phone's kept history (``ChiefSession/syncHistory()``): its messages without
+    /// their attachments' bytes, which the history never keeps, so reading it downloads none.
+    public func historyForKeeping(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
+        guard let beforeSeq else { return try await core.newestPage(limit: limit, readsAttachments: false) }
+        return try await core.history(beforeSeq: beforeSeq, limit: limit, readsAttachments: false)
+    }
+
+    /// The newest page right after `.connected`: the one the connection read (see `Core.newestPage`).
+    public func newestPage(limit: Int) async throws -> ConversationHistoryPage {
+        try await core.newestPage(limit: limit)
     }
 
     public func send(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage {
@@ -120,6 +153,24 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         try await core.upload(data, mimeType: info.mimeType, name: info.name, width: nil, height: nil, file: info)
     }
 
+    /// A video goes as the Mac's Home sends one: its bytes, its length and display size, and its
+    /// poster as the owner's derived image (the begin declares it, `needs` asks for its piece).
+    public func uploadVideoAttachment(_ data: Data, info: ConversationFileInfo, video: ConversationVideoInfo) async throws -> ConversationAttachment {
+        try await core.upload(data, mimeType: info.mimeType, name: info.name, width: video.width, height: video.height,
+                              file: info, video: video)
+    }
+
+    /// A video's bytes, read from the owner when it is played: a message carries its poster only.
+    public func videoData(for attachment: ConversationAttachment) async throws -> Data {
+        guard attachment.id.hasPrefix("att:") else { throw ConversationVideoUnavailable() }
+        // In the chunks a photo is read in: a 2 MiB chunk is 2.7 MB on one line, which a slow link
+        // carries for 17 s or more with every other answer of the channel waiting behind it.
+        guard let data = await core.read(hash: String(attachment.id.dropFirst(4)), variant: "original", chunk: Core.readChunkBytes) else {
+            throw ConversationBackendError(code: -4, message: "the video could not be read")
+        }
+        return data
+    }
+
     public func close() {
         Task { await core.close() }
     }
@@ -151,14 +202,32 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         private var uploadedParts: [String: [String: Any]] = [:]
         /// Attachment bytes by hash: uploaded here or read once with `conversation-attachment-read`.
         private var attachmentBytes: [String: Data] = [:]
+        /// Bytes read on earlier connections of this run (``ChiefAttachmentBytes``): a reconnect reads none again.
+        private let keptBytes: ChiefAttachmentBytes
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
+        /// What one read of a message's attachment asks for at a time. The owner answers a
+        /// connection's lines in order, so a send's answer waits behind the chunk on its way:
+        /// 256 KiB is about 2 s of a 1.25 Mbit link, where a 2 MiB chunk was 17 s.
+        static let readChunkBytes = 256 * 1024
+        /// The messages the connection's snapshot asks for: the store's first page, so opening
+        /// Chief reads it once (``ChiefDaemonBackend/newestPageSize``).
+        static let newestTail = ChiefDaemonBackend.newestPageSize
+        /// The snapshot the connection read, while nothing changed since (`rev`): the newest page
+        /// for whoever asks next (the store, the history sync) without another read.
+        private var newest: (rev: UInt64, snapshot: [String: Any])?
+        /// A connect on its way, and the newest-page reads waiting for its snapshot.
+        private var connecting = false
+        private var connectWaiters: [CheckedContinuation<Void, Never>] = []
 
-        init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences) {
+        init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences,
+             movies: ChiefMacMovies? = nil, keptBytes: ChiefAttachmentBytes = .shared) {
+            self.keptBytes = keptBytes
             self.client = client
             self.identity = identity
             self.conversationID = conversationID
             self.preferences = preferences
+            movieSource.set(movies)
             wire = ChiefWire(identity: identity)
         }
 
@@ -167,7 +236,21 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         /// Sends one command and returns its `data` object, or throws the
         /// daemon's refusal (`error_code` / reason) as a backend error.
         func call(_ cmd: String, _ params: sending [String: Any] = [:]) async throws -> [String: Any] {
-            let line = try await client.request(cmd, params: params)
+            try Self.data(try await client.request(cmd, params: params), cmd: cmd)
+        }
+
+        /// ``call(_:_:)`` for a read whose reply may be large or wait behind one (a page, a
+        /// file's chunk): it is given up when the channel brought nothing for the reply window,
+        /// not 15 s after it was asked (`DaemonClient.requestReceiving`). The owner still sends
+        /// a reply the phone stopped waiting for, so on the cellular relay a 2.7 MB chunk that
+        /// needed 18 to 34 s was dropped at 15 s and asked for again, and the page reads behind
+        /// it timed out too: 58 of 66 MB that session were replies nobody waited for (2026-12-11).
+        func receive(_ cmd: String, _ params: sending [String: Any] = [:]) async throws -> [String: Any] {
+            try Self.data(try await client.requestReceiving(cmd, params: params).data, cmd: cmd)
+        }
+
+        /// A reply line's `data` object, or the daemon's refusal as a backend error.
+        static func data(_ line: Data, cmd: String) throws -> [String: Any] {
             guard let reply = try JSONSerialization.jsonObject(with: line) as? [String: Any] else {
                 throw ConversationBackendError(code: -32700, message: "bad reply to \(cmd)")
             }
@@ -216,73 +299,271 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             return try await self.op(op, idempotencyKey: draft.clientMessageID)
         }
 
-        func upload(_ data: Data, mimeType: String, name: String, width: Int?, height: Int?, file: ConversationFileInfo?) async throws -> ConversationAttachment {
+        func upload(_ data: Data, mimeType: String, name: String, width: Int?, height: Int?, file: ConversationFileInfo?,
+                    video: ConversationVideoInfo? = nil) async throws -> ConversationAttachment {
             let id = try await resolve()
-            let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            let hash = Self.sha256(data)
             var begin: [String: Any] = [
                 "op": "begin", "conversation": id, "sha256": hash, "byte_count": data.count,
                 "mime_type": mimeType, "name": name,
             ]
             if let width, width > 0 { begin["width"] = width }
             if let height, height > 0 { begin["height"] = height }
+            // A video's length and poster (spec/commands.md: `duration_ms`, `poster {sha256, byte_count, mime_type}`).
+            let poster = video?.poster.map { (data: $0, hash: Self.sha256($0)) }
+            if let durationMs = video?.durationMs, durationMs > 0 { begin["duration_ms"] = durationMs }
+            if let poster {
+                begin["poster"] = ["sha256": poster.hash, "byte_count": poster.data.count, "mime_type": "image/jpeg"]
+            }
             let started = try await call("conversation-attachment-upload", begin)
             if let upload = started["upload"] as? String {
-                var offset = 0
-                repeat {
-                    let piece = data.subdata(in: offset..<min(data.count, offset + Self.chunkBytes))
-                    _ = try await call("conversation-attachment-upload", [
-                        "op": "chunk", "upload": upload, "piece": "original", "offset": offset,
-                        "data": piece.base64EncodedString(),
-                    ])
-                    offset += piece.count
-                } while offset < data.count
+                // The pieces the owner still needs: the original, and a declared poster.
+                let needs = started["needs"] as? [String] ?? ["original"]
+                for piece in needs {
+                    guard let bytes = piece == "original" ? data : piece == "poster" ? poster?.data : nil else { continue }
+                    var offset = 0
+                    repeat {
+                        let chunk = bytes.subdata(in: offset..<min(bytes.count, offset + Self.chunkBytes))
+                        _ = try await call("conversation-attachment-upload", [
+                            "op": "chunk", "upload": upload, "piece": piece, "offset": offset,
+                            "data": chunk.base64EncodedString(),
+                        ])
+                        offset += chunk.count
+                    } while offset < bytes.count
+                }
                 _ = try await call("conversation-attachment-upload", ["op": "commit", "upload": upload])
             }
-            attachmentBytes[hash] = data
+            // A video's bytes (up to 100 MB) are not kept here: the sent row keeps its own copy, and
+            // a video is read again when it is played. Its poster stays, to draw the bubble.
+            if video == nil { attachmentBytes[hash] = data }
             var part: [String: Any] = [
                 "type": "attachment", "hash": hash, "name": name, "mime_type": mimeType, "byte_count": data.count,
             ]
             if let width, width > 0 { part["width"] = width }
             if let height, height > 0 { part["height"] = height }
-            let attachment = wire.attachment(part, bytes: data) ?? ConversationAttachment(
+            if let durationMs = video?.durationMs, durationMs > 0 { part["duration_ms"] = durationMs }
+            // The poster the owner keeps: the first record of a hash wins, so a video it already
+            // held names that record's poster (or none), never one it did not store.
+            let stored = started["stored"] as? [String: Any]
+            if let stored {
+                if let kept = stored["poster"] as? [String: Any] { part["poster"] = kept }
+            } else if let poster {
+                part["poster"] = ["hash": poster.hash, "mime_type": "image/jpeg", "byte_count": poster.data.count]
+            }
+            if let posterHash = ChiefWire.posterHash(part), let poster, posterHash == poster.hash {
+                attachmentBytes[posterHash] = poster.data
+            }
+            let attachment = wire.attachment(part, bytes: data, poster: ChiefWire.posterHash(part).flatMap { attachmentBytes[$0] }) ?? ConversationAttachment(
                 id: "att:\(hash)", kind: .file, width: 0, height: 0, url: nil, localData: data, file: file
             )
             uploadedParts[attachment.id] = part
             return attachment
         }
 
-        /// Reads the bytes of every attachment part not seen yet, so the
-        /// message renders from them (the owner serves no URL).
-        private func hydrate(_ object: [String: Any]) async {
-            guard let id = conversationID else { return }
+        /// One attachment read a message waits for: `key` is the hash its bytes are kept under (a
+        /// video's poster hash), `seq` its message's.
+        private struct WantedBytes {
+            var key: String
+            var hash: String
+            var variant: String
+            var seq: Int
+        }
+        /// Reads wanted and not begun; the newest message's first.
+        private var wanted: [WantedBytes] = []
+        /// Keys wanted or being read.
+        private var bytesAsked: Set<String> = []
+        /// The newest wire form of each message that shows without some attachment's bytes, drawn again as they are read.
+        private var waitingForBytes: [String: [String: Any]] = [:]
+        private var bytesReader: Task<Void, Never>?
+
+        /// Asks for the bytes of every attachment part of `object` not read yet (a video: its poster
+        /// only; its own bytes when it is played, ``read(hash:variant:)``). The message shows at once
+        /// without them and is drawn again as each is read: a page with photos used to wait for every
+        /// byte of them, and a new message with a photo held every event behind it.
+        private func readAttachments(for object: [String: Any], fromPage: Bool) {
+            guard let id = object["id"] as? String else { return }
+            let seq = (object["seq"] as? NSNumber)?.intValue ?? Int.max
+            var missing = false
             for part in object["parts"] as? [[String: Any]] ?? [] where part["type"] as? String == "attachment" {
-                guard let hash = part["hash"] as? String, attachmentBytes[hash] == nil else { continue }
-                var data = Data()
-                var complete = false
-                while true {
-                    guard let chunk = try? await call("conversation-attachment-read", [
-                        "conversation": id, "hash": hash, "offset": data.count, "length": Self.chunkBytes,
-                    ]), let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else { break }
-                    data.append(bytes)
-                    if chunk["eof"] as? Bool ?? true || bytes.isEmpty {
-                        complete = true
-                        break
-                    }
+                guard let hash = part["hash"] as? String else { continue }
+                let video = (part["mime_type"] as? String ?? "").hasPrefix("video/")
+                guard let key = video ? ChiefWire.posterHash(part) : hash else { continue }
+                if attachmentBytes[key] != nil { continue }
+                if let kept = keptBytes.data(key) {
+                    attachmentBytes[key] = kept
+                    continue
                 }
-                // Only a whole file is kept: a read that failed partway keeps
-                // nothing, so the next time the message decodes it reads again
-                // (a kept half would draw as a broken image for good).
-                if complete, !data.isEmpty { attachmentBytes[hash] = data }
+                missing = true
+                if bytesAsked.insert(key).inserted {
+                    wanted.append(WantedBytes(key: key, hash: hash, variant: video ? "poster" : "original", seq: seq))
+                }
+            }
+            // The newest form waits (an edit or unsend replaces it); a page never replaces an
+            // event's form, which may be newer.
+            if missing {
+                if waitingForBytes[id] == nil || !fromPage { waitingForBytes[id] = object }
+            } else if !fromPage {
+                waitingForBytes[id] = nil
+            }
+            guard bytesReader == nil, !wanted.isEmpty else { return }
+            bytesReader = Task { await self.readWanted() }
+        }
+
+        /// Reads the wanted attachments one at a time, the newest message's first (the one on screen).
+        private func readWanted() async {
+            while !Task.isCancelled, let index = wanted.indices.max(by: { wanted[$0].seq < wanted[$1].seq }) {
+                let next = wanted.remove(at: index)
+                guard let data = await read(hash: next.hash, variant: next.variant, chunk: Self.readChunkBytes) else {
+                    // Not read: the next time a message naming it decodes, it is asked for again.
+                    bytesAsked.remove(next.key)
+                    continue
+                }
+                attachmentBytes[next.key] = data
+                keptBytes.keep(data, hash: next.key)
+                redraw(naming: next.key)
+            }
+            bytesReader = nil
+        }
+
+        /// Draws again every waiting message that names `key`; one with all its bytes waits no more.
+        private func redraw(naming key: String) {
+            for (id, object) in waitingForBytes {
+                var names = false
+                var whole = true
+                for part in object["parts"] as? [[String: Any]] ?? [] where part["type"] as? String == "attachment" {
+                    let video = (part["mime_type"] as? String ?? "").hasPrefix("video/")
+                    guard let partKey = video ? ChiefWire.posterHash(part) : part["hash"] as? String else { continue }
+                    if partKey == key { names = true }
+                    if attachmentBytes[partKey] == nil { whole = false }
+                }
+                guard names else { continue }
+                if whole { waitingForBytes[id] = nil }
+                if let message = wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies[id] ?? [:]) {
+                    yieldMessage(message)
+                }
             }
         }
 
-        /// A wire message, its attachments' bytes read first.
-        private func decode(_ object: [String: Any]) async -> ConversationMessage? {
-            await hydrate(object)
+        /// One variant of an attachment (`original` or a video's `poster`), read whole in chunks.
+        /// Only a whole file is returned (a half would draw as a broken image for good). A read
+        /// that stopped partway gives nil and keeps what it brought of an original, so the next
+        /// time the message decodes, on this link or the next, it asks for the rest only.
+        func read(hash: String, variant: String, chunk: Int = Core.readChunkBytes) async -> Data? {
+            guard let id = conversationID else { return nil }
+            // Only an original is the bytes its hash names: its first bytes can be kept under the
+            // hash and the whole checked against it. A poster is small and read in one piece.
+            let resumes = variant == "original"
+            var data = resumes ? keptBytes.part(hash) ?? Data() : Data()
+            let resumed = !data.isEmpty
+            while true {
+                // A fresh dictionary each call (it is sent to the link): the original is the owner's
+                // default, asked as before, so an older Mac reads it the same.
+                guard let chunk = try? await receive("conversation-attachment-read", Self.readParams(
+                    conversation: id, hash: hash, offset: data.count, variant: variant, length: chunk
+                )), let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else {
+                    if resumes { keptBytes.keepPart(data, hash: hash) }
+                    return nil
+                }
+                data.append(bytes)
+                if chunk["eof"] as? Bool ?? true || bytes.isEmpty { break }
+            }
+            if resumes { keptBytes.keepPart(nil, hash: hash) }
+            // Bytes joined across two reads are shown only when they are the file the hash names.
+            if resumed, Self.sha256(data) != hash.lowercased() { return nil }
+            return data.isEmpty ? nil : data
+        }
+
+        /// `conversation-attachment-read`'s parameters for one chunk; `variant` only when it is not
+        /// the original.
+        static func readParams(conversation: String, hash: String, offset: Int, variant: String,
+                               length: Int = Core.chunkBytes) -> [String: Any] {
+            var params: [String: Any] = ["conversation": conversation, "hash": hash, "offset": offset, "length": length]
+            if variant != "original" { params["variant"] = variant }
+            return params
+        }
+
+        static func sha256(_ data: Data) -> String {
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+
+        /// A wire message, with the attachment bytes this phone has. The rest and its recordings are read
+        /// after it shows (a placeholder or a link until then), so a file never holds the transcript back.
+        /// `fromPage`: the object came from a history page, which may be older than an event this actor
+        /// took while the page was on its way. `readsAttachments`: false for a page nobody draws.
+        private func decode(_ object: [String: Any], fromPage: Bool = false, readsAttachments: Bool = true) -> ConversationMessage? {
+            if readsAttachments { readAttachments(for: object, fromPage: fromPage) }
             let asked = ChiefQuestionFeed.questions(in: object)
             questionFeed.update(asked.questions, seq: asked.seq, messageID: object["id"] as? String)
             if let id = object["id"] as? String { failureLog.record(wire.failure(object), messageID: id) }
-            return wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes)
+            readMovies(for: object, fromPage: fromPage)
+            let id = object["id"] as? String ?? ""
+            return wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies[id] ?? [:])
+        }
+
+        /// Reads the Mac's recordings (``ChiefLocalVideo``), set at init or by the session
+        /// (``ChiefDaemonBackend/useMovies(_:)``); none: they stay links.
+        nonisolated let movieSource = ChiefMacMovieSource()
+        /// Recordings read, by message id, then by the Mac's path.
+        private var movies: [String: [String: ChiefMacMovie]] = [:]
+        /// "message id \n path": each message asks for each of its recordings once, read or not.
+        private var moviesAsked: Set<String> = []
+        /// The newest wire form of each message whose recordings are being read, drawn again as each is read.
+        private var waitingForMovies: [String: [String: Any]] = [:]
+        /// Reads running per message id.
+        private var movieReads: [String: Int] = [:]
+        /// The reads, cancelled when the conversation closes.
+        private var movieTasks: [Task<Void, Never>] = []
+
+        /// The most recordings one message reads on its own, and how far back in the conversation (by seq) a
+        /// message still reads them: scrolling back through old pages never starts downloads.
+        static let moviesPerMessage = 3
+        static let movieMessagesBack = 50
+
+        /// Starts reading the recordings `object` names that this message never asked for; when one is read,
+        /// the message is drawn again with its video bubble. Each message reads its own copy (a path recorded
+        /// again for a later message is read again).
+        private func readMovies(for object: [String: Any], fromPage: Bool) {
+            guard let movieSource = movieSource.current, let id = object["id"] as? String else { return }
+            let current = object["author"] as? String != identity.meID
+                && (object["retracted_at"] == nil || object["retracted_at"] is NSNull)
+            // The newest form waits for the reads (an edit or unsend replaces it); a page never replaces an
+            // event's form, which may be newer.
+            if waitingForMovies[id] != nil, !fromPage || !current { waitingForMovies[id] = current ? object : nil }
+            guard current else { return }
+            let seq = (object["seq"] as? NSNumber)?.intValue ?? 0
+            guard seq > lastSeq - Self.movieMessagesBack else { return }
+            let named = ChiefLocalVideo.paths(in: wire.text(parts: object["parts"] as? [[String: Any]] ?? []))
+                .prefix(Self.moviesPerMessage)
+            let paths = named.filter { moviesAsked.insert("\(id)\n\($0)").inserted }
+            guard !paths.isEmpty else { return }
+            if waitingForMovies[id] == nil { waitingForMovies[id] = object }
+            movieReads[id, default: 0] += 1
+            let task = Task {
+                for path in paths {
+                    guard !Task.isCancelled else { break }
+                    guard let movie = await movieSource.load(path) else { continue }
+                    await self.movieRead(movie, path: path, messageID: id)
+                }
+                await self.moviesSettled(messageID: id)
+            }
+            movieTasks.append(task)
+        }
+
+        private func movieRead(_ movie: ChiefMacMovie, path: String, messageID id: String) {
+            movies[id, default: [:]][path] = movie
+            guard let object = waitingForMovies[id],
+                  let message = wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies[id] ?? [:])
+            else { return }
+            yieldMessage(message)
+        }
+
+        /// A message whose reads all ended waits no more (a recording not read stays a link).
+        private func moviesSettled(messageID id: String) {
+            movieReads[id, default: 1] -= 1
+            if movieReads[id] ?? 0 <= 0 {
+                movieReads[id] = nil
+                waitingForMovies[id] = nil
+            }
         }
 
         func op(_ op: sending [String: Any], idempotencyKey: String = UUID().uuidString) async throws -> ConversationMessage {
@@ -293,10 +574,12 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         @discardableResult
         func op(_ op: sending [String: Any], idempotencyKey: String = UUID().uuidString, expectMessage: Bool) async throws -> ConversationMessage? {
             let id = try await resolve()
+            // The conversation changes with this: the connection's snapshot is not its newest page any more.
+            newest = nil
             let result = try await call("conversation-op", ["conversation": id, "idempotency_key": idempotencyKey, "op": op])
             guard expectMessage else { return nil }
             guard let change = result["change"] as? [String: Any], let object = change["message"] as? [String: Any],
-                  let message = await decode(object) else {
+                  let message = decode(object) else {
                 throw ConversationBackendError(code: -4, message: "conversation-op returned no message")
             }
             remember(message)
@@ -315,7 +598,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             let result = try await call("conversation-op", ["conversation": id, "idempotency_key": UUID().uuidString,
                                                             "op": op, "approval": approvalObject])
             guard let change = result["change"] as? [String: Any], let object = change["message"] as? [String: Any],
-                  let message = await decode(object) else {
+                  let message = decode(object) else {
                 throw ConversationBackendError(code: -4, message: "conversation-op returned no message")
             }
             remember(message)
@@ -360,14 +643,33 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             yieldReadState(lastRead: seq)
         }
 
-        func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
+        /// The newest page for a reader that follows the connection (the store after `.connected`,
+        /// the history sync): the snapshot the connection read, while nothing changed since, else
+        /// a read of its own. Each used to read the same page again behind the connection's.
+        func newestPage(limit: Int, readsAttachments: Bool = true) async throws -> ConversationHistoryPage {
+            if connecting {
+                // The connection's own snapshot is on its way: it is this page.
+                await withCheckedContinuation { connectWaiters.append($0) }
+            }
+            guard let newest, newest.rev == rev, limit <= Self.newestTail else {
+                return try await history(beforeSeq: nil, limit: limit, readsAttachments: readsAttachments)
+            }
+            var messages: [ConversationMessage] = []
+            for object in (newest.snapshot["messages"] as? [[String: Any]] ?? []).suffix(max(1, limit)) {
+                if let message = decode(object, fromPage: true, readsAttachments: readsAttachments) { messages.append(message) }
+            }
+            messages.forEach(remember)
+            return ConversationHistoryPage(messages: messages, hasMore: (messages.first?.seq ?? 1) > 1)
+        }
+
+        func history(beforeSeq: Int?, limit: Int, readsAttachments: Bool = true) async throws -> ConversationHistoryPage {
             let id = try await resolve()
             let objects: [[String: Any]]
             if let beforeSeq {
-                let page = try await call("conversation-history", ["conversation": id, "before_seq": beforeSeq, "limit": min(500, max(1, limit))])
+                let page = try await receive("conversation-history", ["conversation": id, "before_seq": beforeSeq, "limit": min(500, max(1, limit))])
                 objects = page["messages"] as? [[String: Any]] ?? []
             } else {
-                let snapshot = try await call("conversation-snapshot", ["conversation": id, "tail": min(500, max(1, limit))])
+                let snapshot = try await receive("conversation-snapshot", ["conversation": id, "tail": min(500, max(1, limit))])
                 // Not the event cursor: this page goes to whoever asked (a
                 // resync, a test, not always the store) and covers only its
                 // tail, so an event the snapshot already counted must still
@@ -378,7 +680,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             }
             var messages: [ConversationMessage] = []
             for object in objects {
-                if let message = await decode(object) { messages.append(message) }
+                if let message = decode(object, fromPage: true, readsAttachments: readsAttachments) { messages.append(message) }
             }
             messages.forEach(remember)
             return ConversationHistoryPage(messages: messages, hasMore: (messages.first?.seq ?? 1) > 1)
@@ -390,8 +692,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             self.continuation = continuation
             do {
                 let id = try await resolve()
-                _ = try await call("subscribe")
-                try await connect(id: id, lagged: false)
+                try await connect(id: id, lagged: false, subscribing: true)
             } catch {
                 continuation.yield(.disconnected(reason: (error as? ConversationBackendError)?.message ?? "\(error)"))
                 return
@@ -402,14 +703,37 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             continuation.yield(.disconnected(reason: "daemon channel closed"))
         }
 
-        private func connect(id: String, lagged: Bool) async throws {
-            let snapshot = try await call("conversation-snapshot", ["conversation": id, "tail": 1])
+        /// Reads the conversation and its newest page in one snapshot, and tells the store it is
+        /// connected. `subscribing`: the connection's first, sent right behind `subscribe` without
+        /// waiting for its answer (the owner answers a connection's lines in order), so opening Chief is one round trip after
+        /// the conversation is known, where it was `subscribe`, a `tail: 1` snapshot and then the page.
+        private func connect(id: String, lagged: Bool, subscribing: Bool = false) async throws {
+            connecting = true
+            defer {
+                connecting = false
+                let waiters = connectWaiters
+                connectWaiters = []
+                waiters.forEach { $0.resume() }
+            }
+            newest = nil
+            let snapshot: [String: Any]
+            if subscribing {
+                // Each write is done before the next, so the owner reads `subscribe` first: no
+                // change falls between the snapshot and the events.
+                let subscribe = try await client.submit("subscribe")
+                let read = try await client.submit("conversation-snapshot", params: ["conversation": id, "tail": Self.newestTail], receiving: true)
+                _ = try Self.data(try await client.reply(to: subscribe), cmd: "subscribe")
+                snapshot = try Self.data(try await client.reply(to: read), cmd: "conversation-snapshot")
+            } else {
+                snapshot = try await receive("conversation-snapshot", ["conversation": id, "tail": Self.newestTail])
+            }
             guard let summary = snapshot["conversation"] as? [String: Any], var info = wire.info(summary) else {
                 throw ConversationBackendError(code: -4, message: "conversation-snapshot returned no conversation")
             }
             info.listState = preferences.listState(id)
             self.info = info
             absorb(summary)
+            newest = (rev, snapshot)
             continuation?.yield(.connected(info: info, meID: identity.meID, lagged: lagged))
             // With receipts off the Mac's cursor lags what this phone read.
             let server = wire.readCursor(summary, of: identity.meID)
@@ -448,8 +772,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         func resync() async throws {
             let id = try await resolve()
             try await connect(id: id, lagged: true)
-            // Read the newest page here too, so the feed is settled when this returns.
-            _ = try await history(beforeSeq: nil, limit: 50)
+            // Read the newest page here too (the snapshot just read), so the feed is settled when this returns.
+            _ = try await newestPage(limit: 50)
         }
 
         /// Draws Chief with `text` (nil: the default "C") from now on, and
@@ -501,6 +825,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
                     return
                 }
                 rev = incoming
+                newest = nil
                 await apply(object["change"] as? [String: Any] ?? [:])
             default:
                 break
@@ -510,7 +835,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         private func apply(_ change: [String: Any]) async {
             switch change["kind"] as? String {
             case "message", "message-updated":
-                if let object = change["message"] as? [String: Any], let message = await decode(object) {
+                if let object = change["message"] as? [String: Any], let message = decode(object) {
                     yieldMessage(message)
                 }
             case "read-cursor":
@@ -544,6 +869,10 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         /// channel's close its read loop and the Mac's connection stayed up
         /// for every conversation screen Home replaced.
         func close() async {
+            movieTasks.forEach { $0.cancel() }
+            movieTasks = []
+            bytesReader?.cancel()
+            wanted = []
             continuation?.finish()
             continuation = nil
             await client.close()

@@ -179,6 +179,6 @@ test("a machine list the bridge answered never hides a signed-out app, and a lis
   expect(cloudV2ListSignedIn({ signedIn: true }, "unauthorized")).toBe(true);
   expect(cloudV2ListSignedIn({ signedIn: false }, "unauthorized")).toBe(false);
   // An older app names no state: a list the bridge could not read does not say signed in.
-  expect(cloudV2ListSignedIn({}, "unauthorized")).toBe(false);
-  expect(cloudV2ListSignedIn(undefined, "unauthorized")).toBe(false);
+  expect(cloudV2ListSignedIn({}, "unauthorized")).toBeUndefined();
+  expect(cloudV2ListSignedIn(undefined, "unauthorized")).toBeUndefined();
 });

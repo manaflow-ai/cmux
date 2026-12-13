@@ -62,6 +62,14 @@ final class MacSession {
     /// Why the chat (acpmux) channel failed on the current link, shown in the status line.
     var chatsError: String?
     var daemonError: String?
+    /// Binds a list the Mac's host refused as unavailable (cmux on it stopped or restarting) again, with backoff and no
+    /// last try, while its link stays this Mac's (`LiveCoordinator+WorkspacesRefusal.swift`).
+    var workspacesRefusalRetry: (id: UUID, task: Task<Void, Never>)?
+    /// The refusal's loop waited out a turn (the link down, the app in the background): its backoff starts over
+    /// when the link is back or the app in front (`wakeWorkspacesRefusalRetry`).
+    var workspacesRefusalRetryMissed = false
+    /// `loadWorkspaces` runs under way (a bind, Retry, a rebind's try): a refusal retry waits for them to end.
+    var workspacesLoadsInFlight = 0
     var workspacesTimeout: Task<Void, Never>?
     /// The workspaces bound again by themselves after their channel was lost on `link`, a link that
     /// stays up (bounded, `RetryBounds.workspacesRebindDelay`). One per session, and only for its
@@ -80,6 +88,20 @@ final class MacSession {
     /// While it is set and no rebind runs (the link went down under the rebind), the link coming back
     /// connected binds the list again (`workspacesLinkBack`).
     var workspacesLost = false
+    /// The rebind's tries ran out on a link that stayed up (`rebindWorkspaces`): the list is still
+    /// lost, and binds again once that link drops and connects again (`workspacesLinkBack`), not on
+    /// every phase change of a link that stayed up. Before, running out cleared `workspacesLost`, so
+    /// nothing but Retry or a new link bound the list again, and its rows stayed dimmed for good
+    /// while the Mac showed online.
+    var workspacesAwaitLinkDrop = false
+    /// When the link, connected, lost its route while `workspacesAwaitLinkDrop` was set: a route
+    /// back after ``LiveCoordinator/noPathDrop`` counts as the link's return.
+    var workspacesNoPathSince: ContinuousClock.Instant?
+    /// The rebind's tries made while the link said no route and the Mac did not answer: their own
+    /// backoff (`LiveCoordinator.uncountedRebindDelay`), apart from the six counted tries.
+    var workspacesUncountedTries = 0
+    /// The Mac answered the rebind's try under way: an open it refused, or reply bytes on its line.
+    var workspacesTryHeard = false
     /// The rebind tries this link used (`RetryBounds.workspacesRebindDelay`), and when the list last
     /// came back from one (stamped in the step that marks it live, `onTree`): a loss within
     /// `RetryBounds.workspacesRebindHeld` of that keeps counting.
@@ -88,6 +110,9 @@ final class MacSession {
     var workspacesRebindHeldSince: ContinuousClock.Instant?
     /// The link fed this Mac's data and connection state (cleared when it closes).
     var fedData = false
+    /// The Mac's first list is being drawn page by page (`WorkspaceSync.onFirstRows`): set when its
+    /// first rows went into a store that held none of this Mac, cleared by the whole tree.
+    var showsFirstRows = false
     /// The Mac's host predates the `version` service (link protocol 1).
     var outdated = false
 
@@ -139,7 +164,7 @@ final class MacSession {
     /// chats the Mac has (``AcpmuxHub/pin(_:for:)``; past its 256, the first rows').
     static func boundChats(_ tree: DaemonTree) -> [String] {
         (tree.workspaces + tree.homeWorkspaces).flatMap { workspace in
-            workspace.tabs.compactMap { tree.agentTabs[$0.id]?.session }
+            workspace.tabStubs.compactMap { tree.agentTabs[$0.id]?.session }
         }
     }
 
@@ -147,8 +172,9 @@ final class MacSession {
     func place(sessionID: String) -> LiveFeed.Place? {
         guard let tree else { return nil }
         for workspace in tree.workspaces + tree.homeWorkspaces {
-            for tab in workspace.tabs where tree.agentTabs[tab.id]?.session == sessionID {
-                return LiveFeed.Place(workspaceID: workspace.id, tabID: tab.id, workspaceTitle: workspace.title, tabTitle: tab.title)
+            for stub in workspace.tabStubs where tree.agentTabs[stub.id]?.session == sessionID {
+                let title = workspace.tabs.first { $0.id == stub.id }?.title ?? ""
+                return LiveFeed.Place(workspaceID: workspace.id, tabID: stub.id, workspaceTitle: workspace.title, tabTitle: title)
             }
         }
         return nil

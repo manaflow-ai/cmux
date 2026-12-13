@@ -126,6 +126,11 @@ public struct SetupFlow: View {
             // the stack, pushed pages did not leave room for it and the footer
             // sat over the bottom of Continue (terminal review round 4).
             .safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: steps.first?.rawValue ?? "root") }
+            // Setup's first page has nothing to type in: a keyboard over it is sign-in's, going down
+            // with the email sheet. Laid out under it, the page holds still as the sheet slides away;
+            // laid out above it, the page grew as the keyboard went (T48, `SignInHandoffUITests`).
+            // Here, in the stack's root page: the stack's own pages each avoid the keyboard.
+            .ignoresSafeArea(steps.first == .intro ? .keyboard : [], edges: .bottom)
             .navigationDestination(for: Step.self) { step in
                 page(step).safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: step.rawValue) }
             }
@@ -217,7 +222,7 @@ public struct SetupFlow: View {
             }
         case .pairMac:
             PairMacStep(email: auth.user?.email, store: store, approvals: approvals, askMacs: askMacs, askAgain: askAgain,
-                        useAllowedMac: useAllowedMac, next: { advance(from: .pairMac) })
+                        useAllowedMac: useAllowedMac, demoMacReady: auth.isReviewDemo, next: { advance(from: .pairMac) })
         case .notifications: NotificationsStep(next: { advance(from: .notifications) })
         case .permissions:
             // The variant the switch picks; a capture that asks for the page by name with the switch off gets
@@ -630,6 +635,10 @@ private struct PairMacStep: View {
     let askMacs: () -> Void
     let askAgain: (String) -> Void
     let useAllowedMac: () -> Void
+    /// The App Review demo account: its demo Mac is ready from the start (it has no live link
+    /// and counts as allowed), so the page shows only that Mac's ready row, with no numbered
+    /// steps, and Continue. Every other account sees the steps and waits for a Mac's answer.
+    let demoMacReady: Bool
     let next: () -> Void
     /// When a Mac allowed the phone (the art's ride starts then).
     @State private var foundAt: Date?
@@ -650,7 +659,7 @@ private struct PairMacStep: View {
             ConnectMacSteps(email: email, onlineMac: approvals.first?.name,
                             teamName: store.teams.count > 1 ? store.activeTeam?.name : nil,
                             noMacsForAccount: store.accountMacCount == 0,
-                            approvals: approvals, askAgain: askAgain)
+                            approvals: approvals, askAgain: askAgain, showsSteps: !(demoMacReady && ready))
         } actions: {
             // One button for both states (D6): see `PairMacCallToAction`. Its
             // label and style change in place; nothing is inserted or removed,

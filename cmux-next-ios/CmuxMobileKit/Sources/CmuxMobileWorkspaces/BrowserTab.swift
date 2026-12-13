@@ -25,6 +25,8 @@ public final class BrowserTabModel: BrowserTabState {
     public private(set) var isLoading = false
     public private(set) var progress: Double = 1
     public private(set) var snapshot: UIImage?
+    /// The pages that show the web view (`SharedContentHomes`).
+    @ObservationIgnored var pageHomes = SharedContentHomes<UIView>()
     /// Why the phone's page shows no page (a tab opened on the iPhone from the Mac):
     /// an address only the Mac can open, or a host this iPhone could not reach.
     public private(set) var problem: Problem?
@@ -509,8 +511,20 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
     }
 }
 
+extension View {
+    /// A web page between the screen's side safe-area insets (iPhone Duo's vertical bar): the web
+    /// view is laid out that wide, so the page's controls and text stay clear of the bar, on the
+    /// page background the web view sits on. No change where the insets are 0.
+    func browserPageSideInsets(_ insets: EdgeInsets) -> some View {
+        padding(.leading, insets.leading)
+            .padding(.trailing, insets.trailing)
+            .background(Color(uiColor: .systemBackground))
+    }
+}
+
 /// The live page: the tab's web view, inset under the status bar and the tab
-/// toolbar, reporting finger scrolls to collapse the toolbar.
+/// toolbar, reporting finger scrolls to collapse the toolbar. Its side insets are
+/// the frame's (`browserPageSideInsets`), not the scroll view's.
 struct BrowserPage: UIViewRepresentable {
     let model: BrowserTabModel
     var insets: EdgeInsets
@@ -527,13 +541,10 @@ struct BrowserPage: UIViewRepresentable {
         // 2026-11-28: "flicker into a different scroll position or frame once the drag ends").
         let container = UIView(frame: CGRect(origin: .zero, size: web.bounds.size))
         container.backgroundColor = .systemBackground
-        let offset = web.scrollView.contentOffset
-        web.removeFromSuperview()
-        web.frame = container.bounds
-        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        container.addSubview(web)
-        // And it keeps the place it was read at, which its card's picture shows.
-        if web.scrollView.contentOffset != offset { web.scrollView.contentOffset = offset }
+        // Each page is a home of the web view; the newest takes it (`SharedContentHomes`).
+        model.pageHomes.claim(container)
+        Self.move(web, into: container)
+        context.coordinator.model = model
         context.coordinator.attach(web.scrollView)
         // The page runs up under the top bar and fades into it through the web view's own scroll
         // edge effect: the strip of the container under the bar is the edge's element container
@@ -571,8 +582,30 @@ struct BrowserPage: UIViewRepresentable {
         if context.coordinator.shelf.frame != shelf { context.coordinator.shelf.frame = shelf }
     }
 
+    /// Puts the web view in a page's container, under the container's own views (the shelf),
+    /// at the place it was read at, which its card's picture shows.
+    static func move(_ web: WKWebView, into container: UIView) {
+        let offset = web.scrollView.contentOffset
+        web.removeFromSuperview()
+        web.frame = container.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.insertSubview(web, at: 0)
+        if web.scrollView.contentOffset != offset { web.scrollView.contentOffset = offset }
+    }
+
+    /// A page goes. If its container held the web view, the newest page left takes it, so the
+    /// page that stays never shows an empty container.
+    static func dismantleUIView(_ container: UIView, coordinator: Coordinator) {
+        guard let model = coordinator.model else { return }
+        let web = model.webView
+        if let next = model.pageHomes.release(container, held: web.superview === container) {
+            move(web, into: next)
+        }
+    }
+
     @MainActor
     final class Coordinator {
+        weak var model: BrowserTabModel?
         var report: (@MainActor (CGFloat) -> Void)?
         /// The area under the top bar: the web view's top scroll edge container (`TopBarEdgeShelf`).
         let shelf = TopBarEdgeShelf()
@@ -606,12 +639,19 @@ struct BrowserCard: View {
                     Image(uiImage: image).resizable().interpolation(.medium)
                         .frame(width: geo.size.width, height: geo.size.width * image.size.height / max(1, image.size.width))
                 }
+                // Where the page's web view is: between the side insets.
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
             } else {
                 Image(systemName: "globe")
                     .font(.system(size: 72, weight: .light))
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Centred where the page is: a card on iPhone Duo's inner display shows the
+                    // band between the side insets (TabsKit's `wholePageCards`).
+                    .padding(.leading, insets.leading)
+                    .padding(.trailing, insets.trailing)
             }
         }
     }

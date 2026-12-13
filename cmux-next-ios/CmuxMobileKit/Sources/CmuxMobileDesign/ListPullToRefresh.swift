@@ -35,11 +35,15 @@ import UIKit
 /// about 0.26 s), rest there under the turning wheel, and the slot starts to close
 /// 0.67 and 0.70 s after the finger lifted, then closes in 0.28 s, easing in and out.
 /// So the refresh ends no sooner than ``holdAfterLift`` after the lift, however soon
-/// the read answers. A read that takes longer holds the wheel until it answers (Mail
-/// closes its wheel on time and goes on with "Checking for Mail…" in its subtitle;
-/// these screens' status lives in their top toast, and a pull shows only its wheel,
-/// #74996). A refresh that ends while the finger still holds the list shows nothing
-/// more, and the list springs back to its top when the finger lifts, as UIKit's does.
+/// the read answers. A read that takes longer holds the wheel until it answers, but never
+/// past ``longestHoldAfterLift``: then the wheel goes and the read carries on behind the
+/// rows (Mail closes its wheel on time and goes on with "Checking for Mail…" in its
+/// subtitle; these screens' status lives in their top toast, and a pull shows only its
+/// wheel, #74996). Without that bound a read that never answered (a Mac whose list did
+/// not come back) kept the wheel turning in its slot for good (Aziz's iPhone, 2026-12-05:
+/// "it also gets stuck on spinning every time"). A refresh that ends while the finger
+/// still holds the list shows nothing more, and the list springs back to its top when the
+/// finger lifts, as UIKit's does.
 ///
 /// The pull arms with a light impact, as `UIRefreshControl`'s does, and the wheel turns
 /// for at least ``RefreshPacer/minimumVisible`` even when the reload answers at once
@@ -60,6 +64,10 @@ public final class ListPullToRefresh {
     /// The least a refresh runs after the finger lifts: Mail's, measured on Aziz's recording of
     /// 2026-12-05 (0.67 and 0.70 s from the lift to the slot starting to close).
     public nonisolated static let holdAfterLift: Duration = .milliseconds(700)
+    /// The most a refresh shows after the finger lifts, however long its read takes: the wheel goes
+    /// and the slot closes then, the read carrying on unseen. Not a geometric condition: a deadline,
+    /// so nothing the list or the read does can keep the wheel turning.
+    public nonisolated static let longestHoldAfterLift: Duration = .milliseconds(2000)
     /// How long the slot takes to close (Mail's, the same recording: 17 frames at 60 fps, slow at
     /// both ends).
     nonisolated static let closeDuration: CFTimeInterval = 0.28
@@ -89,6 +97,7 @@ public final class ListPullToRefresh {
     private let action: () async -> Void
     private let pacer: RefreshPacer
     private let hold: Duration
+    private let longest: Duration
     /// Tests: called where the arm haptic plays, instead of playing it.
     private let armed: (@MainActor () -> Void)?
     /// Readied as a pull starts, so the arm haptic plays on the frame the pull arms.
@@ -96,6 +105,11 @@ public final class ListPullToRefresh {
     private let indicator = ListRefreshIndicator()
     private let panTarget = PanTarget()
     public private(set) var isRefreshing = false
+    /// Called as the wheel starts (`true`, the pull arms) and as it ends (`false`): when the work is
+    /// done, or at ``longestHoldAfterLift`` while the work carries on. A screen whose own status waits
+    /// while the wheel shows (Home's connection toast, #74996) reads this, not its work, so it speaks
+    /// again once the wheel has gone.
+    public var onRefreshingChanged: (@MainActor (Bool) -> Void)?
     /// This pull already started its refresh: no ticks and no second refresh until the finger
     /// lifts or the list is back at its top (a refresh that ended under a held finger started
     /// another one at once, the wheel restarting in place).
@@ -107,6 +121,11 @@ public final class ListPullToRefresh {
     /// When the finger let go of the list during this refresh (or VoiceOver started it).
     private var liftedAt: CFTimeInterval?
     private var endWait: Task<Void, Never>?
+    /// Ends the refresh ``longestHoldAfterLift`` after the lift, whatever is still out.
+    private var deadline: Task<Void, Never>?
+    /// Counts refreshes: a read that answers after its refresh was ended by the deadline ends nothing
+    /// newer.
+    private var turn = 0
     private var motion: Motion?
     private var link: CADisplayLink?
     #if DEBUG
@@ -123,14 +142,16 @@ public final class ListPullToRefresh {
     }
 
     /// `pacer` paces each refresh; `armed`, when given, is called instead of the arm haptic (tests);
-    /// `hold` is ``holdAfterLift`` (tests shorten it).
+    /// `hold` is ``holdAfterLift`` and `longest` ``longestHoldAfterLift`` (tests shorten them).
     init(scrollView: UIScrollView, pacer: RefreshPacer, armed: (@MainActor () -> Void)?,
-         hold: Duration = ListPullToRefresh.holdAfterLift, action: @escaping () async -> Void) {
+         hold: Duration = ListPullToRefresh.holdAfterLift, longest: Duration = ListPullToRefresh.longestHoldAfterLift,
+         action: @escaping () async -> Void) {
         self.scrollView = scrollView
         self.pacer = pacer
         self.action = action
         self.armed = armed
         self.hold = hold
+        self.longest = max(longest, hold)
         indicator.isHidden = true
         scrollView.insertSubview(indicator, at: 0)
         panTarget.owner = self
@@ -143,6 +164,8 @@ public final class ListPullToRefresh {
         stopMotion()
         endWait?.cancel()
         endWait = nil
+        deadline?.cancel()
+        deadline = nil
         if let scrollView {
             scrollView.panGestureRecognizer.removeTarget(panTarget, action: #selector(PanTarget.panned(_:)))
             if held != 0 { setHeld(0, in: scrollView, pinToTop: false) }
@@ -150,6 +173,11 @@ public final class ListPullToRefresh {
         held = 0
         indicator.removeFromSuperview()
         armHaptic = nil
+        // A wheel that goes with its list never turns again: whoever follows it hears so.
+        if isRefreshing {
+            isRefreshing = false
+            onRefreshingChanged?(false)
+        }
         #if DEBUG
         stopWatching()
         #endif
@@ -221,7 +249,10 @@ public final class ListPullToRefresh {
         guard let scrollView else { return }
         trace("L\(Int(velocity))", scrollView)
         if isRefreshing {
-            if liftedAt == nil { liftedAt = now }
+            if liftedAt == nil {
+                liftedAt = now
+                startDeadline()
+            }
             openSlot(scrollView, velocity: velocity)
             waitToEnd()
         } else if held != 0 {
@@ -233,8 +264,11 @@ public final class ListPullToRefresh {
     private func begin(pulled: Bool) {
         guard let scrollView else { return }
         isRefreshing = true
+        onRefreshingChanged?(true)
         workDone = false
         liftedAt = nil
+        turn &+= 1
+        let thisTurn = turn
         awaitsRelease = scrollView.isDragging
         if pulled { playArmHaptic(scrollView) }
         armHaptic = nil
@@ -250,15 +284,32 @@ public final class ListPullToRefresh {
         if !scrollView.isDragging {
             // VoiceOver: no finger holds the list, so the rows move down to show the wheel now.
             liftedAt = now
+            startDeadline()
             openSlot(scrollView, velocity: 0)
         }
         let pacer = pacer
         Task { @MainActor [weak self] in
             // At least `RefreshPacer.minimumVisible` from here, however soon the reload answers.
             await pacer.run { await self?.action() }
-            guard let self else { return }
+            // A read that outlived its refresh (the deadline ended it) ends nothing newer.
+            guard let self, self.turn == thisTurn, self.isRefreshing else { return }
             self.workDone = true
             self.waitToEnd()
+        }
+    }
+
+    /// The bound on the wheel: ``longestHoldAfterLift`` after the lift the refresh ends, whether or not
+    /// its read answered, the rows are in the slot, or a finger holds the list again.
+    private func startDeadline() {
+        deadline?.cancel()
+        let thisTurn = turn
+        let longest = longest
+        deadline = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: longest)
+            guard !Task.isCancelled, let self, self.turn == thisTurn, self.isRefreshing else { return }
+            self.deadline = nil
+            if let scrollView = self.scrollView { self.trace("D", scrollView) }
+            self.end()
         }
     }
 
@@ -291,10 +342,13 @@ public final class ListPullToRefresh {
     private func end() {
         guard isRefreshing else { return }
         isRefreshing = false
+        onRefreshingChanged?(false)
         workDone = false
         liftedAt = nil
         endWait?.cancel()
         endWait = nil
+        deadline?.cancel()
+        deadline = nil
         #if DEBUG
         RefreshLedger.turned(seconds: now - turnStarted)
         #endif
@@ -334,7 +388,8 @@ public final class ListPullToRefresh {
             return setHeld(Self.slotHeight, in: scrollView, pinToTop: true)
         }
         run(Motion(kind: .settle(velocity: velocity), start: now, top: scrollView.adjustedContentInset.top - held,
-                   fromHeld: from, toHeld: Self.slotHeight, written: scrollView.contentOffset.y))
+                   fromHeld: from, toHeld: Self.slotHeight, written: scrollView.contentOffset.y,
+                   lift: slideLift(scrollView)))
     }
 
     /// The slot closes: the rows and the wheel above them ride back up together to the list's top.
@@ -350,7 +405,21 @@ public final class ListPullToRefresh {
         let from = max(distance(scrollView), 0)
         setHeld(from, in: scrollView, pinToTop: true)
         trace("C\(Int(from))", scrollView)
-        run(Motion(kind: .close, start: now, top: top, fromHeld: from, toHeld: 0, written: scrollView.contentOffset.y))
+        run(Motion(kind: .close, start: now, top: top, fromHeld: from, toHeld: 0, written: scrollView.contentOffset.y,
+                   lift: slideLift(scrollView)))
+    }
+
+    /// How far above its top a slide holds the list while it moves: a pixel, so an open search drawer
+    /// never reads the list as scrolled into its rows and gives a point (``motionFrame()``); none while
+    /// the drawer is tucked away under the bar. A tucked drawer read that pixel as a pull and opened a
+    /// point; the next frame followed the higher top and lifted the list a pixel above it again, so a
+    /// slide drew the drawer part-way open, about a point a frame, and left it there: an empty bar,
+    /// without the placeholder and the magnifier UIKit hides in a part-open drawer, until a finger
+    /// pulled it open (a VoiceOver refresh with the drawer tucked, as it is from launch; 2026-12-06).
+    /// A tucked drawer has nothing to give, so the list's own top is safe.
+    private func slideLift(_ scrollView: UIScrollView) -> CGFloat {
+        if let search = PullDownSearch.searchBar(over: scrollView), search.frame.height < 1 { return 0 }
+        return 1 / max(scrollView.traitCollection.displayScale, 1)
     }
 
     private func setHeld(_ value: CGFloat, in scrollView: UIScrollView, pinToTop: Bool) {
@@ -380,6 +449,8 @@ public final class ListPullToRefresh {
         var toHeld: CGFloat
         /// Where this slide last put the list: anything else that moves it stops the slide.
         var written: CGFloat
+        /// How far above its top the list is held while it moves (``slideLift(_:)``).
+        var lift: CGFloat
         /// Frames drawn so far (the DEBUG trace notes the first few).
         var frames = 0
 
@@ -450,10 +521,11 @@ public final class ListPullToRefresh {
         // a fraction of a point into its rows starts the search drawer collapsing, and under Home's
         // SwiftUI list the bar's own offset correction then carried that on, a point a step, until the
         // drawer was shut (the 2026-12-05 runs, `T` steps in the ledger's trace). At rest, at its top.
+        // Over a tucked drawer, at its top all along (`lift` 0): the pixel would open it.
         let scale = max(scrollView.traitCollection.displayScale, 1)
         let value = motion.fromHeld + (motion.toHeld - motion.fromHeld) * progress
         setHeld(done ? motion.toHeld : (value * scale).rounded() / scale, in: scrollView, pinToTop: false)
-        scrollView.contentOffset.y = -(motion.top + held) - (done ? 0 : 1 / scale)
+        scrollView.contentOffset.y = -(motion.top + held) - (done ? 0 : motion.lift)
         motion.written = scrollView.contentOffset.y
         motion.frames += 1
         self.motion = motion

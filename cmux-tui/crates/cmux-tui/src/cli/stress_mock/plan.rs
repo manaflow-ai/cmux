@@ -54,9 +54,9 @@ pub(super) fn seats(count: usize, groups: usize, seed: u64) -> Vec<Seat> {
     let groups = groups.clamp(1, MAX_GROUPS);
     (0..count)
         .map(|index| {
-            let title = TITLES[index % TITLES.len()];
+            let title = TITLES.get(index % TITLES.len()).copied().unwrap_or_default();
             let group = (index % UNGROUPED_EVERY != UNGROUPED_EVERY - 1)
-                .then(|| GROUPS[index % groups].to_owned());
+                .then(|| GROUPS.get(index % groups).copied().unwrap_or_default().to_owned());
             Seat {
                 index,
                 key: key(seed, index),
@@ -122,11 +122,11 @@ const PAGES: [(&str, &str); 8] = [
 pub(super) fn extras(terminals: usize, browsers: usize, groups: usize) -> Vec<Extra> {
     let groups = groups.clamp(1, MAX_GROUPS);
     let terminal = (0..terminals).map(|i| {
-        let (name, argv) = TERMINALS[i % TERMINALS.len()];
+        let (name, argv) = TERMINALS.get(i % TERMINALS.len()).copied().unwrap_or_default();
         (name, Shows::Terminal { argv: argv.iter().map(|w| (*w).to_owned()).collect() })
     });
     let browser = (0..browsers).map(|i| {
-        let (name, url) = PAGES[i % PAGES.len()];
+        let (name, url) = PAGES.get(i % PAGES.len()).copied().unwrap_or_default();
         (name, Shows::Browser { url: url.to_owned() })
     });
     terminal
@@ -136,7 +136,7 @@ pub(super) fn extras(terminals: usize, browsers: usize, groups: usize) -> Vec<Ex
             index,
             name: format!("{name} #{index:02}"),
             group: (index % UNGROUPED_EVERY != UNGROUPED_EVERY - 1)
-                .then(|| GROUPS[(index + 3) % groups].to_owned()),
+                .then(|| GROUPS.get((index + 3) % groups).copied().unwrap_or_default().to_owned()),
             shows,
             key: None,
         })
@@ -149,7 +149,7 @@ pub(super) fn key(seed: u64, index: usize) -> String {
     let (a, b) = (rng.next_u64(), rng.next_u64());
     let hex = format!("{a:016x}{b:016x}");
     let v = |r: std::ops::Range<usize>| hex.get(r).unwrap_or("0000");
-    let variant = ["8", "9", "a", "b"][(b >> 60) as usize % 4];
+    let variant = ["8", "9", "a", "b"].get((b >> 60) as usize % 4).copied().unwrap_or("8");
     format!("{}-{}-4{}-{variant}{}-{}", v(0..8), v(8..12), v(13..16), v(17..20), v(20..32))
 }
 

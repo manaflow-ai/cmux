@@ -38,7 +38,7 @@ async function jwt(claims: Record<string, unknown>) {
 
 // The cmux platform's model router, as far as this route uses it: Messages as the signed-in person
 // (`pay: included`), the plan's read, and a 402 once the month's credits are used.
-type Seen = { path: string; auth: string | null; body: Record<string, unknown> };
+type Seen = { path: string; auth: string | null; body: Record<string, unknown>; effort: string | null };
 const seen: Seen[] = [];
 const plan = { used: 0, monthly: 1_000, byDefault: undefined as string | undefined };
 const included = (): IncludedModels => ({
@@ -72,7 +72,7 @@ const router = Bun.serve({
     if (url.pathname === "/v1/inference/included" && req.method === "GET") return Response.json(included());
     if (url.pathname === "/v1/inference/v1/messages" && req.method === "POST") {
       const body = (await req.json()) as Record<string, unknown>;
-      seen.push({ path: url.pathname, auth, body });
+      seen.push({ path: url.pathname, auth, body, effort: req.headers.get("x-cmux-effort") });
       if (plan.used >= plan.monthly)
         return Response.json(
           { error: { code: "inference.included.reached", message: "this team used the model usage included with Pro for this month", type: "insufficient_quota" } },
@@ -192,6 +192,9 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     expect(seen.map((s) => s.body.model)).toEqual(["anthropic/claude-opus-5.5", "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "particle-ai/particle-1"]);
     // As the person: their own cmux token, at the router's Messages path.
     expect(seen.every((s) => s.auth === `Bearer ${token}` && s.path === "/v1/inference/v1/messages")).toBe(true);
+    // Each call names the chat's reasoning level, which the router lets win over the request's own: none picked is
+    // the model's default, and a level picked mid-chat is on the next call.
+    expect(seen.every((s) => s.effort === "default")).toBe(true);
 
     // Each call is the thread's usage, paid by the plan.
     const usage = (await (await fetch(`${app.url}/v1/model-route/usage?threadId=${thread!.id}&rows=10`, { headers: as(token) })).json()) as ModelUsageResponse;
@@ -201,6 +204,12 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     // The plan's read: credits used so far, as the router answers them.
     const read = (await (await fetch(`${app.url}/v1/model-route/included`, { headers: as(token) })).json()) as IncludedModels;
     expect(read).toMatchObject({ state: "included", plan: "next_pro", plan_label: "Pro", monthly_credits: 1_000, used_credits: 68 });
+
+    // A level picked mid-chat is on the next call.
+    const picked = await fetch(`${app.url}/v1/threads/${thread!.id}/config`, { method: "POST", headers: { ...as(token), "content-type": "application/json" }, body: JSON.stringify({ effort: "high" }) });
+    expect(picked.status).toBe(200);
+    await fromMachine(thread!, "particle-ai/particle-1");
+    expect(seen.at(-1)?.effort).toBe("high");
 
     // The router says Particle-1 serves on zero data retention: a chat with no model login now starts on it (the
     // status read says so, and Claude Code's default name is routed to it), with nothing to agree to.
@@ -317,6 +326,47 @@ test("the bridge hands each freshly minted account token on, and a fixed token n
   const fixed: string[] = [];
   accountAuth({ baseUrl: "http://127.0.0.1:1", token: "cmux_pat_x" }, ["mint"], { onToken: (t) => fixed.push(t) });
   expect(fixed).toEqual([]);
+});
+
+test("a Claude session is given the route whatever its machine was booted with", async () => {
+  // A standby made before included models were turned on here has no route in its own environment: the first chat
+  // that took it ended "Authentication required". The session start hands the route over, and so does a resume.
+  const token = await jwt({ sub: "cmux-pro-4", email: "four@example.com", email_verified: true });
+  const res = await fetch(`${app.url}/v1/threads`, {
+    method: "POST",
+    headers: { ...as(token), "content-type": "application/json" },
+    body: JSON.stringify({ agent: "echo", prompt: "standby" }),
+  });
+  const { thread } = (await res.json()) as { thread: ThreadInfo };
+  const ready = await until(async () => {
+    const t = app.control.getThread(thread.id);
+    return t?.machineId && (t.marks.turn_end !== undefined || t.status === "error") ? t : null;
+  });
+  const feature = app.control.features.find((f) => f.name === "model-route")!;
+  const machine = app.control.getMachine(ready.machineId!)!;
+  const claude = { ...ready, agent: "claude" } as ThreadInfo;
+  const started = await feature.beforeSessionStart!({ thread: claude, machine, req: {} as never }, app.control.ctx);
+  const env = (started as { env?: Record<string, string> } | undefined)?.env;
+  expect(env?.ANTHROPIC_BASE_URL).toBe(`${app.url}/v1/model/anthropic`);
+  expect(env?.ANTHROPIC_AUTH_TOKEN?.startsWith("cmr_")).toBe(true);
+  expect(env?.ANTHROPIC_CUSTOM_HEADERS).toBe(`${MODEL_ROUTE_THREAD_HEADER}: ${ready.id}`);
+  // The same route for a session the machine lost, with the same token: a prompt mints nothing.
+  expect(feature.sessionEnv!(claude, app.control.ctx)).toEqual(env!);
+  // The token is good for this machine's calls.
+  const word = await jwt({ sub: "host-vouched-4" });
+  setIncludedVouch(async () => word);
+  try {
+    const out = await app.control.exec(ready.machineId!, [
+      "/bin/sh",
+      "-c",
+      `curl -sS -o /dev/null -w '%{http_code}' "${env!.ANTHROPIC_BASE_URL}/v1/messages" -H "authorization: Bearer ${env!.ANTHROPIC_AUTH_TOKEN}" -H "${env!.ANTHROPIC_CUSTOM_HEADERS}" -H "content-type: application/json" -d '{"model":"claude-opus-5-5","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}'`,
+    ]);
+    expect(out.stdout.trim()).toBe("200");
+  } finally {
+    setIncludedVouch(undefined);
+  }
+  // An agent with no model family gets nothing.
+  expect(await feature.beforeSessionStart!({ thread: ready, machine, req: {} as never }, app.control.ctx)).toBeUndefined();
 });
 
 test("included upstream, model names and bodies", () => {

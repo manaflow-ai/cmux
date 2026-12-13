@@ -6,5 +6,6 @@
   "author": "lane/descriptors-fault-rate-limit (claude opus)",
   "owner": "lane/descriptors-fault-rate-limit",
   "receipt": "Review (independent opus subagent, not the author): SHIP at 00c495e001129eb27f177fcf47177d22b5988fe0",
-  "expiry": "2027-05-30"
+  "expiry": "2027-05-30",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

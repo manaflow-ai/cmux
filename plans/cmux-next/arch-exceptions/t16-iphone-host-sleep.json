@@ -6,5 +6,6 @@
   "author": "t16 offline reasons lane (claude opus 5.5)",
   "owner": "t16 offline reasons lane (claude opus 5.5), for Aziz (iOS)",
   "receipt": "Review (independent reviewer subagent, claude opus 5.5, t16-offline-reasons arch review): SHIP at 1db991a3a9a629bae6a59b7f568a8729635784cf",
-  "expiry": "2027-03-04"
+  "expiry": "2027-03-04",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

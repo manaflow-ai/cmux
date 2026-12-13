@@ -5,8 +5,9 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// What a native row's views do with the person's input (links, copy and share of the
-/// whole message, showing a long code card in full). A hold on a row's text selects it in place;
-/// no transcript row has a long-press menu (Aziz, 2026-12-03).
+/// whole message, showing a long code card in full). A hold on an agent's text selects it in
+/// place (Aziz, 2026-12-03); a hold on the person's own message opens its menu, whose Select
+/// Text selects it in place (Aziz, 2026-12-10).
 @MainActor
 struct ChatNativeActions {
     var openLink: (URL) -> Void = { _ in }
@@ -21,6 +22,11 @@ struct ChatNativeActions {
     var selectionMenu: ((_ pressedFile: String?) -> [UIMenuElement])?
     /// The action row's "More" menu.
     var moreMenu: (() -> UIMenu)?
+    /// The person's own message: a hold on its bubble opens this menu (the bubble lifts as its
+    /// preview) in place of selecting text, given the row's Select Text to offer. Aziz, 2026-12-10:
+    /// "agent messages are select text by default, while user sent messages are context menu as
+    /// default with select text as an option".
+    var contextMenu: ((_ selectText: @escaping () -> Void) -> UIMenu)?
     /// The files the edited-files card shows as viewed (by index).
     var viewed: Set<Int> = []
 }
@@ -49,6 +55,15 @@ final class ChatNativeRowCell: UICollectionViewCell {
     private var hits: [ChatNativeLayout.HitArea] = []
     private var moreButton: UIButton?
     private var copiedReset: Task<Void, Never>?
+    /// The bubble's menu (`ChatNativeActions.contextMenu`), added to the first row that has one.
+    private var menuInteraction: UIContextMenuInteraction?
+    /// The bubble lifted while its menu shows (made once per menu: dismissal returns the same one).
+    private var menuPreview: UITargetedPreview?
+    private var menuShowing = false
+    /// A menu row that acts once the menu has gone (Select Text needs the bubble back in place).
+    private var afterMenu: (() -> Void)?
+    /// Select Text on a folded message: it opens first, and the selection starts once it is drawn open.
+    private var selectsWhenOpen = false
     /// The copy glyph a running copy morph goes back to.
     private var copiedGlyph: UIImage?
     private let rule = UIView()
@@ -68,6 +83,8 @@ final class ChatNativeRowCell: UICollectionViewCell {
     private lazy var selection: InPlaceTextSelection = {
         let selection = InPlaceTextSelection(host: contentView) { [weak self] in self?.selectableLabels ?? [] }
         selection.shouldBegin = { [weak self] point in
+            // The person's message: the hold is its menu's (Select Text there selects it).
+            guard self?.actions.contextMenu == nil else { return false }
             self?.heldPoint = point
             return true
         }
@@ -75,7 +92,11 @@ final class ChatNativeRowCell: UICollectionViewCell {
         // The transcript does not scroll under the finger while it drags the selection out.
         selection.onChange = { [weak self] selecting in
             self?.exposeSelection(selecting)
-            guard selecting, let list = self?.enclosingCollectionView() else { return }
+            guard selecting else { return }
+            guard let list = self?.enclosingCollectionView() else {
+                self?.enclosingTGList()?.cancelPan()
+                return
+            }
             list.panGestureRecognizer.isEnabled = false
             list.panGestureRecognizer.isEnabled = true
         }
@@ -106,9 +127,15 @@ final class ChatNativeRowCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         selection.end()
+        // A menu or a Select Text still pending is the previous row's.
+        afterMenu = nil
+        menuShowing = false
+        menuPreview = nil
+        selectsWhenOpen = false
     }
 
-    func apply(_ layout: ChatNativeLayout, actions: ChatNativeActions) {
+    /// `pictures`: the row's text drawn ahead (`chat.rowText` = picture), for the labels that show it.
+    func apply(_ layout: ChatNativeLayout, actions: ChatNativeActions, pictures: ChatRowPictures.Ref? = nil) {
         // Another row, or this row's text changed or moved: a live selection would be of text not drawn.
         let text: [String] = switch layout.content {
         case .drawn(let drawn): drawn.texts.map(\.text.string)
@@ -122,6 +149,11 @@ final class ChatNativeRowCell: UICollectionViewCell {
         drawnHeight = layout.height
         self.layout = layout
         self.actions = actions
+        if actions.contextMenu != nil, menuInteraction == nil {
+            let interaction = UIContextMenuInteraction(delegate: self)
+            contentView.addInteraction(interaction)
+            menuInteraction = interaction
+        }
         var usedLabels = 0, usedSymbols = 0, usedBars = 0, usedBoxes = 0, usedSeparators = 0, usedScrollers = 0
         copiedReset?.cancel()
         copiedReset = nil
@@ -156,7 +188,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
                 let view = usedScrollers < scrollers.count ? scrollers[usedScrollers] : newScroller()
                 usedScrollers += 1
                 view.frame = scroller.frame.offsetBy(dx: margin, dy: 0)
-                view.apply(scroller)
+                view.apply(scroller, pictures: pictures, index: drawn.texts.count + usedScrollers - 1)
                 view.isHidden = false
             }
             headerLabels = []
@@ -165,6 +197,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
                 if text.isHeader { headerLabels.insert(usedLabels) }
                 usedLabels += 1
                 label.attributedText = text.text
+                (label as? ChatPictureLabel)?.take(pictures, usedLabels - 1)
                 label.frame = text.frame.offsetBy(dx: margin, dy: 0)
                 label.isHidden = false
             }
@@ -222,7 +255,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
                 return card
             }()
             card.frame = CGRect(x: margin, y: 0, width: contentView.bounds.width - margin * 2, height: code.cardHeight)
-            card.apply(code) { [weak self] in self?.actions.showAll() }
+            card.apply(code, pictures: pictures) { [weak self] in self?.actions.showAll() }
             card.isHidden = false
             accessibilityElements = [card]
         case .table(let layout):
@@ -235,7 +268,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
             // Bleeds to the screen edges; the content keeps 8 pt at each end.
             view.frame = CGRect(x: 0, y: 0, width: contentView.bounds.width, height: layout.contentSize.height)
             let openLink = actions.openLink
-            view.apply(layout, inset: margin - 8, openLink: openLink)
+            view.apply(layout, inset: margin - 8, openLink: openLink, pictures: pictures)
             view.isHidden = false
             accessibilityElements = [view]
         }
@@ -251,6 +284,10 @@ final class ChatNativeRowCell: UICollectionViewCell {
         // for its readers (`setFindMarked`).
         contentView.accessibilityElements = accessibilityElements
         if selection.isSelecting { exposeSelection(true) }
+        if selectsWhenOpen, actions.contextMenu != nil, !hits.contains(where: \.isDisclosure) {
+            selectsWhenOpen = false
+            DispatchQueue.main.async { [weak self] in self?.selectMessageText() }
+        }
     }
 
     override func layoutSubviews() {
@@ -268,12 +305,11 @@ final class ChatNativeRowCell: UICollectionViewCell {
     }
 
     private func newLabel() -> UILabel {
-        let label = UILabel()
+        // Drawn as `chat.rowText` says (`ChatRowText`): by UIKit at commit, or from a picture made ahead.
+        let label = ChatRowText.makeLabel()
         label.numberOfLines = 0
         label.lineBreakMode = .byWordWrapping
         label.lineBreakStrategy = ChatNativeLayout.labelLineBreakStrategy
-        // Text is drawn on a background thread at commit, as the Feed's rows do.
-        label.layer.drawsAsynchronously = true
         contentView.addSubview(label)
         labels.append(label)
         return label
@@ -339,6 +375,13 @@ final class ChatNativeRowCell: UICollectionViewCell {
         }
         return nil
     }
+
+    #if DEBUG
+    /// The scroll bench: the row's tap regions, and its code card's "Show all N lines".
+    var benchHits: [ChatNativeLayout.HitArea] { hits }
+    var benchCapped: Bool { codeCard.map { !$0.isHidden && $0.benchCapped } ?? false }
+    func benchShowAll() { actions.showAll() }
+    #endif
 
     /// A tap region's action, from a tap or an assistive technology's activation.
     func perform(_ hit: ChatNativeLayout.Hit) {
@@ -518,6 +561,13 @@ final class ChatNativeRowCell: UICollectionViewCell {
         return nil
     }
 
+    /// The Telegram-style list the row is in (`chat.telegram`), which owns the scroll's pan there.
+    private func enclosingTGList() -> TGListView? {
+        var view = superview
+        while let current = view, !(current is TGListView) { view = current.superview }
+        return view as? TGListView
+    }
+
     private func enclosingCollectionView() -> UICollectionView? {
         var view = superview
         while let current = view, !(current is UICollectionView) { view = current.superview }
@@ -540,6 +590,91 @@ final class ChatNativeRowCell: UICollectionViewCell {
     }
 }
 
+extension ChatNativeRowCell: UIContextMenuInteractionDelegate {
+    /// The bubble a hold opens the menu over (the row's first box), in the content view.
+    private var menuBubble: CGRect? {
+        guard actions.contextMenu != nil, let layout, case .drawn(let drawn) = layout.content, let box = drawn.boxes.first else { return nil }
+        return box.frame.offsetBy(dx: margin, dy: 0)
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let make = actions.contextMenu, !selection.isSelecting, let bubble = menuBubble, bubble.contains(location) else { return nil }
+        menuPreview = nil
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            make { [weak self] in
+                guard let self else { return }
+                if self.menuShowing { self.afterMenu = { [weak self] in self?.selectMessageText() } } else { self.selectMessageText() }
+            }
+        }
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                highlightPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? {
+        bubblePreview()
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                dismissalPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? {
+        // The row was reused or redrawn while the menu showed: it fades out where it is.
+        guard menuBubble != nil else { return nil }
+        return bubblePreview()
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
+                                animator: (any UIContextMenuInteractionAnimating)?) {
+        menuShowing = true
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
+                                animator: (any UIContextMenuInteractionAnimating)?) {
+        let finish: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.menuShowing = false
+            self.menuPreview = nil
+            let action = self.afterMenu
+            self.afterMenu = nil
+            action?()
+        }
+        if let animator { animator.addCompletion(finish) } else { finish() }
+    }
+
+    /// The bubble as drawn (its text with it), lifted from where it is: a snapshot, since the
+    /// bubble and its text are sibling views.
+    private func bubblePreview() -> UITargetedPreview? {
+        if let menuPreview { return menuPreview }
+        guard let bubble = menuBubble,
+              let snapshot = contentView.resizableSnapshotView(from: bubble, afterScreenUpdates: false, withCapInsets: .zero) else { return nil }
+        let parameters = UIPreviewParameters()
+        parameters.visiblePath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: bubble.size), cornerRadius: 20)
+        parameters.backgroundColor = .clear
+        let preview = UITargetedPreview(view: snapshot, parameters: parameters,
+                                        target: UIPreviewTarget(container: contentView, center: CGPoint(x: bubble.midX, y: bubble.midY)))
+        menuPreview = preview
+        return preview
+    }
+
+    /// Select Text: the message's text selected in place, all of it, with handles and the edit menu.
+    /// A folded message (`PromptFold`) opens first: its label holds only the lines it shows.
+    func selectMessageText() {
+        guard actions.contextMenu != nil, let label = labels.first, !label.isHidden, label.window != nil else { return }
+        if let fold = hits.first(where: \.isDisclosure) {
+            selectsWhenOpen = true
+            perform(fold.hit)
+            return
+        }
+        heldPoint = nil
+        selection.selectAll(in: label, endingOn: enclosingCollectionView()?.panGestureRecognizer ?? enclosingTGList()?.panGestureRecognizer)
+    }
+
+    #if DEBUG
+    /// The bubble's menu, as a hold would open it (tests).
+    func bubbleMenu(selectText: @escaping () -> Void = {}) -> UIMenu? { actions.contextMenu?(selectText) }
+    var hasBubbleMenu: Bool { menuInteraction != nil && actions.contextMenu != nil }
+    var isSelectingText: Bool { selection.isSelecting }
+    #endif
+}
+
 /// `CodeCard` in UIKit: the code background, a 0.5 pt border and 20 pt continuous corners, a
 /// 40 pt header with the language and a copy button, the code in a horizontal scroll area
 /// with a trailing fade while more is off screen, and "Show all N lines" over a fade when capped.
@@ -551,13 +686,16 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     /// The copy button's glyph, its own view so it can morph to a checkmark and back.
     private let copyGlyph = UIImageView()
     private let scroll = UIScrollView()
-    private let body = UILabel()
+    private let body = ChatRowText.makeLabel()
     private let fade = CAGradientLayer()
     private let capFade = CAGradientLayer()
     private let capView = UIView()
     private let showAll = UIButton(type: .system)
     private var code = ""
     private var capped = false
+    #if DEBUG
+    var benchCapped: Bool { capped }
+    #endif
     private var showAllAction: () -> Void = {}
     private var copiedReset: Task<Void, Never>?
     /// Where Copy writes (`.general`; a test hands in a named one: a hostless test has no general pasteboard).
@@ -588,7 +726,6 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         scroll.delegate = self
         body.numberOfLines = 0
         body.lineBreakStrategy = ChatNativeLayout.labelLineBreakStrategy
-        body.layer.drawsAsynchronously = true
         scroll.addSubview(body)
         fade.startPoint = CGPoint(x: 0, y: 0.5)
         fade.endPoint = CGPoint(x: 1, y: 0.5)
@@ -604,7 +741,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func apply(_ layout: ChatNativeLayout.Code, showAll action: @escaping () -> Void) {
+    func apply(_ layout: ChatNativeLayout.Code, pictures: ChatRowPictures.Ref? = nil, showAll action: @escaping () -> Void) {
         code = layout.code
         capped = layout.capped
         showAllAction = action
@@ -612,6 +749,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         title.attributedText = layout.title
         setCopied(false)
         body.attributedText = layout.body
+        (body as? ChatPictureLabel)?.take(pictures, 0)
         body.frame = CGRect(x: 16, y: 4, width: layout.bodySize.width, height: layout.bodySize.height)
         scroll.contentSize = CGSize(width: layout.bodySize.width + 32, height: 4 + layout.bodySize.height + 16)
         scroll.contentOffset = .zero
@@ -738,20 +876,20 @@ final class ChatTableView: UIScrollView, UIScrollViewDelegate {
         return nil
     }
 
-    func apply(_ table: ChatNativeLayout.Table, inset: CGFloat, openLink: @escaping (URL) -> Void) {
+    func apply(_ table: ChatNativeLayout.Table, inset: CGFloat, openLink: @escaping (URL) -> Void, pictures: ChatRowPictures.Ref? = nil) {
         for (index, cell) in table.cells.enumerated() {
             let label: UILabel
             if index < labels.count {
                 label = labels[index]
             } else {
-                label = UILabel()
+                label = ChatRowText.makeLabel()
                 label.numberOfLines = 0
                 label.lineBreakStrategy = ChatNativeLayout.labelLineBreakStrategy
-                label.layer.drawsAsynchronously = true
                 addSubview(label)
                 labels.append(label)
             }
             label.attributedText = cell.text
+            (label as? ChatPictureLabel)?.take(pictures, index)
             label.accessibilityLabel = cell.text.string
             label.accessibilityCustomActions = ChatNativeRowCell.linkActions(label, open: openLink)
             label.accessibilityTraits = label.accessibilityCustomActions == nil ? .staticText : [.staticText, .link]
@@ -803,7 +941,7 @@ final class ChatTableView: UIScrollView, UIScrollViewDelegate {
 /// Diff lines that scroll sideways under a card's header, with `trailingOverflowFade`.
 @MainActor
 final class ChatLineScroller: UIScrollView, UIScrollViewDelegate {
-    private let label = UILabel()
+    private let label = ChatRowText.makeLabel()
     private let fade = CAGradientLayer()
 
     override init(frame: CGRect) {
@@ -814,7 +952,6 @@ final class ChatLineScroller: UIScrollView, UIScrollViewDelegate {
         delegate = self
         label.numberOfLines = 0
         label.lineBreakStrategy = ChatNativeLayout.labelLineBreakStrategy
-        label.layer.drawsAsynchronously = true
         addSubview(label)
         fade.startPoint = CGPoint(x: 0, y: 0.5)
         fade.endPoint = CGPoint(x: 1, y: 0.5)
@@ -842,8 +979,9 @@ final class ChatLineScroller: UIScrollView, UIScrollViewDelegate {
         }.joined(separator: "\n")
     }
 
-    func apply(_ scroller: ChatNativeLayout.Scroller) {
+    func apply(_ scroller: ChatNativeLayout.Scroller, pictures: ChatRowPictures.Ref? = nil, index: Int = 0) {
         label.attributedText = scroller.text.text
+        (label as? ChatPictureLabel)?.take(pictures, index)
         label.frame = scroller.text.frame
         contentSize = CGSize(width: max(scroller.contentWidth, bounds.width), height: scroller.frame.height)
         contentOffset = .zero

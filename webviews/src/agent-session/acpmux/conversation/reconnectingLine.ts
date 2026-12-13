@@ -19,6 +19,7 @@ import { reconnectingWordsKey } from "../composerStatusModel";
 import { PEER_LINK_DEADLINE_MS } from "../hostLine";
 import type { StringKey, Translate } from "../i18n";
 import type { MachineLink } from "../machineLink";
+import { formatDuration } from "./turns";
 
 /// Localized reconnecting label for the live thinking/working line ("Reconnecting to cloud-chats-5…
 /// the connection dropped" or "Reconnecting…"), or `undefined` when live/connected or still within
@@ -30,9 +31,15 @@ export const LiveReconnectingContext = createContext<LiveReconnecting>(undefined
 /// What the live line shows beside its words (LiveLinkLine.tsx): `since`, when the link went down, for
 /// the elapsed time of a link still on its way; `failed` for a link that ended (the line says why it
 /// cannot reach the machine, without the shimmer of something on its way), with `retryAt`, when the
-/// app connects it again, as a countdown.
+/// app connects it again, as a countdown in `retryWords` (`liveLinkRetryWords`).
 /// `detail` is why the link ended, the failed line's tooltip.
-export type LiveLinkProgress = { since?: number; failed?: boolean; retryAt?: number; detail?: string };
+export type LiveLinkProgress = {
+  since?: number;
+  failed?: boolean;
+  retryAt?: number;
+  retryWords?: (leftMs: number) => string;
+  detail?: string;
+};
 
 export const LiveLinkProgressContext = createContext<LiveLinkProgress | undefined>(undefined);
 
@@ -150,6 +157,20 @@ export function liveLinkWords(line: LiveLinkLine, machineName: string | undefine
   }
 }
 
+/// The failed line's countdown to the app's own retry, `leftMs` from now ("Retrying in 25s", then
+/// "Retrying…" in its last second).
+export function liveLinkRetryWords(leftMs: number, t: Translate): string {
+  return leftMs >= 1000 ? t("liveLine.retryingIn", { time: formatDuration(leftMs) }) : t("liveLine.retrying");
+}
+
+/// Whether the live line says `line` now. A waking machine shows at once: a send or the app woke it,
+/// and the line says it wakes. A link on its way and one the app ended show once the link has been down
+/// the shared bound (`said`: `useLinkDownSaid`, LINK_DOWN_SAID_MS), so a link the app ends and connects
+/// again within it never shows (connection-state-with-no-action-or-bound: neither has a person action).
+export function liveLinkShows(line: LiveLinkLine | undefined, said: boolean): boolean {
+  return line !== undefined && (line.kind === "waking" || said);
+}
+
 /// When the current stretch of `down` began: the earliest of when the pane saw it go down and
 /// acpmux's `since`, kept until the link is up again. Undefined while up.
 function useDownSince(down: boolean, since: number | undefined): number | undefined {
@@ -193,9 +214,9 @@ function usePast(start: number | undefined, ms: number): boolean {
 /// (`LiveReconnectingContext`), and `progress` for its time or Retry (`LiveLinkProgressContext`).
 export type LiveLinkShown = { label: LiveReconnecting; progress: LiveLinkProgress | undefined };
 
-/// Localized link copy for a running turn's live line. A link on its way is gated by
-/// `useLinkDownSaid` (`LINK_DOWN_SAID_MS` = 10 s), so normal opens and brief blips never show; a
-/// waking machine and a link the app ended show at once.
+/// Localized link copy for a running turn's live line. A link on its way and a link the app ended are
+/// gated by `useLinkDownSaid` (`LINK_DOWN_SAID_MS` = 10 s), so normal opens, brief blips and a link the
+/// app ends and connects again never show (`liveLinkShows`); a waking machine shows at once.
 export function useLiveReconnectingLabel(
   state: LiveTurnLinkState & { machineName?: string },
   t: Translate,
@@ -206,20 +227,24 @@ export function useLiveReconnectingLabel(
   const downSince = useDownSince(cause !== undefined, since);
   const pastDeadline = usePast(downSince, LIVE_LINK_DEADLINE_MS);
   const line = liveLinkLine(state, downSince === undefined ? undefined : pastDeadline ? LIVE_LINK_DEADLINE_MS : 0);
-  const shows = line !== undefined && (line.kind !== "reconnecting" || said);
-  const label = shows ? liveLinkWords(line, state.machineName, t) : undefined;
-  const failed = shows && line.kind === "failed";
-  const progressSince = shows && line.kind === "reconnecting" && line.cause !== "thisMac" ? downSince : undefined;
+  const shows = liveLinkShows(line, said);
+  const label = shows && line ? liveLinkWords(line, state.machineName, t) : undefined;
+  const failed = shows && line?.kind === "failed";
+  const progressSince = shows && line?.kind === "reconnecting" && line.cause !== "thisMac" ? downSince : undefined;
   const retryAt = failed ? state.machineLink?.retryAt : undefined;
-  const detail = failed && line.kind === "failed" ? line.detail : undefined;
+  const detail = failed && line?.kind === "failed" ? line.detail : undefined;
   const progress = useMemo<LiveLinkProgress | undefined>(
     () =>
       failed
-        ? { failed: true, ...(retryAt !== undefined ? { retryAt } : {}), ...(detail ? { detail } : {}) }
+        ? {
+            failed: true,
+            ...(retryAt !== undefined ? { retryAt, retryWords: (leftMs: number) => liveLinkRetryWords(leftMs, t) } : {}),
+            ...(detail ? { detail } : {}),
+          }
         : progressSince !== undefined
           ? { since: progressSince }
           : undefined,
-    [failed, retryAt, detail, progressSince],
+    [failed, retryAt, detail, progressSince, t],
   );
   return { label, progress };
 }

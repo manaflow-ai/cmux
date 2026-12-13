@@ -91,14 +91,13 @@ ALLOWED = {
     # `superseded`); a cancel would read as a red run. The batch job is never
     # cancelled. See OWN_SUPERSESSION in test_ci_required_checks_are_bounded.py.
     "cmux-next-batch.yml": "debounce runs supersede themselves; the batch is never cancelled",
-    # Opt-in measurements (a marker line in the body): a new head runs beside the one running, never cancelled
-    # (cloud-resume-matrix.yml's header), so an hour of samples on staging machines is not thrown away mid-cell.
-    "cloud-resume-matrix.yml": "opt-in resume measurement; a new head runs beside the running one, never cancelled",
-    "cloud-wake-echo.yml": "opt-in wake measurement, as cloud-resume-matrix.yml: a new head runs beside the running one",
     # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
     # cancelled, so its always() cleanup deletes the staging VM and image it made.
     "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
-
+    # A ~10 s check per event. A group with cancel-in-progress leaves a cancelled check run on the head beside the
+    # newer run's success, and the approve gate and the land queue read it as red (#76115, #76273; re-added by
+    # #81756 and cancelled on 15 open pull requests within the hour). Each run reads its own event's title and body.
+    "private-names.yml": "a cancelled check run reads as red; each ~10 s run reads its own event and the newest decides",
 }
 
 # Workflows whose every job's `if:` rules out a push (synchronize) run with its repository variables unset, so a
@@ -775,12 +774,9 @@ RELEASE_NAME = re.compile(r"nightly|release|promot|stable|dev-daily|appcast|nota
 RELEASE_BRANCHES = ("nightly-next", "rc/", "stable-next", "release/")
 RELEASE_EVENTS = ("schedule", "workflow_dispatch", "workflow_run", "repository_dispatch")
 
-# Release-named workflows whose cancelled run publishes nothing, and why.
-RELEASE_CANCEL_ALLOWED = {
-    "release-rails.yml": "tests the release rails on fakes; it deploys and publishes nothing",
-    "cmux-browser-host-release.yml": "a feat-cmux-next push only builds and packages; its tag push publishes, and "
-    "keeps cancel-in-progress false (github.ref_type == 'tag')",
-}
+# Release-named workflows whose cancelled run publishes nothing, and why. Empty since #75068: release-rails.yml and
+# cmux-browser-host-release.yml no longer cancel a push run (`github.event_name != 'push'`), so neither needs it.
+RELEASE_CANCEL_ALLOWED: dict[str, str] = {}
 
 
 def release_context(workflow: dict, event: str, ref: str, run: int, inputs: dict[str, Any] | None = None) -> dict:
@@ -1221,7 +1217,8 @@ def main() -> int:
         reason = workflow_problem(workflow, path.name)
         if path.name in ALLOWED:
             if reason is None:
-                failures.append(f"{path.name} now cancels superseded runs; remove its ALLOWED entry")
+                failures.append(f"{path.relative_to(ROOT)} cancels superseded runs again, which ALLOWED says it "
+                                f"must not: {ALLOWED[path.name]}")
             continue
         if reason:
             failures.append(f"{path.relative_to(ROOT)}: {reason}")

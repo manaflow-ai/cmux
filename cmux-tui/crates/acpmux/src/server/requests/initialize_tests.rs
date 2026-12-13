@@ -1,5 +1,6 @@
 #![cfg(acpmux_tests_server)]
-//! `initialize` names the `acpmux.v2` surfaces this run serves, to a local client.
+//! `initialize` names the `acpmux.v2` surfaces this run serves, to a local client, and the phone
+//! refusal reasons it sends, to every connection.
 
 use crate::config::{Config, StoreMode, V2Surfaces};
 use crate::rpc::{Message, method};
@@ -69,5 +70,18 @@ async fn a_web_client_or_a_peer_is_not_told_the_surfaces() {
         assert!(meta.get("v2Surfaces").is_none(), "{meta}");
         // The rest of the reply is as before.
         assert!(meta["capabilities"].is_array(), "{meta}");
+    }
+}
+
+/// Every connection is told the phone refusal reasons this acpmux sends beyond `device.revoked`
+/// (`_meta.acpmux.reasons`), so a phone tells a Mac that sends them from an older one, where
+/// `device.revoked` may also be a credential the Mac app replaced.
+#[tokio::test]
+async fn every_connection_is_told_the_phone_refusal_reasons() {
+    use super::super::Origin;
+    for origin in [Origin::Local, Origin::LocalApp, Origin::Web, Origin::Peer] {
+        let meta = initialize_meta(&hub_with(&[]), origin).await;
+        let reasons = json!(["device.replaced", "device.pending", "device.full_access_changed"]);
+        assert_eq!(meta["reasons"], reasons, "{meta}");
     }
 }

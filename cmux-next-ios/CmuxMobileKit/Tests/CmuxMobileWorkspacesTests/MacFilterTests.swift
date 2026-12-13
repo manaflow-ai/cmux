@@ -35,6 +35,23 @@ import Testing
         #expect(MacFilter(defaults: defaults).scope(in: other) == .mac("c"))
     }
 
+    /// The stress bench shows its own Mac alone for a run. The app killed mid-run (10,000 rows)
+    /// used to come back on All Macs with the person's own choice gone: the bench had stored its Mac.
+    @Test func aScopeShownForNowIsNeverRemembered() {
+        let filter = MacFilter(defaults: defaults)
+        filter.select(.mac("b"), in: "t1")
+        filter.show(.mac("a"), in: "t1")
+        #expect(filter.scope(in: team) == .mac("a"))
+        // A launch in the middle of it reads the person's own choice.
+        #expect(MacFilter(defaults: defaults).scope(in: team) == .mac("b"))
+        filter.show(nil, in: "t1")
+        #expect(filter.scope(in: team) == .mac("b"))
+        // The person's own choice meanwhile ends it.
+        filter.show(.mac("a"), in: "t1")
+        filter.select(.all, in: "t1")
+        #expect(filter.scope(in: team) == .all)
+    }
+
     @Test func aMacThatLeftTheTeamReadsAsAllMacs() {
         let filter = MacFilter(defaults: defaults)
         filter.select(.mac("b"), in: "t1")
@@ -153,6 +170,18 @@ import Testing
         #expect(ids("nothing").isEmpty)
         // Offline matches are shown open while searching.
         #expect(inbox(query: "off").folds.first?.isForcedOpen == true)
+    }
+
+    /// Presence calls the only Mac offline while this phone's link to it is up (a signaling reset):
+    /// the list follows the link, so no "Your Macs are offline" and no fold over its live rows.
+    @Test func aMacWithALiveLinkIsNotSaidOffline() {
+        let blipped = [MacDevice(id: "off", name: "Laptop", isOnline: false)]
+        #expect(WorkspaceInbox(scope: .all, macs: blipped, workspaces: items).asleepNote == .overRows)
+        let shown = blipped.map { $0.following(link: .connected) }
+        let result = WorkspaceInbox(scope: .all, macs: shown, workspaces: items)
+        #expect(result.asleepNote == nil)
+        #expect(!result.folds.contains { $0.reason == .offline })
+        #expect(!(result.needsYou.isEmpty && result.pinned.isEmpty && result.recent.isEmpty))
     }
 
     @Test func everyMacAsleepOpensTheirFolds() {

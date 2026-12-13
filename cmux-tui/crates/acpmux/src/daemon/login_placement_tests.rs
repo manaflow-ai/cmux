@@ -183,10 +183,10 @@ fn a_failed_login_session_start_is_said_by_name_before_starting_here() {
 fn status_tells_only_a_daemon_that_can_move_how_to_move_it() {
     assert_eq!(keychain_line(Some(true), true), None);
     let own = keychain_line(Some(false), true).unwrap();
-    assert!(own.contains("--end-agents"), "{own}");
+    assert!(own.contains("daemon restart"), "{own}");
     let other = keychain_line(Some(false), false).unwrap();
     assert!(other.contains("keychain"), "{other}");
-    assert!(!other.contains("--end-agents"), "{other}");
+    assert!(!other.contains("daemon restart"), "{other}");
     assert!(!other.contains("in the login session)"), "{other}");
     assert!(keychain_line(None, false).unwrap().contains("unknown"));
 }
@@ -197,8 +197,8 @@ fn no_gui_login_is_said_by_name_with_its_consequence_and_fix() {
     assert!(line.contains(NO_GUI_LOGIN), "{line}");
     assert!(line.contains("keychain"), "{line}");
     assert!(line.contains("log in at the screen"), "{line}");
-    // Agents already running keep the session they started in: the fix says how to end them.
-    assert!(line.contains("--end-agents"), "{line}");
+    // Agents already running keep the session they started in: a restart moves them over.
+    assert!(line.contains("daemon restart"), "{line}");
 }
 
 #[test]
@@ -208,11 +208,9 @@ fn status_names_an_ended_login_and_its_fix() {
             .expect("an ended login has a line");
     assert!(line.contains("100024") && line.contains("103876"), "{line}");
     assert!(line.contains("quit and reopen cmux"), "{line}");
-    assert!(line.contains("acpmux daemon shutdown --end-agents"), "{line}");
-    assert!(
-        !line.contains("daemon restart"),
-        "a restart execs in place, still in the ended login: {line}"
-    );
+    // A restart from an ended login exits and starts in the login at the screen, keeping sessions.
+    assert!(line.contains("acpmux daemon restart"), "{line}");
+    assert!(!line.contains("--end-agents"), "no agent is ended for good: {line}");
     assert_eq!(
         ended_login_line(&serde_json::json!({"ended": false, "checkedAtMs": 1})),
         None,
@@ -223,4 +221,16 @@ fn status_names_an_ended_login_and_its_fix() {
         ended_login_line(&serde_json::json!({"daemonSession": 100024, "loginSession": null}))
             .expect("the window server proved it: no login id");
     assert!(gone.contains("session 100024; it has no window server session"), "{gone}");
+}
+
+/// A restart execs in place only where the next daemon would start anyway: a daemon whose login
+/// ended, or an ssh one while someone is logged in at the screen, exits so it starts there.
+#[test]
+fn a_restart_leaves_an_ended_or_ssh_login_for_the_one_at_the_screen() {
+    assert!(restart_leaves_login(true, Some(true), true, false), "an ended login always leaves");
+    assert!(restart_leaves_login(false, Some(false), true, true), "ssh, with a GUI login");
+    assert!(!restart_leaves_login(false, Some(true), true, true), "the login at the screen stays");
+    assert!(!restart_leaves_login(false, Some(false), true, false), "no GUI login: nowhere better");
+    assert!(!restart_leaves_login(false, Some(false), false, true), "a test's home stays");
+    assert!(!restart_leaves_login(false, None, true, true), "an unread session proves nothing");
 }

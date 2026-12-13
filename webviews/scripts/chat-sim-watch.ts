@@ -97,9 +97,11 @@ const hardStop = setTimeout(() => {
 }, hardStopS * 1000);
 hardStop.unref();
 
-// The pane's strings tables are build output; write any that are stale, as the test preload does, so
-// rows show their words and not their keys.
+// The pane's generated design scale and strings tables are build output; write any that are stale,
+// as the test preload does, so the browser sees the same token values and words as the app.
 {
+  const { writeDesignScale } = await import("./pages/gen-design-scale.mjs");
+  writeDesignScale({ log: () => {} });
   const { writeStrings } = await import("./pages/gen-strings.mjs");
   writeStrings({ ifStale: true, bestEffort: true, log: () => {} });
   writeStrings({ only: ["agentPane"] as never[], bestEffort: true, log: () => {} });

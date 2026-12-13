@@ -198,6 +198,7 @@ public final class StreamedBrowserDirectory {
             guard let link else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
             return try await link.openSurface(tab: tab, sink: sink)
         }
+        model.streamKind = .simulator
         model.openedHidden = { [weak self] in
             guard let self else { return }
             for shown in models.values where shown.isShown { shown.reassertShown() }
@@ -297,7 +298,7 @@ public final class StreamedBrowserDirectory {
     public func linkChanged(macID: String? = nil) {
         for (key, model) in models where model.isShown {
             let owner = Self.parts(key).macID
-            if macID == nil || owner == nil || owner == macID { model.reconnect() }
+            if macID == nil || owner == nil || owner == macID { model.linkCameUp() }
         }
         lastWarm = nil
         if !models.isEmpty { warmMedia() }

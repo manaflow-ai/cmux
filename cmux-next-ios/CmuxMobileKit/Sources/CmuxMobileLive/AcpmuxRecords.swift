@@ -97,6 +97,12 @@ struct AcpmuxRecords {
         }
     }
 
+    /// A background command's end that acpmux sends its chat (hub/bg_notify.rs `PROMPT_PREFIX`).
+    static let backgroundEndPrefix = AgentBackgroundEnd.promptPrefix
+
+    /// Whether `promptID` is a background command's end, never a prompt of the person's.
+    static func isBackgroundEnd(_ promptID: String) -> Bool { promptID.hasPrefix(backgroundEndPrefix) }
+
     /// Claude Code's to-do tools, by the name acpmux gives the call (`_meta.claude.tool`).
     private static let todoTools: Set<String> = ["TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
 
@@ -154,8 +160,14 @@ struct AcpmuxRecords {
             }
             events.append(.userMessage(text: AgentVideo.withoutFrameText(msg["text"]?.stringValue ?? "", imageNames: imageNames), promptId: msg["promptId"]?.stringValue ?? turnID,
                                  turnId: turnID, attachments: images + videos, at: at))
-            if let incoming = AgentIncoming.parse(text: msg["text"]?.stringValue ?? "", provenance: msg["_meta"]?["provenance"],
-                                                  client: msg["client"]?.stringValue, fromHarness: msg["fromHarness"]?.stringValue) {
+            // A background command's end that acpmux brought the agent runs as the agent's own turn:
+            // the Mac's one line, "Background task finished: <task>", not acpmux's notice as a card
+            // (direct.ts `bgDoneNotice`; Aziz, 2026-12-06). A message steered in is never one.
+            if msg["steer"] != .bool(true),
+               let end = AgentBackgroundEnd.parse(promptID: msg["promptId"]?.stringValue, provenance: msg["_meta"]?["provenance"]) {
+                events.append(.backgroundEnd(turnId: turnID, end: end))
+            } else if let incoming = AgentIncoming.parse(text: msg["text"]?.stringValue ?? "", provenance: msg["_meta"]?["provenance"],
+                                                         client: msg["client"]?.stringValue, fromHarness: msg["fromHarness"]?.stringValue) {
                 events.append(.promptFrom(turnId: turnID, incoming: incoming))
             }
             return events
@@ -168,6 +180,12 @@ struct AcpmuxRecords {
             // prompts (direct/queue.ts `ACPMUX_KINDS`). It runs as the turn it continues.
             let origin = msg["_meta"]?["provenance"]?["kind"]?.stringValue
             if origin == "inbox_notice" || origin == "auto_resume" { return [] }
+            // Nor is a background command's end acpmux brings the agent (`bg-done-<task>`, a notice
+            // from acpmux, hub/bg_notify.rs): it waited behind the running turn as "[notice from
+            // acpmux · WARN] Background command finished: …" chips with a clock and an X, as if the
+            // person had queued them (Aziz, 2026-12-05). The Mac draws none while it waits
+            // (direct.ts `bgDoneNotice`, direct/queue.ts `mergeQueue`); it runs as the agent's turn.
+            if Self.isBackgroundEnd(promptID) { return [] }
             return [.queued(text: msg["text"]?.stringValue ?? "", promptId: promptID, position: Int(msg["position"]?.numberValue ?? 0))]
         case "dequeued",
              // Taken out of the queue without running (the X, a withdrawn agent message, a Stop's
@@ -223,7 +241,8 @@ struct AcpmuxRecords {
             case "failed": .failed
             default: .completed
             }
-            return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at)]
+            return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at,
+                                stopCause: msg["stopCause"]?.stringValue ?? (msg["detail"]?.stringValue == "stalled" ? "stalled" : nil))]
         case "permission_request":
             guard let permissionID = msg["permissionId"]?.stringValue, let request = msg["request"] else { return [] }
             return permission(permissionID, request: request).map { [$0] } ?? []
@@ -322,6 +341,9 @@ public struct AcpmuxSession: Hashable, Sendable {
     public var lastPrompt: String?
     public var pendingPermissions: Int
     public var lastSeq: Int
+    /// `turnCount`: turns the chat has begun (acpmux counts one as it starts); nil from a Mac that
+    /// does not say. 0 with no prompt and no last turn: the chat is empty (`isKnownEmpty`).
+    public var turnCount: Int?
     public var updatedAt: Date?
     /// `lastTurn.status`: completed, cancelled or failed.
     public var lastTurnStatus: String?
@@ -378,6 +400,12 @@ public struct AcpmuxSession: Hashable, Sendable {
         return name
     }
 
+    /// The Mac's row says the chat has no turn: none begun, none ended, no prompt, nothing running or
+    /// waiting. False when the row does not carry `turnCount`.
+    public var isKnownEmpty: Bool {
+        turnCount == 0 && lastPrompt == nil && lastTurnStatus == nil && pendingPermissions == 0 && status == "idle"
+    }
+
     /// What a list calls the chat: its name, else the agent ("Claude", "Codex").
     public var displayName: String { shownName ?? DaemonTree.agentName(harness) }
 
@@ -396,6 +424,7 @@ public struct AcpmuxSession: Hashable, Sendable {
         lastPrompt = value["lastPrompt"]?.stringValue
         pendingPermissions = Int(value["pendingPermissions"]?.numberValue ?? 0)
         lastSeq = Int(value["lastSeq"]?.numberValue ?? 0)
+        turnCount = value["turnCount"]?.numberValue.map { Int($0) }
         lastTurnStatus = value["lastTurn"]?["status"]?.stringValue
         lastTurnID = value["lastTurn"]?["turnId"]?.stringValue
         lastTurnEndedAt = value["lastTurn"]?["endedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }

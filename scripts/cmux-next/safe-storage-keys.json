@@ -1,0 +1,9 @@
+{
+  "about": "The Safe Storage keys cmux's Chromium has encrypted cookies, passwords and cards with. Kept equal to CEFSafeStorageKeyTag.swift by CEFSafeStorageKeyTagTests; read by scripts/cmux-next/safe_storage_keys.py, which refuses a nightly that could drop saved data on an update or a rollback. Never remove a key: rows under it can still be on disk.",
+  "verified_chromium_major": 159,
+  "keys": [
+    {"tag": "v10", "salt": "saltysalt"},
+    {"tag": "v11", "salt": "pepper"}
+  ],
+  "shipped_key": "v10"
+}

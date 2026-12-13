@@ -213,6 +213,26 @@ fn a_row_reads_as_one_line() {
     );
 }
 
+/// Leo: "chiefs need to be aliased/aliasable and messageable and visible to all other agent
+/// sessions". A short-lived turn session that names its answering session (`session.reply_to`)
+/// shows it in who-else, so a reader sends to the stable one.
+#[test]
+fn a_row_names_the_session_that_answers_for_it() {
+    let mut c = candidate("optchat-6b68ac4a-1128", vec![]);
+    c.title = Some("Chief turn".to_owned());
+    let q = Query { topic: Some("chief turn".to_owned()), ..Query::default() };
+    let plain = row(&q, &c, 1_000).expect("a topic match");
+    assert!(plain.get("replyTo").is_none_or(Value::is_null), "{plain}");
+    assert!(!row_line(&plain).contains('→'), "{}", row_line(&plain));
+    c.reply_to = Some("chief".to_owned());
+    let tagged = row(&q, &c, 1_000).expect("a topic match");
+    assert_eq!(tagged["replyTo"], "chief");
+    assert_eq!(
+        row_line(&tagged),
+        "optchat-6b68ac4a-1128 → chief (codex): working on \"Chief turn\"; now"
+    );
+}
+
 #[test]
 fn a_topic_match_reads_as_what_the_session_works_on_never_its_words() {
     let r = |title: Option<&str>| {

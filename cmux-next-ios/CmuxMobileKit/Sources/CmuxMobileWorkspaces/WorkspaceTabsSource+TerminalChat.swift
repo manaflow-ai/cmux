@@ -71,6 +71,7 @@ extension WorkspaceTabsSource {
     private func choose(_ face: TabFace, for tabID: String, on macID: String) {
         chosenFaces[tabID] = face
         terminalChatBackend?.keepTerminalChatFace(face == .chat, tabID: tabID, on: macID)
+        noteUsage()
     }
 
     /// `tab`'s facts, as Rust reads them.
@@ -219,7 +220,7 @@ extension WorkspaceTabsSource {
             } else {
                 // Another workspace: it opens on that terminal next time it shows.
                 store.requestOpen(tabID: running.id, in: home.id)
-                show("The terminal running this chat is in \u{201C}\(home.title)\u{201D}.")
+                show("The terminal running this chat is in \u{201C}\(home.title)\u{201D}.", symbol: ToastSymbol.info)
             }
         }
     }
@@ -292,6 +293,9 @@ struct TerminalChatPage<Terminal: View>: View {
     let tab: WorkspaceTab
     let workspace: Workspace
     let topInset: CGFloat
+    /// The screen's side safe-area insets (`TabsKitContentContext`): the chat face keeps between them.
+    var leadingInset: CGFloat = 0
+    var trailingInset: CGFloat = 0
     let reportScroll: (CGFloat) -> Void
     @ViewBuilder let terminal: Terminal
     /// The Terminal and Chat toggle: read so turning it off drops a shown chat face at once
@@ -311,7 +315,8 @@ struct TerminalChatPage<Terminal: View>: View {
                 if let chatSession {
                     AgentChatTranscript(
                         store: source.terminalChatStore(tab, in: workspace, chatSession: chatSession, faces: faces),
-                        surface: source.surface("\(tab.id)#chat"), topInset: topInset + 8, chromeBottom: topInset, onUserScroll: reportScroll)
+                        surface: source.surface("\(tab.id)#chat"), topInset: topInset + 8, chromeBottom: topInset,
+                        leadingInset: leadingInset, trailingInset: trailingInset, onUserScroll: reportScroll)
                         .background(CmuxMobileChatBackdrop())
                 } else {
                     CmuxSpinner(label: Text("Opening chat…"))

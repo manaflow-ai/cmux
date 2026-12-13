@@ -23,7 +23,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/job-own-home.sh"
 WORKFLOW = ROOT / ".github/workflows/cmux-vm.yml"
-# ci-web.yml too: post-merge react-apps-check shards on hetzner-2-28, -1-13, -1-11 failed setup-bun EACCES, ran
+# ci-web.yml too: post-merge react-apps-check shards on three Linux hosts failed setup-bun EACCES, ran
 # every file without bun and wrote 628-1,032 file-level reds a shard (runs 46040477174, 46023562151).
 WORKFLOWS = (WORKFLOW, ROOT / ".github/workflows/ci-web.yml")
 
@@ -38,7 +38,7 @@ def run(home: Path, temp: Path) -> dict[str, str]:
     env_file = temp / "github_env"
     env_file.write_text("")
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "RUNNER_TEMP": str(temp), "GITHUB_ENV": str(env_file)}
-    done = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False)
+    done = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
     assert done.returncode == 0, done.stderr
     return dict(line.split("=", 1) for line in env_file.read_text().splitlines() if line)
 

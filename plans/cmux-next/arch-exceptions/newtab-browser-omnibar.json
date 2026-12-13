@@ -6,5 +6,6 @@
   "author": "claude session for lucasr1b (newtab browser omnibar)",
   "owner": "lucasr1b (moves the AgentPaneView extension out when NewTab leaves CmuxNextApp, Destination map)",
   "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at bee1c77e3b43dbb752df445983bd695d33065c5a",
-  "expiry": "2027-03-02"
+  "expiry": "2027-03-02",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

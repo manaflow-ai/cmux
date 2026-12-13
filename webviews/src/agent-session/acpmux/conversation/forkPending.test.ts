@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../../test/support/domTeardown";
+import type { ModelSwitch } from "../model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -19,7 +20,7 @@ afterAll(async () => {
   dom.window.close();
 });
 
-type Row = { id: string; kind: string; text?: string };
+type Row = { id: string; kind: string; text?: string; modelSwitch?: ModelSwitch };
 type Shown = { rows: Row[]; forkPending?: { since: number } };
 
 /// A client whose fork waits for `answer`, and every request it sent besides.
@@ -170,6 +171,49 @@ test("a fork's transcript names the chat its history above came from", async () 
       "Forked from release-fix. Everything above is from that chat.",
       "Forked from another chat. Everything above is from that chat.",
     ]);
+  } finally {
+    client.close();
+  }
+});
+
+// The model menu's switch onto another harness read "Forked from <chat>. This fork starts from the
+// chat's transcript." The person's switch (acpmux marks it `switch`) is one Switched models line with
+// each side's harness and model; an agent's fork onto another harness keeps Forked from.
+test("the person's model switch reads as one switched-models line, an agent's fork as forked from", async () => {
+  const { client, shown } = await forkingClient();
+  const internals = client as unknown as {
+    sessions: Record<string, unknown>[];
+    reduce(event: Record<string, unknown>): void;
+    snapshot(): void;
+  };
+  try {
+    internals.sessions = [{ sessionId: "chat-0", name: "release-fix", title: "Release asset step", harness: "claude" }];
+    const onto = (seq: number, extra: Record<string, unknown>) => ({
+      seq,
+      at: seq,
+      dir: "mux",
+      kind: "forked",
+      msg: {
+        parentId: "chat-0",
+        forkSeq: seq - 1,
+        from: "transcript",
+        fromHarness: "claude",
+        harness: "codex",
+        ...extra,
+      },
+    });
+    internals.reduce(onto(50, { switch: true, fromModel: "claude-opus-5-5" }));
+    internals.reduce(onto(51, {}));
+    internals.snapshot();
+    const switched = shown.rows.find((row) => row.id === "forked-from-50");
+    expect(switched?.modelSwitch).toEqual({
+      from: { harness: "claude", model: "claude-opus-5-5" },
+      to: { harness: "codex" },
+    });
+    expect(shown.rows.find((row) => row.id === "forked-from-51")?.modelSwitch).toBeUndefined();
+    expect(shown.rows.find((row) => row.id === "forked-from-51")?.text).toBe(
+      "Forked from release-fix. Everything above is from that chat.",
+    );
   } finally {
     client.close();
   }

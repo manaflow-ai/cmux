@@ -15,8 +15,15 @@ use std::collections::BTreeMap;
 
 /// A temporary load failure is not evidence that a conversation is gone. Keep its id
 /// so the next explicit retry can load it, instead of creating a replacement conversation.
-/// ACP adapters may carry the provider's cause in data.details under "Internal error".
+/// ACP adapters may carry the provider's cause in data.details under "Internal error",
+/// or mark transient failures explicitly with `data.retryable: true`.
 pub(super) fn unavailable_resume(error: &RpcError) -> Option<RpcError> {
+    let retryable = error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("retryable"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let detail = error
         .data
         .as_ref()
@@ -27,7 +34,9 @@ pub(super) fn unavailable_resume(error: &RpcError) -> Option<RpcError> {
         Some(detail) if detail != error.message => format!("{}: {detail}", error.message),
         _ => error.message.clone(),
     };
-    super::turn_errors::transient_cause(&cause)?;
+    if !retryable && super::turn_errors::transient_cause(&cause).is_none() {
+        return None;
+    }
     let mut error = error.clone();
     error.message =
         format!("Could not resume the conversation: {cause}. Retry when the service is available.");
@@ -639,13 +648,19 @@ impl Hub {
                 let Ok(mut input) = std::fs::File::open(&file) else {
                     return (Vec::new(), 0, None);
                 };
-                let page = crate::adopt_replay::claude_page_with_turns_open(
+                // A forked transcript starts with what it copied from its parent: that shows from the
+                // parent, so the seed starts at the fork's own work (`fork_lineage.rs`), and the
+                // cursor goes on there even when the whole fork fits in this page.
+                let floor = super::fork_lineage::own_floor(&file);
+                let page = crate::adopt_replay::claude_page_with_turns_from(
                     &mut input,
                     None,
                     crate::adopt_replay::PAGE_TURNS,
+                    floor,
                 );
-                let mark = super::native_history::mark(&mut input, page.start);
-                (page.turns, page.start, mark)
+                let before = if page.start == 0 { floor } else { page.start };
+                let mark = super::native_history::mark(&mut input, before);
+                (page.turns, before, mark)
             } else {
                 (crate::adopt_replay::read(&fam, &file), 0, None)
             }
@@ -762,11 +777,35 @@ mod unavailable_resume_tests {
 
     #[test]
     fn missing_conversation_and_auth_errors_keep_their_existing_handling() {
-        for cause in ["no rollout found for session", "401 authentication_failed"] {
+        for cause in [
+            "no rollout found for session",
+            "401 authentication_failed",
+            "This Cloud chat no longer exists. Start a new chat to go on.",
+            "no session cv2_1234",
+        ] {
             let error =
                 RpcError::new(-32603, "Internal error").with_data(json!({"details": cause}));
             assert!(unavailable_resume(&error).is_none(), "{cause}");
         }
+    }
+
+    #[test]
+    fn cloud_timeouts_outages_and_retryable_data_preserve_the_session() {
+        for msg in [
+            "Cloud did not answer within 20 s (the chat's log). Try again.",
+            "Cloud is not available right now",
+            "Cloud is not reachable at http://127.0.0.1:4791",
+        ] {
+            let original = RpcError::new(-32603, msg);
+            let explained = unavailable_resume(&original).expect(msg);
+            assert!(explained.message.contains(msg), "{}", explained.message);
+            assert_eq!(explained.code, original.code);
+        }
+        let structured = RpcError::new(-32603, "bridge busy")
+            .with_data(json!({"retryable": true, "code": "cloud_timeout"}));
+        let explained = unavailable_resume(&structured).expect("retryable flag");
+        assert!(explained.message.contains("bridge busy"));
+        assert_eq!(explained.data, structured.data);
     }
 }
 

@@ -20,7 +20,17 @@ struct WorkspaceTabCard: View {
     /// Drawn into a still (`TabsKitStill`: the dock's previews, a dragged card).
     @Environment(\.tabsKitStill) private var still
     let tabID: String
-    let insets: EdgeInsets
+    /// The page's insets the card is laid out with: the source's (`lastInsets`, read here in the
+    /// body so the card follows them), unless given.
+    var fixedInsets: EdgeInsets? = nil
+
+    init(source: WorkspaceTabsSource, tabID: String, insets: EdgeInsets? = nil) {
+        self.source = source
+        self.tabID = tabID
+        self.fixedInsets = insets
+    }
+
+    private var insets: EdgeInsets { fixedInsets ?? source.lastInsets }
 
     var body: some View {
         // The app's tint on the card itself: a card is also drawn outside the app's tabs (the dock's
@@ -79,7 +89,8 @@ struct WorkspaceTabCard: View {
                 // A picture of the preview once drawn (`AgentCardRasterizer`), the live preview until then.
                 AgentTabCard(feed: source.cardFeed(tab, workspace), rasterizer: source.rasterizer, cardScale: source.cardScale,
                              page: CGSize(width: source.pageWidth, height: source.pageHeight), topInset: insets.top + 8,
-                             bottomInset: WorkspaceTabPage.bottomInset(surface: surface))
+                             bottomInset: WorkspaceTabPage.bottomInset(surface: surface),
+                             leading: insets.leading, trailing: insets.trailing)
             case .terminal:
                 source.terminal.card(for: tab, in: workspace)
                     // The page's own insets: a card laid out for the bottom bar (62 pt on top) put the

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { MachineSize } from "@cloud-ts/protocol";
 import { type ApiOptions, FreestyleApi, ProviderError, type ProviderVm, PUBLIC_EGRESS } from "./freestyle-api.ts";
-import type { MachineBoot, MachineDriver } from "./types.ts";
+import type { MachineBoot, MachineDriver, MachineOwner, ResumeHooks } from "./types.ts";
 
 /** The size ladder the current Cloud offers on this provider (vCPU, memory, disk), sm to 2xl. */
 export const PROVIDER_SIZES: Record<MachineSize, { cpu: number; memoryMiB: number; storageMiB: number }> = {
@@ -72,7 +72,7 @@ export class FreestyleDriver implements MachineDriver {
   private readonly prefix: string;
   /** The boot file last written per VM, so a resume rewrites it only when it changed. */
   private written = new Map<string, string>();
-  /** When this process paused each VM, to spot a resume that follows too soon for the agent to see. */
+  /** The VMs this process paused, whose next resume rewrites the boot file ("dial now"). */
   private pausedAt = new Map<string, number>();
 
   constructor(private readonly o: FreestyleDriverOptions) {
@@ -201,15 +201,20 @@ export class FreestyleDriver implements MachineDriver {
     this.pausedAt.set(providerId, Date.now());
   }
 
-  async resume(providerId: string, boot: MachineBoot): Promise<void> {
+  async resume(providerId: string, boot: MachineBoot, _owner?: MachineOwner, o?: ResumeHooks): Promise<void> {
     // Starting a running VM is a 200 at the provider, so a repeat is harmless.
+    const asked = performance.now();
     await this.api.startVm(providerId);
-    // The agent redials by itself the moment it sees the resume, so the boot file is rewritten
-    // only when it changed (a new control URL or env) or this process never wrote it, and after
-    // a pause too short for the agent to notice (the rewrite then says "dial now").
-    const quick = Date.now() - (this.pausedAt.get(providerId) ?? 0) < 2000;
+    // The VM runs now: its agent sees the resume by itself and dials, so whoever waits for that link starts waiting
+    // here, while the boot file below is (re)written.
+    o?.started?.(performance.now() - asked);
+    // The boot file is rewritten when it changed (a new control URL or env), when this process never wrote it, and
+    // after every pause of this process: the rewrite says "dial now". The agent also redials when it sees a gap in
+    // its clocks, but after a resume it may see none (its clocks stood still while it was paused); then its parked
+    // link waited for the 30 s fallback redial, the tail of a resume's link wait.
+    const woke = this.pausedAt.has(providerId);
     this.pausedAt.delete(providerId);
-    await this.writeBoot(providerId, boot, quick);
+    await this.writeBoot(providerId, boot, woke);
   }
 
   async snapshot(providerId: string): Promise<{ snapshotId: string }> {

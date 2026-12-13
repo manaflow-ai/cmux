@@ -182,7 +182,7 @@ fn fresh_repository(start: &Path, script: &str) -> Result<PathBuf, String> {
     );
     let tip = format!("origin/{FRESH_BASE}");
     // A failed fetch (offline) still runs from the last fetched tip when it holds the script.
-    let fetched = git(&top, &["fetch", "-q", "origin", FRESH_BASE]);
+    let fetched = git(&top, &["fetch", "-q", "--no-recurse-submodules", "origin", FRESH_BASE]);
     if git(&top, &["cat-file", "-e", &format!("{tip}:{script}")]).is_err() {
         return Err(match fetched {
             Err(error) => error,

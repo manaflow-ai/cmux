@@ -286,8 +286,8 @@ extension ConversationViewController {
               let index = rowIndex(ofMessage: messageID),
               case let .message(source) = rows[index] else { return [] }
         var views: [UIView] = []
-        if !source.showsSenderName, !copy.senderLabel.isHidden { views.append(copy.senderLabel) }
-        if !source.showsAvatar, !copy.avatar.isHidden { views.append(copy.avatar) }
+        if !source.showsSenderName, let name = copy.senderLabelIfLoaded, !name.isHidden { views.append(name) }
+        if !source.showsAvatar, let avatar = copy.avatarIfLoaded, !avatar.isHidden { views.append(avatar) }
         return views
     }
 
@@ -366,6 +366,7 @@ extension ConversationViewController {
         // Messages heads the thread with its root's time, as a transcript would.
         if let first = models.first {
             let stamp = TimestampCell(frame: CGRect(x: 0, y: 0, width: width, height: TimestampCell.height))
+            stamp.safeSides = transcriptSafeSides
             stamp.configure(date: first.message.sentAt)
             stamp.isUserInteractionEnabled = false
             overlay.content.addSubview(stamp)
@@ -375,10 +376,12 @@ extension ConversationViewController {
         }
         for (index, model) in models.enumerated() {
             if index > 0 { y += Self.threadRowSpacing(after: models[index - 1], before: model) }
-            let cellLayout = MessageCellLayout.compute(model: model, width: width, margin: layoutMargin, text: layoutCache.attributedText(for: model))
+            let cellLayout = MessageCellLayout.compute(model: model, width: width, margins: transcriptMargins, text: layoutCache.attributedText(for: model))
             let cell = MessageCell(frame: CGRect(x: 0, y: y, width: width, height: cellLayout.height))
+            cell.safeSides = transcriptSafeSides
             cell.configure(model: model, layout: cellLayout, text: layoutCache.attributedText(for: model))
-            cell.replyIndicator.isHidden = true
+            // A copy in the thread overlay has no reply swipe, so no arrow.
+            cell.replyIndicatorIfLoaded?.isHidden = true
             configureAccessibility(cell, model: model)
             overlay.content.addSubview(cell)
             cell.layoutIfNeeded()
@@ -483,6 +486,14 @@ extension ConversationViewController {
         } else if !hiddenOnly || cell.shiftable.alpha == 0 {
             cell.shiftable.alpha = alpha
         }
+    }
+
+    /// The open thread's rows again at the transcript's current side margins
+    /// (an iPhone Duo's system bar appeared or moved while it was open),
+    /// kept where the reader scrolled it.
+    func relayoutReplyThreadForSideInsets() {
+        guard let overlay = replyOverlay, overlay.isUserInteractionEnabled, let rootID = overlay.rootID else { return }
+        populate(overlay, rootID: rootID, followsBottom: false)
     }
 
     /// The open thread follows the store: Messages keeps the thread open

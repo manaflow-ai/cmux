@@ -703,11 +703,13 @@ pub fn chrome_fixed(live: &Live) -> Vec<TunableDescriptor> {
         "Tab content inset under Compact tabs. Default: the icon's ink as far from the edge as from the pill's top and bottom.",
         live.tab_icon_even_leading_inset,
     ));
-    out.push(toggle(
+    out.push(descriptor(
         "chrome.tabs.nativeRowTools",
         "tabs",
         "Native chat tools in the tab row",
-        "Render content-supplied chat tools as native tab-row buttons. Off: the page owns its controls.",
+        "Render content-supplied chat tools as native Swift tab-row buttons in Flat mode without webview overlap. Off: the page owns its controls. Shell and Connected Tab Sheet always keep in-card React buttons.",
+        TunableKind::Bool,
+        DefaultSource::Fixed(TunableValue::Bool(true)),
         "ChromeTunables.nativeRowTools",
     ));
     out.push(toggle(

@@ -87,7 +87,7 @@ public struct BrowserSignInDemoRoot: View {
         if let text = fixture.source.toastText {
             let theme = CmuxMobileTheme.standard
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "exclamationmark.circle")
+                ToastSymbolImage(fixture.source.toastSymbol)
                 Text(text).fixedSize(horizontal: false, vertical: true)
             }
             .font(theme.type.meta.weight(.semibold))
@@ -172,7 +172,7 @@ final class BrowserSignInDemoFixture {
         if scene == "settings", arguments.contains("-cmux-mobile-signin-stored") {
             _ = signIns.dataStore(for: Self.macID)
         }
-        let native = NativeBrowserTabs(defaults: defaults, signIns: signIns)
+        let native = NativeBrowserTabs.unsaved(signIns: signIns)
         native.preference = { .phone }
         native.seedWindow = .zero
         native.mirrorAvailable = { _ in false }
@@ -197,7 +197,7 @@ final class BrowserSignInDemoFixture {
         macLine = capabilities.contains(NativeBrowserTabs.siteDataCapability) ? "shares sign-ins"
             : capabilities.contains(NativeBrowserTabs.siteDataSwitchCapability) ? "sharing off" : "older cmux"
         native.siteData = { [weak self] _, tab, url, trigger in
-            // hostd's answer: the tab's site only (`localhost`), its cookie capped at 24 hours here.
+            // hostd's answer: the tab's site only (`localhost`), its cookie with the Mac's own expiry.
             // `refused`: the Mac's tab is in a private (incognito) window: hostd refuses `forbidden`.
             let refused = scene == "refused"
             self?.handOffLine = "site-data \(tab) trigger=\(trigger.rawValue) → \(refused ? "forbidden (incognito)" : "1 cookie")"

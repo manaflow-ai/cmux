@@ -3,6 +3,7 @@ import CmuxMobileDesign
 import CmuxMobileMarkdown
 import CmuxMobileModel
 import UIKit
+import os
 
 /// What a native transcript row is laid out for: its width, the text size and the
 /// person's code-wrap setting. A layout is kept until one of these changes.
@@ -141,6 +142,8 @@ struct ChatNativeLayout: @unchecked Sendable {
                                     height: 8 + size.height + 20)
         case .block(_, let block):
             return make(block.kind, expanded: expanded, width: width, styles: styles, wrapCode: environment.wrapCode)
+        case .steer where !ChatListEngine.moreNativeKinds:
+            return nil
         default:
             return ChatNativeWidgets(width: width, styles: styles).make(kind, id: id, expanded: expanded)
         }
@@ -152,7 +155,7 @@ struct ChatNativeLayout: @unchecked Sendable {
         case .paragraph(let source):
             if ChatInlineText.needsWeb(source) { return nil }
             let text = ChatInlineText.make(source, font: body, color: .label)
-            let size = measure(text, width: width)
+            let size = measureRun(text, width: width)
             return ChatNativeLayout(content: .drawn(Drawn(texts: [Text(text: text, frame: CGRect(x: 0, y: 0, width: width, height: size.height))])),
                                     height: size.height)
         case .heading(let level, let source):
@@ -165,7 +168,7 @@ struct ChatNativeLayout: @unchecked Sendable {
                                     height: top + size.height)
         case .quote(let source):
             let text = ChatInlineText.make(source, font: body, color: .secondaryLabel)
-            let size = measure(text, width: width - 15)
+            let size = measureRun(text, width: width - 15)
             return ChatNativeLayout(content: .drawn(Drawn(texts: [Text(text: text, frame: CGRect(x: 15, y: 0, width: width - 15, height: size.height))],
                                                           bars: [CGRect(x: 0, y: 0, width: 3, height: size.height)])),
                                     height: size.height)
@@ -196,7 +199,7 @@ struct ChatNativeLayout: @unchecked Sendable {
             if let checked = item.checked {
                 let font = styles.font(.subheadline)
                 let name = checked ? "checkmark.square.fill" : "square"
-                let size = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(font: font))?.size ?? CGSize(width: 16, height: 16)
+                let size = ChatSymbols.image(name, font)?.size ?? CGSize(width: 16, height: 16)
                 markerWidth = max(14, size.width)
                 // On the text's first line, centered on its x-height band like a baseline-aligned glyph.
                 let lineMid = body.ascender - body.xHeight / 2
@@ -205,8 +208,10 @@ struct ChatNativeLayout: @unchecked Sendable {
                                                           width: size.width, height: size.height)))
             } else {
                 let markerFont = item.ordinal != nil ? UIFont.monospacedDigitSystemFont(ofSize: body.pointSize, weight: .regular) : body
-                let marker = NSAttributedString(string: item.ordinal.map { "\($0)." } ?? (item.depth == 0 ? "•" : "◦"),
-                                                attributes: [.font: markerFont, .foregroundColor: UIColor.secondaryLabel])
+                let mark = item.ordinal.map { "\($0)." } ?? (item.depth == 0 ? "•" : "◦")
+                let marker = ChatLayoutCache.text(mark, font: markerFont, color: .secondaryLabel, paragraph: nil, plain: true) {
+                    NSAttributedString(string: mark, attributes: [.font: markerFont, .foregroundColor: UIColor.secondaryLabel])
+                }
                 // As drawn (no leading), so its line sits where the item's first line does.
                 let size = measureDrawn(marker, width: .greatestFiniteMagnitude)
                 markerWidth = max(14, size.width)
@@ -359,6 +364,11 @@ struct ChatNativeLayout: @unchecked Sendable {
     /// The lines `text` takes at `width` (TextKit).
     static func lineCount(_ text: NSAttributedString, width: CGFloat) -> Int {
         guard text.length > 0 else { return 1 }
+        if let sizes = ChatLayoutCache.sizes(of: text) { return sizes.lineCount(width: width) { countLines(text, width: width) } }
+        return countLines(text, width: width)
+    }
+
+    private static func countLines(_ text: NSAttributedString, width: CGFloat) -> Int {
         let storage = NSTextStorage(attributedString: text)
         let manager = NSLayoutManager()
         let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
@@ -380,9 +390,39 @@ struct ChatNativeLayout: @unchecked Sendable {
     /// Text laid out at `width` as UILabel draws it, rounded up to the pixel grid.
     static func measure(_ text: NSAttributedString, width: CGFloat) -> CGSize {
         guard text.length > 0 else { return .zero }
+        if let sizes = ChatLayoutCache.sizes(of: text) { return sizes.size(width: width, leading: true) { bounds(text, width: width, leading: true) } }
+        return bounds(text, width: width, leading: true)
+    }
+
+    /// `text` laid out at `width`, with the font's leading between lines or without it.
+    private static func bounds(_ text: NSAttributedString, width: CGFloat, leading: Bool) -> CGSize {
         let rect = text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
-                                     options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+                                     options: leading ? [.usesLineFragmentOrigin, .usesFontLeading] : [.usesLineFragmentOrigin], context: nil)
         return CGSize(width: (rect.width * 3).rounded(.up) / 3, height: (rect.height * 3).rounded(.up) / 3)
+    }
+
+    /// The most a text run's frame is taller than the text its label draws, in points.
+    static let slackLimit: CGFloat = 34
+    /// A run shorter than this is not measured a second time (its slack is far under the limit).
+    private static let slackCheckedFrom: CGFloat = 272
+
+    /// The size of a paragraph's or a quote's frame at `width`: `measure`'s, until that is more
+    /// than `slackLimit` taller than the text the label draws; from there the drawn text's height
+    /// plus `slackLimit`.
+    ///
+    /// `measure` counts the font's leading under every line and UILabel draws none, centering its
+    /// text in the frame, so the frame's extra height (at body size about 1.7 pt a line) showed
+    /// as blank chat above and below the text. A dozen lines hid it in the space between blocks;
+    /// an answer that was one paragraph of 4,000 words (some 570 lines) had about 500 pt of
+    /// blank at each end, a screen of nothing where its last lines should be (fleet pair,
+    /// 2026-12-11). Under the limit nothing changes, and a paragraph that grows past it while
+    /// it streams keeps growing a line at a time.
+    static func measureRun(_ text: NSAttributedString, width: CGFloat) -> CGSize {
+        let size = measure(text, width: width)
+        guard size.height >= slackCheckedFrom else { return size }
+        let drawn = measureDrawn(text, width: width).height
+        guard size.height - drawn > slackLimit else { return size }
+        return CGSize(width: size.width, height: drawn + slackLimit)
     }
 
     /// Text at `width` exactly as a multi-line UILabel draws it: lines at their glyphs' own heights
@@ -391,9 +431,8 @@ struct ChatNativeLayout: @unchecked Sendable {
     /// rounded up to the pixel grid. For a label whose frame must hug its text.
     static func measureDrawn(_ text: NSAttributedString, width: CGFloat) -> CGSize {
         guard text.length > 0 else { return .zero }
-        let rect = text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
-                                     options: [.usesLineFragmentOrigin], context: nil)
-        return CGSize(width: (rect.width * 3).rounded(.up) / 3, height: (rect.height * 3).rounded(.up) / 3)
+        if let sizes = ChatLayoutCache.sizes(of: text) { return sizes.size(width: width, leading: false) { bounds(text, width: width, leading: false) } }
+        return bounds(text, width: width, leading: false)
     }
 }
 
@@ -402,6 +441,14 @@ struct ChatNativeLayout: @unchecked Sendable {
 /// color, and file paths in code linked (the chat opens their preview). 5 pt between lines.
 enum ChatInlineText {
     static func make(_ source: String, font: UIFont, color: UIColor, paragraph: NSParagraphStyle? = nil) -> NSAttributedString {
+        // Parsed once for the same source and look (`ChatLayoutCache`): a list or a table that
+        // streams in asks for every item and cell again with each stretch of text.
+        ChatLayoutCache.text(source, font: font, color: color, paragraph: paragraph, plain: false) {
+            build(source, font: font, color: color, paragraph: paragraph)
+        }
+    }
+
+    private static func build(_ source: String, font: UIFont, color: UIColor, paragraph: NSParagraphStyle?) -> NSAttributedString {
         let style: NSParagraphStyle = paragraph ?? {
             let style = NSMutableParagraphStyle()
             style.lineSpacing = 5
@@ -453,7 +500,9 @@ enum ChatInlineText {
 
     /// Inline math goes to the web renderer (the SwiftUI row draws it).
     static func needsWeb(_ text: String) -> Bool {
-        MarkdownDocument(parsing: text).needsWebRenderer
+        // Math has a `$` or a backslash in it: text without either needs no parse to say so.
+        guard MarkdownScan.mayHoldMath(text) else { return false }
+        return MarkdownDocument(parsing: text).needsWebRenderer
     }
 }
 #endif
@@ -523,6 +572,9 @@ final class ChatNativeLayouts {
         return entry.layout?.height
     }
 
+    /// The row's layout if it is made (never made here: `ChatRowLookup.pictureWindow`).
+    func made(_ id: String) -> ChatNativeLayout? { entries[id]?.layout }
+
     /// The row's layout, made here if missing (nil: SwiftUI, or no environment yet).
     @discardableResult
     func makeNow(_ row: ChatRow, revision: Int, expanded: Bool) -> ChatNativeLayout? {
@@ -536,6 +588,55 @@ final class ChatNativeLayouts {
         let layout = ChatNativeLayout.make(row.kind, id: row.id, expanded: expanded, environment: environment)
         entries[row.id] = Entry(revision: revision, expanded: expanded, layout: layout)
         return layout
+    }
+
+    /// The layouts of `jobs`, made before this returns: rows the list shows in this frame (a jump
+    /// to the newest turn puts two screens of them in at once).
+    ///
+    /// One after another on the calling (main) thread, never on every core at once while the main
+    /// thread waits (`DispatchQueue.concurrentPerform`, as this did): the first text layout of a
+    /// launch initializes TextKit (`+[NSParagraphArbitrator initialize]` registers defaults and
+    /// posts a notification that waits for the main thread), so on a worker it waited for the main
+    /// thread while the main thread waited for it, and the app hung for good on opening a chat
+    /// (spindump, 2026-12-07, a gallery chat's first frame). All cores at once had measured no faster.
+    func makeTogether(_ jobs: [Job]) {
+        guard let environment else { return }
+        let fresh = jobs.filter { !has($0.id, revision: $0.revision, expanded: $0.expanded) }
+        guard fresh.count > 1 else { return }
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        defer { ChatRowCost.add("together", "sync", CACurrentMediaTime() - start) }
+        #endif
+        for job in fresh {
+            entries[job.id] = Entry(revision: job.revision, expanded: job.expanded,
+                                    layout: ChatNativeLayout.make(job.kind, id: job.id, expanded: job.expanded, environment: environment))
+        }
+        madeNow += fresh.count
+    }
+
+    /// Lays one row out off the main thread and hands the layout to `done` without keeping it: the
+    /// streaming answer's last block, whose row shows the text it was last laid out with until
+    /// `install` makes this one the row's. False: no environment yet, nothing was started.
+    /// `draw` (`devswitch.chat.tailPicture` at `ahead`): its text is drawn there too, for the labels
+    /// that show pictures (`ChatRowPictures`), and handed over with it.
+    func makeAside(_ kind: ChatRow.Kind, id: String, expanded: Bool, draw: ChatRowPictures.Look? = nil,
+                   done: @escaping @MainActor (ChatNativeLayout?, ChatNativeEnvironment, [ChatTextPicture?]?) -> Void) -> Bool {
+        guard let environment else { return false }
+        Task {
+            let made = await Task.detached(priority: .userInitiated) { () -> (ChatNativeLayout?, [ChatTextPicture?]?) in
+                let layout = ChatNativeLayout.make(kind, id: id, expanded: expanded, environment: environment)
+                guard let draw, let layout else { return (layout, nil) }
+                return (layout, ChatRowPictures.draw(layout.pictureTexts, for: draw))
+            }.value
+            done(made.0, environment, made.1)
+        }
+        return true
+    }
+
+    /// A layout made aside (`makeAside`) becomes the row's, at the revision its text now has.
+    func install(_ id: String, revision: Int, expanded: Bool, layout: ChatNativeLayout?) {
+        entries[id] = Entry(revision: revision, expanded: expanded, layout: layout)
+        madeOffMain += 1
     }
 
     /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).
@@ -575,9 +676,84 @@ enum ChatSymbols {
     static func image(_ name: String, _ font: UIFont) -> UIImage? {
         let key = "\(name)|\(font.pointSize)|\(font.fontName)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
+        #if DEBUG
+        // The open bench: what a first lookup on the main thread costs it (the catalog lookup, and the
+        // glyph's document read that the size asks for next).
+        let timed = pthread_main_np() != 0 && MainActor.assumeIsolated { ChatOpenTrace.isOn }
+        let before = timed ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
+        let beforeWall = timed ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0
+        #endif
         guard let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(font: font)) else { return nil }
         cache.setObject(image, forKey: key)
+        ChatSymbolList.note(name, font)
+        #if DEBUG
+        if timed {
+            _ = image.size
+            let spent = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - before) / 1e6
+            let wall = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - beforeWall) / 1e6
+            MainActor.assumeIsolated { ChatOpenTrace.add("sym.missMain", cpu: spent, wall: wall) }
+        }
+        #endif
         return image
+    }
+}
+
+/// The symbols chat rows asked for, with their fonts, kept for the next launch: `ChatOpenWarmUp`
+/// looks them up off the main thread after launch, so the first rows a chat lays out on the main
+/// thread find them made. Kept only while the warm-up is on (`devswitch.chat.openWarm`).
+enum ChatSymbolList {
+    static let key = "cmuxMobile.chat.symbolList"
+    static let limit = 96
+
+    private struct State {
+        var seen: Set<String>?
+        var saving = false
+    }
+
+    private static let state = OSAllocatedUnfairLock(initialState: State())
+
+    private static func stored() -> Set<String> {
+        Set((UserDefaults.standard.stringArray(forKey: key) ?? []).prefix(limit))
+    }
+
+    /// A symbol made for the first time this launch. System fonts only: the entry holds the size
+    /// and weight the font is made from again, and its name to check it by.
+    static func note(_ name: String, _ font: UIFont) {
+        guard ChatOpenWarmUp.mode != .off else { return }
+        let traits = font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
+        let weight = (traits?[.weight] as? NSNumber)?.doubleValue ?? 0
+        let entry = "\(name)|\(Double(font.pointSize))|\(weight)|\(font.fontName)"
+        let save = state.withLock { state -> Bool in
+            var seen = state.seen ?? stored()
+            defer { state.seen = seen }
+            guard seen.count < limit, seen.insert(entry).inserted, !state.saving else { return false }
+            state.saving = true
+            return true
+        }
+        guard save else { return }
+        // One write for the burst of first lookups a chat's first rows make.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+            let list = state.withLock { state -> [String] in
+                state.saving = false
+                return (state.seen ?? []).sorted()
+            }
+            UserDefaults.standard.set(list, forKey: key)
+        }
+    }
+
+    /// Makes every kept symbol (and reads its size, which reads the glyph's document). Off the
+    /// main thread. Returns how many it made.
+    static func warm() -> Int {
+        var made = 0
+        for entry in stored().sorted() {
+            let parts = entry.split(separator: "|", omittingEmptySubsequences: false)
+            guard parts.count == 4, let size = Double(parts[1]), let weight = Double(parts[2]), size > 0 else { continue }
+            let font = UIFont.systemFont(ofSize: size, weight: UIFont.Weight(weight))
+            guard font.fontName == parts[3], let image = ChatSymbols.image(String(parts[0]), font) else { continue }
+            _ = image.size
+            made += 1
+        }
+        return made
     }
 }
 #endif

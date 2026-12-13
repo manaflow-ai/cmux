@@ -192,6 +192,8 @@ export type FromMachine =
   | { op: "session.event"; sessionId: string; ev: ChatEvent; seq?: LinkSeq }
   | { op: "term.data"; termId: string; data: string }
   | { op: "term.exit"; termId: string; code: number | null }
+  // The terminals still running a while after a link came up: the control plane closes those nobody holds.
+  | { op: "term.have"; termIds: string[] }
   | { op: "exec.result"; reqId: string; code: number | null; stdout: string; stderr: string }
   | { op: "pong"; at: number }
   | Ext;

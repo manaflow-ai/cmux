@@ -1,8 +1,9 @@
+import CmuxNextAgentPane
 import CmuxNextMobile
 import Foundation
 
 extension MobileHostLaunch {
-    /// hostd's launch for `account`: the app's daemon, chat roots, agent tab host and its own Chief.
+    /// hostd's launch for `account`: the app's daemon, chat roots, agent tab host, its own Chief and its acpmux.
     @MainActor
     static func iPhoneHost(_ dependencies: IPhoneHostService.Dependencies, executable: URL, account: IPhoneHostService.Account,
                            deviceID: String, deviceName: String, daemonSocket: String,
@@ -17,6 +18,7 @@ extension MobileHostLaunch {
         launch.simulatorSurfaces = dependencies.surfaceHosts?.streamsSimulators ?? false
         launch.chiefSession = chief?.session
         launch.chiefSocket = chief?.socket
+        launch.appAcpmuxSocket = dependencies.acpmuxEnvironment?.socketPath
         launch.buildSpace = dependencies.buildSpace.space
         launch.standbyDirectory = dependencies.standby.directory
         return launch

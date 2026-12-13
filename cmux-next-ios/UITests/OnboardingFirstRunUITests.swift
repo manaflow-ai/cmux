@@ -2,7 +2,7 @@ import XCTest
 
 /// The first-run onboarding, end to end on mock data: Welcome, email sign-in,
 /// the intro's strip of real cmux screens, the space choice, Connect your Mac
-/// (which waits until a Mac allows this iPhone) and notifications, then Home.
+/// (which waits until a Mac allows this iPhone) and notifications, then Chief.
 ///
 /// `testFlow*` check behavior. `testCapture*` attach every page in light and
 /// dark, at the default text size and at accessibility sizes, with its error,
@@ -37,10 +37,10 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         return app
     }
 
-    /// A first run opens on the intro and ends on Home after the last question: no
-    /// "Start your first agent" page (Aziz 2026-11-28: it was redundant).
+    /// A first run opens on the intro and ends on Chief's conversation (the Chief tab's root)
+    /// after the last question: no "Start your first agent" page (Aziz 2026-11-28: it was redundant).
     @MainActor
-    func testFlowSetupEndsOnHome() {
+    func testFlowSetupEndsOnChief() {
         let app = launch(Self.firstRun)
         defer { app.terminate() }
         var seen: [String] = []
@@ -69,9 +69,12 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             }
         }
         XCTAssertEqual(seen.first, "intro", "setup must open with the intro (pages: \(seen))")
-        XCTAssertTrue(tabBar.waitForExistence(timeout: 15), "setup must end on Home (pages: \(seen))\n\(app.debugDescription)")
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 15), "setup must end on Chief (pages: \(seen))\n\(app.debugDescription)")
+        XCTAssertTrue(app.tabBars.buttons["Chief"].isSelected, "setup ends on the Chief tab\n\(app.debugDescription)")
+        XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 15),
+                      "the first launch lands in the main Chief's conversation\n\(app.debugDescription)")
         XCTAssertFalse(C.label(app, contains: "Start your first agent").exists, "the first agent page is gone")
-        attachShot(group: "flow", id: "home-after-setup", look: .dark, miss: nil)
+        attachShot(group: "flow", id: "chief-after-setup", look: .dark, miss: nil)
     }
 
     /// The intro is a strip of pages: a swipe moves to the next screenshot, Continue moves to the
@@ -372,7 +375,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             Scene(group: g, id: "after-not-now-home", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.notifications.not-now"], "Not now") },
-                    { C.wait(app.tabBars.firstMatch, "Home tab bar") },
+                    { C.wait(app.tabBars.firstMatch, "Chief tab bar") },
                 ])
             },
             Scene(group: g, id: "signout-confirm", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
@@ -484,19 +487,19 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             Scene(group: g, id: "after-subscribe-home", args: Self.at("plan", Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(C.any(app, "setup.plans.subscribe"), "Subscribe") },
-                    { C.wait(app.tabBars.firstMatch, "Home after the purchase") },
+                    { C.wait(app.tabBars.firstMatch, "Chief after the purchase") },
                 ])
             },
             Scene(group: g, id: "after-not-now-home", args: Self.at("plan", Self.billingOn), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(C.any(app, "setup.plans.free"), "Not now") },
-                    { C.wait(app.tabBars.firstMatch, "Home") },
+                    { C.wait(app.tabBars.firstMatch, "Chief") },
                 ])
             },
             // Billed on the web: nothing to buy here, so setup moves on by itself.
             Scene(group: g, id: "web-billed-skips", args: Self.at("plan", Self.billingOn), env: Self.mock.merging(["CMUX_MOBILE_BILLING_DEMO": "stripe"]) { $1 },
                   signedIn: false, settle: 3) { app in
-                C.wait(app.tabBars.firstMatch, "Home")
+                C.wait(app.tabBars.firstMatch, "Chief")
             },
         ])
     }
