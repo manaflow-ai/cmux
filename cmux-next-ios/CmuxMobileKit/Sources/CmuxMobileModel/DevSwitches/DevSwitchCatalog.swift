@@ -66,7 +66,6 @@ extension DevSwitches {
         .workspacesDeflate,
         .workspacesOmitEmpty,
         .workspacesSlim,
-        .tabsHiddenPause,
         .tabsStillsOnOpen,
         .zeroFixes,
         .chatRoomEdge,
@@ -101,7 +100,6 @@ extension DevSwitches {
         .chatTailPicture,
         .chatHostedWarm,
         .chatSendSwap,
-        .tabsHiddenPause,
         .terminalDeflateStream,
         .chatStackStill,
     ]
