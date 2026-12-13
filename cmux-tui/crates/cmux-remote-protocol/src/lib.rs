@@ -20,12 +20,14 @@
     )
 )]
 
+pub mod api;
 mod frame;
 mod relay;
 pub mod reliable;
 mod rpc;
 mod version;
 
+pub use api::{WorkspaceApiManifest, WorkspaceApiMethod};
 pub use frame::{
     FrameDecodeError, FrameFlags, Lane, LanePolicy, MAX_FRAME_PAYLOAD, MAX_WIRE_FRAME_BYTES,
     REMOTE_PROTOCOL_VERSION, SessionId, WireFrame,

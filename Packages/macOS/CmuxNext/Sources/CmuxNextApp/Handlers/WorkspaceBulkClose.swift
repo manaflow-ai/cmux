@@ -186,21 +186,24 @@ enum WorkspaceBulkClose {
     static func prompt(_ id: ActionID, _ invocation: ActionInvocation, _ context: AppActionContext, warn: Bool) async -> DestructiveConfirmation.Prompt? {
         guard let (members, window) = try? plan(id, invocation, context) else { return nil }
         let incognito = members.contains { context.services.windows.isIncognito(workspace: $0.0.id) }
-        return await prompt(members, warn: warn, askWithoutUndo: window == nil, incognito: incognito)
+        return await prompt(members, warn: warn, askWithoutUndo: window == nil, incognito: incognito, pinned: pinned(members, context.services))
     }
 
-    /// Asks when a terminal in `members` runs a program (`warn`), or when two
-    /// or more close and nothing can undo it (`askWithoutUndo`).
+    /// The names of the pinned workspaces among `members`, read now (in the press's turn, before a row leaves).
+    static func pinned(_ members: [Member], _ services: AppServices) -> [String] { let pins = PinCommands(context: AppActionContext(services: services)); return members.filter { pins.isWorkspacePinned($0.0) }.map(\.0.displayName) }
+
+    /// Asks when a terminal in `members` runs a program (`warn`), a `pinned` one closes (whatever `warn` says),
+    /// or two or more close and nothing can undo it (`askWithoutUndo`).
     static func prompt(_ members: [Member], warn: Bool, askWithoutUndo: Bool = false, incognito: Bool = false,
-                       title: String? = nil) async -> DestructiveConfirmation.Prompt? {
+                       title: String? = nil, pinned: [String] = []) async -> DestructiveConfirmation.Prompt? {
         var programs: [String] = []
         // Every workspace's terminals are asked at once: each answers within its own short deadline.
         // task-owner: one process-info lookup per workspace, all awaited right here.
-        let lookups = (warn ? members : []).map { member in Task { @MainActor in await DestructiveConfirmation.runningPrograms(in: member.0, on: member.1) } }
+        let lookups = (warn ? members : []).map { member in Task { @MainActor in await member.1.runningProgramNames(in: member.0) } }
         for lookup in lookups { programs += await lookup.value }
         // Whether it asks, and with which title and body, is Rust's (`workspaces::close_prompt`).
         let facts = WindowRules.CloseFacts(count: members.count, programs: programs, askWithoutUndo: askWithoutUndo, incognito: incognito,
-                                           titled: title != nil)
+                                           titled: title != nil, pinned: pinned)
         guard let first = members.first, let prompt = WindowRules().closePrompt(facts) else { return nil }
         let heading = switch prompt.title {
         case .given: title ?? ""
@@ -209,6 +212,8 @@ enum WorkspaceBulkClose {
         }
         let body = switch prompt.body {
         case .running(let running): ConfirmationStrings.stillRunning(running.joined(separator: ", "))
+        case .pinned(let names, let running): // under "Close “name”?" the name is said already; a running program follows
+            ([members.count == 1 ? ConfirmationStrings.workspaceIsPinned : ConfirmationStrings.pinnedWorkspaces(names.joined(separator: ", "))] + (running.isEmpty ? [] : [ConfirmationStrings.stillRunning(running.joined(separator: ", "))])).joined(separator: " ")
         // Incognito workspaces are never saved: nothing brings them back (WindowRegistry).
         case .noUndo(incognito: true):
             String(localized: "confirm.closeWorkspaces.noUndoIncognito",

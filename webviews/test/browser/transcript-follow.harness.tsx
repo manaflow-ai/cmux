@@ -246,6 +246,20 @@ const draw = () =>
   mediaMount = { root, host };
   root.render(<ReplyMedia path={path} alt="Selection fixture video" />);
 };
+// A host that answers every reply video with a real MP4 and names `sources` as the click-free media
+// sources (AgentPaneSafeFetch.clickFreeMediaSources), for the chat-video scroll bench
+// (reply-video-scroll-browser.test.ts). An empty list is a host that names none.
+(window as unknown as { __videoChipHost(sources: string[]): Promise<void> }).__videoChipHost = async (sources) => {
+  const [{ seedLinkStore }, { setChipHost }, { LOGIN_TESTS_MP4 }] = await Promise.all([
+    import("../../src/agent-session/acpmux/chips/linkStore"),
+    import("../../src/agent-session/acpmux/chips/host"),
+    import("../../src/gallery/fixtures/toolImages"),
+  ]);
+  const policy = { outsideRoots: "confirm", remoteImages: "click", clickFreeImageHosts: [], clickFreeMediaSources: sources };
+  seedLinkStore({ policy: policy as never });
+  const media = { src: `data:video/mp4;base64,${LOGIN_TESTS_MP4}` };
+  setChipHost(async (method) => (method === "media.load" ? media : method === "link.inspect" ? { policy } : {}));
+};
 (window as unknown as { __unmountReplyMedia(): Promise<void> }).__unmountReplyMedia = async () => {
   mediaMount?.root.unmount();
   mediaMount?.host.remove();

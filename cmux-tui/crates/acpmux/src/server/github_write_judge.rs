@@ -155,6 +155,8 @@ pub(super) async fn check(
         .kill_on_drop(true);
     let failed = |why: String| {
         refused(
+            // retry-prompt-ok: a merge or a run cancel is a side effect; one no judge allowed is
+            // the caller's to send again, never this daemon's.
             "github.write.judge_failed",
             format!("this {} was not judged ({why}); nothing ran. Try again", kind.word()),
         )

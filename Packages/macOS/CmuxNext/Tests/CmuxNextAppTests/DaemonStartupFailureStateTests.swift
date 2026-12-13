@@ -133,7 +133,7 @@ struct DaemonStartupFailureStateTests {
         }
     }
 
-    /// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up". An ssh machine whose
+    /// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet". An ssh machine whose
     /// link dropped, or cannot be reached, redials on its own: its header showed a spinner and
     /// "Reconnecting…" from the first frame of every drop. Now it keeps the connected look for the grace,
     /// and a state a person must act on is said at once.

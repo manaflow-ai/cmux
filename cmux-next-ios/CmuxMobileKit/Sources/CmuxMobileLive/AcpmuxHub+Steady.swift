@@ -1,4 +1,5 @@
 import CmuxConnectivityTelemetry
+import CmuxMobileAgentChat
 import CmuxMobileTransport
 import Foundation
 import OSLog
@@ -15,28 +16,69 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "acpmux")
 ///   probes the link, not the channel), each read waited its whole 20 to 30 s deadline and then
 ///   said the Mac didn't answer. Only the Feed's Retry button opened a fresh channel.
 ///
-/// Now a request waits, bounded, for a channel that is coming back, and an idempotent read that
-/// goes unanswered for ``stallAfter`` (or loses its channel) has the hub recover the channel once
+/// Now a request waits, bounded, for a channel that is coming back, and an idempotent read whose
+/// channel goes silent for ``stallAfter`` (or closes) has the hub recover the channel once
 /// (``onStall``, one recovery shared by every read that stalled) and is asked again on the new one.
 /// Mutations and prompts are never sent twice.
+///
+/// A channel is judged by what it delivers, never by how long one reply takes (2026-12-07). The
+/// first version timed each read: unanswered for 6 s, the channel was replaced, however much the
+/// Mac was still sending on it. Over cellular, behind a 3,400-row session list and a page of
+/// records, a reply took longer than that on a channel that never went quiet; the replacement
+/// threw the Mac's work away and asked for it all again on the same slow path, so the phone
+/// rebound every 20 to 40 s and nothing loaded while the Mac showed as connected (a user's
+/// Wi-Fi-to-cellular log, 2026-12-07; Leo's loaded Mac, 2026-11-27, cmux#66418; Austin's chats
+/// stuck on "Connecting to <Mac>…", cmux#74478). A large reply or a slow Mac keeps frames coming
+/// or answers the probe; only a channel that sends nothing and answers nothing is dead.
 extension AcpmuxHub {
     /// A channel coming back (a redial after the app was in the background, a rebind) is ready
     /// within a few seconds; past this the request says offline.
     nonisolated static let defaultReadyGrace: Duration = .seconds(10)
-    /// A read the Mac has not answered in this long counts as stalled. A page is at most a few
-    /// hundred rows, answered in well under a second on a healthy channel, even over a relay.
+    /// A read whose channel sends nothing at all for this long (no reply, no notice, no part of
+    /// a large message) is asked whether the channel is alive (``answers(_:within:)``). Not a
+    /// bound on the read: a read keeps its own deadline while its channel delivers.
     nonisolated static let defaultStallAfter: Duration = .seconds(6)
 
     /// Reads that change nothing on the Mac: safe to ask again on a fresh channel.
     nonisolated static let steadyMethods: Set<String> = [
         "_acpmux/sessions", "_acpmux/watch", "_acpmux/harnesses", "_acpmux/info",
-        "_acpmux/events", "_acpmux/models", "_acpmux/attachment",
+        "_acpmux/events", "_acpmux/models", "_acpmux/attachment", "_acpmux/status",
     ]
 
-    /// Failures of the channel or link itself (not the Mac's answer): worth a fresh channel.
+    /// The Mac's refusals of a channel that a fresh one answers: its credential, which the Mac app
+    /// replaced with a newer one (``AgentStartCopy/replacedReason``; the next channel carries the
+    /// new one), and its Full access, which the person changed since it connected
+    /// (``AgentStartCopy/accessChangedReason``; the next channel is served by the setting now).
+    nonisolated static let channelRefusals: Set<String> = [AgentStartCopy.replacedReason, AgentStartCopy.accessChangedReason]
+
+    /// Failures of the channel or link itself (not the Mac's answer): worth a fresh channel. So
+    /// are the Mac's ``channelRefusals``. A daemon take-over (``AcpmuxConnection/restartingCode``)
+    /// is one: the next daemon answers the read again on the next channel (RFD 0082 path 5).
     nonisolated static func isChannelFailure(_ error: any Error) -> Bool {
+        if let refused = error as? AcpmuxConnection.RPCError { return channelRefusals.contains(refused.reason ?? "") }
         guard let error = error as? LinkError else { return false }
-        return ["timeout", "closed", "offline", "reply_timeout", "write_timeout", "eof"].contains(error.code)
+        return ["timeout", "closed", "offline", "reply_timeout", "write_timeout", "eof", AcpmuxConnection.restartingCode]
+            .contains(error.code)
+    }
+
+    /// An older Mac's `device.revoked`: one whose acpmux does not name `device.replaced` among its
+    /// reasons (``reasons``, `initialize` `_meta.acpmux.reasons`) said `device.revoked` for a
+    /// credential its Mac app replaced too, which a fresh channel answers. Its first one is taken
+    /// for a refused channel (a read is asked again, a prompt held, on a fresh channel); refused
+    /// again there, or the fresh channel refused, it is the removal. A Mac that names its reasons
+    /// says `device.revoked` only for a phone the person removed: the removal at once.
+    func mayBeRefusedChannel(_ error: any Error) -> Bool {
+        (error as? AcpmuxConnection.RPCError)?.reason == AgentStartCopy.removedReason
+            && !reasons.contains(AgentStartCopy.replacedReason)
+    }
+
+    /// After a prompt's failure: a channel the Mac refused (``channelRefusals``, or an older Mac's
+    /// first `device.revoked`: ``mayBeRefusedChannel(_:)``), which may stay open until the Mac
+    /// closes it, is replaced now, so the prompt held for the next channel goes.
+    func recoverRefused(_ channel: AcpmuxConnection, _ error: any Error) async {
+        guard let refused = error as? AcpmuxConnection.RPCError,
+              Self.isChannelFailure(refused) || mayBeRefusedChannel(refused) else { return }
+        await recover(from: channel, why: refused.reason ?? "refused", method: "session/prompt")
     }
 
     /// The current channel, or the next one if it is coming back (bounded by ``readyGrace``).
@@ -58,7 +100,8 @@ extension AcpmuxHub {
 
     /// `body` on the current channel; for a read in ``steadyMethods``, recovered and retried once.
     /// `stallWatch`: a read unanswered past ``stallAfter`` recovers the channel (its own reply then
-    /// fails as closed, and it is asked again on the new channel).
+    /// fails as closed, and it is asked again on the new channel). An older Mac's `device.revoked`
+    /// is retried so once too (``mayBeRefusedChannel(_:)``); its second is the read's answer.
     func steady<T: Sendable>(_ method: String, stallWatch: Bool,
                              _ body: @MainActor (AcpmuxConnection) async throws -> T) async throws -> T {
         guard steadyReads else {
@@ -69,29 +112,24 @@ extension AcpmuxHub {
         guard Self.steadyMethods.contains(method) else { return try await body(first) }
         let watch: Task<Void, Never>? = stallWatch && onStall != nil ? Task { @MainActor [weak self] in
             guard let self else { return }
-            // Stalled means silent: a whole ``stallAfter`` with no frame heard on this channel. A
-            // channel still delivering (other chats' pages, list deltas, the Mac's answer for a
-            // chat it took seconds to look up) is slow, not dead, and replacing it restarted every
-            // chat's load: the phone stayed on blanks while chat kept arriving at 18 to 60 KB/s
-            // (2026-11-30). The read's own deadline still bounds a reply that never comes.
-            var heard = await first.framesHeard
-            while true {
-                try? await self.steadyClock.sleep(for: self.stallAfter)
-                guard !Task.isCancelled else { return }
-                let now = await first.framesHeard
-                if now == heard { break }
-                heard = now
-            }
+            guard await Self.goesQuiet(first, for: self.stallAfter, clock: self.steadyClock) else { return }
             await self.recover(from: first, why: "stalled", method: method)
         } : nil
         defer { watch?.cancel() }
         do {
             return try await body(first)
-        } catch where Self.isChannelFailure(error) && !Task.isCancelled {
-            await recover(from: first, why: (error as? LinkError)?.code ?? "other", method: method)
+        } catch where (Self.isChannelFailure(error) || mayBeRefusedChannel(error)) && !Task.isCancelled {
+            // A read that ran out its own deadline is probed like a stalled one (`recover`): a
+            // channel that still answers keeps it, and the read fails alone.
+            let why = (error as? LinkError)?.code ?? (error as? AcpmuxConnection.RPCError)?.reason ?? "other"
+            await recover(from: first, why: why, method: method)
             // Not replaced (its link is down and comes back on its own, or nothing recovers this
             // hub): asking the same channel again would only wait again.
             if connection === first { throw error }
+            // An older Mac refused the fresh channel itself with `device.revoked`: the removal.
+            if mayBeRefusedChannel(error), let refused = refusedBind, refused.reason == AgentStartCopy.removedReason {
+                throw refused
+            }
             let next = try await liveConnection()
             let answer = try await body(next)
             ConnectivityTelemetry.shared.record(.hub, "read_recovered", outcome: .success,
@@ -111,31 +149,25 @@ extension AcpmuxHub {
         // (nothing else rebinds then; a link that is down makes `onStall` a no-op and its own
         // reconnect binds the next channel).
         guard connection === stale || connection == nil, let onStall else { return }
-        // A write still going out (a prompt with a large attachment on a slow link) holds the
-        // channel: the read and any probe queue behind its bytes, so neither can be answered yet.
-        // Rebinding then would cut the write off and lose the prompt; the write's own deadline
-        // (``AcpmuxConnection/writeBound(bytes:base:)``) bounds a link that really stopped.
-        if why == "stalled" || why == "timeout", await stale.isSending {
-            log.info("acpmux read \(method, privacy: .public) queued behind a write still being sent: not recovering")
+        // A channel that is still open and has not answered ("stalled", "timeout") is asked a
+        // cheap read first, whatever is in flight on it: answered (or anything else heard
+        // meanwhile), it is alive and only slow, and the read keeps its own deadline; replacing it
+        // would cut off the prompts and pages it is still working on and ask for them again on the
+        // same path. Unanswered and silent, it is dead, and it is recovered. A closed channel has
+        // nothing left to lose.
+        if why == "stalled" || why == "timeout", await probe(stale) {
+            log.info("acpmux read \(method, privacy: .public) slow on a live channel: not recovering")
             return
         }
-        // A read that is only slow behind a prompt or mutation on a healthy channel is left to its
-        // own deadline: replacing the channel would cut that work off. The channel is asked a
-        // cheap read first: answered, it is alive (busy, not stalled); unanswered, it is dead and
-        // its write is lost with it, so it is recovered. A closed channel has nothing left to lose.
-        // "stalled" and "timeout" are both a channel that is still open and has not answered.
-        if why == "stalled" || why == "timeout", await stale.hasWritesInFlight, await Self.answers(stale, within: stallAfter) {
-            log.info("acpmux read \(method, privacy: .public) slow behind a write on a live channel: not recovering")
-            return
-        }
-        // Asked again: another read may have started a recovery while this one waited above.
+        // Asked again after the probe: another read may have recovered (or be recovering) the
+        // channel while this one waited, and a channel already replaced must never be replaced
+        // again (its new channel carries the retried reads). A watch cancelled meanwhile (its read
+        // was answered) recovers nothing.
         if let recovering {
             await recovering.value
             return
         }
-        // A recovery that started and finished during the probe already replaced `stale`: a second
-        // one would rebind a channel that is healthy.
-        guard connection === stale || connection == nil else { return }
+        guard connection === stale || connection == nil, !Task.isCancelled else { return }
         log.info("acpmux channel \(why, privacy: .public) on \(method, privacy: .public): recovering")
         ConnectivityTelemetry.shared.record(.hub, "channel_recover", outcome: .failure,
                                             fields: ["why": .text(why), "method": .text(method)])
@@ -145,70 +177,37 @@ extension AcpmuxHub {
         if recovering == task { recovering = nil }
     }
 
-    // MARK: One chat the Mac cannot resolve
-
-    /// A chat the Mac could not resolve, and until when it is not asked for again.
-    struct UnreachableChat: Equatable {
-        var until: ContinuousClock.Instant
-        var failures: Int
+    /// ``answers(_:within:)`` for `stale`, one probe shared by every read that stalled on it.
+    private func probe(_ stale: AcpmuxConnection) async -> Bool {
+        if let probing, probing.channel == ObjectIdentifier(stale) { return await probing.task.value }
+        let task = Task { @MainActor [stallAfter] in await Self.answers(stale, within: stallAfter) }
+        probing = (ObjectIdentifier(stale), task)
+        let alive = await task.value
+        if let probing, probing.task == task { self.probing = nil }
+        return alive
     }
 
-    /// The Mac's reasons for a chat it could not resolve (cmux-mobile-host `unresolved_reply`):
-    /// its machine's link is down, the lookup timed out, or the message named no one session.
-    nonisolated static let unresolvedReasons: Set<String> = [
-        "session_unreachable", "session_lookup_timed_out", "session_unresolved",
-    ]
-
-    /// `error` when it says the Mac could not resolve the chat a request named (an older Mac
-    /// says so only in its message): that chat alone is unavailable, the channel is fine.
-    nonisolated static func unresolvable(_ error: any Error) -> AcpmuxConnection.RPCError? {
-        guard let error = error as? AcpmuxConnection.RPCError, error.code == -32602 else { return nil }
-        if let reason = error.reason { return unresolvedReasons.contains(reason) ? error : nil }
-        return error.message == "Session exposure could not be resolved" ? error : nil
-    }
-
-    /// How long a chat the Mac could not resolve waits before it is asked again: 5 s doubling to
-    /// 5 min, and never sooner than the Mac's own `retryAfterMs`.
-    nonisolated static func unreachableBackoff(failures: Int, retryAfterMs: Int?) -> Duration {
-        let ours = Duration.seconds(min(300, 5 << min(max(failures - 1, 0), 6)))
-        let theirs = Duration.milliseconds(max(retryAfterMs ?? 0, 0))
-        return max(ours, theirs)
-    }
-
-    /// The chat's notice: why it is not loading, in the chat itself.
-    nonisolated static func unreachableCopy(_ error: AcpmuxConnection.RPCError) -> String {
-        error.reason == "session_unreachable"
-            ? "This chat's machine isn't connected right now. It loads when that machine is back."
-            : "Your Mac couldn't find this chat just now. It loads on its own once your Mac finds it."
-    }
-
-    /// The Mac could not resolve `sessionID`: it is not asked for again until its backoff ends.
-    /// Returns that wait.
-    @discardableResult
-    func noteUnreachable(_ sessionID: String, _ error: AcpmuxConnection.RPCError) -> Duration {
-        let failures = (unreachableChats[sessionID]?.failures ?? 0) + 1
-        let wait = Self.unreachableBackoff(failures: failures, retryAfterMs: error.retryAfterMs)
-        unreachableChats[sessionID] = UnreachableChat(until: .now + wait, failures: failures)
-        log.info("acpmux chat \(sessionID, privacy: .public) unresolvable (\(error.reason ?? "no reason", privacy: .public)): next ask in \(wait, privacy: .public)")
-        ConnectivityTelemetry.shared.record(.hub, "chat_unreachable", outcome: .failure,
-                                            fields: ["reason": .text(error.reason ?? ""), "failures": .number(Double(failures))])
-        return wait
-    }
-
-    /// How long `sessionID` still waits before it is asked for again; nil: ask now.
-    func unreachableLeft(_ sessionID: String) -> Duration? {
-        guard let entry = unreachableChats[sessionID] else { return nil }
-        let left = ContinuousClock.now.duration(to: entry.until)
-        return left > .zero ? left : nil
-    }
-
-    /// `sessionID` answered: its backoff ends.
-    func noteReachable(_ sessionID: String) {
-        if unreachableChats[sessionID] != nil { unreachableChats[sessionID] = nil }
-    }
-
-    /// Whether `channel` still answers: a cheap idempotent read (the harness list), bounded.
+    /// Whether `channel` still answers: a cheap idempotent read (the harness list), bounded, or
+    /// another reply the Mac sent on it meanwhile (the probe's own answer may wait behind the
+    /// replies queued before it on a loaded Mac or a slow path). Notifications do not count.
     static func answers(_ channel: AcpmuxConnection, within bound: Duration) async -> Bool {
-        (try? await channel.request("_acpmux/harnesses", .object([:]), timeout: bound)) != nil
+        let heard = await channel.replyProgress
+        if (try? await channel.request("_acpmux/harnesses", .object([:]), timeout: bound)) != nil { return true }
+        return await channel.replyProgress != heard
+    }
+
+    /// Waits until `channel` answers nothing for a whole `quiet` (true: stalled), or the waiting
+    /// task is cancelled (false: the read was answered). Each window in which a reply or a part of
+    /// one came starts the wait again, so a read queued behind long pages or the parts of a large
+    /// reply is never taken for a dead channel; notifications alone do not keep it alive.
+    static func goesQuiet(_ channel: AcpmuxConnection, for quiet: Duration, clock: any Clock<Duration>) async -> Bool {
+        var heard = await channel.replyProgress
+        while true {
+            do { try await clock.sleep(for: quiet) } catch { return false }
+            guard !Task.isCancelled else { return false }
+            let now = await channel.replyProgress
+            if now == heard { return true }
+            heard = now
+        }
     }
 }

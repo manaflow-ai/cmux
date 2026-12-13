@@ -1,0 +1,1 @@
+- 2026-12-10 (lane/sidebar-missing-app-section, ask-35c5f4932c): Sidebar-Look: no visual change. Commits 275f6c52474 and 912ad0f7619 keep a missing app section from drawing a stale mount and give its existing failure card clearer copy; they do not change the sidebar's appearance.

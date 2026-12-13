@@ -96,6 +96,9 @@ fn scope_text(args: &[String]) -> Option<String> {
         ["settings" | "config", ..] => return Some(format!("{}\n", messages.settings_usage)),
         ["live", ..] => return Some(format!("{}\n", messages.live.usage)),
         ["nightly", ..] => return Some(format!("{}\n", messages.nightly.usage)),
+        ["app", "perf", "compare" | "ab" | "sim", ..] => {
+            return Some(format!("{}\n", messages.perf.usage));
+        }
         ["app", "try", ..] => return Some(format!("{}\n", messages.app_try.usage)),
         ["app", "versions" | "use", ..] => return Some(format!("{}\n", messages.nightly.usage)),
         ["app", "web-pieces", ..] => {
@@ -160,6 +163,8 @@ usage: cmux app ping | identify | capabilities
        cmux app try <PR|branch|sha> [--dry-run] | undo | status  (another commit's cmux in this app, live when it can)
        cmux app versions [--limit N]            (the recent builds: * this one, kept, pulled)
        cmux app use previous|next|latest|<build>  (go back or forward to that build, every session kept)
+       cmux app try ours/<branch> [--dry-run]   (our own branch's Release app, beside your cmux)
+       cmux app try <PR|branch|sha> --beside    (a second copy with its own bundle id and data; default for a branch, --in-place opts out)
        cmux app try <share link> [--dry-run]    (a build someone shared, beside your cmux)
        cmux app share [--app APP] [--bundle] [--dry-run]  (the build you run, as one `cmux app try` line: a SHA when it can)
        cmux app join-line [--mint] [--name <name>] [--no-open]  (Add Device's join line)

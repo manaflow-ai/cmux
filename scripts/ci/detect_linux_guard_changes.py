@@ -8,7 +8,8 @@ import json
 from pathlib import Path
 import sys
 
-from workflow_guard_groups import (
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
+from workflow_guard_groups import (  # noqa: E402
     GROUPS, GUARD_WORKFLOW, PATH_OWNERS, ROUTING_POLICY_PATHS,
     GuardWorkflowError, groups_for_path, route_direct_paths,
 )
@@ -190,6 +191,8 @@ RELEASE_NOTARY_INPUTS = (
     "Native/OptChat/optchat-chief/inspector/index.html",
     # Inputs other groups own that release-notary tests also read.
     "scripts/cmux-next/media/path_map.py",
+    "scripts/cmux-next/publish-language-packs.sh",
+    "scripts/cmux-next/publish_language_packs.py",
     "skills/cmux-cloud-vm/references/commands.md",
     "tests/test_ci_owned_spm_scratch.py",
     "tests/test_ci_self_hosted_guard.sh",

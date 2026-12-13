@@ -4,7 +4,7 @@
 # Attempt 1 takes the owned side label (CI_PR_POOL_OWNED), a re-run vars.MACOS_RUNNER_26 or Blacksmith macOS;
 # only a fork's run uses GitHub's macos-26 (tests/test_ci_no_github_hosted_macos.py, test_ci_paid_queue_pin.py). Build the app, boot an iPhone simulator, launch it and drive the chat
 # composer keyboard (ComposerKeyboardPinUITests, both the Chief and the terminal composer) and the terminal
-# keyboard (TerminalKeyboardNoResizeUITests: vim and a mock Claude Code screen, keyboard up and down five
+# keyboard (TerminalKeyboardTUIResizeUITests: vim, htop, Claude Code screens and a shell, keyboard up and down five
 # times) through XCUITest. Every XCTAttachment screenshot, a screen recording and the result bundle's test
 # results are uploaded as the `ios-sim-screenshots` artifact. Same harness as ios-launch-tti-hosted.yml:
 # scripts/ci/cmux-next-ios-sim.sh test ui=SUITE,SUITE video.
@@ -52,13 +52,21 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event_name == 'push' && format('-push-{0}', github.run_id) || '' }}
   # A tip push's run is its own group: the next push (whose loop the window skips) must not cancel it.
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ios-sim-screenshot-loop
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # The first push of each 30-minute window runs the loop; the window's other pushes skip it, no runner taken.
   coalesce:
     if: ${{ github.event_name == 'push' && github.repository_owner == 'manaflow-ai' }}
@@ -73,7 +81,7 @@ jobs:
 
   loop:
     name: composer + terminal keyboard screenshots
-    needs: [coalesce]
+    needs: [ci-infra-overlay, coalesce]
     # Heavy-at-land rule (scripts/ci/head_tier.py, CI_HEAVY_AT_LAND, on unless 0; Leo, 2026-11-26: "de facto, im
     # asking for 99% fewer minutes of ci time, period."): on a pull request this runs only on the `labeled` event that
     # adds ready-to-land or full-ci, at that head; land-judge pulses ready-to-land at the head it lands. On 11-28
@@ -81,15 +89,15 @@ jobs:
     # A push: its window's run (coalesce). A dispatch: always. A pull request: only with CI_IOS_SIM_LOOP_PER_PR=1, then
     # the heavy-at-land rule as before.
     if: ${{ !cancelled() && ((github.event_name == 'push' && needs.coalesce.result == 'success' && needs.coalesce.outputs.run != 'false') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && vars.CI_IOS_SIM_LOOP_PER_PR == '1' && ((github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) || ((vars.CI_HEAVY_AT_LAND || '1') == '0' && github.event.action != 'labeled')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    # Runner slot (RFD 0030, Leo 2026-11-29: "WHY THE FUCK ARE SINGLE FUCKING LABEL SINGLE FUCKING RUNNERS TAKING OVER
-    # ENTIRE FUCKING MACHINES"): with CI_IOS_SIM_LOOP_SLOT set to a slot label (cmuxterm-hq
+    # Runner slot (RFD 0030, Leo 2026-11-29: "Why are single label single runners taking over
+    # ENTIRE MACHINES"): with CI_IOS_SIM_LOOP_SLOT set to a slot label (cmuxterm-hq
     # build-fleet/runner-slots, installed --target-os macos --job-cpu 6), the job's GitHub runner is a slot on a
     # Linux controller host and its steps run on a Mac the controller grants, booked at 6 cores in that Mac's
     # ledger beside its other steps; no Mac holds a runner for it. The slot needs a job container to route steps
     # (the image is never pulled: the granted Mac is the container). Unset: the labels below, as before. A fork's
     # pull request never takes a slot.
-    container: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && vars.CI_IOS_SIM_LOOP_SLOT != '' && 'ubuntu:24.04' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_IOS_SIM_LOOP_SLOT || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && (vars.CI_LIGHT_LANE_RUNNER || (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)) || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}
+    container: ${{ '' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && (vars.CI_LIGHT_LANE_RUNNER || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     continue-on-error: true
     # The hosted simulator build and both UI suites can exceed an hour. Keep the
     # fire-and-forget run alive long enough to produce its screenshots instead of
@@ -108,6 +116,12 @@ jobs:
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Drive the composer and terminal keyboard (XCUITest)
         id: run
         continue-on-error: true
@@ -116,7 +130,7 @@ jobs:
         run: |
           set -uo pipefail
           bash scripts/ci/cmux-next-ios-sim.sh test \
-            ui=ComposerKeyboardPinUITests,TerminalKeyboardNoResizeUITests video
+            ui=ComposerKeyboardPinUITests,TerminalKeyboardTUIResizeUITests video
           rc=$?
           echo "status=$rc" >> "$GITHUB_OUTPUT"
           exit "$rc"

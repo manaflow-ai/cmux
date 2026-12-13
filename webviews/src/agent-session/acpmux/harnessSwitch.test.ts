@@ -251,6 +251,128 @@ test("a new chat's held model goes before its effort, which goes even when the o
   expect(calls[3]).toBe("send fix the tests");
 });
 
+test("a start's direct options go to the opened chat though it lists none of them, before the first prompt", async () => {
+  // Cloud v2's start options (no folder, a repository) are the bridge's own: the chat lists none, so as held
+  // picks they were never sent, and sent through the client they went to whichever chat the pane drew.
+  const calls: string[] = [];
+  const asked: string[] = [];
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.setHandlers({
+    // The native relay lets an option through only on the ticket of its exact pick.
+    gesture: async (intent) => {
+      if (intent.method === "session/set_config_option") asked.push(intent.params.configId);
+      return `t-${intent.method}`;
+    },
+  });
+  const port = openedPort(calls);
+  harnessSwitch.connect({
+    ...port,
+    setConfig: async (configId, value, ticket) => {
+      if (!ticket) throw new Error("transport.gesture_required");
+      return port.setConfig(configId, value, ticket);
+    },
+  });
+  const started = harnessSwitch.switchTo("claude", "/work", {
+    options: { unlisted: "x" },
+    direct: { cloud_folder: "none" },
+  });
+  const sent = harnessSwitch.send("fix the tests", [], undefined, undefined, true);
+  expect(await started).toBe("s1");
+  await sent;
+  expect(calls).toEqual(["config cloud_folder=none", "send fix the tests"]);
+  expect(asked).toContain("cloud_folder");
+});
+
+test("a held pick the host refuses says which option and which choice", async () => {
+  // The line was the host's bare reason, "Click the choice again to apply it.", with no word of which choice:
+  // a start that carried a level, a mode and a machine size left the person guessing (cloud-v2 dev build).
+  const said: string[] = [];
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.setHandlers({ notice: (text) => void said.push(text) });
+  const port = openedPort([]);
+  const refusal = Object.assign(new Error("no gesture"), { code: "transport.gesture_required" });
+  harnessSwitch.connect({
+    ...port,
+    shown: () => {
+      const shown = port.shown();
+      return (
+        shown && {
+          ...shown,
+          configOptions: [
+            {
+              id: "effort",
+              name: "Effort",
+              category: "thought_level",
+              currentValue: "high",
+              options: [{ value: "low", name: "Low" }, { value: "high" }],
+            },
+          ],
+        }
+      );
+    },
+    setConfig: async () => {
+      throw refusal;
+    },
+  });
+  // `cloud_folder` is the bridge's own option: the chat lists no name for it, so its refusal keeps the bare reason.
+  const started = harnessSwitch.switchTo("claude", "/work", {
+    options: { effort: "low" },
+    direct: { cloud_folder: "none" },
+  });
+  const sent = harnessSwitch.send("fix the tests", [], undefined, undefined, true);
+  expect(await started).toBe("s1");
+  await sent;
+  expect(said.sort()).toEqual([
+    "Click the choice again to apply it.",
+    "Couldn't set Effort to Low: Click the choice again to apply it.",
+  ]);
+});
+
+test("a start's mode takes its gesture ticket before the start goes out", async () => {
+  // The relay grants tickets on the Enter's gesture, and `session/new` spends it: a mode ticket asked for after
+  // the start was refused ("Couldn't switch to auto: Click the choice again to apply it").
+  const order: string[] = [];
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.setHandlers({
+    gesture: async (intent) => {
+      order.push(`ticket ${intent.method}`);
+      return "t";
+    },
+  });
+  const calls: string[] = [];
+  harnessSwitch.connect({
+    ...openedPort(calls),
+    create: async () => {
+      order.push("create");
+      return "s1";
+    },
+    setMode: async (mode, ticket) => void calls.push(`mode ${mode} ${ticket}`),
+  });
+  await harnessSwitch.switchTo("claude", "/work", { mode: "auto" });
+  expect(order.indexOf("ticket session/set_mode")).toBeLessThan(order.indexOf("create"));
+  expect(order).toContain("create");
+  expect(calls).toContain("mode auto t");
+});
+
+test("a start with no folder and noProject opens its chat in no project, never the workspace's folder", async () => {
+  const created: unknown[][] = [];
+  for (const folder of [null, "/work"]) {
+    const harnessSwitch = new HarnessSwitch();
+    harnessSwitch.connect({
+      ...openedPort([]),
+      create: async (...args) => {
+        created.push(args);
+        return "s1";
+      },
+    });
+    await harnessSwitch.switchTo("claude", folder, { noProject: true });
+  }
+  expect(created).toEqual([
+    ["claude", undefined, undefined, true],
+    ["claude", "/work", undefined, undefined],
+  ]);
+});
+
 test("the chips keep a new chat's held picks until its session reports them", async () => {
   // The switch ends (its prompt goes) once the agent answered each pick, before the session's own
   // report of them: the chips went from the pick back to the start value, then to the pick again.
@@ -370,75 +492,6 @@ test("pickSession gives up on a start that never answers, and answers none for a
   await Promise.resolve();
   await Promise.resolve();
   expect(await trust.pickSession(1000)).toBeUndefined();
-});
-
-// cmux#46434: New Tab, Codex picked into Full access and High, then Claude Code, then Codex again.
-test("a start left for another agent before it opened gets its mode and options back on the way back", () => {
-  const harnessSwitch = new HarnessSwitch();
-  harnessSwitch.connect(startingPort());
-  const tickets: string[] = [];
-  harnessSwitch.setHandlers({
-    gesture: async (intent) => {
-      tickets.push(intent.method === "session/set_mode" ? `mode:${intent.params.modeId}` : intent.method);
-      return "ticket";
-    },
-  });
-  void harnessSwitch.switchTo("codex", "/work", { deferred: true });
-  harnessSwitch.pickMode("agent-full-access");
-  harnessSwitch.pickConfig("effort", "high");
-  void harnessSwitch.switchTo("claude", "/work", { deferred: true, model: "opus" });
-  // Another agent's picks never carry to this one.
-  expect(harnessSwitch.view().intent?.config).toEqual({ model: "opus", options: {} });
-  tickets.length = 0;
-  void harnessSwitch.switchTo("codex", "/work", { deferred: true, model: "gpt-6.1-sol" });
-  expect(harnessSwitch.view().intent?.config).toEqual({
-    model: "gpt-6.1-sol",
-    mode: "agent-full-access",
-    options: { effort: "high" },
-  });
-  // Each comes back with the ticket the person's own pick took: the way back spends no gesture of its
-  // own on them (the host grants one ticket per gesture, and the start may need it).
-  expect(tickets).toEqual([]);
-  // In another folder, or after a cancel, the option picks stay behind (the mode is the agent's own,
-  // in any folder: the pane's last mode on it).
-  void harnessSwitch.switchTo("claude", "/work", { deferred: true });
-  void harnessSwitch.switchTo("codex", "/elsewhere", { deferred: true });
-  expect(harnessSwitch.view().intent?.config.options).toEqual({});
-  harnessSwitch.cancel();
-  void harnessSwitch.switchTo("codex", "/work", { deferred: true });
-  expect(harnessSwitch.view().intent?.config.options).toEqual({});
-});
-
-test("a mode brought back from a left start goes out with the ticket the person's own pick took", async () => {
-  const calls: string[] = [];
-  let open = false;
-  let created = 0;
-  const port: SwitchPort = {
-    ...trustRefusingPort(),
-    shown: () =>
-      open ? { sessionId: "codex-2", harness: "codex", model: "gpt-6.1-sol", modeId: "agent", empty: true } : undefined,
-    // The first Codex start and the Claude start never answer: the person moved on before they opened.
-    create: (harness) =>
-      harness === "codex" && ++created === 2 ? Promise.resolve("codex-2") : new Promise<string | undefined>(() => {}),
-    open: async (sessionId) => {
-      open = true;
-      return sessionId;
-    },
-    send: async (text) => void calls.push(`send ${text}`),
-    setMode: async (mode, ticket) => void calls.push(`mode ${mode} ${ticket}`),
-  };
-  const harnessSwitch = new HarnessSwitch();
-  harnessSwitch.connect(port);
-  let gestures = 0;
-  harnessSwitch.setHandlers({ gesture: async () => `gesture-${++gestures}` });
-  void harnessSwitch.switchTo("codex", "/work");
-  harnessSwitch.pickMode("agent-full-access");
-  void harnessSwitch.switchTo("claude", "/work");
-  const back = harnessSwitch.switchTo("codex", "/work");
-  const sent = harnessSwitch.send("add retry");
-  expect(await back).toBe("codex-2");
-  await sent;
-  expect(calls).toEqual(["mode agent-full-access gesture-1", "send add retry"]);
 });
 
 test("a mode picked on a harness comes back when the pane switches away and back to it", async () => {

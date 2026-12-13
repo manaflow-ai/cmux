@@ -454,6 +454,23 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
+			<string>separate</string>
+			<key>pfm_description</key>
+			<string>Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs.</string>
+			<key>pfm_name</key>
+			<string>browser.addressBarLayout</string>
+			<key>pfm_range_list</key>
+			<array>
+				<string>separate</string>
+				<string>compact</string>
+			</array>
+			<key>pfm_title</key>
+			<string>Search Bar Layout</string>
+			<key>pfm_type</key>
+			<string>string</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
 			<string>aboveToolbar</string>
 			<key>pfm_description</key>
 			<string>Whether the tab bar sits above or below the address bar.</string>
@@ -633,7 +650,7 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
-			<string>Tabs in a list beside the panes. A tab bar's menu changes one workspace.</string>
+			<string>Tabs in a list beside the panes, in every workspace.</string>
 			<key>pfm_name</key>
 			<string>tabs.verticalTabs</string>
 			<key>pfm_title</key>
@@ -1426,6 +1443,39 @@
 			<key>pfm_default</key>
 			<true/>
 			<key>pfm_description</key>
+			<string>When an agent without resume support starts in a terminal, cmux asks once to turn it on.</string>
+			<key>pfm_name</key>
+			<string>sessions.askAgentResume</string>
+			<key>pfm_title</key>
+			<string>Offer Resume for Other Agents</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<array/>
+			<key>pfm_description</key>
+			<string>Agents cmux never asks about turning on resume, such as ["antigravity"]. Nested; see `cmux settings schema` for its shape.</string>
+			<key>pfm_name</key>
+			<string>sessions.agentResumeNeverAsk</string>
+			<key>pfm_subkeys</key>
+			<array>
+				<dict>
+					<key>pfm_name</key>
+					<string>Item</string>
+					<key>pfm_type</key>
+					<string>string</string>
+				</dict>
+			</array>
+			<key>pfm_title</key>
+			<string>Never Offer Resume For</string>
+			<key>pfm_type</key>
+			<string>array</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<true/>
+			<key>pfm_description</key>
 			<string>Off, cmux won't switch an agent into a mode that skips approvals.</string>
 			<key>pfm_name</key>
 			<string>sessions.allowFullAccess</string>
@@ -1516,6 +1566,18 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
+			<string>Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep.</string>
+			<key>pfm_name</key>
+			<string>phone.keepAwakeWhileConnected</string>
+			<key>pfm_title</key>
+			<string>Stay Awake While a Phone Is Connected</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<false/>
+			<key>pfm_description</key>
 			<string>Stores workspace names, colors and unread counts. No paths, titles or output.</string>
 			<key>pfm_name</key>
 			<string>phone.cloudReplica</string>
@@ -1585,36 +1647,7 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
-			<string>Each new workspace gets its own Cloud machine, and its chats run there.</string>
-			<key>pfm_name</key>
-			<string>cloud.newWorkspacesInCloud</string>
-			<key>pfm_title</key>
-			<string>Run New Workspaces in Cloud</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<string>inherit</string>
-			<key>pfm_description</key>
-			<string>Current Folder copies your git working copy to the new machine.</string>
-			<key>pfm_name</key>
-			<string>cloud.newWorkspaceFolder</string>
-			<key>pfm_range_list</key>
-			<array>
-				<string>inherit</string>
-				<string>empty</string>
-			</array>
-			<key>pfm_title</key>
-			<string>New Cloud Workspaces Start In</string>
-			<key>pfm_type</key>
-			<string>string</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<true/>
-			<key>pfm_description</key>
-			<string>Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.</string>
+			<string>Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine.</string>
 			<key>pfm_name</key>
 			<string>cloud.useMyGitHubLogin</string>
 			<key>pfm_title</key>
@@ -1624,13 +1657,20 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>auto</string>
+			<string>unset</string>
 			<key>pfm_description</key>
-			<string>The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine.</string>
+			<string>How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none.</string>
 			<key>pfm_name</key>
-			<string>cloud.defaultImage</string>
+			<string>cloud.githubAuthMode</string>
+			<key>pfm_range_list</key>
+			<array>
+				<string>unset</string>
+				<string>app</string>
+				<string>local</string>
+				<string>none</string>
+			</array>
 			<key>pfm_title</key>
-			<string>Default Image</string>
+			<string>Cloud GitHub Auth Mode</string>
 			<key>pfm_type</key>
 			<string>string</string>
 		</dict>
@@ -1654,66 +1694,6 @@
 			<string>Default Machine Size</string>
 			<key>pfm_type</key>
 			<string>string</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<true/>
-			<key>pfm_description</key>
-			<string>Agents, `cmux cloud` in a terminal and scripts create Cloud machines, move chats to Cloud and start sessions there with no card asking you first. Your plan's limits still apply. Only you can change this.</string>
-			<key>pfm_name</key>
-			<string>cloud.agentsStartWithoutAsking</string>
-			<key>pfm_title</key>
-			<string>Let Agents Use Cloud Without Asking</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<false/>
-			<key>pfm_description</key>
-			<string>Back to Before This Turn restores the machine in seconds. Keeps the newest few.</string>
-			<key>pfm_name</key>
-			<string>cloud.turnCheckpoints</string>
-			<key>pfm_title</key>
-			<string>Save a Checkpoint Before Each Cloud Chat Turn</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<true/>
-			<key>pfm_description</key>
-			<string>Sources shows Add Folder, and a folder an agent asks for joins its chat. Copies are read-only; secret files never go.</string>
-			<key>pfm_name</key>
-			<string>cloud.addFolderLive</string>
-			<key>pfm_title</key>
-			<string>Add Folders to Running Cloud Chats</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<false/>
-			<key>pfm_description</key>
-			<string>Auto runs a new chat on this Mac when it has room, else on a Cloud machine.</string>
-			<key>pfm_name</key>
-			<string>cloud.autoCloud</string>
-			<key>pfm_title</key>
-			<string>Auto Places Chats in Cloud</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<true/>
-			<key>pfm_description</key>
-			<string>Your CLAUDE.md, AGENTS.md, agents, commands, skills and Claude's memory notes follow you to Cloud machines. Never credentials or settings files. Agents' changes wait for you in Session Info; only you can change this. Off deletes your copy in the cloud and stops every push.</string>
-			<key>pfm_name</key>
-			<string>cloud.agentMemory.follow</string>
-			<key>pfm_title</key>
-			<string>Carry Your Agent Memory to Cloud Machines</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
 		</dict>
 		<dict>
 			<key>pfm_default</key>
@@ -2101,7 +2081,7 @@
 			<key>pfm_default</key>
 			<true/>
 			<key>pfm_description</key>
-			<string>The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once.</string>
+			<string>The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once.</string>
 			<key>pfm_name</key>
 			<string>mobile.allowIPhoneConnections</string>
 			<key>pfm_title</key>
@@ -2111,13 +2091,25 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<false/>
+			<true/>
 			<key>pfm_description</key>
 			<string>When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site.</string>
 			<key>pfm_name</key>
 			<string>mobile.siteDataHandoff</string>
 			<key>pfm_title</key>
 			<string>Share Cookies and Site Data on iPhone</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<true/>
+			<key>pfm_description</key>
+			<string>After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones.</string>
+			<key>pfm_name</key>
+			<string>mobile.phoneFolderAccess</string>
+			<key>pfm_title</key>
+			<string>Let iPhones Browse Folders</string>
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
@@ -2130,6 +2122,18 @@
 			<string>mobile.autoApprovePhones</string>
 			<key>pfm_title</key>
 			<string>Approve Phone Requests Automatically</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<true/>
+			<key>pfm_description</key>
+			<string>When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep.</string>
+			<key>pfm_name</key>
+			<string>mobile.startFromPhone</string>
+			<key>pfm_title</key>
+			<string>Let Your Phone Start cmux</string>
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
@@ -4913,16 +4917,9 @@
 			<string>appearance.chromeStyle</string>
 			<key>pfm_range_list</key>
 			<array>
-				<string>default</string>
-				<string>card</string>
-				<string>card-outlined</string>
 				<string>flat</string>
-				<string>flat-sidebar-line</string>
-				<string>bare</string>
-				<string>panes</string>
-				<string>two-tone</string>
-				<string>floating</string>
-				<string>blocks</string>
+				<string>shell</string>
+				<string>connected-tab-sheet</string>
 			</array>
 			<key>pfm_title</key>
 			<string>Window Style</string>
@@ -5864,6 +5861,18 @@
 			<string>boolean</string>
 		</dict>
 		<dict>
+			<key>pfm_default</key>
+			<true/>
+			<key>pfm_description</key>
+			<string>Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings &gt; Trackpad.</string>
+			<key>pfm_name</key>
+			<string>ui.haptics.dragReorder</string>
+			<key>pfm_title</key>
+			<string>Drag-to-Reorder Haptics</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
 			<key>pfm_name</key>
 			<string>appearance.surfaces.sidebar.color</string>
 			<key>pfm_title</key>
@@ -6727,6 +6736,18 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
+			<string>A floating window over the chat with a live picture of what the agent's turn changes.</string>
+			<key>pfm_name</key>
+			<string>agentPane.display.framesPreview</string>
+			<key>pfm_title</key>
+			<string>Floating Turn Preview</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<false/>
+			<key>pfm_description</key>
 			<string>A soft sound when a long turn ends, its checks pass or its pull request merges.</string>
 			<key>pfm_name</key>
 			<string>agentPane.display.finishSound</string>
@@ -7156,7 +7177,6 @@
 			<key>pfm_range_list</key>
 			<array>
 				<string>compact</string>
-				<string>full</string>
 				<string>off</string>
 			</array>
 			<key>pfm_title</key>
@@ -7246,18 +7266,6 @@
 			<string>Transcript Look Tokens</string>
 			<key>pfm_type</key>
 			<string>string</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<true/>
-			<key>pfm_description</key>
-			<string>After a chat with many corrections, shows a better first prompt.</string>
-			<key>pfm_name</key>
-			<string>agentPane.display.promptCoach</string>
-			<key>pfm_title</key>
-			<string>Prompt Coach</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
 		</dict>
 		<dict>
 			<key>pfm_default</key>
@@ -7629,24 +7637,6 @@
 			<string>Chat Render Pipeline</string>
 			<key>pfm_type</key>
 			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<string>bubbles</string>
-			<key>pfm_description</key>
-			<string>How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left.</string>
-			<key>pfm_name</key>
-			<string>agentPane.display.layout.messages</string>
-			<key>pfm_range_list</key>
-			<array>
-				<string>bubbles</string>
-				<string>flat</string>
-				<string>card</string>
-			</array>
-			<key>pfm_title</key>
-			<string>Message Layout</string>
-			<key>pfm_type</key>
-			<string>string</string>
 		</dict>
 		<dict>
 			<key>pfm_default</key>
@@ -8855,7 +8845,7 @@
 			<key>pfm_default</key>
 			<string>app</string>
 			<key>pfm_description</key>
-			<string>What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out.</string>
+			<string>What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out.</string>
 			<key>pfm_name</key>
 			<string>sidebar.profileMenu.style</string>
 			<key>pfm_range_list</key>
@@ -8940,13 +8930,14 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>leftRail</string>
+			<string>glass</string>
 			<key>pfm_description</key>
 			<string>How a workspace's color shows in the sidebar.</string>
 			<key>pfm_name</key>
 			<string>workspaceColors.indicatorStyle</string>
 			<key>pfm_range_list</key>
 			<array>
+				<string>glass</string>
 				<string>dot</string>
 				<string>leftRail</string>
 				<string>fill</string>
@@ -10685,6 +10676,27 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
+			<array/>
+			<key>pfm_description</key>
+			<string>Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again.</string>
+			<key>pfm_name</key>
+			<string>browser.learnedWebKitSites</string>
+			<key>pfm_subkeys</key>
+			<array>
+				<dict>
+					<key>pfm_name</key>
+					<string>Item</string>
+					<key>pfm_type</key>
+					<string>string</string>
+				</dict>
+			</array>
+			<key>pfm_title</key>
+			<string>Sites Moved to WebKit</string>
+			<key>pfm_type</key>
+			<string>array</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
 			<string></string>
 			<key>pfm_description</key>
 			<string>An address such as https://example.com. Empty opens a blank page.</string>
@@ -11160,7 +11172,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>linkPlacement</string>
+			<string>backgroundTab</string>
 			<key>pfm_description</key>
 			<string>In Chromium tabs, Download keeps Chrome's default.</string>
 			<key>pfm_name</key>
@@ -11525,7 +11537,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<true/>
+			<false/>
 			<key>pfm_description</key>
 			<string>Feed notices show among the Chief's messages. The Chief does not read them.</string>
 			<key>pfm_name</key>
@@ -11610,48 +11622,6 @@
 			<string>Channels</string>
 			<key>pfm_type</key>
 			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<false/>
-			<key>pfm_description</key>
-			<string>A small Chief over every app shows agent events. ⌃⌥⌘C opens its reply box.</string>
-			<key>pfm_name</key>
-			<string>home.chiefPetEnabled</string>
-			<key>pfm_title</key>
-			<string>Show Chief Pet</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<string>orb</string>
-			<key>pfm_name</key>
-			<string>home.chiefPetMascot</string>
-			<key>pfm_range_list</key>
-			<array>
-				<string>fox</string>
-				<string>machine</string>
-				<string>machine-cyan</string>
-				<string>machine-blue</string>
-				<string>moon</string>
-				<string>moon-blue</string>
-				<string>mochi</string>
-				<string>captain</string>
-				<string>sprout</string>
-				<string>bolt</string>
-				<string>fox-arctic</string>
-				<string>machine-violet</string>
-				<string>machine-gold</string>
-				<string>moon-rose</string>
-				<string>orb</string>
-				<string>orb-spark</string>
-				<string>orb-hood</string>
-			</array>
-			<key>pfm_title</key>
-			<string>Character</string>
-			<key>pfm_type</key>
-			<string>string</string>
 		</dict>
 		<dict>
 			<key>pfm_default</key>
@@ -12810,6 +12780,18 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
+			<string>Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud.</string>
+			<key>pfm_name</key>
+			<string>labs.autoCloud</string>
+			<key>pfm_title</key>
+			<string>AutoCloud</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<false/>
+			<key>pfm_description</key>
 			<string>Show your team's compute allotment and each member's use in Settings &gt; Cloud.</string>
 			<key>pfm_name</key>
 			<string>labs.teamCompute</string>
@@ -12818,18 +12800,7 @@
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<false/>
-			<key>pfm_description</key>
-			<string>Shows your machines in the sidebar with Add Host and per-host terminal actions.</string>
-			<key>pfm_name</key>
-			<string>labs.hostsSidebar</string>
-			<key>pfm_title</key>
-			<string>Hosts Sidebar</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
+
 		<dict>
 			<key>pfm_default</key>
 			<false/>
@@ -12842,6 +12813,7 @@
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
+
 		<dict>
 			<key>pfm_default</key>
 			<false/>
@@ -13629,7 +13601,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>strip</string>
+			<string>inline</string>
 			<key>pfm_description</key>
 			<string>How pictures and files show in the composer and in sent messages.</string>
 			<key>pfm_name</key>
@@ -13987,6 +13959,18 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
+			<true/>
+			<key>pfm_description</key>
+			<string>Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name.</string>
+			<key>pfm_name</key>
+			<string>agents.desktopSessions.enabled</string>
+			<key>pfm_title</key>
+			<string>Show Desktop App Chats</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
 			<string></string>
 			<key>pfm_description</key>
 			<string>A model id such as claude-opus-5-5. Empty starts on the last model you picked.</string>
@@ -14305,6 +14289,18 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
+			<string>Adds Point at Element… to right-click menus.</string>
+			<key>pfm_name</key>
+			<string>developerTools.pointAtElement</string>
+			<key>pfm_title</key>
+			<string>Point at Element in Menus</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<false/>
+			<key>pfm_description</key>
 			<string>Shows "Debug: …" commands in the Command Palette.</string>
 			<key>pfm_name</key>
 			<string>app.internalDeveloperMode</string>
@@ -14353,7 +14349,7 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
-			<string>Mac Screen tabs connect only through the relay, to test it.</string>
+			<string>Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only.</string>
 			<key>pfm_name</key>
 			<string>macScreen.debug.relayOnly</string>
 			<key>pfm_title</key>
@@ -14509,7 +14505,7 @@
 			<key>pfm_default</key>
 			<string></string>
 			<key>pfm_description</key>
-			<string>The device hub for Mac Screen sharing. Empty uses the built-in one.</string>
+			<string>The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only.</string>
 			<key>pfm_name</key>
 			<string>deviceHub.url</string>
 			<key>pfm_title</key>

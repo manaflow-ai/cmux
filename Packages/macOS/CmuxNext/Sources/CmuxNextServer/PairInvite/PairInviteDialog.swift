@@ -33,6 +33,7 @@ public final class PairInviteDialog {
         panel.personOnlyClick = click
         panel.onPersonPress = { [weak self] id in self?.personPressed(id) }
         panel.takesKeyboardOnShow = true
+        panel.isMovableByPerson = true
         panel.onHide = { [weak self] in self?.hidden() }
         model.onChange = { [weak self] in self?.draw() }
     }

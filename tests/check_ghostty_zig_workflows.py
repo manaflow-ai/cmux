@@ -281,6 +281,11 @@ INIT_SUBMODULE_PATHS = {
     "scripts/ci/init-submodule.sh",
     "./scripts/ci/init-submodule.sh",
 }
+# Scripts that check out the build ref with every submodule initialized (`git submodule update --init --recursive`,
+# naming no path), as actions/checkout's `submodules: recursive` does: nightly.yml's warm nightly-next checkout, which
+# its self-hosted jobs run from the workflow commit's tooling (`bash .publish-tooling/scripts/ci/...`).
+# nightly-next-prebuild (#66768) has no other checkout of the build ref.
+ALL_SUBMODULES_INIT_SCRIPTS = ("scripts/ci/nightly-steps/warm-checkout.sh",)
 
 
 GIT_GLOBAL_OPTIONS_WITH_VALUES = frozenset({"-C", "-c"})
@@ -298,6 +303,10 @@ def _is_ghostty_init(words: list[str]) -> bool:
         and script_words[1] in GHOSTTY_SUBMODULES
     ):
         return True
+    if len(script_words) == 1:
+        script = script_words[0].removeprefix("./")
+        if any(script == name or script.endswith(f"/{name}") for name in ALL_SUBMODULES_INIT_SCRIPTS):
+            return True
     if not words or _command_name(words[0]) != "git":
         return False
     # `git -C DIR submodule update ...` (auto-journey.yml inits a worktree's submodules this way):
@@ -482,7 +491,7 @@ def _line_init_events(script: str, step_line: int) -> list[RunEvent]:
 def _run_events(
     script: str, step_line: int, *, failure_propagates: bool = True,
 ) -> tuple[list[RunEvent], str | None]:
-    if not any(name in script for name in CONSUMER_NAMES) and (
+    if not any(name in script for name in (*CONSUMER_NAMES, *ALL_SUBMODULES_INIT_SCRIPTS)) and (
         (GIT_SUBMODULE.search(script) is None and INIT_SUBMODULE_SCRIPT not in script)
         or "ghostty" not in script
     ):

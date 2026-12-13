@@ -2,23 +2,38 @@ import AppKit
 import CmuxEgress
 import CmuxNextWakeups
 public import Foundation
+import ImageIO
 public import Observation
+import UniformTypeIdentifiers
 
 /// Profile pictures by URL: an HTTPS picture fetched once (tried again on a backoff, about 5 s,
 /// 25 s and 2 min, when the fetch fails, so a launch before the network is up does not leave the
 /// initials for the app's lifetime), or a `data:image/...;base64,` URL, the form Stack Auth stores an uploaded picture
-/// in, decoded in place. Observable, so the profile control swaps the initials for the picture
-/// when it arrives (Leo 2026-10-20: the footer showed "L" for a signed-in account).
+/// in, decoded in place. Observable, so the profile control and Settings > Accounts swap the initials
+/// for the picture when it arrives (Leo 2026-10-20: the footer showed "L" for a signed-in account).
 @MainActor @Observable
 public final class AccountAvatarImages {
     public static let shared = AccountAvatarImages()
     public private(set) var data: [String: Data] = [:]
+    /// Compact PNG `data:` URLs for web pages whose CSP allows only inline images (`img-src 'self' data:`).
+    public private(set) var dataURLs: [String: String] = [:]
     @ObservationIgnored private var requested: Set<String> = []
     private nonisolated static let maxBytes = 2 << 20
+    /// Pixel cap for web-page avatar thumbnails (32 pt slot at up to 4x).
+    private nonisolated static let webAvatarMaxPixels = 128
     /// Fetches of one picture before it gives up, the first included.
     private static let attempts = 4
 
-    /// Starts loading `url` once; `data[url]` fills in when it arrives.
+    public init() {}
+
+    /// Starts loading `url` once and returns its compact PNG `data:` URL once ready.
+    public func dataURL(for url: String?) -> String? {
+        load(url)
+        guard let url else { return nil }
+        return dataURLs[url]
+    }
+
+    /// Starts loading `url` once; `data[url]` and `dataURLs[url]` fill in when it arrives.
     public func load(_ url: String?) {
         guard let url, !requested.contains(url) else { return }
         if let inline = Self.inlineURL(url) {
@@ -26,7 +41,9 @@ public final class AccountAvatarImages {
             // task-owner: one decode per picture URL for the app's lifetime; the write lands after the caller's observation read
             Task { [weak self] in
                 guard let bytes = Self.decodeInline(inline) else { return }
+                let encoded = Self.webDataURL(from: bytes)
                 self?.data[url] = bytes
+                if let encoded { self?.dataURLs[url] = encoded }
             }
             return
         }
@@ -37,7 +54,10 @@ public final class AccountAvatarImages {
             var backoff = Backoff(initial: .seconds(5), maximum: .seconds(120), multiplier: 5)
             for attempt in 1...Self.attempts {
                 if let bytes = await Self.fetch(remote) {
+                    // task-owner: one thumbnail encode per fetched avatar URL, awaited immediately below
+                    let encoded = await Task.detached(priority: .utility) { Self.webDataURL(from: bytes) }.value
                     self?.data[url] = bytes
+                    if let encoded { self?.dataURLs[url] = encoded }
                     return
                 }
                 guard attempt < Self.attempts, self != nil else { return }
@@ -51,6 +71,24 @@ public final class AccountAvatarImages {
         guard let (bytes, response) = try? await CmuxEgress.shared(site: "CmuxNextAccounts.AccountAvatarImages").data(from: remote),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return isPicture(bytes) ? bytes : nil
+    }
+
+    /// Encodes `bytes` as a compact PNG `data:` URL capped at ``webAvatarMaxPixels`` on its long edge,
+    /// applying EXIF orientation so portrait photos render upright.
+    nonisolated static func webDataURL(from bytes: Data) -> String? {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: webAvatarMaxPixels,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let png = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(png as CFMutableData, UTType.png.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return "data:image/png;base64," + (png as Data).base64EncodedString()
     }
 
     /// The base64 payload of a `data:image/<type>;base64,<payload>` URL; nil for any other URL.
