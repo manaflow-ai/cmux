@@ -432,6 +432,16 @@ def unchanged_from_base(rel: str) -> bool:
             continue
         compared = subprocess.run(["git", "diff", "--quiet", ref, "HEAD", "--", rel], cwd=ROOT)
         return compared.returncode == 0
+
+    # cmux-ci sends a self-contained commit bundle, so its checkout may not carry the remote base ref. A
+    # merge head still records the base as a parent, and an ordinary PR head's parent is the base itself.
+    parents = subprocess.run(["git", "rev-list", "--parents", "-n", "1", "HEAD"], cwd=ROOT,
+                             capture_output=True, text=True)
+    if parents.returncode == 0:
+        for parent in parents.stdout.split()[1:]:
+            compared = subprocess.run(["git", "diff", "--quiet", parent, "HEAD", "--", rel], cwd=ROOT)
+            if compared.returncode == 0:
+                return True
     return False
 
 

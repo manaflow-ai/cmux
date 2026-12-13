@@ -255,13 +255,31 @@ jobs:
         run: |
           set -euo pipefail
           title="feat-cmux-next head does not compile"
-          open="$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq "map(select(.title == \"$title\"))[0].number // \"\"")"
           link="[\`${HEAD_SHA:0:11}\`]($GITHUB_SERVER_URL/$GH_REPO/commit/$HEAD_SHA)"
+          # The issue, its number and body, in one GraphQL read: it spends no core call. `gh issue list` and
+          # `gh issue view` are GraphQL too, but the runner's gh shim holds every non-`gh api graphql` call for
+          # NIGHTLY's last 200 core calls (API_CALL_LOG_RESERVE_FLOOR), and 17 pushes 2026-12-12 18:58Z-12-13 02:02Z
+          # went red on that hold with a verdict in hand. The verdict is compile-fleet's; this step is bookkeeping,
+          # so a refused read or write warns and never turns a verdict red. A no-verdict run reads nothing here.
+          lookup() {
+            gh api graphql -f q="repo:$GH_REPO is:issue is:open in:title \"$title\"" \
+              -f query='query($q: String!) { search(type: ISSUE, query: $q, first: 20) { nodes { ... on Issue { number title body } } } }' \
+              --jq "[.data.search.nodes[] | select(.title == \"$title\")][0] // empty | \"\(.number)\t\(.body | @base64)\""
+          }
+          book() { "$@" || echo "::warning title=head compile report::$1 $2 refused; the verdict ($VERDICT) stands, the issue is updated by a later run"; }
+          if [ "$VERDICT" = pass ] || [ "$VERDICT" = fail ]; then
+            if ! found="$(lookup)"; then
+              echo "::warning title=head compile report::the open-issue read was refused; the verdict ($VERDICT) stands, the issue is updated by a later run"
+              exit 0
+            fi
+            open="${found%%$'\t'*}"
+            open_body=""
+            [ -z "$found" ] || open_body="$(printf '%s' "${found#*$'\t'}" | base64 -d)"
+          fi
           case "$VERDICT" in
             pass)
               [ -n "$open" ] || exit 0
-              culprit="$(gh issue view "$open" --json body --jq '.body' | sed -n 's/.*<!-- head-compile-culprit pr=\([0-9]*\) login=\([^ ]*\) -->.*/\1 \2/p' | head -n 1)"
+              culprit="$(printf '%s\n' "$open_body" | sed -n 's/.*<!-- head-compile-culprit pr=\([0-9]*\) login=\([^ ]*\) -->.*/\1 \2/p' | head -n 1)"
               cpr=""; clogin=""
               [ -z "$culprit" ] || read -r cpr clogin <<< "$culprit"
               # The merges since the last verified head, less the culprit: the fix is among them. Tell the
@@ -269,7 +287,7 @@ jobs:
               fixes="$(gh api "repos/$GH_REPO/compare/$BASE...$HEAD_SHA" --jq '.commits[].sha' 2>/dev/null | tail -n 20 \
                 | while read -r c; do gh api "repos/$GH_REPO/commits/$c/pulls" --jq "map(select(.merge_commit_sha == \"$c\"))[0].number // empty" 2>/dev/null; done \
                 | sort -un | grep -vx "${cpr:-none}" | sed 's/^/#/' | paste -sd ' ' - || true)"
-              gh issue close "$open" --comment "Fixed: the head $link compiles ([run]($RUN_URL)). Merged since the last verified head: ${fixes:-(none found)}."
+              book gh issue close "$open" --comment "Fixed: the head $link compiles ([run]($RUN_URL)). Merged since the last verified head: ${fixes:-(none found)}."
               case "$clogin" in ""|none|*"[bot]"|app/*) ;; *)
                 gh pr comment "$cpr" --body "@$clogin: the feat-cmux-next head compiles again at $link ([run]($RUN_URL)); the fix is among ${fixes:-the merges since}. Please check it holds up for your change." || true ;;
               esac
@@ -277,7 +295,7 @@ jobs:
             fail)
               body="$(printf '%s\n\n[Run](%s).\n' "$(echo "$REPORT" | base64 -d)" "$RUN_URL")"
               if [ -n "$open" ]; then
-                gh issue comment "$open" --body "$body"
+                book gh issue comment "$open" --body "$body"
               else
                 login=""
                 [ -z "$PR" ] || login="$(gh pr view "$PR" --json author --jq '.author.login' 2>/dev/null || true)"
@@ -285,7 +303,7 @@ jobs:
                 case "$login" in ""|*"[bot]"|app/*) ;; *) mention="@$login: " ;; esac
                 owner=""
                 [ -z "$PR" ] || owner="$(printf '\n\nOwner: %s#%s. Fix forward with a small pull request; the author is told when the head compiles again.\n<!-- head-compile-culprit pr=%s login=%s -->' "$mention" "$PR" "$PR" "${login:-none}")"
-                gh issue create --title "$title" --body "$body$owner"
+                book gh issue create --title "$title" --body "$body$owner"
                 if [ -n "$PR" ]; then
                   gh pr comment "$PR" --body "$(printf '%sAfter this merged, the feat-cmux-next head stopped compiling (it passed on its own base; together with the merges before it, it does not). Whoever fixes it forward links the fix here.\n\n%s\n\n[Run](%s).\n' "$mention" "$(echo "$REPORT" | base64 -d)" "$RUN_URL")" || true
                 fi
