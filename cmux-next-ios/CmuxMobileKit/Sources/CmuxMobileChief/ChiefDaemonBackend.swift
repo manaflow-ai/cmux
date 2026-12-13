@@ -15,7 +15,7 @@ import Foundation
 /// events into store events. A `rev` gap means events were missed: the store
 /// is told to refetch. The phone never creates Chief: the Mac does, with its
 /// own idempotent request, when Home opens.
-public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVideoBackend, @unchecked Sendable {
+public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVideoBackend, ChiefFailureSource, @unchecked Sendable {
     let core: Core
 
     /// `movies`: reads the Mac's recordings a message names on lines of their own (``ChiefLocalVideo``); nil: they stay links.
@@ -163,7 +163,9 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// A video's bytes, read from the owner when it is played: a message carries its poster only.
     public func videoData(for attachment: ConversationAttachment) async throws -> Data {
         guard attachment.id.hasPrefix("att:") else { throw ConversationVideoUnavailable() }
-        guard let data = await core.read(hash: String(attachment.id.dropFirst(4)), variant: "original") else {
+        // In the chunks a photo is read in: a 2 MiB chunk is 2.7 MB on one line, which a slow link
+        // carries for 17 s or more with every other answer of the channel waiting behind it.
+        guard let data = await core.read(hash: String(attachment.id.dropFirst(4)), variant: "original", chunk: Core.readChunkBytes) else {
             throw ConversationBackendError(code: -4, message: "the video could not be read")
         }
         return data
@@ -235,6 +237,16 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         /// daemon's refusal (`error_code` / reason) as a backend error.
         func call(_ cmd: String, _ params: sending [String: Any] = [:]) async throws -> [String: Any] {
             try Self.data(try await client.request(cmd, params: params), cmd: cmd)
+        }
+
+        /// ``call(_:_:)`` for a read whose reply may be large or wait behind one (a page, a
+        /// file's chunk): it is given up when the channel brought nothing for the reply window,
+        /// not 15 s after it was asked (`DaemonClient.requestReceiving`). The owner still sends
+        /// a reply the phone stopped waiting for, so on the cellular relay a 2.7 MB chunk that
+        /// needed 18 to 34 s was dropped at 15 s and asked for again, and the page reads behind
+        /// it timed out too: 58 of 66 MB that session were replies nobody waited for (2026-12-11).
+        func receive(_ cmd: String, _ params: sending [String: Any] = [:]) async throws -> [String: Any] {
+            try Self.data(try await client.requestReceiving(cmd, params: params).data, cmd: cmd)
         }
 
         /// A reply line's `data` object, or the daemon's refusal as a backend error.
@@ -433,20 +445,31 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         }
 
         /// One variant of an attachment (`original` or a video's `poster`), read whole in chunks.
-        /// Only a whole file is returned: a read that failed partway gives nil, so the next time
-        /// the message decodes it reads again (a kept half would draw as a broken image for good).
-        func read(hash: String, variant: String, chunk: Int = Core.chunkBytes) async -> Data? {
+        /// Only a whole file is returned (a half would draw as a broken image for good). A read
+        /// that stopped partway gives nil and keeps what it brought of an original, so the next
+        /// time the message decodes, on this link or the next, it asks for the rest only.
+        func read(hash: String, variant: String, chunk: Int = Core.readChunkBytes) async -> Data? {
             guard let id = conversationID else { return nil }
-            var data = Data()
+            // Only an original is the bytes its hash names: its first bytes can be kept under the
+            // hash and the whole checked against it. A poster is small and read in one piece.
+            let resumes = variant == "original"
+            var data = resumes ? keptBytes.part(hash) ?? Data() : Data()
+            let resumed = !data.isEmpty
             while true {
                 // A fresh dictionary each call (it is sent to the link): the original is the owner's
                 // default, asked as before, so an older Mac reads it the same.
-                guard let chunk = try? await call("conversation-attachment-read", Self.readParams(
+                guard let chunk = try? await receive("conversation-attachment-read", Self.readParams(
                     conversation: id, hash: hash, offset: data.count, variant: variant, length: chunk
-                )), let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else { return nil }
+                )), let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else {
+                    if resumes { keptBytes.keepPart(data, hash: hash) }
+                    return nil
+                }
                 data.append(bytes)
                 if chunk["eof"] as? Bool ?? true || bytes.isEmpty { break }
             }
+            if resumes { keptBytes.keepPart(nil, hash: hash) }
+            // Bytes joined across two reads are shown only when they are the file the hash names.
+            if resumed, Self.sha256(data) != hash.lowercased() { return nil }
             return data.isEmpty ? nil : data
         }
 
@@ -643,10 +666,10 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             let id = try await resolve()
             let objects: [[String: Any]]
             if let beforeSeq {
-                let page = try await call("conversation-history", ["conversation": id, "before_seq": beforeSeq, "limit": min(500, max(1, limit))])
+                let page = try await receive("conversation-history", ["conversation": id, "before_seq": beforeSeq, "limit": min(500, max(1, limit))])
                 objects = page["messages"] as? [[String: Any]] ?? []
             } else {
-                let snapshot = try await call("conversation-snapshot", ["conversation": id, "tail": min(500, max(1, limit))])
+                let snapshot = try await receive("conversation-snapshot", ["conversation": id, "tail": min(500, max(1, limit))])
                 // Not the event cursor: this page goes to whoever asked (a
                 // resync, a test, not always the store) and covers only its
                 // tail, so an event the snapshot already counted must still
@@ -698,11 +721,11 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 // Each write is done before the next, so the owner reads `subscribe` first: no
                 // change falls between the snapshot and the events.
                 let subscribe = try await client.submit("subscribe")
-                let read = try await client.submit("conversation-snapshot", params: ["conversation": id, "tail": Self.newestTail])
+                let read = try await client.submit("conversation-snapshot", params: ["conversation": id, "tail": Self.newestTail], receiving: true)
                 _ = try Self.data(try await client.reply(to: subscribe), cmd: "subscribe")
                 snapshot = try Self.data(try await client.reply(to: read), cmd: "conversation-snapshot")
             } else {
-                snapshot = try await call("conversation-snapshot", ["conversation": id, "tail": Self.newestTail])
+                snapshot = try await receive("conversation-snapshot", ["conversation": id, "tail": Self.newestTail])
             }
             guard let summary = snapshot["conversation"] as? [String: Any], var info = wire.info(summary) else {
                 throw ConversationBackendError(code: -4, message: "conversation-snapshot returned no conversation")

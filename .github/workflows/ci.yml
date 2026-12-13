@@ -159,7 +159,7 @@ jobs:
     # The run's router mints GLAEDA_ROUTE_APP_KEY tokens for GitHub API reads only (no signing or release
     # secret). Fork pull requests stay on hosted Ubuntu. Trusted internal pull requests use the one-job JIT
     # runner to avoid the owned-pool admission tail; non-PR events keep the base's persistent light runner.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16') || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it on our runners
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4') || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it on our runners
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # head_tier.py reads through gh_http: give up inside timeout-minutes
@@ -348,6 +348,22 @@ jobs:
               out.write(f"red_line={'true' if red else 'false'}\n")
           PY
 
+      # The facts head_tier.py reads about a fixed commit (its runs, check runs, statuses and land status, once settled)
+      # are kept per head between jobs: a rerun, the next workflow's `changes` job and the next head of this pull
+      # request (restore-keys takes the newest folder of the pull request, which holds the earlier heads' facts) read
+      # them from here instead of the job token's shared hour, which ran dry 2026-12-10 11:21Z..12:03Z (the nightly's
+      # 403): about 8 calls a job on 117 jobs, 940 calls in 20 minutes. The diffs it compares are read with git.
+      - name: Restore the previous heads' facts
+        if: ${{ github.event_name == 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/head-tier-facts
+          key: head-tier-facts-v1-${{ github.event.pull_request.head.sha }}
+          restore-keys: |
+            head-tier-facts-v1-
+
       # A draft head runs the cheap tier: the Linux guards and checks, no macOS, web app, Swift package or
       # Release jobs (scripts/ci/head_tier.py; vars.CI_DRAFT_CHEAP_TIER=0 turns it off). The `changes`
       # outputs read it; marking the pull request ready runs the full tier on the same head.
@@ -355,6 +371,7 @@ jobs:
         id: tier
         continue-on-error: true
         env:
+          HEAD_TIER_FACT_DIR: ${{ runner.temp }}/head-tier-facts
           CI_DRAFT_CHEAP_TIER: ${{ vars.CI_DRAFT_CHEAP_TIER || '1' }}
           # 1: a ready-to-land head runs the full tier again; unset or 0: it runs the affected tier and the full tier
           # runs hourly on feat-cmux-next (head_tier.py hourly full tier rule, cmux-next-hourly-full-tier.yml).

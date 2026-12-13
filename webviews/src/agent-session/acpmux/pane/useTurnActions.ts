@@ -83,6 +83,8 @@ export interface TurnRowsShownDeps {
   chatPresentation: Presentation;
   /// Whether the shown chat's level draws thoughts (chatDetail.ts `showsThoughts`).
   chatThoughts: boolean;
+  /// Whether the shown child subagent draws thoughts (defaults to `chatThoughts`).
+  childThoughts?: boolean;
   /// Whether the level draws hook runs (chatDetail.ts `showsHooks`).
   chatHooks: boolean;
   childRows: AcpmuxRow[] | undefined;
@@ -248,6 +250,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   const {
     chatPresentation,
     chatThoughts,
+    childThoughts,
     chatHooks,
     childRows,
     sourceRows,
@@ -277,7 +280,10 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   } = deps;
   if (chatPresentation === "messages") return detailRows(childRows ?? sourceRows, "messages");
   if (childRows) {
-    return withoutAskedCalls(shapeThoughts(withHookRuns(childRows, chatHooks), false, chatThoughts), panelAsks);
+    return withoutAskedCalls(
+      shapeThoughts(withHookRuns(childRows, chatHooks), false, childThoughts ?? chatThoughts),
+      panelAsks,
+    );
   }
   const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
   // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.
