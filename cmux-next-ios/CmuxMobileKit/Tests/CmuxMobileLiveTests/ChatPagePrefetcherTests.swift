@@ -220,6 +220,28 @@ import Testing
         #expect(await rig.cache.read(old.key, version: old.version, before: anchor) == nil, "pages of the old log are gone")
     }
 
+    /// An attach that names a changed log in the very turn the last page was counted starts the
+    /// read again: it used to find the ended loop still counting the disk, start nothing, and
+    /// leave the chat `whole` on a log that no longer is (the simulator kit, 2026-12-13:
+    /// `aChangedLogIsReadAgain` ran to its time limit twice).
+    @Test func aChangedLogSaidAsTheLastPageLandsIsReadAgain() async {
+        let rig = Rig(turns: 120)
+        defer { try? FileManager.default.removeItem(at: rig.directory) }
+        let anchor = rig.lastSeq - 5
+        let ahead = rig.prefetcher()
+        ahead.readerCame()
+        ahead.attached(rig.chat, anchor: anchor, reset: true)
+        // The first main-actor turn in which the chat is whole, not a poll some time after it.
+        while ahead.state != .whole, !Task.isCancelled { await Task.yield() }
+        let once = rig.asked.count
+
+        rig.stamp = 7
+        ahead.attached(rig.chat, anchor: anchor, reset: false)
+        await Self.waitUntil { ahead.state == .whole && rig.asked.count > once }
+        #expect(rig.asked.count > once, "the changed log is read")
+        #expect(await rig.seqsOnDisk(below: anchor) == Array(1 ..< anchor))
+    }
+
     // MARK: What goes first
 
     /// Nothing is asked for while the Workspaces list is read in full; it starts when the list is in.
