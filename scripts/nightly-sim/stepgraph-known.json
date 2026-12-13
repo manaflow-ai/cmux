@@ -1,0 +1,10 @@
+[
+ "resume-unsafe|[] Finish the third-party notices|joins 'notices' strictly; a resume at any of steps []..[] starts without that work and this join fails (start it again when missing, as the one-Mac Chromium fetch does)",
+ "resume-unsafe|[] Bundle the cmux-tui client|joins 'cmux-tui-client' strictly; a resume at any of steps []..[] starts without that work and this join fails (start it again when missing, as the one-Mac Chromium fetch does)",
+ "resume-unsafe|[] Bundle the cmux-tui client|joins 'cmux-tui-fallback' strictly; a resume at any of steps []..[] starts without that work and this join fails (start it again when missing, as the one-Mac Chromium fetch does)",
+ "resume-unsafe|[] Bundle the cmux-tui client|joins 'cmux-tui-in-run' strictly; a resume at any of steps []..[] starts without that work and this join fails (start it again when missing, as the one-Mac Chromium fetch does)",
+ "resume-unsafe|[] Finish building in-tree acpmux for the compilation cache|joins 'acpmux' strictly; a resume at any of steps []..[] starts without that work and this join fails (start it again when missing, as the one-Mac Chromium fetch does)",
+ "resume-unsafe|[] Bundle the OptChat Chief and the iPhone host|joins 'optchat-chief' strictly; a resume at any of steps []..[] starts without that work and this join fails (start it again when missing, as the one-Mac Chromium fetch does)",
+ "resume-unsafe|[] Bundle the OptChat Chief and the iPhone host|joins 'mobile-host' strictly; a resume at any of steps []..[] starts without that work and this join fails (start it again when missing, as the one-Mac Chromium fetch does)",
+ "resume-unsafe|[] Bundle the OptChat Chief and the iPhone host|joins 'screen-sharing-helper' strictly; a resume at any of steps []..[] starts without that work and this join fails (start it again when missing, as the one-Mac Chromium fetch does)"
+]
