@@ -15,6 +15,8 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
   browser   B1 a Cmd-click on the host server's `http://localhost:PORT/` opens a browser split  B2 the page came
             from the host, whose server saw the host's cmux-tui daemon as the peer  B3 no listener for PORT here
             B4 WebSocket echo  B5 server-sent events  B6 a 64 MiB download, length and SHA-256 intact
+            B6c a paced 64 MiB download with the link's ssh ended after 8 MiB: intact, or an error; a clean
+            end with bytes missing fails
             B7 this Mac's localhost:PORT (a local workspace) and the host's stay separate side by side
             B8 during the outage a decoy on this Mac's PORT is never reached  B9 after it the host serves again
             B10 offline: the error page names the host, the decoy is never reached
@@ -159,6 +161,7 @@ LANES = {
                 "B2": "the page came from the host; its server's peer is the host's cmux-tui daemon",
                 "B3": "no listener for the port on this Mac", "B4": "WebSocket echo through the host",
                 "B5": "server-sent events from the host", "B6": f"a {BIG_MB} MiB download arrives intact",
+                "B6c": f"a {BIG_MB} MiB download cut by a carrier loss mid-body arrives intact or ends in an error, never short and clean",
                 "B7": "this Mac's and the host's localhost:PORT stay separate side by side",
                 "B8": "during the link drop the decoy on this Mac's port is never reached",
                 "B9": "after the link is back the host serves the page again",
@@ -1085,6 +1088,48 @@ def drop_carrier(label, after=None):
     S.setdefault("t5", []).append(sample)
     note("carrier loss", **sample)
     return sample, did
+
+
+@owns("B6c")
+def cut_download():
+    """B6c: a paced download (BIG_MB MiB, 100 ms after each MiB) in the host's browser tab, with the link's ssh ended by its
+    pid once 8 MiB arrived. A forward cut that ended clean with bytes missing was a known fault (round 24): the page saw a
+    short body and no error. Intact, or an error the page sees, passes; a clean end short of the length, a wrong digest or
+    no end within 120 s fails. The byte counts at the cut and at the end are the evidence."""
+    bid = S.get("browser")
+    if not bid:
+        record("browser", "B6c", "UNVERIFIED", why="no browser tab of the host (B1)")
+        return
+    total, expected = BIG_MB << 20, hashlib.sha256(bytes(range(256)) * 4096 * BIG_MB).hexdigest()
+    page_eval(bid, """(() => { const r = window.__cut = {received: 0}, t0 = performance.now();
+      fetch('/big?mb=%d&pace_ms=100', {cache: 'no-store'}).then(async (resp) => {
+        r.status = resp.status; r.length = Number(resp.headers.get('content-length'));
+        const reader = resp.body.getReader(), parts = [];
+        try { for (;;) { const {done, value} = await reader.read(); if (done) break; parts.push(value); r.received += value.byteLength; } }
+        catch (e) { r.error = String(e); }
+        const b = new Uint8Array(r.received); let at = 0;
+        for (const p of parts) { b.set(p, at); at += p.byteLength; }
+        const d = crypto.subtle ? await crypto.subtle.digest('SHA-256', b) : null;
+        r.sha = d ? Array.from(new Uint8Array(d)).map((x) => x.toString(16).padStart(2, '0')).join('') : null;
+        r.ms = Math.round(performance.now() - t0); r.done = true; })
+        .catch((e) => { r.error = String(e); r.done = true; });
+      return 'started'; })()""" % BIG_MB)
+    state = lambda: json.loads(page_eval(bid, "JSON.stringify(window.__cut || null)") or "null") or {}  # noqa: E731
+    mid = wait(lambda: (lambda v: v if v.get("received", 0) >= 8 << 20 or v.get("done") else None)(state()), "8 MiB of the paced download", 60) or state()
+    if mid.get("done") or mid.get("received", 0) < 8 << 20:
+        record("browser", "B6c", "UNVERIFIED", why="the cut did not land in the body", at_cut=mid)
+        return
+    sample, _ = drop_carrier("B6c")
+    at_cut = state()
+    end = wait(lambda: (lambda v: v if v.get("done") else None)(state()), "the cut download ends", 120) or state()
+    received, error = end.get("received", 0), end.get("error")
+    intact = end.get("done") and not error and received == total and end.get("sha") == expected
+    loud = end.get("done") and bool(error) and received < total
+    check("browser", "B6c", intact or loud, outcome="intact" if intact else "error" if loud else
+          "clean end with bytes missing" if end.get("done") and not error and received < total else
+          "no end within 120 s" if not end.get("done") else "wrong digest",
+          received_at_cut=at_cut.get("received"), received_at_end=received, total=total, length_header=end.get("length"),
+          status=end.get("status"), error=error, ms=end.get("ms"), sha_ok=end.get("sha") == expected, reconnect=sample)
 
 
 @owns("T5", "B8")
@@ -2744,7 +2789,7 @@ try:
     if only_reconnect:
         ssh(f"mkdir -p {REMOTE_DIR}")  # the probe file's folder (the browser lane makes it otherwise)
     # C6 before C1 (C4 needs C1's turn still working at the link drop); C1 never drives C6's pane. C6b after the drop.
-    chat_steps = (setup_and_terminal, browser_lane, mixed_chat_before, second_window_chat, chat_lane, outage, browser_after, chat_after,
+    chat_steps = (setup_and_terminal, browser_lane, cut_download, mixed_chat_before, second_window_chat, chat_lane, outage, browser_after, chat_after,
                   second_window_judge, mixed_chat_after, terminal_beside_host_after,
                   d3_page_pick, d3_typed_command, d3_divider_insert, chat_in_mac_workspace)
     # R14 and R15 need the host connected: after offline (R3 connects it again, as a person does, so connect at launch

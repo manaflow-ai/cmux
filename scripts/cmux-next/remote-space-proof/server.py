@@ -7,6 +7,7 @@
   /ticks       server-sent events: COUNT (default 5) `data: tick-I host=<hostname>` events 100 ms apart,
                then `event: done`.
   /big?mb=N    N MiB (default 64, at most 512) of bytes(range(256)) repeated; `x-sha256` names its digest.
+               `pace_ms=M` (at most 1000) waits M ms after each MiB, so a carrier cut lands in the body.
   /chat-link   a page that says "chat link host=<hostname>".
 
 Every other path is devserver.py's (/, /hop, /healthz, /events). Every GET appends one line to the hop log
@@ -79,8 +80,12 @@ def main() -> int:
             self.send_header("x-sha256", big_digest(mb))
             self.send_header("cache-control", "no-store")
             self.end_headers()
+            pace = max(0, min(1000, int(query.get("pace_ms", "0")))) / 1000
             for _ in range(mb):
                 self.wfile.write(BLOCK)
+                if pace:
+                    self.wfile.flush()
+                    time.sleep(pace)  # sleep-ok: the body's own pacing, so a carrier cut lands in its middle
 
         def ticks(self, query) -> None:
             self.send_response(HTTPStatus.OK)
