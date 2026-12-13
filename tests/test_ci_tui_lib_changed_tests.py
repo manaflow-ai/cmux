@@ -9,8 +9,11 @@ teh cause, always". scripts/ci/cmux_tui_lib_changed_tests.py picks the tests; th
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
 
@@ -95,6 +98,36 @@ class Workflow(unittest.TestCase):
         self.assertIn('--base "$BASE_SHA"', body)
         self.assertNotIn("continue-on-error", body, "a red must stay red")
         self.assertNotIn("|| true", body)
+
+    def test_frame_work_builds_both_libraries_together_and_requires_two_passes(self) -> None:
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["clippy"]["steps"]
+        frame = next(step["run"] for step in steps if step.get("name") == "visible-only frame work contracts")
+        fake_cargo = '''
+timeout() { shift 3; "$@"; }
+cargo() {
+    echo "cargo $*"
+    printf 'test result: ok. 2 passed; 0 failed\n'
+    printf 'test result: ok. %s passed; 0 failed\n' "$SECOND_PASS"
+    return "$CARGO_EXIT"
+}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "cmux-tui/crates/cmux-tui-lib/Cargo.toml"
+            manifest.parent.mkdir(parents=True)
+            manifest.touch()
+            for second_pass, cargo_exit, expected in ((3, 0, 0), (0, 0, 1), (3, 101, 101)):
+                with self.subTest(second_pass=second_pass, cargo_exit=cargo_exit):
+                    ran = subprocess.run(
+                        ["bash", "-e", "-c", fake_cargo + frame], cwd=root, text=True, capture_output=True,
+                        env={**os.environ, "BASE_SHA": "", "EVENT_NAME": "pull_request", "RUNNER_TEMP": temp,
+                             "GITHUB_STEP_SUMMARY": str(root / "summary"), "SECOND_PASS": str(second_pass),
+                             "CARGO_EXIT": str(cargo_exit)},
+                    )
+                    self.assertEqual(ran.returncode, expected, ran.stdout + ran.stderr)
+                    commands = [line for line in ran.stdout.splitlines() if line.startswith("cargo ")]
+                    self.assertEqual(commands, ["cargo test --locked -p acpmux-tui -p cmux-tui-lib --lib "
+                                                "--no-fail-fast frame_work"])
 
     def test_the_workflow_reruns_when_the_script_changes(self) -> None:
         self.assertIn('- "scripts/ci/cmux_tui_lib_changed_tests.py"', WORKFLOW.read_text())
