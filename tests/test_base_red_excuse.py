@@ -18610,7 +18610,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
                 ours = {job for f, job in declared if f == file}
                 self.assertEqual(sorted(jobs - ours - set(excluded)), [],
                                  f"{file}: a job is neither declared (GUARD_JOB_IDS) nor excluded (GUARD_WORKFLOWS)")
-                self.assertEqual(sorted((ours | set(excluded)) - jobs), [], f"{file}: a classified job is gone")
+                # ci-infra-overlay may be gone: the workflow's jobs lay ci-stable themselves (.github/actions/ci-infra-lay,
+                # RFD 0284, #81601's batches); its classification goes with the last overlay job.
+                self.assertEqual(sorted((ours | set(excluded)) - jobs - {"ci-infra-overlay"}), [],
+                                 f"{file}: a classified job is gone")
                 self.assertEqual(sorted(ours & set(excluded)), [], f"{file}: a job is declared and excluded")
                 self.assertTrue(all(isinstance(why, str) and len(why) > 10 for why in excluded.values()))
         self.assertEqual(sorted({file for file, _ in declared} - set(excuse.GUARD_WORKFLOWS)), [])
