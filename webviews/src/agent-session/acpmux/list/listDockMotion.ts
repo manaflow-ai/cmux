@@ -332,14 +332,20 @@ export function watchDockMotion(
     }
     // Else as it always played: the room takes the end height now and the rows go home from where
     // they are drawn.
+    const start = deferred?.from ?? detail.from;
     takeRoom();
     const from = top();
+    const span = detail.to - start;
+    const now = target.getBoundingClientRect().height;
+    const done = Math.abs(span) < 0.5 ? 1 : Math.min(1, Math.max(0, (now - start) / span));
     rise?.cancel();
     rise = undefined;
     measure(toGrow());
     const delta = from - top();
-    if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
-    playRise(rows, detail, growthTranslate(detail, delta), "none");
+    if (Math.abs(delta) < 0.5 || done >= 1 || typeof rows.animate !== "function") return;
+    // The field's animation has already advanced while transcript work waited past paint. Scale the
+    // remaining row move so it keeps the field's original clock instead of replaying from its start.
+    playRise(rows, detail, growthTranslate(detail, delta / (1 - done)), "none");
   }, resized);
   const grew = (event: Event) => {
     const { detail, target } = event as FieldGrowthEvent;
