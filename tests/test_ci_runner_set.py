@@ -184,6 +184,7 @@ class RunnerSetTests(unittest.TestCase):
                     elif (workflow, name) in CTL_POOL_JOBS:
                         self.assertTrue(runs_on.endswith(CTL_TAIL), runs_on)
                         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
+                        self.assertNotIn("needs.", runs_on)
                         container = str(jobs[name].get("container") or "")
                         self.assertIn("vars.CI_CTL_LINUX_IMAGE", container, f"{workflow}#{name}: ctl-linux slots take only container jobs")
                     elif (workflow, name) in EPHEMERAL_POOL_JOBS:
