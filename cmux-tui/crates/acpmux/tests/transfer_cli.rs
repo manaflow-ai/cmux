@@ -312,6 +312,12 @@ impl Daemon {
             // No agent hosts: a host outlives its daemon, and this test kills only the daemon.
             .env("ACPMUX_AGENT_HOSTS", "0")
             .env("ACPMUX_LOGIN_ENV", "0")
+            // Two runtime workers, not one per core: a daemon sizes its runtime to the host
+            // (`cli/entry.rs` runtime_with), and this suite runs dozens of daemons at once on
+            // 8 test threads. On a many-core runner that was thousands of threads: the pool's
+            // daemons failed to fork ("journal writer thread: Resource temporarily unavailable")
+            // and the base runner's bound but "never answered" within 20 s.
+            .env("TOKIO_WORKER_THREADS", "2")
             .envs(vars.iter().copied())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
