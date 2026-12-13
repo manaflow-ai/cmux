@@ -1,5 +1,4 @@
 import type { FieldGrowthDetail } from "./fieldGrowthEvent";
-import { afterFrame } from "../perf";
 
 type Growth = { target: HTMLElement; detail: FieldGrowthDetail };
 
@@ -13,9 +12,9 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
   let dirty = false;
   let stopped = false;
   // ResizeObserver callbacks run before paint. Cross the next frame first, then run the
-  // post-frame task so WebKit's MessageChannel fallback cannot execute in the growth frame.
+  // post-frame task so WebKit cannot execute the work in the growth frame.
   const afterPaint = (done: () => void) => {
-    requestAnimationFrame(() => afterFrame(done));
+    requestAnimationFrame(() => setTimeout(done, 0));
   };
   const flush = () => {
     scheduled = false;

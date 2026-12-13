@@ -2,10 +2,6 @@ import { expect, test } from "bun:test";
 import { deferFieldGrowth } from "./fieldGrowthFrame";
 import type { FieldGrowthDetail } from "./fieldGrowthEvent";
 
-type Runtime = typeof globalThis & {
-  scheduler?: { postTask?: (task: () => void, options: { priority: string }) => unknown };
-};
-
 const growth = (to: number) =>
   ({
     target: {} as HTMLElement,
@@ -19,11 +15,11 @@ const growth = (to: number) =>
   }) as const;
 
 test("keeps a growth scheduled re-entrantly while the deferred callback runs", () => {
-  const runtime = globalThis as Runtime;
+  const runtime = globalThis;
   const frames: FrameRequestCallback[] = [];
-  const tasks: (() => void)[] = [];
+  const timers: (() => void)[] = [];
   const originalRequestAnimationFrame = runtime.requestAnimationFrame;
-  const originalScheduler = runtime.scheduler;
+  const originalSetTimeout = runtime.setTimeout;
   Object.defineProperty(runtime, "requestAnimationFrame", {
     configurable: true,
     value: (callback: FrameRequestCallback) => {
@@ -31,9 +27,12 @@ test("keeps a growth scheduled re-entrantly while the deferred callback runs", (
       return frames.length;
     },
   });
-  Object.defineProperty(runtime, "scheduler", {
+  Object.defineProperty(runtime, "setTimeout", {
     configurable: true,
-    value: { postTask: (task: () => void) => void tasks.push(task) },
+    value: (task: () => void) => {
+      timers.push(task);
+      return timers.length;
+    },
   });
 
   try {
@@ -48,9 +47,9 @@ test("keeps a growth scheduled re-entrantly while the deferred callback runs", (
     );
     controller.schedule(growth(62));
 
-    while (frames.length > 0) {
-      frames.shift()!(0);
-      tasks.shift()!();
+    while (frames.length > 0 || timers.length > 0) {
+      frames.shift()?.(0);
+      timers.shift()?.();
     }
 
     expect(seen).toEqual([62, 84]);
@@ -60,9 +59,9 @@ test("keeps a growth scheduled re-entrantly while the deferred callback runs", (
       configurable: true,
       value: originalRequestAnimationFrame,
     });
-    Object.defineProperty(runtime, "scheduler", {
+    Object.defineProperty(runtime, "setTimeout", {
       configurable: true,
-      value: originalScheduler,
+      value: originalSetTimeout,
     });
   }
 });
