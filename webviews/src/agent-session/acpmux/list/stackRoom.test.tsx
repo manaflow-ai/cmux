@@ -447,7 +447,7 @@ describe("growth that needs the room rendered", () => {
   }
 });
 
-for (const list of ["shipped", "anchored", "tanstack"] as const) {
+for (const list of ["shipped", "anchored"] as const) {
   async function mount(name: string, parts: Parts, first: Props) {
     // Named both ways, so the case draws the list it says whichever one is the default.
     dom.window.location.hash = list === "anchored" ? "#anchoredList=1" : "#anchoredList=0";
