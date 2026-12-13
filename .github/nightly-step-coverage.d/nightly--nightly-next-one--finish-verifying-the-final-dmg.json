@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Finish verifying the final DMG",
+  "nightly_only": "joins the background verification of the notarized stapled final DMG (#76114), which only the nightly produces"
+}
