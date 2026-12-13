@@ -32,6 +32,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: punch-pair-staging
