@@ -39,7 +39,7 @@ concurrency:
 
 jobs:
   canary:
-    if: "${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true) }}"
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}
     permissions:
       contents: read
     uses: ./.github/workflows/cloud-vm-image-bake.yml

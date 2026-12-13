@@ -60,7 +60,11 @@ jobs:
           path: e2e
           persist-credentials: false
           submodules: false
-          sparse-checkout: "scripts\n.github/actions/ci-infra-lay"
+          # cloud-journey.ts reads tests/fixtures/model-stub/codex_stub_config.py when it loads.
+          sparse-checkout: |
+            scripts
+            tests/fixtures/model-stub
+            .github/actions/ci-infra-lay
       - name: Initialize Ghostty protocol submodules
         run: git submodule update --init --depth 1 ghostty ghostty-next
       - name: Lay ci-stable scripts/ci (RFD 0284)
