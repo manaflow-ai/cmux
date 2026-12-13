@@ -134,7 +134,16 @@ await requireBrowserLane("newtab-lines-move-as-one.browser.test.ts", async () =>
         const grow = await judge(page, `${name}/${gap}/grow`);
         await probe(page);
         for (let line = 8; line >= 0; line--) {
-          for (let k = 0; k <= `Line ${line}`.length; k++) await page.keyboard.press("Backspace");
+          // At a person's pace each character goes, then the line break. Faster than the spring rests the
+          // line's text goes in one edit (Shift+Home), so each line's removal retargets the last one in flight;
+          // seven keys a line let each shrink land and rest a frame or two, which is edits apart, not a clock.
+          if (gap < 100) {
+            await page.keyboard.press("Shift+Home");
+            await page.keyboard.press("Backspace");
+            await page.keyboard.press("Backspace");
+          } else {
+            for (let k = 0; k <= `Line ${line}`.length; k++) await page.keyboard.press("Backspace");
+          }
           // fixed-wait: the pace between lines.
           await page.waitForTimeout(gap);
         }
