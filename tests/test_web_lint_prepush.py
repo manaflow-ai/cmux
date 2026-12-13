@@ -3171,6 +3171,32 @@ class HeavyPoolTests(unittest.TestCase):
         self.assertIn("waits for one of 1 slot(s) of tasks.slice", second.stderr)
         self.assertGreater(time.monotonic() - started, 0.5)
 
+    def test_a_mac_with_no_cgroup_pools_on_host_memory(self):
+        # A 16 GiB Mac: no /proc/meminfo and no cgroup, so heavy_slots() went by cores alone
+        # and no cross-process pool applied: one lane's pre-push ran `vp lint` and `vp check` side by side, two
+        # tsgolint at 6 GB each, and swap took the shared APFS volume from 17 to 8 GiB free in 60 s.
+        with mock.patch.object(self.lint, "in_ci", return_value=False), \
+                mock.patch.object(self.lint, "memory_caps", return_value=[]), \
+                mock.patch.object(self.lint, "host_memory_bytes", return_value=16 * 1024 ** 3), \
+                mock.patch.object(self.lint, "usable_cores", return_value=10):
+            self.assertEqual(self.lint.pool_caps(), [("host", 16 * 1024 ** 3)])
+            self.assertEqual(self.lint.pool_slots(16 * 1024 ** 3), 1)
+            with mock.patch.object(self.lint, "available_gib", return_value=None):
+                self.assertEqual(self.lint.heavy_slots(), 1)
+        with mock.patch.object(self.lint, "in_ci", return_value=False), \
+                mock.patch.object(self.lint, "memory_caps", return_value=[("tasks.slice", 7 * 1024 ** 3)]):
+            self.assertEqual(self.lint.pool_caps(), [("tasks.slice", 7 * 1024 ** 3)])
+        with mock.patch.object(self.lint, "in_ci", return_value=True), \
+                mock.patch.object(self.lint, "memory_caps", return_value=[]):
+            self.assertEqual(self.lint.pool_caps(), [])
+
+    def test_the_host_pool_is_one_per_host_whatever_tmpdir_says(self):
+        # Each lane on a Mac gets its own TMPDIR; a pool under it bounds only that lane.
+        with mock.patch.dict(os.environ, {"TMPDIR": str(self.tmp / "lane-a")}):
+            os.environ.pop("CMUX_HEAVY_POOL_DIR", None)
+            self.assertEqual(self.lint.pool_directory("host").parent.parent, Path("/tmp"))
+            self.assertEqual(self.lint.pool_directory("host"), self.lint.pool_directory("host"))
+
     def test_no_limit_holds_nothing(self):
         with self.lint.heavy_pool_slot("x", cap=None):
             pass
@@ -3257,4 +3283,6 @@ class BloblessMirrorRefTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    import unittest_shard
+
+    unittest_shard.main()

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# nightly.yml, nightly-next-one: acquire the signer admission (moved out of the workflow, 480,000-byte guard).
+# build-sign-notarize-nightly: re-check the manual source reservation on the signer before any credential.
+# Run-attempt ownership spans the split publisher without adoption by this job.
 set -euo pipefail
-ci=.nightly-signing-control/scripts/ci  # Why: run-attempt ownership spans the split publisher without adoption by this job
+ci=.nightly-signing-control/scripts/ci
 python3 "$ci/nightly_next_signer_admission.py" acquire --public-owner-status --wait-seconds 0
 # A successful earlier admission can be reused by Re-run failed jobs.
 if [[ "$ADMITTED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" && "$FORCE_BUILD" != 'true' ]] &&

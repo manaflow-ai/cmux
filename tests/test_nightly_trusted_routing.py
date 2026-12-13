@@ -74,12 +74,15 @@ OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
 CMUX_LINUX = 'cmux-need-secret-nightly'
 CMUX_LINUX_JOBS = ('prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
                    'check-nightly-webviews',
-                   'early-nightly-webviews', 'nightly-next-hedge-verdict', 'place-nightly-next-hedge')
+                   'early-nightly-webviews', 'nightly-next-one-presign', 'nightly-next-hedge-verdict',
+                   'place-nightly-next-hedge')
 # These publication controls intentionally use the ephemeral nightly Linux label, including re-runs. They are
 # separate from the secret-free light jobs above so the route policy documents their credential-bearing purpose.
 # #81145: place-nightly-next-hedge polls with the CI pool tokens (POOL_TOKENS) on its one-job JIT label (need-secret-runner).
 # nightly-next-deltas-publish uploads the signed deltas with the feed R2 keys on the same label, off the signer (RFD 0217).
-JIT_LINUX_JOBS = ('retry-nightly-next', 'publish-nightly', 'place-nightly-next-hedge', 'nightly-next-deltas-publish')
+# upload-live-code-modules and publish-live-code-variant upload the live code variant with the feed R2 keys on the same label, off the signer (RFD 0217).
+JIT_LINUX_JOBS = ('retry-nightly-next', 'publish-nightly', 'place-nightly-next-hedge', 'nightly-next-deltas-publish',
+                  'upload-live-code-modules', 'publish-live-code-variant')
 # The secret-free advisory jobs whose one rustc outgrows a cmux-linux elastic slot's 8 GiB (acpmux's lib: 12.9 GiB,
 # cmux run 47004098296) take the nightly's reserved Linux label on every attempt, which no elastic slot serves
 # (docs/ci/nightly-workflow-notes.md#note-52; test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS).
@@ -149,7 +152,9 @@ OWNED_SECRET_JOBS = {
                           "its GH_TOKEN_SPARES gh steps only",
     'nightly-next-prebuild': "nightly-next-one's compile on the signing Mac as the non-admin compile-guest user: no signing key or environment secret; "
                              "its GH_TOKEN_SPARES gh steps only",
-    'sign-live-code-variant': "signs, notarizes and publishes nightly-next-one's live code variant on the same signer label",
+    'sign-live-code-variant': "signs and notarizes nightly-next-one's live code variant on the same signer label",
+    'upload-live-code-modules': "feed R2 keys to upload the live code module outputs; the one-job secret nightly Linux label",
+    'publish-live-code-variant': "feed R2 keys to publish the notarized live code variant; the one-job secret nightly Linux label",
     'decide': 'reads the routing App key (ci-routing-agent) to place early controls; a credentialed control',
     # #80293: the failure report files and closes its issue as the cmux bot App, on the tail control route.
     'report-nightly-failure': "mints the cmux bot App token (CMUX_BOT_APP_KEY) for the nightly failure issue; no signing secret",
@@ -1127,6 +1132,10 @@ class ManualSourceAdmission(unittest.TestCase):
         step = next(s for s in sign['steps'] if s.get('id') == 'manual-source-fence')
         self.assertEqual(step['env']['ADMITTED_ATTEMPT'], '${{ needs.admit-manual-nightly-next-source.outputs.attempt }}')
         self.assertEqual(sign['outputs']['already_published'], '${{ steps.manual-source-fence.outputs.published }}')
+        fence_script = Path(__file__).resolve().parents[1] / 'scripts/ci/nightly-steps/sign-manual-source-fence.sh'
+        raw_sign = workflow_jobs.document(WORKFLOW_FILE.read_text())['jobs']['build-sign-notarize-nightly']
+        raw_step = next(s for s in raw_sign['steps'] if s.get('id') == 'manual-source-fence')
+        self.assertEqual(raw_step['run'].strip(), 'bash .nightly-signing-control/scripts/ci/nightly-steps/sign-manual-source-fence.sh')
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             helper = work / 'python3'
@@ -1156,7 +1165,7 @@ class ManualSourceAdmission(unittest.TestCase):
                 with self.subTest(admitted=admitted, force=force, proof=proof_status, blocked=blocked):
                     for path in (output, env_file, commands):
                         path.write_text('')
-                    result = subprocess.run(['bash', '-c', step['run']], cwd=work, capture_output=True, env={
+                    result = subprocess.run(['bash', str(fence_script)], cwd=work, capture_output=True, env={
                         **os.environ, 'PATH': f"{temp}:{os.environ['PATH']}",
                         'GITHUB_OUTPUT': str(output), 'GITHUB_ENV': str(env_file), 'COMMANDS': str(commands),
                         'GITHUB_RUN_ATTEMPT': '2', 'ADMITTED_ATTEMPT': admitted, 'FORCE_BUILD': force,

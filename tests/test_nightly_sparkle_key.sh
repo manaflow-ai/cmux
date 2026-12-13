@@ -55,6 +55,15 @@ while IFS= read -r name; do
   [ -f "$ROOT_DIR/scripts/ci/nightly-steps/$name" ] || continue
   step_scripts+=("$ROOT_DIR/scripts/ci/nightly-steps/$name")
 done < <(grep -oE 'scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh' "$WORKFLOW" | sed 's#.*/##' | sort -u)
+# A step script may hand signing to another step script (deltas-sign-handoff.sh runs
+# appcast-with-nearest-deltas.sh after-feed, RFD 0217): the scripts it runs count too.
+if [ "${#step_scripts[@]}" -gt 0 ]; then
+  while IFS= read -r name; do
+    script="$ROOT_DIR/scripts/ci/nightly-steps/$name"
+    [ -f "$script" ] || continue
+    case " ${step_scripts[*]} " in *" $script "*) ;; *) step_scripts+=("$script") ;; esac
+  done < <(cat "${step_scripts[@]}" | grep -oE 'scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh' | sed 's#.*/##' | sort -u)
+fi
 for script in "${step_scripts[@]}"; do
   # A step script that signs (it reads SPARKLE_PRIVATE_KEY) must take it from the helper.
   case "$(grep -c 'SPARKLE_PRIVATE_KEY' "$script")" in

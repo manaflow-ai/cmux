@@ -553,6 +553,15 @@ class NightlyGateTest(unittest.TestCase):
         cls.callees = pr_router.load_manifest()
         cls.affected = ("cheap", head_tier.LAND_AFFECTED_REASON + ": the full tier runs once an hour")
 
+    @staticmethod
+    def reading_parts(paths):
+        # python-tests-reading-changes-1..4 route on the reads the laid router derives (scripts/ci/focused_tests.py,
+        # its own detector tests/test_python_tests_reading_changes.py). The tip's router counts the folders a test
+        # lists with `git ls-files -- DIRS` (#81989) and ci-stable's may not yet, so a scripts/ path routes the parts
+        # under one and not the other: these expectations take the parts from the router that is laid, not a copy.
+        t = ci_steps.load()
+        return [n for n in ci_steps.nightly_gate_steps(t, paths) if n.startswith("python-tests-reading-changes-")]
+
     def landing(self, files, decided=None):
         event = {"action": "synchronize", "pull_request": {
             "draft": False, "labels": [{"name": "ready-to-land"}],
@@ -740,9 +749,10 @@ class NightlyGateTest(unittest.TestCase):
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
         # scripts/, shell-no-here-strings (inputs scripts/**/*.sh).
-        start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
-        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", "shell-guards-reading-changes",
-                 "shell-no-here-strings"]
+        sh = "scripts/cmux-next/generate-third-party-notices.sh"
+        start, why, (jobs, only) = self.landing([sh])
+        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", *self.reading_parts([sh]),
+                 "shell-guards-reading-changes", "shell-no-here-strings"]
         self.assertIn(f"nightly gate: runs only {', '.join(gates)}", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], gates))
 
@@ -773,7 +783,20 @@ class NightlyGateTest(unittest.TestCase):
         table = ci_steps.load()
         hooks = table.steps["web-lint-hook-tests"]
         types = table.steps["webviews-typecheck"]
-        self.assertEqual(hooks.run, "python3 tests/test_web_lint_prepush.py")
+        self.assertIn("tests/unittest_shard.py", hooks.inputs)
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / "tests/test_web_lint_prepush.py"
+            fixture.parent.mkdir()
+            fixture.write_text(
+                "import sys\n"
+                "assert sys.argv[1] == '--shard'\n"
+                "print(sys.argv[2])\n"
+                "sys.exit(1 if sys.argv[2] == '2/3' else 0)\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(["bash", "-ec", hooks.run], cwd=directory, text=True, capture_output=True, timeout=30)
+            self.assertEqual(sorted(result.stdout.splitlines()), ["1/3", "2/3", "3/3"], result.stderr)
+            self.assertNotEqual(result.returncode, 0, "a failed shard must fail the hook gate")
         self.assertNotIn("test_web_lint_prepush.py", types.run)
         self.assertIn("bun run typecheck", types.run)
         # A pull request is charged only the type errors its merge adds (the merge parent's are the base's); a push
@@ -856,7 +879,7 @@ class NightlyGateTest(unittest.TestCase):
                                  "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["rust-notices", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "shell-guards-reading-changes", "phone-speed-icount"]
-                            }.get(path, ["phone-speed-icount"])
+                            }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)
 
     def test_phone_speed_does_not_depend_on_the_nightly_mirror_switch(self) -> None:

@@ -143,8 +143,11 @@ def jobs_with_the_overlay(root: Path = ROOT) -> set[tuple[str, str]]:
         for job_id, job in (jobs or {}).items():
             for step in (job or {}).get("steps") or []:
                 options = (step.get("with") or {}) if isinstance(step, dict) else {}
+                uses = str(step.get("uses") or "").split("@")[0] if isinstance(step, dict) else ""
                 artifact_overlay = (
-                    str(options.get("pattern") or "").startswith("ci-infra-overlay")
+                    (str(options.get("pattern") or "").startswith("ci-infra-overlay")
+                     # .github/actions/ci-infra-lay lays ci-stable in the job itself (RFD 0284)
+                     or (uses.endswith(".github/actions/ci-infra-lay") and str(options.get("what") or "scripts") == "scripts"))
                     # the checkout path's scripts/ci: `scripts/ci` or `.ci-sparse/JOB/scripts/ci`
                     and ("/" + str(options.get("path") or "").strip("/")).endswith("/" + OVERLAY_DIR)
                 )
