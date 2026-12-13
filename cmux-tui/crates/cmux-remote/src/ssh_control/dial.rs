@@ -43,7 +43,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use super::{
     ControlMaster, MasterProof, SSH_BANNER_TIMEOUT, ShareInner, Shared, SharedTarget,
-    SharedTargetInner, SshConnectionError, SshConnectionShare, SshTarget, unattended_open_arguments,
+    SharedTargetInner, SshConnectionError, SshConnectionShare, SshTarget,
+    unattended_open_arguments,
 };
 use crate::ssh_args::private_master_ssh_arguments;
 
