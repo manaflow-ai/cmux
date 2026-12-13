@@ -41,7 +41,7 @@ jobs:
       # controller slots use need-gate or ctl-linux suffixes and their hook
       # starts a fresh container for every job.
       - name: Require GitHub-hosted, Blacksmith, gate JIT, one-job container or persistent controller runner
-        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-') && !(startsWith(runner.name, 'cmux-ctl-') && contains(runner.name, '-ctl-linux-'))) || contains(runner.name, 'glaeda')
+        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-') && !(startsWith(runner.name, 'cmux-ctl-') && (contains(runner.name, '-need-gate-') || contains(runner.name, '-ctl-linux-')))) || contains(runner.name, 'glaeda')
         run: |
           set -euo pipefail
           echo "::error::CLA policy requires a GitHub-hosted, Blacksmith, gate JIT, one-job container or persistent controller runner"
