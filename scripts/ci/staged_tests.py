@@ -12,11 +12,14 @@ instead of laying ci-stable's cmux/tests/X. The staged copy reaches cmux only th
 guards passed, then published to cmux's ci-infra/stable by publish_stable.py), so a cmux pull request can never bless
 its own test: it can only match bytes cmux-infra already merged.
 
-  staged_tests.py keep --root DIR (--git-sha SHA [--git-dir REPO] | --tree DIR)
+  staged_tests.py keep --root DIR (--git-sha SHA [--git-dir REPO] | --tree DIR) [--changed-file F [--pr N]]
       In a ci-infra/stable checkout DIR (scripts/ci, tests, staged): drop DIR/tests/X from the copies to be laid for
       each staged/tests/X whose sha256 equals that commit's (read in REPO, default DIR) or that tree's tests/X, and
       name it. cmux's ci-infra-overlay.yml runs it before it uploads the tests artifact; a rerun's re-resolve runs it
-      against the job's own checkout (--git-sha HEAD --git-dir WORKSPACE).
+      against the job's own checkout (--git-sha HEAD --git-dir WORKSPACE). With --changed-file (the paths the pull
+      request changed, which cmux's changed-tests job already writes), the lay still happens, then exit 1 with one
+      ::error:: per changed file it replaced: "staged copy stale, restage" and the one-line restage when cmux-infra
+      holds other staged bytes of it. Changed-tests never runs ci-stable's copy as if it were the pull request's edit.
   staged_tests.py overlay --root DIR --tree DIR [--base REV]
       Lay a trusted ci-stable checkout's scripts and tests over a land-gate worktree. Keep staged matches (exact, or
       rebased onto --base, below) in that worktree and skip private-only paths when the source is a private
@@ -27,7 +30,7 @@ its own test: it can only match bytes cmux-infra already merged.
       diff. --pr defaults to $CMUX_PR_NUMBER or $PR_NUMBER.
   staged_tests.py stage --pr N [--infra DIR] [--repo manaflow-ai/cmux] [--open]
       In a cmux-infra checkout: write the pull request's version of each guarded test it changes to cmux/staged/tests
-      (only files cmux/tests carries and the PR changed to new bytes); --open commits it on a branch stage/cmux-N,
+      (only files cmux/tests carries and the PR changed to new bytes); --open commits it on a branch stage/cmux-N-HEAD8,
       pushes and opens the cmux-infra pull request. That PR is the review. The version is the file in GitHub's merge
       of the head onto the base branch (what the land gate runs) when that merge is current, else the head's bytes;
       either way the commit it was made against is recorded beside it (X.base).
@@ -46,6 +49,14 @@ chose it, the pull request did not) a tree also keeps tests/X when B0 is an ance
 S onto B's tests/X (`git merge-file B:X B0:X S`) equals the tree's tests/X byte for byte. That admits only reviewed
 bytes: S (cmux-infra review) plus B0..B (feat-cmux-next history). A pull request whose own edit moved after staging
 (cmux#82009) still fails, and check prints the one line that restages it.
+
+Staged bytes went stale when the head moved, and changed-tests said nothing: cmux#82289 was staged or restaged four
+times on 2026-12-13 (cmux-infra #7200, #7242, #7292, #7338). After each push the changed-tests `keep` matched no staged
+copy, laid ci-stable's copy over the pull request's edit and ran that, as if it were the edit. `keep --changed-file`
+now fails that job, naming "staged copy stale, restage" and the one line; `stage --open` opens one cmux-infra pull
+request per head (stage/cmux-N-HEAD8), so a restage never collides with the merged one. Not done, by design: trusting
+the head's own copy of a guarded test, or staging keyed on the pull request number, would let a later unreviewed push
+judge itself (RFD 0284; hq docs/handbook/overlaid-script-test-version-skew.md).
 
 Detectors: cmux-infra cmux/test_staged_tests.py, cmux tests/test_ci_changed_tests_lay_copied_tests.py.
 """
@@ -235,11 +246,15 @@ def owned_edits(root: Path, tree: Path, changed: list[str], base: str | None = N
     """[(rel, why)] for each CHANGED path the overlay would silently replace in TREE: one ci-stable (ROOT) owns under
     tests/ or scripts/ci/, whose bytes in TREE differ from ci-stable's, unless its exact bytes are staged (the overlay
     keeps those). A path TREE deleted, or ci-stable does not carry, or infra-only.txt leaves out, is not named."""
+    matches = set(kept(root / STAGED, tree_reader(tree), tree, resolve_base(tree, base)))
+    return replaced(root, tree_reader(tree), changed, matches)
+
+
+def replaced(root: Path, read, changed: list[str], matches: set[str]) -> list[tuple[str, str]]:
+    """owned_edits for any reader (a tree or a commit), given the staged MATCHES the lay keeps."""
     private = root / "infra-only.txt"
     excluded = {line for raw in private.read_text().splitlines()
                 if (line := raw.strip()) and not line.startswith("#")} if private.is_file() else set()
-    matches = set(kept(root / STAGED, tree_reader(tree), tree, resolve_base(tree, base)))
-    read = tree_reader(tree)
     out = []
     for rel in sorted(set(changed)):
         if not (rel.startswith("tests/") or rel.startswith("scripts/ci/")) or rel in excluded or rel in matches:
@@ -274,6 +289,25 @@ def staging_steps(findings: list[tuple[str, str]], pr: str = "PR") -> str:
     if len(staged) != len(findings):
         lines.append("scripts/ci files: make the same edit in cmux-infra cmux/scripts/ci/ (a cmux pull request cannot change them)")
     return "\n".join(lines)
+
+
+def stale_errors(findings: list[tuple[str, str]], pr: str = "PR") -> list[str]:
+    """One GitHub ::error:: line per finding of replaced(), for the job that runs changed tests (keep
+    --changed-file): the lay put ci-stable's copy where the pull request's edit should run."""
+    step = f"python3 cmux/scripts/ci/staged_tests.py stage --pr {pr} --open"
+    out = []
+    for rel, why in findings:
+        if why == "restage":
+            text = (f"{rel}: staged copy stale, restage. cmux-infra staged other bytes of this test (the edit moved "
+                    f"after staging, cmux#82289), so this job would run ci-stable's copy, not your edit. In a "
+                    f"cmux-infra checkout at main: {step}")
+        elif why == "stage":
+            text = (f"{rel}: not staged. ci-stable's copy replaces your edit in every cmux job (RFD 0284), so this job "
+                    f"would run that copy, not your edit. In a cmux-infra checkout at main: {step}")
+        else:
+            text = f"{rel}: cmux-infra owns it; ci-stable's copy replaces your edit. Make it in cmux-infra cmux/scripts/ci/"
+        out.append(f"::error file={rel}::{text}")
+    return out
 
 
 def check(root: Path, tree: Path, changed: list[str], pr: str = "PR", base: str | None = None) -> int:
@@ -429,6 +463,9 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--git-sha")
     src.add_argument("--tree", type=Path)
     k.add_argument("--git-dir", type=Path, help="the repository --git-sha is read in (default --root)")
+    k.add_argument("--changed-file", type=Path,
+                   help="the paths the pull request changed: exit 1 naming each one the lay still replaces")
+    k.add_argument("--pr", default=os.environ.get("CMUX_PR_NUMBER") or os.environ.get("PR_NUMBER") or "PR")
     o = sub.add_parser("overlay")
     o.add_argument("--root", type=Path, required=True)
     o.add_argument("--tree", type=Path, required=True)
@@ -460,7 +497,13 @@ def main(argv: list[str] | None = None) -> int:
         rels = keep(a.root, read)
         print(f"staged_tests: {len(rels)} staged test(s) kept as the tree has them; "
               f"{len(staged_files(a.root / STAGED))} staged in all")
-        return 0
+        if a.changed_file is None:
+            return 0
+        changed = [c.strip() for c in a.changed_file.read_text().split("\n") if c.strip()]
+        findings = replaced(a.root, read, changed, set(rels))
+        for line in stale_errors(findings, a.pr):
+            print(line)
+        return 1 if findings else 0
     infra = a.infra.resolve()
     if not (infra / "cmux" / "guards.txt").exists():
         print(f"staged_tests: {infra} is not a cmux-infra checkout (no cmux/guards.txt)", file=sys.stderr)
@@ -477,7 +520,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"staged_tests: staged {len(wrote)} test(s) of {a.repo}#{a.pr} at {head[:12]} "
           f"(base {base[:12] if base else 'unrecorded'}): {wrote}")
     if a.open:
-        branch = f"stage/cmux-{a.pr}"
+        # One branch per head: a restage after a push opens a fresh pull request, never collides with a merged one.
+        branch = f"stage/cmux-{a.pr}-{head[:8]}"
         run(["git", "switch", "-C", branch], infra)
         paths = [p for r in wrote for p in (f"cmux/{STAGED}/{r}", f"cmux/{STAGED}/{r}{BASE_SUFFIX}")
                  if (infra / p).is_file()]
@@ -488,7 +532,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"(cmux/scripts/ci/staged_tests.py). Each file is the PR's bytes merged onto base "
                 f"{base or 'unrecorded'}; review it against cmux/tests:\n\n" + "".join(f"- `{r}`\n" for r in wrote))
         run(["gh", "pr", "create", "--head", branch, "--title",
-             f"cmux/staged: stage {a.repo}#{a.pr}'s guarded test edits", "--body", body], infra)
+             f"cmux/staged: stage {a.repo}#{a.pr}'s guarded test edits at {head[:8]}", "--body", body], infra)
     return 0
 
 
