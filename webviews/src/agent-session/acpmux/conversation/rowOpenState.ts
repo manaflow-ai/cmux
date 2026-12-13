@@ -19,8 +19,11 @@ import type { AcpmuxRow } from "../model";
 import { cardOpen } from "../turnChanges/openStore";
 import { inboxThreadKey } from "./inboxNotice";
 import { messageOpened } from "./incomingOpened";
+import { sentPageStateSignature } from "./sentMessageLineModel";
 import { thoughtChoicesNaming } from "./thoughtChoices";
 import { choicesNaming } from "./transcriptDisclosureModel";
+import { sendGroupDisclosureKey } from "./turnRowsModel";
+import { toolGroups } from "./toolGroups";
 
 /// The ids a row's disclosures are keyed under: its own and its calls'.
 function keyedIds(row: AcpmuxRow, into: string[]): void {
@@ -54,7 +57,14 @@ export function rowOpenState(sessionId: string | undefined, row: AcpmuxRow): str
   }
   const choices = choicesNaming(sessionId, ids);
   const thoughts = thoughtChoicesNaming(row.id);
-  return `${flags}${choices === "" ? "" : `|${choices}`}${thoughts === "" ? "" : `|${thoughts}`}`;
+  const sentPages: string[] = [];
+  for (const group of toolGroups(row.items ?? [])) {
+    if (group.type !== "sendGroup") continue;
+    const key = sendGroupDisclosureKey(group);
+    sentPages.push(`${key}=${sentPageStateSignature(sessionId, key)}`);
+  }
+  const sentPageState = sentPages.join(";");
+  return `${flags}${choices === "" ? "" : `|${choices}`}${thoughts === "" ? "" : `|${thoughts}`}${sentPageState === "" ? "" : `|${sentPageState}`}`;
 }
 
 /// Whether a height drawn with open state `known.open` may place `row` now (VirtualTranscript.tsx's

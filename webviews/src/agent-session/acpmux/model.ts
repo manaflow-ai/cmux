@@ -123,7 +123,7 @@ import { mcpCall } from "./conversation/mcpCalls";
 import { hidesEveryCall, visibleToolItems } from "./conversation/mcpPresentation";
 import { subsessionCall } from "./conversation/subsessionCalls";
 import { agentMessage } from "./conversation/agentMessages";
-import { SEND_PAGE_SIZE } from "./conversation/sentMessageLineModel";
+import { sentPageView } from "./conversation/sentMessageLineModel";
 import type { ChatTool } from "./summary/chatTools";
 import type { TaskGoal } from "./goal";
 import { MessagePlacement } from "./conversation/messagePlacement";
@@ -2185,8 +2185,12 @@ function activityStepHeight(item: AcpmuxActivity, width: number, state: StepStat
     if (subsession.tool === "start" && subsession.prompt)
       return cardHeight("working") + replyHeight(subsession.prompt) + toolRowHeight();
     // A message to a sub-session is the sent-message row a shell `acpmux send` draws (SubsessionCallCard.tsx SentLine,
-    // SentMessageLine.tsx): one tool row.
-    if (subsession.tool === "send") return messageRowHeight(Boolean(subsession.text.trim()));
+    // SentMessageLine.tsx): one tool row and, when opened, the same message body and Raw line.
+    if (subsession.tool === "send")
+      return (
+        messageRowHeight(Boolean(subsession.text.trim())) +
+        openMessageBody(subsession.text, width, disclosureOpen(sessionId, sendDisclosureKey(tool.id)))
+      );
     return 40;
   }
   switch (tool.kind) {
@@ -2287,6 +2291,12 @@ function openShellBody(tool: NonNullable<AcpmuxActivity["tool"]>, width: number,
 /// An opened `acpmux send` (SentMessageLine.tsx, its `send:` disclosure): the whole message in a card under its line
 /// (`.cv-agentmsg__open`, 12px above and below, 12px padding, text on reply lines 62px narrower than the row), plus
 /// a 24px Raw line. A message with no words (a file's) opens to Raw alone, left out here. Closed: nothing.
+function openMessageBody(text: string, width: number, open: boolean): number {
+  if (!text.trim() || !open) return 0;
+  if (openedPrepared.size > 256) openedPrepared.clear();
+  return 12 + 24 + textHeight(text.trim(), Math.max(80, width - 62), openedPrepared) + 24 + 12;
+}
+
 function openSendBody(
   tool: NonNullable<AcpmuxActivity["tool"]>,
   width: number,
@@ -2296,9 +2306,11 @@ function openSendBody(
   if (!sends) return 0;
   let height = 0;
   for (const send of sends) {
-    if (!send.text?.trim() || !disclosureOpen(sessionId, sendDisclosureKey(tool.id, send.index))) continue;
-    if (openedPrepared.size > 256) openedPrepared.clear();
-    height += 12 + 24 + textHeight(send.text.trim(), Math.max(80, width - 62), openedPrepared) + 24 + 12;
+    height += openMessageBody(
+      send.text ?? "",
+      width,
+      disclosureOpen(sessionId, sendDisclosureKey(tool.id, send.index)),
+    );
   }
   return height;
 }
@@ -2542,14 +2554,16 @@ function foldedGroupHeight(
   if (group.type === "sendGroup") {
     let height = messageRowHeight(true);
     if (closed) return height;
-    for (const entry of group.entries.slice(0, SEND_PAGE_SIZE)) {
+    const view = sentPageView(sessionId, sendGroupDisclosureKey(group), group.entries);
+    for (const at of view.mounted) {
+      const entry = group.entries[at]!;
       height +=
         entry.type === "send"
           ? messageRowHeight(entry.send.state !== "failed" && Boolean(entry.send.text?.trim() || entry.send.file)) +
             openSendBody(entry.item.tool!, width, sessionId, [entry.send])
           : activityStepHeight(entry.item, width, { sessionId });
     }
-    if (group.entries.length > SEND_PAGE_SIZE) height += toolRowHeight();
+    if (view.pager) height += toolRowHeight();
     return height;
   }
   if (group.type === "group") return toolRowHeight();

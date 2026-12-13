@@ -249,6 +249,7 @@ function groupNode(
   group: ToolGroup,
   index: number,
   rowId: string,
+  sessionId: string | undefined,
   rowAt: number,
   live: boolean,
   folded = false,
@@ -308,7 +309,7 @@ function groupNode(
     case "sendGroup": {
       const key = sendGroupDisclosureKey(group);
       return (
-        <SentMessageGroup key={key} entries={group.entries} disclosureKey={key}>
+        <SentMessageGroup key={key} entries={group.entries} rowId={rowId} sessionId={sessionId} disclosureKey={key}>
           {group.entries.map((entry, at) =>
             entry.type === "send" ? (
               <AcpmuxSendLine
@@ -319,7 +320,7 @@ function groupNode(
                 grouped
               />
             ) : (
-              groupNode(entry, at, rowId, rowAt, false)
+              groupNode(entry, at, rowId, sessionId, rowAt, false)
             ),
           )}
         </SentMessageGroup>
@@ -404,6 +405,7 @@ export function ToolRows({
           group,
           at,
           row.id,
+          sessionId,
           row.at,
           row.live === true && at === groups.length - 1,
           // A run line open from the start (`runOpen`) opens the groups it holds too.
