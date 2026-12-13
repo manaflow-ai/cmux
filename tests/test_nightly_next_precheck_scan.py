@@ -692,6 +692,14 @@ class TickWalkReachesNightlyNextTests(unittest.TestCase):
             check=True, capture_output=True, text=True,
         ).stdout.strip()
 
+    def test_the_fixture_git_runs_no_detached_maintenance(self):
+        # Release-notary on cmux#82339 (job 151097970402): setUp's bare clone of the 200-commit source died with
+        # "fatal: failed to copy file to .../origin.git/objects/maintenance.lock": a commit's detached
+        # `git maintenance run --auto` was still writing into the source. Every git this test runs must see it off.
+        out = subprocess.run(["git", "-C", str(self.tmp / "source"), "config", "--get", "maintenance.auto"],
+                             capture_output=True, text=True).stdout.strip()
+        self.assertEqual(out, "false")
+
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="tick-reach-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
