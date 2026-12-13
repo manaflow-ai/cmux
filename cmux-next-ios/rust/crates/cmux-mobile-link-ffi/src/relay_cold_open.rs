@@ -8,7 +8,7 @@
 //! first screen older than what the phone already holds is refused (`None`), never shown.
 //! [`PhoneCatchUp::relay_cold_open_replaced`] says, by `(epoch, seq)`, when live or catch-up state
 //! has reached past it. Swift only fetches the bytes, agrees ECDH with the push key and renders.
-//! The app calls it behind the relay catch-up switch (`relay.deltaCatchup`, off by default).
+//! The app calls it behind the relay catch-up switch (`relay.deltaCatchup`, on unless turned off).
 
 use std::sync::Arc;
 

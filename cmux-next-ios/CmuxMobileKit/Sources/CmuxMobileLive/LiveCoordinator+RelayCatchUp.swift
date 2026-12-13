@@ -16,14 +16,14 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "relay-catch-up
 /// Rust (`PhoneCatchUp.relayRequest` / `relayApply`, `cmux_mobile_core::catch_up::relay`)
 /// builds the request, opens each delta and moves the same cursors a Mac reply moves; Swift
 /// posts the bytes and agrees ECDH with the push key, whose scalar stays in the Secure
-/// Enclave. Off by default (`relayDeltaCatchupKey`, `relay.deltaCatchup`); a surface the relay
+/// Enclave. On unless the person turns `relay.deltaCatchup` off (Leo, 2026-12-12: "it's just a refreshed thing that doesnt even serve up the cache"); a surface the relay
 /// cut waits for the Mac's own catch-up.
 enum RelayCatchUp {
-    /// `relay.deltaCatchup`: off by default.
+    /// `relay.deltaCatchup`: on unless the key is set to false, so a cold open serves the relay cache with no setting touched.
     static let enabledKey = "cmuxMobile.settings.relayDeltaCatchup"
 
     static func enabled(_ defaults: UserDefaults = .standard) -> Bool {
-        defaults.bool(forKey: enabledKey)
+        defaults.object(forKey: enabledKey) as? Bool ?? true
     }
 }
 
