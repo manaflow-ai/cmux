@@ -77,7 +77,7 @@ class SwiftLinuxPackagesCheckout(unittest.TestCase):
         job = self.doc["jobs"]["mac-fallback"]
         fleet = {"env.VIA_STEP": "1"}
         got = patterns(first_checkout(job, fleet), fleet)
-        self.assertEqual(sorted(p.strip("/") for p in got), sorted(["scripts/ci", LAY]))
+        self.assertEqual(sorted(p.strip("/") for p in got), sorted(["scripts/ci", "scripts/select-ci-xcode.sh", LAY]))
         fork = {"env.VIA_STEP": "0"}
         step = first_checkout(job, fork)
         got = patterns(step, fork)
