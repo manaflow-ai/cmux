@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 import CmuxNextMobile
 @testable import CmuxNextServer
 import CmuxNextWakeupsTestSupport
@@ -93,8 +94,10 @@ import Testing
         return AddDeviceView(model: model)
     }
 
+    /// Every label's text in the card: AppKit fields and the ChromeLabel that ThemedLabel draws with.
     static func texts(in view: NSView) -> [String] {
-        ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap { texts(in: $0) }
+        let own = (view as? NSTextField)?.stringValue ?? (view as? ChromeLabel)?.stringValue
+        return (own.map { [$0] } ?? []) + view.subviews.flatMap { texts(in: $0) }
     }
 
     @Test func opensOnSetUpANewDeviceWhenNothingIsLeftToAdd() async {
