@@ -59,13 +59,17 @@ public final class HomeChiefOnboardingChief {
     ///   - catalog: This Mac's model catalog (`_acpmux/models`), nil when it could not be read.
     ///   - rename: Renames the Chief; nil when the name was saved, else why not.
     ///   - setup: This Mac's harness setup (install, sign-in); nil offers picks only.
-    public init(source: any HomeChiefEngineSource, catalog: @escaping @MainActor () async -> JSONValue? = { nil },
+    public init(source: any HomeChiefEngineSource, catalog: @escaping @MainActor () async -> JSONValue? = HomeChiefOnboardingChief.noCatalog,
                 rename: @escaping @MainActor (String) async -> HomeChiefRenameFailure?, setup: (any ChiefOnboardingSetup)? = nil) {
         self.source = source
         catalogs = catalog
         renames = rename
         setupSource = setup
     }
+
+    /// `catalog`'s default: no model catalog. A named function avoids the
+    /// `async_closure_default_arg` crash class from a weak async closure default symbol.
+    public nonisolated static func noCatalog() async -> JSONValue? { nil }
 
     /// Reads the engine and the model catalog again and shows them.
     @discardableResult
