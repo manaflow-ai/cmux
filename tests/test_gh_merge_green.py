@@ -2605,6 +2605,11 @@ class MergedHeadChecksRegression(unittest.TestCase):
     def run_merge(self, directory, pr_files, *, fork=False, trust_head=False, extra_args=(), changed_files=None, full=True, helper_kwargs=None,
                   partial=False, no_local_git=False, broken_origin=False, **kwargs):
         global HEAD
+        check_list = (helper_kwargs or {}).get("check_paths")
+        if check_list is not None:
+            # The check-path gate reads the list from local git first: the fixture base carries the one the fake
+            # API answers, as feat-cmux-next carries scripts/ci/check-paths.txt.
+            kwargs["base_files"] = {**(kwargs.get("base_files") or {}), "scripts/ci/check-paths.txt": check_list}
         work, head, bin_dir = self.fixture(directory, pr_files, **kwargs)
         lazy = os.environ.get("GIT_NO_LAZY_FETCH")
         xdg = os.environ.get("XDG_CONFIG_HOME")
