@@ -37,7 +37,6 @@ export class RailRows<T extends MinimapTick> {
       return indexedTurn(this.earlier, this.sessionId, at - this.pendingCount - earlierPrefix) as unknown as T;
     const heldEnd = this.heldStart + this.items.length;
     if (at < heldEnd) return this.items[at - this.heldStart];
-    const laterPrefix = PromptHeads.total(this.later) - this.later.length;
     if (at < this.laterStart) return this.pending(this.sessionId, at);
     return indexedTurn(this.later, this.sessionId, at - this.laterStart) as unknown as T;
   }
