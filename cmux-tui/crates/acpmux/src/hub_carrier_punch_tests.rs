@@ -728,6 +728,11 @@ impl super::super::Tickets for NoPeers {
     }
 }
 
+/// A punch listener's address on loopback (it listens on the wildcard, which no offer names).
+fn loopback(listener: &tokio::net::TcpListener) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()))
+}
+
 /// Offer `toward` to `carrier` as a dialer does over the relay stream; the answer it reads.
 async fn offer_to(
     carrier: &Arc<HubCarrier>,
@@ -765,7 +770,7 @@ async fn live_punched_links_do_not_hold_the_answer_slots() {
     let mut live = Vec::new();
     for n in 0..MAX_ANSWERS_AT_ONCE {
         let dialer = punch_listener(0).unwrap();
-        let at = dialer.local_addr().unwrap();
+        let at = loopback(&dialer);
         let (serving, answer) = offer_to(&carrier, at).await;
         assert!(answer.is_ok(), "offer {n} of {MAX_ANSWERS_AT_ONCE}: {answer:?}");
         let accepted = tokio::time::timeout(Duration::from_secs(5), dialer.accept()).await;
@@ -775,7 +780,7 @@ async fn live_punched_links_do_not_hold_the_answer_slots() {
     assert!(live.iter().all(|(serving, _, _)| !serving.is_finished()), "all links live");
 
     let ninth = punch_listener(0).unwrap();
-    let (serving, answer) = offer_to(&carrier, ninth.local_addr().unwrap()).await;
+    let (serving, answer) = offer_to(&carrier, loopback(&ninth)).await;
     assert!(
         answer.is_ok(),
         "with {MAX_ANSWERS_AT_ONCE} live punched links the next offer still gets an answer: \
