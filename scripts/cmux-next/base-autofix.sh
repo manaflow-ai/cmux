@@ -158,9 +158,17 @@ frozen() { # repository-relative path -> 0 when frozen; a "!" line exempts a pat
 # minutes compiling acpmux's tests cold for a bless that then failed, with the job's commit and push still ahead. Past
 # the budget the step fails like any other, so its files are put back and it is left; the line it adds to the step's
 # log names the budget for the left: message.
+# CMUX_BASE_AUTOFIX_CARGO_DEADLINE (epoch seconds) caps every step's budget at the time left before it, so a job's
+# steps together end before the job's timeout (cmux-next-base-autofix.yml cargo-repairs); past it a step does not start.
 cargo_step() {
-  local budget="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-0}" status=0
+  local budget="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-0}" deadline="${CMUX_BASE_AUTOFIX_CARGO_DEADLINE:-0}" status=0 left
   [[ "$budget" =~ ^[0-9]+$ ]] || budget=0
+  [[ "$deadline" =~ ^[0-9]+$ ]] || deadline=0
+  if ((deadline > 0)); then
+    left=$((deadline - $(date +%s)))
+    if ((left <= 0)); then echo "error: cargo $1 ran past its 0s budget (the job's cargo deadline had passed)"; return 124; fi
+    if ((budget == 0 || left < budget)); then budget=$left; fi
+  fi
   if ((budget == 0)); then cargo "$@"; return; fi
   timeout --kill-after=30 "$budget" cargo "$@" || status=$?
   if ((status == 124 || status == 137)); then echo "error: cargo $1 ran past its ${budget}s budget (no warm build)"; fi
