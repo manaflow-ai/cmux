@@ -200,6 +200,9 @@ class WebLintPrePushTests(unittest.TestCase):
             "scripts/web_lint_prepush.py",
             "scripts/ci/fast_gate_webviews_checks.py",
             "scripts/ci/ci_scratch.py",
+            # ci_scratch.py as the CI overlay lays it imports run_bounded from here; without it every run that
+            # loads fast_gate_webviews_checks stops on ModuleNotFoundError.
+            "scripts/ci/ci_process_tree.py",
             "scripts/cmux-next/prepush-gate.py",
             "scripts/cmux-next/push_range.py",
             "scripts/cmux-next/git_batch.py",
@@ -213,6 +216,7 @@ class WebLintPrePushTests(unittest.TestCase):
             "scripts/merge-baseline.py",
             "scripts/merge-daemon-capabilities.py",
             "scripts/merge-insertions.py",
+            "scripts/merge-workflow-overlay-if.py",
             "scripts/merge-cargo-lock.py",
             "scripts/ci/merge_main_resolver.py",
             "scripts/ci/validate_test_execution_registry.py",
@@ -1548,6 +1552,7 @@ class WebLintPrePushTests(unittest.TestCase):
         self.commit("web, webviews and tui changes")
         head = self.git("rev-parse", "HEAD").stdout.strip()
         lint = load_lint(self.repo)
+        stand_ins = f"{self.repo / 'webviews/node_modules/.bin'}{os.pathsep}{os.environ['PATH']}"
 
         def normal(area, words):
             return f"{Path(area).name}: {' '.join([Path(words[0]).name, *words[1:]])}"
@@ -1594,7 +1599,9 @@ class WebLintPrePushTests(unittest.TestCase):
                     with self.subTest(heavy=heavy, fix=fix, where=where):
                         if where == "lint tree":
                             self.git("checkout", "--quiet", "HEAD~1")
-                        env = {"CMUX_LOCAL_HEAVY_CHECKS": heavy, "GITHUB_ACTIONS": "", "CI": ""}
+                        # The fixture's bun stand-in on PATH: what a host with bun plans and runs, on any host (a
+                        # Linux pool runner has npm and no bun, and both runs then stop at the refused install).
+                        env = {"CMUX_LOCAL_HEAVY_CHECKS": heavy, "GITHUB_ACTIONS": "", "CI": "", "PATH": stand_ins}
                         # The dry run first: the run writes build and install stamps, which change what comes next.
                         with mock.patch.dict(os.environ, env), \
                                 mock.patch.object(lint, "build_current", lambda repo, build: False), \
@@ -1675,7 +1682,10 @@ class WebLintPrePushTests(unittest.TestCase):
             stderr.seek(0)
             stderr.truncate()
             spawned.clear()
-            with mock.patch.dict(os.environ, {"CMUX_LOCAL_HEAVY_CHECKS": "1", "GITHUB_ACTIONS": "", "CI": ""}), \
+            # The fixture's bun stand-in on PATH, so the install runs on a host without bun too.
+            stand_ins = f"{self.repo / 'webviews/node_modules/.bin'}{os.pathsep}{os.environ['PATH']}"
+            with mock.patch.dict(os.environ, {"CMUX_LOCAL_HEAVY_CHECKS": "1", "GITHUB_ACTIONS": "", "CI": "",
+                                              "PATH": stand_ins}), \
                     mock.patch.object(lint.subprocess, "run", spy), mock.patch("sys.stderr", stderr):
                 self.assertEqual(lint.main(["--repo", str(self.repo), "--base", "HEAD~2", "--head", "HEAD", *argv]), 0)
             return stderr.getvalue()
@@ -1844,6 +1854,39 @@ class WebLintPrePushTests(unittest.TestCase):
         with mock.patch.object(lint.shutil, "which", lambda name: None):
             missing = lint.ensure_deps(self.repo, "webviews", force=True)
         self.assertIn("bun is not on PATH", missing.output)
+
+    def test_a_host_without_bun_plans_the_refused_install_it_runs(self):
+        # A Linux pool runner with npm and no bun (run 48985041747): the dry run listed `bun install` and every check,
+        # while the run stopped at ensure_deps' "bun is not on PATH" and spawned none of them. The plan now names the
+        # refusal and holds the checks back, as the run does.
+        self.heavy_fixture()
+        (self.repo / "webviews/bun.lock").write_text("{}\n")
+        self.commit("a lockfile, so the run installs")
+        lint = load_lint(self.repo)
+        plan = lint.make_plan(self.repo, ["webviews/src/app.ts"], guard_executed=False)
+        real_which, real_run = shutil.which, subprocess.run
+        no_bun = lambda name, *a, **k: None if Path(name).name == "bun" else real_which(name, *a, **k)
+        spawned = []
+
+        def spy(command, *args, **kwargs):
+            words = command.split() if isinstance(command, str) else [str(w) for w in command]
+            if Path(words[0]).name == "git":
+                return real_run(command, *args, **kwargs)
+            spawned.append(" ".join(words))
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with mock.patch.object(lint.shutil, "which", no_bun), mock.patch.object(lint.subprocess, "run", spy), \
+                mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
+            _, setup, fixes, jobs = lint.plan_steps(self.repo, plan, False, True, True, "web-lint")
+            results = lint.run_plan(self.repo, plan, fix=False)
+
+        self.assertEqual(spawned, [], "the run spawns nothing after a refused install")
+        self.assertEqual([(r.label, r.returncode) for r in results], [("webviews", 127)])
+        self.assertIn("bun is not on PATH", results[0].output)
+        self.assertEqual((fixes, jobs), ([], []), "the plan holds back the checks the run never starts")
+        self.assertEqual([lint.shown(step) for step in setup if isinstance(step[1], str)],
+                         [lint.shown(step) for step in setup])
+        self.assertTrue(setup and all("bun is not on PATH" in lint.shown(step) for step in setup), setup)
 
     def test_a_nested_check_runner_resolves_to_its_pieces(self):
         lint = load_lint(self.repo)
