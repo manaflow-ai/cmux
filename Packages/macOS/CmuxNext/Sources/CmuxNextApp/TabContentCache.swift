@@ -358,7 +358,6 @@ final class TabContentCache {
         page.delegate = pageRequests
         if page.engineKind == .cef { page.keyRouter = keyRouter }
         (page as? CEFTab)?.devToolsObserver = self
-        browserRouting.adopt(page, for: key)
         let incognito = cef.stores.offTheRecord.isOffTheRecord(page.profileID) ? incognitoMemory : nil
         let history = browserTabs.privacy.historySource(for: key, incognito?.history ?? history(for: page.profileID))
         let entry = BrowserEntry(tab: page, suggestionEngine: suggestionEngine(forPage: page), history: history)
