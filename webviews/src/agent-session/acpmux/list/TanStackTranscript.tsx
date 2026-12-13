@@ -598,6 +598,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const writeGraceRafRef = useRef(0);
   const lastScrollTopRef = useRef(0);
   const scrollLeadRef = useRef({ delta: 0, at: 0 });
+  const scrollWarmWindowRef = useRef<RowWindow>();
   const recordProgrammaticWrite = useCallback((landed: number) => {
     const now = performance.now();
     const ring = recentWritesRef.current;
@@ -2488,14 +2489,25 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // Compute mounted ranges: while positioning is pending (initial open or chat switch), project
   // target-window rows directly so the first commit mounts latest/openAt rows, never top rows.
   const mountedRanges = useMemo(() => {
-    if (released) return NO_RANGES;
+    if (released) {
+      scrollWarmWindowRef.current = undefined;
+      return NO_RANGES;
+    }
     if (pendingScroll) {
+      scrollWarmWindowRef.current = undefined;
       return projectWindow(virtualizer.measurementsCache, rows, openAt, contentStart, totalSize, box.height).range;
     }
     const visible = rangesOfVirtualItems(virtualItems);
     const scrollTop = (virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0) - contentStart;
     const recentDelta = performance.now() - scrollLeadRef.current.at <= 120 ? scrollLeadRef.current.delta : 0;
-    const warm = scrollWarmWindow(placedLayout.geometry, scrollTop, box.height, recentDelta);
+    const warm = scrollWarmWindow(
+      placedLayout.geometry,
+      scrollTop,
+      box.height,
+      recentDelta,
+      scrollWarmWindowRef.current,
+    );
+    scrollWarmWindowRef.current = warm;
     return mergeMountedRanges([...visible, warm]);
   }, [
     released,

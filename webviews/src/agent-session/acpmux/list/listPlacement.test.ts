@@ -112,8 +112,8 @@ describe("windowFor", () => {
 describe("scrollWarmWindow", () => {
   test("keeps a viewport of trail and leads in the direction of motion", () => {
     const still = scrollWarmWindow(flat, 3000, 400);
-    const up = scrollWarmWindow(flat, 3000, 400, -100);
-    const down = scrollWarmWindow(flat, 3000, 400, 100);
+    const up = scrollWarmWindow(flat, 3000, 400, -1000);
+    const down = scrollWarmWindow(flat, 3000, 400, 1000);
 
     expect(up.first).toBeLessThan(still.first);
     expect(up.last).toBe(still.last);
@@ -123,6 +123,15 @@ describe("scrollWarmWindow", () => {
 
   test("caps a large fling at four viewports of directional lead", () => {
     expect(scrollWarmWindow(flat, 3000, 400, 1000)).toEqual(scrollWarmWindow(flat, 3000, 400, 10000));
+  });
+
+  test("grows a directional lead incrementally after the first mounted window", () => {
+    const initial = scrollWarmWindow(flat, 3000, 400);
+    const next = scrollWarmWindow(flat, 3000, 400, 10000, initial);
+
+    expect(next.first).toBe(initial.first);
+    expect(next.last).toBeGreaterThan(initial.last);
+    expect(next.last - initial.last).toBeLessThanOrEqual(3);
   });
 
   test("mounts nothing without rows or a viewport", () => {
