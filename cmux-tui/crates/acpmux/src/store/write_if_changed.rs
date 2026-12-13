@@ -37,6 +37,7 @@ mod tests {
     use super::*;
     /// A checkpoint saved again with what it holds is not replaced: same inode, no new path for
     /// fseventsd (2026-12-12). Different bytes still replace it.
+    #[cfg(unix)]
     #[test]
     fn write_atomic_if_changed_leaves_an_equal_file_alone() {
         use std::os::unix::fs::MetadataExt;

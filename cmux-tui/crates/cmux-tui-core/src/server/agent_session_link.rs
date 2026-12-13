@@ -47,11 +47,10 @@ mod phone_lane_tests;
 #[path = "agent_session_link_tests.rs"]
 mod tests;
 
-/// Declared by the Mac's mobile host on a paired phone's daemon lane, with the phone's link id
-/// (`set-client-info {remote, device_id, capabilities}`, before any line of the phone's): links
-/// this daemon opens to acpmux for that connection's agent verbs name the phone
-/// ([`AcpmuxSocket::for_client`]). Sticky, as every capability is.
-pub const PHONE_LANE_CAPABILITY: &str = "phone-lane-v1";
+/// Declared on a paired phone's daemon lane: links this daemon opens to acpmux for that
+/// connection's agent verbs name the phone ([`AcpmuxSocket::for_client`]). Defined in `server.rs`,
+/// which every platform builds: the connection registry reads it on Windows too.
+pub use crate::server::PHONE_LANE_CAPABILITY;
 
 /// acpmux's first line naming the phone a link serves (acpmux `server/phone_lane.rs`).
 const PHONE_LANE_METHOD: &str = "_acpmux/phone_lane";

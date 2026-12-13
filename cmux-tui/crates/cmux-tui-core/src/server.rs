@@ -503,6 +503,12 @@ pub const DAEMON_SHUTDOWN_EVENT: &str = "daemon-shutdown";
 /// [`DAEMON_SHUTDOWN_EVENT`] (whether a replacement daemon follows). Others
 /// get the bare event, which strict older SDK decoders accept.
 pub const DAEMON_SHUTDOWN_RESTART_CAPABILITY: &str = "daemon-shutdown-restart-v1";
+/// Declared by the Mac's mobile host on a paired phone's daemon lane, with the phone's link id
+/// (`set-client-info {remote, device_id, capabilities}`, before any line of the phone's): links
+/// this daemon opens to acpmux for that connection's agent verbs name the phone
+/// (`AcpmuxSocket::for_client`, unix only). Sticky, as every capability is. Here, not in the
+/// unix-only `agent_session_link.rs`, because the connection registry reads it on every platform.
+pub const PHONE_LANE_CAPABILITY: &str = "phone-lane-v1";
 /// Advertises `if_idle` on `shutdown-daemon`: stop only while no other
 /// client is connected and no terminal is live, else refuse with
 /// `error_code` `daemon_busy` and what uses the daemon in `error_details`.

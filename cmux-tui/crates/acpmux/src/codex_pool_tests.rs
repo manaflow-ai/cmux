@@ -354,6 +354,7 @@ fn a_launch_seats_32_chats_per_server_and_a_chat_goes_back_to_its_own() {
     assert_eq!(take_seat(&home, 501, "k", Some("new")).unwrap().shard, 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_launch_accepts_the_last_pool_seat_then_refuses_the_next_chat() {
     let _alone = SEATS_AND_SPAWNS.lock().unwrap_or_else(|e| e.into_inner());

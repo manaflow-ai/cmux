@@ -276,6 +276,7 @@ pub mod memory_follow;
 pub mod model_router;
 pub mod parked_wait;
 pub(crate) mod pause_quiet;
+#[cfg(unix)]
 #[path = "cli/process_owner.rs"]
 pub mod process_owner;
 pub(crate) mod program_name;

@@ -64,6 +64,7 @@ fn home_and_override_resolve_as_cmux_config_does() {
 /// a write in place of the same length (its times kept) and an atomic replace each read anew, and a
 /// file written within the last two seconds is never kept (a second write in the same clock tick
 /// could keep its times).
+#[cfg(unix)]
 #[test]
 fn the_kept_parse_follows_every_change_of_the_file() {
     let dir = std::env::temp_dir().join(format!("acpmux-settings-{}", uuid::Uuid::now_v7()));
