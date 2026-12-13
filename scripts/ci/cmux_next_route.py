@@ -456,8 +456,8 @@ NATIVE_SCRIPT_INPUTS = (
     # scripts/live-code/seed.sh runs seed_derived_data.py, which reads these two: the app build reads them.
     "scripts/ci/seed_derived_data.py", "scripts/ci/owned_build_state.py", "scripts/ci/r2-cache.sh",
     # reload.sh builds through run-xcodebuild-with-diagnostics.sh, which sources github-egress-direct.sh for the
-    # package fetches xcodebuild resolves before it builds.
-    "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh",
+    # package fetches xcodebuild resolves before it builds, and swiftpm-binary-module-guard.sh (fetch retries).
+    "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh", "scripts/ci/swiftpm-binary-module-guard.sh",
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
     # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
     "scripts/ci/job_deadline.sh",
@@ -745,22 +745,22 @@ class DaemonGraph:
         return index
 
 
-def daemon_graph(root: Path) -> DaemonGraph | None:
-    """The daemon tier's inputs at ROOT's HEAD, read once per commit. None when the graph cannot be read (no tomllib
-    before Python 3.11, a partial clone, a manifest it cannot parse): the daemon tier then routes by the tree key's
-    inputs, every file the published binaries' key holds."""
+def daemon_graph(root: Path, changed: list[str]) -> DaemonGraph | None:
+    """The daemon tier's inputs and placement of CHANGED at ROOT's HEAD; unreadable graphs return None."""
     try:
         import affected_jobs  # noqa: PLC0415 - cargo_test_verdict needs tomllib (Python 3.11)
         import git_tree  # noqa: PLC0415
         head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True,
                               check=True).stdout.strip()
         key = ("daemon", str(root.resolve()), head)
-        if key not in _READ:
-            with git_tree.GitTree(root, head) as tree:
-                found = affected_jobs.placement(DAEMON_JOB, tree, root)
-                present = frozenset(tree.entries())
-            _READ[key] = DaemonGraph(found.inputs, found, present)
-        return _READ[key]
+        cached = _READ.get(key)
+        if cached is not None and cached.placement.covers(changed):
+            return cached
+        with git_tree.GitTree(root, head) as tree:
+            found = affected_jobs.placement(DAEMON_JOB, tree, root, changed=changed)
+            present = frozenset(tree.entries())
+        _READ[key] = daemon = DaemonGraph(found.inputs, found, present)
+        return daemon
     except Exception:  # noqa: BLE001 - unreadable: never fewer daemon runs than the tree key gives
         return None
 
@@ -1479,7 +1479,7 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
         return result
     packages = package_inputs(root, graph)
     tree_inputs = tree_input_paths(root)
-    daemon = daemon_graph(root)
+    daemon = daemon_graph(root, changed)
     if daemon is None:
         result.reasons.append("the crate graph could not be read: the daemon tier routes by the tree key's inputs")
     daemon_closure = closure(graph, set(LIVE_DAEMON_SUBJECTS))
