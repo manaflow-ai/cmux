@@ -9,6 +9,10 @@ public import Foundation
 public nonisolated struct BrowserProfileStorageCleanup: Sendable {
     public let chromiumRoot: URL
 
+    /// The folder beside the root with copies of the stores (`CEFStoreBackup`), laid out like the root: a deleted
+    /// profile's folders go from each copy too.
+    public static let backupFolderName = "Chromium Backups"
+
     public init(chromiumRoot: URL) {
         self.chromiumRoot = chromiumRoot
     }
@@ -31,6 +35,15 @@ public nonisolated struct BrowserProfileStorageCleanup: Sendable {
             var failed = false
             for name in Self.chromiumDirectories(for: id, in: names) {
                 do { try manager.removeItem(at: chromiumRoot.appending(path: name)) } catch { failed = true }
+            }
+            // Listed after the root's folders are gone: a copy that starts later finds no such profile, and one that
+            // already copied it made its folder before this listing. A copy that cannot be cleaned never holds back
+            // the profile's other data; only copy folders (their names start with the UTC time) are entered.
+            let backups = chromiumRoot.deletingLastPathComponent().appending(path: Self.backupFolderName)
+            for copy in (try? manager.contentsOfDirectory(atPath: backups.path)) ?? [] where copy.first?.isNumber == true {
+                let folder = backups.appending(path: copy)
+                let names = (try? manager.contentsOfDirectory(atPath: folder.path)) ?? []
+                for name in Self.chromiumDirectories(for: id, in: names) { try? manager.removeItem(at: folder.appending(path: name)) }
             }
             if !failed { removed.append(id) }
         }

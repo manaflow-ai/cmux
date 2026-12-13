@@ -320,6 +320,8 @@ final class CEFRuntime {
         let (root, loginKeychain) = (storage.root, stores.loginKeychain)
         let task = Task.detached(priority: .userInitiated) { () -> CEFKeychainMigration.Outcome? in
             guard !switches.useMockKeychain, let loginKeychain else { return nil }
+            // The copy of a new version's stores comes first: the key-tag step below may rewrite their ciphertexts.
+            _ = CEFStoreBackup.takeOnVersionChange(root: root, version: CEFStoreBackup.appVersion)
             return CEFKeyTagMigration.prepareKeychain(item: item, root: root, switches: switches.arguments,
                                                       keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
         }
