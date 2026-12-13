@@ -1506,6 +1506,22 @@ web_shared_paths() {
   done
   return 0
 }
+# A blob:none clone (the helper checkouts are) holds the trees but not the blobs, and git archive or git show
+# then fetches each missing blob on its own: from a Mac that ran past the alarm and cmux#81583 ended "cannot
+# materialize the checked merged tree" (2026-12-13). Fetch every missing blob under the given paths of a tree
+# in one request first. A full clone has nothing missing and fetches nothing.
+prefetch_tree_blobs() { # TREE PATH...
+  local tree="$1" missing
+  shift
+  [ -n "$(git -C "$repo_dir" config --get remote.origin.promisor 2>/dev/null)" ] || return 0
+  missing=$(git -C "$repo_dir" ls-tree -r --format='%(objecttype) %(objectname)' "$tree" -- "$@" 2>/dev/null |
+    awk '$1 == "blob" {print $2}' |
+    GIT_NO_LAZY_FETCH=1 git -C "$repo_dir" cat-file --batch-check='%(objectname)' 2>/dev/null |
+    awk '$2 == "missing" {print $1}') || true
+  [ -n "$missing" ] || return 0
+  git -C "$repo_dir" -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head \
+    --recurse-submodules=no --filter=blob:none origin --stdin <<<"$missing" 2>/dev/null || true
+}
 merged_head_checks() {
   # $1=force: run the merged-tree checks (merge cleanliness, fork trust) even when
   # no CmuxNext Swift or webviews file changed; the fast gate passes it for a PR
@@ -1559,6 +1575,9 @@ merged_head_checks() {
       "not merged: $ref does not merge cleanly into $base ($base_sha)" \
       'merge the base into the PR (scripts/merge-main.sh), push, and retry'
   fi
+  prefetch_tree_blobs "$merged_tree" Packages/macOS/CmuxNext webviews scripts/cmux-next/check-no-godfiles.sh \
+    scripts/cmux-next/godfile-baseline.tsv $(web_shared_paths "$merged_tree")
+  prefetch_tree_blobs "$base_sha" scripts/cmux-next/check-no-godfiles.sh scripts/cmux-next/godfile-baseline.tsv
   if ! git -C "$repo_dir" archive "$merged_tree" -- \
       Packages/macOS/CmuxNext webviews scripts/cmux-next/check-no-godfiles.sh \
       scripts/cmux-next/godfile-baseline.tsv $(web_shared_paths "$merged_tree") | tar -x -C "$merged"; then
@@ -1609,6 +1628,7 @@ merged_head_checks() {
       # base webviews separately for the red-base comparison instead of trying
       # to checkout the base in the archive (which exits 128 and hides the
       # actual vp diagnostic).
+      prefetch_tree_blobs "$base_sha" webviews $(web_shared_paths "$base_sha")
       if ! git -C "$repo_dir" archive "$base_sha" -- webviews $(web_shared_paths "$base_sha") | tar -x -C "$base_tree"; then
         base_output=''
       elif base_output=$(cd "$base_tree/webviews" && "$bun" install --frozen-lockfile --ignore-scripts >/dev/null 2>&1 && "$bun" x vp check 2>&1); then
