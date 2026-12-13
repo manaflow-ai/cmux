@@ -732,6 +732,9 @@
     "nightly.yml#published-build": {
       "class": "portable-checks"
     },
+    "nightly.yml#nightly-shipping-summary": {
+      "class": "portable-checks"
+    },
     "pr-pipeline.yml#ios-macos": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
