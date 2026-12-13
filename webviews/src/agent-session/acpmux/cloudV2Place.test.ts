@@ -202,6 +202,17 @@ test("the machine row's move asks the bridge first, and the app only for a move 
   expect(app).toEqual([["action.run", "cloudBringBack"]]);
 });
 
+test("Cloud release off blocks direct machine transfers", () => {
+  setExperimentSwitches({ cloudRelease: false });
+  const app: unknown[] = [];
+  const call = async (method: string, params: Record<string, unknown>) => void app.push([method, params]);
+  const moves = sessionMachineMoves("c1", undefined, call);
+  moves.move("move");
+  moves.move("bringBack");
+  moves.moveTo("machine-1");
+  expect(app).toEqual([]);
+});
+
 test("a chat its caller knows is the bridge's never reads the app's place", () => {
   resetCloudV2Place();
   const appPlace = { mode: "local", at: "local", modes: ["local", "auto", "cloud"] } as unknown as Parameters<
