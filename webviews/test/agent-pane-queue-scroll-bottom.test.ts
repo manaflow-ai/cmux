@@ -2,7 +2,7 @@
 // l10n-allow-file: test fixture prompts, not shipped UI.
 // A long chat with pending prompts keeps its latest row visible and preserves its scroll anchor
 // as the queue changes or the composer grows. Real Chromium and WebKit with wheel and key events.
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { PAPERCUT_CHAT, papercutEvents } from "./support/papercutChat";
@@ -40,31 +40,27 @@ await requireBrowserLane("agent-pane-queue-scroll-bottom.test.ts", async () => {
     promptId: `q-${index + 1}`,
     prompt: `The ${word} queued prompt, about the parser and its tests`,
   }));
-  const { events, session } = papercutEvents({
-    turns: 40,
-    running: true,
-    session: { steering: true, queuePaused: false, queued: queue.length, queue },
-  });
+  const chatWithQueue = (queue: { promptId: string; prompt: string }[], running: boolean, fields = {}) => {
+    const { events, session } = papercutEvents({
+      turns: 40,
+      running,
+      session: { steering: true, queuePaused: false, ...fields },
+    });
+    return { events, session: { ...session, queued: queue.length, queue } };
+  };
   /// A second chat, idle, with one queued prompt of its own: switched to from the first (#24182).
   const OTHER_CHAT = "0190a000-0000-7000-8000-00000000fc02";
-  const other = papercutEvents({
-    turns: 40,
-    running: false,
-    session: {
-      sessionId: OTHER_CHAT,
-      title: "Other papercuts",
-      steering: true,
-      queuePaused: false,
-      queued: 1,
-      queue: [{ promptId: "b-1", prompt: "The other chat's queued prompt, about the docs" }],
-    },
+  const other = chatWithQueue([{ promptId: "b-1", prompt: "The other chat's queued prompt, about the docs" }], false, {
+    sessionId: OTHER_CHAT,
+    title: "Other papercuts",
   });
   other.events.forEach((event) => (event.sessionId = OTHER_CHAT));
-  const chats = new Map([
-    [PAPERCUT_CHAT, { events, session }],
-    [OTHER_CHAT, { events: other.events, session: other.session }],
+  const initialChats = new Map([
+    [PAPERCUT_CHAT, chatWithQueue(queue, true)],
+    [OTHER_CHAT, other],
   ]);
-  const answer = (method: string, params: { sessionId?: string }): unknown => {
+  let chats = structuredClone(initialChats);
+  const answer = (method: string, params: { sessionId?: string; afterSeq?: number }): unknown => {
     const chat = chats.get(params.sessionId ?? PAPERCUT_CHAT) ?? chats.get(PAPERCUT_CHAT)!;
     switch (method) {
       case "initialize":
@@ -77,32 +73,35 @@ await requireBrowserLane("agent-pane-queue-scroll-bottom.test.ts", async () => {
       case "_acpmux/attach":
         return {
           session: chat.session,
-          lastSeq: chat.events.length,
+          lastSeq: chat.session.lastSeq,
           events: chat.events,
           hasMore: false,
         };
-      case "_acpmux/events":
-        return { events: [], hasMore: false, lastSeq: chat.events.length };
+      case "_acpmux/events": {
+        const afterSeq = params.afterSeq ?? chat.session.lastSeq;
+        return {
+          events: chat.events.filter((event) => event.seq > afterSeq),
+          hasMore: false,
+          lastSeq: chat.session.lastSeq,
+        };
+      }
       default:
         return null;
     }
   };
-  /// The page's socket (the last one to call), and a record every client hears on it, as acpmux
-  /// sends one (another client running a queued prompt: `dequeued`).
+  /// Another client takes a prompt off the queue. Keep the session listing and attach history
+  /// current so a reconnect can read the same state as the live event presents.
   let socket: { send(data: string): void } | undefined;
-  const seqs = new Map([...chats].map(([id, chat]) => [id, chat.events.length]));
-  const hear = (kind: string, msg: Record<string, unknown>, sessionId = PAPERCUT_CHAT) => {
-    const seq = seqs.get(sessionId)! + 1;
-    seqs.set(sessionId, seq);
-    socket!.send(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        method: "_acpmux/event",
-        params: { sessionId, seq, at: Date.now(), dir: "mux", kind, msg },
-      }),
-    );
+  const removePrompt = (kind: "dequeued" | "queue_removed", promptId: string, sessionId = PAPERCUT_CHAT) => {
+    const chat = chats.get(sessionId)!;
+    const remaining = chat.session.queue.filter((entry) => entry.promptId !== promptId);
+    chat.session = { ...chat.session, queue: remaining, queued: remaining.length, lastSeq: chat.session.lastSeq + 1 };
+    const event = { sessionId, seq: chat.session.lastSeq, at: Date.now(), dir: "mux", kind, msg: { promptId } };
+    chat.events.push(event);
+    socket!.send(JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event }));
   };
   const browsers = new Map<string, Browser>();
+  let activePage: Page | undefined;
   let daemon: ReturnType<typeof Bun.serve> | undefined;
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
   beforeAll(async () => {
@@ -117,9 +116,9 @@ await requireBrowserLane("agent-pane-queue-scroll-bottom.test.ts", async () => {
           const message = JSON.parse(String(raw)) as {
             id?: number;
             method: string;
-            params?: { sessionId?: string };
+            params?: { sessionId?: string; afterSeq?: number };
           };
-          socket = ws;
+          if (message.method === "_acpmux/attach") socket = ws;
           if (message.id !== undefined)
             ws.send(
               JSON.stringify({
@@ -139,6 +138,11 @@ await requireBrowserLane("agent-pane-queue-scroll-bottom.test.ts", async () => {
     await vite.listen();
     await warmViteServer(vite, "/");
     for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
+  });
+  afterEach(async () => {
+    await activePage?.close();
+    activePage = undefined;
+    socket = undefined;
   });
   afterAll(async () => {
     for (const browser of browsers.values()) await browser.close();
@@ -226,7 +230,8 @@ await requireBrowserLane("agent-pane-queue-scroll-bottom.test.ts", async () => {
   async function open(name: string, look?: "push") {
     // 980px: the 88px side gutters this suite had at 900px beside the old 720px column, so a point 8px
     // left of the composer is the transcript's, clear of the thread rail at the pane's edge.
-    const page = await browsers.get(name)!.newPage({ viewport: { width: 980, height: 700 } });
+    chats = structuredClone(initialChats);
+    const page = (activePage = await browsers.get(name)!.newPage({ viewport: { width: 980, height: 700 } }));
     if (look === "push") await page.addInitScript(pushDock);
     await installPaintedFrames(page);
     const { port } = vite!.httpServer!.address() as { port: number };
@@ -270,12 +275,11 @@ await requireBrowserLane("agent-pane-queue-scroll-bottom.test.ts", async () => {
         expectAtRest(`${name}: latest pending prompt`, await paintedFor(page, 500), rest);
 
         const before = await stack(page);
-        hear("dequeued", { promptId: "q-5" });
+        removePrompt("dequeued", "q-5");
         await page.locator('.acpmux-queued[data-prompt-id="q-5"]').waitFor({ state: "detached" });
         await settle(page);
         expect(Math.abs((await stack(page)) - before)).toBeLessThanOrEqual(1);
         expectAtRest(`${name}: after a dequeue`, await paintedFor(page, 500), rest);
-        await page.close();
       });
 
       // Codex review of #24182 at 71d0781: the queue noted in one chat is not another chat's. Switched
@@ -294,16 +298,15 @@ await requireBrowserLane("agent-pane-queue-scroll-bottom.test.ts", async () => {
         const rest = await placement(page);
         expect({ rest: rest.fromEnd <= 1 && rest.gap >= 0 }).toEqual({ rest: true });
         const before = await stack(page);
-        const frames = await paintedFor(page, 1500, async () => hear("queue_removed", { promptId: "b-1" }, OTHER_CHAT));
+        const frames = await paintedFor(page, 1500, async () => removePrompt("queue_removed", "b-1", OTHER_CHAT));
         await page.waitForFunction(() => !document.querySelector('.acpmux-queued[data-prompt-id="b-1"]'));
         expect(Math.abs((await stack(page)) - before)).toBeLessThanOrEqual(1);
         // From the frame the card left on: the last row ends where the chat's latest row rests.
         const left = frames.findIndex((frame, index) => index > 0 && frame.gap !== frames[0].gap);
         expectAtRest(`${name}: withdrawn after a switch`, frames.slice(Math.max(0, left) + 2), rest.gap);
-        await page.close();
       });
 
-      test("a new line in the composer leaves the transcript's distance from its end as it was", async () => {
+      test("a growing composer follows the latest row and keeps the scroll position while reading older rows", async () => {
         const { page, rest } = await open(name, "push");
         await prompt(page).click();
         await page.keyboard.type("Check the parser");
@@ -312,20 +315,19 @@ await requireBrowserLane("agent-pane-queue-scroll-bottom.test.ts", async () => {
           const frames = await paintedFor(page, 300, () => page.keyboard.press("Shift+Enter"));
           expectAtRest(`${name}: new line ${line + 1} at the latest row`, frames, rest);
         }
-        // Scrolled up: the offset and the distance from the end hold still.
+        // The push dock makes the viewport shorter. Older rows stay at the same scroll offset.
         await wheel(page, -600);
         await settle(page);
         const before = await placement(page);
         expect(before.fromEnd).toBeGreaterThan(300);
         await prompt(page).click();
+        const beforeHeight = await stack(page);
         for (let line = 0; line < 3; line++) {
           const frames = await paintedFor(page, 300, () => page.keyboard.press("Shift+Enter"));
-          const moved = frames.filter(
-            (frame) => Math.abs(frame.fromEnd - before.fromEnd) > 1 || Math.abs(frame.top - before.top) > 1,
-          );
+          const moved = frames.filter((frame) => Math.abs(frame.top - before.top) > 1);
           expect({ name, line, moved: moved.slice(0, 3) }).toEqual({ name, line, moved: [] });
         }
-        await page.close();
+        expect(await stack(page)).toBeGreaterThan(beforeHeight);
       });
 
       test("the wheel beside the composer card scrolls the transcript", async () => {
@@ -356,7 +358,6 @@ await requireBrowserLane("agent-pane-queue-scroll-bottom.test.ts", async () => {
             }
           }
         }
-        await page.close();
       });
     });
   }

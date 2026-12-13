@@ -544,14 +544,17 @@ await requireBrowserLane("agent-pane-queue-row-click.test.ts", async () => {
           await chipClosed(page, CHIPS[chip]);
           expect(await chipOpen(page, CHIPS[chip])).toBe(false);
         });
-      test("a press in the model picker goes to its search field while prompts are pending", async () => {
+      test("a press in model search goes to its field while prompts are pending", async () => {
         const page = await openChat(true, undefined, [], engine);
         await caughtUp(page, "the cwd fix.");
         calls.length = 0;
         await openChip(page, CHIPS.model);
-        const search = ".acpmux-mp-search input";
+        // Typing starts in-place search when the quick menu supports it, or opens the full picker.
+        await page.keyboard.press("o");
+        const search = ".acpmux-quick-search input, .acpmux-mp-search input";
         await press(page, search);
-        await page.keyboard.type("opus");
+        await page.keyboard.press("End");
+        await page.keyboard.type("pus");
         expect(await page.locator(search).inputValue()).toBe("opus");
         for (let frame = 0; frame < 2; frame++)
           await page.evaluate(() => (window as unknown as { cmuxPaintFrame(): Promise<number> }).cmuxPaintFrame());

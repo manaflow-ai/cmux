@@ -7,8 +7,8 @@
 // wheelPassThrough.ts)
 //
 // One chat with every part the stack can show at once: a question waiting for an answer (the asks
-// stack), an error card (the chat menu's Edit CLAUDE.md, which
-// the browser host refuses), the tray of running work (two subagents), the queued prompts and the
+// stack), an error card (the palette's Edit CLAUDE.md, which
+// the browser host refuses), the tray of running work (two subagents), and the
 // composer's card; then the dictation notice in the error card's place (the mic, which the browser
 // host refuses too). The page is the pane's dev entry with its browser host, talking JSON-RPC to a
 // stand-in acpmux (support/papercutChat.ts). Real Chromium and WebKit (the app's engine) with real
@@ -17,7 +17,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
-import { papercutPane, type PapercutStep } from "./support/papercutChat";
+import { PAPERCUT_CHAT, papercutPane, type PapercutStep } from "./support/papercutChat";
 
 await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
   setDefaultTimeout(300_000);
@@ -271,8 +271,9 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
         current = browsers.get(name);
         const page = await open();
         // An error card: the browser host refuses to open CLAUDE.md.
-        await page.getByRole("button", { name: "Chat actions" }).click();
-        await page.locator(".acpmux-chat-menu-item", { hasText: "Edit CLAUDE.md" }).click();
+        await page.evaluate((sessionId) => {
+          window.cmuxAcpmuxBridge!.command!(`menu:editInstructions|${sessionId}`, sessionId);
+        }, PAPERCUT_CHAT);
         await page.locator(".acpmux-dock > .acpmux-instructions-notice").waitFor({ timeout: 10_000 });
         await page.mouse.move(450, 80);
 
