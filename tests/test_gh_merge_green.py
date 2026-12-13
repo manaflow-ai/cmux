@@ -3473,6 +3473,39 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertEqual(self.merge_calls(queries), 3, queries)
         self.assertIn("checks still running", self.refusal_line(result))
 
+    # cmuxterm-hq#56454 at 853a6e92 (2026-12-13 13:24Z, 13:36Z, 13:46Z): `cmux-gh wait --until landable` passed, then the
+    # judge refused on its own detached lint run in other words (a note line, an elided sha, `verdict by HH:MM:SSZ`), so
+    # the merge stopped at once each time; the verdict came back clean 72 s later. Same wait, other wording.
+    JUDGE_LINT_RUN = ("  land-judge (note): waiting on merge lints (Go compile on the merge, Skills: pkill by name and fleet rules, "
+                      "Skills: subprocess with no timeout): the judge's own detached lint run on datapacket-1, not a GitHub check "
+                      "(pid 21865, 0 s old, verdict by 13:27:57Z at the latest; such runs here take about 196 s)\n"
+                      "  land-judge: refused [checks_running]: [never-without-ci] checks still running at 853a6e\u2026; next: "
+                      "cmux-gh wait file ~/.cache/land-judge/doc-lints/verdict-by-merge/532fa188135eca35b3944a7dbf6c95a9\u2026 "
+                      "(why: guard-why)\n")
+
+    def test_the_judges_own_detached_lint_run_is_waited_out_and_merges(self):
+        result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                merge_error=self.JUDGE_LINT_RUN, merge_error_times=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertEqual(self.merge_calls(queries), 2, queries)
+        self.assertIn("merge lints are still running", result.stderr)
+
+    def test_a_judge_lint_run_that_never_finishes_refuses_after_a_bounded_retry(self):
+        result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                merge_error=self.JUDGE_LINT_RUN)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(merged)
+        self.assertEqual(self.merge_calls(queries), 3, queries)
+
+    def test_checks_running_for_a_github_check_tries_the_merge_once(self):
+        result, merged, queries = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error="  land-judge: refused [checks_running]: [never-without-ci] checks still running at 853a6e\u2026: "
+                        "Tooling tests; next: cmux-gh wait pr manaflow-ai/cmux#42 --until landable\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.merge_calls(queries), 1, queries)
+
     def test_any_other_refusal_tries_the_merge_once(self):
         result, merged, queries = self.run_case(
             lint_conclusion="success", base_lint=None, head_red=(),
