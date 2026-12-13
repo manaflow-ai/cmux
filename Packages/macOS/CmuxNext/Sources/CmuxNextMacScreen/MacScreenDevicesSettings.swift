@@ -75,14 +75,12 @@ public final class MacScreenDevicesSettings {
         guard watchers == 1 else { return }
         isWatching = true
         stateRevision &+= 1
-        cacheState()
         stateWatch = Task { [weak self] in
-            for await _ in ObservationStream { [weak self] in
-                self?.observeStateInputs()
-                return ObservationTrigger(())
+            for await state in ObservationStream<State?> { [weak self] in
+                self?.makeState()
             } {
-                guard let self else { return }
-                self.cacheState()
+                guard let self, let state else { continue }
+                self.cachedState = state
                 self.stateRevision &+= 1
             }
         }
@@ -266,43 +264,6 @@ public final class MacScreenDevicesSettings {
         _ = stateRevision
         if watchers > 0, let cachedState { return cachedState }
         return makeState()
-    }
-
-    private func cacheState() {
-        cachedState = makeState()
-    }
-
-    private func observeStateInputs() {
-        _ = box.configured
-        _ = box.startupMessage
-        _ = box.restoring
-        _ = box.connecting
-        _ = canSignIn()
-        _ = error
-        _ = checks
-        _ = checking
-        _ = linkRevealed
-        _ = hubHost.isSharing
-        _ = hubHost.busy
-        _ = hubHost.lastError
-        _ = share.screenRecordingGranted
-        _ = share.accessibilityGranted
-        _ = store.deviceNames
-        _ = cloudHubDeviceIDs()
-        guard let hub else { return }
-        _ = hub.status
-        _ = hub.connection
-        _ = hub.devices
-        _ = hub.permissions
-        _ = hub.devicesListed
-        _ = hub.devicesListError
-        _ = hub.deviceName
-        _ = hub.identity
-        _ = hub.relays
-        _ = hub.agentsMayShare
-        _ = hub.audit
-        _ = hub.lastError
-        for relay in hub.relays { _ = hub.relaySecret(relay.id) }
     }
 
     private func makeState() -> State {

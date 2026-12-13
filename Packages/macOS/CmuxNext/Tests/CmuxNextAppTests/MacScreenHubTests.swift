@@ -1015,9 +1015,17 @@ struct MacScreenDevicesSettingsTests {
         var watching = true
         defer { if watching { settings.endWatching() } }
         #expect(settings.isWatching)
+        let startRevision = settings.stateRevision
+        let initialDeadline = ContinuousClock.now + .seconds(2)
+        while settings.stateRevision == startRevision, ContinuousClock.now < initialDeadline {
+            await Task.yield()
+        }
         let initialRevision = settings.stateRevision
         let initialState = settings.state
-        for _ in 0..<20 { _ = settings.state }
+        for _ in 0..<20 {
+            _ = settings.state
+            await Task.yield()
+        }
         #expect(settings.stateRevision == initialRevision)
         #expect(settings.state == initialState)
 
@@ -1026,7 +1034,7 @@ struct MacScreenDevicesSettingsTests {
         while settings.stateRevision == initialRevision, ContinuousClock.now < deadline {
             await Task.yield()
         }
-        #expect(settings.stateRevision > initialRevision, "the watched state did not invalidate after its configured input changed")
+        #expect(settings.stateRevision == initialRevision + 1, "the watched state should invalidate once after its configured input changes")
         #expect(settings.state.available)
 
         settings.endWatching()
