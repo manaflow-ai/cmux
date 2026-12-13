@@ -54,7 +54,7 @@ final class CloseUndoToasts {
     /// tab itself afterwards. Starts that page's close. Tests pass their own.
     var pageDecidesClose: @MainActor (PaneController, StripTabID) -> Bool = CloseUndoToasts.livePageDecidesClose
     /// Tabs whose page decides a person's close now: a quick next Cmd-W skips them (``PageClosingTabs``).
-    let pageClosing = PageClosingTabs()
+    let pageClosing = PageClosingTabs(journal: { InputJournal.shared.append(window: nil, .content(tab: $0, event: $1)) })
     /// Closes of several tabs waiting for their pages, so each stays one Reopen Closed step.
     let pageDecidedCloses = PageDecidedCloses<PaneController, PreparedTabClose>(
         prepare: { pane, ids in pane.prepareClose(ids) }, send: { PaneController.send($0, from: $1, userClose: $2) })
@@ -148,6 +148,7 @@ final class CloseUndoToasts {
         // Closed brings every pane's tabs back, and one undo toast counts them all.
         let closeAll = { @MainActor [weak kept = selecting?.pane, keptID = selecting?.id] (undo: CloseUndoToasts?, costly: Bool) in
             if let kept, let keptID, kept.stripModel.tab(keptID) != nil { kept.select(keptID) } // after any question; a hide selected it already (TabCloseGuard)
+            if let undo, panes.count == 1, panes[0].ids.count == 1, let pane = panes[0].pane(), let id = panes[0].ids.first, !pane.isMirror(id), let page = pane.services.cache.browsers[id.rawValue]?.tab, !undo.pageClosing.canAsk(page), case let emptied = TabCloseGuard.empties(pane, closing: [id]), !emptied || pane.workspace?.layoutModel.canShowPaneClose(pane.layoutPaneID) == true, let hidden = TabCloseGuard.hide([(pane, [id])], emptied: [emptied], keeping: kept.flatMap { pane in keptID.map { (pane: pane, id: $0) } }, in: pane.daemon.store) { let ask: @MainActor () -> Void = { if undo.pageDecidesClose(pane, id) { undo.pageClosing.begin(id.rawValue, page: page); undo.pageClosing.hide(id.rawValue, lift: hidden.lift, restore: hidden.restore) } else { hidden.lift(); undo.expectGroup([(pane, [id])], costly: costly); PaneController.close([(pane, [id])]) } }; if emptied, pane.holdsRelease(of: "ask:" + id.rawValue, { undo.pageClosing.paneIsGone(id.rawValue) }) { undo.pageClosing.askOncePaneIsGone(id.rawValue, ask) } else { ask() }; return } // one tab whose page cannot ask (Chromium asks only a page a person used: `canAsk`) leaves its strip in this turn, a pane it empties with it when its layout shows it leaving, not a renderer round trip later. Its page is asked in this turn too, or, when its pane leaves with it, once the frame of the pane's close is committed (`askOncePaneIsGone`): the pane shows the page until then, and asked now, the page was gone before it. The page's own close lifts the hide; a question after all, or its silence, brings the tab back (`PageClosingTabs.hide`); a page with nothing to decide closes as any tab. A page that can ask keeps its tab in place for its answer
             var closing: [(pane: PaneController, ids: [StripTabID])] = [], deciding: [(pane: PaneController, ids: [StripTabID])] = []
             for part in panes {
                 guard let pane = part.pane() else { continue }

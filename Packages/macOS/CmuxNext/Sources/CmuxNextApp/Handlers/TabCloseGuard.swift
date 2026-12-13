@@ -28,8 +28,7 @@ enum TabCloseGuard {
         guard CloseUndoToasts.isUserClose, window != nil, let (warnings, closeReads) = reads(tabs, services: services) else { return close([:], nil) }
         // A second close of tabs this close is already asking about (a double click on a close button) is the same close.
         guard tabs.contains(where: { !asking.contains($0.id) }) else { return }
-        let ids = Set(tabs.map(\.id))
-        asking.formUnion(ids)
+        let ids = Set(tabs.map(\.id)); asking.formUnion(ids)
         let known = closeReads.knownToAsk(tabs, warnings); if !known { reading.formUnion(ids) } // known: its tab stays, a next Cmd-W closes nothing
         // The tabs leave now, their terminals alive: only the daemon's read below ends a process (SL-3; lead, #31875).
         // A page that decides its own close (beforeunload) is never hidden: it runs its decision after the read, in place.
@@ -42,9 +41,24 @@ enum TabCloseGuard {
         // Keys typed during the read are the close's, never the closing terminal's; a question parks them for its answer.
         // Opened while the closing tab still has the focus; with the hide, every key of the window is the close's.
         let coordinator = services.keyRouter.creationInputCoordinator, keys = coordinator.beginClose(of: tabs, in: window, hides: hides)
-        // Rolled back, an emptied pane comes back with its focus (any tab back shows a pane a later close hid: #32898); lifted, its hold is handed off to the proceeding close without restoring the pane or double-committing.
-        let hidden = !hides ? nil : HiddenTabClose.hide(parts.flatMap { part in part.ids.compactMap { part.pane.tab($0)?.surface } }, in: daemon.store,
-                                                        panes: zip(parts, emptied).map { part, emptied in
+        let hidden = !hides ? nil : hide(parts, emptied: emptied, keeping: keeping, in: daemon.store)
+        Task { @MainActor in
+            let (prompt, asked) = await promptAndAnswers(closing: tabs, on: daemon, services: services, confirmed: true) // no answer asks
+            reading.subtract(ids)
+            guard let prompt else { asking.subtract(ids); close(asked, hidden); return coordinator.endClose(keys, in: window) }
+            // A program runs: its tab comes back in place, selected, before the question.
+            hidden?.restore()
+            let parked = coordinator.parkClose(keys, in: window)
+            DestructiveConfirmation.present(prompt, in: window, settings: services.settings) {
+                asking.subtract(ids); if $0 { close(asked, nil) }
+                coordinator.endClose(nil, parked: parked, stays: !$0, in: window)
+            }
+        }
+    }
+
+    /// `parts`' tabs leave their strips now, alive (a pane they empty shows its close); nil when none of them is shown. Rolled back, an emptied pane comes back with its focus (any tab back shows a pane a later close hid: #32898); lifted, its hold is handed off to the proceeding close without restoring the pane or double-committing.
+    static func hide(_ parts: [(pane: PaneController, ids: [StripTabID])], emptied: [Bool], keeping: (pane: PaneController, id: StripTabID)?, in store: DaemonStore) -> HiddenTabClose? {
+        HiddenTabClose.hide(parts.flatMap { part in part.ids.compactMap { part.pane.tab($0)?.surface } }, in: store, panes: zip(parts, emptied).map { part, emptied in
             let pane = part.pane, selected = pane.stripModel.selectedID, focused = pane.isFocusedInWorkspace
             return { @MainActor restored in
                 pane.apply(pane.snapshot()); if !restored, let keeping, keeping.pane === pane, pane.stripModel.tab(keeping.id) != nil { pane.select(keeping.id) } // the kept tab shows in this turn (cmux-ad i7)
@@ -56,23 +70,6 @@ enum TabCloseGuard {
                 if restored, let selected { pane.applySelection(selected) }
             }
         }, lifted: zip(parts, emptied).filter { $0.1 }.map { part in { @MainActor in part.0.pane.workspace?.layoutModel.handOffPaneClose(part.0.pane.layoutPaneID) } })
-        Task { @MainActor in
-            let (prompt, asked) = await promptAndAnswers(closing: tabs, on: daemon, services: services, confirmed: true) // no answer asks
-            reading.subtract(ids)
-            guard let prompt else {
-                asking.subtract(ids)
-                close(asked, hidden)
-                return coordinator.endClose(keys, in: window)
-            }
-            // A program runs: its tab comes back in place, selected, before the question.
-            hidden?.restore()
-            let parked = coordinator.parkClose(keys, in: window)
-            DestructiveConfirmation.present(prompt, in: window, settings: services.settings) {
-                asking.subtract(ids)
-                if $0 { close(asked, nil) }
-                coordinator.endClose(nil, parked: parked, stays: !$0, in: window)
-            }
-        }
     }
 
     /// The tabs whose close is still asking (the daemon's read, then the question): they

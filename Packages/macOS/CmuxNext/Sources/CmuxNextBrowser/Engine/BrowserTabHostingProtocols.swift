@@ -63,6 +63,10 @@ public protocol BrowserUserClosing: AnyObject {
     /// Starts a person's close. False: nothing can refuse it, close the tab
     /// now. True: the page decides; the caller keeps the tab.
     func beginUserClose() -> Bool
+    /// Whether the page could show its question for that close. Chromium shows a beforeunload question only to a
+    /// document that has had user activation (Blink's `Document::DispatchBeforeUnloadEvent`), so false says the
+    /// person's close cannot be refused: nothing the host knows of gave this page one.
+    var userCloseCanAsk: Bool { get }
 }
 
 extension BrowserTab {

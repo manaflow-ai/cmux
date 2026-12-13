@@ -4,6 +4,7 @@ public import AppKit
 /// placement itself lives in `CEFDevToolsController` (`devToolsController`).
 extension CEFTab {
     public func performDevTools(_ command: BrowserDevToolsCommand) {
+        mayHaveUserActivation = true // a console evaluation there activates the page
         devToolsController.perform(command)
     }
 

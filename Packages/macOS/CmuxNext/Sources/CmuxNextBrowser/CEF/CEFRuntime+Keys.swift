@@ -40,6 +40,7 @@ extension CEFRuntime {
               tab.keyRouter?.pageOwnsAllKeys(tab) != true else { return false }
         let store = extensionStores.readyStore(for: tab.profileID)
         guard let command = store.command(matching: event) else { return false }
+        tab.mayHaveUserActivation = true // the extension's event carries the gesture, and may pass it on to the page
         return store.run(command, in: tab)
     }
 
