@@ -68,6 +68,18 @@ struct SSHLinkReconnectingTests {
             return status
         }
 
+        /// The link machine's own status once `condition` holds, or after 5 s. The sidebar reads a `connecting`
+        /// link with a live daemon socket as connected, so it cannot tell when the client's snapshot arrived.
+        func waitForLink(_ condition: (SSHConnectionMachine.Status) -> Bool) async -> SSHConnectionMachine.Status {
+            let deadline = ContinuousClock.now + .seconds(5)
+            var status = await link.status
+            while !condition(status), ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(50))
+                status = await link.status
+            }
+            return status
+        }
+
         func remove() async {
             await link.stop()
             try? FileManager.default.removeItem(at: root)
@@ -132,8 +144,7 @@ struct SSHLinkReconnectingTests {
         #expect(try await fixture.link.socketPath() == socket)
         #expect(await fixture.link.status == .connecting, "a redialing client read as connected at the socket ask")
         fixture.mark("back")
-        #expect(await fixture.waitFor { $0 == .connected } == .connected)
-        #expect(await fixture.link.status == .connected)
+        #expect(await fixture.waitForLink { $0 == .connected } == .connected, "the client's own connected snapshot must read connected")
         await fixture.remove()
     }
 }
