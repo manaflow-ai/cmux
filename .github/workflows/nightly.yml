@@ -1,8 +1,8 @@
 name: Nightly macOS build
 # Why: name.md
 run-name: >-
-  ${{ inputs.rc_dry == 'intel' && 'RC Intel dry run (rc_dry=intel)'
-      || inputs.promote_nightly_next_sha && format('Promote nightly-next to {0}', inputs.promote_nightly_next_sha)
+  ${{ inputs.promote_nightly_next_sha && format('Promote nightly-next to {0}', inputs.promote_nightly_next_sha)
+      || inputs.rc_dry == 'intel' && 'RC Intel dry run (rc_dry=intel)'
       || github.event_name == 'schedule' && format('Nightly macOS build · {0}', github.event.schedule)
       || inputs.nightly_next_unsigned_run && format('Resume nightly-next run {0} attempt {1}', inputs.nightly_next_unsigned_run, inputs.nightly_next_unsigned_attempt)
       || inputs.nightly_next_loop_retry && format('Retry nightly-next ({0} of 2)', inputs.nightly_next_loop_retry)
