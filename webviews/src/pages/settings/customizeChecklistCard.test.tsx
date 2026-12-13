@@ -66,6 +66,9 @@ test("Settings > Customize lists the schema's experiments and Labs, each with a 
 
 test("one click turns a Labs switch on through settings.set, and the count follows", async () => {
   await open();
+  const overview = card().querySelector("[data-customize-active-count]")?.textContent;
+  expect(overview).toMatch(/^(\d+) of \d+ on$/);
+  const initialActiveCount = Number(overview!.match(/^(\d+)/)![1]);
   expect(toggle("labs.liveTree").getAttribute("aria-checked")).toBe("false");
   await click(toggle("labs.liveTree"));
   await settle();
@@ -73,11 +76,14 @@ test("one click turns a Labs switch on through settings.set, and the count follo
   expect(page!.store.getSnapshot().rows.get("labs.liveTree")?.value).toBe(true);
   expect(count("labs")).toBe(`1 of ${ids("labs").length} on`);
   expect(active()).toContain("labs.liveTree");
-  expect(card().querySelector("[data-customize-active-count]")?.textContent).toMatch(/^1 of \d+ on$/);
+  expect(card().querySelector("[data-customize-active-count]")?.textContent).toMatch(
+    new RegExp(`^${initialActiveCount + 1} of \\d+ on$`),
+  );
   await click(card().querySelector('[data-customize-active-item="labs.liveTree"]')!);
   await settle();
   expect(page!.store.getSnapshot().rows.get("labs.liveTree")?.value).toBe(false);
   expect(active()).not.toContain("labs.liveTree");
+  expect(card().querySelector("[data-customize-active-count]")?.textContent).toBe(overview);
 });
 
 test("a sidebar look is one switch: on picks it, off puts back the default look (ask-b9d8846cc2)", async () => {
