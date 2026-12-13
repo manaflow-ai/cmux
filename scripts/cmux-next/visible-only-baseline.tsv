@@ -71,7 +71,6 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserPage.
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefLiveBubble.swift	visible-only-eager-stack-in-scroll	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSettingsView.swift	visible-only-foreach-unstable-id	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSlashSuggestionsView.swift	visible-only-subviews-teardown	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift	visible-only-foreach-unstable-id	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/Materials.swift	visible-only-foreach-unstable-id	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift	visible-only-foreach-unstable-id	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/TeamRow.swift	visible-only-foreach-unstable-id	1

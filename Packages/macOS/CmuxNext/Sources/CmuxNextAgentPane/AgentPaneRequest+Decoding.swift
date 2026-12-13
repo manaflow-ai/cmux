@@ -76,16 +76,10 @@ extension AgentPaneRequest {
             self = AgentPaneIMessageAction(rawValue: String(method.dropFirst("imessage.".count))).map(Self.imessage) ?? .unsupported(method)
             return
         }
-        if AgentPaneCloudReservationRequest.methods.contains(method) {
-            self = AgentPaneCloudReservationRequest(method: method, params: params).map(Self.cloudReservation) ?? .unsupported(method)
-            return
-        }
         if AgentPaneCloudEnvironmentRequest.methods.contains(method) {
             self = AgentPaneCloudEnvironmentRequest(method: method, params: params).map(Self.cloudEnvironment) ?? .unsupported(method)
             return
         }
-        if AgentPaneCloudSnapshotRequest.methods.contains(method) { self = AgentPaneCloudSnapshotRequest(method: method, params: params).map(Self.cloudSnapshotList) ?? .unsupported(method); return }
-        if AgentPaneCloudSpareWarmRequest.methods.contains(method) { self = AgentPaneCloudSpareWarmRequest(method: method, params: params).map(Self.cloudSpareWarm) ?? .unsupported(method); return }
         if AgentPaneCloudFolderEnvRequest.methods.contains(method) {
             self = AgentPaneCloudFolderEnvRequest(method: method, params: params).map(Self.cloudFolderEnv) ?? .unsupported(method)
             return
@@ -100,15 +94,15 @@ extension AgentPaneRequest {
         }
         switch method {
         // Rust's (cmux-agent-pane-policy page_request.rs): it checks the params and names the case.
-        case "ready", "chat.missing", "chat.persistSession", "chat.cloudStartQueue", "chat.unsentDraft", "chat.leftover",
+        case "ready", "chat.missing", "chat.persistSession", "chat.unsentDraft", "chat.leftover",
              "chat.leftoverTaken", "pane.checkpointAvailability", "pane.composerFilled", "pane.commandAvailability",
              "pane.framePacing", "pane.setRemoteControl", "pane.noticeAction", "pane.clientReady", "pane.painted",
              "pane.renderFailed", "pane.inputEchoed", "pane.launchSettle", "pane.renderRate", "tab.typeAhead", "harness.update",
              "acpmux.restart", "harness.restart", "shell.run", "shell.complete", "newTab.inputReady", "newTab.touched", "newTab.viewShown",
              "newTab.context", "newTab.cloudPick", "newTab.warm", "newTab.setTemplate", "tab.jump", "project.browse",
-             "sandbox.state", "cloud.handoffTurn", "cloud.signInCancel", "cloud.signIn", "sandbox.run", "workspace.chooseFolder",
+             "sandbox.state", "cloud.signInCancel", "cloud.signIn", "sandbox.run", "workspace.chooseFolder",
              "chat.folder.choose", "machine.share.self", "chat.attach.choose", "chat.attach.external", "workspace.useFolder",
-             "project.list", "agent.avatar", "agent.avatar.set", "agent.avatar.remove", "agent.mini", "agent.mini.show",
+             "project.list", "agent.avatar", "agent.avatar.set", "agent.avatar.remove",
              "chief.face", "project.icon", "chats.open", "chats.openInTerminal", "chats.watch", "chats.resume", "app.action",
              "pane.moveToMachine", "pane.tabState", "pane.tabRowTools", "pane.toast", "pane.copyText", "customizations.menu",
              "pane.tabRowTools.openMenu", "chat.btw.inline", "chat.sideChat", "chat.offer.open", "cloud.preview.open",
@@ -209,8 +203,7 @@ extension AgentPaneRequest {
                 self = .unsupported(method)
             }
         case "tab.open":
-            if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent,
-               let surface = AgentPaneOpenTab.decodeSurface(params?["surface"]) {
+            if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent {
                 let text = params?["text"] as? String ?? ""
                 let cwd = (params?["cwd"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(Self.maximumOpenTabText)) }
                 var open = AgentPaneOpenTab(kind: kind, text: String(text.prefix(Self.maximumOpenTabText)), cwd: kind == .terminal ? cwd : nil,
@@ -218,9 +211,8 @@ extension AgentPaneRequest {
                                             run: kind != .terminal || params?["run"] as? Bool != false,
                                             keep: params?["keep"] as? Bool == true,
                                             profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
-                                            inPlace: surface != nil || params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
+                                            inPlace: params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
                                             beside: kind == .browser && params?["beside"] as? Bool == true)
-                open.surface = surface
                 // A machine that does not parse is refused, never opened as a tab of this Mac's localhost.
                 if kind == .browser, params?["machine"] != nil {
                     guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }
@@ -280,16 +272,24 @@ extension AgentPaneRequest {
                 var pick = AgentPaneRememberedPick(agent: "")
                 pick.newChatMode = mode
                 self = .rememberNewTab(pick)
+            } else if let repo = AgentPaneLastPicks.AddedRepo(params?["addedRepo"]) {
+                // A GitHub repository added as a project (addedRepos.ts): the folder menu lists it past the launch.
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.addedRepo = repo
+                self = .rememberNewTab(pick)
             } else if params?["harnessHint"] as? String == "dismissed" {
                 // Integrate a harness dismissed for good (a page choice like the agent pick).
                 var pick = AgentPaneRememberedPick(agent: "")
                 pick.dismissesHarnessHint = true
                 self = .rememberNewTab(pick)
+            } else if params?["postOnboardingAgents"] as? String == "dismissed" {
+                // Post-onboarding one-time agent list consumed or dismissed on New Tab.
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.dismissesPostOnboardingAgents = true
+                self = .rememberNewTab(pick)
             } else {
                 self = .unsupported(method)
             }
-        case "cloud.forkFirst":
-            if let fork = AgentPaneForkFirst(params: params) { self = .cloudForkFirst(fork) } else { self = .unsupported(method) }
         case "cloud.plan.subscribe":
             // Only the plans the cards may name; anything else is refused here.
             if let plan = params?["plan"] as? String, AgentPaneCloudMachines.Plan.subscribable.contains(plan) { self = .cloudPlanSubscribe(plan: plan) } else { self = .unsupported(method) }
@@ -321,7 +321,6 @@ extension AgentPaneRequest {
                 self = .unsupported(method)
                 return
             }
-            // The picker lists catalog families even when the Cloud gateway cannot run them yet.
             if let family = params?["family"] as? String, CloudSetup.isConnectionID(family) {
                 let machine = params?["machine"] as? String
                 if params?["machine"] == nil || machine.map(CloudSetup.isConnectionID) == true {
@@ -332,11 +331,8 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
-        case "cloud.setupState": self = .cloudPickerSetupState
-        case "cloud.startChat": self = AgentPaneCloudStart(params: params).map(Self.cloudStartChat) ?? .unsupported(method)
-        case "cloud.repickChat": self = AgentPaneCloudRepick(params: params).map(Self.cloudRepickChat) ?? .unsupported(method)
-        case "cloud.answerStart": self = AgentPaneCloudAnswer(params: params).map(Self.cloudAnswerStart) ?? .unsupported(method)
         case "cloud.inference.consent": self = AgentPaneInferenceConsent(params: params).map(Self.cloudInferenceConsent) ?? .unsupported(method)
+        case "cloud.limit.ask": self = AgentPaneCloudLimitAsk(params: params).map(Self.cloudLimitAsk) ?? .unsupported(method)
         case "share.op":
             // As `action.run`: a `session` that is there must be a usable id, never dropped.
             let session = params?["session"].map { $0 as? String }
@@ -368,6 +364,7 @@ extension AgentPaneRequest {
         case "attachment.sourceIcon":
             if let bundleId = params?["bundleId"] as? String, AttachmentSource.isBundleId(bundleId) { self = .attachmentSourceIcon(bundleId) }
             else { self = .unsupported(method) }
+        case "pane.tabRowTools.popupClosed": self = AgentPaneTabRowPopups.request(params) ?? .unsupported(method)
         case "harness.symbol":
             if let name = params?["name"] as? String, HarnessSymbolImages.isSymbolName(name) { self = .harnessSymbol(name) }
             else { self = .unsupported(method) }
@@ -432,12 +429,6 @@ extension AgentPaneRequest {
             if let id = params?["toolCallId"] as? String, AgentPaneProcessViewer.isToken(id) { self = .processTerminal(toolCall: id) } else { self = .unsupported(method) }
         case "chat.newHere":
             if let cwd = (params?["cwd"] as? String).flatMap(Self.headerFolder) { self = .newChatHere(cwd) } else { self = .unsupported(method) }
-        case AgentPaneTryAnotherApproach.method:
-            self = AgentPaneTryAnotherApproach(params: params).map(AgentPaneRequest.tryAnotherApproach) ?? .unsupported(method)
-        case AgentPaneModel.cloudFolderAddMethod:
-            self = .cloudFolderAdd
-        case AgentPaneCloudTurnRewind.checkpointMethod, AgentPaneCloudTurnRewind.rewindMethod:
-            self = AgentPaneCloudTurnRewind(method: method, params: params).map(AgentPaneRequest.cloudTurnRewind) ?? .unsupported(method)
         case "chat.openTab":
             if let id = params?["sessionId"] as? String, !id.isEmpty, id.count <= 256 { self = .chatTab(id, AgentForkDestination(placement: params?["placement"] as? String)) } else { self = .unsupported(method) }
         case "chat.asks.open":
@@ -467,6 +458,8 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
+        case AgentPaneRenderActionRequest.runCommandMethod, AgentPaneRenderActionRequest.openUrlMethod:
+            self = AgentPaneRenderActionRequest(method: method, params: params).map(AgentPaneRequest.renderAction) ?? .unsupported(method)
         case "browser.open":
             if let text = params?["url"] as? String, text.count <= Self.maximumOpenTabText,
                let url = URL(string: text), url.isAgentPanePreview {

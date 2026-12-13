@@ -793,127 +793,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "It is signed in as %@. Once allowed, it can open your terminals and agent chats, and approve agent actions with Face ID."
+            "value": "Signed in as %@. Once allowed, it controls cmux on this Mac and can do anything you can. Limit it in Settings > Devices > Full access."
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "إنه مسجّل الدخول باسم %@. بعد السماح له، يمكنه فتح الطرفيات ومحادثات الوكلاء، والموافقة على إجراءات الوكلاء باستخدام Face ID."
+            "state": "translated",
+            "value": "مسجّل الدخول باسم %@. بعد السماح له، يتحكم في cmux على هذا الـ Mac ويمكنه فعل كل ما يمكنك فعله. قيّده من الإعدادات > الأجهزة > وصول كامل."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Prijavljen je kao %@. Kada ga dozvolite, može otvarati vaše terminale i razgovore s agentima te odobravati radnje agenata putem Face ID-a."
+            "state": "translated",
+            "value": "Prijavljen kao %@. Kada ga dozvolite, upravlja cmuxom na ovom Macu i može raditi sve što i vi. Ograničite ga u Postavke > Uređaji > Puni pristup."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Den er logget ind som %@. Når den er tilladt, kan den åbne dine terminaler og agentchats og godkende agenthandlinger med Face ID."
+            "state": "translated",
+            "value": "Logget ind som %@. Når den er tilladt, styrer den cmux på denne Mac og kan gøre alt, hvad du kan. Begræns den under Indstillinger > Enheder > Fuld adgang."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Es ist als %@ angemeldet. Nach dem Erlauben kann es deine Terminals und Agent-Chats öffnen und Agent-Aktionen mit Face ID bestätigen."
+            "state": "translated",
+            "value": "Angemeldet als %@. Nach dem Erlauben steuert es cmux auf diesem Mac und kann alles tun, was du kannst. Einschränken unter Einstellungen > Geräte > Vollzugriff."
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tiene la sesión iniciada como %@. Una vez permitido, podrá abrir tus terminales y chats de agentes, y aprobar acciones de agentes con Face ID."
+            "state": "translated",
+            "value": "Sesión iniciada como %@. Una vez permitido, controla cmux en este Mac y puede hacer todo lo que tú puedes. Limítalo en Ajustes > Dispositivos > Acceso total."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Il est connecté en tant que %@. Une fois autorisé, il peut ouvrir vos terminaux et conversations d’agents, et approuver les actions des agents avec Face ID."
+            "state": "translated",
+            "value": "Connecté en tant que %@. Une fois autorisé, il contrôle cmux sur ce Mac et peut faire tout ce que vous pouvez faire. Limitez-le dans Réglages > Appareils > Accès complet."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ha eseguito l’accesso come %@. Una volta consentito, può aprire i tuoi terminali e le chat degli agenti e approvare le azioni degli agenti con Face ID."
+            "state": "translated",
+            "value": "Accesso eseguito come %@. Una volta consentito, controlla cmux su questo Mac e può fare tutto ciò che puoi fare tu. Limitalo in Impostazioni > Dispositivi > Accesso completo."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "%@ としてサインインしています。許可すると、ターミナルやエージェントのチャットを開き、Face ID でエージェントの操作を承認できるようになります。"
+            "state": "translated",
+            "value": "%@ としてサインインしています。許可すると、この Mac の cmux を操作でき、あなたができることをすべて行えます。設定 > デバイス > フルアクセスで制限できます。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "វាបានចូលជា %@។ នៅពេលអនុញ្ញាតហើយ វាអាចបើកទែមីណាល់ និងការជជែកជាមួយភ្នាក់ងាររបស់អ្នក ហើយយល់ព្រមលើសកម្មភាពភ្នាក់ងារដោយប្រើ Face ID។"
+            "state": "translated",
+            "value": "បានចូលជា %@។ នៅពេលអនុញ្ញាតហើយ វាគ្រប់គ្រង cmux នៅលើ Mac នេះ ហើយអាចធ្វើអ្វីៗទាំងអស់ដែលអ្នកអាចធ្វើ។ កំណត់វានៅក្នុង ការកំណត់ > ឧបករណ៍ > សិទ្ធិចូលពេញលេញ។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "%@(으)로 로그인되어 있습니다. 허용하면 터미널과 에이전트 채팅을 열고 Face ID로 에이전트 작업을 승인할 수 있습니다."
+            "state": "translated",
+            "value": "%@(으)로 로그인되어 있습니다. 허용하면 이 Mac의 cmux를 제어하고 사용자가 할 수 있는 모든 작업을 할 수 있습니다. 설정 > 기기 > 전체 접근에서 제한하세요."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Den er logget på som %@. Når den er tillatt, kan den åpne terminalene og agentchattene dine og godkjenne agenthandlinger med Face ID."
+            "state": "translated",
+            "value": "Logget på som %@. Når den er tillatt, styrer den cmux på denne Macen og kan gjøre alt du kan. Begrens den under Innstillinger > Enheter > Full tilgang."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Jest zalogowany jako %@. Po zezwoleniu może otwierać Twoje terminale i czaty agentów oraz zatwierdzać działania agentów za pomocą Face ID."
+            "state": "translated",
+            "value": "Zalogowany jako %@. Po zezwoleniu steruje cmux na tym Macu i może robić wszystko, co Ty. Ogranicz go w Ustawienia > Urządzenia > Pełny dostęp."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ele está conectado como %@. Depois de permitido, poderá abrir seus terminais e chats de agentes e aprovar ações de agentes com o Face ID."
+            "state": "translated",
+            "value": "Conectado como %@. Depois de permitido, ele controla o cmux neste Mac e pode fazer tudo o que você pode. Limite-o em Ajustes > Dispositivos > Acesso total."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Выполнен вход как %@. После разрешения устройство сможет открывать ваши терминалы и чаты агентов и подтверждать действия агентов с помощью Face ID."
+            "state": "translated",
+            "value": "Выполнен вход как %@. После разрешения устройство управляет cmux на этом Mac и может делать всё, что можете вы. Ограничить его можно в разделе Настройки > Устройства > «Полный доступ»."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ลงชื่อเข้าใช้เป็น %@ เมื่ออนุญาตแล้ว จะเปิดเทอร์มินัลและแชตเอเจนต์ของคุณได้ และอนุมัติการกระทำของเอเจนต์ด้วย Face ID ได้"
+            "state": "translated",
+            "value": "ลงชื่อเข้าใช้เป็น %@ เมื่ออนุญาตแล้ว จะควบคุม cmux บน Mac เครื่องนี้และทำได้ทุกอย่างที่คุณทำได้ จำกัดได้ใน การตั้งค่า > อุปกรณ์ > เข้าถึงเต็มรูปแบบ"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "%@ olarak giriş yapmış. İzin verildiğinde terminallerinizi ve ajan sohbetlerinizi açabilir, ajan işlemlerini Face ID ile onaylayabilir."
+            "state": "translated",
+            "value": "%@ olarak giriş yapmış. İzin verildiğinde bu Mac’teki cmux’u kontrol eder ve yapabildiğiniz her şeyi yapabilir. Ayarlar > Aygıtlar > Tam erişim’den sınırlayın."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Виконано вхід як %@. Після дозволу пристрій зможе відкривати ваші термінали й чати агентів і схвалювати дії агентів за допомогою Face ID."
+            "state": "translated",
+            "value": "Виконано вхід як %@. Після дозволу пристрій керує cmux на цьому Mac і може робити все, що можете ви. Обмежити його можна в розділі Параметри > Пристрої > «Повний доступ»."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Thiết bị đang đăng nhập là %@. Sau khi được cho phép, thiết bị có thể mở terminal và cuộc trò chuyện với agent, đồng thời duyệt hành động của agent bằng Face ID."
+            "state": "translated",
+            "value": "Đang đăng nhập là %@. Sau khi được cho phép, thiết bị điều khiển cmux trên máy Mac này và làm được mọi điều bạn làm được. Giới hạn trong Cài đặt > Thiết bị > Toàn quyền."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "它以 %@ 的身份登录。允许后，它可以打开你的终端和代理聊天，并通过面容 ID 批准代理操作。"
+            "state": "translated",
+            "value": "以 %@ 的身份登录。允许后，它将控制这台 Mac 上的 cmux，可以执行你能执行的任何操作。可在“设置 > 设备 > 完全访问”中限制它。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "它以 %@ 的身分登入。允許後，它可以開啟你的終端機和代理聊天，並透過 Face ID 核准代理動作。"
+            "state": "translated",
+            "value": "以 %@ 的身分登入。允許後，它將控制這台 Mac 上的 cmux，可以執行你能執行的任何操作。可在「設定 > 裝置 > 完整存取」中限制它。"
           }
         }
       }

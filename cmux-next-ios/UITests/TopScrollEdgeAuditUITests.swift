@@ -74,7 +74,8 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
             // 40 older lines, so the transcript passes under the header.
             ("chief", ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-long-history"], [:], true, 6),
             ("file-preview", ["-cmux-mobile-demo", "file-preview"], [:], false, 6),
-            ("home", ["-cmux-mobile-tab", "home"], list.merging(["CMUX_MOBILE_LIST_SCREEN": "home"]) { $1 }, false, 4),
+            // The Chief tab's root: the same header over the main Chief's transcript, the tab bar under it.
+            ("chief-root", ["-cmux-mobile-tab", "chief", "-cmux-mobile-chief-long-history"], [:], true, 6),
             ("workspaces", ["-cmux-mobile-tab", "workspaces"], list.merging(["CMUX_MOBILE_LIST_SCREEN": "workspaces"]) { $1 }, false, 4),
             ("settings", ["-cmux-mobile-tab", "settings"], [:], false, 4),
             ("new-message", ["-cmux-mobile-demo", "new-message-many"], [:], false, 6),
@@ -84,14 +85,12 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
             let app = launch(a, screen.arguments, env: screen.env)
             pause(screen.settle)
             if screen.name == "new-message" {
-                // The demo leaves Home's compose button to a real touch (NewMessageScrollEdgeUITests).
-                let compose = app.buttons["home.compose"].firstMatch
-                guard compose.waitForExistence(timeout: 20) else {
-                    XCTFail("\(a): Home's compose button\n\(app.debugDescription)")
+                // The demo leaves New Message to a real touch: the Chief header's "…" menu (NewMessageScrollEdgeUITests).
+                guard app.openNewMessageFromChief(timeout: 20) else {
+                    XCTFail("\(a): the Chief menu's New Message\n\(app.debugDescription)")
                     app.terminate()
                     continue
                 }
-                compose.tap()
                 guard app.tables["conversation.compose.suggestions"].waitForExistence(timeout: 10) else {
                     XCTFail("\(a): New Message's list\n\(app.debugDescription)")
                     app.terminate()
@@ -101,13 +100,16 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
             }
             // A diff's code starts below its pinned file header and never passes under the bar (a hard
             // cut at the header by design, DiffCodeList's `.hard` style): recorded, not asserted.
-            // Home's bar has no title, only glass buttons, and the system's own edge under it ends at
-            // the buttons' middle; Chief's header ends its soft edge 8 pt under the name capsule, as
-            // Messages' bar does (ConversationHeaderView): both reach past the bar, as asserted, and
-            // are not held to a titled bar's depth. New Message: its list, above its message bar and
-            // the keyboard.
+            // Chief's header (pushed, and the Chief tab's root) ends its soft edge 8 pt under the name
+            // capsule, as Messages' bar does (ConversationHeaderView): it reaches past the bar, as
+            // asserted, and is not held to a titled bar's depth. New Message: its list, above its message bar and
+            // the keyboard. New Message is a page sheet over the Chief tab's root, whose transcript stays
+            // in the window under it and is the probe's first scroll view: its room would turn the drags
+            // toward the top, so the sheet's list is dragged toward its end by name.
+            let sheetDrags: [CGFloat]? = screen.name == "new-message" ? [-app.frame.height * 0.2, -40, -40] : nil
             record(app, a, screen.name, towardTop: screen.towardTop, expectsEdge: screen.name != "diff",
-                   coversBar: !["home", "chief"].contains(screen.name), dragAt: screen.name == "new-message" ? 0.35 : 0.55)
+                   coversBar: !["chief", "chief-root"].contains(screen.name), dragAt: screen.name == "new-message" ? 0.35 : 0.55,
+                   drags: sheetDrags)
             if screen.name == "file-preview" {
                 // Source: the file's text in a SwiftUI scroll view under the same bar.
                 let bar = app.navigationBars.firstMatch

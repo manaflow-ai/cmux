@@ -22,7 +22,7 @@ final class ChatBottomEdgeUITests: XCTestCase {
     @MainActor func testApprovalPanelSitsOnTheBottomLight() { approval("light") }
     @MainActor func testApprovalPanelSitsOnTheBottomDark() { approval("dark") }
 
-    /// The composer of the agent chat pushed from Home and of the agent tab, read up the transcript.
+    /// The composer of the agent chat pushed over the Chief tab and of the agent tab, read up the transcript.
     @MainActor func testComposerSitsOnTheBottomLight() { composer("light") }
     @MainActor func testComposerSitsOnTheBottomDark() { composer("dark") }
 

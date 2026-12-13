@@ -82,9 +82,9 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
     }
 
     /// A lookup of this app's acpmux answered: tells every listener (``answers()``).
-    func noteAnswered() {
-        // A daemon serves again (it came up by itself, or another client started it): no launch waits a backoff.
-        for gate in gates.withLock({ Array($0.values) }) { gate.served() }
+    func noteAnswered(socket: String? = nil) {
+        // Only the daemon that answered can end its backoff. Another home may still be failing.
+        if let socket, let gate = gates.withLock({ $0[socket] }) { gate.served() }
         for continuation in answerListeners.withLock({ Array($0.values) }) { continuation.yield() }
     }
 

@@ -62,7 +62,11 @@ public final class LaunchGate: Sendable {
     /// The file identity of `executable` (it follows a symlink, as exec does); nil when it cannot be read.
     public static func identity(of executable: URL) -> [String: Any]? {
         var info = stat()
-        guard Darwin.stat(executable.path, &info) == 0 else { return nil }
+        // fstatat follows symlinks with flags 0 and avoids Swift's stat type/function ambiguity.
+        guard executable.withUnsafeFileSystemRepresentation({ path in
+            guard let path else { return false }
+            return Darwin.fstatat(AT_FDCWD, path, &info, 0) == 0
+        }) else { return nil }
         return [
             "dev": UInt64(truncatingIfNeeded: UInt32(bitPattern: info.st_dev)),
             "ino": UInt64(truncatingIfNeeded: info.st_ino),

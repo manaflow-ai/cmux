@@ -227,11 +227,41 @@ pub(crate) async fn prepare(reason: &str) -> Option<Result<(), String>> {
     if !enabled() || reason.starts_with("handover") || frozen {
         return None;
     }
+    if leaves_this_login().await {
+        tracing::warn!(
+            "restart: this daemon runs outside the login at the screen (its login ended, or an ssh \
+             login started it); an exec in place would stay there, so this restart exits and the \
+             next daemon starts in that login, keeping every session"
+        );
+        return None;
+    }
     match arm().await {
         Ok(true) => Some(Ok(())),
         Ok(false) => None,
         Err(why) => Some(Err(why)),
     }
+}
+
+/// Whether this restart must exit and start again in the login at the screen rather than exec in
+/// place (`login_placement::restart_leaves_login`). macOS only; reads launchd off the runtime.
+#[cfg(target_os = "macos")]
+async fn leaves_this_login() -> bool {
+    tokio::task::spawn_blocking(|| {
+        use super::{login_placement, login_session};
+        let ended = login_session::ended().is_some();
+        let here = login_session::in_login_session();
+        let own = login_placement::own_home(&crate::config::home(), &crate::config::default_home());
+        // One `launchctl print`, only when it decides anything.
+        let gui_login = !ended && here == Some(false) && own && login_session::gui_login_exists();
+        login_placement::restart_leaves_login(ended, here, own, gui_login)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn leaves_this_login() -> bool {
+    false
 }
 
 /// Arm the exec. `Ok(false)` when this daemon cannot say what to exec or got no verdict on it

@@ -128,7 +128,12 @@ public struct TerminalTabPage: View {
             .onChange(of: isCovered) { _, covered in host.model.setCoveredByWorkspace(covered) }
             .onChange(of: isInteractive) { _, interactive in host.model.setPageShown(interactive) }
             .onDisappear { host.model.setPageShown(false) }
-            .ignoresSafeArea()
+            // No `.ignoresSafeArea()`: TabsKit lays the page out full screen and its insets
+            // (`insets`) place the rows. SwiftUI measures a view's safe area on screen, through
+            // the zoom's scale: ignoring it stretched the zooming page out to the screen's edges
+            // wherever it crossed one (the Duo's Workspaces list, the side strip, the status bar
+            // and toolbar), so the terminal was laid out again mid-zoom at another width and
+            // place: its rows cut or gone from the card, rewrapped, or a row lower for a frame.
             .background(Color.black)
             // Not attached, the page as last seen on this phone (or a skeleton for a terminal
             // never opened here) is drawn by the controller under the key row and the composer
@@ -185,7 +190,8 @@ public struct TerminalTabCard: View {
                 let content = prefersFrame ? chosen.preferringFrame(hasSnapshot: model.snapshot != nil, started: started) : chosen
                 switch content {
                 case .connecting:
-                    TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot)
+                    TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot,
+                                           leading: insets.leading, trailing: insets.trailing)
                 case .screenText:
                     TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
                                            pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil,
@@ -227,7 +233,11 @@ public struct TerminalTabCard: View {
                     }
                     .font(.system(size: 13, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.9))
-                    .padding(.horizontal, 12)
+                    // Where the page's rows start: between the side insets (iPhone Duo's Workspaces list
+                    // and side strip), which is the part of the page a card of its band shows. At 12 pt
+                    // from the page's edge the prompt sat under the list and the dock's card was black.
+                    .padding(.leading, 12 + insets.leading)
+                    .padding(.trailing, 12 + insets.trailing)
                     .padding(.top, insets.top + 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }

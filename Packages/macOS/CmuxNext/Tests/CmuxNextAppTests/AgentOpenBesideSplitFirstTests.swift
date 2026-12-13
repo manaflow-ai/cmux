@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentPane
+@testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import Foundation
@@ -115,6 +115,66 @@ import Testing
                 "the provisional tab can show (view(for:)) with no reveal, so it opens cold: \(tabs.pendingTurns)")
         if creates.splits.isEmpty { for await _ in creates.heard { break } }
         withExtendedLifetime(model) {}
+    }
+
+    /// The provisional tab wears the subagent's own title, tone, and icon immediately before the daemon answers,
+    /// and rekeying migrates them to the daemon tab without flashing the parent chat's title.
+    @Test(.timeLimit(.minutes(1))) func aSubagentProvisionalTabHasItsTitleAndToneBeforeTheStoreAnswers() async throws {
+        let (services, tabs, chat, creates) = try Self.chat(capabilities: Self.served)
+        let session = "s-chat-\(UUID().uuidString.prefix(8))"
+        SubagentTabTitles.shared.name("reviewer", of: session, title: "NIGHTLY hand-off", tone: 2, mark: "claude")
+        let model = AgentPaneModel(host: NoHost(), sessionId: session)
+        tabs.wireHeader(model, key: chat)
+        let header = try #require(model.header)
+
+        #expect(header.openSubagent(session, "reviewer", true))
+        let intent = try #require(services.daemon.store.pendingIntents.first)
+        guard case .splitPane(_, _, _, let provisional) = intent,
+              let provisionalTabID = provisional.tab?.tabResourceID?.rawValue else {
+            Issue.record("expected splitPane provisional tab: \(intent)")
+            return
+        }
+        #expect(SubagentTabTitles.shared.title(ofTab: provisionalTabID) == "NIGHTLY hand-off")
+        #expect(SubagentTabTitles.shared.tone(ofTab: provisionalTabID) == 2)
+        #expect(SubagentTabTitles.shared.icon(ofTab: provisionalTabID) == .harness("claude"))
+
+        let realTabID = "tab_real_\(UUID().uuidString.prefix(8))"
+        tabs.rekey(provisionalTabID, to: realTabID)
+        #expect(SubagentTabTitles.shared.title(ofTab: provisionalTabID) == nil)
+        #expect(SubagentTabTitles.shared.title(ofTab: realTabID) == "NIGHTLY hand-off")
+        #expect(SubagentTabTitles.shared.tone(ofTab: realTabID) == 2)
+        SubagentTabTitles.shared.clear(realTabID)
+
+        if creates.splits.isEmpty { for await _ in creates.heard { break } }
+        withExtendedLifetime(model) {}
+    }
+
+    /// If a view for the daemon's real tab was already built before `rekey` ran (e.g. a split event or snapshot
+    /// arrived ahead of the RPC reply), `rekey` delivers the provisional tab's pending reveal to that view instead
+    /// of stranding it in `pendingTurns` while the pane stays on the parent chat.
+    @Test(.timeLimit(.minutes(1))) func rekeyDeliversStrandedSubagentRevealToAnExistingRealView() async throws {
+        let session = "s-rekey-\(UUID().uuidString.prefix(8))"
+        let realTab = "tab_real_\(UUID().uuidString.prefix(8))"
+        let provisionalTab = "pending_tab_\(UUID().uuidString.lowercased())"
+        let tabs = SpareSessionAdoptionTests.run(records: [realTab: SpareSessionAdoptionTests.chat(session)])
+        let spare = try await SpareSessionAdoptionTests.connectedSpare(of: tabs)
+        tabs.takeConnectedSpare = { spare }
+        var scripts: [String] = []
+        spare.evaluateScript = { scripts.append($0) }
+        SubagentTabTitles.shared.name("agent-1", of: session, title: "Reviewer", tone: 4)
+
+        // Simulate the race: pending reveal sits on the provisional tab while `view(for: realTab)` ran first.
+        tabs.revealTurn(AgentSubagentPanes.reveal("agent-1"), in: provisionalTab)
+        let realView = try #require(tabs.view(for: realTab))
+        #expect(realView === spare)
+        #expect(realView.model.shownSubagent == nil, "fixture: view opened before rekey had no subagent yet")
+
+        tabs.rekey(provisionalTab, to: realTab)
+        #expect(tabs.pendingTurns[realTab] == nil, "pending reveal must be delivered, not stranded")
+        #expect(realView.model.shownSubagent == AgentPaneShownSubagent(subagent: "agent-1", session: session))
+        let revealScript = try #require(scripts.first { $0.contains("cmuxAcpmuxBridge?.revealTurn") }, "\(scripts)")
+        #expect(revealScript.contains("subagent:agent-1"))
+        #expect(revealScript.contains(", 4)"))
     }
 
     /// An older daemon (no `conversation-tab-split-v1`) keeps the make-and-move path: no `split`, which it would ignore.

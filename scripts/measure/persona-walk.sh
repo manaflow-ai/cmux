@@ -57,7 +57,7 @@ log="$out/log.txt"
 note() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$log"; }
 now_ms() { python3 -c 'import time;print(int(time.time()*1000))'; }
 # macOS has no timeout(1): perl's alarm bounds a command the same way.
-to() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
+to() { local s=$1; shift; perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$s" "$@"; }
 # The cmux CLI on a fleet PATH is a dev shim; use the CLI inside an app bundle.
 app_cli() { local c; for c in "$1/Contents/Resources/bin/cmux" "$1/Contents/MacOS/cmux-cli"; do [ -x "$c" ] && { echo "$c"; return; }; done; }
 pack() { tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null; }

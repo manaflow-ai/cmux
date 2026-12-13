@@ -46,7 +46,7 @@ public nonisolated protocol AgentPaneHostProviding: Sendable {
     /// The acpmux whose socket is `socket`, for an answer the host gives itself on the person's
     /// behalf (``AgentPaneAskAnswer``): nil when this host's daemon listens elsewhere, or it has none.
     func answerEnvironment(socket: String) async -> AcpmuxEnvironment?
-    /// Forwards a Cloud repository action on this host's authenticated daemon connection.
+    /// Sends a cmux-tui Cloud repository action on the owning daemon connection.
     func cloudRepository(method: String, params: [String: any Sendable], timeout: Duration?) async throws -> Data
 }
 
@@ -81,7 +81,7 @@ extension AgentPaneHostProviding {
     public func answerEnvironment(socket: String) async -> AcpmuxEnvironment? { nil }
 
     public func cloudRepository(method: String, params: [String: any Sendable], timeout: Duration?) async throws -> Data {
-        throw AgentSessionRemoteError(code: "cloud_repo.unavailable", message: "Cloud repository service unavailable.")
+        throw AgentSessionRemoteError(code: "remote.unsupported", message: "Cloud repository actions are unavailable")
     }
 
     /// Hosts without a daemon take no files.
@@ -475,7 +475,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             Self.markLookup("lookup_end", owned: owned)
             // A pane whose handshake loop stopped asks again now that acpmux answers (AgentPaneView
             // `observeAcpmuxAnswers`): the event that ends its terminal state, never a tick.
-            daemons.noteAnswered()
+            daemons.noteAnswered(socket: environment.socketPath)
             return endpoint
         }
         inFlight[startsDaemon] = task
@@ -876,7 +876,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             logger.error("acpmux launcher timed out log=\(environment.logPath, privacy: .public)")
             throw AgentPaneHostError.timedOut
         } catch let error as AgentPaneHostError {
-            // The launch gate held it inside its backoff (`AcpmuxLocalDaemons.launch`): quiet, asked again.
+            // A held launch is already classified by the gate; preserve its retryable state.
             throw error
         } catch {
             logger.error("acpmux launcher failed error=\(String(describing: error), privacy: .public) log=\(environment.logPath, privacy: .public)")
