@@ -83,7 +83,6 @@ jobs:
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
-
       - uses: ./.github/actions/fleet-client
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
