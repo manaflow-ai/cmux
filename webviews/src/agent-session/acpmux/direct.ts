@@ -1847,6 +1847,7 @@ export class AcpmuxDirectClient {
   /// Drew a kept tail pre-attach (`drawKeptTail`); first paint shows it unfaded
   /// (tailCache.ts, AgentPaneView+Loading.swift).
   private drewKeptTail = false;
+  private keptStoreTurn?: string;
   /// Attach's `settled-attach-v1` view for its chat/selection, drawn first; host told on paint
   /// (App.tsx `pane.painted`).
   private settled?: SettledView & { sessionId: string; generation: number };
@@ -3289,6 +3290,7 @@ export class AcpmuxDirectClient {
     this.olderDelay.cancel();
     // Nothing drawn, so no kept tail drawn.
     this.drewKeptTail = false;
+    this.keptStoreTurn = undefined;
     this.settled = undefined;
     this.earlyTail = undefined;
     this.tailMidTurn = undefined;
@@ -12608,8 +12610,13 @@ export class AcpmuxDirectClient {
     this.noteReadWork(working, fromStore !== undefined);
     const actualRows =
       fromStore !== undefined
-        ? this.chatRows.drawingKept(this.selectedSessionId) && !working && summary?.queuePaused !== true
-          ? withKeptStoreTurnEnd(fromStore.rows)
+        ? fromStore.tailTurnId !== undefined &&
+          fromStore.tailTurnId === this.keptStoreTurn &&
+          !working &&
+          summary?.status === "idle" &&
+          summary.queuePaused !== true &&
+          hostTurnState(summary) === "ended"
+          ? withKeptStoreTurnEnd(fromStore.rows, fromStore.tailTurnId)
           : fromStore.rows
         : this.rows.sorted();
     // Only rail-jump windows have placeholders.
@@ -15216,6 +15223,10 @@ export class AcpmuxDirectClient {
     // current state over it (Leo: "instant if cached"). Relisted while held prefers its full loaded
     // tail. A chat left on the store draws its kept window instead of its v1 tail.
     const keptWindow = this.chatRows.drawKept(sessionId, this.capabilities);
+    if (keptWindow) {
+      this.seedListedSummary();
+      this.keptStoreTurn = this.chatRows.view(sessionId)?.tailTurnId;
+    }
     const tailToDraw = fullRefreshTail ?? (onScreen ? leftTail : undefined);
     let keptThrough = keptWindow ? 0 : this.drawKeptTail(sessionId, tailToDraw);
     let detachedPrevious = false;
@@ -19585,43 +19596,43 @@ function opensTurn(row: AcpmuxRow): boolean {
 
 const keptStoreTurnEnds = new WeakMap<readonly AcpmuxRow[], AcpmuxRow[]>();
 
-/// Kept row-store window from a running turn drawn after the chat finished (`ChatSource.drawingKept`
-/// with `!working`): append a provisional `turnSummary` so `turns.ts` folds its tool calls from the
-/// first frame until the store's first window lands with the real `turn_result`.
-export function withKeptStoreTurnEnd(rows: AcpmuxRow[]): AcpmuxRow[] {
+function withKeptStoreTurnEnd(rows: AcpmuxRow[], turnId: string): AcpmuxRow[] {
   const cached = keptStoreTurnEnds.get(rows);
   if (cached) return cached;
   let lastAt = 0;
   let toolCount = 0;
   let hasWork = false;
-  let result = rows;
+  let start: AcpmuxRow | undefined;
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
-    if (row.kind === "turnSummary") break;
-    if (row.kind === "user" && !row.pending && !row.failed && !continuesTurn(row)) {
-      if (hasWork) {
-        const at = Math.max(row.at, lastAt);
-        result = [
-          ...rows,
-          {
-            id: `summary-kept-store-${row.id}`,
-            version: 1,
-            at,
-            kind: "turnSummary",
-            durationMs: Math.max(0, at - row.at),
-            toolCount,
-            status: "completed",
-          },
-        ];
-      }
+    if (row.kind === "turnSummary") return rows;
+    if (row.kind === "user" && !continuesTurn(row)) {
+      if (row.pending || row.failed || row.turnId !== turnId) return rows;
+      start = row;
       break;
     }
     if (row.at > lastAt) lastAt = row.at;
-    if (row.kind !== "user") hasWork = true;
     if (row.kind === "activity") {
+      hasWork = true;
       for (const item of row.items ?? []) if (item.tool !== undefined) toolCount += 1;
     }
   }
+  start ??= rows[0];
+  if (!hasWork || !start) return rows;
+  const at = Math.max(start.at, lastAt);
+  const result: AcpmuxRow[] = [
+    ...rows,
+    {
+      id: `summary-kept-store-row-${turnId}`,
+      turnId,
+      version: 1,
+      at,
+      kind: "turnSummary",
+      durationMs: at - start.at,
+      toolCount,
+      status: "completed",
+    },
+  ];
   keptStoreTurnEnds.set(rows, result);
   return result;
 }
