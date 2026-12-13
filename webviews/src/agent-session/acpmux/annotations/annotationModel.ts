@@ -150,13 +150,25 @@ function storage(): Storage | undefined {
   }
 }
 
-function parseRecord(raw: string | null | undefined): Map<string, ResponseAnnotation[]> {
+/** The mark a full storage's words-only write puts on an annotation whose crop or files it left out
+ *  (`flushAnnotationDrafts`): a pane that hears it keeps the bytes it holds, since nobody removed them. */
+const BYTES_DROPPED = "bytesDropped";
+
+/** The stored record; `dropped` collects the ids written without their bytes (`BYTES_DROPPED`). */
+function parseRecord(raw: string | null | undefined, dropped?: Set<string>): Map<string, ResponseAnnotation[]> {
   const out = new Map<string, ResponseAnnotation[]>();
   if (!raw) return out;
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     for (const [session, list] of Object.entries(parsed)) {
-      const annotations = Array.isArray(list) ? list.flatMap((item) => annotationOf(item) ?? []) : [];
+      const annotations = Array.isArray(list)
+        ? list.flatMap((item) => {
+            const annotation = annotationOf(item);
+            if (annotation && dropped && (item as Record<string, unknown>)[BYTES_DROPPED] === true)
+              dropped.add(annotation.id);
+            return annotation ?? [];
+          })
+        : [];
       if (annotations.length) out.set(session, annotations);
     }
   } catch {
@@ -179,11 +191,25 @@ function load() {
 /** Another pane wrote the record. */
 function heardStorage(event: StorageEvent) {
   if (event.key !== STORAGE_KEY) return;
-  const stored = parseRecord(event.newValue);
+  const dropped = new Set<string>();
+  const stored = parseRecord(event.newValue, dropped);
   for (const session of new Set([...drafts.keys(), ...stored.keys()])) {
     if (dirty.has(session)) continue;
-    const annotations = withinDraftCap(stored.get(session) ?? []);
     const draft = drafts.get(session);
+    // A words-only write (another pane's storage was full) left the bytes out, it did not remove
+    // them: the crop and files this pane holds stay on the comment.
+    const held = new Map((draft?.annotations ?? []).map((item) => [item.id, item]));
+    const annotations = withinDraftCap(
+      (stored.get(session) ?? []).map((item) => {
+        const live = dropped.has(item.id) ? held.get(item.id) : undefined;
+        if (!live || (!live.image && !live.attachments)) return item;
+        return {
+          ...item,
+          ...(live.image ? { image: live.image } : {}),
+          ...(live.attachments ? { attachments: live.attachments } : {}),
+        };
+      }),
+    );
     if (JSON.stringify(draft?.annotations ?? []) === JSON.stringify(annotations)) continue;
     drafts.set(session, { ...draft, annotations, editing: annotations.length ? draft?.editing : undefined });
     emit(session);
@@ -224,7 +250,9 @@ export function flushAnnotationDrafts() {
         // Full with crops or files: the words survive a reload, the crops and files only live for this page.
         const words = [...record].map(([session, list]) => [
           session,
-          list.map(({ image: _, attachments: __, ...item }) => item),
+          list.map(({ image, attachments, ...item }) =>
+            image || attachments?.length ? { ...item, [BYTES_DROPPED]: true } : item,
+          ),
         ]);
         store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(words)));
       }

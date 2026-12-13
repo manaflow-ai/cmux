@@ -449,7 +449,19 @@ test("files survive a reload; storage too full for them keeps the words", () => 
   addAnnotationAttachments("chat-keep", id, [png("k2")]);
   flushAnnotationDrafts();
   const words = JSON.parse(store.getItem(key) ?? "{}") as Record<string, ResponseAnnotation[]>;
-  expect(words["chat-keep"]?.[0]).toEqual({ id, text: "kept", annotation: "why", source });
+  expect(words["chat-keep"]?.[0]).toEqual({ id, text: "kept", annotation: "why", source, bytesDropped: true });
+  // Another pane hears that words-only write: the files it holds for the chat stay (nobody removed them).
+  resetAnnotationStore();
+  items.set(key, JSON.stringify({ "chat-keep": [{ id, text: "kept", source, attachments: [png("k"), note("t")] }] }));
+  expect(annotationDraft("chat-keep").annotations[0]?.attachments?.map((file) => file.id)).toEqual(["k", "t"]);
+  const hear = (newValue: string) =>
+    globalThis.dispatchEvent(Object.assign(new Event("storage"), { key, newValue }) as Event);
+  hear(JSON.stringify(words));
+  expect(annotationDraft("chat-keep").annotations[0]?.annotation).toBe("why");
+  expect(annotationDraft("chat-keep").annotations[0]?.attachments?.map((file) => file.id)).toEqual(["k", "t"]);
+  // A write that removed them (no mark): they go.
+  hear(JSON.stringify({ "chat-keep": [{ id, text: "kept", annotation: "why", source }] }));
+  expect(annotationDraft("chat-keep").annotations[0]?.attachments).toBeUndefined();
   clearAnnotations("chat-keep");
   flushAnnotationDrafts();
   store.removeItem(key);

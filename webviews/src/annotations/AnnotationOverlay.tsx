@@ -5,7 +5,7 @@
 // (`AnnotationSurface`); a store holds the annotations (`AnnotationOverlayStore`). Drawn on the
 // document's body. It reads the DOM only on a selection's end, and, while there are annotations,
 // when the page scrolls or a watched element changes size.
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../ui/Button";
 import { Surface } from "../ui/surface/Surface";
@@ -733,6 +733,11 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   };
   const attachRef = useRef(attach);
   attachRef.current = attach;
+  // One remover for the editor's life, so the memoized file row is not drawn again per key typed.
+  const detachRef = useRef(store.detach);
+  detachRef.current = store.detach;
+  const annotationId = annotation.id;
+  const removeFile = useCallback((fileId: string) => detachRef.current?.(annotationId, fileId), [annotationId]);
   // A file drag over the editor is its own: the composer's drop overlay (document listeners) never
   // sees it, so a drop here never lands in the prompt too.
   useEffect(() => {
@@ -977,7 +982,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           files={files}
           reading={reading}
           note={note}
-          remove={(id) => store.detach?.(annotation.id, id)}
+          remove={removeFile}
           removeLabel={labels.removeAttachment}
         />
       ) : null}
