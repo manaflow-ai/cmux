@@ -106,4 +106,24 @@ import Testing
         }
         #expect(h.sidebar.searchButton.isHidden)
     }
+
+    @Test func bottomControlsRespectDisabledSearch() async {
+        TunableStore.shared.register(SidebarTunables.all)
+        let saved = TunableStore.shared.override(SidebarTunables.bottomControls.key)
+        TunableStore.shared.set(SidebarTunables.bottomControls.key, .choice(SidebarBottomControlsVariant.searchField.rawValue))
+        defer { TunableStore.shared.set(SidebarTunables.bottomControls.key, saved) }
+
+        let h = await make()
+        defer { h.window.close() }
+        var preferences = h.design.sidebarSections
+        preferences.showSearchButton = false
+        h.design.sidebarSections = preferences
+        for _ in 0..<20 {
+            h.settle()
+            if h.sidebar.activeBottomControls == nil { break }
+            await Task.yield()
+        }
+        #expect(h.sidebar.activeBottomControls == nil)
+        #expect(h.sidebar.bottomControls.searchField.isHidden)
+    }
 }

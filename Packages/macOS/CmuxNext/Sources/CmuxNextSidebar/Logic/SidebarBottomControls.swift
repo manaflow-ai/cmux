@@ -60,10 +60,8 @@ public nonisolated struct SidebarBottomControlsGeometry: Equatable, Sendable {
     public static func targetSide(rowHeight: CGFloat) -> CGFloat { min(32, max(28, rowHeight)) }
 
     /// The extra footer height the look needs above the band's first line.
-    public static func extraHeight(_ variant: SidebarBottomControlsVariant, rowHeight: CGFloat, gap: CGFloat,
-                                   showSearchButton: Bool = true) -> CGFloat {
-        guard showSearchButton || variant != .searchField else { return 0 }
-        return variant.addsLine ? targetSide(rowHeight: rowHeight) + gap : 0
+    public static func extraHeight(_ variant: SidebarBottomControlsVariant, rowHeight: CGFloat, gap: CGFloat) -> CGFloat {
+        variant.addsLine ? targetSide(rowHeight: rowHeight) + gap : 0
     }
 
     /// - Parameters:
@@ -74,10 +72,8 @@ public nonisolated struct SidebarBottomControlsGeometry: Equatable, Sendable {
     ///   - upper: the line the look adds above it (`footer.frame`), zero height when it adds none.
     ///   - topButtonSide: the titlebar +'s side (``mirrored``).
     ///   - scale: the backing scale, for pixel-aligned frames.
-    ///   - showSearchButton: whether the Search control is enabled in the sidebar.
     public static func layout(_ variant: SidebarBottomControlsVariant, width: CGFloat, column: CGFloat,
-                              line: CGRect, upper: CGRect, topButtonSide: CGFloat, scale: CGFloat,
-                              showSearchButton: Bool = true) -> SidebarBottomControlsGeometry {
+                              line: CGRect, upper: CGRect, topButtonSide: CGFloat, scale: CGFloat) -> SidebarBottomControlsGeometry {
         let side = variant == .mirrored ? max(28, topButtonSide) : targetSide(rowHeight: line.height)
         // The leading control mirrors the trailing one: its center is as far from the leading edge
         // as Search's is from the trailing edge.
@@ -98,19 +94,17 @@ public nonisolated struct SidebarBottomControlsGeometry: Equatable, Sendable {
         case .standard:
             return SidebarBottomControlsGeometry(avatar: nil, search: nil, searchField: nil, accountRow: nil, spaces: line)
         case .largeTargets, .mirrored:
-            let avatar = square(leadCenter, line.midY)
-            let search = showSearchButton ? square(column, line.midY) : nil
+            let avatar = square(leadCenter, line.midY), search = square(column, line.midY)
             return SidebarBottomControlsGeometry(avatar: avatar, search: search, searchField: nil, accountRow: nil,
                                                  spaces: strip(between: avatar, and: search, on: line))
         case .searchField:
             let avatar = square(leadCenter, line.midY)
-            let searchField = showSearchButton ? span(upper.midY) : nil
-            return SidebarBottomControlsGeometry(avatar: avatar, search: nil, searchField: searchField, accountRow: nil,
+            return SidebarBottomControlsGeometry(avatar: avatar, search: nil, searchField: span(upper.midY), accountRow: nil,
                                                  spaces: strip(between: avatar, and: nil, on: line))
         case .accountRow:
             // The account row takes the corner (as Slack, Linear and ChatGPT put the account); the
             // spaces strip and Search move up to the added line.
-            let search = showSearchButton ? square(column, upper.midY) : nil
+            let search = square(column, upper.midY)
             let spacesLine = CGRect(x: 0, y: upper.minY, width: width, height: upper.height)
             return SidebarBottomControlsGeometry(avatar: nil, search: search, searchField: nil, accountRow: span(line.midY),
                                                  spaces: strip(between: nil, and: search, on: spacesLine))
