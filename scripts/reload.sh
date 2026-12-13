@@ -2596,6 +2596,13 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       plist_edit set-string CMUXCommit "$build_commit"
       plist_edit set-bool CMUXCommitDirty "$build_dirty"
     fi
+    # Which branch or PR and when: a DEV build's window names its build (DevBuildMark). CMUX_BUILD_BRANCH names it
+    # where the checkout is detached (a warm slot builds a detached commit; loop.py passes the slot's branch).
+    plist_edit delete CMUXBranch
+    plist_edit delete CMUXBuildTime
+    build_branch="${CMUX_BUILD_BRANCH:-$(git symbolic-ref --short -q HEAD 2>/dev/null || true)}"
+    [[ -n "$build_branch" ]] && plist_edit set-string CMUXBranch "$build_branch"
+    plist_edit set-string CMUXBuildTime "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     if [[ -n "${TAG_SLUG:-}" ]]; then
       APP_SUPPORT_DIR="$HOME/Library/Application Support/cmux"
       CMUXD_SOCKET="${APP_SUPPORT_DIR}/cmuxd-dev-${TAG_SLUG}.sock"
