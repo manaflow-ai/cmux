@@ -408,6 +408,40 @@ pub fn exit_warning(view: &serde_json::Value) -> Option<String> {
     crate::bg_exit_masking::check_end(view.get("command")?.as_str()?)
 }
 
+/// The bytes of an ended task's output end that [`receipt_exit_code`] reads: a receipt line is
+/// about 300 bytes and cmux-ci prints at most a few lines after it.
+pub const RECEIPT_TAIL: u64 = 4 << 10;
+
+/// The exit of the last cmux-ci verdict in TEXT, when it is a nonzero integer: a
+/// `CMUX_CI_FLEET_RECEIPT={...}` line's `exit_code`, or (a run with `receipt=none`,
+/// bg-bd6b2a03e1ac) a `cmux-ci test: exit N: ...` or `cmux-ci test: FAILURE ... exit=N` line.
+/// None for no verdict, an unreadable one, or exit 0.
+pub fn receipt_exit_code(text: &str) -> Option<i64> {
+    for line in text.lines().rev() {
+        let line = line.trim_end();
+        if let Some(body) = line.strip_prefix("CMUX_CI_FLEET_RECEIPT=") {
+            let Ok(receipt) = serde_json::from_str::<serde_json::Value>(body) else { continue };
+            return receipt
+                .get("exit_code")
+                .and_then(serde_json::Value::as_i64)
+                .filter(|n| *n != 0);
+        }
+        let Some(rest) = line.strip_prefix("cmux-ci test: ") else { continue };
+        let code = if let Some(after) = rest.strip_prefix("exit ") {
+            after.split(':').next()
+        } else if rest.starts_with("FAILURE ") {
+            rest.split_whitespace()
+                .find_map(|w| w.strip_prefix("exit="))
+                .map(|w| w.trim_end_matches(':'))
+        } else {
+            continue;
+        };
+        let Some(Ok(code)) = code.map(str::parse::<i64>) else { continue };
+        return Some(code).filter(|n| *n != 0);
+    }
+    None
+}
+
 /// A task's view (`hub/bg_tasks.rs` `bg_view`) as one summary line and a status: `running`,
 /// `ok` (exit 0) or `failed` (any other end). The condensed-tool contract: the line is the first
 /// line of every `bg_*` result and its `summary`, the status its `status`. An exit 0 whose
@@ -441,6 +475,17 @@ pub fn outcome(view: &serde_json::Value) -> (String, &'static str) {
         ),
         "lost" => ("lost", " (its runner ended without recording an exit)".to_owned(), "failed"),
         _ => match int("exitCode") {
+            // The command ended 0 above a cmux-ci receipt whose job failed: its exit was lost after
+            // cmux-ci (`cmux-ci test ... > log; echo rc=$?; grep ... | tail`, bg-3fb93cf126f0,
+            // 2026-12-10: receipt exit_code 1, task exit 0). The job's verdict wins.
+            Some(0) if int("receiptExitCode").is_some_and(|n| n != 0) => (
+                "finished",
+                format!(
+                    " (exit 0, but its cmux-ci verdict says exit {}: the job failed and the command lost that exit after cmux-ci)",
+                    int("receiptExitCode").unwrap_or_default()
+                ),
+                "failed",
+            ),
             Some(0) => match exit_warning(view) {
                 Some(why) => (
                     "finished",

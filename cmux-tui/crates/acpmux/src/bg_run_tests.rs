@@ -51,6 +51,40 @@ fn a_tasks_outcome_is_one_line_and_a_status() {
         "Background command finished: cmux-ci test -- x; echo done (exit 0; this command's exit may not be its own: last stage is echo)"
     );
     assert_eq!(masked.1, "ok");
+    // One whose echo records `$?` to a file (#77816, `bg_exit_masking::check_end`) does not: a
+    // failed job under it is caught by its cmux-ci verdict (receiptExitCode, below).
+    let recorded = view(json!({"state": "exited", "exitCode": 0,
+        "command": "cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log"}));
+    assert_eq!(
+        recorded.0,
+        "Background command finished: cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log (exit 0)"
+    );
+    assert_eq!(recorded.1, "ok");
+    // An exit 0 above a cmux-ci receipt whose job failed is a failure (bg-3fb93cf126f0).
+    let lost =
+        view(json!({"state": "exited", "exitCode": 0, "command": "x", "receiptExitCode": 1}));
+    assert_eq!(
+        lost.0,
+        "Background command finished: x (exit 0, but its cmux-ci verdict says exit 1: the job failed and the command lost that exit after cmux-ci)"
+    );
+    assert_eq!(lost.1, "failed");
+    let receipt = |code: i64| {
+        format!(
+            "rc=1\nCMUX_CI_FLEET_RECEIPT={{\"source_sha\": \"a\", \"exit_code\": {code}}}\njob x failed\n"
+        )
+    };
+    assert_eq!(receipt_exit_code(&receipt(1)), Some(1));
+    assert_eq!(receipt_exit_code(&receipt(0)), None);
+    assert_eq!(receipt_exit_code("no receipt\n"), None);
+    assert_eq!(receipt_exit_code(&format!("{}{}", receipt(0), receipt(2))), Some(2));
+    // bg-bd6b2a03e1ac: no receipt (receipt=none), the verdict lines, then a gh line owned the exit.
+    let verdict = "cmux-ci test: FAILURE route=r source=a job=j exit=1: the command exited 1\n\
+        cmux-ci test: exit 1: the command failed, or the run ended with no verdict. receipt=none.\n\
+        2609c7c\tpull_request\tlane/x\t2026-12-10T14:17:34Z\n";
+    assert_eq!(receipt_exit_code(verdict), Some(1));
+    assert_eq!(receipt_exit_code("cmux-ci test: FAILURE job=j exit=3: x\n"), Some(3));
+    assert_eq!(receipt_exit_code("cmux-ci test: exit 0: passed\n"), None);
+    assert_eq!(receipt_exit_code("cmux-ci test: SUCCESS job=j exit=0\n"), None);
     // One whose echo records the status itself (#77816, `bg_exit_masking::check_end`) does not.
     let recorded = view(json!({"state": "exited", "exitCode": 0,
         "command": "cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log"}));
