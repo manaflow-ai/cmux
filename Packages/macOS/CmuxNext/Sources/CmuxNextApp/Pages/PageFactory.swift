@@ -232,7 +232,14 @@ struct PageFactory {
         devices.cloudHubDeviceIDs = { [weak services] in services?.devices.listing?.cloudHubDeviceIDs ?? [] }
         devices.openScreen = { [weak services] id in services?.openMacScreen(for: id, in: nil) }
         devices.shareThisMac = { [weak services] in _ = services?.registry.perform("macScreen.shareThisMac", invocation: ActionInvocation(origin: .page)) }
-        provider.devicesState = { (try? JSONValue.parse(JSONEncoder().encode(devices.state))) ?? .null }
+        var devicesJSONCache: (revision: Int, value: JSONValue)?
+        provider.devicesState = {
+            let revision = devices.stateRevision
+            if let devicesJSONCache, devicesJSONCache.revision == revision { return devicesJSONCache.value }
+            let value = (try? JSONValue.parse(JSONEncoder().encode(devices.state))) ?? .null
+            devicesJSONCache = (revision, value)
+            return value
+        }
         provider.devicesRun = { params in
             let run: MacScreenDevicesSettings.Run
             do {

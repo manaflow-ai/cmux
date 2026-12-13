@@ -53,6 +53,9 @@ public final class MacScreenDevicesSettings {
     @ObservationIgnored var now: () -> Date = { Date() }
     @ObservationIgnored private var watchers = 0
     @ObservationIgnored private var auditWatch: Task<Void, Never>?
+    @ObservationIgnored private var stateWatch: Task<Void, Never>?
+    @ObservationIgnored private var cachedState: State?
+    public private(set) var stateRevision = 0
 
     public init(pages: MacScreenPages) {
         box = pages.hubBox
@@ -69,6 +72,17 @@ public final class MacScreenDevicesSettings {
     public func beginWatching() {
         watchers += 1
         guard watchers == 1 else { return }
+        cacheState()
+        stateWatch = Task { [weak self] in
+            for await _ in ObservationStream { [weak self] in
+                self?.observeStateInputs()
+                return ObservationTrigger(())
+            } {
+                guard let self else { return }
+                self.cacheState()
+                self.stateRevision &+= 1
+            }
+        }
         let box = box
         auditWatch = Task { [weak self] in
             // Every push (and a new hub) may have added audit entries: read them again.
@@ -81,6 +95,9 @@ public final class MacScreenDevicesSettings {
     public func endWatching() {
         watchers = max(0, watchers - 1)
         guard watchers == 0 else { return }
+        stateWatch?.cancel()
+        stateWatch = nil
+        cachedState = nil
         auditWatch?.cancel()
         auditWatch = nil
     }
@@ -241,6 +258,46 @@ public final class MacScreenDevicesSettings {
     }
 
     public var state: State {
+        _ = stateRevision
+        if watchers > 0, let cachedState { return cachedState }
+        return makeState()
+    }
+
+    private func cacheState() {
+        cachedState = makeState()
+    }
+
+    private func observeStateInputs() {
+        _ = box.configured
+        _ = box.startupMessage
+        _ = box.restoring
+        _ = box.connecting
+        _ = canSignIn()
+        _ = error
+        _ = checks
+        _ = checking
+        _ = linkRevealed
+        _ = hubHost.isSharing
+        _ = hubHost.busy
+        _ = hubHost.lastError
+        _ = share.screenRecordingGranted
+        _ = share.accessibilityGranted
+        _ = store.deviceNames
+        _ = cloudHubDeviceIDs()
+        guard let hub else { return }
+        _ = hub.status
+        _ = hub.connection
+        _ = hub.devices
+        _ = hub.devicesListed
+        _ = hub.devicesListError
+        _ = hub.relays
+        _ = hub.agentsMayShare
+        _ = hub.audit
+        _ = hub.lastError
+        for relay in hub.relays { _ = hub.relaySecret(relay.id) }
+    }
+
+    private func makeState() -> State {
         var labels = Labels.current
         guard box.configured else {
             return State(available: false, status: .init(text: L.t("devices.status.invalidHubAddress", "The Device Hub Address in Settings › Development is not a valid web address. Fix it, or clear it to use the built-in hub."), tone: "neutral"),
