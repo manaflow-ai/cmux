@@ -61,6 +61,15 @@ export interface HeaderMoveTarget {
   readonly reason?: string;
 }
 
+export function cloudReleaseAllowsMove(
+  chatKind: HeaderMoveTargetKind | undefined,
+  targetKind: HeaderMoveTargetKind | undefined,
+  cloudOn: boolean,
+): boolean {
+  if (cloudOn || chatKind === undefined || targetKind === undefined) return true;
+  return chatKind === "cloud" ? targetKind !== "local" : targetKind !== "cloud";
+}
+
 /// Cloud's release gate hides only transfers between this Mac and Cloud. SSH destinations remain
 /// available because they are the person's own machines, not Cloud.
 export function moveTargetsForCloudRelease(
@@ -69,7 +78,7 @@ export function moveTargetsForCloudRelease(
   cloudOn: boolean,
 ): readonly HeaderMoveTarget[] {
   if (cloudOn || chatKind === undefined) return targets;
-  return targets.filter((target) => (chatKind === "cloud" ? target.kind !== "local" : target.kind !== "cloud"));
+  return targets.filter((target) => cloudReleaseAllowsMove(chatKind, target.kind, cloudOn));
 }
 
 export interface HeaderWorkspace {

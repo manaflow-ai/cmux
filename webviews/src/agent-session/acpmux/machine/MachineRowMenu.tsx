@@ -41,7 +41,7 @@ export function MachineRowMenu({
   const offloads = useMemo(() => offloadsOf(moves), [moves, cloudOn]);
   const offloadReasons = useMemo(() => offloadReasonsOf(offloads, moveReasons), [offloads, moveReasons]);
   const actions = useMemo(() => {
-    const moves = sessionMachineMoves(session, say);
+    const moves = sessionMachineMoves(session, say, undefined, machine.kind);
     return machineChipActions(session, moves.move, moves.moveTo, say);
   }, [session, say]);
   const choices = control?.modes?.length

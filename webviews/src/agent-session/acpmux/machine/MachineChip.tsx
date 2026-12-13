@@ -46,7 +46,12 @@ import { MACHINE_KIND_LABELS } from "../session-info/environmentSectionModel";
 import { ChevronIcon } from "../ComposerPickers";
 import { EnvironmentIcon } from "../EnvironmentPicker";
 import type { OffloadKind, OffloadReasons } from "../environments";
-import { moveTargetsForCloudRelease, useHeaderState, type HeaderMoveTarget } from "../header/headerState";
+import {
+  moveTargetsForCloudRelease,
+  useHeaderState,
+  type HeaderMoveTarget,
+  type HeaderMoveTargetKind,
+} from "../header/headerState";
 import { useT, type Translate } from "../i18n";
 import type { MachineResources } from "../machineResources";
 import type { PlaceState } from "../place/placeModel";
@@ -75,7 +80,7 @@ import "./machineChip.css";
 
 export type MachineChipActions = {
   move(kind: OffloadKind): void;
-  moveTo(id: string): void;
+  moveTo(id: string, targetKind?: HeaderMoveTargetKind): void;
   cancel(): void;
   retry(): void;
 };
@@ -419,7 +424,7 @@ export function MachineChipView({
                   key={target.id}
                   data-value={`machine-move-${target.id}`}
                   {...(note.disabled || !target.status ? note : { subtitle: target.status })}
-                  onSelect={() => actions.moveTo(target.id)}
+                  onSelect={() => actions.moveTo(target.id, target.kind)}
                 >
                   <MenuName className="acpmux-machine-menu-row-name">
                     {shownMachineName(target.label) ?? t("place.cloud")}
