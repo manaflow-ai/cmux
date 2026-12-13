@@ -72,11 +72,39 @@ def ungated_lays(workflows: dict[str, dict]) -> list[str]:
 
 
 def _conjuncts(expr: str) -> list[str]:
-    """The terms of an `a && (b)` gate, outer parentheses stripped (only the shape these gates use)."""
+    """The top-level terms of an `a && (b)` gate: `!(a && b)` stays one term, so complementary gates share none."""
     expr = expr.strip()
     if expr.startswith("${{") and expr.endswith("}}"):
         expr = expr[3:-2].strip()
-    return [t.strip().strip("()").strip() for t in expr.split("&&") if t.strip()]
+    terms, depth, cur = [], 0, ""
+    i = 0
+    while i < len(expr):
+        c = expr[i]
+        depth += (c == "(") - (c == ")")
+        if depth == 0 and expr.startswith("&&", i):
+            terms.append(cur)
+            cur, i = "", i + 2
+            continue
+        cur += c
+        i += 1
+    terms.append(cur)
+    out = []
+    for t in (t.strip() for t in terms):
+        while t.startswith("(") and t.endswith(")") and _wraps(t):
+            t = t[1:-1].strip()
+        if t:
+            out.append(t)
+    return out
+
+
+def _wraps(t: str) -> bool:
+    """Whether the first ( of t closes at its last character."""
+    depth = 0
+    for i, c in enumerate(t):
+        depth += (c == "(") - (c == ")")
+        if depth == 0:
+            return i == len(t) - 1
+    return False
 
 
 class CiInfraLayCheckoutSparse(unittest.TestCase):
@@ -93,6 +121,10 @@ class CiInfraLayCheckoutSparse(unittest.TestCase):
         self.assertEqual(len(ungated_lays({"w.yml": {"jobs": {"j": job}}})), 1)
         job["steps"][2]["if"] = gate
         self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": job}}}), [])
+        cond = "vars.X != 0 && (startsWith(runner.name, b) || runner.environment == h)"
+        pair = {"steps": [{"uses": "actions/checkout@abc", "if": cond},
+                          {"uses": "actions/checkout@abc", "if": f"!({cond})"}, {"uses": "./" + LAY}]}
+        self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": pair}}}), [])  # complementary gates: one always runs
         del job["steps"][1]["if"]  # an ungated fallback checkout always runs
         del job["steps"][2]["if"]
         self.assertEqual(ungated_lays({"w.yml": {"jobs": {"j": job}}}), [])
