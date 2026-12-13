@@ -40,7 +40,7 @@ jobs:
   fetch-public:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
     if: ${{ inputs.public }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }} # no secret: the public copy; off cmux-lane-host-linux as feat-cmux-next's (#81200)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.public && !contains(fromJSON('["push","schedule","workflow_dispatch","workflow_run","merge_group","check_run"]'), github.event_name) && 'ubuntu-24.04' || inputs.runner || startsWith(vars.CI_GATE_LINUX, 'blacksmith-') && fromJSON(vars.RUNNER_POOLS || '{}').linux_owned_small || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 6
     permissions: {}

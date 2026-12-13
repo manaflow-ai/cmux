@@ -39,7 +39,7 @@ jobs:
   probe:
     permissions:
       contents: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    runs-on: ${{ contains(github.workflow_ref, '/.github/workflows/nightly.yml@') && 'cmux-need-secret-nightly' || 'cmux-need-secret-repair' }}
     timeout-minutes: 10
     steps:
       - name: Check out the probe target
