@@ -906,7 +906,7 @@ fn connect_and_start(
 ) {
     let forwarder = &mux.control_clients().loopback;
     let started = Instant::now();
-    let (socket, address) = match connect_target(target, port) {
+    let (socket, address) = match connect_forward_target(target, port) {
         Ok(connected) => connected,
         Err(failure) => {
             forwarder.release(client);
@@ -1008,6 +1008,36 @@ fn connect_and_start(
 /// Connects to the first candidate of `target` that answers within
 /// [`CONNECT_TIMEOUT`] and whose peer is a loopback address (defense in depth:
 /// no DNS decided the target, and the connected peer is checked again).
+/// Connects a stream's target: a loopback target through [`connect_target`] (the path the
+/// tunnel streams take too, `loopback_splice`), a remote egress host by resolving it and taking
+/// only a peer address the egress rule allows ([`egress_ip_allowed`]).
+fn connect_forward_target(target: ForwardTarget, port: u16) -> Result<(TcpStream, SocketAddr), OpenError> {
+    let remote_host = match target {
+        ForwardTarget::Loopback(loopback) => return connect_target(loopback, port),
+        ForwardTarget::RemoteEgress(remote_host) => remote_host,
+    };
+    let Ok(candidates) = egress::resolve_egress_addrs(&remote_host, port) else {
+        return Err(OpenError::DeniedHost);
+    };
+    let mut failure = OpenError::Refused;
+    for address in candidates {
+        match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
+            Ok(socket) => {
+                if socket.peer_addr().is_ok_and(|peer| egress_ip_allowed(peer.ip())) {
+                    return Ok((socket, address));
+                }
+                let _ = socket.shutdown(Shutdown::Both);
+                failure = OpenError::DeniedHost;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                failure = OpenError::Timeout;
+            }
+            Err(_) => {}
+        }
+    }
+    Err(failure)
+}
+
 fn connect_target(target: LoopbackTarget, port: u16) -> Result<(TcpStream, SocketAddr), OpenError> {
     let mut failure = OpenError::Refused;
     for address in target.candidates(port) {
