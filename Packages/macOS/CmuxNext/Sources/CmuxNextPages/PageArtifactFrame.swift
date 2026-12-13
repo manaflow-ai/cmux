@@ -2,7 +2,7 @@ import Foundation
 
 /// The one-shot offline document used by HTML/SVG artifact cards and inline render pages. It lives
 /// on a host of its own (`cmux.render`), a different site from both supported parents, so Chromium
-/// runs the agent's code in a renderer apart from the chat's: a busy loop there cannot freeze the
+/// runs the agent's code in a renderer apart from the conversation's: a busy loop there cannot freeze the
 /// chat. The response sandbox gives the rendered document an opaque origin even when the iframe's
 /// HTML is rewritten.
 public nonisolated struct PageArtifactFrame {
