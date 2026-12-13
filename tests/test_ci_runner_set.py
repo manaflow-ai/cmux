@@ -90,6 +90,13 @@ class RunnerSetTests(unittest.TestCase):
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
+        # A same-repo pull request's re-run spills off its one-job cmux-need-secret label to Namespace (2026-12-10,
+        # Leo: "overflow on namespace too"; cmux#80361, cmux#80171).
+        self.assertTrue(spill.spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
+        # The push route keeps the owned cmux-linux label on every attempt: the job holds the router's App key and its
+        # runs-on line says `# frozen-label`, so no Namespace rung and no overflow read go on it (cmux#79871,
+        # tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_overflow_holds_no_secret.py allows a frozen line
+        # only the cmux-need-secret re-run spill). If the job stops holding a secret, this has to be revisited.
         # Before: "A re-run spills off cmux-linux to Namespace (2026-12-10, Leo: "overflow on namespace too";
         # cmux#80361); the route below is attempt 1's." cmux#80765 asserted that spill for this job. Why it changed:
         # the job holds a secret and its runs-on line is `# frozen-label`, and secret jobs stay on owned labels
@@ -103,7 +110,7 @@ class RunnerSetTests(unittest.TestCase):
         self.assertIn("# frozen-label", raw_runs_on_line(WORKFLOWS / "ci.yml", "changes"))
         self.assertFalse(spill.spills_on_rerun(runs_on, "cmux-linux"), runs_on)
         self.assertNotIn("CI_OVERFLOW", runs_on)
-        self.assertTrue(spill.spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
+        # The route below is attempt 1's.
         runs_on = unrung(runs_on)
         self.assertNotIn("needs.", runs_on)
         self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
@@ -171,10 +178,7 @@ class RunnerSetTests(unittest.TestCase):
                     runs_on = runs_on_text(jobs[name], f"{workflow}#{name}")
                     direct = workflow == "web-validation.yml" and name == "web-validation"
                     if direct:
-                        # Attempt 1 is judged: cmux-linux is a one-job label (cmux-infra#4866), so a secret-free job's
-                        # re-run may leave it for Namespace through owned_linux_spill.rung(). unrung() strips only that
-                        # exact rung (a Namespace spill), so any other label after cmux-linux still fails here.
-                        self.assertTrue(unrung(runs_on).endswith("|| 'cmux-linux' }}"), runs_on)
+                        self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
                         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", runs_on)
                         self.assertNotIn("needs.", runs_on)
                     elif (workflow, name) in CTL_POOL_JOBS:
