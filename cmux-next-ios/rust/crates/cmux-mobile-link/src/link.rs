@@ -2057,6 +2057,25 @@ mod tests {
         assert!(matches!(got, Some(ChannelEvent::Data(bytes)) if &bytes[..] == b"fresh"));
     }
 
+    /// A bandwidth reading carries every lane the link has, by the names the timeline's catalog
+    /// lists, and its windows keep them.
+    #[tokio::test]
+    async fn a_bandwidth_reading_names_all_five_lanes() {
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        let config = LinkConfig { keepalive: None, ..LinkConfig::default() };
+        let phone = Link::new(a, Role::Phone, config.clone(), None);
+        let _mac = Link::new(b, Role::Mac, config, None);
+        let reading = phone.bandwidth_reading();
+        let names: Vec<_> = reading.lanes.iter().map(|stats| stats.lane.name()).collect();
+        assert_eq!(names, ["bulk", "input", "chat", "body", "list"]);
+        let catalog: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../contract/telemetry/timeline_event.json")).unwrap();
+        let text = catalog.to_string();
+        for name in names {
+            assert!(text.contains(&format!("\"{name}\"")), "the catalog lists the {name} lane");
+        }
+    }
+
     /// The lanes' counters: what was sent and read, what waits, how long, and how long the
     /// sender was held for room.
     #[tokio::test]
