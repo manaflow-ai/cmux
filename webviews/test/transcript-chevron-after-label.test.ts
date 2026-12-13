@@ -266,6 +266,20 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
     }
   };
 
+  beforeAll(async () => {
+    const queue = SCENES.flatMap((scene) => WIDTHS.map((width) => ({ scene, width })));
+    const workerCount = Math.min(4, queue.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        for (;;) {
+          const next = queue.pop();
+          if (!next) return;
+          await of(next.scene, next.width);
+        }
+      }),
+    );
+  });
+
   for (const scene of SCENES)
     for (const width of WIDTHS) {
       const name = `${scene.entry}#${scene.variant} at ${width}px`;
