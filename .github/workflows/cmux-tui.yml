@@ -41,8 +41,8 @@ permissions:
   # (tests/test_ci_workflow_permissions_are_job_scoped.py).
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # libghostty-vt always builds from the ghostty-next gitlink: an empty
   # value overrides any runner-level CMUX_GHOSTTY_SRC (build.rs treats it
   # as unset).
@@ -54,12 +54,6 @@ env:
   CMUX_NEXT_STYLE_GUARDS: warn
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-tui
-      public: true
-
   validate-inputs:
     name: validate exact commit request
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -109,7 +103,7 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: Rust MSRV (1.91)
-    needs: [ci-infra-overlay, validate-inputs]
+    needs: [validate-inputs]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
@@ -127,10 +121,8 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Init ghostty submodule
         shell: bash
@@ -207,7 +199,7 @@ jobs:
             || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
 
   web-frontend:
-    needs: [ci-infra-overlay, validate-inputs]
+    needs: [validate-inputs]
     if: inputs.mode == 'full'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
@@ -236,13 +228,12 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -384,7 +375,7 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: lint (${{ matrix.os }})
-    needs: [ci-infra-overlay, validate-inputs]
+    needs: [validate-inputs]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
@@ -438,10 +429,8 @@ jobs:
           exit "$rc"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Init ghostty submodule
         shell: bash
@@ -661,7 +650,7 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: valgrind-leak-check (startup)
-    needs: [ci-infra-overlay, validate-inputs]
+    needs: [validate-inputs]
     if: inputs.mode == 'full'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Full behavior stays in the normal macOS and Linux suites. Valgrind owns
@@ -682,10 +671,8 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Init ghostty submodule
         shell: bash
@@ -965,7 +952,7 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: macOS lint and tests
-    needs: [ci-infra-overlay, validate-inputs]
+    needs: [validate-inputs]
     # test_filter windows runs the Windows job alone: no Mac runner for it.
     if: inputs.mode == 'full' || inputs.test_filter != 'windows'
     outputs:
@@ -993,10 +980,8 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # On an owned Mac the Cargo target is kept per runner between jobs
       # (scripts/ci/cmux-tui-warm-target.sh); elsewhere it is cmux-tui/target.
@@ -1070,13 +1055,12 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1246,7 +1230,7 @@ jobs:
             || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
   optchat-chief:
     name: optchat-chief tests (real daemon)
-    needs: [ci-infra-overlay, validate-inputs]
+    needs: [validate-inputs]
     if: inputs.mode == 'full' || inputs.test_filter == 'optchat_chief'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 60
@@ -1320,10 +1304,8 @@ jobs:
         run: git submodule update --init --depth 1 ghostty-next
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install Linux build dependencies
         run: |
@@ -1402,7 +1384,7 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: test (${{ matrix.os }})
-    needs: [ci-infra-overlay, validate-inputs]
+    needs: [validate-inputs]
     # test_filter windows runs the Windows job alone (every Windows test is cfg(windows)).
     if: inputs.mode == 'full' || inputs.test_filter != 'windows'
     runs-on: ${{ matrix.runner }}
@@ -1448,10 +1430,8 @@ jobs:
         run: echo "TMPDIR=/tmp" >> "$GITHUB_ENV"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Init ghostty submodule
         shell: bash
@@ -1710,7 +1690,7 @@ jobs:
 
   test-windows:
     name: test (windows)
-    needs: [ci-infra-overlay, validate-inputs]
+    needs: [validate-inputs]
     # Full mode, or focused with test_filter windows: this job alone, on demand,
     # with no Mac runner (a Windows change's tests before it merges).
     if: inputs.mode == 'full' || inputs.test_filter == 'windows'
@@ -1735,10 +1715,8 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Init ghostty submodule
         shell: bash
@@ -1959,7 +1937,7 @@ jobs:
 
   cdp-browser-smoke:
     name: CDP browser smoke (${{ matrix.os }})
-    needs: [ci-infra-overlay, validate-inputs]
+    needs: [validate-inputs]
     if: inputs.mode == 'full'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
@@ -1984,10 +1962,8 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -2111,7 +2087,7 @@ jobs:
   bindings-e2e:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
-    needs: [ci-infra-overlay, validate-inputs]
+    needs: [validate-inputs]
     if: inputs.mode == 'full'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40
@@ -2140,12 +2116,11 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
@@ -2263,7 +2238,7 @@ jobs:
 
   build-artifacts:
     name: release-path dogfood artifacts
-    needs: [ci-infra-overlay, validate-inputs]
+    needs: [validate-inputs]
     permissions:
       contents: read
       # The reusable package workflow declares an optional attestation job.
