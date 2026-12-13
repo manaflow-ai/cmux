@@ -139,7 +139,7 @@ pub(crate) struct DelayWindow {
     /// Largest delivery rate (bytes a second) of the round being measured.
     round_rate: f64,
     /// Rounds in a row, past slow start, that showed a queue over the target, and the smallest
-    /// round trip among them (not used yet).
+    /// round trip among them ([`Self::stuck`]).
     stuck: (u32, Option<Duration>),
 }
 
@@ -282,9 +282,35 @@ impl DelayWindow {
             let scaled =
                 window * (base + self.target()).as_secs_f64() / rtt.as_secs_f64().max(1e-6);
             self.window = (scaled.clamp(window / 4.0, window) as u32).max(MIN_WINDOW);
+            self.stuck(rtt);
         }
         self.recent.clear();
         self.new_round(now);
+    }
+
+    /// A round past slow start (or a cut inside one) showed a queue over the target at `rtt`,
+    /// and the window was cut for it. A queue this connection's window built drains as the
+    /// window shrinks. One that is still there after [`REBASE_ROUNDS`] such rounds in a row is
+    /// not: the path's own delay grew and nobody reported a route change (a phone that went
+    /// from Wi-Fi to cellular on one tunnel, a path shaped after the connection opened).
+    /// Against the old base the window then sat at its floor, four to six segments a round
+    /// trip on an empty path, until the history forgot the short path minutes later (a 2.9 MB
+    /// upload: 352 s instead of 25 s). The smallest round trip of those rounds becomes the
+    /// base and the window grows again as a new connection's does. A shorter sample later
+    /// lowers the base as always.
+    fn stuck(&mut self, rtt: Duration) {
+        let (rounds, least) = self.stuck;
+        let least = least.map_or(rtt, |least| least.min(rtt));
+        if rounds + 1 < REBASE_ROUNDS {
+            self.stuck = (rounds + 1, Some(least));
+            return;
+        }
+        self.stuck = (0, None);
+        if let Some(&(at, _)) = self.base.back() {
+            self.base.clear();
+            self.base.push_back((at, least));
+            self.slow_start = true;
+        }
     }
 
     /// The queueing delay to aim at: [`TARGET`], or two full-size segments'
@@ -355,6 +381,11 @@ impl DelayWindow {
             scaled.clamp(window / 2.0, window * 2.0)
         };
         self.window = (next as u32).max(MIN_WINDOW);
+        if queueing > self.target() {
+            self.stuck(rtt);
+        } else {
+            self.stuck = (0, None);
+        }
     }
 }
 
