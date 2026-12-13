@@ -478,6 +478,36 @@ class RcRunnerDependencies(unittest.TestCase):
 
 
 class RcTuiDispatchConcurrencyTests(unittest.TestCase):
+    def test_dry_tree_build_never_advances_a_channel(self) -> None:
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        gates = {name: jobs[name]["if"] for name in (
+            "request-team-signed-tree", "keep-feat-channel", "point-feat-channel", "point-windows-channel",
+            "mark-tree-commits", "point-mac-live-channel", "publish-try-mac-live", "request-nightly-next",
+        )}
+        for job, step_name in (("publish-tree", "Mark this commit's tree as ready for nightly-next"),
+                               ("publish-tree-tested", "Point the feat-cmux-next channel at this tree")):
+            gates[step_name] = next(step["if"] for step in jobs[job]["steps"] if step.get("name") == step_name)
+        for branch, event, dry in (("feat-cmux-next", "workflow_dispatch", "intel"),
+                                   ("lane/example", "workflow_dispatch", "intel"),
+                                   ("rc-dry/intel-check", "workflow_dispatch", ""),
+                                   ("rc-dry/intel-check", "push", ""), ("rc/dry/test", "push", "")):
+            context = {"github.ref": f"refs/heads/{branch}", "github.event_name": event, "inputs.rc_dry": dry,
+                       "github.repository": "manaflow-ai/cmux"}
+            for name, condition in gates.items():
+                with self.subTest(branch=branch, event=event, gate=name):
+                    self.assertIs(Evaluator(lambda key: context.get(key, U)).evaluate(strip_expr(condition)), False)
+
+    def test_normal_dispatch_can_still_publish_mac_live(self) -> None:
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        context = {"github.ref": "refs/heads/lane/example", "github.event_name": "workflow_dispatch",
+                   "github.repository": "manaflow-ai/cmux", "inputs.rc_dry": "",
+                   "needs.verify-publish.result": "success", "needs.build.result": "success"}
+        for name in ("point-mac-live-channel", "publish-try-mac-live"):
+            context["inputs.mac_live_only"] = name == "publish-try-mac-live"
+            self.assertIs(Evaluator(context.get).evaluate(strip_expr(jobs[name]["if"])), True, name)
+
     def test_intel_dry_dispatch_has_its_own_workflow_group(self) -> None:
         path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
         concurrency = yaml.safe_load(path.read_text(encoding="utf-8"))["concurrency"]
