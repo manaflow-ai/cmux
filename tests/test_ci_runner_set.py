@@ -302,8 +302,10 @@ class RunnerSetTests(unittest.TestCase):
         for name in sorted(mac):
             with self.subTest(job=name):
                 self.assertIn("macos-placement", ancestors(name), f"{name} takes a Mac before the quiet period ends")
-        self.assertTrue(jobs["dev-landing-place"]["if"].startswith("${{ github.event_name == 'push'"))
-        self.assertEqual(needs("dev-landing-compile"), ["dev-landing-place"])
+        # The DEV landing compile is push only, in its own file (cmux-next-dev-landing.yml, split out of cmux-next.yml).
+        landing = yaml.safe_load((WORKFLOWS / "cmux-next-dev-landing.yml").read_text())["jobs"]
+        self.assertTrue(landing["dev-landing-place"]["if"].startswith("${{ github.event_name == 'push'"))
+        self.assertEqual(landing["dev-landing-compile"]["needs"], "dev-landing-place")
         # The Linux work starts at once: none of it waits for the sleep.
         for name in ("push-head-preflight", "path_route", "checks", "fast-tier-cargo",
                      "web-bundles", "app-compile-placement", "app-compile-fleet"):
