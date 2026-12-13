@@ -3128,6 +3128,28 @@ def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
         if side is not None and pid is not None:
             said += "; " + launch_failure(pid, side.logs() + daemon_logs(side))
         raise LookError(said)
+    verify_theme(sock, mode)
+
+
+def verify_theme(sock: str, mode: str) -> None:
+    """LookError theme-not-applied when the copy's appearance.theme does not read back as MODE's theme after
+    settings.set took it. cmux#81349's look (2026-12-13) posted after/dark.png and after/light.png as the same bytes,
+    dark rendered light, and nothing checked (docs/handbook/look-shows-nothing-new.md in cmuxterm-hq). A copy whose
+    settings.get answers an error says nothing here: theme_frames_differ still checks its pixels."""
+    got = rpc(sock, "settings.get", {"path": "appearance.theme"}, timeout=10)
+    if not isinstance(got, dict) or "error" in got or "value" not in got:
+        return
+    if got["value"] != THEMES[mode]:
+        raise LookError(f"theme-not-applied: settings.set appearance.theme {THEMES[mode]!r} for {mode} answered ok, "
+                        f"but settings.get reads {got['value']!r}")
+
+
+def theme_frames_differ(stage: str, light: Path, dark: Path) -> None:
+    """LookError theme-not-applied when STAGE's light and dark shots are the same pixels (png_pixels): the theme
+    switch never reached the window, so the pair shows one theme twice (cmux#81349, 2026-12-13)."""
+    if png_pixels(light) == png_pixels(dark):
+        raise LookError(f"theme-not-applied: the {stage} light and dark shots are the same pixels "
+                        f"({png_pixels(dark)[:12]}); the copy did not switch theme")
 
 
 def png_pixels(path: Path) -> str:
@@ -3666,6 +3688,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                     repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0)
                     shoot(pid, out / "before" / f"{mode}.png")
                     repaint.saw(out / "before" / f"{mode}.png")
+                theme_frames_differ("before", out / "before" / "light.png", out / "before" / "dark.png")
             except LookError as error:
                 if built_app is None:
                     raise
@@ -3737,6 +3760,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                     pushed = commit_time(repo, planned["head"])
                     if pushed is not None:
                         receipt["push_to_first_shot_s"] = round(time.time() - pushed, 3)
+            theme_frames_differ("after", out / "after" / "light.png", out / "after" / "dark.png")
         if video is not None and video.recorder is not None and (flow is not None
                                                                  or any("recording" in s for s in steps)):
             # The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
