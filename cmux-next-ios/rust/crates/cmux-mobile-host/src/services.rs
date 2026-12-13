@@ -57,7 +57,7 @@ pub async fn serve(
         service,
         channel = sender.id(),
         ?lane,
-        own_stream = sender.on_input_stream(),
+        own_stream = sender.on_own_stream(),
         peer = peer.device_id,
         "channel opened"
     );
@@ -2006,6 +2006,31 @@ pub fn shared_file_roots(file_roots: &[PathBuf], folders: Vec<PathBuf>, home: &P
 /// phone) any other file of this Mac too, unless macOS guards its folder and the app has no
 /// Full Disk Access (`folders::confine_file`: no privacy prompt from a phone). `file-preview`
 /// prepends metadata from the same open descriptor before streaming those bytes.
+/// A file's modification time in milliseconds since 1970 (0: unknown).
+fn modified_millis(metadata: &std::fs::Metadata) -> u64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0))
+}
+
+/// A number a phone sent as a JSON number or as text (its channel args are text).
+fn arg_u64(args: &Value, key: &str) -> Option<u64> {
+    let value = args.get(key)?;
+    value.as_u64().or_else(|| value.as_str()?.parse().ok())
+}
+
+/// Where a `file-preview` read starts: at `args.offset` when the phone names the file it
+/// read before by `args.modified` and that is still this file's, and the offset is inside
+/// it; else at 0.
+fn resume_offset(args: &Value, size: u64, modified: u64) -> u64 {
+    match (arg_u64(args, "offset"), arg_u64(args, "modified")) {
+        (Some(offset), Some(seen)) if seen == modified && modified != 0 && offset <= size => offset,
+        _ => 0,
+    }
+}
+
 async fn file(
     config: &ServiceConfig,
     args: &Value,
@@ -2062,6 +2087,7 @@ async fn file(
     // A distinct service keeps old hosts' raw file bytes from being mistaken for
     // metadata. Read the size from this descriptor, after all confinement checks,
     // so the phone can check free storage before accepting the file's contents.
+<<<<<<< HEAD
     // The header also says when the file was last modified and which bytes follow: a phone may
     // ask for a part (a first screen, the rest after a link drop, a seek in a video) or for no
     // bytes at all (is my copy still this file?); `file_range`. `file` stays the whole file.
@@ -2070,7 +2096,17 @@ async fn file(
     } else {
         crate::file_range::Range::whole(metadata.len())
     };
+||||||| parent of 0dc2c5d016c (open chat on its own channel: chat split, hub moves, tests)
+=======
+    // A read that goes on where an earlier one stopped (a link that dropped mid-file): from
+    // `offset`, when the file is still the one that read saw (`modified`, as this header gave
+    // it); else from the start, and the header's `offset` says which. A host before this
+    // ignores both and sends no `offset`, which a phone reads as "from the start".
+    let modified = modified_millis(&metadata);
+    let start = if preview_metadata { resume_offset(args, metadata.len(), modified) } else { 0 };
+>>>>>>> 0dc2c5d016c (open chat on its own channel: chat split, hub moves, tests)
     if preview_metadata
+<<<<<<< HEAD
         && sender
             .send(Bytes::from(range.header_tagged(
                 metadata.len(),
@@ -2079,9 +2115,21 @@ async fn file(
             )))
             .await
             .is_err()
+||||||| parent of 0dc2c5d016c (open chat on its own channel: chat split, hub moves, tests)
+        && sender.send(Bytes::from(serde_json::json!({"size": metadata.len()}).to_string())).await.is_err()
+=======
+        && sender
+            .send(Bytes::from(
+                serde_json::json!({"size": metadata.len(), "offset": start, "modified": modified})
+                    .to_string(),
+            ))
+            .await
+            .is_err()
+>>>>>>> 0dc2c5d016c (open chat on its own channel: chat split, hub moves, tests)
     {
         return Ok(());
     }
+<<<<<<< HEAD
     let mut file = file;
     if range.start > 0 {
         use tokio::io::AsyncSeekExt as _;
@@ -2089,11 +2137,25 @@ async fn file(
             .await
             .map_err(|e| Refusal::new("io", e.to_string()))?;
     }
+||||||| parent of 0dc2c5d016c (open chat on its own channel: chat split, hub moves, tests)
+=======
+    let mut file = file;
+    if start > 0 {
+        use tokio::io::AsyncSeekExt as _;
+        file.seek(std::io::SeekFrom::Start(start)).await.map_err(|e| Refusal::new("io", e.to_string()))?;
+    }
+>>>>>>> 0dc2c5d016c (open chat on its own channel: chat split, hub moves, tests)
     // Any size streams (Leo: "arbitrarily large files of any type"): one buffer at a time,
     // each send waiting for room in the channel's bounded queue, so memory stays bounded
     // whatever the file's size. The read stops at the size the file had when it was
     // opened, so a file that keeps growing (a log) still ends.
+<<<<<<< HEAD
     let mut file = file.take(range.count);
+||||||| parent of 0dc2c5d016c (open chat on its own channel: chat split, hub moves, tests)
+    let mut file = file.take(metadata.len());
+=======
+    let mut file = file.take(metadata.len() - start);
+>>>>>>> 0dc2c5d016c (open chat on its own channel: chat split, hub moves, tests)
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
         let read = file.read(&mut buffer).await.map_err(|e| Refusal::new("io", e.to_string()))?;

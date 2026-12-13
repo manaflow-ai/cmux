@@ -159,6 +159,46 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
         }
     }
 
+    func openListChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        do {
+            return FFIChannel(handle: try await handle.openListChannel(service: service, argsJson: json))
+        } catch let error as CmuxMobileError {
+            throw error.linkError
+        }
+    }
+
+    func openChatsChannel(args: [String: String]) async throws -> any LinkChannel {
+        // `devswitch.chat.lanes = off`: the one ordinary channel, as before.
+        if UserDefaults.standard.string(forKey: "devswitch.chat.lanes") == "off" {
+            return try await openChannel(service: "acpmux", args: args)
+        }
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        do {
+            return FFISplitChannel(handle: try await handle.openAcpmuxSplit(argsJson: json, secondOnMain: true))
+        } catch let error as CmuxMobileError {
+            throw error.linkError
+        }
+    }
+
+    func openChatChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        do {
+            return FFIChannel(handle: try await handle.openChatChannel(service: service, argsJson: json))
+        } catch let error as CmuxMobileError {
+            throw error.linkError
+        }
+    }
+
+    func openBodyChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        do {
+            return FFIChannel(handle: try await handle.openBodyChannel(service: service, argsJson: json))
+        } catch let error as CmuxMobileError {
+            throw error.linkError
+        }
+    }
+
     var hasInputLane: Bool { true }
 
     var connectedPath: LinkPathKind? { handle.path().kind }
@@ -350,6 +390,7 @@ final class FFIChannel: LinkChannel, TimelineTagged, @unchecked Sendable {
     }
 }
 
+<<<<<<< HEAD
 /// The session timeline's words for one link: the phone and the Mac as hashes, and the join key of the two
 /// (the Mac's phone host computes the same three, `cmux-mobile-host` `timeline.rs`).
 struct LinkTimelineTags: Sendable {
@@ -376,6 +417,44 @@ struct LinkTimelineTags: Sendable {
     }
 }
 
+||||||| parent of 0dc2c5d016c (open chat on its own channel: chat split, hub moves, tests)
+=======
+/// The chats' channel as the Rust link splits it (cmux-mobile-link-ffi `chat_split.rs`).
+final class FFISplitChannel: LinkChannel, OnScreenChats, @unchecked Sendable {
+    private let handle: AcpmuxSplitHandle
+    let id: UInt32
+    private let closeLock = NSLock()
+    private var closeInfo: LinkError?
+    var closedBy: LinkError? { closeLock.withLock { closeInfo } }
+
+    init(handle: AcpmuxSplitHandle) {
+        self.handle = handle
+        self.id = handle.id()
+    }
+
+    func send(_ data: Data) async throws {
+        do { try await handle.send(data: data) } catch let error as CmuxMobileError { throw error.linkError }
+    }
+
+    func receive() async throws -> Data? {
+        switch await handle.recv() {
+        case .data(let bytes): return bytes
+        case .closed(let code, let reason):
+            closeLock.withLock { closeInfo = LinkError(code: code, message: reason) }
+            return nil
+        }
+    }
+
+    func close(code: String, reason: String) async {
+        await handle.close(code: code, reason: reason)
+    }
+
+    func chatsToMove() async -> [String] {
+        await handle.chatsToMove()
+    }
+}
+
+>>>>>>> 0dc2c5d016c (open chat on its own channel: chat split, hub moves, tests)
 /// Bridges Rust link events into `LinkState`.
 final class StateObserver: LinkObserver, @unchecked Sendable {
     let stream: AsyncStream<LinkState>
