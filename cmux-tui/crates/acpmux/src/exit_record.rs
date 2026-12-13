@@ -109,8 +109,6 @@ impl Owned {
 pub struct Pressure {
     /// `normal`, `warn`, `critical` or `unknown`.
     pub level: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub load1: Option<f64>,
     pub cores: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub available_ram_fraction: Option<f64>,
@@ -125,7 +123,6 @@ impl From<&crate::host_pressure::Verdict> for Pressure {
     fn from(v: &crate::host_pressure::Verdict) -> Self {
         Self {
             level: v.pressure.to_owned(),
-            load1: v.load1,
             cores: v.cores,
             available_ram_fraction: v.available_ram_fraction,
             cpu_busy_pct: v.cpu_busy_pct,
@@ -135,11 +132,11 @@ impl From<&crate::host_pressure::Verdict> for Pressure {
 }
 
 impl Pressure {
-    /// "warn: load 12.4 on 8 cores, 6% RAM free (load over 8)".
+    /// "warn: CPU 98% busy on 8 cores, 6% RAM free (CPU over 90%)".
     fn words(&self) -> String {
         let mut parts = vec![];
-        if let Some(l) = self.load1 {
-            parts.push(format!("load {l:.1} on {} cores", self.cores));
+        if let Some(c) = self.cpu_busy_pct {
+            parts.push(format!("CPU {c:.0}% busy on {} cores", self.cores));
         }
         if let Some(f) = self.available_ram_fraction {
             parts.push(format!("{:.0}% RAM free", f * 100.0));

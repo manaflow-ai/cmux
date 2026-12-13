@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""ci-infra-overlay's fetch job names an environment.
-
-Every dispatchable caller passes CI_INFRA_READ_TOKEN to the reusable fetch, and a called job that reads a passed secret
-names an environment (tests/test_supplychain_security.py). Base 4180405c: acpmux-sim-sweep.yml and 213 more callers
-failed it, because the fetch job named none. ci-routing-agent has no branch policy, so pull requests and forks still
-run it; deployment: false records no deployment per run. The fetch still fails closed (its own steps, unchanged)."""
+"""Dispatchable callers fetch the public overlay without a key.
+The private fetch still requires its own environment.
+"""
 import unittest
 from pathlib import Path
 
@@ -14,6 +11,24 @@ FETCH = Path(__file__).resolve().parent.parent / ".github/workflows/ci-infra-ove
 
 
 class FetchEnvironment(unittest.TestCase):
+    def test_dispatchable_callers_use_the_public_overlay_without_secrets(self) -> None:
+        callers = []
+        for path in FETCH.parent.glob("*.y*ml"):
+            text = path.read_text(encoding="utf-8")
+            if "workflow_dispatch" not in text or FETCH.name not in text:
+                continue
+            workflow = yaml.load(text, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
+            if "workflow_dispatch" not in (workflow.get("on") or {}):
+                continue
+            for name, job in workflow["jobs"].items():
+                if job.get("uses") != f"./.github/workflows/{FETCH.name}":
+                    continue
+                callers.append(path.name)
+                with self.subTest(workflow=path.name, job=name):
+                    self.assertNotIn("secrets", job)
+                    self.assertEqual(job["with"]["public"], "true")
+        self.assertTrue(callers)
+
     def test_the_fetch_job_names_an_environment(self) -> None:
         fetch = yaml.safe_load(FETCH.read_text())["jobs"]["fetch"]
         self.assertEqual(fetch.get("environment"), {"name": "ci-routing-agent", "deployment": False},

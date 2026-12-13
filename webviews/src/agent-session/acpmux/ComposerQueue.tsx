@@ -265,6 +265,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   onLeave,
   onList,
   readImage,
+  readLocalDraft,
+  onRestoreUnavailable,
   onSideChat,
   commands,
   handle,
@@ -314,6 +316,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   onList?(list: HTMLOListElement | null): void;
   /// Reads a queued prompt's image by acpmux id as a data URL (`_acpmux/attachment`).
   readImage?(id: string): Promise<string | undefined>;
+  /// The pane still owns the complete draft while it waits for trust or an agent start.
+  readLocalDraft?(id: string): { text: string; attachments: ComposerAttachment[] } | undefined;
+  onRestoreUnavailable?(message: string): void;
   /// Opens a side chat asking this prompt (as `/btw`) and withdraws it; false when it already started. Absent where no side chat opens.
   onSideChat?(id: string, prompt: string): Promise<boolean>;
   /// The chat's commands: queued prompts read Codex skills `/name`; an edit saves them as `/$name` (slashCommands.ts), including skills added in the edit.
@@ -847,6 +852,22 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       },
     }));
   };
+  // Use the original draft when the pane still holds it. For a daemon-owned
+  // row, a missing attachment must leave the entire prompt queued.
+  const restoreEntry = async (entry: QueuedEntry) => {
+    const local = readLocalDraft?.(entry.id);
+    if (local) return local;
+    try {
+      const restored = await queuedPromptRestore(entry, readImage);
+      if (restored.unavailable !== undefined) {
+        if (mounted.current) onRestoreUnavailable?.(t("attachment.unavailable", { name: restored.unavailable }));
+        return undefined;
+      }
+      return lacksImageBytes(restored.attachments) ? undefined : restored;
+    } catch {
+      return undefined;
+    }
+  };
   const cancelEdit =
     onCancelEdit &&
     (async (entry: QueuedEntry) => {
@@ -854,9 +875,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       // editor), so the row is taken back after the answer.
       if (savesPending.current.has(entry.id)) return;
       const began = saveGeneration.current.get(entry.id);
-      const restored = await queuedPromptRestore(entry, readImage);
-      // An unreadable image would be lost with the row: it stays queued.
-      if (lacksImageBytes(restored.attachments)) return;
+      const restored = await restoreEntry(entry);
+      if (!restored || !mounted.current) return;
       // After images are read the row may be a teammate's or gone: then nothing leaves the queue.
       const now = drawnRows.current.find((row) => row.id === entry.id);
       // A Save begun while images were read changed the row or its editor: don't act on the old text.
@@ -913,8 +933,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           const loaded = await Promise.all(
             targets.map(async (entry) => {
               try {
-                const restored = await queuedPromptRestore(entry, readImage);
-                return { entry, text: restored.text, attachments: restored.attachments };
+                const restored = await restoreEntry(entry);
+                return restored ? { entry, text: restored.text, attachments: restored.attachments } : undefined;
               } catch {
                 return undefined;
               }
@@ -923,7 +943,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           if (!mounted.current) return;
           const ready = loaded.filter(
             (item): item is { entry: QueuedEntry; text: string; attachments: ComposerAttachment[] } => {
-              if (!item || lacksImageBytes(item.attachments)) return false;
+              if (!item) return false;
               const { entry } = item;
               const now = drawnRows.current.find((row) => row.id === entry.id);
               return Boolean(
