@@ -2205,8 +2205,7 @@ jobs:
         if: steps.chief-cache-key.outputs.cache_key != '' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/chief-cache-result.sh
 
-      - &x36
-        name: Save the OptChat Chief cache
+      - name: Save the OptChat Chief cache
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && steps.chief-cache-key.outputs.cache_key != '' && steps.chief-cache-result.outputs.rebuilt == 'true' && !env.LEFT_SLOT
         continue-on-error: true
         uses: &a-cache-save actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -7791,8 +7790,7 @@ jobs:
         name: Install compilation dependencies
         if: *same-if-1
         run: bash scripts/ci/nightly-steps/one-job-compile-deps.sh
-      - &pb4
-        name: Start the third-party notices (they need no build output)
+      - name: Start the third-party notices (they need no build output)
         if: &same-if-62 inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         env:
           CMUX_NOTICES_ALLOW_CARGO: "1"
@@ -7840,8 +7838,7 @@ jobs:
       - *mobile-host-save
       # Why: x37.md
       - *x37
-      - &pb5
-        name: Finish the third-party notices
+      - name: Finish the third-party notices
         if: *same-if-62
         continue-on-error: true
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
