@@ -398,8 +398,86 @@ def imported_inputs(root):
     return sorted(found)
 
 
+# The generators the bundle build runs: the webviews scripts webviews/package.json's postinstall and build and
+# build-web-bundles.sh start, and the modules they import. One that reads outside webviews/ declares what in a
+# `// web-bundle-inputs: PATHSPEC ...` line (`none` for none), and those pathspecs join the source key, so the publish
+# job's sparse checkout carries them (it adds every --inputs path) and a change to one moves the key. cmux#79065's
+# gen-github-refs-wasm.mjs built cmux-tui crate cmux-github-refs in postinstall without it in the key: the sparse
+# checkout left the crate out and every publish run from 2026-12-10 06:47Z failed with ENOENT. undeclared_generators
+# finds a generator that climbs out of webviews/ with no such line (tests/test_web_bundle_generator_inputs.py).
+BUILD_RUNNERS = ("webviews/package.json", "scripts/cmux-next/build-web-bundles.sh")
+RUNNER_SCRIPTS = ("postinstall", "build")
+GENERATOR_RUN = re.compile(r"(?:^|[\s;&|(])(?:bun|node)\s+(scripts/[\w./-]+\.(?:mjs|js|ts))\b", re.M)
+DECLARED_INPUTS = re.compile(r"^\s*//\s*web-bundle-inputs:[ \t]*(.*)$", re.M)
+PARENT_LITERAL = re.compile(r"""["'`]((?:\.\./)*\.\.)/?["'`]""")
+
+
+def build_generators(root):
+    """{module: its text} for every webviews module the bundle build runs (BUILD_RUNNERS), with the modules it
+    imports (relative specifiers inside webviews/), as the index or the disk holds them."""
+    queue = []
+    for runner in BUILD_RUNNERS:
+        text = read_source(root, runner) or ""
+        if runner.endswith(".json"):
+            try:
+                scripts = json.loads(text).get("scripts") or {}
+            except ValueError:
+                scripts = {}
+            text = "\n".join(str(scripts.get(name) or "") for name in RUNNER_SCRIPTS)
+        queue += ["webviews/" + m.group(1) for m in GENERATOR_RUN.finditer(text)]
+    found = {}
+    while queue:
+        rel = queue.pop()
+        if rel in found:
+            continue
+        text = read_source(root, rel)
+        if text is None:
+            continue
+        found[rel] = text
+        for spec in specifiers(text):
+            target = os.path.normpath(os.path.join(os.path.dirname(rel), spec.split("?", 1)[0]))
+            if target.startswith("webviews/"):
+                path = resolve(root, target)
+                if path and path.endswith(SCANNED_SUFFIXES) and path not in found:
+                    queue.append(path)
+    return found
+
+
+def declared_inputs(text):
+    """The pathspecs a generator's `web-bundle-inputs:` lines name, or None when it has no such line."""
+    lines = DECLARED_INPUTS.findall(text)
+    if not lines:
+        return None
+    return [p for line in lines for p in line.split() if p != "none"]
+
+
+def generator_inputs(root):
+    """The pathspecs the bundle build's generators declare they read outside webviews/ (build_generators)."""
+    found = []
+    for text in build_generators(root).values():
+        for p in declared_inputs(text) or []:
+            if p not in found:
+                found.append(p)
+    return found
+
+
+def climbs_out(rel, text):
+    """Whether REL's TEXT names enough `..` segments to reach above webviews/ (counted over all its `..` literals:
+    `join(here, "..")` then `join(webviews, "..", "cmux-tui")` climbs one past the folder it started in)."""
+    depth = rel.count("/") - 1  # folders below webviews/
+    return sum(m.group(1).count("..") for m in PARENT_LITERAL.finditer(text)) > depth
+
+
+def undeclared_generators(root):
+    """The generators the bundle build runs that climb out of webviews/ (climbs_out) and declare nothing they read
+    there, so the source key and the publish job's sparse checkout may lack an input."""
+    return sorted(rel for rel, text in build_generators(root).items()
+                  if declared_inputs(text) is None and climbs_out(rel, text))
+
+
 def source_inputs(root):
-    return INPUTS + imported_inputs(root)
+    inputs = INPUTS + [p for p in generator_inputs(root) if p not in INPUTS]
+    return inputs + [p for p in imported_inputs(root) if p not in inputs]
 
 
 def gen_strings_catalogs(root):
