@@ -78,5 +78,30 @@ class WorkflowGateTests(unittest.TestCase):
                 )
 
 
+    def test_changed_since_counts_only_findings_the_change_adds(self):
+        # cmux#80527: a one-step edit to cmux-next.yml went red for 27 findings its base already had.
+        old = {"rule": "output-undefined", "job": "a", "message": "a.if: needs.b.outputs.run: b declares no output run"}
+        added = {"rule": "script-not-checked-out", "job": "c", "message": "step 2 runs x.sh"}
+        self.assertEqual(workflow_gate.new_findings([old, added], [old]), [added])
+        self.assertEqual(workflow_gate.new_findings([old, old], [old]), [old])
+        self.assertEqual(workflow_gate.new_findings([old], [old, added]), [])
+
+    def test_base_comparison_never_replays_or_excuses_cross_file_findings(self):
+        local = {"rule": "step-undefined", "job": "build", "message": "old step reference"}
+        missing = {"rule": "script-missing", "job": "build", "message": "newly deleted script"}
+        called = {"rule": "step-undefined", "job": "other.yml:build", "message": "callee changed"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            wf = root / "workflow.yml"
+            wf.touch()
+            with mock.patch.object(workflow_gate.subprocess, "run", return_value=mock.Mock(
+                    returncode=0, stdout="jobs: {}\n")), mock.patch.object(
+                    workflow_gate.lint, "lint", return_value=[local, missing, called]), mock.patch.object(
+                    workflow_gate, "run_simulation", side_effect=AssertionError("baseline must not replay")):
+                base = workflow_gate.base_findings(wf, root, "BASE")
+            self.assertEqual(base, [local])
+            self.assertEqual(workflow_gate.new_findings([local, missing, called], base), [missing, called])
+
+
 if __name__ == "__main__":
     unittest.main()
