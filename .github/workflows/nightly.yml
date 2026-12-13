@@ -219,7 +219,7 @@ jobs:
       vm_host_4: ${{ steps.census.outputs.vm_host_4 }}
       vm_host_5: ${{ steps.census.outputs.vm_host_5 }}
     if: &nightly-decision inputs.verify_xcode_27_2 || github.event_name != 'workflow_dispatch' || ((inputs.probe_mode || 'off') == 'off' && inputs.promote_nightly_next_sha == '' && inputs.nightly_next_post_publish == '' && inputs.nightly_next_restore_notes == '')
-    # Light, secret-free gate on the nightly-only Mac pool, never cmux-need-xl (RFD 0021 step 2).
+    # Why: 2026-12-13-runner-preflight-l222.md
     runs-on: &nightly-control-runner ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: ${{ 10 }}
     steps:
@@ -488,7 +488,7 @@ jobs:
       # Why: 2026-12-03-tui-client-mirror-action.md
       - &bring-mirror-checkout-action
         name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        # Why: 2026-12-13-decide-l491.md
         id: mirror-action
         continue-on-error: true
         timeout-minutes: 1
@@ -616,7 +616,7 @@ jobs:
           FORCE_BUILD: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.force == 'true' && 'true' || 'false' }}
           FAST_BUILD: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.fast == 'true' && 'true' || 'false' }}
           BUILD_ONLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_only == 'true' && 'true' || 'false' }}
-          # rc_dry=intel: the RC dry run on this branch (decide.cjs; rc-intel-dry-run.yml).
+          # Why: 2026-12-13-decide-l619.md
           RC_DRY: ${{ inputs.rc_dry }}
           SEED_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_only && 'true' || 'false' }}
           COLD_CACHE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.cold_cache == 'true' && 'true' || 'false' }}
@@ -666,7 +666,7 @@ jobs:
         run: python3 scripts/cmux-next/safe_storage_keys.py nightly
       - &drop-mirror-borrowing-git-store
         name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        # Why: 2026-12-13-decide-l669.md
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: |
@@ -2029,7 +2029,7 @@ jobs:
         with:
           bun-version: "1.4.4"
 
-      # A reused app skips the shared web-bundle path, but the one-job webview check still needs Bun.
+      # Why: 2026-12-13-build-nightly-app-l2032.md
       - &one-restore-bun-webview
         name: Restore pinned Bun 1.4.4 for the one-job webview check
         if: &one-webview-bun-if (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && !env.LEFT_SLOT
@@ -2875,7 +2875,7 @@ jobs:
           LOOP_RETRY: *same-loop-retry-47
           SUPERSEDE_SKIP: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_SKIP }}
         run: bash scripts/ci/nightly-steps/resolve-leave-build-slot.sh
-      # A workspace that borrowed the mirror leaves no alternate behind: the next job on this runner checks out fresh.
+      # Why: 2026-12-13-resolve-nightly-cmux-tui-client-l2878.md
       - *drop-mirror-borrowing-git-store
 
   # Why: docs/ci/nightly-workflow-notes.md#note-39
@@ -3315,7 +3315,7 @@ jobs:
   prepare-nightly-variant:
     needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-nightly-remote-daemon, resolve-nightly-cmux-tui-client, prepare-nightly-variant-primary]
     # Why: 2026-11-26-prepare-nightly-variant-2.md
-    # All RC variants are required. Successful primary preparation already uploaded every signing input.
+    # Why: 2026-12-13-prepare-nightly-variant-l3318.md
     if: always() && (needs.prepare-nightly-variant-primary.result == 'failure' || (needs.prepare-nightly-variant-primary.result == 'success' && (needs.decide.outputs.track != 'rc' || needs.decide.outputs.optional_variants != ''))) && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.build_only != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true'
     permissions:
       contents: read
@@ -6324,8 +6324,7 @@ jobs:
       # Why: 2026-11-26-build-nightly-deltas-select-xcode.md
       - name: Select Xcode
         run: ./.publish-tooling/scripts/select-ci-xcode.sh
-      # Not *select-xcode-sdk: that one carries the signing job's `!env.LEFT_SLOT`; here it runs with its Xcode
-      # selection, always (tests/test_nightly_job_sdkroot.py).
+      # Why: 2026-12-13-build-nightly-deltas-l6327.md
       - name: Select the SDK of the selected Xcode
         shell: bash
         run: *select-configured-macos-sdk
@@ -6905,8 +6904,7 @@ jobs:
   nightly-next-one:
     # Why: 2026-11-28-nightly-next-one-comments.md
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-next-signer, nightly-next-build, nightly-next-prebuild]
-    # The selected producer may be skipped or fail when the signer must compile its own fallback. `always()` and
-    # non-cancelled result checks keep the signer runnable instead of GitHub's implicit success() skipping it.
+    # Why: 2026-12-13-nightly-next-one-l6908.md
     if: "always() && !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true') && needs.nightly-next-build.result != 'cancelled' && needs.nightly-next-prebuild.result != 'cancelled'"
     environment: ${{ needs.decide.outputs.environment }}
     # Why: concurrency.md
@@ -6969,7 +6967,7 @@ jobs:
       ZIG_DOWNLOAD_ATTEMPTS: "8"
       CMUX_CI_FLEET_CACHE_OFF: "1"
       NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
-      # This lane and its prebuild/hedge only produce the arm64 DMG. Intel publishes separately.
+      # Why: 2026-12-13-nightly-next-one-l6972.md
       NIGHTLY_COMPILE_ARCHS: arm64
       CHANNEL_ICON_NAME: *channel-icon-name
       NIGHTLY_VARIANT: arm64
@@ -7348,9 +7346,7 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           ref: ${{ github.sha }}
           mode: start
-      # No GitHub artifact copy of the unsigned app: the shadow reads the fleet store copy the step above puts
-      # (sign-shadow-submit.sh artifact-put), and nothing downloaded cmux-nightly-prepared-app-shadow-*. That upload
-      # held every NIGHTLY 4-5 min (run 49023447807, 2026-12-12: 21:08:41-21:13:06Z) before signing.
+      # Why: 2026-12-13-nightly-next-one-l7351.md
       - name: Finish the webview checks before any signing secret
         if: ${{ !env.LEFT_SLOT }}
         id: webview-checks
@@ -7471,7 +7467,7 @@ jobs:
           if python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" artifact-consumer-skipped --job 'macos-matrix-nightly dmg wait'; then
             echo 'skipped=true' >> "$GITHUB_OUTPUT"
           fi
-      # macos-matrix-nightly checks it while this job goes on (and the verify above runs during the upload).
+      # Why: 2026-12-13-nightly-next-one-l7474.md
       - name: Hand the final DMG to the macOS matrix job
         if: ${{ !env.LEFT_SLOT && steps.matrix-dmg-consumer.outputs.skipped != 'true' }}
         id: final-dmg-matrix-upload
@@ -7507,9 +7503,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" await-job --job macos-matrix-nightly --marker "macOS matrix passed" --hold-minutes 180 --daily
-      # The size budget is advisory and runs beside the smoke; the stray-process refusal below counts a still-running
-      # helper as a leftover and failed the job (run 49006096952 on a fleet Mac: the previous-DMG download was slow,
-      # smoke cannot-run, then 5 processes of size-budget refused). Join it (bounded), stop it if it overruns.
+      # Why: 2026-12-13-nightly-next-one-l7510.md
       - name: Finish the bundle size budget before the stray-process check
         if: ${{ !cancelled() && !env.LEFT_SLOT }}
         continue-on-error: true
@@ -7662,7 +7656,7 @@ jobs:
       - *x49
       - *x41
       - *x50
-      # Read the live tip after the required uploads so a push during those uploads can skip the optional tail.
+      # Why: 2026-12-13-nightly-next-one-l7665.md
       - name: Hand the Mac to a newer nightly-next push after the feed
         if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT"
         continue-on-error: true
@@ -7707,7 +7701,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: *next-r2-endpoint
         run: python3 "$PUBLISH_TOOLING/ci/nightly_next_signer_admission.py" release --job-id "$SIGNER_JOB_ID"
-      # The previous DMG download can outlive the smoke and reach the Sparkle key fence. Report after the credentialed steps.
+      # Why: 2026-12-13-nightly-next-one-l7710.md
       # Why: 2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md
       - name: Bundle size budget
         if: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
@@ -7856,7 +7850,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Why: 2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
-          # Producer and hedge jobs do not call prebuild-take.sh's take path, so they have no producer needs to read.
+          # Why: 2026-12-13-nightly-next-prebuild-l7859.md
           NIGHTLY_NEXT_PREBUILD: *off-signer-prebuild
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
       - *x14
@@ -7965,8 +7959,7 @@ jobs:
 
   # Why: 2026-12-08-nightly-next-build-off-signer.md
   # Why: 2026-12-11-the-build-half-of-the-signer.md
-      # Seed after upload so the LAN key uses the same artifact identity the signer receives. If both uploads fail,
-      # both sides fall back to the archive digest and the placeholder artifact id.
+      # Why: 2026-12-13-nightly-next-prebuild-l7968.md
       - name: Seed the direct LAN handoff
         if: ${{ !env.LEFT_SLOT && steps.prebuild-pack.outcome == 'success' }}
         continue-on-error: true
@@ -8053,7 +8046,7 @@ jobs:
       - name: Place the hedge off nightly-next-one's Mac
         id: place
         env:
-          # Polls every 30 s to 2 min for up to 45 min: on the CI pool's hours first, the job token last.
+          # Why: 2026-12-13-place-nightly-next-hedge-l8056.md
           POOL_TOKENS: *pool-tokens
           GITHUB_TOKEN: ${{ github.token }}
           PICK: ${{ toJSON(needs.pick-nightly-next-signer.outputs) }}
@@ -8085,7 +8078,7 @@ jobs:
         timeout-minutes: 15
         env: *warm-checkout-env
         run: *warm-checkout-run
-      # The claim like nightly-next-one: glaeda gives the hedge the whole mini before any build step.
+      # Why: 2026-12-13-nightly-next-hedge-l8088.md
       - *claim-publication-mac
       - *one-paths
       - *x10
@@ -8239,8 +8232,7 @@ jobs:
       - name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas
         run: ./scripts/select-ci-xcode.sh
-      # Not *select-xcode-sdk: that one carries the signing job's `!env.LEFT_SLOT`; here it runs with its Xcode
-      # selection, always (tests/test_nightly_job_sdkroot.py).
+      # Why: 2026-12-13-nightly-next-deltas-l8242.md
       - name: Select the SDK of the selected Xcode
         shell: bash
         run: *select-configured-macos-sdk
@@ -9277,7 +9269,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts/ci/nightly-steps
-      # The job token's hour was spent and this report waited 30 min on a 403 (run 48722212934); the App has its own.
+      # Why: 2026-12-13-report-nightly-failure-l9280.md
       - name: Mint the cmux bot App token for the report
         id: report-token
         if: vars.CMUX_BOT_CLIENT_ID != ''

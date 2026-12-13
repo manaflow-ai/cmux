@@ -2521,6 +2521,7 @@ jobs:
           python3 tests/test_ci_netem_route_owned.py || status=1
           python3 tests/test_ci_nightly_local_overlay.py || status=1
           python3 tests/test_ci_no_retired_gcp_labels.py || status=1
+          python3 tests/test_ci_windows_check_nasm.py || status=1
           python3 tests/test_ci_overlay_scripts_run_with_bash.py || status=1
           python3 tests/test_ci_push_runs_coalesce.py || status=1
           python3 tests/test_ci_r2_artifact_download_outage.py || status=1
@@ -3219,6 +3220,10 @@ jobs:
       - name: Validate dev build tags are canonical and Demo builds are not named like them
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_dev_tag_canonical.py
+
+      - name: Validate the iPhone hand-off's Mac app is a build of its own tag
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_review_mac_build_space.py
 
       - name: Validate manual iOS workflow ref resolution
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
