@@ -123,7 +123,6 @@ app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$work/reload.log" | tail -n 1)"
 
 socket="/tmp/cmux-debug-$tag_slug.sock"
 cmuxd_socket="$account_home/Library/Application Support/cmux/cmuxd-dev-$tag_slug.sock"
-pkill -f "$app/Contents/MacOS/" 2>/dev/null || true
 rm -f "$socket" "$cmuxd_socket"
 CMUX_BUNDLE_ID="com.cmuxterm.app.debug.$(printf '%s' "$tag" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/./g; s/^\.+//; s/\.+$//; s/\.+/./g')" \
   CMUX_SOCKET_PATH="$socket" \
