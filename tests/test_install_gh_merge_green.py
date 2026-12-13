@@ -316,6 +316,9 @@ class InstallGhMergeGreenTests(unittest.TestCase):
         fake.write_text(FAKE_GLAEDA)
         fake.chmod(0o755)
         self.env["GH_MERGE_GREEN_GLAEDA"] = str(fake)
+        # These cover the git route that still reads CI; such a Mac installs the release bundle by default
+        # (tests/test_gh_merge_green_bundle.py).
+        self.env["GH_MERGE_GREEN_INSTALL_FROM"] = "git"
         gh = self.root / "fakebin" / "gh"
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)

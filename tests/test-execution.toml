@@ -2240,6 +2240,10 @@ path = "tests/test_install_gh_merge_green.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_gh_merge_green_bundle.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_workflow_concurrency.py"
 lane = "linux-guard"
 
