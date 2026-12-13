@@ -1861,14 +1861,34 @@ merge_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
 # such runs here take about 25 s; ... verdict by 12:01:54Z at the latest (888 s)" and merged on a retry 2 min later.
 # At most two more tries of the same pinned head, unrolled (no loop): the first after the run's own estimate, the
 # last at its verdict deadline, both within --wait from this run's start. Any other refusal is tried once, as before.
+# The judge says the same wait in a second shape (cmuxterm-hq#56454 at 853a6e92, 2026-12-13 13:24Z, right after
+# `cmux-gh wait --until landable` passed): a note "the judge's own detached lint run on HOST, not a GitHub check (pid P,
+# N s old, verdict by HH:MM:SSZ at the latest; such runs here take about A s)" and a refusal "checks still running at
+# SHA...; next: cmux-gh wait file .../doc-lints/verdict-by-merge/...". Both are a running lint; a checks_running that
+# names a GitHub check stays one try.
 merge_lint_nap() {  # $1: first|last; prints the seconds to sleep, or fails when this refusal is not a running lint
-  local text ran about by left nap
+  local text ran about by left nap clock now
   text=$(cat "$merge_error_file")
-  grep -Eq 'checks still running at [0-9a-f]{7,40}: merge lints' <<<"$text" || return 1
-  grep -q 'running detached' <<<"$text" || return 1
-  ran=$(grep -Eo 'for [0-9]+ s under its own bound' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  if grep -Eq 'checks still running at [0-9a-f]{7,40}: merge lints' <<<"$text" && grep -q 'running detached' <<<"$text"; then
+    :
+  elif grep -q 'checks still running at ' <<<"$text" &&
+       grep -Eq "the judge's own detached lint run|doc-lints/verdict-by-merge/" <<<"$text"; then
+    :
+  else
+    return 1
+  fi
+  ran=$(grep -Eo 'for [0-9]+ s under its own bound|[0-9]+ s old' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
   about=$(grep -Eo 'take about [0-9]+ s' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
   by=$(grep -Eo 'at the latest \([0-9]+ s\)' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  clock=$(grep -Eo 'verdict by [0-9]{2}:[0-9]{2}:[0-9]{2}Z' <<<"$text" | grep -Eo '[0-9]{2}:[0-9]{2}:[0-9]{2}' | head -n 1 || true)
+  if [ -z "$by" ] && [ -n "$clock" ]; then
+    # "verdict by 13:27:57Z": the seconds from now (UTC) to that clock time, within the next hour
+    now=$(date -u +%H:%M:%S)
+    by=$(( 10#${clock:0:2} * 3600 + 10#${clock:3:2} * 60 + 10#${clock:6:2} -
+           (10#${now:0:2} * 3600 + 10#${now:3:2} * 60 + 10#${now:6:2}) ))
+    [ "$by" -ge 0 ] || by=$(( by + 86400 ))
+    [ "$by" -le 3600 ] || by=''
+  fi
   left=$(( started_at + wait_seconds - $(date +%s) ))
   [ "$left" -gt 0 ] || return 1
   if [ "$1" = first ]; then
