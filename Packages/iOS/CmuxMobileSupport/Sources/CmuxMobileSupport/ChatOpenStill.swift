@@ -96,6 +96,7 @@ private extension CGFloat {
 /// DEBUG: what the chat transcripts did to their own position (an inset, an offset, a layout
 /// adjustment), told to whoever listens: `-cmux-mobile-kbd-pin-trace` writes each line beside the
 /// frame it was drawn in, so a row that moves on open names its writer.
+// lint:allow namespace-type: a DEBUG-only trace sink for the whole process; any view writes to it with no handle passed in.
 @MainActor
 public enum ChatMotionLog {
     public static var sink: (@MainActor (String) -> Void)?

@@ -6,32 +6,32 @@ import Testing
 struct ChatBottomPinTests {
     @Test func aRisingComposerCarriesAScrolledUpReader() {
         // The keyboard rose 300 pt: the content moves up by the same amount.
-        #expect(ChatBottomPin.offset(1_000, insetDelta: 300, minOffset: -100, maxOffset: 4_000) == 1_300)
+        #expect(CGFloat(1_000).chatBottomPinOffset(insetDelta: 300, minOffset: -100, maxOffset: 4_000) == 1_300)
     }
 
     @Test func aFallingComposerBringsTheContentDown() {
-        #expect(ChatBottomPin.offset(1_300, insetDelta: -300, minOffset: -100, maxOffset: 4_000) == 1_000)
+        #expect(CGFloat(1_300).chatBottomPinOffset(insetDelta: -300, minOffset: -100, maxOffset: 4_000) == 1_000)
     }
 
     @Test func aGrowingComposerMovesTheContentWithIt() {
         // One composer line (22 pt) more and one less.
-        let grown = ChatBottomPin.offset(500, insetDelta: 22, minOffset: -100, maxOffset: 4_000)
+        let grown = CGFloat(500).chatBottomPinOffset(insetDelta: 22, minOffset: -100, maxOffset: 4_000)
         #expect(grown == 522)
-        #expect(ChatBottomPin.offset(grown, insetDelta: -22, minOffset: -100, maxOffset: 4_000) == 500)
+        #expect(grown.chatBottomPinOffset(insetDelta: -22, minOffset: -100, maxOffset: 4_000) == 500)
     }
 
     @Test func theOffsetStaysInTheScrollRange() {
         // Near the top, a hiding keyboard cannot pull the content past the first message.
-        #expect(ChatBottomPin.offset(50, insetDelta: -300, minOffset: -100, maxOffset: 4_000) == -100)
+        #expect(CGFloat(50).chatBottomPinOffset(insetDelta: -300, minOffset: -100, maxOffset: 4_000) == -100)
         // Past the newest message: held at the bottom.
-        #expect(ChatBottomPin.offset(3_900, insetDelta: 300, minOffset: -100, maxOffset: 4_000) == 4_000)
+        #expect(CGFloat(3_900).chatBottomPinOffset(insetDelta: 300, minOffset: -100, maxOffset: 4_000) == 4_000)
         // Content shorter than the space: the lowest offset wins.
-        #expect(ChatBottomPin.offset(0, insetDelta: 40, minOffset: -100, maxOffset: -200) == -100)
+        #expect(CGFloat(0).chatBottomPinOffset(insetDelta: 40, minOffset: -100, maxOffset: -200) == -100)
     }
 
     @Test func theContentAtTheComposerIsInContentCoordinates() {
-        #expect(ChatBottomPin.contentY(composerTop: 700, scrollTop: 0, offset: 1_000) == 1_700)
-        #expect(ChatBottomPin.contentY(composerTop: 700, scrollTop: 100, offset: 1_000) == 1_600)
+        #expect(CGFloat(1_000).chatBottomPinContentY(composerTop: 700, scrollTop: 0) == 1_700)
+        #expect(CGFloat(1_000).chatBottomPinContentY(composerTop: 700, scrollTop: 100) == 1_600)
     }
 
     @Test func framesWhereTheContentRidesTheComposerAreNotBreaks() {
@@ -51,7 +51,7 @@ struct ChatBottomPinTests {
         // The old rule for a scrolled-up reader: the offset stays, so the edge eats into the content.
         for frame in 0..<5 {
             let top = 700 - CGFloat(frame) * 10
-            meter.add(composerTop: top, contentY: ChatBottomPin.contentY(composerTop: top, scrollTop: 0, offset: 1_000))
+            meter.add(composerTop: top, contentY: CGFloat(1_000).chatBottomPinContentY(composerTop: top, scrollTop: 0))
         }
         #expect(meter.breaks == 4)
         #expect(meter.largest == 10)

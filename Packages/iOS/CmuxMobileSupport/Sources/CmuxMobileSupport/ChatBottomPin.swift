@@ -14,19 +14,19 @@ public import CoreGraphics
 ///
 /// The one exception is a finger on the transcript: it owns the offset (during an interactive
 /// dismissal the finger moves the content and the keyboard together already).
-public enum ChatBottomPin {
+public extension CGFloat {
     /// The content offset that keeps the content's point at the composer's top edge where it was,
     /// after the bottom inset changed by `insetDelta` (positive when the composer rose).
     ///
     /// Clamped to the scroll range, so a transcript too short to fill the space, or a reader at
     /// its very top while the composer drops, stays in range rather than showing empty space.
+    /// The receiver is the content offset before the change.
     /// - Parameters:
-    ///   - offset: the content offset before the change.
     ///   - insetDelta: the new bottom inset less the old one.
     ///   - minOffset: the lowest offset (`-contentInset.top`).
     ///   - maxOffset: the highest offset with the new inset (the newest content on the composer).
-    public static func offset(_ offset: CGFloat, insetDelta: CGFloat, minOffset: CGFloat, maxOffset: CGFloat) -> CGFloat {
-        min(max(minOffset, offset + insetDelta), max(minOffset, maxOffset))
+    func chatBottomPinOffset(insetDelta: CGFloat, minOffset: CGFloat, maxOffset: CGFloat) -> CGFloat {
+        Swift.min(Swift.max(minOffset, self + insetDelta), Swift.max(minOffset, maxOffset))
     }
 
     /// The content's y (its own coordinates) at the composer's top edge, the point the rule keeps
@@ -34,9 +34,9 @@ public enum ChatBottomPin {
     /// - Parameters:
     ///   - composerTop: the composer's top edge on screen.
     ///   - scrollTop: the scroll view's top edge on screen.
-    ///   - offset: the scroll view's content offset (its bounds' origin) as drawn.
-    public static func contentY(composerTop: CGFloat, scrollTop: CGFloat, offset: CGFloat) -> CGFloat {
-        composerTop - scrollTop + offset
+    /// The receiver is the scroll view's content offset (its bounds' origin) as drawn.
+    func chatBottomPinContentY(composerTop: CGFloat, scrollTop: CGFloat) -> CGFloat {
+        composerTop - scrollTop + self
     }
 }
 

@@ -56,7 +56,7 @@ final class ViewerSendPageProvider: PageProvider {
             case .terminal, .chief:
                 let ids = annotations.compactMap { ViewerAnnotationRelay.checkedId(of: ["op": "put", "annotation": $0], scope: shown) }
                 guard ids.count == annotations.count else { throw PageError.invalidParams("an annotation is not this file's") }
-                ok = await PaneSendTargets(services: services).deliverText(PaneSendText.annotations(annotations), to: target)
+                ok = await PaneSendTargets(services: services).deliverText(annotations.paneSendAnnotations, to: target)
                 if ok { relay.drop(ids, scope: shown) }
             }
             guard ok else { throw PageError(code: namespace + ".send_failed", message: "The pane did not take it") }
