@@ -9,5 +9,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # grayed out and I can't interact with anything at all"). It prints and never fails the check: a blocking rule needs
 # Leo's own word.
 python3 -I "$here/check-connection-notices.py" --root "$root" --input-block || echo "input-block report did not run (exit $?)"
-# Then the check, which fails a new unbounded connection state.
-python3 -I "$here/check-connection-notices.py" --root "$root" --base HEAD^1
+# Then the check, which fails a new unbounded connection state. Static-checks runs on a merge tree whose first
+# parent can be the pull-request branch, so it supplies the actual base through this override.
+base="${CMUX_CI_STATIC_BASE:-HEAD^1}"
+python3 -I "$here/check-connection-notices.py" --root "$root" --base "$base"

@@ -53,7 +53,7 @@ GUARDS: list[Guard] = [
      ["python3", "-I", S + "reduce-motion-audit.py", "--root", "{root}", "--check"],
      (PKG, "webviews/", "cmux-next-ios/", S + "reduce-motion")),
     ("Connection notices",
-     ["bash", S + "check-connection-notices.sh", "{root}"],
+     ["env", "CMUX_CI_STATIC_BASE=HEAD^1", "bash", S + "check-connection-notices.sh", "{root}"],
      (PKG, "webviews/", "cmux-next-ios/", "web/", S + "check-connection-notices")),
     ("Retry prompts",
      ["python3", "-I", S + "check-retry-prompts.py", "--root", "{root}"],
@@ -158,6 +158,7 @@ def copy_step_inputs(root: Path) -> tuple[str, ...]:
 # merge tree's base is --base (copy_base), so the merge's red names the pull request's files, which the base's output
 # does not (added_findings).
 COPY_BASE_ENV = "CMUX_CI_COPY_BASE=HEAD^1"
+STATIC_BASE_ENV = "CMUX_CI_STATIC_BASE=HEAD^1"
 GUARDS.append((COPY_GUARD,
                ["env", COPY_BASE_ENV, "python3", "-I", "tests/test_scripts_ci_moved_to_cmux_infra.py"],
                copy_step_inputs(Path(__file__).resolve().parents[2])))
@@ -186,8 +187,13 @@ def copy_base(repo: Path, base: str, head: str) -> str:
 
 
 def on_merge(cmd: list[str], base: str) -> list[str]:
-    """CMD with the copy guard's base set to BASE for the merge tree (the base tree keeps HEAD^1)."""
-    return [f"CMUX_CI_COPY_BASE={base}" if a == COPY_BASE_ENV else a for a in cmd]
+    """CMD with each merge-tree guard's comparison base set to BASE (the base tree keeps HEAD^1)."""
+    return [
+        f"CMUX_CI_COPY_BASE={base}" if a == COPY_BASE_ENV
+        else f"CMUX_CI_STATIC_BASE={base}" if a == STATIC_BASE_ENV
+        else a
+        for a in cmd
+    ]
 
 TIMEOUT_S = 600
 
