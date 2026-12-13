@@ -130,6 +130,9 @@ jobs:
       # `true` when no changed path reaches an iOS target (pr_router.py ios_fast_skip): pr-pipeline.yml's ios fast verdict
       # runner skips instead of taking a runner to plan nothing.
       ios_fast_skip: ${{ steps.route.outputs.ios_fast_skip }}
+      # `true` when a landing head changes the CmuxMobileKit tests' inputs (pr_router.py kit_gate): pr-pipeline.yml's
+      # `ios` (cut to ios-kit) and `ios macos` jobs run the kit before the merge.
+      kit: ${{ steps.route.outputs.kit }}
       # The machine channel's plan for this head (scripts/ci/cmux-machine-channel-pr-plan.sh), when the route
       # starts it; empty when it does not or the step failed, and cmux-machine-channel.yml's plan job answers then.
       machine_channel_build: ${{ steps.machine-channel.outputs.build }}
@@ -1241,6 +1244,8 @@ jobs:
       jobs: ${{ needs.route.outputs.table || '' }}
       only: ${{ needs.route.outputs.only || '' }}
       ios_fast_skip: ${{ needs.route.outputs.ios_fast_skip == 'true' }}
+      # The kit gate (pr_router.py kit_gate): a landing head that changes the kit tests' inputs runs `ios` and `ios macos`.
+      kit: ${{ needs.route.outputs.kit == 'true' }}
     secrets:
       GLAEDA_ROUTE_APP_KEY: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
