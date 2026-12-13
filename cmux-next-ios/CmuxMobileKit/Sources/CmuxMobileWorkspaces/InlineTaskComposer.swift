@@ -14,10 +14,10 @@ private let theme = CmuxMobileTheme.standard
 ///
 /// At rest it is a glass capsule naming the Mac a task starts on. A tap is a tap in its text: the
 /// keyboard comes up at once and the capsule opens into a card above it, the list dimmed behind,
-/// with where the task runs (Mac, folder) above the card and the agent and send in its bottom row.
-/// The draft grows a line at a time up to ``maxLines``, then scrolls. Send starts the task as New
-/// Task did (``WorkspaceCreator/startTask(_:)``: a workspace whose agent gets the prompt as its
-/// first message), and the person stays on the list: the new row comes in at its place, and the
+/// with where the chat runs (Mac, folder) above the card and the agent and send in its bottom row.
+/// The draft grows a line at a time up to ``maxLines``, then scrolls. Send starts a new agent chat
+/// (a GUI agent session, never a terminal) through ``WorkspaceCreator/startTask(_:)``: a workspace
+/// whose chat gets the prompt as its first message, and the person stays on the list: the new row comes in at its place, and the
 /// capsule says where it started. A tap on the dimmed list, or swiping the keyboard away, closes
 /// it and keeps the draft in the capsule. A start the phone or the Mac refuses keeps the draft and
 /// says why under it.
@@ -238,7 +238,7 @@ struct InlineTaskComposer: View {
         .accessibilityIdentifier("workspaces.inlineComposer.failure")
     }
 
-    /// The agent (its menu: the Mac's agents, and Chat or Terminal) and send.
+    /// The agent (its menu: the Mac's agents) and send.
     private var bottomRow: some View {
         HStack(spacing: 6) {
             agentMenu
@@ -350,13 +350,6 @@ struct InlineTaskComposer: View {
             default:
                 Text("Loading agents…")
             }
-            Section("Open in") {
-                Picker("Open in", selection: Binding(get: { creator.taskDraft.launch }, set: { creator.taskDraft.launch = $0 })) {
-                    ForEach(TaskLaunch.allCases, id: \.self) { launch in
-                        Label(launch.title, systemImage: launch.systemImage).tag(launch)
-                    }
-                }
-            }
         } label: {
             HStack(spacing: 6) {
                 if case .loading = phase {
@@ -420,12 +413,11 @@ struct InlineTaskComposer: View {
     }
 
     private var agentChipTitle: String {
-        let launch = draft.launch == .terminal ? " · Terminal" : ""
         switch phase {
         case .loading: return "Loading agents…"
         case .failed: return "Couldn't load agents"
         case .loaded(_, let catalog) where catalog.harnesses.isEmpty: return "No agents"
-        default: return (agentName ?? "Agent") + launch
+        default: return agentName ?? "Agent"
         }
     }
 
@@ -476,6 +468,9 @@ struct InlineTaskComposer: View {
             return
         }
         var task = creator.taskDraft
+        // The bar starts an agent chat, always (Aziz, 2026-12-12: "for launching GUI agent sessions,
+        // not terminal sessions"), whatever New Task's last launch was.
+        task.launch = .chat
         if task.picks.isEmpty, let harness = Self.defaultHarness(catalog) {
             task.picks = [TaskAgentPick(harness: harness.id, name: harness.name, family: harness.family)]
         }
@@ -514,6 +509,10 @@ struct InlineTaskComposer: View {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(2.6))
             guard token == startedToken else { return }
+            #if DEBUG
+            // `-cmux-mobile-inline-composer-hold`: the state captures keep "Started on …" up.
+            if CommandLine.arguments.contains("-cmux-mobile-inline-composer-hold") { return }
+            #endif
             withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { started = nil }
         }
     }
