@@ -7,9 +7,11 @@
 //! `{id, cmd:"loopback-splice", host, port, stream?}`. The daemon answers one line
 //! (`{id, ok:true, data:{address}}` or an error with the same `error_code`s as
 //! `loopback-open`), and on success the rest of the connection is the forwarded
-//! connection's bytes, both ways, with no framing: the session's tunnel lane
-//! carries them as binary frames with their own window, and resumes them across a
-//! carrier change.
+//! connection's bytes, both ways: the session's tunnel lane carries them as binary
+//! frames with their own window, and resumes them across a carrier change. With
+//! `loopback-splice-v2` the bytes come in frames whose end says whether the half
+//! finished or aborted (`loopback_splice_frames.rs`); `loopback-splice` carries them
+//! raw, for a session host from before it.
 //!
 //! The checks are `loopback-open`'s own, in its order: a Unix client, the daemon
 //! policy, a literal loopback name or address (no DNS), the port rules, a slot, a
@@ -22,17 +24,18 @@
 //! admitted it, and the slot an admitted request holds is released exactly once
 //! (by [`Slot`]'s drop) on every path.
 
-use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::splice_frames::{self as frames, Copied};
 use super::{
-    AuditRecord, LoopbackForwarder, LoopbackTarget, MAX_FRAME_BYTES, MAX_HOST_BYTES, OpenError,
-    classify_target, connect_target, now_ms,
+    AuditRecord, LoopbackForwarder, LoopbackTarget, MAX_HOST_BYTES, OpenError, classify_target,
+    connect_target, now_ms,
 };
 use crate::mux::Mux;
 use crate::panic_free::RecoverPoison;
@@ -53,13 +56,32 @@ struct Line {
     stream: u64,
 }
 
+/// How the spliced bytes cross the socket.
+#[derive(Clone, Copy)]
+enum Framing {
+    /// `loopback-splice`: raw; an abort reads as the end of the connection.
+    Raw,
+    /// `loopback-splice-v2`: framed; a half ends cleanly only with its end frame.
+    Framed,
+}
+
+impl Framing {
+    fn of(cmd: &str) -> Option<Self> {
+        match cmd {
+            COMMAND => Some(Self::Raw),
+            frames::COMMAND => Some(Self::Framed),
+            _ => None,
+        }
+    }
+}
+
 /// The splice's first line, when `line` is one.
 pub(in crate::server) fn frame_command(line: &str) -> Option<()> {
     if !line.contains(COMMAND) {
         return None;
     }
     let value: Value = serde_json::from_str(line.trim_end()).ok()?;
-    (value.get("cmd").and_then(Value::as_str) == Some(COMMAND)).then_some(())
+    value.get("cmd").and_then(Value::as_str).and_then(Framing::of).map(|_| ())
 }
 
 /// Serves one splice on `socket` (the rest of the connection after `first`).
@@ -73,8 +95,14 @@ pub(in crate::server) fn serve(
 ) {
     let mut socket = socket;
     let request = match serde_json::from_str::<Line>(first) {
-        Ok(line) if line.cmd == COMMAND => Request { client, line },
-        Ok(_) | Err(_) => {
+        Ok(line) => match Framing::of(&line.cmd) {
+            Some(framing) => Request { client, line, framing },
+            None => {
+                reply_error(&mut *socket, None, OpenError::BadRequest);
+                return;
+            }
+        },
+        Err(_) => {
             reply_error(&mut *socket, None, OpenError::BadRequest);
             return;
         }
@@ -96,6 +124,7 @@ pub(in crate::server) fn serve(
 struct Request {
     client: u64,
     line: Line,
+    framing: Framing,
 }
 
 /// A request the policy admitted, holding its slot.
@@ -107,6 +136,7 @@ struct Admitted<'a> {
     stream: u64,
     target: LoopbackTarget,
     started: Instant,
+    framing: Framing,
 }
 
 /// A connected target socket, not yet answered.
@@ -144,7 +174,7 @@ impl Drop for Slot<'_> {
 impl Request {
     /// `loopback-open`'s checks, in its order.
     fn admit(self, forwarder: &LoopbackForwarder, allowed: bool) -> Result<Admitted<'_>, Refused> {
-        let Self { client, line } = self;
+        let Self { client, line, framing } = self;
         let Line { id, host, port, stream, .. } = line;
         let host: String = host.chars().take(MAX_HOST_BYTES).collect();
         let started = Instant::now();
@@ -176,7 +206,16 @@ impl Request {
         // A splice is the whole connection: it never shares an id with a stream of
         // this client, so the slot's count is the only bound to take.
         forwarder.reserve(client, u64::MAX).map_err(refused)?;
-        Ok(Admitted { slot: Slot { forwarder, client }, id, host, port, stream, target, started })
+        Ok(Admitted {
+            slot: Slot { forwarder, client },
+            id,
+            host,
+            port,
+            stream,
+            target,
+            started,
+            framing,
+        })
     }
 }
 
@@ -218,6 +257,33 @@ impl Refused {
     }
 }
 
+/// The splice's socket with the line connection's bounds taken off. The line
+/// writer bounds each write (`STREAM_WRITE_TIMEOUT`, 2 s) so that a line client
+/// that stops reading cannot hold its thread, and the bound belongs to the
+/// socket, so every handle of it has it. A splice must not keep it: the session
+/// host stops reading whenever the forward's tunnel window is spent, and a
+/// carrier cut keeps the window spent for as long as the cut lasts. A write
+/// that timed out there ended the target's half as if the target had finished:
+/// the host read a clean end and the client got an EOF with bytes missing.
+/// Without the bound a stall is backpressure on the target, and the bytes flow
+/// on when the tunnel resumes; the host's end of the socket closes when its
+/// stream ends, which ends a blocked write. Only [`Unbounded::take`] makes one,
+/// and the copies run only on one.
+struct Unbounded(Box<dyn transport::Stream>);
+
+impl Unbounded {
+    fn take(socket: Box<dyn transport::Stream>) -> Option<Self> {
+        socket.set_read_timeout(None).ok()?;
+        socket.set_write_timeout(None).ok()?;
+        Some(Self(socket))
+    }
+
+    /// Another handle of the same socket, so without the bounds as well.
+    fn try_clone(&self) -> Option<Self> {
+        self.0.try_clone_box().ok().map(Self)
+    }
+}
+
 impl Connected<'_> {
     /// Answers, then copies both ways until both ended; records the audit line.
     fn run(
@@ -228,74 +294,69 @@ impl Connected<'_> {
     ) {
         let Self { admitted, tcp, address } = self;
         let _ = tcp.set_nodelay(true);
-        let mut socket = socket;
-        let _ = socket.set_read_timeout(None);
+        let Some(mut socket) = Unbounded::take(socket) else {
+            let _ = tcp.shutdown(Shutdown::Both);
+            return finish(forwarder, &admitted, "internal", 0, 0);
+        };
         let reply =
             json!({"id": admitted.id, "ok": true, "data": {"address": address.to_string()}});
-        if !write_line(&mut *socket, &reply) {
+        if !write_line(&mut *socket.0, &reply) {
             let _ = tcp.shutdown(Shutdown::Both);
             return finish(forwarder, &admitted, "client-gone", 0, 0);
         }
         forwarder.state.lock().recover_poison().opened += 1;
-        let (Ok(tcp_writer), Ok(socket_writer)) = (tcp.try_clone(), socket.try_clone_box()) else {
+        let (Ok(tcp_writer), Some(socket_writer)) = (tcp.try_clone(), socket.try_clone()) else {
             let _ = tcp.shutdown(Shutdown::Both);
             return finish(forwarder, &admitted, "internal", 0, 0);
         };
+        let framing = admitted.framing;
+        let framed = matches!(framing, Framing::Framed);
+        // Set when an abort reset the target: the reply's end is a reset then, not an end.
+        let aborted = Arc::new(AtomicBool::new(false));
+        let up_aborted = aborted.clone();
         let up = std::thread::Builder::new().name("mux-splice-up".into()).spawn(move || {
             let mut socket = socket;
             let mut tcp = tcp_writer;
-            let moved = copy(&leftover, &mut *socket, &mut tcp);
-            let _ = tcp.shutdown(Shutdown::Write);
+            let moved = match framing {
+                Framing::Raw => frames::copy_raw(&leftover, &mut *socket.0, &mut tcp),
+                Framing::Framed => frames::receive_framed(&leftover, &mut *socket.0, &mut tcp),
+            };
+            // An aborted framed upload resets the target, which ends its reply too.
+            if moved.failed && framed {
+                frames::abort_target(&tcp, &up_aborted);
+            } else {
+                let _ = tcp.shutdown(Shutdown::Write);
+            }
             moved
         });
         let Ok(up) = up else {
             let _ = tcp.shutdown(Shutdown::Both);
-            let _ = socket_writer.shutdown(Shutdown::Both);
+            let _ = socket_writer.0.shutdown(Shutdown::Both);
             return finish(forwarder, &admitted, "internal", 0, 0);
         };
         let mut reader = tcp;
-        let mut socket_writer = socket_writer;
-        let down = copy(&[], &mut reader, &mut *socket_writer);
+        let Unbounded(mut socket_writer) = socket_writer;
+        let down = match framing {
+            Framing::Raw => frames::copy_raw(&[], &mut reader, &mut *socket_writer),
+            Framing::Framed => frames::send_framed(&mut reader, &mut *socket_writer, &aborted),
+        };
         let _ = socket_writer.shutdown(Shutdown::Write);
         if down.failed {
             // The client is gone: the upload ends too.
-            let _ = reader.shutdown(Shutdown::Both);
+            if framed {
+                frames::abort_target(&reader, &aborted);
+            } else {
+                let _ = reader.shutdown(Shutdown::Both);
+            }
             let _ = socket_writer.shutdown(Shutdown::Both);
         }
         let up = up.join().unwrap_or(Copied { bytes: 0, failed: true });
-        let _ = reader.shutdown(Shutdown::Both);
+        // A reset target is left to its reset, which a FIN here would come before.
+        if !aborted.load(Ordering::Acquire) {
+            let _ = reader.shutdown(Shutdown::Both);
+        }
         let outcome = if up.failed || down.failed { "disconnected" } else { "closed" };
         finish(forwarder, &admitted, outcome, up.bytes, down.bytes);
-    }
-}
-
-struct Copied {
-    bytes: u64,
-    failed: bool,
-}
-
-/// Writes `first`, then copies `from` to `to` until `from` ends.
-fn copy(first: &[u8], from: &mut dyn Read, to: &mut dyn Write) -> Copied {
-    let mut bytes = 0_u64;
-    if !first.is_empty() {
-        if to.write_all(first).is_err() {
-            return Copied { bytes, failed: true };
-        }
-        bytes += first.len() as u64;
-    }
-    let mut buffer = vec![0_u8; MAX_FRAME_BYTES];
-    loop {
-        let read = match from.read(&mut buffer) {
-            Ok(0) => return Copied { bytes, failed: false },
-            Ok(read) => read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return Copied { bytes, failed: true },
-        };
-        let Some(chunk) = buffer.get(..read) else { return Copied { bytes, failed: true } };
-        if to.write_all(chunk).and_then(|()| to.flush()).is_err() {
-            return Copied { bytes, failed: true };
-        }
-        bytes += read as u64;
     }
 }
 

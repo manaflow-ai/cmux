@@ -426,6 +426,46 @@ impl ServiceMultiplexer {
         self.tunnel_resume
     }
 
+    /// Runs `work` for at most `bound` of time with the carrier up; `None` when that passed.
+    /// The bound is for a session that is connected and does not answer. While the endpoint
+    /// redials a lost carrier, `work` goes on until the session resumes, and each resume (a new
+    /// generation) gives it a fresh `bound`: dropping it in the outage would leave a stream to
+    /// reset across the outage, and a reset held up past its recovery deadline closes the
+    /// session that the resume is bringing back. A recovery that never ends keeps `work`
+    /// waiting, as `work` itself would.
+    pub async fn within_carrier_time<F: Future>(
+        &self,
+        bound: Duration,
+        work: F,
+    ) -> Option<F::Output> {
+        let mut generation = self.generation.clone();
+        tokio::pin!(work);
+        loop {
+            generation.borrow_and_update();
+            if let Ok(output) = tokio::time::timeout(bound, &mut work).await {
+                return Some(output);
+            }
+            // Recovery first: the endpoint publishes a resume's generation before it leaves
+            // recovery, so a resume between the two reads shows here as a changed generation.
+            let recovering = self.endpoint.carrier_recovering();
+            if generation.has_changed().unwrap_or(false) {
+                // The carrier changed inside the bound: a fresh bound from the resume.
+                continue;
+            }
+            if !recovering {
+                return None;
+            }
+            tokio::select! {
+                output = &mut work => return Some(output),
+                changed = generation.changed() => {
+                    if changed.is_err() {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn new(endpoint: Arc<dyn SessionEndpoint>, role: EndpointRole) -> Arc<Self> {
         Self::new_with_incoming_budget(endpoint, role, MAX_BUFFERED_STREAM_BYTES)
     }

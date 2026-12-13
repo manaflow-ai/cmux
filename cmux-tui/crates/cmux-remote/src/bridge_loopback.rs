@@ -359,7 +359,7 @@ pub(super) enum Refusal {
 }
 
 impl PendingOpen {
-    async fn run(self, uploads: mpsc::UnboundedReceiver<Upload>) {
+    async fn run(self, mut uploads: mpsc::UnboundedReceiver<Upload>) {
         let Self { forward, multiplexer, lines, id, host, port, line } = self;
         match open_tunnel(&multiplexer, &host, port).await {
             Ok((stream, address)) => {
@@ -373,8 +373,23 @@ impl PendingOpen {
                 }
             }
             Err(Refusal::Fallback) => {
-                forward.shared.fallback.store(true, Ordering::Release);
+                let shared = forward.shared.clone();
+                let (events, stream) = (forward.events.clone(), forward.stream);
+                // First the stream goes: a line for it from now on is refused as unknown, so
+                // nothing more is queued here.
                 drop(forward);
+                shared.fallback.store(true, Ordering::Release);
+                if uploads.try_recv().is_ok() {
+                    // The client sent bytes, its end or a reset before the open was answered.
+                    // They are here, not at the daemon, which cannot take them before its own
+                    // open: the open fails, so they are never lost without an error.
+                    let message = format!(
+                        "loopback stream {stream} sent data or its end before its open was \
+                         answered; open it again"
+                    );
+                    let _ = emit(&events, &error_reply(id, "loopback.refused", message)).await;
+                    return;
+                }
                 // The daemon answers the open, and every later line of the connection.
                 let _ = lines.send(&line).await;
             }
@@ -385,16 +400,18 @@ impl PendingOpen {
     }
 }
 
-/// Opens the tunnel stream and reads its answer within [`TUNNEL_OPEN_WITHIN`]: the stream and the
-/// target address. A late answer is `loopback.timeout`; the dropped stream resets.
+/// Opens the tunnel stream and reads its answer within [`TUNNEL_OPEN_WITHIN`] of carrier time:
+/// the stream and the target address. A late answer is `loopback.timeout`; the dropped stream
+/// resets.
 pub(super) async fn open_tunnel(
     multiplexer: &Arc<ServiceMultiplexer>,
     host: &str,
     port: u16,
 ) -> Result<(ServiceStream, String), Refusal> {
-    tokio::time::timeout(TUNNEL_OPEN_WITHIN, open_tunnel_unbounded(multiplexer, host, port))
+    multiplexer
+        .within_carrier_time(TUNNEL_OPEN_WITHIN, open_tunnel_unbounded(multiplexer, host, port))
         .await
-        .unwrap_or_else(|_| {
+        .unwrap_or_else(|| {
             Err(Refusal::Refused(
                 "loopback.timeout".into(),
                 format!(
