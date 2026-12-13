@@ -1981,9 +1981,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
 
       // Once Jump to latest appears, keep it shown until the reader reaches the latest message.
-      const nextBehind =
-        canLoadNewer ||
-        (!followingRef.current && (below > BEHIND_THRESHOLD || (behindRef.current && below > NEAR_END_THRESHOLD)));
+      const nextBehind = canLoadNewer || (!followingRef.current && below > REACHED_END_TOLERANCE);
       behindRef.current = nextBehind;
       setBehind((prev) => (prev === nextBehind ? prev : nextBehind));
 

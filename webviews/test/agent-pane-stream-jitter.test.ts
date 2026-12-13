@@ -663,6 +663,15 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
         kept: true,
         behind: true,
       });
+
+      await page.evaluate(() => {
+        const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+        scroller.scrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight - 10);
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      await rest(page);
+      await page.locator(".acpmux-jump-latest[data-shown]").waitFor();
+      expect(await fromEnd(page)).toBeGreaterThan(1);
       await page.close();
     },
   );
