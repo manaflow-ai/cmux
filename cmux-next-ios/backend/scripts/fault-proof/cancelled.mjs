@@ -10,20 +10,20 @@
  */
 import { readFileSync, writeFileSync } from "node:fs"
 import http2 from "node:http2"
-import { importJWK, SignJWT } from "jose"
+import { importStandInKey, standInToken } from "../../test/stand-in-stack-token.mjs"
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`)
   return i > 0 ? process.argv[i + 1] : fallback
 }
 const base = arg("base", "")
-const key = await importJWK(JSON.parse(readFileSync(arg("key", ""), "utf8")), "ES256")
+const key = await importStandInKey(JSON.parse(readFileSync(arg("key", ""), "utf8")))
 const PROJECT = "454ecd03-1db2-4050-845e-4ce5b0cd9895"
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const rounds = []
 for (let round = 0; round < 3; round++) {
   const sub = `slow1500-${crypto.randomUUID().slice(0, 8)}`
-  const tok = await new SignJWT({}).setProtectedHeader({ alg: "ES256", kid: "stack-test" }).setIssuer(`https://api.stack-auth.com/api/v1/projects/${PROJECT}`).setAudience(PROJECT).setSubject(sub).setIssuedAt().setExpirationTime("30m").sign(key)
+  const tok = await standInToken(key, sub, PROJECT)
   const headers = { authorization: `Bearer ${tok}`, "content-type": "application/json" }
   const reg = await fetch(`${base}/v1/devices`, { method: "POST", headers, body: JSON.stringify({ deviceId: crypto.randomUUID(), kind: "mac", name: "mac", teamId: sub }) })
   if (reg.status !== 200) throw new Error(`register: ${reg.status}`)
