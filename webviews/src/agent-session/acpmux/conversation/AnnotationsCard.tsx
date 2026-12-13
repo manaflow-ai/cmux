@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { useT } from "../i18n";
 import { Button } from "../../../ui/Button";
+import { focusRoute } from "../../../ui/focusRoute";
 import { Icon } from "../icons/Icon";
 import { Pencil } from "./icons";
 import { editAnnotation, removeAnnotation, useAnnotations, type Annotation } from "./annotations";
@@ -27,7 +28,7 @@ function AnnotationRow({ chat, one, index }: { chat: string; one: Annotation; in
           <textarea
             className="cv-annotation-edit"
             aria-label={t("annotations.edit")}
-            ref={(field) => field?.focus()}
+            ref={(field) => focusRoute(field, "person", "opened an annotation editor", { preventScroll: true })}
             value={draft}
             rows={2}
             onChange={(event) => setDraft(event.target.value)}

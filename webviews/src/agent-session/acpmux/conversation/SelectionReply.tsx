@@ -20,6 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from 
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { Button } from "../../../ui/Button";
+import { focusRoute } from "../../../ui/focusRoute";
 import { Quote } from "./icons";
 import { Icon } from "../icons/Icon";
 import { addAnnotation } from "./annotations";
@@ -220,7 +221,7 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
         }}
       >
         <textarea
-          ref={(field) => field?.focus()}
+          ref={(field) => focusRoute(field, "person", "opened an annotation comment field", { preventScroll: true })}
           rows={2}
           value={comment}
           placeholder={t("annotations.placeholder")}
