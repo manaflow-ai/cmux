@@ -135,7 +135,7 @@ final class PreviewCopyCache: @unchecked Sendable {
     var byteCount: Int64 {
         lock.withLock {
             let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-            return folders.reduce(0) { total, folder in
+            return folders.reduce(Int64(0)) { total, folder in
                 let size = (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("data").path))?[.size] as? NSNumber
                 return total + (size?.int64Value ?? 0)
             }
