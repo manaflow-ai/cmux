@@ -451,7 +451,6 @@ NATIVE_SCRIPT_INPUTS = (
     # reload.sh builds through run-xcodebuild-with-diagnostics.sh, which sources github-egress-direct.sh for the
     # package fetches xcodebuild resolves before it builds.
     "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh",
-    "scripts/ci/swiftpm-binary-module-guard.sh",  # sourced by run-xcodebuild-with-diagnostics.sh too
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
     # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
     "scripts/ci/job_deadline.sh",
