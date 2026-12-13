@@ -163,6 +163,13 @@ fn ensure_creates_the_page_then_places_it_and_closes_chief_tabs() {
         plan,
         json!({"step": "place", "closeTabs": [4], "docked": true, "alone": true, "respawnTerminal": false, "surface": 1, "pane": 1})
     );
+    // A fresh docked create can leave the old Chief on another screen, outside the new dock's screen.
+    let workspace = home(
+        Some(vec![json!({"id": "t4", "surface": 4, "kind": "conversation", "conversation": "c1"})]),
+        Vec::new(),
+    );
+    let plan = op("ensure_plan", &json!({"workspace": workspace, "fresh": true}));
+    assert_eq!(plan["closeTabs"], json!([4]));
     // A lone dock with only Chief tabs beside it on an older daemon: nothing closes, a terminal stays.
     let workspace = home(
         Some(vec![json!({"id": "t4", "surface": 4, "kind": "conversation", "conversation": "c1"})]),

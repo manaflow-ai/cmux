@@ -169,7 +169,9 @@ public final class HomeDock {
         if createSettling { createSettling = false; settle?.moveLanded() }
         mark("dock_tab_shown")
         // The Chief and legacy dock tabs to close, whether the page is docked, and what the move leaves (`dock.ensure_plan`).
-        let plan = dockRule("dock.ensure_plan", HomeRequest(workspace(), store: store), fallback: EnsurePlan(step: "gone"))
+        var ensureRequest = HomeRequest(workspace(), store: store)
+        ensureRequest.fresh = madeDocked
+        let plan = dockRule("dock.ensure_plan", ensureRequest, fallback: EnsurePlan(step: "gone"))
         guard plan.step == "place" else { return "page tab not shown" }
         let closeTabs = plan.closeTabs ?? [], alone = plan.alone ?? false
         if !closeTabs.isEmpty { try await connection.closeTabs(closeTabs.map(SurfaceID.init(rawValue:)), endTerminals: false) }

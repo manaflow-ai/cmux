@@ -183,7 +183,7 @@ pub enum EnsurePlan {
 }
 
 /// One connect's plan for `home` (none: the workspace is gone).
-pub fn ensure_plan(home: Option<&Workspace>, caps: Capabilities) -> EnsurePlan {
+pub fn ensure_plan(home: Option<&Workspace>, caps: Capabilities, fresh: bool) -> EnsurePlan {
     let Some(home) = home else { return EnsurePlan::Gone };
     let Some(placed) = page_tab(home) else { return EnsurePlan::CreatePage };
     let mut chiefs: Vec<u64> = Vec::new();
@@ -207,7 +207,8 @@ pub fn ensure_plan(home: Option<&Workspace>, caps: Capabilities) -> EnsurePlan {
         .iter()
         .flat_map(|pane| pane.tabs.iter())
         .any(|tab| tab.surface != placed.tab.surface && !chiefs.contains(&tab.surface));
-    let close_tabs = if !chiefs.is_empty() && (stays || !docked) { chiefs } else { Vec::new() };
+    let close_tabs =
+        if !chiefs.is_empty() && (fresh || stays || !docked) { chiefs } else { Vec::new() };
     EnsurePlan::Place {
         close_tabs,
         docked,

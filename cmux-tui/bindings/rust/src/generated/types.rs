@@ -521,8 +521,8 @@ pub enum ColumnMoveDirection {
 pub struct ColumnPin {
     pub edge: String,
     pub mode: String,
-    #[serde(default, skip_serializing_if = "Optional::is_missing")]
-    pub pinned: Optional<bool>,
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub role: Optional<String>,
 }

@@ -137,6 +137,10 @@ COMMAND_FIELD_ORDER = {
     "subscribe": ("surface", "tree_events"),
 }
 
+MODEL_FIELD_ORDER = {
+    "types/ColumnPin": ("edge", "mode", "role", "pinned"),
+}
+
 
 @dataclass(frozen=True)
 class Model:
@@ -326,6 +330,20 @@ class PythonEmitter:
             key=lambda item: (positions.get(item[0], len(positions)), fields.index(item)),
         )
 
+    def model_fields(
+        self,
+        model_path: str,
+        fields: list[tuple[str, Mapping[str, Any]]],
+    ) -> list[tuple[str, Mapping[str, Any]]]:
+        explicit = MODEL_FIELD_ORDER.get(model_path)
+        if explicit is None:
+            return self.ergonomic_fields(fields)
+        positions = {name: index for index, name in enumerate(explicit)}
+        return sorted(
+            fields,
+            key=lambda item: (positions.get(item[0], len(positions)), fields.index(item)),
+        )
+
     def models_module(self) -> str:
         lines = [
             HEADER,
@@ -399,7 +417,7 @@ class PythonEmitter:
             order = (
                 (lambda value: self.command_fields(command, value))
                 if command is not None
-                else self.ergonomic_fields
+                else lambda value: self.model_fields(model.path, value)
             )
             required = order(
                 [item for item in fields if item[1]["presence"] == "required"]

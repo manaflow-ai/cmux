@@ -41,7 +41,7 @@ public final class ColumnPin implements WireValue {
         builder.mode(Wire.string(rawMode, "ColumnPin.mode"));
         Object rawPinned = Wire.optional(object, "pinned");
         if (!Wire.isMissing(rawPinned)) {
-            builder.pinned(rawPinned == null ? null : Wire.bool(rawPinned, "ColumnPin.pinned"));
+            builder.pinned(Wire.bool(rawPinned, "ColumnPin.pinned"));
         }
         Object rawRole = Wire.optional(object, "role");
         if (!Wire.isMissing(rawRole)) {
@@ -91,7 +91,7 @@ public final class ColumnPin implements WireValue {
             return this;
         }
         public Builder pinned(Boolean value) {
-            this.pinned = Field.ofNullable(value);
+            this.pinned = Field.of(value);
             return this;
         }
         public Builder role(String value) {

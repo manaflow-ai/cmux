@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "2e7cb4d8f995c4c87b3aa136449bffd14264b82b1ff34c915e98377f45d7c18c";
+inline constexpr std::string_view kProtocolIrSha256 = "a8a4391cae7ccffcea54203c0d3e782ae116e3d30cb6da933583428323b8dd37";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -2230,7 +2230,7 @@ enum class ColumnMoveDirection {
 struct ColumnPin {
     std::string edge{};
     std::string mode{};
-    Field<bool> pinned{};
+    std::optional<bool> pinned{};
     Field<std::string> role{};
     friend bool operator==(const ColumnPin&, const ColumnPin&) = default;
 };

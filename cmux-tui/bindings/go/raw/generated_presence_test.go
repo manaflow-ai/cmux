@@ -1168,24 +1168,20 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"mode\":\"value\"}"), &missing); err != nil {
 			t.Fatal(err)
 		}
-		if !missing.Pinned.IsAbsent() {
+		if missing.Pinned != nil {
 			t.Fatal("Pinned did not preserve absence")
 		}
 		assertGeneratedFieldJSON(t, missing, "pinned", false, "")
 		var nullValue ColumnPin
-		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"mode\":\"value\",\"pinned\":null}"), &nullValue); err != nil {
-			t.Fatal(err)
+		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"mode\":\"value\",\"pinned\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field pinned accepted null")
 		}
-		if !nullValue.Pinned.IsNull() {
-			t.Fatal("Pinned did not preserve null")
-		}
-		assertGeneratedFieldJSON(t, nullValue, "pinned", true, "null")
 		var presentValue ColumnPin
 		if err := json.Unmarshal([]byte("{\"edge\":\"value\",\"mode\":\"value\",\"pinned\":true}"), &presentValue); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := presentValue.Pinned.Get(); !ok {
-			t.Fatal("Pinned did not preserve a value")
+		if presentValue.Pinned == nil {
+			t.Fatal("Pinned lost its value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "pinned", true, "true")
 	})
@@ -71908,9 +71904,9 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 
 const (
 	generatedFieldShapeCount               = 2031
-	generatedOptionalNullableFieldCount    = 1407
+	generatedOptionalNullableFieldCount    = 1406
 	generatedRequiredNullableFieldCount    = 181
-	generatedOptionalNonnullableFieldCount = 443
+	generatedOptionalNonnullableFieldCount = 444
 	generatedRequiredFieldCount            = 1685
 	generatedRequiredNonnullableFieldCount = 1504
 	generatedConstrainedFieldCount         = 149

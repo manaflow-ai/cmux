@@ -393,7 +393,7 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "ensure_plan" => {
             let req: HomeReq = ops::parse(request)?;
-            ops::reply(&home_dock::ensure_plan(req.workspace.as_ref(), req.capabilities))
+            ops::reply(&home_dock::ensure_plan(req.workspace.as_ref(), req.capabilities, req.fresh))
         }
         "pin_plan" => {
             let req: HomeReq = ops::parse(request)?;
