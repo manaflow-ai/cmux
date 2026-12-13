@@ -27,7 +27,8 @@ import cmux_tui_select_targets as sel  # noqa: E402
 # plan-build's expressions, as linux_runners() reproduces them. Edit one, edit the other and this.
 LINUX_RUNNER_EXPR = (
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
-    "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}"
+    "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
+    "github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}"
 )
 LINUX_FAT_RUNNER_BEFORE = (
     "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
@@ -44,6 +45,14 @@ LINUX_FAT_RUNNER_EXPR = (
     "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner"
     " || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64'"
     " || fromJSON(vars.RUNNER_POOLS).linux_32 || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}"
+)
+# #79603 (2026-12-11): the Linux overflow switch spills the fat leg off nightly-next too (owned first; the switch on
+# means owned is full). The NIGHTLY feed (nightly-next) keeps the owned labels. cmux-infra#4315 carried this half.
+LINUX_FAT_RUNNER_SPILL = (
+    "${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || "
+    "inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && "
+    "(inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || "
+    "github.ref != 'refs/heads/nightly-next' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-owned-build-x64') || '' }}"
 )
 INPUT_ENV = {
     "target_set": "TARGET_SET", "package_npm": "PACKAGE_NPM", "package_pypi": "PACKAGE_PYPI",
@@ -78,7 +87,7 @@ class SelectTargets(unittest.TestCase):
         text = BUILD.read_text()
         self.assertIn(f"          LINUX_RUNNER: {LINUX_RUNNER_EXPR}\n", text)
         self.assertTrue(any(f"          LINUX_FAT_RUNNER: {expr}\n" in text
-                            for expr in (LINUX_FAT_RUNNER_EXPR, LINUX_FAT_RUNNER_BEFORE)), "LINUX_FAT_RUNNER changed")
+                            for expr in (LINUX_FAT_RUNNER_EXPR, LINUX_FAT_RUNNER_BEFORE, LINUX_FAT_RUNNER_SPILL)), "LINUX_FAT_RUNNER changed")
         for owner in ("manaflow-ai", "someone"):
             for event, fork in (("push", "false"), ("pull_request", "false"), ("pull_request", "true")):
                 for ref in ("refs/heads/feat-cmux-next", "refs/heads/other"):
@@ -90,6 +99,13 @@ class SelectTargets(unittest.TestCase):
                             got = sel.linux_runners(dict(REPO_OWNER=owner, EVENT_NAME=event, FORK_PR=fork, GIT_REF=ref, NIGHTLY_RUNNER=nightly, LTO=lto,
                                                          LINUX_FAT_RUNNER_LABEL=label))
                             self.assertEqual(got, (linux, fat), (owner, event, fork, ref, nightly, lto, label))
+
+    def test_the_linux_switch_spills_both_legs_off_nightly_next(self):
+        # #79603: with the overflow switch on, both legs take its 16 vCPU label; the NIGHTLY feed keeps owned labels.
+        on = dict(REPO_OWNER="manaflow-ai", EVENT_NAME="push", FORK_PR="false", NIGHTLY_RUNNER="true", LTO="fat",
+                  CI_OVERFLOW_LINUX="overflow-4vcpu", CI_OVERFLOW_LINUX_L="overflow-16vcpu")
+        self.assertEqual(sel.linux_runners({**on, "GIT_REF": "refs/heads/feat-cmux-next"}), ("overflow-16vcpu", "overflow-16vcpu"))
+        self.assertEqual(sel.linux_runners({**on, "GIT_REF": "refs/heads/nightly-next"}), ("cmux-linux", "cmux-owned-build-x64"))
 
     def test_the_channel_legs_take_the_owned_build_slot(self):
         # #71130: the tree legs take cmux-owned-build-x64 (a 24G+ slot on our own boxes), not the build JIT VMs.

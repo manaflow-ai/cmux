@@ -1921,7 +1921,9 @@ test "$daemon_pid" = fixture
       writeFileSync(held, '{"crossSessionInbound":"hold"}');
       const hooks = path.join(root, "hooks/settings.json");
       mkdirSync(path.dirname(hooks));
-      writeFileSync(hooks, '{"hooks":{"Stop":[]}}', { mode: 0o644 });
+      writeFileSync(hooks, '{"hooks":{"Stop":[]}}');
+      // writeFileSync's mode goes through the umask (a 027 runner made it 0o640); the mode the seed must keep is set here.
+      chmodSync(hooks, 0o644);
       const fresh = path.join(root, "fresh/.claude/settings.json");
       const result = await runChild("python3", ["-I", path.join(templateDir, "claude-onboarding.py"), "--settings-default", refused, held, hooks, fresh], { timeout: 10_000 });
       expect(result.status).toBe(0);
