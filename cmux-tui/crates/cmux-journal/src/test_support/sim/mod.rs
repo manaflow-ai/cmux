@@ -124,6 +124,7 @@ struct Fs {
     fail_all_syncs: Option<io::ErrorKind>,
     /// Every file append fails with this error, writing nothing, until cleared (a full disk).
     fail_all_appends: Option<io::ErrorKind>,
+    file_size_limit: Option<usize>,
     /// Once an injected failure happened, the operation this many after it crashes.
     crash_after_failure: Option<u64>,
     /// Each read evicts the dropped pages it read (`SimStorage::evict_dropped_pages_after_read`).
@@ -156,6 +157,7 @@ impl Fs {
             fail_sync: None,
             fail_all_syncs: None,
             fail_all_appends: None,
+            file_size_limit: None,
             crash_after_failure: None,
             evict_after_read: false,
             sync_hold: None,
@@ -308,6 +310,12 @@ impl SimStorage {
     /// None: a full disk (`StorageFull`), whose writer retries without end.
     pub fn fail_all_appends(&self, kind: Option<io::ErrorKind>) {
         lock(&self.fs).fail_all_appends = kind;
+    }
+
+    /// From now on an append that would take a file past `limit` bytes fails whole with
+    /// `FileTooLarge` (`EFBIG`), as under `RLIMIT_FSIZE`; None: no limit.
+    pub fn limit_file_size(&self, limit: Option<usize>) {
+        lock(&self.fs).file_size_limit = limit;
     }
 
     /// Once the next injected failure happened, the `n`-th operation after it (1 = the next one)
@@ -645,6 +653,13 @@ impl StorageFile for SimHandle {
         if let (Step::Run, Some(kind)) = (&step, fs.fail_all_appends) {
             fs.note_failure();
             return Err(failed(kind));
+        }
+        if let (Step::Run, Some(limit)) = (&step, fs.file_size_limit) {
+            let len = fs.machine.file(self.inode)?.data.len();
+            if len.saturating_add(bytes.len()) > limit {
+                fs.note_failure();
+                return Err(failed(io::ErrorKind::FileTooLarge));
+            }
         }
         let written = match step {
             Step::Run => bytes,
