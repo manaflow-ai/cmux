@@ -761,10 +761,10 @@ function useRelayProps(props: Props): Props {
 /// The composer redraws only when a prop changes: handlers keep identity across pane renders
 /// (stableHandlers.ts) and the snapshot keeps identity while nothing shown changed
 /// (composer/composerView.ts). A relayed one (`relay`) is the same composer.
-/// Function props called only at send, never while drawing, are held like `on*` handlers. The pane
+/// Function props called only on send or queue restore, never while drawing, are held like `on*` handlers. The pane
 /// passes `holdsSend` inline, so every streamed tool-output chunk redrew the composer in the frames
 /// a typed key waits on.
-const CALL_TIME_PROPS = ["holdsSend"] as const;
+const CALL_TIME_PROPS = ["holdsSend", "readLocalQueueDraft"] as const;
 
 export function Composer(props: Props) {
   const stable = useStableHandlers(useRelayProps(props), CALL_TIME_PROPS);
