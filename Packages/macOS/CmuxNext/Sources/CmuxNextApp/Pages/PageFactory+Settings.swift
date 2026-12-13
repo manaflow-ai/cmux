@@ -7,11 +7,11 @@ extension PageFactory {
     @concurrent private static func decodeJSON<Value: Decodable & Sendable>(_ type: Value.Type, from data: Data) async throws -> Value {
         try JSONDecoder().decode(type, from: data)
     }
-    @concurrent private static func json<Value: Encodable & Sendable>(_ value: Value) async throws -> JSONValue {
-        try JSONValue.parse(JSONEncoder().encode(value))
+    @concurrent private static func json<Value: Encodable & Sendable>(_ value: Value) async throws -> CmuxNextSettings.JSONValue {
+        try CmuxNextSettings.JSONValue.parse(JSONEncoder().encode(value))
     }
-    private nonisolated static func synchronousJSON<Value: Encodable>(_ value: Value) -> JSONValue {
-        (try? JSONValue.parse(JSONEncoder().encode(value))) ?? .null
+    private nonisolated static func synchronousJSON<Value: Encodable>(_ value: Value) -> CmuxNextSettings.JSONValue {
+        (try? CmuxNextSettings.JSONValue.parse(JSONEncoder().encode(value))) ?? .null
     }
 
     func makeSettingsPageParts() -> (SettingsPageProvider, AppPageNativeProvider, [PageRoute], SettingsBackdropThumbnails)? {
@@ -124,7 +124,7 @@ extension PageFactory {
             .array(SettingsSchema.actions(in: section).compactMap { id in
                 guard let descriptor = registry.descriptor(for: id), registry.settingOffReason(id) == nil else { return nil }
                 return ["id": .string(id.rawValue), "title": .string(descriptor.title), "enabled": .bool(registry.isAvailable(id)),
-                        "hint": descriptor.hint.map(JSONValue.string) ?? .null]
+                        "hint": descriptor.hint.map(CmuxNextSettings.JSONValue.string) ?? .null]
             })
         }
         provider.pickFolders = { [weak services] in
