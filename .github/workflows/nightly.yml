@@ -9261,7 +9261,9 @@ jobs:
     timeout-minutes: 55
     # The cmux-bot App key stays behind the routing environment, as this file's other routing jobs keep it
     # (tests/test_supplychain_security.py).
-    environment: *routing-agent-environment
+    environment:
+      name: *routing-agent-environment
+      deployment: false
     permissions:
       contents: read
       issues: write
