@@ -1842,7 +1842,8 @@ class WorkflowPresenceRegression(unittest.TestCase):
     """Repositories without the aggregate workflow use all exact-head verdicts."""
 
     def run_case(self, *, workflow=False, probe_status=404, checks=None, statuses=None, app_workflow=False, files=None, workflow_body=None,
-                 raw_content=None, app_workflow_body=None, graphql_workflows=None, extra_args=()):
+                 raw_content=None, app_workflow_body=None, graphql_workflows=None, extra_args=(), labels=(),
+                 statuses_after_label=None):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             marker = directory / "merged"
@@ -1851,7 +1852,8 @@ class WorkflowPresenceRegression(unittest.TestCase):
                        "checks": checks if checks is not None else [{"id": 1, "name": "tests", "status": "completed", "conclusion": "success"}],
                        "statuses": statuses or [], "app_workflow": app_workflow, "files": files or [],
                        "workflow_body": workflow_body, "raw_content": raw_content, "app_workflow_body": app_workflow_body,
-                       "graphql_workflows": graphql_workflows or {}}
+                       "graphql_workflows": graphql_workflows or {}, "labels": list(labels),
+                       "statuses_after_label": statuses_after_label}
             fixture = directory / "fixture.json"
             fixture.write_text(__import__("json").dumps(payload))
             gh = directory / "gh"
@@ -1862,7 +1864,8 @@ class WorkflowPresenceRegression(unittest.TestCase):
                 a = sys.argv[1:]
                 with open(os.environ['QUERIES'], 'a') as f: f.write(' '.join(a) + '\n')
                 if a[:2] == ['pr', 'view']:
-                    print(json.dumps({'headRefOid': x['head'], 'baseRefName': 'main', 'state': 'OPEN'}))
+                    print(json.dumps({'headRefOid': x['head'], 'baseRefName': 'main', 'state': 'OPEN',
+                                      'labels': [{'name': n} for n in x['labels']]}))
                 elif a[:2] == ['pr', 'comment']:
                     pass
                 elif a[:2] == ['pr', 'merge']:
@@ -1891,16 +1894,63 @@ class WorkflowPresenceRegression(unittest.TestCase):
                 elif a[0] == 'api' and any('/check-runs' in arg for arg in a):
                     print(json.dumps([{'check_runs': x['checks']}]))
                 elif a[0] == 'api' and any('/statuses' in arg for arg in a):
-                    print(json.dumps([x['statuses']]))
+                    labeled = Path(os.environ['MERGE_MARKER'] + '.labeled').exists()
+                    after = x['statuses_after_label']
+                    print(json.dumps([after if labeled and after is not None else x['statuses']]))
+                elif a[0] == 'api' and any('/issues/' in arg and '/labels' in arg for arg in a):
+                    if 'POST' in a: Path(os.environ['MERGE_MARKER'] + '.labeled').touch()
                 elif a[0] == 'api' and any('/files' in arg for arg in a):
                     if '.[].filename' in a: print('\n'.join(x['files']))
                 else:
                     sys.exit(2)
                 """))
             gh.chmod(0o755)
+            # The full gate's one event-driven wait: logged, never the host's real cmux-gh.
+            waiter = directory / "waiter"
+            waiter.write_text("#!/bin/sh\nprintf 'waiter %s\\n' \"$*\" >> \"$QUERIES\"\n")
+            waiter.chmod(0o755)
             result = subprocess.run([str(ROOT / 'scripts/gh-merge-green'), 'manaflow-ai/cmuxterm-hq#1254', *extra_args, '--squash'],
-                env={**os.environ, 'PATH': str(directory) + os.pathsep + os.environ['PATH'], 'FIXTURE': str(fixture), 'MERGE_MARKER': str(marker), 'QUERIES': str(queries), 'GH_MERGE_GREEN_NO_AUTO_UPDATE': '1'}, capture_output=True, text=True)
+                env={**os.environ, 'PATH': str(directory) + os.pathsep + os.environ['PATH'], 'FIXTURE': str(fixture), 'MERGE_MARKER': str(marker), 'QUERIES': str(queries), 'GH_MERGE_GREEN_NO_AUTO_UPDATE': '1',
+                     'GH_MERGE_GREEN_WAITER': str(waiter)}, capture_output=True, text=True)
             return result, marker.exists(), queries.read_text()
+
+    LAND_TIER_SAID = "Cheap tier: the full tier runs when ready-to-land (land asks), land-ci or full-ci is added"
+
+    def test_a_label_gated_land_tier_is_started_by_the_merge_ask_and_then_merges(self):
+        """LandTierOnAskRegression. cmuxterm-hq#56016 (2026-12-13): SHIP receipt, every check green, hq/land-tier
+        pending from 01:59Z with "Cheap tier: ... runs when ready-to-land (land asks), land-ci or full-ci is added".
+        With the land queue retired (Leo, 2026-12-11: "do not ever queue."), nothing added the label, so the merge
+        waited on a status no wait could end. The merge is the ask: it adds land-ci (hq's tier label), waits, merges."""
+        pending = [{"id": 1, "context": "hq/land-tier", "state": "pending", "description": self.LAND_TIER_SAID}]
+        green = [{"id": 2, "context": "hq/land-tier", "state": "success", "description": "The full tier runs on this head"}]
+        result, merged, queries = self.run_case(statuses=pending, statuses_after_label=green)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(merged, result.stderr)
+        self.assertIn("repos/manaflow-ai/cmuxterm-hq/issues/1254/labels", queries)
+        self.assertIn("labels[]=land-ci", queries)
+        self.assertIn("started the land tier: added land-ci", result.stderr)
+        self.assertIn("waiter wait pr manaflow-ai/cmuxterm-hq#1254 --until landable --sha " + HEAD, queries)
+
+    def test_a_land_tier_label_already_on_is_pulsed_for_a_fresh_labeled_event(self):
+        pending = [{"id": 1, "context": "hq/land-tier", "state": "pending", "description": self.LAND_TIER_SAID}]
+        result, merged, queries = self.run_case(statuses=pending, labels=("land-ci",), extra_args=("--wait", "1"))
+        self.assertFalse(merged)
+        delete = queries.index("-X DELETE repos/manaflow-ai/cmuxterm-hq/issues/1254/labels/land-ci")
+        self.assertLess(delete, queries.index("-X POST repos/manaflow-ai/cmuxterm-hq/issues/1254/labels"))
+
+    def test_an_ordinary_pending_status_adds_no_label(self):
+        pending = [{"id": 1, "context": "hq/fleet-verdict", "state": "pending", "description": "judging fleet-reconcilers-tests on the fleet"}]
+        result, merged, queries = self.run_case(statuses=pending)
+        self.assertFalse(merged)
+        self.assertNotIn("/labels", queries)
+        self.assertNotIn("started the land tier", result.stderr)
+
+    def test_dry_run_names_the_label_and_adds_none(self):
+        pending = [{"id": 1, "context": "hq/land-tier", "state": "pending", "description": self.LAND_TIER_SAID}]
+        result, merged, queries = self.run_case(statuses=pending, extra_args=("--dry-run",))
+        self.assertFalse(merged)
+        self.assertNotIn("/labels", queries)
+        self.assertIn("'hq/land-tier' waits for land-ci", result.stderr)
 
     def test_no_ci_workflow_merges_all_green_checks(self):
         result, merged, queries = self.run_case()
