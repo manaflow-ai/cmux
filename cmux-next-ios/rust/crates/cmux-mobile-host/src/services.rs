@@ -733,7 +733,8 @@ async fn chief(
     // A page of messages or a chunk of a photo as base64 reads as a compressed envelope when the
     // phone asks (`link_deflate.rs`), as the workspace list's pages do. Never one stream: a
     // Chief channel's lines are large and unlike.
-    let framing = if crate::link_deflate::asked(args) { DaemonFraming::Envelopes } else { DaemonFraming::Text };
+    let framing =
+        if crate::link_deflate::asked(args) { DaemonFraming::Envelopes } else { DaemonFraming::Text };
     splice(&owner.path, "chief", LinePolicy::Chief(policy, lane), None, sender, receiver, None, framing, None)
         .await
 }
