@@ -82,14 +82,16 @@ impl Peer {
                         delay = delay.max(least);
                     }
                     if host_key_refusals > 0 {
-                        // A host that refuses our host key answers: it is never parked hourly,
-                        // and its wait stays under its own cap (2026-11-26, a link held down 2 h).
                         let least = Backoff::host_key_refused(
                             host_key_refusals,
                             crate::peer_link::jitter(),
                         );
-                        delay = delay.min(Backoff::CAP).max(least);
-                        l.next_retry_at = None;
+                        // A refused host key is a machine that answered ssh, not one that is
+                        // gone: it keeps its own bounded backoff past `COLD_AFTER_MS` instead
+                        // of the hourly park, which held such a link down about 2 h with ssh
+                        // working again (`a_refused_host_key_is_redialed_within_minutes_not_hours`).
+                        delay =
+                            if l.next_retry_at.take().is_some() { least } else { delay.max(least) };
                     }
                     // Reported only (`nextRetryAt`): the wait below keeps its own delay.
                     let waits = if redial_now { Duration::ZERO } else { delay };

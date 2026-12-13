@@ -1,18 +1,18 @@
 //! A peer's reconnect loop (`Peer::run`) through a long outage, in ticked time: every dial fails
 //! at once (`peer::test_dial`), tokio's clock is paused, the wall clock follows it, and jitter is
-//! seeded. Hours of backoff, the hourly park after 30 minutes down
+//! seeded. Hours of backoff, the hourly park of a peer down `COLD_AFTER_MS`
 //! (`peer_link::Link::retry_delay`) and a laptop sleep in the middle of a wait run in
 //! milliseconds, and the same seed gives the same schedule.
 
 use crate::peer::{Peer, test_dial};
-use crate::peer_link::{Backoff, COLD_AFTER_MS, SleepWatch, test_jitter};
+use crate::peer_link::{Backoff, SleepWatch, test_jitter};
 use crate::store::test_clock;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-/// How long a link is down before its retries park hourly (`peer_link::COLD_AFTER_MS`).
-const COLD: Duration = Duration::from_millis(COLD_AFTER_MS);
+/// How long a peer is down before its retries park hourly (#74142).
+const COLD: Duration = Duration::from_millis(crate::peer_link::COLD_AFTER_MS);
 const PARK: Duration = Duration::from_secs(3_600);
 const PARK_JITTER: Duration = Duration::from_secs(60);
 /// Tokio's timer wheel rounds a deadline up to the next millisecond.
@@ -48,10 +48,10 @@ async fn ladder(seed: u64, outage: Duration) -> Vec<(Duration, Duration)> {
 }
 
 /// Two and a half hours down: the doubling ladder from 500 ms to the 60 s cap, each step in its
-/// upper half, then one attempt an hour (plus up to a minute) once [`COLD`] has passed, the same
+/// upper half, then one attempt an hour (plus up to a minute) once `COLD` has passed, the same
 /// draws for the same seed, and all of it in well under a second of wall time.
 #[tokio::test(start_paused = true)]
-async fn a_cold_outage_runs_the_whole_reconnect_ladder_in_milliseconds() {
+async fn a_day_down_runs_the_whole_reconnect_ladder_in_milliseconds() {
     let outage = COLD + Duration::from_secs(2 * 60 * 60);
     let wall = std::time::Instant::now();
     let gaps = ladder(7, outage).await;
@@ -68,17 +68,18 @@ async fn a_cold_outage_runs_the_whole_reconnect_ladder_in_milliseconds() {
         } else if down_for > COLD + Duration::from_secs(1) {
             assert!(
                 gap + TICK >= PARK && gap <= PARK + PARK_JITTER + TICK,
-                "gap {i}, {down_for:?} down, is {gap:?}: a cold link retries hourly"
+                "gap {i}, {down_for:?} down, is {gap:?}: a cold peer retries hourly"
             );
             parked += 1;
         }
     }
     let laddered = gaps.iter().filter(|(_, down)| *down < COLD).count();
-    // At the cap a gap is 30 to 60 s, so 30 minutes hold 30 to 60 of them, after the ramp's 8.
-    assert!((30..=68).contains(&laddered), "{laddered} attempts before the link went cold");
+    // At the cap a gap is 30 to 60 s, so 30 minutes hold 30 to 60 of them, plus at most the
+    // 7 steps of the ladder below the cap (500 ms to 32 s, under 64 s together).
+    assert!((30..=67).contains(&laddered), "{laddered} attempts before the peer went cold");
     assert!((1..=2).contains(&parked), "{parked} parked attempts in the 2 h after it went cold");
     // The gaps are ticked time and replay exactly: the followed wall clock is ticked time too
-    // (`test_clock::followed_now_ms`), so the park is reached on the same attempt in each run,
+    // (`test_clock::followed_now_ms`), so `COLD` is reached on the same attempt in each run,
     // however long the run takes on a loaded host.
     let schedule = |gaps: &[(Duration, Duration)]| gaps.iter().map(|g| g.0).collect::<Vec<_>>();
     let replay = ladder(7, outage).await;

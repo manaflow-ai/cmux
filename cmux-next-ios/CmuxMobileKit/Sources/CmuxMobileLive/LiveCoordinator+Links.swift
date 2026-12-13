@@ -417,7 +417,10 @@ extension LiveCoordinator {
         // This link binds its own channel: a recovery left from the last one stops.
         session.agentsKeeper.stop()
         do {
-            let channel = try await link.openChannel(service: "acpmux", args: AcpmuxConnection.channelArgs)
+            // With lane routing on, the open chats get a connection of their own on the chat lane.
+            let channel = LaneRouting.isOn
+                ? try await link.openChatsChannel(args: AcpmuxConnection.channelArgs)
+                : try await link.openChannel(service: "acpmux", args: AcpmuxConnection.channelArgs)
             // The link closed while the channel opened: nothing more on it.
             guard session.currentLink === link else {
                 await channel.close(code: "eof", reason: "link replaced")
@@ -1253,7 +1256,7 @@ extension LiveCoordinator {
             // The terminal's output as one deflate stream, from a Mac that sends it (`DeflateStream`).
             let asks = DevSwitch.terminalDeflateStream.current() != "off"
             let args = DeflateStream.args(macCapabilities: asks ? await self?.store.macCapabilities[macID] : nil)
-            let channel = try await link.openChannel(service: "daemon", args: args)
+            let channel = try await TerminalOutputLane.open(on: link, args: args)
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
         }, openInput: { [weak self] in
             // Keystrokes ride the link's input lane (PROTOCOL.md "Lanes"), another stream that
@@ -1266,6 +1269,12 @@ extension LiveCoordinator {
         terminal.macName = owner.name
         // Its channel died or went silent: the link is checked at once too.
         terminal.onLinkSuspect = { [weak self] in self?.sessions[macID]?.link.suspect() }
+        // A ping its channel did not answer: the link's own ping says whether the channel is
+        // stuck or the link is silent or full (TerminalLinkCheck).
+        terminal.linkCheck = TerminalLinkCheck { [weak self] in
+            guard let link = await MainActor.run(body: { self?.sessions[macID]?.link.link }) else { return false }
+            return (try? await link.ping()) != nil
+        }
         owner.terminals.removeAll { $0.session == nil }
         owner.terminals.append(MacSession.WeakTerminal(session: terminal))
         // The tab dials its Mac now (a closed link opens, a cached "offline" is tried),
@@ -1490,8 +1499,18 @@ extension LiveCoordinator {
             useChiefCloudCopy(macName: owner.name)
         }
         do {
-            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
-            let client = DaemonClient(channel: channel)
+            // Chief's conversation and its photo bytes never share a channel (Aziz, 2026-12-11: "the
+            // actual heavy media payloads should never be in the same channel as the main input"):
+            // the conversation's lines (pages, events, sends) go over this one, and photo, video and
+            // file bytes over a second, opened when first needed. Neither is on the link's input
+            // lane, which is the keys': a 56 KB page there held a key typed during it (worst echo
+            // on a relay 362 ms, 966 ms with the page on the lane). When the link has ranked
+            // streams (cmux#80088) the first is the open chat's and the second the media's.
+            // `devswitch.chief.media` = "off": one channel, as before.
+            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
+            let client = ChiefDaemonBackend.client(on: channel)
+            let bytesChannel = UserDefaults.standard.string(forKey: "devswitch.chief.media") == "off"
+                ? nil : ChiefDaemonBackend.bytesChannel(on: link)
             let probe = try await client.request("conversation-list", params: [:])
             let object = try? JSONSerialization.jsonObject(with: probe) as? [String: Any]
             if object?["ok"] as? Bool == false {
@@ -1522,7 +1541,8 @@ extension LiveCoordinator {
             session.status = nil
             // Answers to Chief's questions sign with this phone's approval key.
             session.answerSigner = { [weak self] in self?.chiefAnswerSigner() }
-            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation))
+            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation, bytesChannel: bytesChannel,
+                                           shown: .on(link)))
             chiefLive = true
             chiefStatus = nil
         } catch {

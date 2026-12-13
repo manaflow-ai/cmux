@@ -111,6 +111,7 @@ fn a_peer_never_reached_is_offline_and_a_saved_one_is_reconnecting() {
 fn retry_parking_survives_cache_seed_and_ends_at_a_successful_handshake() {
     let mut link = Link::default();
     let mut backoff = Backoff::default();
+    // Retries park once a link is down `COLD_AFTER_MS` (#74142), not a day.
     let day = COLD_AFTER_MS;
     link.seed(Some(1_000));
     assert!(link.retry_delay(&mut backoff, 1_000 + day, 0.0) <= Backoff::CAP);
@@ -125,33 +126,6 @@ fn retry_parking_survives_cache_seed_and_ends_at_a_successful_handshake() {
     link.ready(day + 3_001);
     link.down(day + 3_002, STABLE);
     assert!(link.retry_delay(&mut backoff, day + 3_002, 0.0) <= Backoff::CAP);
-}
-
-/// A wake from sleep starts the ladder over (`BackoffWait::Woke`), and the hour asleep does not
-/// count toward the hourly park: the quick redials after the wake run, and the park comes
-/// [`COLD_AFTER_MS`] after the wake. A list still counts the whole outage, and a handshake
-/// forgets the wake.
-#[test]
-fn a_wake_starts_the_count_to_the_hourly_park_over() {
-    let mut link = Link::default();
-    let mut backoff = Backoff::default();
-    link.down(0, STABLE);
-    let wake = (10 + 60) * 60_000;
-    assert_eq!(link.retry_delay(&mut backoff, wake, 0.0), Duration::from_secs(3_600));
-    link.woke(wake);
-    assert!(link.retry_delay(&mut backoff, wake + 1, 0.0) <= Backoff::CAP);
-    assert!(link.retry_delay(&mut backoff, wake + COLD_AFTER_MS - 1, 0.0) <= Backoff::CAP);
-    let parked = link.retry_delay(&mut backoff, wake + COLD_AFTER_MS, 0.0);
-    assert_eq!(parked, Duration::from_secs(3_600));
-    assert!(link.cold(wake + 1), "the outage still began before the sleep");
-    link.opened(wake + 2);
-    link.ready(wake + 3);
-    link.down(wake + 4, STABLE);
-    let later = wake + 4 + COLD_AFTER_MS;
-    assert_eq!(link.retry_delay(&mut backoff, later, 0.0), Duration::from_secs(3_600));
-    let mut fresh = Link::default();
-    fresh.woke(1);
-    assert_eq!(fresh, Link::default(), "a link that is not down has no wake to count from");
 }
 
 #[test]
@@ -172,6 +146,38 @@ fn parked_schedule_retains_only_the_remaining_wait_and_recovery_clears_it() {
     link.ready(now + 2_001);
     assert_eq!(link.next_retry_at, None);
     assert_eq!(link.parked_retry_wait(now + 2_001), None);
+}
+
+/// A computer that slept through an outage starts its retry clock over at the wake: the hour
+/// asleep is not an hour of a machine that is gone, so the next attempts are the quick ladder,
+/// not the cold park. The outage itself (`down_since`, what a list shows) is kept.
+#[test]
+fn a_wake_starts_the_retry_clock_over_and_keeps_the_outage() {
+    let mut link = Link::default();
+    let mut backoff = Backoff::default();
+    link.down(0, STABLE);
+    let woke = 70 * 60 * 1_000;
+    assert_eq!(link.retry_delay(&mut backoff, woke, 0.0), Duration::from_secs(3_600));
+    link.woke(woke);
+    assert_eq!(link.down_since, Some(0), "the outage is kept");
+    assert!(link.cold(woke), "still cold for its rows");
+    let mut fresh = Backoff::default();
+    assert_eq!(link.retry_delay(&mut fresh, woke + 1, 0.0), Backoff::BASE / 2);
+    assert!(link.retry_delay(&mut fresh, woke + COLD_AFTER_MS - 1, 0.0) <= Backoff::CAP);
+    assert_eq!(
+        link.retry_delay(&mut fresh, woke + COLD_AFTER_MS, 0.0),
+        Duration::from_secs(3_600),
+        "down a whole cold span awake: parked again"
+    );
+    link.opened(woke + COLD_AFTER_MS + 1);
+    link.ready(woke + COLD_AFTER_MS + 2);
+    link.down(woke + COLD_AFTER_MS + 3, STABLE);
+    let later = woke + 2 * COLD_AFTER_MS + 3;
+    assert_eq!(
+        link.retry_delay(&mut fresh, later, 0.0),
+        Duration::from_secs(3_600),
+        "a handshake ends the wake's restart: the next outage counts from its own start"
+    );
 }
 
 #[test]

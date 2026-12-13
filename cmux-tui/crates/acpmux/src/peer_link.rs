@@ -828,6 +828,9 @@ pub struct Link {
     pub last_seen: Option<u64>,
     /// When the link last went down, while it is down.
     pub down_since: Option<u64>,
+    /// When this computer last woke from a sleep while the link was down (`Link::woke`): the
+    /// retry clock counts from here, the outage still from `down_since`.
+    woke_at: Option<u64>,
     /// A parked peer's next automatic attempt, preserved across daemon updates.
     pub next_retry_at: Option<u64>,
     /// The next automatic attempt of a link that is down, parked or not (`nextRetryAt` on the
@@ -840,9 +843,6 @@ pub struct Link {
     ready_at: Option<u64>,
     /// When the WebSocket last opened, while it is open.
     opened_at: Option<u64>,
-    /// When a wake from sleep last started the ladder over while the link was down
-    /// (`Link::woke`): the count to [`COLD_AFTER_MS`] runs from here.
-    woke_at: Option<u64>,
 }
 
 impl Link {
@@ -906,15 +906,25 @@ impl Link {
 
     /// [`COLD_AFTER_MS`] without a successful handshake parks automatic retries hourly. The
     /// first attempt still runs immediately; an explicit reconnect replaces the instance and
-    /// also runs immediately, as does a use (`peer_demand.rs`) or a network change. A wake from
-    /// sleep (`Link::woke`) starts the count over: the time asleep was no retrying.
+    /// also runs immediately, as does a use (`peer_demand.rs`) or a network change.
     pub fn retry_delay(&self, backoff: &mut Backoff, now: u64, jitter: f64) -> Duration {
-        let since = self.down_since.map(|at| self.woke_at.map_or(at, |woke| woke.max(at)));
-        if since.is_some_and(|at| now.saturating_sub(at) >= COLD_AFTER_MS) {
+        let retrying_since = self.down_since.map(|at| at.max(self.woke_at.unwrap_or(0)));
+        if retrying_since.is_some_and(|at| now.saturating_sub(at) >= COLD_AFTER_MS) {
             // Small positive jitter keeps many retired hosts from retrying in lockstep.
             Duration::from_secs(3_600) + Duration::from_secs(60).mul_f64(jitter.clamp(0.0, 1.0))
         } else {
             backoff.next(jitter)
+        }
+    }
+
+    /// This computer woke from a sleep while the link was down: the hour asleep is not an hour
+    /// of a machine that is gone, and the network that failed before the sleep may take a moment
+    /// to come back, so automatic retries count from now toward [`COLD_AFTER_MS`] and run the
+    /// quick ladder again (`BackoffWait::Woke`). The outage, what a list shows and the cold
+    /// sweep of its rows (`Link::cold`) still count from `down_since`.
+    pub fn woke(&mut self, now: u64) {
+        if self.down_since.is_some() {
+            self.woke_at = Some(now);
         }
     }
 
@@ -952,14 +962,6 @@ impl Link {
             // A wall-clock correction must not strand a peer beyond one retry interval.
             Duration::from_millis(at - now).min(Duration::from_secs(3_660))
         })
-    }
-
-    /// The computer woke from sleep while this link was down (`BackoffWait::Woke`): its ladder
-    /// starts over, and the hourly park counts from the wake, not from before the sleep.
-    pub fn woke(&mut self, now: u64) {
-        if self.down_since.is_some() {
-            self.woke_at = Some(now);
-        }
     }
 
     /// The WebSocket opened; the handshake runs.
