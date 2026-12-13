@@ -3448,6 +3448,17 @@ jobs:
           python3 scripts/ci/webviews_test_history.py stuck "$RUNNER_TEMP/webviews-test-history/history.json" \
             --repo "$GITHUB_REPOSITORY" --summary "$GITHUB_STEP_SUMMARY" --fail
 
+      # Every step above but the stuck-reds one is continue-on-error, so a run whose shards recorded nothing went green
+      # (batch run 49089071564: "no shard recorded results", 5 artifacts, a green that judged nothing). No record is
+      # no verdict: the job says so and ends red (tests/test_webviews_test_history.py NoDataIsNoGreen).
+      - name: A run that recorded nothing is red
+        if: ${{ steps.history-record.outcome != 'success' }}
+        run: |
+          echo "::error::webviews-test-history recorded no results (record step: ${RECORD:-skipped}); this run judged no webview test"
+          exit 1
+        env:
+          RECORD: ${{ steps.history-record.outcome }}
+
   diff-sidecar-check:
     # Generated protocol checks and the sidecar tests only run for their owned inputs.
     needs: web-subarea-scope
