@@ -4061,8 +4061,7 @@ jobs:
       - *select-xcode
       - *select-xcode-sdk
 
-      # A persistent Mac keeps the workspace between jobs: start both download directories empty, so a file an
-      # earlier job left there is never verified or published as this run's.
+      # Why: 2026-12-13-nightly-next-one-empty-downloads.md
       - name: Empty the signed app and daemon asset download directories
         run: rm -rf signed-app-handoff remote-daemon-assets
       - name: Download signed app (parallel ranges)
@@ -7494,6 +7493,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" await-job --job macos-matrix-nightly --marker "macOS matrix passed" --hold-minutes 180 --daily
+      # Why: 2026-12-13-nightly-next-one-join-size-budget.md
       # Why: 2026-12-13-nightly-next-one-l7510.md
       - name: Finish the bundle size budget before the stray-process check
         if: ${{ !cancelled() && !env.LEFT_SLOT }}
