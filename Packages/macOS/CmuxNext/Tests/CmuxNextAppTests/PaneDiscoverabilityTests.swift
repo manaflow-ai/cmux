@@ -4,9 +4,10 @@ import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
-@MainActor @Suite(.serialized, .closesItsWindows) struct PaneDiscoverabilityTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct PaneDiscoverabilityTests {
     @Test func aPlainPressOpensTheTypeMenuBeforeMouseUp() throws {
         let model = TabStripModel(tabs: [TabItem(id: TabID("sample"), title: "Chat")], selectedID: TabID("sample"))
         var intents: [TabStripIntent] = []

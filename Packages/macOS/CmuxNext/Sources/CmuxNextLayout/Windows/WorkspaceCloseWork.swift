@@ -7,15 +7,18 @@
 /// - `repairedIDs`: the workspaces those windows list (each repair filters and searches its window's whole list).
 /// - `showCalls`: runs of a window's `showWorkspace` (each asks which parked contents left the window).
 /// - `shownIDs`: the workspace ids those runs read to answer that.
+/// - `memberCompares`: workspaces a selection repair compared with an id to list the rows its window shows
+///   (`WindowRegistryStore.rows`): none unless the repair keeps a workspace, never one per pair of workspaces.
 public nonisolated struct WorkspaceCloseWork: Equatable, Sendable, CustomStringConvertible {
     public var repairedWindows = 0
     public var repairedIDs = 0
     public var showCalls = 0
     public var shownIDs = 0
+    public var memberCompares = 0
 
     public init() {}
 
     public var description: String {
-        "repaired windows \(repairedWindows), repaired ids \(repairedIDs), show calls \(showCalls), shown ids \(shownIDs)"
+        "repaired windows \(repairedWindows), repaired ids \(repairedIDs), show calls \(showCalls), shown ids \(shownIDs), member compares \(memberCompares)"
     }
 }

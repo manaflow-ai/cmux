@@ -274,13 +274,6 @@
       "risk": "mutate-shared",
       "digest": "86f0a6736b97ebcc"
     },
-    "cloud.machine.place": {
-      "source": "cloud",
-      "owner": "cloud:CloudDO",
-      "class": "mutation",
-      "risk": "money",
-      "digest": "4f235e93d9b15507"
-    },
     "cloud.machine.rename": {
       "source": "cloud",
       "owner": "cloud:CloudDO",
@@ -340,6 +333,11 @@
       "risk": "read",
       "digest": "cd20633181c7f61b"
     },
+    "cloud.owner.account": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "7dccbe57bdae2078"
+    },
     "cloud.owner.acpmux_keyed_start": {
       "source": "local",
       "class": "mutation",
@@ -349,6 +347,11 @@
       "source": "local",
       "class": "mutation",
       "digest": "810aed2ab9770c55"
+    },
+    "cloud.owner.flags": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "c6083333a0273e94"
     },
     "cloud.owner.fork_run": {
       "source": "local",

@@ -15,10 +15,10 @@ extension WindowManager {
     /// daemon), placed in window `windowID` when given (see `claimNew`).
     /// Returns its id.
     func createWorkspace(cwd: String? = nil, on daemon: DaemonService? = nil, into windowID: String? = nil,
-                         frame: CGRect? = nil, newTabPage: Bool = false, inputToken: String? = nil) async -> String? {
+                         frame: CGRect? = nil, newTabPage: Bool = false, inputToken: String? = nil, profile: ProfileID? = nil) async -> String? {
         let daemon = daemon ?? services.daemon
         var spawn = WorkspaceSpawn(cwd: cwd, newTabPage: newTabPage)
-        spawn.inputToken = inputToken
+        (spawn.inputToken, spawn.profile) = (inputToken, profile)
         do {
             return try await createWorkspace(spawn, on: daemon, into: windowID, frame: frame)
         } catch {
@@ -29,11 +29,11 @@ extension WindowManager {
 
     /// New workspace, on the New Tab page, in `state`'s window when it is
     /// open, else in a new window (the app has no open window: Dock, CLI, menu).
-    /// `slot` places it in that window's sidebar once it is reported; `picksCloud`: its composer has Cloud picked (cmux#46021).
-    func newWorkspace(in state: WindowState?, on daemon: DaemonService? = nil, at slot: WorkspaceSlot? = nil, picksCloud: Bool = false) {
+    /// `slot` places it in that window's sidebar once it is reported.
+    func newWorkspace(in state: WindowState?, on daemon: DaemonService? = nil, at slot: WorkspaceSlot? = nil) {
         let target = targetWindow(preferring: state?.id)
         var spawn = WorkspaceSpawn(newTabPage: true)
-        (spawn.slot, spawn.firstChat) = (slot, picksCloud ? .picksCloud(handoff: nil) : nil)
+        spawn.slot = slot
         Task { [services] in
             do {
                 _ = try await createWorkspace(spawn, on: daemon, into: target)
@@ -47,11 +47,19 @@ extension WindowManager {
     /// the window opens once the daemon reports the workspace.
     @discardableResult
     /// `holdingKeysFrom`: Cmd-Shift-N's window; keys typed there meanwhile go to the new page (cx-kql5h).
-    func newWindow(frame: CGRect? = nil, holdingKeysFrom keyWindow: NSWindow? = nil) -> String {
+    /// `space`: the window opens on that space (a window is a view of a space, as in Arc), its first workspace pinned there.
+    /// `preparing`: makes `space` first (New Window's own space, `RoomHandlers.create`); the keys are held from the call on.
+    func newWindow(frame: CGRect? = nil, space: ProfileID? = nil, holdingKeysFrom keyWindow: NSWindow? = nil,
+                   preparing: (@MainActor () async throws -> Void)? = nil) -> String {
         let windowID = UUID().uuidString.lowercased(), input = services.keyRouter.newTabInputCoordinator
         let keys = input.beginIncoming(in: keyWindow, followsNewWindow: true)
+        if let space, preparing == nil { state(for: windowID).enterProfile(space) }
         Task { [services] in
-            let made = await createWorkspace(into: windowID, frame: frame, newTabPage: true, inputToken: keys)
+            if let preparing {
+                do { try await preparing() } catch { input.endIncoming(keys, pageMade: false); return services.daemon.logger.error("new window failed: \(String(describing: error), privacy: .public)") }
+                if let space { state(for: windowID).enterProfile(space) }
+            }
+            let made = await createWorkspace(into: windowID, frame: frame, newTabPage: true, inputToken: keys, profile: space)
             input.endIncoming(keys, pageMade: made != nil); withExtendedLifetime(services) {}
         }
         return windowID

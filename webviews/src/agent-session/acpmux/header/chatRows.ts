@@ -56,5 +56,11 @@ export function moveMachineRow(
 
 /// The chat menu's Delete row (header/DeleteChatDialog.tsx confirms it), with Archive in the last group.
 export function deleteChatRow(requestDelete: () => void, t: Translate): Row {
-  return { key: "delete", label: t("permission.verb.delete"), icon: "action.delete", onSelect: requestDelete };
+  return {
+    key: "delete",
+    label: t("permission.verb.delete"),
+    icon: "action.delete",
+    destructive: true,
+    onSelect: requestDelete,
+  };
 }

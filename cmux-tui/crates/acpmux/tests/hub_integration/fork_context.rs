@@ -289,8 +289,36 @@ async fn a_chat_forked_onto_another_harness_keeps_its_effort() {
         .filter(|c| c["params"]["sessionId"] == agent_sid.as_str())
         .filter(|c| c["params"]["configId"] == "effort")
         .map(|c| c["params"]["value"].clone())
-        .last();
+        .next_back();
     assert_eq!(effort, Some(json!("low")), "the fork's agent runs at the chat's effort");
     let _ = std::fs::remove_file(&calls);
     hub.shutdown_all().await;
+}
+
+/// The fork's active client receives the restored effort even if the harness only
+/// acknowledged it in a replay response, after emitting a default effort update.
+pub(super) async fn assert_restored_effort_visible(c: &mut TestClient, fork: &str) {
+    // The harness announces its default on set_model and acknowledges restored effort
+    // only in the RPC response. The client must still see the restored level.
+    let page = c
+        .request(method::MUX_EVENTS, json!({"sessionId": fork, "kinds": ["config_option_update"]}))
+        .await
+        .unwrap();
+    let efforts: Vec<_> = page["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|event| {
+            event["msg"]["params"]["update"]["configOptions"]
+                .as_array()?
+                .iter()
+                .find(|option| option["id"] == "effort")?["currentValue"]
+                .as_str()
+        })
+        .collect();
+    assert_eq!(
+        efforts.last(),
+        Some(&"low"),
+        "the last client update must name the restored effort: {efforts:?}"
+    );
 }

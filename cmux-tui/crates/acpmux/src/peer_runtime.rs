@@ -68,6 +68,7 @@ impl Peer {
             replaying: StdMutex::new(HashMap::new()),
             carried: Default::default(),
             switched: AtomicBool::new(false),
+            restarted: AtomicBool::new(false),
             dual_nonce: uuid::Uuid::now_v7().simple().to_string(),
             dual_frames: AtomicU64::new(0),
             dual_stats: dual::DualStats::default(),
@@ -1205,7 +1206,9 @@ impl Peer {
         // waits, so a request that is registered after that sees the change.
         // One of any link that is bound to its connection goes again on the next link when
         // this one switches paths under it (`resend_switched`).
-        let retry = epoch.is_none() && dual::bound(m);
+        // So does a read that may run again when the peer's daemon restarts under it
+        // (`dual::rerun_on_restart`).
+        let retry = epoch.is_none() && (dual::bound(m) || dual::rerun_on_restart(m));
         if epoch.is_none() && !self.takes_requests() {
             self.await_reconnect().await?;
         }

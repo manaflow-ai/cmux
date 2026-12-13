@@ -1,0 +1,95 @@
+{
+  "caption": "Color a workspace: its row takes a glass tint of the color, lit along its top edge.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "A workspace",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "Deploy staging"
+      ],
+      "shot": false
+    },
+    {
+      "title": "Another workspace",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "Review the docs"
+      ],
+      "shot": false
+    },
+    {
+      "title": "A third workspace",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "Release notes"
+      ],
+      "shot": false
+    },
+    {
+      "title": "Show it",
+      "cmux": [
+        "workspace",
+        "name:Release notes",
+        "focus"
+      ],
+      "wait": 1.5
+    },
+    {
+      "title": "Color one blue",
+      "cmux": [
+        "workspace",
+        "name:Deploy staging",
+        "set-color",
+        "--color",
+        "blue"
+      ],
+      "wait": 1.2,
+      "clip": true
+    },
+    {
+      "title": "Color one green",
+      "cmux": [
+        "workspace",
+        "name:Review the docs",
+        "set-color",
+        "--color",
+        "green"
+      ],
+      "wait": 1.2,
+      "clip": true
+    },
+    {
+      "title": "Color the open one purple",
+      "cmux": [
+        "workspace",
+        "name:Release notes",
+        "set-color",
+        "--color",
+        "purple"
+      ],
+      "wait": 1.5,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [
+    0.0,
+    0.0,
+    0.3,
+    0.45
+  ]
+}

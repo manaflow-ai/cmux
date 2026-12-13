@@ -246,6 +246,14 @@ test("a chat's menu keeps its key hints and More models submenu", async () => {
   expect(disclosure()).toBeNull();
 });
 
+test("the model picker omits the redundant session caption and keeps checks in model rows", async () => {
+  await openMenu(false);
+  expect(list().textContent).not.toContain("Model · this session");
+  const rows = [...list().querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.every((row) => row.querySelector(".ui-menu-check") || row.querySelector(".ui-menu-shortcut"))).toBe(true);
+});
+
 test("on New Tab the menu has no key hints", async () => {
   await openMenu(true);
   expect(list().querySelectorAll(".ui-menu-shortcut").length).toBe(0);
@@ -979,7 +987,7 @@ test("every model row with levels names one at rest, on the chat's own tab too",
   expect(sonnet.querySelector(".acpmux-quick-effort-now")?.textContent).toContain("Medium");
 });
 
-// Leo 2026-10-31: "WHY THE FUCK IS THERE NO FUCKING FAST MODE FOR FUCKIGN CODEX". Another tab's
+// Leo 2026-10-31: "Why is there no fast mode for codex". Another tab's
 // models get the same Fast mode row and effort column as the chat's own: the row holds the choice
 // (off as the menu opens) and a model picked there lands with it.
 test("another tab whose models honor Fast mode draws the Fast row and lands its pick with it", async () => {
@@ -1062,8 +1070,8 @@ test("another tab whose models honor Fast mode draws the Fast row and lands its 
   expect(picks.map(({ id, fast }) => ({ id, fast }))).toEqual([{ id: "sol", fast: true }]);
 });
 
-// Leo 2026-10-31: "FUCKING HELL WHY DO YOU GUYS STILLLLLLLLLLLLLLLLLLLLLL SHOW THESE AS SEPARATE
-// HARNESSES" / "THE FUCKING APP SERVER THE FUCKING SR" / "WHERE IS THE FUCKING ACCOUNTS". The
+// Leo 2026-10-31: "Hell why do you guys stillllllllllllllllllllll show these as separate
+// HARNESSES" / "The app server the sr" / "Where is the accounts". The
 // symbols row has one tab per model family; a family's routes (direct CLI, the SR route, the app
 // server, a work login) are an Account choice in the menu, never tabs.
 const route = (id: string, name: string, group: string, extra: Partial<QuickFamily> = {}): QuickFamily => ({
@@ -1093,7 +1101,37 @@ test("familyTabs: one tab per model family, its routes in rail order", async () 
   ]);
 });
 
-test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemini mark", async () => {
+test("familyTabs: the cmux tab sits under Antigravity and over OpenCode, else over OpenCode, Codex, or Claude", async () => {
+  const { familyTabs } = await import("./quickModelMenuModel");
+  // Its tab is the cmux mark's brand: the entry has no family of its own.
+  const cmux = route("cmux-models", "cmux", "", { mark: "provider:cmux" });
+  const keys = (list: QuickFamily[]) => familyTabs(list).map((tab) => tab.key);
+  const gemini = route("gemini", "Gemini CLI", "gemini");
+  const opencode = route("opencode", "OpenCode", "opencode");
+  const vercel = route("vercel", "Vercel AI Gateway", "vercel");
+  const claude = route("claude", "Claude Code", "claude");
+  const codex = route("codex", "Codex", "openai");
+  // Antigravity present: cmux goes directly under it, over OpenCode, whether it started at the end (this Mac) or
+  // first (Cloud).
+  expect(keys([claude, codex, opencode, vercel, gemini, cmux])).toEqual([
+    "claude",
+    "openai",
+    "gemini",
+    "cmux",
+    "opencode",
+    "vercel",
+  ]);
+  expect(keys([cmux, claude, codex, gemini, opencode])).toEqual(["claude", "openai", "gemini", "cmux", "opencode"]);
+  // No Antigravity: directly over OpenCode.
+  expect(keys([cmux, claude, codex, opencode, vercel])).toEqual(["claude", "openai", "cmux", "opencode", "vercel"]);
+  // Neither: under Codex, else under Claude, else where it was.
+  expect(keys([claude, codex, vercel, cmux])).toEqual(["claude", "openai", "cmux", "vercel"]);
+  expect(keys([cmux, claude, codex])).toEqual(["claude", "openai", "cmux"]);
+  expect(keys([claude, vercel, cmux])).toEqual(["claude", "cmux", "vercel"]);
+  expect(keys([vercel, cmux])).toEqual(["vercel", "cmux"]);
+});
+
+test("familyTabs: Antigravity is a route of the Antigravity tab, drawn with the Antigravity mark", async () => {
   const { familyTabs, leadRoute } = await import("./quickModelMenuModel");
   const gemini: QuickFamily = {
     id: "gemini",
@@ -1112,7 +1150,7 @@ test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemin
   };
   const tabs = familyTabs([gemini, antigravity]);
   expect(tabs.map((tab) => [tab.key, tab.name, tab.mark, tab.routes.map((route) => route.id)])).toEqual([
-    ["gemini", "Antigravity", "gemini", ["gemini", "antigravity"]],
+    ["gemini", "Antigravity", "antigravity", ["gemini", "antigravity"]],
   ]);
   // The tab opens on the route that can start: Gemini CLI failed its probe (not signed in), even
   // when it is the new chat's harness.
@@ -1205,7 +1243,7 @@ test("familyTabs: the Gemini tab sits directly under Codex, above GitHub Copilot
   expect(familyTabs(rail).map((tab) => [tab.key, tab.mark ?? null])).toEqual([
     ["claude", null],
     ["openai", null],
-    ["gemini", "gemini"],
+    ["gemini", "antigravity"],
     ["copilot", null],
     ["opencode", null],
     ["pi", null],
@@ -1299,7 +1337,8 @@ test("the symbols row draws one tab per family and the Account row switches its 
   await act(async () => routes()[2]!.click());
   await settle();
   expect(launched).toEqual(["claude-work"]);
-  // Codex is one tab: its default route is its first.
+  // Codex is one tab: its default route is its first, and internal transport routes (app-server)
+  // stay hidden from the Account switcher when no SR2 routes or chat accounts are present.
   if (!document.querySelector(".acpmux-quick-account")) {
     await act(async () => container.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click());
     await settle();
@@ -1307,7 +1346,7 @@ test("the symbols row draws one tab per family and the Account row switches its 
   await act(async () => document.querySelector<HTMLElement>('.acpmux-quick-rail-tab[aria-label="Codex"]')!.click());
   await settle();
   expect(labels(list())).toContain("Codex model");
-  expect(account().textContent).toContain("Codex");
+  expect(document.querySelector(".acpmux-quick-account")).toBeNull();
 });
 
 test("ordinary placement changes the open picker and resetting it restores the legacy choice", async () => {
@@ -1447,4 +1486,98 @@ test("picking a new model in the compact menu clamps thinking to the new model's
   expect(picked).toHaveLength(1);
   expect(picked[0]?.id).toBe("gemini-4-carbon");
   expect(picked[0]?.effort).toBe("high");
+});
+
+test("QuickModelMenu deduplicates duplicate-email accounts, enables family-scoped built-in switch, and registers Add account opener", async () => {
+  await loadQuickModelMenu();
+  const { setAccountLabel, rememberAccountEmails } = await import("../../pages/shared/accountLabels");
+  const { openAddAccount } = await import("./pickerOpeners");
+  rememberAccountEmails({ "codex-login": "lucas@cmux.dev" });
+  const container = installDom();
+  const sets: (string | null)[] = [];
+  const defaults: string[] = [];
+  function MenuHost() {
+    const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement | null>(null);
+    return (
+      <QuickModelMenu
+        open={open}
+        onOpenChange={setOpen}
+        trigger={trigger}
+        chip={{ "data-menu": "model", label: "Model", title: "Model" }}
+        onMore={() => {}}
+        menu={{
+          models: [{ id: "sol", name: "Sol" }],
+          current: "sol",
+          onModel() {},
+          routeLayout: "inline",
+          account: {
+            sessionId: "chat-1",
+            family: "codex",
+            accounts: {
+              list: async () => ({
+                family: "codex",
+                active: "work-sub",
+                scope: "family",
+                builtins: { codex: { email: "lucas@cmux.dev", signedIn: true } },
+                accounts: [
+                  {
+                    id: "chatgpt-dup",
+                    name: "ChatGPT 2",
+                    kind: "direct-subscription",
+                    email: "lucas@cmux.dev",
+                    signedIn: false,
+                  },
+                  {
+                    id: "work-sub",
+                    name: "Work Sub",
+                    kind: "direct-subscription",
+                    email: "work@acme.com",
+                    signedIn: true,
+                  },
+                ],
+              }),
+              set: async (_sid, routeId) => {
+                sets.push(routeId);
+              },
+              setDefault: async (family, routeId) => {
+                defaults.push(`${family}:${routeId}`);
+              },
+              add: async () => {},
+            },
+          },
+        }}
+      >
+        Model
+      </QuickModelMenu>
+    );
+  }
+  try {
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<MenuHost />);
+    });
+    await act(async () => container.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click());
+    await settle();
+    const accountItems = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"].acpmux-quick-item')].filter(
+      (el) => el.textContent === "lucas@cmux.dev" || el.textContent === "Work Sub" || el.textContent === "ChatGPT 2",
+    );
+    // Duplicate lucas@cmux.dev collapses into ONE row (not ChatGPT 2 + CLI login).
+    expect(accountItems.map((el) => el.textContent)).toEqual(["lucas@cmux.dev", "Work Sub"]);
+    // Built-in lucas@cmux.dev row is NOT disabled under scope: "family".
+    expect(accountItems[0]!.hasAttribute("data-disabled")).toBe(false);
+    await act(async () => accountItems[0]!.click());
+    await settle();
+    expect(sets).toEqual([null]);
+    expect(defaults).toEqual(["codex:null"]);
+    // Add account opener is registered in QuickModelMenu mode (non-dead UnsignedTopStrip).
+    let openedAdd = false;
+    await act(async () => {
+      openedAdd = openAddAccount();
+    });
+    expect(openedAdd).toBe(true);
+  } finally {
+    setAccountLabel("codex-login", null);
+    rememberAccountEmails({ "codex-login": null });
+  }
 });

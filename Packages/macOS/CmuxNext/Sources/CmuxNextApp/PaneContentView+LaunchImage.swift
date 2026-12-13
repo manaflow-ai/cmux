@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextAgentPane
 
 /// How long a launch image may stay once the page it stands in for has painted. It is not the
 /// bound on a page that never reports a first frame: such a page keeps its frame past this
@@ -12,15 +13,13 @@ extension PaneContentView {
     /// Draws `image` (an agent page's last frame, `AgentPaneLaunchImages`)
     /// under the content, top-left at its point size, until the live page
     /// paints: an agent page is transparent until then, so the pane never
-    /// shows empty at launch.
-    func showLaunchImage(_ image: NSImage, limit: Duration = paneLaunchImageLimit) {
+    /// shows empty at launch. A picture of a page under a native row draws at `place` (`AgentPagePicture.draw`).
+    func showLaunchImage(_ image: NSImage, at place: CGRect? = nil, limit: Duration = paneLaunchImageLimit) {
         clearLaunchImage()
         let view = PassThroughView(frame: contentHost.bounds) // a picture: clicks reach the pane, over it too
         view.wantsLayer = true
         view.autoresizingMask = [.width, .height]
-        view.layer?.contentsGravity = .topLeft
-        view.layer?.contentsScale = image.recommendedLayerContentsScale(window?.backingScaleFactor ?? 2)
-        view.layer?.contents = image.layerContents(forContentsScale: view.layer?.contentsScale ?? 2)
+        AgentPagePicture.draw(image, at: place, in: view, scale: window?.backingScaleFactor ?? 2)
         contentHost.addSubview(view, positioned: .below, relativeTo: nil)
         launchImageView = view
         launchImageSizes = [contentHost.bounds.size, image.size]

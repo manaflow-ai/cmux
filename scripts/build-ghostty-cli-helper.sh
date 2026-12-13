@@ -3,13 +3,14 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/build-ghostty-cli-helper.sh [--universal | --target <zig-target>] --output <path>
+Usage: ./scripts/build-ghostty-cli-helper.sh [--universal | --target <zig-target>] [--cache-only] --output <path>
 
 Options:
   --universal      Build a universal macOS helper (arm64 + x86_64).
   --target <triple>
                    Build a single target, e.g. `aarch64-macos` or `x86_64-macos`.
   --output <path>  Destination path for the built helper.
+  --cache-only     Use the validated local cache, with exit 2 on a miss.
 
 Environment:
   CMUX_GHOSTTY_HELPER_CACHE_DIR
@@ -30,6 +31,7 @@ ZIG_REQUIRED="${ZIG_REQUIRED:-$(ghostty_minimum_zig_version "$REPO_ROOT")}"
 OUTPUT_PATH=""
 TARGET_TRIPLE=""
 UNIVERSAL="false"
+CACHE_ONLY="false"
 if [[ -n "${CMUX_GHOSTTY_HELPER_CACHE_DIR:-}" ]]; then
   CACHE_ROOT="$CMUX_GHOSTTY_HELPER_CACHE_DIR"
 elif [[ -n "${HOME:-}" ]]; then
@@ -172,12 +174,14 @@ select_zig_for_target() {
       echo "error: CMUX_ZIG is not executable: $CMUX_ZIG" >&2
       return 1
     fi
-    if ! zig_has_required_version "$CMUX_ZIG"; then
-      echo "error: CMUX_ZIG must be zig ${ZIG_REQUIRED}: $CMUX_ZIG" >&2
-      return 1
+    if zig_has_required_version "$CMUX_ZIG"; then
+      echo "$CMUX_ZIG"
+      return 0
     fi
-    echo "$CMUX_ZIG"
-    return 0
+    # CMUX_ZIG also names ghostty-next's pin for ghostty-vt-sys (media_pinned_zig.sh; the live code seed
+    # exports 0.17 for its cmux-tui client build), while this helper builds ghostty/ with its own series.
+    # Look for that series instead of failing the whole reload (seed job 150954081744).
+    echo "warning: CMUX_ZIG is zig $("$CMUX_ZIG" version 2>/dev/null || echo '?'), not ${ZIG_REQUIRED}: looking for zig ${ZIG_REQUIRED} on PATH" >&2
   fi
 
   local -a candidates=()
@@ -257,6 +261,10 @@ while [[ $# -gt 0 ]]; do
       OUTPUT_PATH="${2:-}"
       shift 2
       ;;
+    --cache-only)
+      CACHE_ONLY="true"
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -314,6 +322,7 @@ EOF
 # required. The stub is a Mach-O binary so architecture validation still checks
 # the bundle layout and slices instead of accepting a shell script placeholder.
 if [[ "${CMUX_SKIP_ZIG_BUILD:-}" == "1" ]]; then
+  [[ "$CACHE_ONLY" == "false" ]] || exit 2
   echo "Skipping zig CLI helper build (CMUX_SKIP_ZIG_BUILD=1)"
   mkdir -p "$(dirname "$OUTPUT_PATH")"
   STUB_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cmux-ghostty-helper-stub.XXXXXX")"
@@ -395,6 +404,7 @@ build_helper() {
       return 0
     fi
   fi
+  [[ "$CACHE_ONLY" == "false" ]] || return 2
 
   local args=(
     "$zig_bin"

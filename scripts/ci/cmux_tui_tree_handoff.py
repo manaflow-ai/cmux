@@ -62,7 +62,8 @@ bounded run-by-id read, so the fallback is still fixed per candidate and never w
 usage: cmux_tui_tree_handoff.py --repo OWNER/NAME --run-id ID --key KEY --fault-result RESULT [--published]
 Needs GH_TOKEN with actions: write (job logs are read with actions access).
 GH_TOKEN_SPARE, optional: a second token with actions: write and its own rate limit.
-A call refused by the API limit that resets within HANDOFF_WAIT_MAX_S is waited out once (QUOTA_WAIT_RETRY).
+A call refused by the API limit that resets within HANDOFF_WAIT_MAX_S, and before the job's deadline
+(JOB_END_EPOCH, scripts/ci/job_deadline.py), is waited out once (QUOTA_WAIT_RETRY).
 """
 from __future__ import annotations
 
@@ -74,10 +75,25 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gh_pages  # noqa: E402
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse checkout without the sibling (cmux-next-base-tier-kick.yml lists this file): inline
+    class job_deadline:  # noqa: N801
+        @staticmethod
+        def room() -> float | None:
+            ends = []
+            for name in ("JOB_END_EPOCH", "GH_HTTP_DEADLINE_AT"):
+                try:
+                    ends.append(float(os.environ.get(name) or 0))
+                except ValueError:
+                    pass
+            ends = [end for end in ends if end > 0]
+            return min(ends) - 90 - time.time() if ends else None
 
 # A deferred run's last attempt the hand-off may start: two re-runs at most.
 MAX_ATTEMPT = 3
@@ -259,6 +275,107 @@ def may_rerun(run: Mapping[str, Any], cap: int = MAX_ATTEMPT) -> tuple[bool, str
     return True, f"attempt {attempt}"
 
 
+# SAME_FAILURE_SKIP: a re-run of a failed run repeats the same commit through the same steps. It can only change when
+# the failure was the platform's: a 5xx, a rate limit or a runner that went away. Leo, 2026-12-11: "what's the point of
+# retrying the exact same thing if it'd make no differene?" Run 48692109182 (rc/v2.0.0 at e1a1da148af2) was re-run
+# again after its tree preflight refused an arm64-only commit manifest that no re-run can change.
+FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
+FLAKY_TEXT = re.compile(
+    r"rate limit exceeded|secondary rate limit|too many requests|\bHTTP 5\d\d\b|\b50[234] (?:Bad Gateway|Service "
+    r"Unavailable|Gateway Time-?out)|GitHub server error|server error \(5\d\d\)|lost communication with the server|"
+    r"runner has received a shutdown signal|The hosted runner .* lost|runner .* did not connect", re.IGNORECASE)
+
+
+RATE_LIMIT_TEXT = re.compile(r"rate limit exceeded|secondary rate limit|too many requests", re.IGNORECASE)
+OTHER_FLAKY_TEXT = re.compile(
+    r"\bHTTP 5\d\d\b|\b50[234] (?:Bad Gateway|Service Unavailable|Gateway Time-?out)|GitHub server error|"
+    r"server error \(5\d\d\)|lost communication with the server|runner has received a shutdown signal|"
+    r"The hosted runner .* lost|runner .* did not connect", re.IGNORECASE)
+RATE_LIMIT_RESET_S = 3600
+
+
+def _epoch(stamp: Any) -> float | None:
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+ERROR_LINE = re.compile(r"##\[error\](.*)")
+VOLATILE = re.compile(r"\b[0-9a-f]{7,40}\b|\b\d+(?:\.\d+)?\b|\d{4}-\d\d-\d\dT[\d:.]+Z?")
+
+
+def failure_signature(job: Mapping[str, Any], log_of: Callable[[Mapping[str, Any]], str | None]) -> str:
+    """A failed job's name and its error lines with ids, numbers and times blanked: equal signatures in two attempts
+    are the same failure."""
+    text = log_of(job) or ""
+    lines = sorted({VOLATILE.sub("#", m.group(1).strip()) for m in ERROR_LINE.finditer(text)})
+    return f"{job.get('name')}|" + "|".join(lines[:20])
+
+
+def repeated_failure(run: Mapping[str, Any], failed: list[Mapping[str, Any]],
+                     prior_jobs: Callable[[int, int], list[Mapping[str, Any]]] | None,
+                     log_of: Callable[[Mapping[str, Any]], str | None]) -> str | None:
+    """SAME_SIGNATURE_TWICE: when attempt N failed with the same signatures (job names and error lines) as attempt
+    N-1, nothing automatic re-runs it again, whatever the class: rate limit, 5xx, write-once conflict or a
+    re-runner's own failure (runs 48752020963, 48756431360, 48757528473, 2026-12-11)."""
+    attempt = int(run.get("run_attempt") or 1)
+    if attempt < 2 or prior_jobs is None or not failed:
+        return None
+    try:
+        before = [job for job in prior_jobs(int(run["id"]), attempt - 1) if job.get("conclusion") in ("failure", "timed_out")]
+    except (RuntimeError, OSError, ValueError):
+        return None
+    if not before:
+        return None
+    now_sigs = {failure_signature(job, log_of) for job in failed}
+    then_sigs = {failure_signature(job, log_of) for job in before}
+    if now_sigs != then_sigs:
+        return None
+    names = ", ".join(sorted({str(job.get("name")) for job in failed}))
+    return (f"attempts {attempt - 1} and {attempt} failed in {names} with the same errors: no automatic re-run "
+            "(SAME_SIGNATURE_TWICE)")
+
+
+def same_failure(run: Mapping[str, Any], jobs_of: Callable[[int], list[Mapping[str, Any]]],
+                 log_of: Callable[[Mapping[str, Any]], str | None],
+                 now: Callable[[], float] = time.time,
+                 prior_jobs: Callable[[int, int], list[Mapping[str, Any]]] | None = None) -> str | None:
+    """Why a re-run of RUN would fail the same way (None: re-run it). A run that did not fail, or whose failed jobs'
+    logs name a 5xx, a rate limit or a lost runner, may be re-run. Any other failure is the commit's own (a preflight
+    refusal, a compile error, a test): the same commit fails the same way. A failed job whose log cannot be read
+    counts as the commit's own: nothing says a re-run would differ."""
+    if run.get("conclusion") not in FAILED_CONCLUSIONS:
+        return None
+    if run.get("conclusion") == "startup_failure":
+        return None  # nothing ran: a runner or a workflow-file read, not the commit's steps
+    failed = [job for job in jobs_of(int(run["id"])) if job.get("conclusion") in ("failure", "timed_out")]
+    repeat = repeated_failure(run, failed, prior_jobs, log_of)
+    if repeat:
+        return repeat
+    if not failed:
+        return None
+    rate_limited = []
+    for job in failed:
+        text = log_of(job)
+        if text and FLAKY_TEXT.search(text):
+            if not (RATE_LIMIT_TEXT.search(text) and not OTHER_FLAKY_TEXT.search(text)):
+                return None
+            rate_limited.append(job)
+    names = ", ".join(sorted({str(job.get("name")) for job in failed}))
+    if rate_limited:
+        # RATE_LIMIT_NOT_RESET: nightly-next run 48726927703's adopt job failed persisting its attestation on the
+        # installation's spent hour; the re-run 13 min later hit the same limit in the same two jobs. A rate-limit
+        # failure is re-run only once its hour can have reset.
+        ended = [_epoch(job.get("completed_at")) for job in rate_limited]
+        if all(t is not None and now() - t < RATE_LIMIT_RESET_S for t in ended):
+            return (f"its attempt {run.get('run_attempt') or 1} failed in {names} on a GitHub rate limit under "
+                    f"{RATE_LIMIT_RESET_S // 60} min ago: a re-run now hits the same spent hour (RATE_LIMIT_NOT_RESET)")
+        return None
+    return (f"its attempt {run.get('run_attempt') or 1} failed in {names} with no 5xx, rate limit or lost runner in "
+            "the log: the same commit fails the same way (SAME_FAILURE_SKIP)")
+
+
 def superseded(run: Mapping[str, Any], newest: Mapping[str, Any] | None) -> bool:
     """A feat-cmux-next run a newer push at another commit superseded: that push builds and publishes its own tree
     (latest wins, as cmux_tui_artifacts_retry.py treats a cancelled run). A run on another branch, or an unreadable
@@ -306,6 +423,36 @@ def _list(path: str, key: str, *, run_id: int | None = None) -> list[dict]:
         return gh_pages.items(fetch, path)
     except gh_pages.PageCapError as error:
         raise RuntimeError(str(error)) from None
+
+
+def _job_log(repo: str, job_id: Any) -> subprocess.CompletedProcess[str]:
+    """A job's log. gh 2.82+ refuses a log's color escapes without --allow-escape-sequences; an older gh (a pool VM's
+    apt gh) refuses that flag ("unknown flag", run 48736278181), so the read is repeated without it."""
+    result = _gh("api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job_id}/logs")
+    if result.returncode != 0 and "unknown flag" in (result.stderr or ""):
+        result = _gh("api", f"repos/{repo}/actions/jobs/{job_id}/logs")
+    return result
+
+
+def _job_reader(repo: str) -> tuple[Callable[[int], list[Mapping[str, Any]]], Callable[[Mapping[str, Any]], str | None]]:
+    """(jobs of a run, a job's log or None): the reads same_failure makes, one each, only for a failed run."""
+    def jobs_of(run_id: int) -> list[Mapping[str, Any]]:
+        try:
+            return _list(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100", "jobs", run_id=run_id)
+        except RuntimeError:
+            return []
+
+    def log_of(job: Mapping[str, Any]) -> str | None:
+        result = _job_log(repo, job["id"])
+        return result.stdout if result.returncode == 0 else None
+    return jobs_of, log_of
+
+
+def prior_attempt_jobs(repo: str) -> Callable[[int, int], list[Mapping[str, Any]]]:
+    """The jobs of one earlier attempt of a run (same_failure's SAME_SIGNATURE_TWICE read)."""
+    def read(run_id: int, attempt: int) -> list[Mapping[str, Any]]:
+        return _list(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", "jobs", run_id=run_id)
+    return read
 
 
 def rerun_manifest(repo: str, run_id: int) -> tuple[subprocess.CompletedProcess[str], str]:
@@ -376,6 +523,10 @@ def rerun_published(repo: str, run_id: int, key: str) -> None:
         if not allowed:
             print(f"Not re-running run {deferred} ({branch}): {why}.")
             continue
+        same = same_failure(run, *_job_reader(repo), prior_jobs=prior_attempt_jobs(repo))
+        if same:
+            print(f"::notice title=re-run skipped::not re-running run {deferred} ({branch}): {same}.")
+            continue
         rerun, what = rerun_manifest(repo, deferred)
         if rerun.returncode != 0:
             failed.append(f"could not re-run run {deferred} ({branch}): {rerun.stderr.strip()}")
@@ -401,7 +552,8 @@ def handoff(repo: str, run_id: int, key: str) -> None:
     def log_of(job: Mapping[str, Any]) -> str | None:
         if job["id"] in logs:
             return logs[job["id"]]
-        result = _gh("api", f"repos/{repo}/actions/jobs/{job['id']}/logs")
+        # gh refuses a log's color escapes without --allow-escape-sequences (as nightly_next_retry_exhausted.py).
+        result = _job_log(repo, job["id"])
         if result.returncode != 0:
             print(f"::warning::could not read the log of job {job['id']} ({job.get('name')}): {result.stderr.strip()}")
         logs[job["id"]] = result.stdout if result.returncode == 0 else None
@@ -442,6 +594,10 @@ def handoff(repo: str, run_id: int, key: str) -> None:
         if not allowed:
             print(f"Not re-running run {deferred} ({branch}): {why}.")
             continue
+        same = same_failure(record, *_job_reader(repo), prior_jobs=prior_attempt_jobs(repo))
+        if same:
+            print(f"::notice title=re-run skipped::not re-running run {deferred} ({branch}): {same}.")
+            continue
         rerun = _gh("run", "rerun", str(deferred), "--repo", repo)
         if rerun.returncode != 0:
             print(f"::warning::could not re-run run {deferred} ({branch}): {rerun.stderr.strip()}")
@@ -476,16 +632,34 @@ def quota_wait_seconds(retry_before: str, now: datetime) -> float | None:
     return wait if wait <= HANDOFF_WAIT_MAX_S else None
 
 
+def fits_before_the_job_ends(wait: float, sleep: Callable[[float], None]) -> bool:
+    """Whether a WAIT-second sleep ends job_deadline.LEAVE_S before this job's deadline (JOB_END_EPOCH; in the
+    artifacts jobs GH_HTTP_DEADLINE_AT, from their GH_HTTP_DEADLINE_S), or no deadline is known. Only a real sleep can
+    run into the runner's kill, so a stubbed SLEEP (a test's) always fits, as in job_deadline.sleep."""
+    if sleep is not time.sleep:
+        return True
+    room = job_deadline.room()
+    return room is None or wait <= room
+
+
 def with_quota_wait(call: Callable[[], None], what: str, sleep: Callable[[float], None],
                     now: Callable[[], datetime]) -> None:
-    """Run CALL; on a QuotaRefused whose reset is within HANDOFF_WAIT_MAX_S, wait it out and run CALL once more.
-    A refusal past that bound, or a second refusal, is raised."""
+    """Run CALL; on a QuotaRefused whose reset is within HANDOFF_WAIT_MAX_S and before the job's deadline
+    (fits_before_the_job_ends), wait it out and run CALL once more. A refusal past either bound, or a second refusal,
+    is raised."""
     try:
         call()
         return
     except QuotaRefused as error:
         wait = quota_wait_seconds(error.retry_before, now())
         if wait is None:
+            raise
+        if not fits_before_the_job_ends(wait, sleep):
+            # The runner would cancel the job mid-sleep, with no verdict. The refusal stands instead, and main names
+            # it in its one error line (base_red_excuse's tree_handoff_quota_only reads exactly one), so this is no
+            # annotation.
+            print(f"{what}: the API limit resets before {error.retry_before}, {int(wait)}s away, past this job's "
+                  f"deadline (JOB_END_EPOCH); not waiting")
             raise
         print(f"::notice title={what} waits for the API limit::the repo installation's API limit refused a call; "
               f"it resets before {error.retry_before}, so this job waits {int(wait)}s and tries once more")
@@ -495,7 +669,6 @@ def with_quota_wait(call: Callable[[], None], what: str, sleep: Callable[[float]
 
 def main(argv: list[str], sleep: Callable[[float], None] | None = None,
          now: Callable[[], datetime] | None = None) -> int:
-    import time
     sleep = sleep or time.sleep
     now = now or (lambda: datetime.now(timezone.utc))
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

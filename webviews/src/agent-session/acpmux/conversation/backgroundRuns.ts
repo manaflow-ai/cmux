@@ -23,7 +23,7 @@
 // Shell ends fold in every look of background turns (backgroundTurnLook.experiment.ts). With the
 // default look, where a background turn's calls draw inline, only the shell ends are members: a chat
 // with dozens of subagents drew one "Background command completed" row per subagent shell, dozens in
-// a row (Leo, 2026-11-12: "Holy crap, there are way too many [waits] here... this looks like a
+// a row (Leo, 2026-11-12: "Wow, there are way too many [waits] here... this looks like a
 // degenerate [state], bro"). Now they are one line, "23 background commands finished".
 //
 // Rows the harness writes into a turn are members too, by what they are (`harnessWork`), never by

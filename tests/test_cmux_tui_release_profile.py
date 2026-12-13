@@ -36,6 +36,8 @@ import unittest
 import yaml
 from pathlib import Path
 
+from workflow_jobs import without_ci_infra_overlay
+
 ROOT = Path(__file__).resolve().parents[1]
 HEAVY_CRATES = ("cmux-tui", "cmux-tui-core", "acpmux")
 
@@ -67,6 +69,7 @@ class CmuxTuiReleaseProfileTest(unittest.TestCase):
 BUILD_PACKAGE = "./.github/workflows/cmux-tui-build-package.yml"
 MACHINE_PREFIX = "machine-channel-"
 SEED_PREFIX = "machine-channel-seed-"
+BENCH_WORKFLOW = "cmux-tui-linux-bench.yml"
 SEED_WORKFLOW = "cmux-machine-channel-cargo-seed.yml"
 PROFILES_PATH = ROOT / "scripts/cmux-next/cmux-tui-build-profiles.json"
 PROFILE_REF = re.compile(r"fromJSON\(needs\.tree-preflight\.outputs\.build_profiles\)\.([a-z_]+)\.([a-z0-9_]+)")
@@ -128,7 +131,9 @@ class ChannelOnlyThinTest(unittest.TestCase):
                     self.assertFalse(inputs.get("package_pypi", True))
                 else:
                     # A fat build's artifacts keep the names every shipped download reads.
-                    self.assertEqual(inputs.get("artifact_prefix", ""), "")
+                    # The Linux build bench (#80256) is one fat leg on a named runner that publishes nothing: its
+                    # artifacts are bench-*, which no download reads.
+                    self.assertEqual(inputs.get("artifact_prefix", ""), "bench-" if file == BENCH_WORKFLOW else "")
         # MACHINE_CHANNEL_THIN: the Cloud machine channel's own copy of the Linux targets, alone.
         # LINUX_X86_64_FIRST: one call per target, so the x86_64 point waits for no aarch64 leg.
         self.assertEqual(thin, [(SEED_WORKFLOW, "seed-x86_64"),
@@ -186,20 +191,22 @@ class ChannelOnlyThinTest(unittest.TestCase):
             self.assertIn("needs.plan.outputs.from_run != ''", job["if"])
             self.assertIn(f"needs.{twin} != ''", job["if"])
             self.assertIn("github.event_name == 'push'", job["if"])
-            run_ids = [step["with"].get("run-id") for step in job["steps"]
-                       if "download-artifact" in str(step.get("uses", ""))]
+            # The thin binaries' download, not the ci-infra overlay's lay step (RFD 0284), which reads this
+            # run's own ci-infra-overlay-* artifact.
+            downloads = [step for step in without_ci_infra_overlay(job["steps"])
+                         if "download-artifact" in str(step.get("uses", ""))]
+            run_ids = [step["with"].get("run-id") for step in downloads]
             self.assertEqual(run_ids, ["${{ needs.plan.outputs.from_run || needs.%s || %sgithub.run_id }}" % (twin, own)])
             # This run's own artifacts take no token (the runtime service, not REST: run 45730730942);
             # the merged PR head's or the twin's run takes the App token.
-            tokens = [step["with"].get("github-token") for step in job["steps"]
-                      if "download-artifact" in str(step.get("uses", ""))]
+            tokens = [step["with"].get("github-token") for step in downloads]
             self.assertEqual(tokens, ["${{ (needs.plan.outputs.from_run != '' || needs.%s != '') && steps.app.outputs.token || '' }}" % twin])
         both = jobs["point-linux"]
         self.assertIn("build-x86_64", both["needs"])
         self.assertIn("build-aarch64", both["needs"])
         for job, pattern in ((early, "machine-channel-cmux-tui-x86_64-unknown-linux-musl"),
                              (both, "machine-channel-cmux-tui-*-unknown-linux-musl")):
-            downloads = [step["with"]["pattern"] for step in job["steps"]
+            downloads = [step["with"]["pattern"] for step in without_ci_infra_overlay(job["steps"])
                          if "download-artifact" in str(step.get("uses", ""))]
             self.assertEqual(downloads, [pattern])
             run = "\n".join(str(step.get("run", "")) for step in job["steps"])
@@ -258,17 +265,19 @@ class NightlyReleaseProfileTest(unittest.TestCase):
         rc, _ = self.args("fast")
         self.assertEqual(rc, 2)
 
-    def test_main_and_rc_keep_the_release_profile(self):
+    def test_main_and_rc_build_the_nightly_profile_too(self):
+        # Leo, 2026-12-08, before a release cut with dozens of builds: "if going to 16 lets us do that
+        # We should". main, rc/**, the rc-dry/** dry run and the rc_dry=intel dispatch (#80173) build the giants at 16 units like every other ref.
         shipped = profiles()["shipped"]
-        self.assertEqual(shipped["release_profile_main"], "release")
+        self.assertEqual(shipped["release_profile_main"], "nightly")
         self.assertEqual(shipped["release_profile"], "nightly")
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
-        for name in ("build", "build-linux", "build-darwin-fallback"):
+        for name in ("build", "build-linux", "build-linux-retry", "build-darwin-fallback"):
             with self.subTest(job=name):
                 value = jobs[name]["with"]["release_profile"]
                 self.assertEqual(PROFILE_REF.findall(value),
                                  [("shipped", "release_profile_main"), ("shipped", "release_profile")])
-                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && "), value)
+                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && "), value)
         inputs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")[True]["workflow_call"]["inputs"]
         self.assertEqual(inputs["release_profile"]["default"], "release")
 
@@ -293,17 +302,19 @@ class BuildProfileSourceTest(unittest.TestCase):
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
         calls = {name: job.get("with") or {} for name, job in jobs.items()
                  if isinstance(job, dict) and job.get("uses") == BUILD_PACKAGE}
-        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-windows"])
+        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-linux-retry", "build-windows"])
         keyed = profiles()
+        # A fallback or retry builds the targets its plan found missing, under the same profile.
+        planned_targets = {"build-darwin-fallback": "${{ needs.darwin-fallback-plan.outputs.target_set }}",
+                           "build-linux-retry": "${{ needs.linux-retry-plan.outputs.target_set }}"}
         for name, inputs in calls.items():
             for key in BUILD_DEFINING:
                 if key not in inputs:
                     continue
                 value = str(inputs[key])
                 with self.subTest(job=name, input=key):
-                    if name == "build-darwin-fallback" and key == "target_set":
-                        # The targets `build` left unbuilt, under the same profile.
-                        self.assertEqual(value, "${{ needs.darwin-fallback-plan.outputs.target_set }}")
+                    if name in planned_targets and key == "target_set":
+                        self.assertEqual(value, planned_targets[name])
                         continue
                     if key == "include_windows" and inputs[key] is False:
                         continue  # no Windows leg: those are build-windows' own call
