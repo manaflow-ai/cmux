@@ -3033,8 +3033,13 @@ FIXTURE_GH = "#!/usr/bin/env python3\n" + textwrap.dedent(r"""
             # The merge goes through, but its answer is lost: the shim handed it to the land executor.
             Path(os.environ['MERGE_MARKER']).write_text(joined)
         if x.get('merge_error'):
-            print(x['merge_error'], file=sys.stderr)
-            sys.exit(1)
+            # merge_error_times: only the first N merges refuse (a lint that ends meanwhile); unset, every one does.
+            tries = Path(os.environ['MERGE_MARKER'] + '.tries')
+            n = int(tries.read_text()) + 1 if tries.exists() else 1
+            tries.write_text(str(n))
+            if x.get('merge_error_times') is None or n <= x['merge_error_times']:
+                print(x['merge_error'], file=sys.stderr)
+                sys.exit(1)
         Path(os.environ['MERGE_MARKER']).write_text(joined)
     elif a[:2] == ['run', 'view']:
         print(x['logs'][a[a.index('--job') + 1]])
@@ -3102,7 +3107,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
 
     def run_case(self, *, base_lint="failure", base_red=("Main-thread concurrency", "Type scale"),
                  head_red=("Main-thread concurrency",), args=("--full", "--squash"), merge_error=None, ci_status="success",
-                 lint_conclusion="failure", merge_lands=False, merged_late=False, land_status=None):
+                 lint_conclusion="failure", merge_lands=False, merged_late=False, land_status=None, merge_error_times=None):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             # The land status a handoff reads (LAND_ROW_WHY): this fixture's, never the host's real cmux-gh.
@@ -3139,7 +3144,7 @@ class BaseRedAndReasonRegression(unittest.TestCase):
             fixture.write_text(json.dumps({"head": HEAD, "base": "feat-cmux-next", "routes": routes,
                                            "logs": {"7": lint_log(*head_red), "8": lint_log(*base_red)},
                                            "merge_error": merge_error, "merge_lands": merge_lands,
-                                           "merged_late": merged_late}))
+                                           "merged_late": merged_late, "merge_error_times": merge_error_times}))
             gh = directory / "gh"
             gh.write_text(FIXTURE_GH)
             gh.chmod(0o755)
@@ -3147,7 +3152,8 @@ class BaseRedAndReasonRegression(unittest.TestCase):
                 [str(ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", *args],
                 env={**os.environ, "PATH": str(directory) + os.pathsep + os.environ["PATH"], "FIXTURE": str(fixture),
                      "MERGE_MARKER": str(marker), "QUERIES": str(queries), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1",
-                     "GH_MERGE_GREEN_LAND_READER": str(reader), "GH_MERGE_GREEN_MERGED_REREAD_S": "0"},
+                     "GH_MERGE_GREEN_LAND_READER": str(reader), "GH_MERGE_GREEN_MERGED_REREAD_S": "0",
+                     "GH_MERGE_GREEN_LINT_NAP_S": "0"},
                 capture_output=True, text=True)
             merged = marker.read_text() if marker.exists() else None
             return result, merged, queries.read_text() if queries.exists() else ""
@@ -3359,6 +3365,40 @@ class BaseRedAndReasonRegression(unittest.TestCase):
                                           merge_error=self.SHIM_WAIT + self.SHIM_CHAT + self.shim_state("still going on the executor"))
         self.assertEqual(result.returncode, 75, result.stderr)
         self.assertNotIn("newest refusal", self.summary(result)[0])
+
+    # cmux-infra#6960 at f050c502 (2026-12-13 11:48Z): the land refused only because its merge lints were still running
+    # detached (about 25 s, verdict due in 888 s), and gh-merge-green refused at once. The same head merged 2 min later.
+    LINT_RUNNING = ("land executor: manaflow-ai/cmux#42 not merged: (ceiling, row waiting) land-judge: refused: checks still "
+                    "running at f050c50207af4d4c443d48d1408b900e501a2dac: merge lints (repo-wide lints on the merge) on the merge "
+                    "with base 6f07120aae72: running detached on datapacket-1 for 12 s under its own bound (pid 2845149); such "
+                    "runs here take about 25 s; its verdict is kept by (head, base), and the judgment after it ends reads it: "
+                    "verdict by 12:01:54Z at the latest (888 s)\n")
+
+    def merge_calls(self, queries):
+        return sum(1 for line in queries.splitlines() if line.startswith("pr merge"))
+
+    def test_a_refusal_for_merge_lints_still_running_waits_them_out_and_merges(self):
+        result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                merge_error=self.LINT_RUNNING, merge_error_times=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(merged)
+        self.assertEqual(self.merge_calls(queries), 2, queries)
+        self.assertIn("merge lints are still running", result.stderr)
+
+    def test_merge_lints_that_never_finish_refuse_after_a_bounded_retry(self):
+        result, merged, queries = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                                merge_error=self.LINT_RUNNING)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(merged)
+        self.assertEqual(self.merge_calls(queries), 3, queries)
+        self.assertIn("checks still running", self.refusal_line(result))
+
+    def test_any_other_refusal_tries_the_merge_once(self):
+        result, merged, queries = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error="  land-judge: refused [red_not_excused]: [base-red-not-yours] 'lint'; next: cmux-gh wait run manaflow-ai/cmux/1\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.merge_calls(queries), 1, queries)
 
     def test_a_merge_kept_for_the_daemon_ends_queued_not_refused(self):
         result, merged, _ = self.run_case(

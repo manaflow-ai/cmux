@@ -1842,7 +1842,47 @@ rest_merge_method() {
 }
 
 merge_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
-if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge_error_file"; then
+# A land refusal only because the merge lints are still running detached is a wait, not a verdict: cmux-infra#6960 at
+# f050c502 (2026-12-13 11:48Z) refused on "checks still running ... merge lints ... running detached ... for 12 s;
+# such runs here take about 25 s; ... verdict by 12:01:54Z at the latest (888 s)" and merged on a retry 2 min later.
+# At most two more tries of the same pinned head, unrolled (no loop): the first after the run's own estimate, the
+# last at its verdict deadline, both within --wait from this run's start. Any other refusal is tried once, as before.
+merge_lint_nap() {  # $1: first|last; prints the seconds to sleep, or fails when this refusal is not a running lint
+  local text ran about by left nap
+  text=$(cat "$merge_error_file")
+  grep -Eq 'checks still running at [0-9a-f]{7,40}: merge lints' <<<"$text" || return 1
+  grep -q 'running detached' <<<"$text" || return 1
+  ran=$(grep -Eo 'for [0-9]+ s under its own bound' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  about=$(grep -Eo 'take about [0-9]+ s' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  by=$(grep -Eo 'at the latest \([0-9]+ s\)' <<<"$text" | grep -Eo '[0-9]+' | head -n 1 || true)
+  left=$(( started_at + wait_seconds - $(date +%s) ))
+  [ "$left" -gt 0 ] || return 1
+  if [ "$1" = first ]; then
+    nap=$(( ${about:-30} - ${ran:-0} ))
+    [ "$nap" -ge 0 ] || nap=0
+    nap=$(( nap + 5 ))
+  else
+    nap=$(( ${by:-${about:-60}} + 5 ))
+  fi
+  [ "$nap" -le "$left" ] || nap=$left
+  printf '%s\n' "${GH_MERGE_GREEN_LINT_NAP_S:-$nap}"
+}
+merge_once() { gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge_error_file"; }
+merge_lint_pause() {  # $1: first|last; sleeps out a running lint, or fails when the refusal is anything else
+  local nap
+  nap=$(merge_lint_nap "$1") || return 1
+  printf 'note: %s: the merge lints are still running on the land executor; retrying the same head %s in %ss\n' \
+    "$ref" "$sha" "$nap" >&2
+  sleep "$nap"
+}
+merge_waiting_out_lints() {
+  merge_once "$@" && return 0
+  merge_lint_pause first || return 1
+  merge_once "$@" && return 0
+  merge_lint_pause last || return 1
+  merge_once "$@"
+}
+if ! merge_waiting_out_lints "$@"; then
   if graphql_quota_error "$merge_error_file"; then
     # Handled here: only the REST merge's own rate limit (gh() records it) makes this a rate limit.
     fallback_answered
