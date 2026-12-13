@@ -3261,6 +3261,40 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertNotEqual(result.returncode, 75)
         self.assertIn("refused", result.stderr)
 
+    # 2026-12-13, cmux#81583 and cmux#81602: the land's stderr held its timing lines before and after its verdict, and
+    # gh-merge-green printed "refused ...: land-judge (step):     _controller_fetch 1.2 s (at 1.4 s)" as the reason.
+    LAND_TIMING = ("  land-judge (step):     _controller_fetch 1.2 s (at 1.4 s)\n"
+                   "  land-judge (progress): 361 s into this merge check; now in its own rules (no child process)\n"
+                   "  land-judge (note): run 1 / 'lint': the classifier names no failing test for it\n")
+
+    def refusal_line(self, result):
+        lines = [line for line in result.stderr.splitlines() if line.startswith("not merged: gh pr merge refused")]
+        self.assertTrue(lines, result.stderr)
+        return lines[-1]
+
+    def test_the_land_judges_verdict_is_the_reason_not_its_timing_lines(self):
+        result, merged, _ = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error=self.LAND_TIMING
+            + "  land-judge: refused [red_not_excused]: [base-red-not-yours] 'lint'; next: cmux-gh wait run manaflow-ai/cmux/1\n"
+            + "  land-judge (step): classifier_refusal 245.5 s (at 410.1 s)\n"
+            + "  land_judge: CI reads from the controller's rollup: 6; GitHub fallbacks: 28\n")
+        self.assertNotEqual(result.returncode, 0)
+        line = self.refusal_line(result)
+        self.assertIn("land-judge: refused [red_not_excused]", line)
+        self.assertNotIn("_controller_fetch", line)
+
+    def test_githubs_own_refusal_after_a_land_judge_pass_is_the_reason(self):
+        result, merged, _ = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error=self.LAND_TIMING
+            + "  land-judge (pass): ok: manaflow-ai/cmux#42 may merge at abc\n"
+            + "  GitHub refused manaflow-ai/cmux#42 for its base-branch policy (not land-judge): see the PR's merge box\n")
+        self.assertNotEqual(result.returncode, 0)
+        line = self.refusal_line(result)
+        self.assertIn("GitHub refused manaflow-ai/cmux#42 for its base-branch policy", line)
+        self.assertNotIn("land-judge (step)", line)
+
     # The shim's stderr as cmux#81744 and cmux#81676 printed it (2026-12-12): its hub-wait progress, its chat-only
     # handoff, then the land's state line. gh-merge-green read the first of these as gh's refusal reason.
     SHIM_WAIT = "gh-quota: waiting up to 80s for the gh hub (pid 78144) to judge this call; the judgment runs there, not here\n"

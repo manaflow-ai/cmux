@@ -1862,7 +1862,11 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
     # refused ...: gh-quota: waiting up to 80s ..." (2026-12-12). The reason is gh's or the land's first line; only
     # when there is none, the shim's own last verdict line.
     # reach's own banner ("reach: land-local -> HOST") is routing, never a reason: cmux#82037 (2026-12-13).
-    merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | grep -v '^gh-quota: ' | grep -Ev '^reach: [^ ]+ -> ' | head -n 1 || true)
+    # A verdict line wins over the land's own timing lines ("land-judge (step|progress|note|pass):", "land_judge: CI
+    # reads"), which come before and after it: cmux#81583 and cmux#81602 (2026-12-13) printed a timing line as the reason.
+    merge_reason=$(grep -E '^[[:space:]]*(land-judge: refused|GitHub refused|cmux-gh land: refused)' <<<"$merge_error" | sed 's/^[[:space:]]*//' | head -n 1 || true)
+    [ -n "$merge_reason" ] || merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | grep -v '^gh-quota: ' | grep -Ev '^reach: [^ ]+ -> ' |
+      grep -Ev '^[[:space:]]*(land-judge \((step|progress|note|pass)\):|land_judge: )' | sed 's/^[[:space:]]*//' | head -n 1 || true)
     [ -n "$merge_reason" ] || merge_reason=$(grep '^gh-quota: ' <<<"$merge_error" | grep -Ev '^gh-quota: (waiting up to|still waiting on)| is chat-only ' | tail -n 1 || true)
     # The shim's handoff lines: the land took the merge and has not answered (no answer in its bound, still going
     # on the executor) or this host kept it for the daemon to forward. cmux#81676 (2026-12-12) printed "still going
