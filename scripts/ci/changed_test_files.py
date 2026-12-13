@@ -396,8 +396,12 @@ def run_one(path: str, root: Path, timeout: int) -> tuple[str, bool, str]:
 
 
 # The lines that name a failing test, as the base-red classifier reads them (scripts/ci/test_reds.py TEST_FAILED):
-# unittest's FAIL/ERROR headers, pytest's FAILED summary, Go's --- FAIL and cargo's "test X ... FAILED".
-FAILING_TEST_LINE = re.compile(r"^(?:(?:FAIL|ERROR|UNEXPECTED SUCCESS): \S+ \(.*|FAILED \S+::\S+.*|\s*--- FAIL: \S+ \(.*"
+# unittest's FAIL/ERROR headers, pytest's FAILED summary, Go's --- FAIL and cargo's "test X ... FAILED", and the bare
+# `FAIL: test_name` a test file with its own runner prints (tests/test_ci_change_areas.py). Without that last form the
+# check found no failing test in such a file, printed only its log's tail, and called a base red the pull request's
+# (cmux#76071, 2026-12-13: 6 of 263 failed on the PR, 9 of 263 on feat-cmux-next, "its head run names no failing test").
+FAILING_TEST_LINE = re.compile(r"^(?:(?:FAIL|ERROR|UNEXPECTED SUCCESS): \S+ \(.*|(?:FAIL|ERROR): test\w*|FAILED \S+::\S+.*"
+                               r"|\s*--- FAIL: \S+ \(.*"
                                r"|test \S+ \.\.\. FAILED)$", re.M)
 SHOWN_CHARS = 20000
 
