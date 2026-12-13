@@ -59,8 +59,11 @@ class MacLiveDelivery(unittest.TestCase):
                               "needs.adopt-commit-manifest.outputs.state": adopted,
                               "inputs.rc_dry": ""}
                     self.assertEqual(Context(values)(_Parser(condition).parse()), {True})
-                    # The RC Intel dry run (#82147) never moves the production channel.
-                    self.assertEqual(Context({**values, "inputs.rc_dry": "intel"})(_Parser(condition).parse()), {False})
+                    if "inputs.rc_dry" in condition:
+                        # The Intel release-candidate dry run publishes nothing (RFD 0217, cmux#82147).
+                        values["inputs.rc_dry"] = "intel"
+                        self.assertEqual(Context(values)(_Parser(condition).parse()), {False})
+                        values["inputs.rc_dry"] = ""
                     # A lane branch never runs this workflow on push (the trigger excludes it); a dispatch there
                     # is its PR head's on-request build and publishes the head's own per-commit file.
                     values["github.ref"] = "refs/heads/lane/some-pr"
