@@ -112,7 +112,7 @@ pub(crate) fn home_owner_is_foreign(owner: Option<u32>, uid: u32) -> bool {
     uid != 0 && owner.is_some_and(|owner| owner != uid)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod foreign_home_tests {
     use super::home_owner_is_foreign;
 
