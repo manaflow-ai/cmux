@@ -14,12 +14,17 @@
 // about 2,300 modules, 35 s cold on an idle 96-core builder, so the browser pays for them anyway.
 
 import type { ViteDevServer } from "vite";
+import { loadScaledMs } from "./hostLoad";
 
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']((?:\.{1,2})?\/[^"'\s]+)["']/g;
 const SCRIPT = /<script\b[^>]*\bsrc=["']((?:\.{1,2})?\/[^"']+)["']/g;
 
 /** Requests `page` on `base` and every module it imports; returns how many modules it fetched. */
-export async function warmDevServer(base: string, page: string, { timeoutMs = 100_000, limit = 4_000, jobs = 8 } = {}) {
+export async function warmDevServer(
+  base: string,
+  page: string,
+  { timeoutMs = loadScaledMs(100_000), limit = 4_000, jobs = 8 } = {},
+) {
   const deadline = Date.now() + timeoutMs;
   const seen = new Set<string>();
   const queue: string[] = [];

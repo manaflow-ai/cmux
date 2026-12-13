@@ -5,6 +5,12 @@
 /// the motion renders it again.
 export const FIELD_GROWTH_EVENT = "acpmux-field-growth";
 
+/// The field's growth landed at once mid-motion because frames dropped (fieldGrowth.ts, `FOLD_DROP_MS`):
+/// dispatched on the field, bubbling, in the same task that cancels its animation, so what moves with it
+/// (the transcript's rows) lands in the same frame. Played on, the rows glided on the compositor while
+/// the field's top edge waited for the page's next frame: the two parted, then the composer jumped.
+export const FIELD_GROWTH_LANDED_EVENT = "acpmux-field-growth-landed";
+
 /// An attachment tile in the text took a new shape with no edit (its header read, its loading tile
 /// turned into its chip, its chip dropped before its node goes): dispatched on the tile's node, bubbling,
 /// in the render's own commit (inlineAttachments.tsx), so the field's move (fieldGrowth.ts) starts
