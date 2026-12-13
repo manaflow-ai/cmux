@@ -187,6 +187,7 @@ extension SidebarUpdateCardView {
         if notesPinned { return }
         notesCloseWaited += Self.notesCloseDelay
         if isHovered && !isHiddenOrHasHiddenAncestor { return }
+        if hoverCards()?.mouseButtonDown() == true { notesCloseWaited = .zero; return armNotesClose() }
         if let notes = notesFrame, notes.contains(screenPointer()) { return }
         let onTheWay = pointerIsInNotesCorridor() || pointerIsOverCard() || pointerIsOverNotes()
         if onTheWay, notesCloseWaited < Self.notesCorridorLimit { return armNotesClose() }

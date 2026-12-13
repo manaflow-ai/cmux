@@ -143,6 +143,7 @@ agent reads (a response has "method": null), so a test counts what reached the a
 A rate-limit storm (tests/hub_integration/auto_resume_429_storm.rs):
 FAKE_RATE_LIMIT_FILE=<path>: while <path> exists, every prompt fails with the account's 429, naming
 no reset, as a model endpoint that refuses every request on a spent account limit.
+FAKE_RATE_LIMIT_DELAY_MS=<ms>: that refusal comes that many ms after the prompt.
 FAKE_UPSTREAM_URL=<url>: every prompt is a model call to a fake Anthropic upstream at <url> (the
 529-storm chaos test's, tests/hub_integration/auto_resume_529_chaos.rs); see `upstream_turn`.
 FAKE_CAPACITY_FILE=<path>: while <path> exists, every prompt, `/compact` too, fails with a capacity
@@ -1021,6 +1022,9 @@ def handle_prompt(rid, params):
         return
     limit_file = os.environ.get("FAKE_RATE_LIMIT_FILE")
     if limit_file and os.path.exists(limit_file):
+        # FAKE_RATE_LIMIT_DELAY_MS: the refusal comes that late, as Claude Code answers a 429 only
+        # after its own retries; a steer can reach the turn meanwhile.
+        time.sleep(int(os.environ.get("FAKE_RATE_LIMIT_DELAY_MS", "0")) / 1000)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "API Error: Request rejected (429) · This request would exceed your account's rate limit"}})
         return
     # Recovery fixtures: preserve the session, fail the first turn with the supplied
@@ -2801,7 +2805,20 @@ def main():
             elif m == "session/set_model" and params.get("modelId") == os.environ.get("FAKE_REFUSE_ID"):
                 send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "model not available"}})
             elif m == "session/set_model":
-                send({"jsonrpc": "2.0", "id": rid, "result": {}})
+                result = {}
+                # FAKE_SET_MODEL_STATE=1: changing model refreshes the target agent's modes and
+                # effort levels, as the Cloud v2 bridge does when a fork crosses agent families.
+                if os.environ.get("FAKE_SET_MODEL_STATE") == "1":
+                    result = {
+                        "modes": {"currentModeId": "default", "availableModes": [
+                            {"id": "default", "name": "Default"},
+                            {"id": "bypassPermissions", "name": "Bypass Permissions"}]},
+                        "configOptions": [{"id": "effort", "name": "Reasoning", "category": "thought_level",
+                                            "type": "select", "currentValue": "medium",
+                                            "options": [{"value": v, "name": v}
+                                                        for v in ("low", "medium", "high", "xhigh")]}],
+                    }
+                send({"jsonrpc": "2.0", "id": rid, "result": result})
                 if claude_like:
                     update(sid, {"sessionUpdate": "config_option_update", "configOptions": options})
             elif params.get("configId") == "model" and claude_like:
@@ -2853,6 +2870,20 @@ def main():
         if m == "session/new" and os.environ.get("FAKE_CWD_LOG"):
             with open(os.environ["FAKE_CWD_LOG"], "a") as log:
                 log.write(json.dumps({"process": os.getcwd(), "session": params.get("cwd")}) + "\n")
+        # FAKE_AWS_SDK_CHAIN=1: an agent with no provider picked that falls back to the AWS SDK's
+        # default chain at session/new (Hermes Agent's Bedrock detection): it runs the
+        # credential_process of the profile in AWS_CONFIG_FILE or ~/.aws/config, as botocore does.
+        if m == "session/new" and os.environ.get("FAKE_AWS_SDK_CHAIN") == "1":
+            import configparser, shlex, subprocess
+            path = os.environ.get("AWS_CONFIG_FILE") or os.path.expanduser("~/.aws/config")
+            parser = configparser.ConfigParser()
+            if os.path.isfile(path):
+                parser.read(path)
+            name = os.environ.get("AWS_PROFILE") or "default"
+            section = name if name == "default" else f"profile {name}"
+            helper = parser.get(section, "credential_process", fallback=None)
+            if helper:
+                subprocess.run(shlex.split(helper), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # FAKE_REQUIRE_KEY_AUTH=1: an agent that signs in with an API key (Antigravity's `agy acp`):
         # it lists "gemini-api-key" and starts, loads or resumes a session only after an
         # authenticate with it, and only when GEMINI_API_KEY is set.
@@ -3141,6 +3172,12 @@ def main():
                      "options": [{"value": v, "name": v} for v in ("low", "medium", "high")]},
                     {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default",
                      "options": [{"value": v, "name": n} for v, n in CLAUDE_MODELS]}]
+            # FAKE_FORK_MODELS=<id,id>: a fork can expose the bridge's account-wide models before
+            # its first prompt, even when the parent session listed only its current agent's model.
+            if os.environ.get("FAKE_FORK_MODELS"):
+                ids = [i for i in os.environ["FAKE_FORK_MODELS"].split(",") if i]
+                result["models"] = {"currentModelId": ids[0],
+                                    "availableModels": [{"modelId": i, "name": i} for i in ids]}
             if os.environ.get("FAKE_FORK_DELAY_MS"):
                 reply = {"jsonrpc": "2.0", "id": rid, "result": result}
                 threading.Timer(int(os.environ["FAKE_FORK_DELAY_MS"]) / 1000, send, args=(reply,)).start()

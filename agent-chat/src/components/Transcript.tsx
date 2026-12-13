@@ -1,5 +1,5 @@
 import { Popover } from "@base-ui-components/react/popover";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Block, ChangedFile, SessionActions } from "../session";
 import { fileDiffCacheKey } from "../session";
 import { agentChatText } from "../i18n";
@@ -211,6 +211,35 @@ export function ActivityIndicatorBlock({ label, startedAt }: { label: "Thinking"
       <span className="activity-label">{label}</span>
       {elapsed >= 3 ? <span className="activity-elapsed tabular-nums"> · {elapsed}s</span> : null}
       <span className="activity-hint">esc to interrupt</span>
+    </div>
+  );
+}
+
+function useDelayedVisible(show: boolean, delayMs = 300): boolean {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!show) {
+      setVisible(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setVisible(true), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [delayMs, show]);
+  return visible;
+}
+
+export function TranscriptLoadingBlock({ loading }: { loading: boolean }) {
+  const visible = useDelayedVisible(loading);
+  if (!loading) return null;
+  return (
+    <div
+      className="transcript-loading"
+      data-visible={visible ? "true" : "false"}
+      role="status"
+      aria-label="Loading conversation"
+      aria-hidden={visible ? undefined : true}
+    >
+      <span className="transcript-loading-slot">{visible ? <Spinner size={12} /> : null}</span>
     </div>
   );
 }
@@ -982,9 +1011,10 @@ function PreviousMessagesDisclosure({ count, expanded, onToggle }: { count: numb
   );
 }
 
-export function Blocks({
+export const Blocks = memo(function Blocks({
   blocks,
   status,
+  historyLoading = false,
   actions,
   onFork,
   forkPending,
@@ -999,6 +1029,7 @@ export function Blocks({
 }: {
   blocks: Block[];
   status?: string;
+  historyLoading?: boolean;
   actions: SessionActions;
   onFork: () => void;
   forkPending: boolean;
@@ -1069,7 +1100,8 @@ export function Blocks({
       })}
       {virtualized ? <div style={{ height: virtual.range.bottom }} /> : null}
       {canFoldHistory && historyExpanded ? <button type="button" className="turn-history-collapse" onClick={() => setHistoryExpanded(false)}>{agentChatText("hideOlderMessages")}</button> : null}
+      {historyLoading ? <TranscriptLoadingBlock loading={historyLoading} /> : null}
       {activity.show ? <ActivityIndicatorBlock key={activityKey} label={activity.label} startedAt={activityStartedAt} /> : null}
     </div>
   );
-}
+});

@@ -56,11 +56,14 @@ extension DevSwitches {
         .onboardingPermissions,
         .paletteStyle,
         .workspacesKnob,
+        .conversationKnob,
         .tabsPageMenu,
         .debugCaretTrace,
         .chatIndicator,
+        .tabsHiddenPause,
         .workspacesDeflate,
         .workspacesOmitEmpty,
         .workspacesSlim,
+        .terminalDeflateStream,
     ]
 }

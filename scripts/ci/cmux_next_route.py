@@ -185,6 +185,7 @@ SWIFT_JOB_INPUTS = (
     "cmux-tui/crates/cmux-daemon-launch-core/",
     "cmux-tui/crates/cmux-update-prewarm-core/",
     "cmux-tui/crates/cmux-health-core/",
+    "cmux-tui/crates/cmux-launch-draft/",
     "cmux-tui/crates/cmux-sign-clone-sweep/",
     "cmux-tui/crates/cmux-launch-image/",
     "cmux-tui/crates/cmux-pane-pictures/",
@@ -714,11 +715,26 @@ class DaemonGraph:
         if self.placement.unknown(path):
             return f"{path} is under cmux-tui/ in no Cargo package and no job's input: the daemon tier runs"
         # An entry is a file, or a directory with or without its "/" (a gitlink: the submodule's path itself).
-        hit = next((entry for entry in self.inputs
-                    if path == entry.rstrip("/") or path.startswith(entry.rstrip("/") + "/")), None)
-        if hit is None:
+        # The path and each folder above it are looked up in an index of the inputs (the first listed entry
+        # wins, as a scan of the list did): a scan of every input per path cost changed files x inputs and
+        # made a diff of a few hundred files take minutes (tests/test_cmux_next_route.py exit 124, 2026-12-13).
+        index = self._input_index()
+        parts = path.split("/")
+        hits = [index[a] for a in ("/".join(parts[:i]) for i in range(1, len(parts) + 1)) if a in index]
+        if not hits:
             return None
+        hit = self.inputs[min(hits)]
         return f"{path} reaches the daemon ({hit} is an input of {AFFECTED_JOBS_MAP} {DAEMON_JOB})"
+
+    def _input_index(self) -> dict[str, int]:
+        """Each input without its trailing "/", to its first position in self.inputs; built once."""
+        index = self.__dict__.get("_index")
+        if index is None:
+            index = {}
+            for i, entry in enumerate(self.inputs):
+                index.setdefault(entry.rstrip("/"), i)
+            self.__dict__["_index"] = index
+        return index
 
 
 def daemon_graph(root: Path) -> DaemonGraph | None:

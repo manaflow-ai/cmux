@@ -197,6 +197,25 @@ grep -qF "app-ffi-pin-checksum: $sum2" "$repo/Packages/macOS/CmuxNext/Package.sw
 # The change's own release is preferred, oldest candidate first.
 git -C "$repo" checkout -q -- Packages
 sum1="$(printf 'a%.0s' {1..64})"
+
+# An earlier tag can have both metadata files and still be unusable. Its presence must not
+# shadow a later compatible release, and check-only must never accept it in isolation.
+for bad in source checksum duplicate; do
+  publish "$v2" "$sum1"
+  case "$bad" in
+    source) printf '%s\n' "$v1" > "$store/cmux-app-ffi-$v2/SOURCE_SHA" ;;
+    checksum) printf 'invalid  CCmuxAppFFI.xcframework.zip\n' > "$store/cmux-app-ffi-$v2/SHA256SUMS" ;;
+    duplicate) printf '%s  CCmuxAppFFI.xcframework.zip\n' "$sum2" >> "$store/cmux-app-ffi-$v2/SHA256SUMS" ;;
+  esac
+  out="$(run --check-only --rev "$v2")" && fail "check-only accepted invalid $bad: $out"
+  out="$(run --check-only)" || fail "invalid $bad shadowed the compatible release during admission: $out"
+  [[ "$out" == *"cmux-app-ffi-$u2 (the release"* ]] || fail "wrong release selected: $out"
+  [[ "$(pinned)" == "$v1 "* ]] || fail "check-only changed the pin"
+  out="$(run)" || fail "invalid $bad shadowed the compatible release during pinning: $out"
+  [[ "$(pinned)" == "$u2 $sum2" ]] || fail "invalid $bad changed the selected release: $(pinned)"
+  git -C "$repo" checkout -q -- Packages
+done
+
 publish "$v2" "$sum1"
 out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=5 run)" || fail "the pin did not move: $out"
 [[ "$(pinned)" == "$v2 $sum1" ]] || fail "pin is not the release of the last FFI change: $(pinned)"
@@ -205,4 +224,13 @@ out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=5 run)" || fail "the pin did not move: 
 # Already pinned to HEAD's FFI sources: nothing to do.
 out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=0 run)" || fail "an already current tree failed: $out"
 [[ "$out" == *"already pins cmux-app-ffi-$v2"* ]] || fail "no already line: $out"
+
+# A recovery publisher can release directly from a selected push outside the old ten-commit probe window.
+git -C "$repo" checkout -q -- Packages
+rm -rf "$store/cmux-app-ffi-$v2" "$store/cmux-app-ffi-$u2"
+for n in {1..11}; do git -C "$repo" commit -q --allow-empty -m "later push $n"; done
+latest="$(git -C "$repo" rev-parse HEAD)"
+publish "$latest" "$sum2"
+out="$(run)" || fail "the selected push's exact release was not tried: $out"
+[[ "$(pinned)" == "$latest $sum2" ]] || fail "the selected push's release was not pinned: $(pinned)"
 echo "nightly-app-ffi-tip-pin: ok"

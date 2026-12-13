@@ -5,6 +5,8 @@ A push to feat-cmux-next that changes Swift names a passing app + package compil
 `Compiled: <job id>` trailer; the build controller is asked about the job (here a fake). Run:
 python3 -I tests/test_cmux_next_compile_trailer.py
 """
+import sys
+import importlib
 import importlib.util
 import os
 import subprocess
@@ -24,9 +26,14 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("compile_trailer", ROOT / "scripts/cmux-next/compile_trailer.py")
 ct = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ct)
-gate_spec = importlib.util.spec_from_file_location("prepush_gate", ROOT / "scripts/cmux-next/prepush-gate.py")
-gate = importlib.util.module_from_spec(gate_spec)
-gate_spec.loader.exec_module(gate)
+gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+if gate is None:
+    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if gate is None:
+        _gate_spec = importlib.util.spec_from_file_location('prepush_gate', ROOT / "scripts/cmux-next/prepush-gate.py")
+        gate = importlib.util.module_from_spec(_gate_spec)
+        sys.modules['prepush_gate'] = gate
+        _gate_spec.loader.exec_module(gate)
 
 PKG = "Packages/macOS/CmuxNext"
 MANIFEST = """// swift-tools-version: 6.2

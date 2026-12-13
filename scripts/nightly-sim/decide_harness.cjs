@@ -94,7 +94,7 @@ const context = {
 };
 
 (async () => {
-  const decide = require(path.join(repoRoot, 'scripts/ci/nightly-steps/decide.cjs'));
+  const decide = require(world.decidePath || path.join(repoRoot, 'scripts/ci/nightly-steps/decide.cjs'));
   const github = octokit();
   try {
     await decide({ require, __original_require__: require, github, octokit: github, getOctokit: octokit, context, core,
