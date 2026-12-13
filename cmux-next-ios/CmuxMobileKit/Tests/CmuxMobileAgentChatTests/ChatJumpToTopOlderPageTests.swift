@@ -104,6 +104,11 @@ import UIKit
         let source = Paging()
         let store = AgentChatStore(source: source)
         store.jumpRoute = route
+        // The swap route's hold for the first page is the steady list's (what every build runs); unit
+        // tests otherwise build the classic one, where the jump scrolled to the oldest row held and read
+        // the page before it.
+        ChatListEngine.testsUseSteady = route == .swap
+        defer { ChatListEngine.testsUseSteady = false }
         store.nextFrame = nil
         store.apply(.earlierHistory(true))
         store.apply(.batch((60..<120).flatMap { SmoothChatTests.turn($0) }))
