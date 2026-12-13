@@ -41,11 +41,15 @@ git reset -q --hard "$base_sha"
 
 open_pr() { gh pr list --repo "$repo" --base "$base" --head "$branch" --state open --json url --jq '.[0].url // empty' 2>/dev/null || true; }
 
-old_snapshot="$(jq -r '.apt.ubuntu.snapshot' "$lock")"
+old_snapshot="$(bun -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).apt.ubuntu.snapshot)' "$lock")"
 moved_file="$(mktemp)"
 target_lock_file="$(mktemp)"
-trap 'rm -f "$moved_file" "$target_lock_file"' EXIT
-bun "$apt_debs" --lock "$PWD/$lock" --repin --snapshot "$snapshot" | tee /dev/stderr | sed -n 's/^repin: //p' > "$moved_file"
+repin_log="$(mktemp)"
+trap 'rm -f "$moved_file" "$target_lock_file" "$repin_log"' EXIT
+# A file, not `tee /dev/stderr`: Linux refuses to open /dev/stderr when it is a socket (ENXIO), as a spawned child's is.
+bun "$apt_debs" --lock "$PWD/$lock" --repin --snapshot "$snapshot" > "$repin_log"
+cat "$repin_log" >&2
+sed -n 's/^repin: //p' "$repin_log" > "$moved_file"
 # Every pin resolves in the snapshot it names, and the records are that snapshot's: the bake installs by these.
 bun "$apt_debs" --lock "$PWD/$lock" --check >&2
 if [ ! -s "$moved_file" ]; then
@@ -75,7 +79,7 @@ $(sed 's/^/- /' "$moved_file")"
 if [ -n "${REPIN_DRY_RUN:-}" ]; then report dry-run "$(git rev-parse HEAD)"; exit 0; fi
 git push -q origin "HEAD:refs/heads/${branch}"
 body_file="$(mktemp)"
-trap 'rm -f "$moved_file" "$target_lock_file" "$body_file"' EXIT
+trap 'rm -f "$moved_file" "$target_lock_file" "$repin_log" "$body_file"' EXIT
 {
   echo "Ubuntu moved ${count} pinned packages between snapshot ${old_snapshot} and ${snapshot}. The base image takes these updates, and a pin left behind can break an exact-version dependency in the graduated closure (2026-12-12: libgfortran5 on gcc-14-base). This PR moves every pin to the snapshot's version and rewrites their .deb records from the same index, with \`apt-debs.ts --repin --snapshot ${snapshot}\`. \`apt-debs.ts --check\` passed on the result."
   echo
