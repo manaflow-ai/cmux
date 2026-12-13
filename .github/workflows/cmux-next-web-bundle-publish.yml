@@ -193,7 +193,6 @@ jobs:
             /Resources/markdown-viewer/
             /release-notes/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
-            /cmux-tui/crates/*/spec/
       # Every input the key hashes, followed until none is left out (an input outside the dirs above can import
       # another). source_key skips a file the worktree lacks, so a missing input would publish under a key no app
       # asks for: a run with one still left out fails here instead.
@@ -228,6 +227,12 @@ jobs:
           echo "::error::the sparse checkout still lacks source key inputs; set vars.NEXT_WEB_BUNDLE_SPARSE=0 for the full tree"
           git ls-files -t -- "${inputs[@]}" | grep '^S ' | head -20
           exit 1
+      # build-web-bundles.sh builds githubRefsStore.ts's wasm with cargo from cmux-tui crate cmux-github-refs (#79065),
+      # and cargo loads every member and path dependency of the workspace: without them every push failed at "Build
+      # the web bundles" (run 48623994795). The generator reads the manifests, so a new path dependency needs no edit.
+      - name: Add the cmux-tui workspace cargo loads
+        if: ${{ !inputs.pr && !inputs.ref && format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) != '0' }}
+        run: python3 scripts/cmux-next/sparse_cargo_paths.py --add
       - name: Check out the whole tree
         if: ${{ inputs.pr || inputs.ref || format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) == '0' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

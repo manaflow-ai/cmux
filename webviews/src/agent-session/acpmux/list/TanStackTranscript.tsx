@@ -1222,11 +1222,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         event.preventDefault();
         return;
       }
-      if (typeof opening !== "boolean" || !followingRef.current || pendingScrollRef.current) return;
-      // Release follow before an open is measured, so the hold and the bottom pin never compete.
+      if (typeof opening !== "boolean" || pendingScrollRef.current) return;
       if (opening) {
+        if (!followingRef.current) return;
+        // Release follow before an open is measured, so the hold and the bottom pin never compete.
+        event.preventDefault();
         stopFollowing();
-      } else if (atFoldBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 2)) {
+      } else if (followingRef.current && atFoldBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 2)) {
         // A close at the bottom lets the list pin the end. The header moves with the rows above it.
         event.preventDefault();
       }
