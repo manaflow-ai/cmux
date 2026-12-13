@@ -1817,17 +1817,14 @@
         }
       },
       "sign-live-code-variant": {
-        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
-          "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
-        },
         "Hold the whole Mac before any credential": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
         },
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
+        },
         "Claim the whole Mac for signing": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
-        },
-        "Initialize cmux-next notices submodule": {
-          "plumbing": true
         },
         "Select Xcode": {
           "plumbing": true
@@ -1838,29 +1835,44 @@
         "Install create-dmg": {
           "plumbing": true
         },
-        "Download the live code overlay (parallel ranges)": {
-          "nightly_only": "reads the overlay artifact ZIP over parallel range requests, pinned to the build job's artifact id and digest; any miss leaves actions/download-artifact to run (tests/test_ci_parallel_artifact_transport.py)"
-        },
-        "Start the module outputs upload beside Apple's wait": {
-          "nightly_only": "starts the module outputs' write-once upload in the background, continue-on-error; publish takes its result or uploads them itself (scripts/ci/nightly-steps/live-code-variant.sh upload-start)"
-        },
-        "Graft the overlay into the published nightly's app": {
-          "nightly_only": "copies the published nightly app and places the live code overlay in it, no bundle code (scripts/ci/nightly-steps/live-code-variant.sh)"
-        },
         "Import the Developer ID certificate": {
           "nightly_only": "imports the nightly's Developer ID identity into a temporary keychain"
         },
         "Sign the variant as the nightly is signed": {
-          "nightly_only": "re-seals the variant with the nightly's identity, hardened runtime and entitlements, continue-on-error"
+          "nightly_only": "unpacks the grafted variant and re-seals it with the nightly's identity, hardened runtime and entitlements, continue-on-error (scripts/ci/nightly-steps/live-code-variant.sh unpack-sign)"
         },
         "Notarize the variant and its DMG": {
           "nightly_only": "notarizes as the nightly does (scripts/ci/notarize-nightly-dmg.sh)"
         },
         "Delete the signing keychain": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
+        }
+      },
+      "prepare-live-code-variant": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
+        "Select Xcode": {
+          "plumbing": true
+        },
+        "Select the SDK of the selected Xcode": {
+          "plumbing": true
+        },
+        "Download the live code overlay (parallel ranges)": {
+          "nightly_only": "reads the overlay artifact ZIP over parallel range requests, pinned to the build job's artifact id and digest; any miss leaves actions/download-artifact to run (tests/test_ci_parallel_artifact_transport.py)"
+        },
+        "Graft the overlay into the published nightly's app": {
+          "nightly_only": "copies the published nightly app, places the live code overlay in it and packs the unsigned variant for the signer, no bundle code (scripts/ci/nightly-steps/live-code-variant.sh pack)"
+        }
+      },
+      "upload-live-code-modules": {
+        "Upload the module outputs beside Apple's wait": {
+          "nightly_only": "uploads the module outputs write-once to the nightly-next files from a Linux job while the signer waits on Apple (scripts/ci/publish-nightly-next-r2.py)"
+        }
+      },
+      "publish-live-code-variant": {
         "Publish the variant and its module outputs": {
-          "nightly_only": "uploads the variant DMG, its module outputs and live-code-<commit>.json write-once to the nightly-next files"
+          "nightly_only": "uploads the notarized variant DMG, the module outputs unless upload-live-code-modules did, and live-code-<commit>.json write-once to the nightly-next files"
         }
       },
       "retry-nightly-next": {
@@ -3489,6 +3501,15 @@
         }
       },
       "nightly-shipping-summary": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
+        },
+        "Unpack this run's scripts/ci": {
+          "plumbing": true
+        },
+        "Read scripts/ci from the host's git mirror": {
+          "plumbing": true
+        },
         "Summarize this attempt's shipping result": {
           "nightly_only": "summarizes publication outputs from the release-only publish-nightly job and its prerequisite jobs; pull requests do not publish nightly artifacts"
         }

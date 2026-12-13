@@ -655,6 +655,9 @@
     "nightly.yml#build-live-code-variant": {
       "class": "apple-app-build"
     },
+    "nightly.yml#prepare-live-code-variant": {
+      "class": "apple-app-build"
+    },
     "nightly.yml#sign-live-code-variant": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."

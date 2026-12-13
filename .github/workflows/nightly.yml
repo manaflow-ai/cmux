@@ -3531,28 +3531,11 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-        # Run-attempt ownership spans the split publisher without adoption by this job.
-        run: |
-          set -euo pipefail
-          ci=.nightly-signing-control/scripts/ci
-          python3 "$ci/nightly_next_signer_admission.py" acquire --public-owner-status --wait-seconds 0
-          # A successful earlier admission can be reused by Re-run failed jobs.
-          if [[ "$ADMITTED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" && "$FORCE_BUILD" != 'true' ]] &&
-              bash "$ci/timeout.sh" 6 python3 "$ci/nightly_next_same_sha.py" "$BUILD_SHA"; then
-            echo "LEFT_SLOT=1" >> "$GITHUB_ENV"
-            echo "published=true" >> "$GITHUB_OUTPUT"
-            python3 "$ci/nightly_next_signer_admission.py" release || echo "::warning::Could not release the Nightly source reservation"
-          fi
+        run: bash .nightly-signing-control/scripts/ci/nightly-steps/sign-manual-source-fence.sh
 
       - name: Install the current signing keychain controls
         if: inputs.nightly_next_unsigned_run != ''
-        run: |
-          set -euo pipefail
-          # Why: 2026-12-10-source-bound-notices-and-entitlements-st-l3390.md
-          for control in scripts/ci/signing-keychain.sh scripts/ci/lib/signing-runtime-guard.sh scripts/import-apple-developer-id-intermediates.sh; do
-            cp ".nightly-signing-control/$control" "$control"
-          done
-          echo "Unsigned resume signing controls: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+        run: bash .nightly-signing-control/scripts/ci/nightly-steps/sign-install-current-keychain-controls.sh
 
       - &legacy-route-shared-5
         name: Initialize cmux-next notices submodule
@@ -5945,7 +5928,8 @@ jobs:
         run: &nightly-scripts-unpack |
           d="$GITHUB_WORKSPACE/${SCRIPTS_DIR:-}" && mkdir -p "$d" && tar -xf "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" -C "$d"
           echo "github.com git fetches this job: 0 (scripts/ci from this run's artifact)"; echo "ok=true" >> "$GITHUB_OUTPUT"
-      - name: Read scripts/ci from the host's git mirror
+      - &nightly-scripts-mirror
+        name: Read scripts/ci from the host's git mirror
         id: mirror-scripts
         if: &same-if-15 runner.environment == 'self-hosted' && steps.run-scripts.outputs.ok != 'true'
         continue-on-error: true
@@ -6172,14 +6156,7 @@ jobs:
         env:
           SCRIPTS_DIR: .publish-tooling
         run: *nightly-scripts-unpack
-      - name: Read scripts/ci from the host's git mirror
-        id: mirror-scripts
-        if: *same-if-15
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          SCRIPTS_DIR: .publish-tooling
-        run: *nightly-scripts-mirror-run
+      - *nightly-scripts-mirror
       # Why: pub-tooling-checkout.md
       - *pub-tooling-checkout
 
@@ -8431,33 +8408,28 @@ jobs:
         id: live-code-built
         run: bash scripts/ci/nightly-steps/live-code-variant.sh built "$COMMIT" "$RUNNER_TEMP/live-code"
 
-  # Why: 2026-11-28-sign-live-code-variant-comments.md
-  sign-live-code-variant:
-    needs: [decide, pick-nightly-next-signer, build-live-code-variant]
+  # Why: 2026-12-13-live-code-variant-signer-split.md
+  prepare-live-code-variant:
+    needs: [decide, build-live-code-variant]
     if: "!cancelled() && needs.build-live-code-variant.outputs.built == 'true'"
     continue-on-error: true
-    environment: ${{ needs.decide.outputs.environment }}
-    # Why: 2026-12-03-sign-live-code-variant-runs-on.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
-    timeout-minutes: ${{ 160 }}
+    runs-on: *shared-runs-on-10
+    timeout-minutes: ${{ 60 }}
     permissions:
       contents: read
       actions: read # the overlay's artifact ZIP, over parallel range requests
-    env:
+    outputs:
+      app: ${{ steps.graft.outputs.app }}
+    env: &live-code-variant-env
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: *required-sdk-major
       BUILD: ${{ needs.build-live-code-variant.outputs.build }}
       COMMIT: ${{ needs.build-live-code-variant.outputs.commit }}
     steps:
-      - *hold-the-whole-mac
       - *github-token-for-git
       - *checkout-default
-      - *nightly-step-dup-8
-      - *legacy-route-shared-5
       - *select-xcode
       - *select-xcode-sdk
-      - *set-up-node
-      - *nightly-step-dup-7
       # Why: 2026-12-01-live-code-overlay-parallel-download.md
       - name: Download the live code overlay (parallel ranges)
         id: live-code-parallel
@@ -8473,16 +8445,53 @@ jobs:
         if: steps.live-code-parallel.outputs.hit != 'true'
         timeout-minutes: 25
         uses: *a-download
-        with:
+        with: &live-code-download
           name: live-code-${{ env.BUILD }}
           path: ${{ runner.temp }}/live-code
-      # Why: 2026-12-06-live-code-modules-upload-beside-notary.md
-      - name: Start the module outputs upload beside Apple's wait
-        continue-on-error: true
-        env: *r2-next-env
-        run: bash scripts/ci/nightly-steps/live-code-variant.sh upload-start "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$RUNNER_TEMP/live-code-modules-upload"
       - name: Graft the overlay into the published nightly's app
-        run: bash scripts/ci/nightly-steps/live-code-variant.sh prepare "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code"
+        id: graft
+        run: bash scripts/ci/nightly-steps/live-code-variant.sh pack "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code" "$RUNNER_TEMP/live-code-variant/live-code-variant.tar.gz"
+      - name: Upload the grafted variant
+        uses: *a-upload
+        with:
+          name: live-code-variant-unsigned-${{ env.BUILD }}
+          path: ${{ runner.temp }}/live-code-variant/live-code-variant.tar.gz
+          if-no-files-found: error
+          retention-days: 1  # retention-class: handoff
+          compression-level: 0
+          overwrite: true
+
+  # Why: 2026-11-28-sign-live-code-variant-comments.md
+  sign-live-code-variant:
+    needs: [decide, pick-nightly-next-signer, build-live-code-variant, prepare-live-code-variant]
+    if: "!cancelled() && needs.prepare-live-code-variant.outputs.app != ''"
+    continue-on-error: true
+    environment: ${{ needs.decide.outputs.environment }}
+    # Why: 2026-12-03-sign-live-code-variant-runs-on.md
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
+    timeout-minutes: ${{ 160 }}
+    permissions:
+      contents: read
+    outputs:
+      signed: ${{ steps.signed-up.outcome == 'success' }}
+    env: *live-code-variant-env
+    steps:
+      - *hold-the-whole-mac
+      - *github-token-for-git
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - *nightly-step-dup-8
+      - *select-xcode
+      - *select-xcode-sdk
+      - *set-up-node
+      - *nightly-step-dup-7
+      - name: Download the grafted variant
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: live-code-variant-unsigned-${{ env.BUILD }}
+          path: ${{ runner.temp }}/live-code-variant
       - name: Import the Developer ID certificate
         env: *nightly-env-dup-1
         run: ./scripts/ci/signing-keychain.sh create
@@ -8490,7 +8499,7 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bash scripts/ci/nightly-steps/live-code-variant.sh sign "$VARIANT_APP" "$VARIANT_ENTITLEMENTS"
+        run: bash scripts/ci/nightly-steps/live-code-variant.sh unpack-sign "$RUNNER_TEMP/live-code-variant/live-code-variant.tar.gz" "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD"
       - name: Notarize the variant and its DMG
         timeout-minutes: 75
         env:
@@ -8509,23 +8518,85 @@ jobs:
       - name: Delete the signing keychain
         if: always()
         run: ./scripts/ci/signing-keychain.sh delete
+      - name: Upload the notarized variant DMG
+        id: signed-up
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: live-code-variant-signed-${{ env.BUILD }}
+          path: ${{ github.workspace }}/${{ env.LIVE_CODE_DMG_IMMUTABLE }}
+          if-no-files-found: error
+          retention-days: 1  # retention-class: handoff
+          compression-level: 0
+          overwrite: true
+
+  # Why: 2026-12-13-live-code-variant-signer-split.md
+  upload-live-code-modules:
+    needs: [decide, build-live-code-variant]
+    if: "!cancelled() && needs.build-live-code-variant.outputs.built == 'true'"
+    continue-on-error: true
+    environment: ${{ needs.decide.outputs.environment }}
+    runs-on: *need-secret-runner
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    env: *live-code-variant-env
+    steps:
+      - *checkout-publication-tooling-a
+      - name: Download the live code overlay
+        uses: *a-download
+        with: *live-code-download
+      - name: Upload the module outputs beside Apple's wait
+        env: *r2-next-env
+        run: python3 .publish-tooling/scripts/ci/publish-nightly-next-r2.py upload --file "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz"
+
+  # Why: 2026-12-13-live-code-variant-signer-split.md
+  publish-live-code-variant:
+    needs: [decide, build-live-code-variant, sign-live-code-variant, upload-live-code-modules]
+    if: "!cancelled() && needs.sign-live-code-variant.outputs.signed == 'true'"
+    continue-on-error: true
+    environment: ${{ needs.decide.outputs.environment }}
+    runs-on: *need-secret-runner
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    env: *live-code-variant-env
+    steps:
+      - *checkout-publication-tooling-a
+      - name: Download the notarized variant DMG
+        uses: *a-download
+        with:
+          name: live-code-variant-signed-${{ env.BUILD }}
+          path: live-code-variant
+      - name: Download the live code overlay
+        uses: *a-download
+        with: *live-code-download
       - name: Publish the variant and its module outputs
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: *next-r2-endpoint
-          LIVE_CODE_MODULES_UPLOAD: ${{ runner.temp }}/live-code-modules-upload
-        run: bash scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" "$LIVE_CODE_DMG_IMMUTABLE" "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
+          LIVE_CODE_MODULES_UPLOADED: ${{ needs.upload-live-code-modules.result == 'success' }}
+        run: bash .publish-tooling/scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" live-code-variant/*-live-code.dmg "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
 
   nightly-shipping-summary:
     needs: [decide, runner-preflight, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, nightly-next-build, nightly-next-one, publish-nightly]
     if: ${{ !cancelled() && inputs.nightly_next_post_publish == '' }}
     runs-on: *nightly-control-runner
     timeout-minutes: 5
-    permissions: {}
+    # Why: 2026-12-13-live-code-variant-signer-split.md
+    permissions:
+      contents: read
+      actions: read
     continue-on-error: true
     steps:
+      - *github-token-for-git
+      - *nightly-scripts-download
+      - *nightly-step-dup-3
+      - *nightly-scripts-mirror
+      - *pub-tooling-checkout
       - name: Summarize this attempt's shipping result
         shell: bash
         env:
@@ -8545,52 +8616,7 @@ jobs:
           PREREQUISITE_FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
           ONE_JOB_FEED_WRITTEN: ${{ needs.nightly-next-one.outputs.attempt == github.run_attempt && needs.nightly-next-one.outputs.feed_written == 'true' }}
           PROMOTION: ${{ inputs.promote_nightly_next_sha != '' }}
-        run: |
-          verdict='Shipping check incomplete'
-          detail="\`publish-nightly\` result: \`$PUBLISH_RESULT\`."
-          if [[ "$PUBLISH_RESULT" == success && "$PUBLISH_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]; then
-            if [[ "$PUBLISH_REFUSED" == true ]]; then
-              verdict='Publication was refused'
-              detail="$REFUSAL_REASON"
-            elif [[ "$ALREADY_PUBLISHED" == true ]]; then
-              verdict='No-op for shipping'
-              detail='The build was already published.'
-            elif [[ "$SHOULD_PUBLISH" != true ]]; then
-              verdict='Build only'
-              detail='`publish-nightly` collected branch artifacts.'
-            elif [[ "$TRACK" == nightly-next && ( "$FEED_WRITTEN" != true || "$FEED_CHECK" != success ) ]]; then
-              detail='`publish-nightly` succeeded. The feed write or public readback is unconfirmed.'
-            elif [[ "$TRACK" != nightly-next && "$TAG_STATUS" != updated && "$TAG_STATUS" != stale ]]; then
-              detail='`publish-nightly` succeeded. The channel publication marker is unconfirmed.'
-            else
-              verdict='Green for shipping'
-              detail='`publish-nightly` succeeded in this attempt. Check the live appcast for what shipped.'
-            fi
-          elif [[ "$PUBLISH_RESULT" == success ]]; then
-            detail='The successful `publish-nightly` result belongs to a different or unknown attempt.'
-          elif [[ "$PUBLISH_RESULT" == skipped && "$PREREQUISITE_FAILED" == false ]]; then
-            if [[ "$ONE_JOB_FEED_WRITTEN" == true ]]; then
-              detail='`publish-nightly` was skipped.'
-            elif [[ "$BUILD_SUCCEEDED" == true ]]; then
-              verdict='Build only'
-              detail='Build succeeded. `publish-nightly` was skipped.'
-            elif [[ "$PROMOTION" == true ]]; then
-              verdict='No-op for shipping'
-              detail='Promotion moves the ref and a separate run builds and publishes.'
-            elif [[ "$DECIDE_RESULT" == success ]]; then
-              verdict='No-op for shipping'
-              detail="${DECISION_REASON:-\`publish-nightly\` was skipped. See the job results for this run.}"
-            fi
-          elif [[ "$PUBLISH_RESULT" == failure ]]; then
-            verdict='Shipping check failed'
-          fi
-          {
-            printf '### %s (attempt %s)\n\n%s\n' "$verdict" "$GITHUB_RUN_ATTEMPT" "$detail"
-            if [[ "$ONE_JOB_FEED_WRITTEN" == true ]]; then
-              printf '\n`nightly-next-one` reports a feed write in this attempt. Check the live appcast for what shipped.\n'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
+        run: bash .publish-tooling/scripts/ci/nightly-steps/shipping-summary.sh
   # Why: docs/ci/nightly-workflow-notes.md#note-22
   published-build:
     environment:
