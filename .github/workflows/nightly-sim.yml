@@ -96,9 +96,32 @@ jobs:
         timeout-minutes: 5
         run: python3 scripts/nightly-sim/workflow_gate.py --changed-since HEAD^1
 
+      # Leo, 2026-12-12: "we need to guard and absolutely prevent situations like this from happening" (a shared first
+      # job moved onto a label few runners carry, and over a thousand runs queued beside idle runners). The routing and
+      # capacity replay (scripts/nightly-sim/routing_sim.py) renders every job's runs-on and compares this pull request
+      # with its base. This job has no runner census, so here it judges new literal labels and fan-out; the merge gate
+      # replays capacity on the live census.
+      - name: Routing replay rules
+        timeout-minutes: 2
+        run: python3 scripts/nightly-sim/test_routing_sim.py
+
+      - name: Routing replay (base vs this pull request)
+        timeout-minutes: 3
+        run: |
+          base=$(mktemp -d)
+          git archive HEAD^1 .github | tar -x -C "$base"
+          python3 scripts/nightly-sim/routing_sim.py compare --base "$base" --head .
+
       - name: Simulate every scenario
         timeout-minutes: 8
         run: python3 scripts/nightly-sim/sim.py -v
+
+      - name: Release inventory and timing review rules
+        timeout-minutes: 2
+        run: |
+          python3 scripts/nightly-sim/test_release_inventory.py
+          python3 scripts/nightly-sim/test_release_inventory_timing.py
+          python3 scripts/nightly-sim/release_inventory.py > "$RUNNER_TEMP/release-inventory.json"
 
       - name: Step-graph invariant rules
         timeout-minutes: 2

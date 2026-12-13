@@ -61,6 +61,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/nightly-next' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-team-signed
@@ -707,6 +708,7 @@ jobs:
             /scripts/ci
             /scripts/cmux-next/web-ota-pointer.py
             /Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
+            /.gitmodules
 
       - name: Download the signed set
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

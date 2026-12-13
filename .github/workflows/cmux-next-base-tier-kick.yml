@@ -38,6 +38,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && format('{0}', vars.CMUX_NEXT_BASE_TIER_COALESCE) != '0' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-base-tier-kick
@@ -74,6 +75,7 @@ jobs:
             scripts/ci/gh_pages.py
             .gitmodules
             scripts/ci/github_refusal.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       # The kick lists runs and their jobs, dispatches cmux-next.yml and cancels superseded base tier

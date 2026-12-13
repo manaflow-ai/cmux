@@ -45,7 +45,7 @@ const parseHosts = (text: string) =>
 
 /** Whether pasted text is a .env and not one multi-line value (a PEM key, a wrapped token): every line that is not
  * blank or a comment is `KEY=value`. */
-export const looksDotenv = (text: string) =>
+const looksDotenv = (text: string) =>
   text
     .split(DOTENV_LINE_BREAK)
     .map((line) => line.trim())

@@ -313,6 +313,7 @@ jobs:
             scripts/ci/tip_compile_watch.py
             .gitmodules
             scripts/ci/gh_pages.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:

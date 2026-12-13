@@ -11,8 +11,8 @@ name: cmux-next base linux
 #
 # It reports and holds nothing: no pull request waits on it and no status is posted on one. A red run names
 # the merges since the last green tip and their authors in its summary; it starts no bisect and opens no
-# revert. One run at a time per branch; pushes that land while it runs collapse into one pending run on the
-# newest tip, so a busy hour is about a dozen runs, not one per merge.
+# revert. Two runs at a time per branch (two run-number lanes); pushes that land while they run collapse into one
+# pending run per lane on the newest tip, and base-coalesce starts at most one per 30-minute window.
 #
 # Each run routes the steps by the paths changed since the last green run, so a red step runs again on
 # every tip until the base is green, and a run after a green one costs only the steps the new commits
@@ -46,8 +46,14 @@ env:
 # a red over the skipped range. A re-run (run_attempt > 1) and a dispatch get their own group, so they never replace
 # the newest pending push (note-367). Leo: "good recovery and bisecting either automatically".
 # tests/test_ci_push_runs_coalesce.py.
+# Two lanes, by run number (2026-12-12): a run on a red base takes 62 to 68 min, so with one group a verdict landed
+# once per run (runs 48991046578, 48998441955, 49005353888 ended 16:38, 17:43, 18:50Z; 55 push runs between them were
+# replaced while pending), and a pull request merged with the base after a run started waited up to two runs for a
+# verdict at or after its merge base, so the land judge held its reds unexcused. With two lanes a second run starts
+# while one runs; the coalesce job's 30-minute window still starts at most one run per window (a lane's run in a
+# taken window skips its legs in seconds), so a verdict lands about every 30 min. The legs' groups carry the lane too.
 concurrency:
-  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-base-linux-run-push-{0}', github.ref) || format('cmux-next-base-linux-run-{0}', github.run_id) }}
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-base-linux-run-push-{0}-lane-{1}', github.ref, (endsWith(format('{0}', github.run_number), '0') || endsWith(format('{0}', github.run_number), '2') || endsWith(format('{0}', github.run_number), '4') || endsWith(format('{0}', github.run_number), '6') || endsWith(format('{0}', github.run_number), '8')) && 'even' || 'odd') || format('cmux-next-base-linux-run-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -112,9 +118,10 @@ jobs:
             minutes: 85
     name: ${{ matrix.name }}
     needs: [ci-infra-overlay, coalesce]
-    # The ref's serial lane moved here from the workflow: only the legs hold it, not the record job after them.
+    # The ref's serial lane moved here from the workflow: only the legs hold it, not the record job after them. One
+    # per run-number lane, as the workflow's group: one group for both lanes would queue the second lane's legs.
     concurrency:
-      group: cmux-next-base-linux-${{ github.ref_name }}-${{ matrix.key }}
+      group: cmux-next-base-linux-${{ github.ref_name }}-${{ matrix.key }}-${{ (endsWith(format('{0}', github.run_number), '0') || endsWith(format('{0}', github.run_number), '2') || endsWith(format('{0}', github.run_number), '4') || endsWith(format('{0}', github.run_number), '6') || endsWith(format('{0}', github.run_number), '8')) && 'even' || 'odd' }}
       cancel-in-progress: false
     if: ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && needs.coalesce.outputs.run != 'false' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}

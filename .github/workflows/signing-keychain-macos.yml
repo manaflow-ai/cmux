@@ -187,6 +187,7 @@ jobs:
           sparse-checkout: |
             *.sh
             /scripts/ci/
+            /.gitmodules
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
