@@ -8,9 +8,10 @@ name: Cloud VM image canary
 # Where it runs from. GitHub reads a pull_request_target workflow from the default branch (main) only, whatever the
 # PR's base, so main's copy of this file is the one that runs, and a copy kept only on feat-cmux-next never ran (no
 # canary on any PR from #65993 to #82036; hq docs/handbook pattern: a pull_request_target workflow on a non-default
-# branch never runs). Both branches hold this same file. The run's commit (github.sha) is main's tip, so a local
-# `uses: ./...` would resolve main's inert copies: the overlay and the bake are named at feat-cmux-next, and the bake
-# checks out the PR's base commit (github.event.pull_request.base.sha) in canary mode, never github.sha.
+# branch never runs). Both branches hold it; this copy on main is the one GitHub runs. The run's commit (github.sha)
+# is main's tip, so a local `uses: ./...` resolves main's files: the bake is named at feat-cmux-next and checks out
+# the PR's base commit (github.event.pull_request.base.sha) in canary mode, never github.sha. The overlay is main's
+# own, with its public ci-stable fetch (main's overlay takes no deploy key); the bake lays the same artifact name.
 #
 # Why pull_request_target, and what it takes from the PR. The bake needs the VM provider key of the cmux-next dev
 # account, a secret of environment cmux-next-vm-image-dev, which allows branch feat-cmux-next only: a pull_request
@@ -48,11 +49,10 @@ jobs:
   ci-infra-overlay:
     # Only the canary reads the overlay, and a fork head never starts the canary: the deploy-key fetch skips it too.
     if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.pull_request.draft != true }}
-    uses: manaflow-ai/cmux/.github/workflows/ci-infra-overlay.yml@feat-cmux-next
+    uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-vm-image-canary
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   canary:
     needs: ci-infra-overlay
