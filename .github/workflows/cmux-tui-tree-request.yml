@@ -527,5 +527,5 @@ jobs:
             exit 0
           fi
           # The tree only: the PR's own run tests the daemon (daemon_tests=false, as the hot verify look asks).
-          past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false
+          past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false -f mac_live_only=true || past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false  # MAC_LIVE_ONLY: darwin leg only (a branch older than the input takes the full build)
           echo "requested the cmux-tui tree and Mac live update of #$PR head ${sha:0:12} on $branch: files.cmux.com/cmux-tui/$sha/mac-live.json once it publishes, then \`cmux app try $PR\`" >> "$GITHUB_STEP_SUMMARY"

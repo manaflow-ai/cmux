@@ -455,7 +455,8 @@ describe("promote step on production", () => {
     const run = async (channel: string, email: string) => {
       rmSync(record, { force: true });
       const env = { PATH: `${bin}:${process.env.PATH}`, FREESTYLE_KEY_SECRET: "s3cr3t-key", RUNNER_TEMP: dir, OUT_DIR: path.join(dir, "out"), CHANNEL: channel, SNAPSHOT: ID(300), SNAPSHOT_VAR: "CLOUD_FREESTYLE_SNAPSHOT", CMUX_UITEST_STACK_EMAIL: email, CMUX_UITEST_STACK_PASSWORD: email && "pw", GH_TOKEN: email && "t" };
-      const result = await runChild("bash", ["-e", "-c", step.run!], { env, cwd: path.join(dir, "web") });
+      // Re-export PATH inside bash so host startup files that prepend /usr/local/bin cannot shadow bin/bun.
+      const result = await runChild("bash", ["-e", "-c", `export PATH=${JSON.stringify(env.PATH)}\n${step.run!}`], { env, cwd: path.join(dir, "web") });
       expect(result.status).toBe(0);
       expect(`${result.stdout}${result.stderr}`).not.toContain("s3cr3t-key");
       return readFileSync(record, "utf8").trim().split("\n");

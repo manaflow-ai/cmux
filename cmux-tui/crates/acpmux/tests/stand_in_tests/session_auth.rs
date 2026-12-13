@@ -2,7 +2,6 @@
 //! log in again on the modal picker before the user even sends a prompt."): a chat's sign-in
 //! from its own evidence, by session or by target, never a guess.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::profiles::AuthNotes;

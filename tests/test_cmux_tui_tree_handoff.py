@@ -745,7 +745,22 @@ class DownloadStallRetryTests(unittest.TestCase):
                     self.assertIsInstance(first.get("timeout-minutes"), int)
                     self.assertIs(first.get("continue-on-error"), True)
                     self.assertIsNotNone(retry, "no try 2")
-                    self.assertEqual(retry["if"], f"steps.{first['id']}.outcome == 'failure'")
+                    # The Unix RC reuse pass has already verified these binaries.
+                    # Keep both attempts on the same eligibility condition, and
+                    # require the explicit reuse guard wherever the workflow
+                    # declares the RC build-mode output.
+                    eligibility = (
+                        "env.CMUX_TUI_PUBLISH_PASS != 'unix' || "
+                        "needs.tree-preflight.outputs.rc_build_mode != 'reuse-universal'"
+                        if job == "publish" and "rc_build_mode" in
+                        jobs.get("tree-preflight", {}).get("outputs", {})
+                        else None
+                    )
+                    self.assertEqual(first.get("if"), eligibility)
+                    failure = f"steps.{first['id']}.outcome == 'failure'"
+                    expected_retry = f"({eligibility}) && {failure}" if eligibility else failure
+                    self.assertEqual(retry["if"], expected_retry)
+                    self.assertEqual(retry["uses"], first["uses"])
                     self.assertEqual(retry["with"], first["with"])
                     self.assertIsInstance(retry.get("timeout-minutes"), int)
                     self.assertNotIn("continue-on-error", retry, "a second stall fails the job")
@@ -792,6 +807,28 @@ class JobLogOnOldGh(unittest.TestCase):
         finally:
             handoff._gh = original
         self.assertEqual(len(calls), 2)
+
+
+class SameSignatureTwice(unittest.TestCase):
+    JOB = {"id": 2, "name": "publish to R2", "conclusion": "failure", "completed_at": "2026-12-11T10:24:55Z"}
+    LOG1 = "2026-12-11T10:00:01.1Z ##[error]cmux-tui/4700b711d863: another run wrote it first within 480s"
+    LOG2 = "2026-12-11T10:24:55.9Z ##[error]cmux-tui/4700b711d863: another run wrote it first within 480s"
+
+    def check(self, prior_log, attempt=2):
+        run = {"id": 1, "conclusion": "failure", "run_attempt": attempt}
+        logs = {2: self.LOG2, 3: prior_log}
+        prior = lambda _run, _attempt: [{**self.JOB, "id": 3}]
+        return handoff.same_failure(run, lambda _id: [self.JOB], lambda job: logs[job["id"]], prior_jobs=prior)
+
+    def test_the_same_errors_in_two_attempts_are_not_rerun_whatever_the_class(self):
+        self.assertIn("SAME_SIGNATURE_TWICE", self.check(self.LOG1))
+        rate = "##[error]API rate limit exceeded for installation"
+        run = {"id": 1, "conclusion": "failure", "run_attempt": 2}
+        self.assertIn("SAME_SIGNATURE_TWICE", handoff.same_failure(
+            run, lambda _id: [self.JOB], lambda _job: rate, prior_jobs=lambda _r, _a: [{**self.JOB, "id": 3}]))
+
+    def test_a_different_error_in_the_earlier_attempt_falls_through(self):
+        self.assertNotIn("SAME_SIGNATURE_TWICE", self.check("##[error]HTTP 502 Bad Gateway") or "")
 
 if __name__ == "__main__":
     unittest.main()

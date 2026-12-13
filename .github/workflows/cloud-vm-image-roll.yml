@@ -527,11 +527,43 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
 
-  # The optional qcow2 export (grant, export, revoke) is its own workflow now: cloud-vm-image-qcow2.yml starts when
-  # this run completes and exports the promoted candidate. It used to be three jobs here, and a queued or 75-minute
-  # optional job held this workflow's one concurrency group, so a finished roll blocked every newer one (2026-12-10:
-  # qcow2-grant queued 23 min on cmux-linux behind a promoted roll; 11 rolls waited, the Cloud machine channel lag
-  # reached 71 min).
+  # The optional qcow2 export (grant, export, revoke) is its own workflow now: this job dispatches
+  # cloud-vm-image-qcow2.yml once promote succeeds, and it exports the promoted candidate. It used to be three jobs
+  # here, and a queued or 75-minute optional job held this workflow's one concurrency group, so a finished roll
+  # blocked every newer one (2026-12-10: qcow2-grant queued 23 min on cmux-linux behind a promoted roll; 11 rolls
+  # waited, the Cloud machine channel lag reached 71 min). A dispatch, not a workflow_run trigger: GitHub reads
+  # workflow_run only from main's copy of a workflow, and that file is not on main, so no export ran (2026-12-11).
+  qcow2-dispatch:
+    needs: [plan, promote]
+    if: needs.promote.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' && needs.plan.outputs.dry_run != 'true'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # The dispatch goes out on the cmux-bot App's token, as cmux-next-motion-frames.yml's does: the job's
+      # GITHUB_TOKEN draws on the repository's shared REST budget, which was at 0 at this step three times on
+      # 2026-12-11 (runs 48825456617, 48870188615, 48872914599: "API rate limit exceeded for installation"). The
+      # GITHUB_TOKEN stays the fallback when the App is not set up or minting fails.
+      - name: Mint the dispatch token
+        id: dispatch-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+      - name: Dispatch the qcow2 export of the promoted candidate
+        env:
+          GH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh workflow run cloud-vm-image-qcow2.yml --repo "$REPO" --ref feat-cmux-next \
+            -f run_id="$GITHUB_RUN_ID" -f run_attempt="$GITHUB_RUN_ATTEMPT"
 
   # The record and, on a red gate or promotion, the loud part: an ::error, the summary and a comment on the
   # one open cloud-image-roll issue. The GITHUB_TOKEN writes both; its push to the record branch starts nothing.

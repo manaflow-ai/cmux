@@ -63,7 +63,9 @@ jobs:
       contents: read
     uses: ./.github/workflows/ios-screenshots.yml
     with:
-      ref: ${{ github.ref }}
+      # A branch can advance while the reusable workflow is queued. Keep its
+      # captures on the same immutable source commit as this release.
+      ref: ${{ github.sha }}
       languages: "en-US,de-DE,fr-FR,ar-SA,es-ES,zh-Hant,zh-Hans,ko,ja"
       upload: false
 
@@ -93,6 +95,8 @@ jobs:
         with:
           # Shallow: the helper only needs ghostty's HEAD. A full fetch of every
           # cmux branch and tag ran past this job's 20 min on two Macs (run 48110395355).
+          # Pin the helper source to the release event, even for a branch dispatch.
+          ref: ${{ github.sha }}
           submodules: recursive
 
       - name: Install zig
@@ -159,6 +163,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # Keep the resolver's tree key and RELEASE_SHA on the same commit.
+          ref: ${{ github.sha }}
           submodules: false
 
       - name: Resolve this commit's cmux-tui client
@@ -307,14 +313,10 @@ jobs:
           # The job token can write release assets. Steps that need it get it as
           # GH_TOKEN; it is not left in .git/config for the build and runtime checks.
           persist-credentials: false
+          # A queued release must build the event commit, not a later branch tip.
+          ref: ${{ github.sha }}
           submodules: recursive
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -641,10 +643,34 @@ jobs:
       # (Contents/Library/<app> Helper.app). They build in the background beside the
       # Release build with nightly-next's scripts; "Bundle the OptChat Chief, the iPhone host and
       # the Screen Sharing helper" joins them, and sign-cmux-bundle.sh signs and stamps them.
+      - name: Resolve the iPhone host build identity
+        id: mobile-host-key
+        if: steps.guard_release_assets.outputs.skip_all != 'true' && startsWith(github.ref, 'refs/heads/rc/')
+        continue-on-error: true
+        env:
+          NIGHTLY_COMPILE_ARCHS: arm64 x86_64
+        run: |
+          set -euo pipefail
+          if [[ -f scripts/ci/nightly_mobile_host_reuse.py ]]; then
+            SOURCE_KEY="$(python3 scripts/ci/nightly_mobile_host_reuse.py source-key --revision "$GITHUB_SHA" --archs "$NIGHTLY_COMPILE_ARCHS")"
+            SOURCE_KEY="$SOURCE_KEY" bash scripts/ci/nightly-steps/app-mobile-host-key.sh
+          fi
+
+      - name: Restore the published iPhone host
+        id: mobile-host-cache
+        if: steps.mobile-host-key.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .nightly-mobile-host
+          key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
+
       - name: Start the OptChat Chief, iPhone host and Screen Sharing helper builds
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         env:
           NIGHTLY_COMPILE_ARCHS: arm64 x86_64
+          REUSE_KEY: ${{ steps.mobile-host-key.outputs.key }}
+          TOOLCHAIN_KEY: ${{ steps.mobile-host-key.outputs.toolchain }}
         run: |
           set -euo pipefail
           bash scripts/ci/nightly-steps/chief-build.sh
@@ -810,7 +836,13 @@ jobs:
               echo "bin/$alias is not a symlink to cmux" >&2; exit 1; }
           done
           ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR"
-          [[ "$SDK_VERSION" == 26.* ]]
+          # The SDK of the Xcode "Select Xcode" chose (DEVELOPER_DIR): 27 on the macOS 26
+          # pool's Xcode 27.2 pin (scripts/ci/xcode-pins.txt), never below 26 (Liquid Glass).
+          SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"
+          SELECTED_SDK_MAJOR="${SELECTED_SDK_MAJOR%%.*}"
+          echo "Selected Xcode SDK major: $SELECTED_SDK_MAJOR"
+          (( SELECTED_SDK_MAJOR >= 26 ))
+          [[ "$SDK_VERSION" == "$SELECTED_SDK_MAJOR".* ]]
 
       - name: Verify bundled Ghostty theme picker helper
         if: steps.guard_release_assets.outputs.skip_all != 'true'
