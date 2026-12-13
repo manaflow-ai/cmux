@@ -59,6 +59,6 @@ pub fn guarded_with(
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "unattended_credentials_tests.rs"]
 mod tests;
