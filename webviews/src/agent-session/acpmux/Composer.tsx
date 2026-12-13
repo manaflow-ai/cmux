@@ -404,6 +404,8 @@ type Props = {
   ): Promise<readonly boolean[]>;
   /// Edits a queued prompt (`_acpmux/queue_edit`): text, place, or send now.
   onQueueChange?(promptId: string, edit: QueueEdit): Promise<boolean>;
+  /** Null while the transcript's queued row is outside the mounted window. */
+  queueTranscriptTarget?: HTMLElement | null;
   /// Text of an edit whose prompt started meanwhile; goes back in the prompt.
   onQueueLost?(text: string, promptId: string): void;
   /// Reads a queued prompt's image by acpmux id as a data URL (`_acpmux/attachment`).
@@ -808,6 +810,7 @@ function ComposerFrame({
   onQueueCancelEdit,
   onQueuePullAll,
   onQueueChange,
+  queueTranscriptTarget,
   onQueueLost,
   onQueueSideChat,
   sendsToSide,
@@ -3209,12 +3212,9 @@ function ComposerFrame({
           return;
         }
         if (!text.trim()) {
-          // The list draws at the form's top, over the strip (ComposerQueue.tsx).
           const chat = form.current?.closest(".acpmux-main") ?? form.current;
           // A long queue's fold ("N more queued") sits under its rows, so ↑ reaches it first.
-          const rows = chat?.querySelectorAll<HTMLElement>(
-            ".acpmux-composer-queue .acpmux-queued, .acpmux-queue-foldbar .acpmux-queue-fold",
-          );
+          const rows = chat?.querySelectorAll<HTMLElement>(".acpmux-queued, .acpmux-queue-foldbar .acpmux-queue-fold");
           const last = rows?.[rows.length - 1];
           if (last) {
             event.preventDefault();
@@ -3578,7 +3578,8 @@ function ComposerFrame({
         commands={commands}
         handle={queueHandle}
         onLeave={leaveQueue}
-        onList={markQueue}
+        onList={queueTranscriptTarget === undefined ? markQueue : undefined}
+        transcriptTarget={queueTranscriptTarget}
       />
       {context}
       {dropHost && (
