@@ -201,6 +201,28 @@ class AuditFixtureTests(unittest.TestCase):
         self.assertEqual(result.stdout, "src/widgets.generated.ts\twidgets\t?\t?\n")
         self.assertIn("laid the overlay", result.stderr)
 
+    def test_overlay_uses_a_separate_git_directory_inside_a_hook(self):
+        source = self.tmp / "ci-infra"
+        self.subprocess("git", "init", "-q", "-b", "ci-infra/stable", str(source))
+        source_script = source / "scripts/ci/example.py"
+        source_script.parent.mkdir(parents=True)
+        source_script.write_text("# from CI infra\n")
+        self.subprocess("git", "-C", str(source), "add", "scripts/ci/example.py")
+        self.subprocess("git", "-C", str(source), "commit", "-qm", "Publish CI script")
+        self.subprocess("git", "config", "--global", f"url.{source.as_uri()}.insteadOf",
+                        "https://github.com/manaflow-ai/cmux.git")
+        self.subprocess("git", "remote", "add", "origin", "https://example.invalid/checkout")
+        script = self.repo / "scripts/ci-infra-overlay"
+        shutil.copyfile(ROOT / "scripts/ci-infra-overlay", script)
+        self.env["GIT_DIR"] = str(self.repo / ".git")
+        self.env["GIT_WORK_TREE"] = str(self.repo)
+
+        self.subprocess("bash", str(script))
+
+        self.assertEqual((self.repo / "scripts/ci/example.py").read_text(), "# from CI infra\n")
+        self.assertEqual(self.subprocess("git", "remote", "get-url", "origin").stdout.strip(),
+                         "https://example.invalid/checkout")
+
     def test_a_generated_file_that_merges_by_line_fails(self):
         self.base_tree("docs/settings.json merge=cmux-export-v1\n")
         problems = self.audit(self.routed())
