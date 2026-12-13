@@ -49,6 +49,7 @@ import {
 import type { HistoryStore } from "./store";
 import { HISTORY_ACTORS, HISTORY_RANGES, type HistoryEntry } from "./types";
 import { focusRoute } from "../../ui/focusRoute";
+import { type LinkClick, linkClick } from "../shared/linkClick";
 
 type OpenMenu = { session: number; x: number; y: number; items: PageMenuItem[]; returnFocus: HTMLElement | null };
 
@@ -153,8 +154,8 @@ export function HistoryPage({
     if (selectedItem >= 0) virtualizer.scrollToIndex(selectedItem, { align: "auto" });
   });
 
-  const open = (entry: HistoryEntry | undefined, newTab = false) => {
-    if (entry && canOpen(entry)) void store.open(entry, newTab);
+  const open = (entry: HistoryEntry | undefined, newTab = false, click?: LinkClick) => {
+    if (entry && canOpen(entry)) void store.open(entry, newTab, click);
   };
 
   // `app.keyStyle` (the host's values as props; the page gets no `display` event): in the list
@@ -240,6 +241,8 @@ export function HistoryPage({
   const rowHandlers = useStableHandlers({
     onSelect: (entry: HistoryEntry) => store.select(entry.id),
     onOpen: (entry: HistoryEntry) => open(entry),
+    // A middle click or Cmd-click opens the entry in a new tab, as a link does (the host decides where).
+    onOpenClick: (entry: HistoryEntry, click: LinkClick) => open(entry, true, click),
     onMenu: rowMenu,
   });
 
@@ -463,6 +466,7 @@ interface RowProps extends Placed {
   t: Strings["t"];
   onSelect: (entry: HistoryEntry) => void;
   onOpen: (entry: HistoryEntry) => void;
+  onOpenClick: (entry: HistoryEntry, click: LinkClick) => void;
   onMenu: (entry: HistoryEntry, event: MouseEvent) => void;
 }
 
@@ -478,6 +482,7 @@ const HistoryRow = memo(function HistoryRow({
   t,
   onSelect,
   onOpen,
+  onOpenClick,
   onMenu,
 }: RowProps) {
   const detail = rowDetail(entry);
@@ -498,7 +503,13 @@ const HistoryRow = memo(function HistoryRow({
       data-size={rowSize(entry)}
       data-entry={entry.id}
       style={{ transform: `translateY(${top}px)` }}
-      onClick={() => onSelect(entry)}
+      onClick={(event) => (event.metaKey ? onOpenClick(entry, linkClick(event)) : onSelect(entry))}
+      onAuxClick={(event) => {
+        if (event.button === 1) onOpenClick(entry, linkClick(event));
+      }}
+      onMouseDown={(event) => {
+        if (event.button === 1) event.preventDefault(); // no autoscroll on a middle click
+      }}
       onDoubleClick={() => onOpen(entry)}
       onKeyDown={(event) => {
         if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey) return;

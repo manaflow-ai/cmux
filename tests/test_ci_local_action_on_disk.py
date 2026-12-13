@@ -11,6 +11,7 @@ That happened three ways (feat-cmux-next, 2026-12-13):
 - every checkout before the use writes under another `path:` (the plan job checks its tools out under tools/ and
   source/, then runs ./.github/actions/ci-infra-lay from the workspace root);
 - no checkout at all before the use.
+A use that may fail is exempt: continue-on-error with a later step that reads its outcome (a fallback).
 test_ci_infra_lay_checkout_sparse.py held the first rule for the ci-infra lay alone (it moved here); this holds all three for every
 local action.
 
@@ -94,6 +95,16 @@ def _provider(step: dict, action: str) -> tuple[str | None] | None:
     return None
 
 
+def _has_fallback(step: dict, after: list[dict]) -> bool:
+    """A continue-on-error use whose outcome a later step reads (`steps.ID.` in its `if`): a missing action only
+    fails that step, and the later step does its work (nightly's publish-release-notes mirror-2 and its
+    actions/checkout fallback)."""
+    sid = str(step.get("id") or "")
+    if not sid or str(step.get("continue-on-error") or "").strip().lower() != "true":
+        return False
+    return any(f"steps.{sid}." in str(s.get("if") or "") for s in after)
+
+
 def missing_local_actions(workflows: dict[str, dict]) -> list[str]:
     bad = []
     for wf, doc in sorted(workflows.items()):
@@ -106,6 +117,8 @@ def missing_local_actions(workflows: dict[str, dict]) -> list[str]:
                 if not uses.startswith("./"):
                     continue
                 action = _norm(uses)
+                if _has_fallback(step, steps[i + 1:]):
+                    continue
                 label = f"{wf}: {name}: step {step.get('name') or step.get('id') or i} ({uses})"
                 providers = []
                 for before in steps[:i]:
@@ -169,6 +182,14 @@ class LocalActionOnDisk(unittest.TestCase):
         job = {"steps": [{"uses": "actions/checkout@abc", "with": {"sparse-checkout": "scripts"}},
                          {"uses": "actions/checkout@abc"}, use]}
         self.assertEqual(missing_local_actions({"w.yml": {"jobs": {"j": job}}}), [])
+
+    def test_a_continue_on_error_use_with_a_read_fallback_passes(self) -> None:
+        use = {"id": "m", "uses": "./.github/actions/mirror-checkout", "continue-on-error": "true"}
+        fallback = {"if": "steps.m.outputs.served != 'true'", "uses": "actions/checkout@abc"}
+        self.assertEqual(missing_local_actions({"w.yml": {"jobs": {"j": {"steps": [use, fallback]}}}}), [])
+        self.assertEqual(len(missing_local_actions({"w.yml": {"jobs": {"j": {"steps": [use]}}}})), 1)
+        use["continue-on-error"] = "false"
+        self.assertEqual(len(missing_local_actions({"w.yml": {"jobs": {"j": {"steps": [use, fallback]}}}})), 1)
 
     def test_a_pool_mirror_run_checkout_counts_with_its_sparse_list(self) -> None:
         use = {"uses": "./.github/actions/ci-infra-lay"}

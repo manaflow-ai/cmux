@@ -7427,11 +7427,12 @@ jobs:
       - name: Compare the signer shadow with the live signed app
         if: *same-if-40
         continue-on-error: true
-        timeout-minutes: 15
+        timeout-minutes: 2
         uses: ./.github/actions/nightly-sign-shadow
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           mode: compare
+          deadline: 5s
           app: ${{ env.CHANNEL_APP_PATH }}
       - *x74
       - *x75
@@ -9046,7 +9047,7 @@ jobs:
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
-          sparse-checkout: "scripts/ci\n.github/actions/mirror-checkout"
+          sparse-checkout: scripts/ci
       # Why: 2026-11-26-publish-release-notes-3.md
       - name: Checkout the gh token wrapper at the workflow commit (host git mirror)
         id: mirror-2
