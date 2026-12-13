@@ -16,9 +16,15 @@ name: screen stream eval
 # simulator and screen-eval-granted labels, which no worker carried on 2026-12-12/13, so runs 49023778614 and
 # 49057010969 (rd,webrtc,iphone-sim) waited about 2.5 h and failed "no worker" with no gate verdict.
 # iphone-sim targets (the iPhone app's own viewer in a simulator: its key
-# and click to presented frame). iphone-sim runs last and builds the app, so the step's timeout is
-# 7200 s; a target that fails or is cut short leaves the earlier targets' results in results.json.
-# The gate judges rd alone and probe.json reads rd and the Apple targets, so iphone-sim only reports.
+# The default targets are rd and webrtc, the dispatcher's daily run. iphone-sim (the iPhone app's own
+# viewer in a simulator: its key and click to presented frame) is its own daily run (targets=iphone-sim).
+# It was a default target too, so a bare dispatch (no targets) asked for the simulator label on top of
+# cores-12 and screen-eval-granted, which one Mac carried: runs 48890907182, 49023778614 and 49057010969
+# (2026-12-11 to 13) waited for it until the controller failed the step ("no live worker has advertised
+# labels ... simulator"), and the rd gate never ran. A run naming iphone-sim with rd runs it last: it
+# builds the app, so the step's timeout is 7200 s; a target that fails or is cut short leaves the
+# earlier targets' results in results.json. The gate judges rd alone and probe.json reads rd and the
+# Apple targets, so iphone-sim only reports.
 
 # Daily: main's screen-stream-eval-dispatch.yml starts it (a schedule here would never fire, since
 # scheduled workflows run only from the default branch): the default targets, and an iPhone viewer run
