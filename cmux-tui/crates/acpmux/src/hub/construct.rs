@@ -472,12 +472,12 @@ impl Hub {
         *self.start_hung.lock().unwrap_or_else(|e| e.into_inner()) = hung;
     }
 
-    /// How long an unused session harness lives; None keeps it forever.
     /// Where this hub reads whether the host is overloaded (`Hub::host_overloaded`).
     pub fn set_host_overloaded(&self, read: fn() -> bool) {
         *self.host_overloaded.lock().unwrap_or_else(|e| e.into_inner()) = read;
     }
 
+    /// How long an unused session harness lives; None keeps it forever.
     pub fn set_idle_child(&self, idle: Option<std::time::Duration>) {
         *self.idle_child.lock().unwrap() = idle;
         self.idle_wake.notify_one();
