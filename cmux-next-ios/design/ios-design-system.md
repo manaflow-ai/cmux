@@ -32,7 +32,9 @@ discipline of color only on live things, and the chevron.
    Never a serif.
 4. The gradient belongs to the mark. The icon's cyan to violet gradient may fill the chevron mark (Settings'
    footer, empty states, launch) and nothing else: no gradient surfaces, buttons or text.
-5. Panes, not cards. Hairline seams (0.5 pt) and raised fills separate things. No shadows in content.
+5. One exception to rule 1: system switches stay green. A switch's on color is the system's meaning, and an ink
+   switch loses its knob in dark mode (white on white).
+6. Panes, not cards. Hairline seams (0.5 pt) and raised fills separate things. No shadows in content.
 
 ## Tokens
 
@@ -94,3 +96,9 @@ light, which keeps the hue and clears 3:1). The Mac's default accent stays neutr
 - **C. Grid**: a TUI look: SF Mono everywhere, box-drawing seams, square corners, tmux-style active pane borders.
   The most distinctive, but cold and hard to read at large Dynamic Type sizes. Its pane split survives in
   Prompt's cursor.
+
+## Limits of the switch
+
+The switch applies live to everything SwiftUI draws. The person's bubbles in the native chat rows and the send
+flight are UIKit drawings that resolve their color when laid out, so they take the new bubble color the next time
+the chat lays out (reopen it).

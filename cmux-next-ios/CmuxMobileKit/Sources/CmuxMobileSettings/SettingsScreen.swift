@@ -253,8 +253,6 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             .background { SettingsScrollProbe.Attach() }
             #endif
             .listStyle(.insetGrouped)
-            // Prompt brand: color means a live agent, so switches are ink, not green.
-            .tint(CmuxMobileBrand.shared.isPrompt ? CmuxBrand.Palette.ink.color : nil)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())

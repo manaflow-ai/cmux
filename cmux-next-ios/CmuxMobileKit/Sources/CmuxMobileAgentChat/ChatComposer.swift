@@ -407,7 +407,8 @@ struct ChatComposer: View {
     @ViewBuilder private var plusMenu: some View {
         if CmuxMobileBrand.shared.isPrompt {
             // Prompt brand: + opens a short sheet of tiles and switches (`ComposerPlusSheet`).
-            Button { showPlusSheet = true } label: { plusGlyph }
+            // The sheet takes the field's focus; keep the composer open under it, as the menu did.
+            Button { expandRequested = true; showPlusSheet = true } label: { plusGlyph }
                 .buttonStyle(.cmuxPressFill)
                 .accessibilityLabel("Add")
                 .accessibilityIdentifier("agentChat.composer.plus")
@@ -427,7 +428,11 @@ struct ChatComposer: View {
 
     /// A pick in the + sheet, run once the sheet is gone.
     private func runPlusAction() {
-        guard let action = plusAction else { return }
+        guard let action = plusAction else {
+            // Closed with nothing picked: back to the draft, as the menu left it.
+            if expandRequested { focus.wrappedValue = true }
+            return
+        }
         plusAction = nil
         switch action {
         case .camera: showCamera = true
