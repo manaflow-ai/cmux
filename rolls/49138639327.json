@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49138639327",
+  "recorded_at": "2026-12-13T17:20:43Z",
+  "reason": "cmux-tui 130c3fbe2fac changes the image's cmux-tui (pinned e2a0f1670e25)",
+  "dry_run": false,
+  "cmux_tui": "130c3fbe2fac122978c37f69a1f8ecbe9fdc97fc",
+  "fixes": [
+    {
+      "sha": "a50913cf6b6de121cd5db38228592daa228f76d2",
+      "mergedAt": "2026-12-13T08:52:09-08:00",
+      "subject": "cmux-wg tests: two stale base-red tunnel tests corrected (Auto's floor parity; a frame the bottleneck dropped) (#82384)"
+    },
+    {
+      "sha": "6d75c18bd5328b81981997b39d7bf751326303c3",
+      "mergedAt": "2026-12-13T08:46:43-08:00",
+      "subject": "fix(acpmux tests): acknowledge KILL of a control server the owner SIGKILLed (place_cancel_matrix flake) (#82387)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-13T17:20:43Z",
+    "snapshot_id": "sh-3cb15657159a4c83a9bac0476f7d21fe",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49138639327): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fc483852684a27784d1c567615e6f8c9a3f5e5f5",
+    "image": "cloud-native-auto-130c3fbe-49138639327-1",
+    "revision": "ci-49138639327-1",
+    "at": "2026-12-13T17:20:43Z"
+  },
+  "rolled_back": false
+}
