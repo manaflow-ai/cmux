@@ -1,0 +1,17 @@
+{
+  "id": "chat-split-handoff-preserves-transcript",
+  "title": "An open chat's first transcript row survives split-channel settlement and switching between open chats without loss, duplication or reordering",
+  "source": ["regression:36"],
+  "kit": ["CmuxMobileLiveTests/OpenChatsMoveTests"],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/MacLink.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/FFIMacLink.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/OpenChatsMoveTests.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-link/src/chat_split.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/chat_split.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/lib.rs"
+  ]
+}

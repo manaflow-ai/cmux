@@ -16,11 +16,28 @@ import Testing
         private let lock = NSLock()
         private var _attaches: [(chat: String, after: Int?)] = []
         private var _told: [[String]] = []
+        private var emptyFirstAttach = Set<String>()
         var attaches: [(chat: String, after: Int?)] { lock.withLock { _attaches } }
         var told: [[String]] { lock.withLock { _told } }
         func attached(_ chat: String, _ after: Int?) { lock.withLock { _attaches.append((chat, after)) } }
         func tell(_ chats: [String]) { lock.withLock { _told.append(chats) } }
         func attaches(of chat: String) -> [Int?] { attaches.filter { $0.chat == chat }.map(\.after) }
+
+        func makeFirstAttachEmpty(for chats: String...) {
+            lock.withLock { emptyFirstAttach.formUnion(chats) }
+        }
+
+        func attachResult(for chat: String, after: Int?) -> String {
+            let first = attaches(of: chat).count == 1
+            let empty = lock.withLock { first && emptyFirstAttach.contains(chat) }
+            guard !empty else {
+                return #"{"session":{"sessionId":"\#(chat)","status":"idle","pending":[]},"hasMore":false,"lastSeq":0,"events":[]}"#
+            }
+            if let after, after >= 1 {
+                return #"{"session":{"sessionId":"\#(chat)","status":"idle","pending":[]},"hasMore":false,"lastSeq":1,"events":[]}"#
+            }
+            return #"{"session":{"sessionId":"\#(chat)","status":"idle","pending":[]},"hasMore":false,"lastSeq":1,"events":[{"sessionId":"\#(chat)","seq":1,"at":1,"dir":"mux","kind":"user_message","msg":{"text":"first \#(chat)","promptId":"prompt-\#(chat)","turnId":"turn-\#(chat)"}}]}"#
+        }
     }
 
     /// The split channel as the hub sees it: the mock link's channel, and the chats to move
@@ -30,6 +47,8 @@ import Testing
         private let lock = NSLock()
         private var stranded: [String] = []
         private var _asked = 0
+        private var movesOpen = true
+        private var moveWaiters: [CheckedContinuation<Void, Never>] = []
         var asked: Int { lock.withLock { _asked } }
         init(_ inner: any LinkChannel) { self.inner = inner }
         var id: UInt32 { inner.id }
@@ -37,9 +56,26 @@ import Testing
         func receive() async throws -> Data? { try await inner.receive() }
         func close(code: String, reason: String) async { await inner.close(code: code, reason: reason) }
         func strand(_ chats: [String]) { lock.withLock { stranded = chats } }
+        func holdMoves() { lock.withLock { movesOpen = false } }
+        func releaseMoves() {
+            let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                movesOpen = true
+                defer { moveWaiters.removeAll() }
+                return moveWaiters
+            }
+            for waiter in waiters { waiter.resume() }
+        }
         func chatsToMove() async -> [String] {
-            lock.withLock {
-                _asked += 1
+            await withCheckedContinuation { continuation in
+                let resume = lock.withLock { () -> Bool in
+                    _asked += 1
+                    guard !movesOpen else { return true }
+                    moveWaiters.append(continuation)
+                    return false
+                }
+                if resume { continuation.resume() }
+            }
+            return lock.withLock {
                 defer { stranded = [] }
                 return stranded
             }
@@ -61,11 +97,8 @@ import Testing
             case "_acpmux/attach":
                 let after = (params?["afterSeq"] as? NSNumber)?.intValue
                 mac.attached(session, after)
-                // The first attach reads the chat's one row; one from that row on has nothing new.
-                if let after, after >= 1, after < 1 << 39 {
-                    return [reply(#"{"session":{"sessionId":"\#(session)","status":"idle","pending":[]},"hasMore":false,"lastSeq":1,"events":[]}"#)]
-                }
-                return [reply(#"{"session":{"sessionId":"\#(session)","status":"idle","pending":[]},"hasMore":false,"lastSeq":1,"events":[{"sessionId":"\#(session)","seq":1,"at":1,"dir":"mux","kind":"user_message","msg":{"text":"hi \#(session)","promptId":"p","turnId":"t"}}]}"#)]
+                // The first attach may be intentionally empty to prove the first row arrives only after handoff.
+                return [reply(mac.attachResult(for: session, after: after))]
             case "_cmux/open_chats":
                 mac.tell((params?["sessionIds"] as? [String]) ?? ["?"])
                 return [reply("{}")]
@@ -112,6 +145,43 @@ import Testing
         for _ in 0..<300 { await Task.yield() }
         #expect(one.turns.count == rows.one)
         #expect(two.turns.count == rows.two)
+        withExtendedLifetime((hub, one, two)) {}
+    }
+
+    /// The split negotiation may settle after an open chat's first attach. The first transcript
+    /// row must still arrive after the move, and opening another chat must not duplicate or lose
+    /// either chat's row while the open-chat set changes.
+    @Test func firstTranscriptAfterSplitHandoffSurvivesSwitchingChats() async throws {
+        let mac = Mac()
+        mac.makeFirstAttachEmpty(for: "s1", "s2")
+        let channel = SplitChannel(try await Self.link(mac).openChannel(service: "acpmux", args: [:]))
+        channel.holdMoves()
+        let hub = AcpmuxHub()
+        await hub.bind(channel)
+
+        let one = AgentChatStore(source: hub.source(sessionID: "s1", summary: OpenChatsToldTests.summary("s1")))
+        await settle { mac.attaches(of: "s1").count == 1 && channel.asked >= 1 }
+        #expect(mac.attaches(of: "s1") == [nil])
+        #expect(one.turns.isEmpty)
+
+        // The first attach completed before split negotiation settled. Release the handoff only
+        // after proving that no transcript row was made visible on the old connection.
+        channel.strand(["s1"])
+        channel.releaseMoves()
+        await settle { mac.attaches(of: "s1").count == 2 && one.turns.count == 1 }
+        #expect(one.turns.map(\.id) == ["turn-s1"])
+        #expect(one.turns.map(\.prompt) == ["first s1"])
+
+        // Opening the second chat changes the announced set while its own first row is still
+        // pending. It follows the same move and leaves the first chat unchanged.
+        channel.strand(["s2"])
+        let two = AgentChatStore(source: hub.source(sessionID: "s2", summary: OpenChatsToldTests.summary("s2")))
+        await settle { mac.attaches(of: "s2").count == 2 && two.turns.count == 1 }
+        #expect(two.turns.map(\.id) == ["turn-s2"])
+        #expect(two.turns.map(\.prompt) == ["first s2"])
+        #expect(one.turns.map(\.id) == ["turn-s1"])
+        #expect(one.turns.count == 1)
+        #expect(two.turns.count == 1)
         withExtendedLifetime((hub, one, two)) {}
     }
 
