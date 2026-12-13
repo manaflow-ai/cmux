@@ -1835,7 +1835,7 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
     elif [ -z "$merge_reason" ]; then
       # No reason at all is no refusal: the answer was lost (the shim printed only its own progress, or reach
       # only its banner) and the merge may still land. cmux#82037 and cmux-infra#6788 (2026-12-13) read "refused".
-      outcome="outcome unknown at $sha: gh pr merge gave no answer and no reason, nothing refused (read it: cmux-gh land status $ref; do not re-run)"
+      outcome="handed to the land executor; outcome pending at $sha: gh pr merge gave no answer and no reason (read it: cmux-gh land status $ref; do not re-run)"
       printf 'note: %s: gh pr merge ended %s with no reason; not merged on GitHub yet\n' "$ref" "unanswered" >&2
       exit 75
     else

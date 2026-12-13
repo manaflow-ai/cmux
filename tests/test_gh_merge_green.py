@@ -3176,16 +3176,17 @@ class BaseRedAndReasonRegression(unittest.TestCase):
                                           merge_error=self.SHIM_WAIT + self.SHIM_CHAT)
         self.assertEqual(result.returncode, 75, result.stderr)
         self.assertNotIn("refused", result.stderr)
-        self.assertIn("outcome unknown", self.summary(result)[0])
+        self.assertIn("handed to the land executor; outcome pending", self.summary(result)[0])
         self.assertIn("cmux-gh land status manaflow-ai/cmux#42", self.summary(result)[0])
 
-    # 2026-12-13, cmux#82037: the only text was reach's banner "reach: land-local -> land-executor", read as the reason.
+    # 2026-12-13, cmux#82037 and cmuxterm-hq#56198 (merged 07:10:03Z after "refused ... reach: land-local -> HOST"):
+    # the only text was reach's banner "reach: land-local -> land-executor", read as the reason.
     def test_a_bare_reach_banner_is_no_reason_and_ends_unknown_not_refused(self):
         result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
                                           merge_error=self.SHIM_CHAT + "reach: land-local -> land-executor\n")
         self.assertEqual(result.returncode, 75, result.stderr)
         self.assertNotIn("refused", result.stderr)
-        self.assertIn("outcome unknown", self.summary(result)[0])
+        self.assertIn("handed to the land executor; outcome pending", self.summary(result)[0])
 
     def test_a_land_executor_that_answered_with_a_refusal_still_refuses(self):
         # Only the shim's "no answer ... may be on the land queue" is a handoff (review of #81865, F1).
