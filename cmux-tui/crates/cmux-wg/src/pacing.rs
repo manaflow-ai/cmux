@@ -276,6 +276,8 @@ struct Connection {
     rank: u8,
     /// When data last left on it (its creation before any did).
     data_left: Instant,
+    /// When more than [`INTERACTIVE_QUEUE`] packets last waited here ([`ranks::LINGER`]).
+    backlog: Option<Instant>,
     /// Its bytes sent over its weight, for a rank past [`STRICT_RANKS`].
     vtime: u64,
 }
@@ -285,6 +287,7 @@ impl Connection {
         Self {
             rank: UNRANKED,
             data_left: now,
+            backlog: None,
             vtime: 0,
             queue: VecDeque::new(),
             next_free: now,
@@ -845,6 +848,9 @@ impl Pacer {
             return fresh;
         }
         connection.queue.push_back(packet);
+        if connection.queue.len() > INTERACTIVE_QUEUE {
+            connection.backlog = Some(now);
+        }
         fresh
     }
 
@@ -1004,7 +1010,7 @@ impl Pacer {
         }
         let bulk_free = self.bulk_next_free.filter(|_| !self.bulk.is_empty());
         let full = !self.has_room();
-        let holders = self.holders();
+        let holders = self.holders(now);
         let earliest = self
             .connections
             .values()
@@ -1077,7 +1083,7 @@ impl Pacer {
     /// sat at 4096 packets with nothing leaving for 60 s).
     fn pop_connection(&mut self, now: Instant, interactive: bool) -> Option<Vec<u8>> {
         let full = !self.has_room();
-        let holders = if interactive { Holders::default() } else { self.holders() };
+        let holders = if interactive { Holders::default() } else { self.holders(now) };
         let flow = self
             .connections
             .iter()
@@ -1135,7 +1141,7 @@ impl Pacer {
     /// that cannot leave soon ([`Connection::ack_held`]); it leaves with
     /// the interactive class, unpaced (one per new ACK).
     fn pop_held_ack(&mut self, now: Instant) -> Option<Vec<u8>> {
-        let holders = self.holders();
+        let holders = self.holders(now);
         let connection =
             self.connections.values_mut().find(|connection| connection.ack_held(now, holders))?;
         connection.held_ack()
