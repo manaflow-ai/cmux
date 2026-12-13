@@ -774,8 +774,7 @@ export class Control {
     // A spare whose provider create is still in flight is booting however long the provider takes: nothing says it
     // is gone, and if its making fails the start is told (NotMade) and makes its own (`place`). Its minute used to
     // count from the record, so a standby the provider was still making after 60 s was passed over and the start
-    // made a second machine from nothing (production 2026-12-13, run 49107304134: a standby 182 s into its making
-    // passed over, then a cold create of 139 s). One the provider made gets its minute from when it was made.
+    // made a second machine from nothing. One the provider made gets its minute from when it was made.
     const now = Date.now();
     const booting = (m: Machine) => this.making.has(m.id) || now - Math.max(m.createdAt, this.unlinkedSince.get(m.id) ?? 0) < 60_000;
     // A spare that was paused is nobody's to take: its old link answers nothing, and what is sent on it would wake
