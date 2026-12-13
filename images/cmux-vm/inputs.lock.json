@@ -637,7 +637,7 @@
         "libnss3=2:3.98-1ubuntu0.3": { "path": "pool/main/n/nss/libnss3_3.98-1ubuntu0.3_amd64.deb", "sha256": "e11fdf8c09a068d0f0c3fd90ed971253dfed7227cc20d3d487fd615d4771f1bb", "size": 1444912 },
         "libnuma1=2.0.18-1ubuntu0.24.04.1": { "path": "pool/main/n/numactl/libnuma1_2.0.18-1ubuntu0.24.04.1_amd64.deb", "sha256": "f333b8edf6f0b705c19f2a67008194df66f7aab0fa2350dc98510569a033ff29", "size": 23396 },
         "libobjc-13-dev=13.3.0-6ubuntu2~24.04.1": { "path": "pool/universe/g/gcc-13/libobjc-13-dev_13.3.0-6ubuntu2~24.04.1_amd64.deb", "sha256": "6757dc7e223f69c6c41f9aba133f0b54fe4babc8f38a9e1a51d9b03a9a28e8a6", "size": 193650 },
-        "libobjc4=14.2.0-4ubuntu2~24.04.1": { "path": "pool/universe/g/gcc-14/libobjc4_14.2.0-4ubuntu2~24.04.1_amd64.deb", "sha256": "0c24f15d962c751bcca42450c418c33337b65f5f56c1bf46f69d9bf8d3a31cbe", "size": 47052 },
+        "libobjc4=14.2.0-4ubuntu2~24.04.2": { "path": "pool/universe/g/gcc-14/libobjc4_14.2.0-4ubuntu2~24.04.2_amd64.deb", "sha256": "18ddc54eb321c298eb59c794007dd242026eaa48b1331302b359f3bfcb29d3e9", "size": 47046 },
         "libobrender32v5=3.6.1-12build5": { "path": "pool/universe/o/openbox/libobrender32v5_3.6.1-12build5_amd64.deb", "sha256": "832c02836f8b0fb06111cf96827ef90f233d28b63d6f34cda20930b33af74009", "size": 42454 },
         "libobt2v5=3.6.1-12build5": { "path": "pool/universe/o/openbox/libobt2v5_3.6.1-12build5_amd64.deb", "sha256": "82cb85897e7f0386db66e4a3e0f8442286e6b5b52fade9032f3dbd9de6ee32ff", "size": 33324 },
         "libogg0=1.3.5-3build1": { "path": "pool/main/libo/libogg/libogg0_1.3.5-3build1_amd64.deb", "sha256": "fbdb2fedbafb02c3f07f2c2ddeb4018b5e94e13462f93fbececdcefc06fe2ac1", "size": 22686 },
@@ -1150,7 +1150,7 @@
       "libgc1": "1:8.2.6-1build1",
       "libllvm18": "1:18.1.3-1ubuntu1",
       "libobjc-13-dev": "13.3.0-6ubuntu2~24.04.1",
-      "libobjc4": "14.2.0-4ubuntu2~24.04.1"
+      "libobjc4": "14.2.0-4ubuntu2~24.04.2"
     },
     "rustupInit": {
       "version": "1.29.2",
