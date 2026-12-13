@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 const PER_WRITER: u64 = 1_500;
 /// The payload of one record: the drive's mean agent update is 2.8 KB on the wire.
 const TEXT_BYTES: usize = 2_800;
+fn per_writer() -> u64 {
+    std::env::var("EXP_PER_WRITER").ok().and_then(|v| v.parse().ok()).unwrap_or(PER_WRITER)
+}
 
 fn local(home: &std::path::Path) -> Arc<dyn Store> {
     let config = StoreConfig { mode: StoreMode::Local, ..StoreConfig::default() };
@@ -105,7 +108,7 @@ fn run(writers: usize, shared: bool) -> Run {
             let (store, text) = (stores[w].clone(), text.clone());
             std::thread::spawn(move || {
                 let id = format!("w-{w:02}");
-                for seq in 1..=PER_WRITER {
+                for seq in 1..=per_writer() {
                     store.append(&id, &record(seq, &text)).unwrap();
                 }
             })
@@ -119,10 +122,10 @@ fn run(writers: usize, shared: bool) -> Run {
     let lat = reader.join().unwrap();
     for (w, store) in stores.iter().take(writers).enumerate() {
         let id = format!("w-{w:02}");
-        let last = store.events(&id, PER_WRITER - 1, 10).unwrap();
+        let last = store.events(&id, per_writer() - 1, 10).unwrap();
         assert_eq!(last.len(), 1, "{id}'s last record");
     }
-    Run { per_s: (writers as u64 * PER_WRITER) as f64 / took, read_p95_ms: p95(lat) }
+    Run { per_s: (writers as u64 * per_writer()) as f64 / took, read_p95_ms: p95(lat) }
 }
 
 /// The best of three runs each of one store and of the control, taken in turn so a loaded
