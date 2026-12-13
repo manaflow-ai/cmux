@@ -195,6 +195,22 @@ env -u CI FAKE_ZIG_FETCH_FAIL=1 CMUX_ZIG="$FAKE_ZIG" CMUX_DISABLE_GHOSTTY_HELPER
 grep -q 'prefetch failed; the build fetches what it lacks' "$TMP_DIR/dev-fetch-failed.log"
 cmp -s "$FIRST" "$TMP_DIR/dev-fetch-failed"
 
+# CMUX_ZIG of another series is a ghostty-next pin meant for ghostty-vt-sys (the live code seed exports
+# media_pinned_zig.sh's 0.17 for its cmux-tui client build): the helper warns and finds its own series
+# instead of failing the whole reload (seed job 150954081744: "CMUX_ZIG must be zig 0.16.0").
+FOREIGN_ZIG="$TMP_DIR/foreign-zig"
+printf '#!/usr/bin/env bash\n[[ "${1:-}" == version ]] && { echo 9.9.9; exit 0; }\necho "built with the foreign zig" >&2; exit 1\n' > "$FOREIGN_ZIG"
+chmod +x "$FOREIGN_ZIG"
+mkdir -p "$TMP_DIR/series-zig"
+ln -sf "$FAKE_ZIG" "$TMP_DIR/series-zig/zig"
+: > "$FETCH_LOG"
+PATH="$TMP_DIR/series-zig:$PATH" CMUX_ZIG="$FOREIGN_ZIG" CMUX_DISABLE_GHOSTTY_HELPER_CACHE=1 \
+  "$FIXTURE_ROOT/scripts/build-ghostty-cli-helper.sh" \
+  --target aarch64-macos --output "$TMP_DIR/foreign-cmux-zig" >"$TMP_DIR/foreign-cmux-zig.log" 2>&1 \
+  || { cat "$TMP_DIR/foreign-cmux-zig.log" >&2; echo "FAIL: a CMUX_ZIG of another series must not stop the build" >&2; exit 1; }
+grep -q 'warning: CMUX_ZIG is zig 9.9.9, not' "$TMP_DIR/foreign-cmux-zig.log"
+cmp -s "$FIRST" "$TMP_DIR/foreign-cmux-zig"
+
 echo "PASS: Ghostty CLI helper cache reuses matching builds, rejects tampering, and disables safely"
 
 python3 "$ROOT_DIR/tests/test_ghostty_cli_helper_cache_failures.py"
