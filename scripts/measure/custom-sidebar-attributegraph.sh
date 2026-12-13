@@ -66,7 +66,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-[ -e "ghostty/.git" ] || git submodule update --init --depth 1 ghostty >/dev/null
+for path in ghostty vendor/bonsplit; do
+  if [ ! -e "$path/.git" ]; then
+    bash scripts/ci/init-submodule.sh "$path"
+  fi
+done
 if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
   if [ -z "${GHOSTTYKIT_ARCHIVE_CACHE_DIR:-}" ] && [ -n "${CI_SHARED_CACHE_DIR:-}" ]; then
     export GHOSTTYKIT_ARCHIVE_CACHE_DIR="$CI_SHARED_CACHE_DIR/ghosttykit-archives"
