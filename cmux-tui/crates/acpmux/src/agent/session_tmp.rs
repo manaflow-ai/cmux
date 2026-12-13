@@ -46,6 +46,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use super::daemon_presence::under_cmux_daemon;
+
 /// The session's folder, in its env beside `TMPDIR`.
 pub(crate) const SESSION_TMPDIR_ENV: &str = "ACPMUX_SESSION_TMPDIR";
 
@@ -286,7 +288,7 @@ pub(crate) fn env_for(
     let Some(tmpdir) = set("TMPDIR") else { return out };
     out.push(("TMPDIR", dir.as_os_str().to_owned()));
     out.push(("XDG_RUNTIME_DIR", tmpdir.clone().into()));
-    if set("CMUX_BROWSER_HOST_SOCKET").is_none() && set("CMUX_TUI_SOCKET").is_none() {
+    if set("CMUX_BROWSER_HOST_SOCKET").is_none() && !under_cmux_daemon(&agent) {
         let socket = PathBuf::from(tmpdir).join(format!("cmux-{uid}")).join("browser-host.sock");
         out.push(("CMUX_BROWSER_HOST_SOCKET", socket.into_os_string()));
     }
@@ -307,7 +309,7 @@ pub(crate) fn app_browser_host_pin(
     app_host: Option<PathBuf>,
 ) {
     let set = |key: &str| agent(key).is_some_and(|v| !v.is_empty());
-    if profile_blank(BROWSER_HOST_ENV) || set(BROWSER_HOST_ENV) || set("CMUX_TUI_SOCKET") {
+    if profile_blank(BROWSER_HOST_ENV) || set(BROWSER_HOST_ENV) || under_cmux_daemon(&agent) {
         return;
     }
     let Some(host) = app_host else { return };
@@ -694,6 +696,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::agent::daemon_presence::DAEMON_ENV_FOR_TESTS;
     use std::os::unix::fs::PermissionsExt as _;
 
     #[test]
@@ -951,7 +954,9 @@ mod tests {
         };
         let daemon = |k: &str| match k {
             "TMPDIR" => Some("/var/folders/ab/T/".to_owned()),
-            "CMUX_TUI_SOCKET" => Some("/var/folders/ab/T/cmux-501/tui.sock".to_owned()),
+            k if k == DAEMON_ENV_FOR_TESTS => {
+                Some("/var/folders/ab/T/cmux-501/tui.sock".to_owned())
+            }
             _ => None,
         };
         for agent in [&own as &dyn Fn(&str) -> Option<String>, &daemon] {
@@ -974,7 +979,9 @@ mod tests {
         let dir = Path::new("/tmp/acpmux-501/t/0/s");
         let before = |k: &str| match k {
             "TMPDIR" => Some("/var/folders/ab/T/".to_owned()),
-            "CMUX_TUI_SOCKET" => Some("/var/folders/ab/T/cmux-501/tui.sock".to_owned()),
+            k if k == DAEMON_ENV_FOR_TESTS => {
+                Some("/var/folders/ab/T/cmux-501/tui.sock".to_owned())
+            }
             _ => None,
         };
         let changes = env_for(dir, before, |_| false, true, None, 501);
