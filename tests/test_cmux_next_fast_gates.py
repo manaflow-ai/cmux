@@ -589,7 +589,12 @@ class WorkflowShape(unittest.TestCase):
         self.assertTrue(concurrency["group"].startswith("fast-gates-${{ github.event.pull_request.number || inputs.pr }}"),
                         concurrency["group"])
         self.assertIn("format('-label-{0}', github.run_id)", concurrency["group"])
-        self.assertIs(concurrency["cancel-in-progress"], True)
+        # A pull request run cancels its superseded run; a run on a base branch or tag always finishes (#75047,
+        # scripts/ci/lint_base_cancel.py), so cancel-in-progress is exactly this expression, not a bare true.
+        self.assertEqual(concurrency["cancel-in-progress"],
+                         "${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || "
+                         "github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || "
+                         "startsWith(github.ref, 'refs/tags/'))) }}")
 
     def test_a_pull_request_run_never_cancels_the_landing_dispatch(self):
         """cmux#75859, 2026-12-07: the landing dispatch (run 47730963766, 01:44Z) waited 16 min for a runner, and at
