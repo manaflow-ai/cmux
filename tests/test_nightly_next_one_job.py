@@ -178,7 +178,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
                 self.assertEqual(build["env"]["REUSE_KEY"], "${{ steps.mobile-host-key.outputs.key }}")
                 self.assertEqual(build["env"]["TOOLCHAIN_KEY"], "${{ steps.mobile-host-key.outputs.toolchain }}")
                 if name != "nightly-next-hedge":
-                    save = next(step for step in steps if step.get("name") == "Publish the iPhone host for unchanged inputs")
+                    save = next(step for step in steps if step.get("name") == "Cache the iPhone host for unchanged inputs")
                     self.assertLess(steps.index(by_id["chief-bundle"]), steps.index(save))
                     self.assertEqual(restore["with"], save["with"])
                     for term in ("refs/heads/nightly-next", "refs/heads/rc/", "github.event_name == 'push'"):
