@@ -481,7 +481,7 @@ import {
   turnInsideIds,
 } from "./conversation/turns";
 import { PendingAsks, useLeavingAsks } from "./conversation/PendingAsks";
-import { forgetInsideTurn } from "./conversation/transcriptDisclosureModel";
+import { forgetInsideTurn, KeepThoughtsContext } from "./conversation/transcriptDisclosureModel";
 import {
   answerState,
   bottomAsks,
