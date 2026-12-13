@@ -1289,6 +1289,9 @@ _INVOKE = re.compile(
 )
 
 
+_CASE_PATTERN = re.compile(r"\(?[^\s;&()|]+(?:\|[^\s;&()|]+)*\)(?:\s|;;|$)")
+
+
 def _in_comment_or_quotes(line: str, pos: int) -> bool:
     """Whether index pos on a shell line is inside a # comment or quoted text (outside $(...) substitutions)."""
     in_single = False
@@ -1333,6 +1336,9 @@ def scripts_invoked(text: str):
         line_end = text.find("\n", m.start(2))
         line = text[line_start:] if line_end == -1 else text[line_start:line_end]
         if _in_comment_or_quotes(line, m.start(2) - line_start):
+            continue
+        if _CASE_PATTERN.match(line.strip()):
+            # `a|scripts/x.py|b)` is a case arm's pattern list (ci.yml's router): it names paths, it starts nothing.
             continue
         interp, path = m.group(1), m.group(2).strip('"')
         if not interp and not path.startswith("./") and not path.startswith("$"):
