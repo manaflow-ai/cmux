@@ -10359,6 +10359,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       !newTab.app &&
       !newTab.clock &&
       shownTemplate(newTab) !== "classic";
+    if (!chatViewIsKnown) focusChatComposerAfterBoot.current = false;
     if (
       activeNewTabBoot() !== undefined &&
       newTabBootOutlivesPage({
@@ -10367,7 +10368,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         loadsChat: chatViewIsKnown,
       })
     ) {
-      focusChatComposerAfterBoot.current = true;
+      focusChatComposerAfterBoot.current = chatViewIsKnown;
       dismissNewTabBoot();
       const handle = composerHandle.current;
       if (handle) {
