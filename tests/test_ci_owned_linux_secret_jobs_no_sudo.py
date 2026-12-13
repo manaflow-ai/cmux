@@ -33,16 +33,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 OWNED_SECRET_ROUTE = re.compile(r"'cmux-need-secret[\w-]*'")
 
 ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
-    ("cmux-next-base-autofix.yml", "autofix"): (
-        2, "debt: `sudo apt-get install clang libclang-dev` fails on an owned secret runner unless the packages are baked"),
-    ("cmux-next-iphone-clips.yml", "publish"): (
-        2, "debt: `sudo apt-get install webp ffmpeg` fails on an owned secret runner unless the packages are baked"),
-    ("cmux-next-media.yml", "publish"): (
-        2, "debt: `sudo apt-get install ffmpeg`, reached only when ffmpeg is missing"),
-    ("cmux-next-media.yml", "whats-new-clips"): (
-        2, "debt: `sudo apt-get install webp ffmpeg` fails on an owned secret runner unless the packages are baked"),
     ("fast-checks.yml", "checks"): (
-        4, "debt: two `sudo apt-get` for clang; `sudo fuser`/`sudo lsof` are diagnostics under `|| true`"),
+        2, "safe: `sudo fuser`/`sudo lsof` are diagnostics under `|| true` (clang goes through apt-retry.sh)"),
 }
 
 SCRIPTS: dict[str, tuple[int, str]] = {

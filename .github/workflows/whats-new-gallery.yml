@@ -57,8 +57,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: whats-new-gallery
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   render:
     if: ${{ github.repository_owner == 'manaflow-ai' }}
@@ -348,6 +347,8 @@ jobs:
           ref: ${{ github.sha }}
           sparse: |
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py
             scripts/ci/ci_process_tree.py
@@ -364,6 +365,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py
             scripts/ci/ci_process_tree.py
