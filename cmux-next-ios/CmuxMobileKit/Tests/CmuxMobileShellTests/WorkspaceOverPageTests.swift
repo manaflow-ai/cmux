@@ -102,7 +102,7 @@ import UIKit
         apply()
         drain(3) { Self.workspacesStack(window)?.viewControllers.count == 2 }
         drain(1)
-        let stack = try #require(Self.workspacesStack(window), "no navigation stack on Workspaces")
+        let stack = try #require(Self.workspacesStack(window), "no navigation stack on Workspaces: \(Self.controllers(window))")
         #expect(stack.viewControllers.count == 2, "ws-cmux's page never came up")
 
         shell.open(target: .workspace(id: "ws-web", tabID: "t-dev"))
@@ -130,6 +130,16 @@ import UIKit
         }
         guard let root = window.rootViewController, let selected = tabs(root)?.selectedViewController else { return nil }
         return stack(selected)
+    }
+
+    /// The window's view controllers as a tree of type names, for the failure above: which container the shell
+    /// hosts Workspaces in on this runtime (red on every simulator run since 2026-12-05 with no word on what was there).
+    static func controllers(_ window: UIWindow) -> String {
+        func tree(_ controller: UIViewController) -> String {
+            let name = String(describing: type(of: controller))
+            return controller.children.isEmpty ? name : "\(name)[\(controller.children.map(tree).joined(separator: ", "))]"
+        }
+        return window.rootViewController.map(tree) ?? "no root"
     }
 
     static func attachScreen(_ window: UIWindow, named name: String) {

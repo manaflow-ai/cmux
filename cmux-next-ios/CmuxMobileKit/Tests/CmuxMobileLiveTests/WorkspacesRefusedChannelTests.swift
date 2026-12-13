@@ -126,8 +126,25 @@ import Testing
         rig.dialer.silent = true
         rig.dialer.holdsDials = true
         rig.session.link.send(.probeFailed(generation: rig.session.link.dialGeneration, reason: "probe timed out"))
-        rig.dialer.silent = false
         rig.dialer.releaseDials()
+        // The kept link stays silent until the redial's link has replaced it. A redial that lands waits for the kept
+        // link to settle (`LinkController.standbySettle`, on the clock), and a kept link that answers meanwhile wins
+        // and the redial closes: with the dialer answering again at once and the clock still, the kept link's standby
+        // probe answered and nothing ever replaced it (red in 6 of 7 simulator runs, 2026-12-12 and 12-13: "phase
+        // connected ... rttMillis: 12 ... opens 2"). The clock moves to each next deadline, as far as the settle.
+        func replaced() -> Bool { rig.session.currentLink.map { $0 !== first } ?? false }
+        let settled = rig.clock.now.advanced(by: LinkController.standbySettle)
+        while !replaced(), rig.clock.now < settled {
+            let now = rig.clock.now
+            try await lost.eventually("something to wait past now while the kept link settles", within: .seconds(30)) {
+                replaced() || (rig.clock.nextDeadline.map { now < $0 } ?? false)
+            }
+            guard !replaced(), let next = rig.clock.nextDeadline else { break }
+            rig.clock.advance(by: now.duration(to: min(next, settled)))
+            try await lost.letWokenTasksRun()
+        }
+        try await waitFor(rig, "the redial's link in place of the silent one") { replaced() }
+        rig.dialer.silent = false
         try await waitFor(rig, "the redial's link served, its dial-step open refused, a new loop running") {
             guard let next = rig.session.servedLink, next !== first else { return false }
             return rig.dialer.daemonOpens(on: next) >= 1 && rig.store.workspacesRefusalNow("m1") == .notAnswering
