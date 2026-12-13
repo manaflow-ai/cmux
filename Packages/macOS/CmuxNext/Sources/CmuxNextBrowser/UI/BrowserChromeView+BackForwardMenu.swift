@@ -78,7 +78,7 @@ extension BrowserChromeView {
 }
 
 extension BrowserChromeView {
-    /// A Cmd-click, Cmd-Shift-click, Shift-click or middle click on Back, Forward or a row of their menus opens
+    /// A Cmd-click, Cmd-Shift-click or middle click on Back, Forward or a row of their menus opens
     /// that entry (`offset` from the current one) in a new tab through the tab's host, as Chrome does
     /// (`BrowserHistoryEntryClick`, the person's `browser.links.*`). False when the click goes to the entry in
     /// the tab itself: a plain click, a key, no host, or a tab that cannot list its entries.
@@ -92,6 +92,7 @@ extension BrowserChromeView {
     }
 
     func openHistoryEntryInNewTab(offset: Int, flags: NSEvent.ModifierFlags, button: Int) -> Bool {
+        guard button == 2 || flags.contains(.command) else { return false }
         guard let disposition = BrowserHistoryEntryClick.newTab(flags: flags, button: button, mapping: BrowserHistoryEntryClick.mapping(of: tab)),
               let delegate = tab.delegate,
               let list = (tab as? any BrowserBackForwardListing)?.navigationList(),

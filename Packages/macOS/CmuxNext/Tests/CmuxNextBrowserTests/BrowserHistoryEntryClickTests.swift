@@ -76,6 +76,7 @@ import Testing
         #expect(chrome.openHistoryEntryInNewTab(offset: -1, flags: [], button: 2))
         #expect(chrome.openHistoryEntryInNewTab(offset: 1, flags: .command, button: 0))
         #expect(chrome.openHistoryEntryInNewTab(offset: -1, flags: [.command, .shift], button: 0))
+        #expect(!chrome.openHistoryEntryInNewTab(offset: -1, flags: .shift, button: 0))
         #expect(intents.opened.map(\.0) == [Self.a, Self.c, Self.a])
         #expect(intents.opened.map(\.1) == [.backgroundTab, .backgroundTab, .foregroundTab])
         #expect(!tab.commands.contains(.goBack) && !tab.commands.contains(.goForward), "the tab itself stays where it is")
