@@ -117,11 +117,19 @@ def carried(root: Path = ROOT):
     repository's check. With no overlay workflow (cmux-infra's own tree) every file is carried."""
     if not (root / OVERLAY).is_file():
         return lambda rel: True
+    # A git that fails (or answers nothing) must fail this check loudly. Read as "nothing tracked", it held every
+    # cmux-owned test to the check and reported dozens of findings that were none (cmux#81507, run 49049269485).
+    command = ["git", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"]
     try:
-        tracked = set(subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"],
-                                     capture_output=True, text=True, check=True).stdout.split("\0"))
-    except (OSError, subprocess.CalledProcessError):
-        tracked = set()  # no git: every file is held, the strict side
+        done = subprocess.run(command, capture_output=True, text=True)
+    except OSError as error:
+        raise RuntimeError(f"carried(): cannot run git to list the files cmux tracks: {error}") from error
+    if done.returncode != 0:
+        raise RuntimeError(f"carried(): `{' '.join(command)}` failed (exit {done.returncode}): {done.stderr.strip()}")
+    tracked = {rel for rel in done.stdout.split("\0") if rel}
+    if not tracked:
+        raise RuntimeError(f"carried(): `{' '.join(command)}` lists no tracked file under tests or scripts in a "
+                           "checkout with the overlay workflow: git read the wrong repository or an empty index")
     return lambda rel: rel.startswith(OVERLAY_DIR) or rel not in tracked
 
 
