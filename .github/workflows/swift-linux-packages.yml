@@ -326,6 +326,7 @@ jobs:
           CMUX_CI_CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
           CLIENT: ${{ steps.fleet.outputs.client }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
           # The listed group's timeout-minutes (above); tests/test_ci_fleet_waits_fit_the_job.py keeps them equal.
           JOB_MINUTES: "45"
         run: |
@@ -345,8 +346,14 @@ jobs:
           # verdicts and logs were lost. A suite with too little time left is not submitted and reads as
           # failed ("not run"), so the run stays red and says why, and its siblings' results still print.
           deadline=$(( ${JOB_STARTED_AT:-$(date +%s)} + JOB_MINUTES * 60 - 300 ))
+          # A base push asks the fleet's base-verdict class, a pull request keeps pr, as the mac-fallback rows do.
+          # At pr a base run's suites sat "still queued after 30 min" behind the pull request backlog and ended
+          # exit 124 having run nothing (run 49140765464), so each base run held this workflow's concurrency group
+          # for about an hour and every newer push replaced the one pending run, which ended cancelled with no jobs.
+          priority=pr
+          [[ "${EVENT_NAME:-}" != pull_request* && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] && priority=base-verdict
           suite() {
-            local n="$1" dir="$2" targets="$3" status=0 left budget
+            local n="$1" dir="$2" targets="$3" status=0 left budget class="$priority"
             left=$(( deadline - $(date +%s) ))
             if [ "$left" -lt 300 ]; then
               echo "not run: $((left > 0 ? left : 0)) s of the job's time left, too little for a suite" > "$RUNNER_TEMP/fleet-suites/$n.log"
@@ -356,11 +363,23 @@ jobs:
             budget=$(( left < 2400 ? left : 2400 ))
             # timeout(1) bounds the queue wait plus the run as one; its SIGTERM makes the client cancel
             # the fleet step, so nothing keeps running after this job gives up on it.
-            timeout -s TERM -k 30 "$left" \
-              python3 "$CLIENT/ci-client.py" run --class light --kinds linux,mac --spill-after 1800 \
-              --script scripts/ci/package-test-lane.sh --arg=suite --arg="$dir" --arg="$targets" \
-              --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
-              --timeout "$budget" --queue-timeout "$budget" > "$RUNNER_TEMP/fleet-suites/$n.log" 2>&1 || status=$?
+            while :; do
+              status=0
+              timeout -s TERM -k 30 "$left" \
+                python3 "$CLIENT/ci-client.py" run --class light --kinds linux,mac --spill-after 1800 --priority "$class" \
+                --script scripts/ci/package-test-lane.sh --arg=suite --arg="$dir" --arg="$targets" \
+                --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
+                --timeout "$budget" --queue-timeout "$budget" > "$RUNNER_TEMP/fleet-suites/$n.log" 2>&1 || status=$?
+              # A controller that does not know the class refuses it before queueing; ask once more at pr.
+              if [ "$status" -ne 0 ] && [ "$class" != pr ] && grep -q 'request_class base-verdict' "$RUNNER_TEMP/fleet-suites/$n.log"; then
+                echo "::warning::$dir: the controller refused request class $class; asking again at pr"
+                class=pr
+                left=$(( deadline - $(date +%s) ))
+                budget=$(( left < 2400 ? left : 2400 ))
+                [ "$left" -ge 300 ] && continue
+              fi
+              break
+            done
             [ "$status" != 124 ] || echo "cut at the job's deadline after $left s (queue wait plus run)" >> "$RUNNER_TEMP/fleet-suites/$n.log"
             printf '%s\t%s\t%s\n' "$status" "$dir" "$targets" > "$RUNNER_TEMP/fleet-suites/$n.exit"
           }
