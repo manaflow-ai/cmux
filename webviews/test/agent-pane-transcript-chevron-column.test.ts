@@ -75,7 +75,7 @@ await requireBrowserLane("agent-pane-transcript-chevron-column.test.ts", async (
               return {
                 gap: caret.left - label.right,
                 token: Number.parseFloat(getComputedStyle(row).getPropertyValue("--cv-disclosure-gap")),
-                tool: Boolean(row.querySelector(".cv-tools > .cv-tool > .cv-tool__chevron")),
+                tool: Boolean(row.querySelector(":scope > .cv-tools > .cv-tool > .cv-tool__chevron")),
                 edge: row.getBoundingClientRect().right - caret.right,
               };
             }),

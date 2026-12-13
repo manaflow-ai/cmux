@@ -108,7 +108,9 @@ const checkChevronColumns: Play = async (ctx) => {
   if (!root) throw new Error("Missing chevron column gallery");
   await ctx.waitFor(() => root.querySelectorAll(".cv-tool__chevron").length > 0);
   const chevrons = [...root.querySelectorAll<HTMLElement>(".cv-tool__chevron")];
-  const topLevelToolChevrons = chevrons.filter((caret) => caret.matches(".cv-tools > .cv-tool > .cv-tool__chevron"));
+  const topLevelToolChevrons = chevrons.filter(
+    (caret) => caret.parentElement?.parentElement?.matches(".acpmux-row > .cv-tools > .cv-tool") === true,
+  );
   if (!topLevelToolChevrons.length) throw new Error("Missing top-level tool disclosure caret");
 
   for (const caret of topLevelToolChevrons) {

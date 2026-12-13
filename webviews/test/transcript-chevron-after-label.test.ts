@@ -178,7 +178,8 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
         const tool =
           chevron.matches(".cv-tool__chevron") &&
           chevron.parentElement?.matches(".cv-tool") === true &&
-          chevron.parentElement.parentElement?.matches(".cv-tools") === true;
+          chevron.parentElement.parentElement?.matches(".cv-tools") === true &&
+          chevron.parentElement.parentElement.parentElement?.matches(".acpmux-row") === true;
         let row: Element = chevron;
         // The nearest box around the chevron that holds words before it on its line: its own toggle,
         // or the line a chevron-only toggle sits on.
