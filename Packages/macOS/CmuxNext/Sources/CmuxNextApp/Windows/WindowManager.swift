@@ -427,6 +427,7 @@ final class WindowManager {
             deferredLaunch.hold(controller)
             scheduleDeferredLaunchFallback()
         } else if controller.content != nil || hasMirroredWorkspace(window) || window.workspaceIDs.isEmpty { present(controller) } else { awaitingContent[window.id] = false }
+        if controllers.count == 1 { onFirstWindow?(controller) }
         return controller
     }
 
@@ -452,13 +453,6 @@ final class WindowManager {
     private func cancelDeferredLaunchFallback() {
         deferredLaunchFallback?.cancel()
         deferredLaunchFallback = nil
-    }
-
-    private var didPresentFirstWindow = false
-    private func notifyFirstWindowIfNeeded(_ controller: WindowController) {
-        guard !didPresentFirstWindow else { return }
-        didPresentFirstWindow = true
-        onFirstWindow?(controller)
     }
 
     /// True when a machine reports at least one of `window`'s workspaces.
@@ -496,7 +490,7 @@ final class WindowManager {
         services.background.windowWillAppear(activates: !behind && ordersWindowsIn); DebugTimings.markLaunch("window.present.background_done") // leave background mode first (cx-ghagp)
         let restacks = restacking.remove(controller.state.id) != nil
         if ordersWindowsIn, let window = controller.window, controller.state.id == launchWindowID, willPresent?(window) == true {
-            onPresent?(controller); notifyFirstWindowIfNeeded(controller); return enterRestoredFullScreens()
+            onPresent?(controller); return enterRestoredFullScreens()
         }
         if ordersWindowsIn, let window = controller.window,
            !(restacks && WindowActivation.restack(window, in: registry.value.recency.map { self.controller(for: $0)?.window })) {
@@ -507,7 +501,6 @@ final class WindowManager {
             keepsOrder = kept
         }
         onPresent?(controller)
-        notifyFirstWindowIfNeeded(controller)
         enterRestoredFullScreens()
     }
 

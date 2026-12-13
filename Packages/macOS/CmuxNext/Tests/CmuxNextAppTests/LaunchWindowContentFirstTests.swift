@@ -49,11 +49,11 @@ struct LaunchWindowContentFirstTests {
         let launch = services.windows.makeController(for: WindowRegistry.Window(id: "deferred-launch"))
         defer { launch.window?.close() }
         #expect(presented.installed.isEmpty, "the provisional launch controller was presented before restore applied the saved registry")
-        #expect(firstWindowCalls == 0, "the first-window hook ran for a controller that was still hidden")
+        #expect(firstWindowCalls == 1, "the first-window hook changed from its controller-creation contract")
 
         services.windows.presentDeferredLaunchWindowIfNeeded()
         #expect(presented.installed == [true], "the deferred launch window was not presented with its content installed")
-        #expect(firstWindowCalls == 1, "the first-window hook did not run when the deferred window became visible")
+        #expect(firstWindowCalls == 1, "presenting the deferred window invoked the first-window hook twice")
     }
 
     @Test func aLaunchWithoutDaemonSnapshotFallsBackToConnectingState() async throws {
