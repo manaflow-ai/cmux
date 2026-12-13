@@ -39,7 +39,7 @@ def run(fat: str, darwin_builder: str = "linux", packages: str = "false") -> lis
         ARTIFACT_PREFIX="cmux-tui",
         VERIFY_LINUX_ARM64="false",
     )
-    out = subprocess.run([sys.executable, "-c", matrix_script()], env=env, check=True, capture_output=True, text=True).stdout
+    out = subprocess.run([sys.executable, "-c", matrix_script()], env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
     line = next(l for l in out.splitlines() if l.startswith("matrix="))
     return json.loads(line.removeprefix("matrix="))["include"]
 

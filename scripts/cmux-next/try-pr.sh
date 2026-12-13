@@ -449,10 +449,20 @@ case "$verdict" in
     # daemon (rust_code 2) stays on the fleet.
     loop="${CMUX_TRY_PR_LOOP:-$ROOT/scripts/cmux-next/loop}"
     if [[ -z "$cold" && "${CMUX_TRY_PR_WARM:-1}" != 0 && "$rust_code" != 2 && -x "$loop" ]]; then
-      branch="$(git -C "$ROOT" ls-remote origin "refs/heads/*" 2>/dev/null | awk -v h="$head" '$1 == h { sub("refs/heads/", "", $2); print $2; exit }')"
+      # remote_refs (lib/origin-net.sh) tells "origin did not answer" from "no branch has this head" (a fork).
+      # shellcheck source=lib/origin-net.sh
+      source "$ROOT/scripts/cmux-next/lib/origin-net.sh"
+      branch="" origin_silent=""
+      if heads="$(ORIGIN_NET_TRIES="${ORIGIN_NET_TRIES:-2}" remote_refs "$ROOT" origin "refs/heads/*")"; then
+        branch="$(printf '%s\n' "$heads" | awk -v h="$head" '$1 == h { sub("refs/heads/", "", $2); print $2; exit }')"
+      else
+        origin_silent=1
+      fi
       if [[ -n "$dry" ]]; then
         run "$loop" push "${branch:-BRANCH}" --json
         echo "would open the warm slot's app as cmux PR #$pr, else take the fleet build below"
+      elif [[ -n "$origin_silent" ]]; then
+        echo "fast path: origin did not answer its branch list, so no warm slot: the fleet build"
       elif [[ -z "$branch" ]]; then
         echo "fast path: #$pr's head is on no branch of origin (a fork), so no warm slot: the fleet build"
       else

@@ -289,8 +289,17 @@ class Client : public CefClient,
   // MARK: Chromium commands
 
   // Chromium commands that open a window of Chromium's own never run: the
-  // host sees them as CHROME_COMMAND. Every other command runs normally.
+  // host sees them as CHROME_COMMAND. Chromium's own page zoom (its Cmd-+,
+  // Cmd-- and Cmd-0 accelerators for a key cmux let through) never runs
+  // either: it stored a level for the site in the profile that cmux never
+  // knew of, so the site opened zoomed in every tab while cmux showed 100%
+  // (https://github.com/manaflow-ai/cmux/issues/78889). cmux zooms a page
+  // itself (its zoom actions, cmux_shim_set_zoom_level). Every other
+  // command runs normally.
   bool OnChromeCommand(CefRefPtr<CefBrowser> browser, int command_id, cef_window_open_disposition_t) override {
+    if (IsPageZoomCommand(command_id)) {
+      return true;
+    }
     if (!IsWindowCommand(command_id)) {
       return false;
     }
@@ -348,7 +357,8 @@ class Client : public CefClient,
       EmitAfterNavigationCallback(CMUX_SHIM_AUTH_CALLBACK, id, is_redirect ? 1 : 0, url);
       return true;
     }
-    // An agent-driven tab never commits a Chromium page (passwords.md, section 2).
+    // Inherit opener guard for a Command-click link tab before its first browse commits.
+    if (int opener = PeekUnmatchedLinkOpenOpener(id, url); opener > 0) InheritNavigationGuard(id, opener);
     if (NavigationRefusedForAgent(id, url)) return true;
     if (cmux_shim::CEFHandsOffLocalFile(url)) {
       EmitAfterNavigationCallback(CMUX_SHIM_LOCAL_FILE_HANDOFF, id, 0, url);
@@ -554,9 +564,11 @@ class Client : public CefClient,
     std::string features;
     std::string popup_url;
     int64_t popup = request == 0 ? TakePopup(browser, &features, &popup_url) : 0;
-    // A tab with no URL yet took no popup (a Command-click's, with or without an opener): its popup or link open
-    // goes with its insertion (ForkObserver).
-    if (request == 0 && (popup & 0xffff) == 0) NoteUnmatchedTab(id);
+    if (request == 0) {
+      int opener = static_cast<int>(popup >> 32);
+      InheritNavigationGuard(id, opener > 0 ? opener : browser->GetHost()->GetOpenerIdentifier());
+      if ((popup & 0xffff) == 0) NoteUnmatchedTab(id);
+    }
     Emit(CMUX_SHIM_AFTER_CREATED, id, request, window, popup, features, popup_url);
   }
 

@@ -269,7 +269,8 @@ pub const TURN_DENIED_TOOLS: [&str; 24] = [
 /// EXCLUDED). Every other cmux MCP tool is denied in the turn's settings
 /// and stays reachable through the `cmux` CLI on its own host. Names:
 /// `agents_*` and `render` (cmux mcp agent tools). `agents_chat_send`,
-/// `agents_chat_read` and `agents_chat_state` reach the agent chats the user
+/// `agents_chat_read`, `agents_chat_state` and the live chat setting controls
+/// reach the agent chats the user
 /// started in the app (#25571): a send is the Chief's agent message, under
 /// the daemon's agent message policy, and starts a turn in that chat, a
 /// restored chat no tab has shown yet included.
@@ -293,7 +294,7 @@ pub const TURN_DENIED_TOOLS: [&str; 24] = [
 /// the Chief reaches its turn as the first frame and the saved file
 /// (`brain::images`, `brain::files`), and these show the rest (Aziz,
 /// 2026-12-06, videos in the iPhone's Chief). They only read.
-pub const CHIEF_CMUX_TOOLS: [&str; 41] = [
+pub const CHIEF_CMUX_TOOLS: [&str; 45] = [
     "agents_snapshot",
     "agents_workspace_create",
     "agents_workspace_select",
@@ -310,6 +311,10 @@ pub const CHIEF_CMUX_TOOLS: [&str; 41] = [
     "agents_chat_send",
     "agents_chat_read",
     "agents_chat_state",
+    "agents_chat_set_model",
+    "agents_chat_set_mode",
+    "agents_chat_set_effort",
+    "agents_chat_set_config",
     "acpmux_send",
     "acpmux_send_status",
     "acpmux_ls",

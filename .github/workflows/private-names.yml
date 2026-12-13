@@ -19,6 +19,11 @@ on:
 
 permissions: {}
 
+concurrency:
+  # A newer push or edit of the pull request reads what the older run would have; it supersedes it.
+  group: private-names-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 # No concurrency group. One with cancel-in-progress ended runs as cancelled, not failed, whenever a pull request
 # got two or more events inside a run's ~10 s: opening one and then editing its body twice is the usual shape. The
 # cancelled check run stays on the head commit beside the newer run's success, and anything that reads the head's
@@ -41,7 +46,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it on our runners
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-2x4') }} # frozen-label: holds a secret, the CI owner keeps it on our runners
     # The checker fetch's wait (at most 240 s) and the checker's PRIVATE_NAMES_READ_BOUND_S (300 s), inside 10 minutes.
     timeout-minutes: 10
     steps:
@@ -65,8 +70,13 @@ jobs:
             cmux
           permission-contents: read
           permission-pull-requests: read
+      # With CMUX_BOT_APP_ID set this mints the same App as the step above (same key, same repositories, same
+      # installation budget), so a second token bought nothing the first lacked and cost an API call and a step
+      # on every run. It now runs only when the cmux-bot mint gave no token or the variable is unset (then it is
+      # the routing App, a different budget).
       - name: Mint the private checker read token (routing App)
         id: route-token
+        if: steps.bot-token.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
