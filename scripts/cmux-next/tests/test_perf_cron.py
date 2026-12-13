@@ -2879,17 +2879,17 @@ class RecordedFleetTests(unittest.TestCase):
     def setUp(self):
         with open(os.path.join(FIXTURES, "perf-cron-fleet-2026-10-23.json")) as f:
             self.rec = json.load(f)
-        seen = cron.parse_iso(self.rec["workers"]["mac20-bench"]["last_seen"][:19] + "Z")
+        seen = cron.parse_iso(self.rec["workers"]["cmux20-bench"]["last_seen"][:19] + "Z")
         patcher = mock.patch.object(cron, "now_utc", lambda: seen + datetime.timedelta(seconds=30))
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def test_the_busy_bench_host_sends_no_fits_and_the_part_waits(self):
-        why = cron.fleet_verdict({"queue": []}, self.rec["workers"], [], "mac20-bench", "queued")
+        why = cron.fleet_verdict({"queue": []}, self.rec["workers"], [], "cmux20-bench", "queued")
         self.assertIn("offers no exclusive slot", why)
 
     def test_the_queued_foreground_bench_jobs_come_first(self):
-        why = cron.fleet_verdict(self.rec["status"], self.rec["workers"], [], "mac20-bench", "queued")
+        why = cron.fleet_verdict(self.rec["status"], self.rec["workers"], [], "cmux20-bench", "queued")
         self.assertIn("foreground job 6ff77b010a92", why)
 
     def test_an_idle_worker_offers_the_exclusive_class(self):
