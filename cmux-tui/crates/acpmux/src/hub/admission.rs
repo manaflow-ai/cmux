@@ -859,7 +859,7 @@ impl Hub {
         let moved = admitted.placed.is_some() || admitted.freed.is_some();
         let live = counted_live;
         let max = verdict.over.as_ref().map(|o| o.max);
-        let room = if would_hold(hold_on, busy, &ask, moved) {
+        let room = if would_hold(hold_on, busy, ask, moved) {
             let family = self.admission_family(ask.harness.as_deref()).await;
             let (roots, families) = self.usage_roots();
             let usage = tokio::task::spawn_blocking(move || super::session_usage::sample(roots))
@@ -874,7 +874,7 @@ impl Hub {
             None
         };
         let fits = room.as_ref().is_none_or(|(fits, _)| *fits);
-        if chief_exempt(hold_on, busy, &ask, moved) && !fits {
+        if chief_exempt(hold_on, busy, ask, moved) && !fits {
             let why = shadow.get("reason").and_then(Value::as_str).unwrap_or("saturated");
             tracing::info!(
                 caller = ask.who,
@@ -894,7 +894,7 @@ impl Hub {
                 "session/new measured admission: {cost}"
             );
         }
-        if !fits && holds_saturated(hold_on, busy, &ask, moved) {
+        if !fits && holds_saturated(hold_on, busy, ask, moved) {
             let suggested = peers
                 .as_ref()
                 .filter(|p| super::admission_scale_up::room_elsewhere(p).is_some())
