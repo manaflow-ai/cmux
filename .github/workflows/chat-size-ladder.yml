@@ -55,7 +55,8 @@ concurrency:
   # A newer dispatch on the same branch replaces its older ladder. A post-merge call (inputs.sha set) is keyed by its
   # commit, job and caller run, so a batch run and its bisect probes never cancel one another.
   group: chat-size-ladder-${{ github.ref }}${{ inputs.sha && format('-{0}-{1}-call-{2}', inputs.sha, inputs.only, github.run_id) || '' }}
-  cancel-in-progress: ${{ github.event_name != 'push' && (inputs.sha == '') }}
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (inputs.sha == '') && (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 permissions:
   contents: read
