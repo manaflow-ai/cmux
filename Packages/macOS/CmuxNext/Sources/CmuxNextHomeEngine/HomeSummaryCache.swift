@@ -49,8 +49,12 @@ nonisolated final class HomeSummaryCache: Sendable {
         var next: [String: Entry] = [:]
         next.reserveCapacity(heads.count)
         var crossed = 0
-        let rows = heads.map { head -> CmuxHomeCore.ConversationSummary in
+        var rows = heads.map { head -> CmuxHomeCore.ConversationSummary in
             if let entry = known[head.id], entry.chiefName == chief, entry.head == head {
+                next[head.id] = entry
+                return entry.row
+            }
+            if let entry = known[head.id], entry.chiefName == chief, entry.head.rev > head.rev {
                 next[head.id] = entry
                 return entry.row
             }
@@ -59,23 +63,27 @@ nonisolated final class HomeSummaryCache: Sendable {
             next[head.id] = Entry(head: head, chiefName: chief, row: row)
             return row
         }
-        state.withLock {
-            if $0.revision == revision {
-                $0.rows = next
-            } else {
-                for (id, entry) in next {
-                    if $0.rows[id] == known[id] {
-                        $0.rows[id] = entry
+        state.withLock { state in
+            var committedRows = next
+            if state.revision != revision {
+                for (id, entry) in state.rows where known[id] != entry {
+                    guard let current = committedRows[id] else {
+                        committedRows[id] = entry
+                        continue
+                    }
+                    if entry.chiefName == current.chiefName, entry.head.rev > current.head.rev {
+                        committedRows[id] = entry
                     }
                 }
-                for id in known.keys where !next.keys.contains(id) {
-                    if $0.rows[id] == known[id] {
-                        $0.rows.removeValue(forKey: id)
+                for (index, head) in heads.enumerated() {
+                    if let entry = state.rows[head.id], entry.chiefName == chief, entry.head.rev > head.rev {
+                        rows[index] = entry.row
                     }
                 }
             }
-            $0.bridgeCalls += crossed
-            $0.revision &+= 1
+            state.rows = committedRows
+            state.bridgeCalls += crossed
+            state.revision &+= 1
         }
         return rows
     }
@@ -83,15 +91,22 @@ nonisolated final class HomeSummaryCache: Sendable {
     /// One head (an owner event's) as its Home row; an unchanged head makes no Rust call.
     func row(_ head: CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary {
         let chief = chiefName()
-        if let entry = state.withLock({ $0.rows[head.id] }), entry.chiefName == chief, entry.head == head {
+        let known = state.withLock { $0.rows[head.id] }
+        if let entry = known, entry.chiefName == chief, entry.head == head {
+            return entry.row
+        }
+        if let entry = known, entry.chiefName == chief, entry.head.rev > head.rev {
             return entry.row
         }
         let row = map(head)
-        state.withLock {
-            $0.rows[head.id] = Entry(head: head, chiefName: chief, row: row)
-            $0.bridgeCalls += 1
-            $0.revision &+= 1
+        return state.withLock { state in
+            state.bridgeCalls += 1
+            if let current = state.rows[head.id], current.chiefName == chief, current.head.rev >= head.rev {
+                return current.row
+            }
+            state.rows[head.id] = Entry(head: head, chiefName: chief, row: row)
+            state.revision &+= 1
+            return row
         }
-        return row
     }
 }

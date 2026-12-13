@@ -118,6 +118,84 @@ import Testing
         #expect(counter.count == 2)
     }
 
+    @Test func olderOwnerEventCannotOverwriteNewerInboxRead() {
+        let counter = Counter()
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let cache = HomeSummaryCache(chiefName: { counter.chief.withLock { $0 } }, map: { head in
+            counter.calls.withLock { $0 += 1 }
+            if head.rev == 1 {
+                started.signal()
+                release.wait()
+            }
+            return HomeCoreMapping.plainSummary(head, owner: .local)
+        })
+        let oldHead = Self.heads(1, rev: 1)[0]
+        let newHead = Self.heads(1, rev: 2)[0]
+        let ownerRow = Mutex<CmuxHomeCore.ConversationSummary?>(nil)
+        let ownerEvent = DispatchWorkItem { ownerRow.withLock { $0 = cache.row(oldHead) } }
+        DispatchQueue.global().async(execute: ownerEvent)
+        #expect(started.wait(timeout: .now() + 1) == .success)
+        _ = cache.rows([newHead])
+        release.signal()
+        ownerEvent.wait()
+        #expect(ownerRow.withLock { $0?.rev } == 2)
+        #expect(cache.row(newHead).rev == 2)
+        #expect(counter.count == 2)
+    }
+
+    @Test func racingInboxDoesNotEvictNewerOmittedOwnerEvent() {
+        let counter = Counter()
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let cache = HomeSummaryCache(chiefName: { counter.chief.withLock { $0 } }, map: { head in
+            counter.calls.withLock { $0 += 1 }
+            if head.id == "conv-0", head.rev == 2 {
+                started.signal()
+                release.wait()
+            }
+            return HomeCoreMapping.plainSummary(head, owner: .local)
+        })
+        let oldHeads = Self.heads(2, rev: 1)
+        _ = cache.rows(oldHeads)
+        let newA = Self.heads(1, rev: 2)[0]
+        let newB = Self.heads(2, rev: 2)[1]
+        let inbox = DispatchWorkItem { _ = cache.rows([newA]) }
+        DispatchQueue.global().async(execute: inbox)
+        #expect(started.wait(timeout: .now() + 1) == .success)
+        _ = cache.row(newB)
+        release.signal()
+        inbox.wait()
+        #expect(cache.row(newB).rev == 2)
+        #expect(counter.count == 4)
+    }
+
+    @Test func olderInboxReadReturnsNewerOwnerEvent() {
+        let counter = Counter()
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let cache = HomeSummaryCache(chiefName: { counter.chief.withLock { $0 } }, map: { head in
+            counter.calls.withLock { $0 += 1 }
+            if head.rev == 1 {
+                started.signal()
+                release.wait()
+            }
+            return HomeCoreMapping.plainSummary(head, owner: .local)
+        })
+        let oldHead = Self.heads(1, rev: 1)[0]
+        let newHead = Self.heads(1, rev: 2)[0]
+        let inboxRows = Mutex<[CmuxHomeCore.ConversationSummary]?>(nil)
+        let inbox = DispatchWorkItem { inboxRows.withLock { $0 = cache.rows([oldHead]) } }
+        DispatchQueue.global().async(execute: inbox)
+        #expect(started.wait(timeout: .now() + 1) == .success)
+        _ = cache.row(newHead)
+        release.signal()
+        inbox.wait()
+        #expect(inboxRows.withLock { $0?.first?.rev } == 2)
+        #expect(cache.row(newHead).rev == 2)
+        #expect(counter.count == 2)
+    }
+
     /// Through the real rules (`HomeCoreMapping.summary`): before = one call per head per read.
     @Test func inboxMappingCost() {
         for count in [50, 200, 1000] {
