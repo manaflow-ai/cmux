@@ -51,7 +51,11 @@ red_lines() {
     pick() { grep -E '^red: ' "$f" | sed -E 's/^red: //'; }
   elif grep -q -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f"; then
     pick() {
-      grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /'
+      grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /; s/^((FAIL|ERROR): )[0-9]+ /\1N /'
+      # A checker's count summary ("FAIL: 2 runner guard check(s) failed:") is no identity: its leading count is
+      # masked, so a change that fixes one of the base's two reds reads the same line, while each failure's own
+      # line still compares. cmux#76370 (2026-12-13, land-gates job ce4692967fafd79b) fixed one of two base reds of
+      # tests/test_ci_self_hosted_guard.sh and was refused on "FAIL: 1 runner guard check(s) failed:" alone.
       # A unittest failure's finding lines: inside a "FAIL: id" block, a line that starts with a repo path and a
       # colon (".github/workflows/nightly.yml: 480,969 bytes ..."), digits masked. A guard that reads the whole tree
       # fails in one test whatever it finds, so the id alone let a base red hide every finding a change added:

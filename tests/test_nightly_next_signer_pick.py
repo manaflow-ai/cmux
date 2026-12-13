@@ -520,6 +520,51 @@ class EvaluateTests(unittest.TestCase):
         self.assertNotIn("earlier pick", why)
         self.assertFalse(any("/runs/500/" in p for p in api.paths), api.paths)
 
+    def test_a_finished_earlier_pick_claims_the_host_its_log_names_not_a_replay(self):
+        """2026-12-13 (EARLIER_VERDICT): run 49109905917's pick replayed run 49109245743's earlier pick on a newer
+        census, gave it the host that had come free (signer B), and took signer A itself; the earlier pick had really
+        taken signer A, so the second build waited 28 min behind it with signer B free. The earlier pick's printed
+        verdict is its claim: here it took primary signer (busy), so this pick takes the free secondary signer, not primary again."""
+        earlier = {"id": 11, "name": pick_mod.PICK_JOB, "status": "completed", "conclusion": "success",
+                   "started_at": "2026-11-29T08:08:48Z"}
+        mine = {"id": 12, "name": pick_mod.PICK_JOB, "status": "in_progress", "started_at": "2026-11-29T08:09:01Z"}
+        a_pin = pick_mod.pin_for(f"{SIGNER_A}-{POOL}")
+        verdict = (f"2026-11-29T08:08:59Z nightly-next signer: host={SIGNER_A} pin={a_pin} "
+                   f"(`{SIGNER_A}-{POOL}` on {SIGNER_A}, no signer is free: busy only with a signer tail job); hedge: none (x)\n")
+        runners = fleet(**{f"{SIGNER_A}-{POOL}": runner(f"{SIGNER_A}-{POOL}", busy=True)})
+        api = Api([loop_run(1)], {1: [earlier], 500: [mine]})
+        # the replay alone (no log reader): the earlier pick is given secondary signer, the free host, and this one queues on primary
+        host, _, why = pick_mod.evaluate(env(runners), api, now=NOW)
+        self.assertEqual(host, SIGNER_A, why)
+        reads = []
+        def log(job_id):
+            reads.append(job_id)
+            return "noise\n" + verdict
+        chosen, hedge = pick_mod.evaluate_all(env(runners), api, now=NOW, log=log)
+        self.assertEqual(chosen[0], SIGNER_B, chosen[2])
+        self.assertNotIn("earlier pick", chosen[2])
+        self.assertEqual(reads, [11])
+        self.assertEqual(hedge[0], "", hedge[2])
+        # an earlier pick that printed the label alone claims no slot; an unreadable or verdict-less log is replayed
+        for text in (f"nightly-next signer: host={SIGNER_B} pin={LABEL_ONLY} (pick failed); hedge: none (x)",):
+            chosen, _ = pick_mod.evaluate_all(env(), api, now=NOW, log=lambda _id, t=text: t)
+            self.assertEqual(chosen[0], SIGNER_A, chosen[2])  # an idle fleet, nothing claimed: the first host
+            self.assertNotIn("earlier pick", chosen[2])
+        def broken(_id):
+            raise OSError("boom")
+        for reader in (broken, lambda _id: "no verdict here"):
+            chosen, _ = pick_mod.evaluate_all(env(runners), api, now=NOW, log=reader)
+            self.assertEqual(chosen[0], SIGNER_A, chosen[2])
+            self.assertIn("after 1 earlier pick", chosen[2])
+
+    def test_earlier_verdict_refuses_a_pin_without_the_signer_label(self):
+        self.assertIsNone(pick_mod.earlier_verdict('nightly-next signer: host=x pin=["self-hosted"] (y)'))
+        self.assertIsNone(pick_mod.earlier_verdict("nothing"))
+        self.assertEqual(pick_mod.earlier_verdict(
+            'a nightly-next signer: host=a pin=["%s","glaeda-runner-a"] (1)\n'
+            'b nightly-next signer: host=b pin=["%s","glaeda-runner-b"] (2)' % (SIGNER, SIGNER)),
+            json.dumps([SIGNER, "glaeda-runner-b"], separators=(",", ":")))
+
     def test_a_tied_pick_start_goes_to_the_lower_job_id(self):
         same = "2026-11-29T08:08:48Z"
         mine = {"id": 20, "name": pick_mod.PICK_JOB, "status": "in_progress", "started_at": same}

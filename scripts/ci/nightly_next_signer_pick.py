@@ -642,6 +642,54 @@ def api_get(repo: str, tokens: Sequence[str]) -> Callable[[str], Any]:
     return get
 
 
+# EARLIER_VERDICT (2026-12-13): a pending pick that already finished printed its verdict in its log, and that verdict,
+# not a replay, is the host its build will wait for. Run 49109905917's pick (12:59:17Z) replayed the earlier pick of run
+# 49109245743 (12:58:38Z) on a newer census: the replay gave the earlier build signer B (free by then), so this pick took
+# signer A "busy only with a signer tail job", while the earlier pick had really taken signer A. Both builds then shared
+# signer A's nightly-next-one-push-<host> group, and the second waited 28 min (12:59:56Z to 13:27:36Z) while its own hedge line read
+# "signer B ... wholly free". NIGHTLY then pointed 26 commits behind feat-cmux-next (pointer run 49115251689).
+VERDICT = re.compile(r"nightly-next signer: host=(\S*) pin=(\[[^\]]*\])")
+LOG_MAX_BYTES = 4_000_000
+
+
+def api_log(repo: str, tokens: Sequence[str]) -> Callable[[int], str]:
+    """A reader of one job's log text (GitHub answers with a redirect to the log blob; the token stays on api.github.com)."""
+    def log(job_id: int) -> str:
+        last: Exception | None = None
+        for token in [token for token in tokens if token]:
+            request = urllib.request.Request(f"https://api.github.com/repos/{repo}/actions/jobs/{int(job_id)}/logs",
+                                             headers={"Accept": "application/vnd.github+json",
+                                                      "X-GitHub-Api-Version": "2022-11-28",
+                                                      "User-Agent": "cmux-nightly-next-signer-pick"})
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
+            try:
+                _, body, _ = deadline_http.request(request, READ_TIMEOUT, follow_redirects=True,
+                                                   max_bytes=LOG_MAX_BYTES, raise_errors=True)
+                return body.decode("utf-8", "replace")
+            except urllib.error.HTTPError as error:
+                last = error
+                if error.code in (403, 429):
+                    continue
+                raise
+        raise last or LookupError("no token to read a job log")
+    return log
+
+
+def earlier_verdict(text: str) -> str | None:
+    """The pin an earlier pick printed (its last verdict line), or None when its log has none."""
+    found = VERDICT.findall(text or "")
+    if not found:
+        return None
+    pin = found[-1][1]
+    try:
+        labels = json.loads(pin)
+    except ValueError:
+        return None
+    if not isinstance(labels, list) or not labels or labels[0] != SIGNER_LABEL or not all(isinstance(x, str) for x in labels):
+        return None
+    return json.dumps(labels, separators=(",", ":"))
+
+
 # LIVE_MAIN_BUILDS (nightly-next runs 49061041681 and 49061506926, 2026-12-13): LONG_DRAIN_REFUSED found the Macs that
 # must drain from the census and the loop runs' jobs only, and read the open nightly.yml runs off nightly-next only
 # when one did. The census may be up to CENSUS_MAX_AGE_SECONDS old and a main build is in no loop run, so the
@@ -678,6 +726,34 @@ def long_drain_runners(runners: Sequence[Mapping[str, Any]], holders: Sequence[M
             for job in builds if str(job.get("runner_name") or "") in drains}
 
 
+def take_verdicts(holders: list, jobs_by_run: Mapping[Any, Sequence[Mapping[str, Any]]],
+                  earlier: Sequence[tuple[str, int]], log: Callable[[int], str] | None,
+                  pending: int) -> tuple[list, int]:
+    """EARLIER_VERDICT: each finished earlier pick whose log names its pin claims that pin as a waiting
+    nightly-next-one (the label alone claims no slot); the rest are still replayed (pending). A failed read keeps
+    the replay for that pick (advisory)."""
+    if log is None:
+        return holders, pending
+    finished = {int(job.get("id") or 0) for jobs in jobs_by_run.values() for job in jobs
+                if job.get("name") == PICK_JOB and job.get("status") == "completed"}
+    claimed = []
+    for _, job_id in earlier:
+        if job_id not in finished:
+            continue
+        try:
+            pin = earlier_verdict(log(job_id))
+        except Exception as error:  # noqa: BLE001
+            print(f"::warning title=nightly-next signer pick::earlier pick {job_id} log read failed ({type(error).__name__})")
+            continue
+        if pin is None:
+            continue
+        pending -= 1
+        if pin != FALLBACK_PIN:
+            claimed.append({"name": ONE_JOB, "status": "queued", "runner_name": "", "labels": json.loads(pin)})
+            print(f"nightly-next signer pick: earlier pick {job_id} took {pin}")
+    return [*holders, *claimed], max(pending, 0)
+
+
 def evaluate(env: Mapping[str, str], get: Callable[[str], Any] | None = None,
              now: dt.datetime | None = None) -> tuple[str, str, str]:
     """(host, pin, why); any failure is the fallback (FALLBACK_HOST, the label alone)."""
@@ -685,7 +761,8 @@ def evaluate(env: Mapping[str, str], get: Callable[[str], Any] | None = None,
 
 
 def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None,
-                 now: dt.datetime | None = None, carriers: "set[str] | None" = None) -> tuple[tuple[str, str, str], tuple[str, str, str]]:
+                 now: dt.datetime | None = None, carriers: "set[str] | None" = None,
+                 log: Callable[[int], str] | None = None) -> tuple[tuple[str, str, str], tuple[str, str, str]]:
     """((host, pin, why), (hedge_host, hedge_pin, hedge_why)); any failure is the fallback and no hedge."""
     try:
         repo = env.get("GITHUB_REPOSITORY", "")
@@ -703,6 +780,7 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
             if not tokens:
                 raise LookupError("no SPARE_READ_TOKEN or GITHUB_TOKEN to read the open nightly-next runs")
             get = api_get(repo, tokens)
+            log = log or api_log(repo, tokens)
         own = str(env.get("GITHUB_RUN_ID") or "")
         listing = get("actions/workflows/nightly.yml/runs?" + urllib.parse.urlencode(
             {"branch": "nightly-next", "per_page": 30}))
@@ -720,7 +798,9 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
                 own_jobs = get(f"actions/runs/{int(own)}/jobs?filter=latest&per_page=100")["jobs"]
                 mine = next(job for job in own_jobs if job.get("name") == PICK_JOB)
                 if mine.get("started_at"):
-                    pending = len(pending_picks(jobs_by_run, (str(mine["started_at"]), int(mine.get("id") or 0))))
+                    earlier = pending_picks(jobs_by_run, (str(mine["started_at"]), int(mine.get("id") or 0)))
+                    pending = len(earlier)
+                    holders, pending = take_verdicts(holders, jobs_by_run, earlier, log, pending)
             except Exception as error:  # noqa: BLE001
                 print(f"::warning title=nightly-next signer pick::own pick start read failed ({type(error).__name__})")
         done = []

@@ -188,6 +188,28 @@ class WrapperTest(unittest.TestCase):
     def test_a_count_changing_is_not_new(self):
         self.assertEqual(self.run_pair("3 failure(s)\na: bad\nb: bad\nc: bad\n", "2 failure(s)\na: bad\nb: bad\n")[0], 0)
 
+    def test_a_count_summary_line_whose_count_moved_is_not_new_76370(self):
+        # tests/test_ci_self_hosted_guard.sh prints "FAIL: N runner guard check(s) failed:" and the check names.
+        # cmux#76370 fixed one of the base's two reds and was refused on the summary line's count alone.
+        base = ("FAIL: GitHub-hosted runner label: a.yml:91: runs-on: ubuntu-24.04\n"
+                "FAIL: b.yml runs macOS jobs on pull requests but a new push does not cancel the previous run\n"
+                "FAIL: 2 runner guard check(s) failed:\n  check_no_github_hosted_runners\n"
+                "  check_pr_macos_workflows_cancel_superseded_runs\nFAILED tests/test_guard.sh (exit 1)\n")
+        head = ("FAIL: GitHub-hosted runner label: a.yml:91: runs-on: ubuntu-24.04\n"
+                "FAIL: 1 runner guard check(s) failed:\n  check_no_github_hosted_runners\n"
+                "FAILED tests/test_guard.sh (exit 1)\n")
+        rc, out = self.run_pair(base, head)
+        self.assertEqual(rc, 0, out)
+        # A failure the base lacks still fails, though the summary's count is masked.
+        rc, out = self.run_pair(base, base.replace("FAIL: 2 ", "FAIL: 3 ") + "FAIL: c.yml hosts a runner\n")
+        self.assertNotEqual(rc, 0, out)
+        added = out.split("adds failures the base lacks", 1)[1]
+        self.assertIn("c.yml hosts a runner", added)
+        self.assertNotIn("runner guard check(s) failed", added)
+        # So does a second summary line (a second guard file's), the multiset still counts it.
+        rc, out = self.run_pair("FAIL: 2 checks failed:\n", "FAIL: 1 checks failed:\nFAIL: 1 checks failed:\n")
+        self.assertNotEqual(rc, 0, out)
+
     def test_a_second_copy_of_a_line_is_new(self):
         self.assertNotEqual(self.run_pair("a: bad\n", "a: bad\na: bad\n")[0], 0)
 
