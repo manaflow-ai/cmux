@@ -128,6 +128,8 @@ class AppCrateLicenseGate(unittest.TestCase):
                     "cmux-update-prewarm-core",
                     # The app health model (cmux-health-core).
                     "cmux-health-core",
+                    # A bare launch's held message box: held sends, the draft hand-off, the quit save (cmux-launch-draft).
+                    "cmux-launch-draft",
                     # Each window's last frame for the launch's first frame (cmux-launch-image).
                     "cmux-launch-image",
                     # When a hover card's live pane thumbnail is captured again (cmux-pane-pictures).

@@ -1,8 +1,14 @@
 # 2026-12-09-nightly-next-one-overlap-keyless-deltas
 
-Above the step "Start the nearest deltas and the notes fetch (no key, no token)" (job `nightly-next-one`) in `.github/workflows/nightly.yml`.
+The "Start the nearest bases and the notes fetch (no key, no token)" step in
+`nightly-next-one` begins historical DMG and notes retrieval before notarization.
+These inputs do not depend on the new DMG.
 
-Added by #78155 (one DMG submission for nightly-next notarization). The nearest deltas and the
-release-notes fetch need no signing key and no token, so they start here and overlap notarization
-instead of waiting for it (`one-job.sh deltas-start`). Skipped on fast builds, paused or test
-notarization, and when the run left its slot.
+The separate "Start the nearest deltas and the notes fetch (no key, no token)"
+step runs after successful notarization and signing-keychain cleanup, before
+verification and launch smoke. BinaryDelta needs the completed immutable DMG:
+starting it before notarization could read missing or stale bytes and wait for
+historical downloads on the notarization critical path. Both launchers retain
+their existing keyless environment and skip on quick builds, paused or test
+notarization, and runs that left their slot. The existing join and publication
+gates remain unchanged.

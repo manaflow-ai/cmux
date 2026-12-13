@@ -104,7 +104,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
 
 fn repo_root() -> PathBuf {
     // cmux-tui/crates/acpmux
-    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).unwrap().to_path_buf()
+    Path::new(crate::manifest_dir()).ancestors().nth(3).unwrap().to_path_buf()
 }
 
 #[test]
@@ -158,7 +158,7 @@ const V1_LIST_USES: &[(&str, &str, usize, &str)] = &[
     ("rpc.rs", "\"session/list\"", 1, "the method's name"),
     ("rpc.rs", "\"_acpmux/sessions\"", 1, "the method's name"),
     ("rpc.rs", "\"_acpmux/watch\"", 1, "the method's name"),
-    ("capabilities.rs", "method::MUX_SESSIONS", 7, "the capability ids, no read"),
+    ("capabilities.rs", "method::MUX_SESSIONS", 6, "the capability ids, no read"),
     ("capabilities.rs", "method::MUX_WATCH", 3, "the capability ids and the batch wire, no read"),
     ("pairing/read_only.rs", "method::SESSION_LIST", 1, "a paired device's read-only methods"),
     ("pairing/read_only.rs", "method::MUX_SESSIONS", 1, "a paired device's read-only methods"),
@@ -236,7 +236,7 @@ fn the_hub_machines_read_is_named_once() {
 const SERVES_THE_METHODS: &[&str] = &["server/", "hub/"];
 
 fn crate_sources() -> Vec<(String, String)> {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = Path::new(crate::manifest_dir()).join("src");
     sources_from(&src, std::slice::from_ref(&src))
 }
 

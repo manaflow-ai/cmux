@@ -44,12 +44,10 @@ CALLEE = ROOT / ".github/workflows/cmux-next-compile-preflight.yml"
 ROUTER = ROOT / ".github/workflows/pr-router.yml"
 MANIFEST = ROOT / "scripts/ci/pr_router.json"
 
-spec = importlib.util.spec_from_file_location("compile_preflight", SCRIPT)
-cp = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cp)
-router_spec = importlib.util.spec_from_file_location("pr_router", ROOT / "scripts/ci/pr_router.py")
-router = importlib.util.module_from_spec(router_spec)
-router_spec.loader.exec_module(router)
+sys.path.insert(0, os.path.dirname(str(SCRIPT)))
+import compile_preflight as cp  # by name: one module object per file (tests/test_script_module_loads.py)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/pr_router.py")))
+import pr_router as router  # by name: one module object per file (tests/test_script_module_loads.py)
 
 # NIGHTLY run 45907763450 (feat-cmux-next 0b7f5de6, after cmux#57269), the web bundle build's own lines.
 NIGHTLY_57269 = """\
@@ -116,6 +114,9 @@ class TestOnlyChanges(unittest.TestCase):
 
         if not (ROOT / "webviews").is_dir():
             self.skipTest("webviews/ is not checked out (sparse checkout)")
+        if cp.partial_clone(ROOT):
+            # The changed-tests job's checkout filters blobs: router_web answers None there by design.
+            self.skipTest("this checkout filters blobs, so the import scan cannot read webviews/ here")
         files = ["webviews/test/new-tab-pick-ignores-started-chats.test.tsx",
                  "webviews/src/agent-session/acpmux/question/askRendererMatrix.test.ts",
                  "webviews/bench/chat-open-ab.sh"]
@@ -306,7 +307,9 @@ class LiveBase(unittest.TestCase):
 
     def test_the_callee_merges_onto_the_live_base_then_fails_fast(self) -> None:
         block = job_block(CALLEE.read_text(), "web")
-        merge = block.index("compile_preflight.py merge-live-base")
+        merge = block.index("merge-live-base")
+        self.assertIn('preflight="$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py"', block)
+        self.assertIn('python3 -I "$preflight" merge-live-base', block)
         # The check that reads the merged root (source_ref == '') runs after the merge; the early one runs only when
         # the bundle source is the checkout's own GitHub merge commit, whose answer the merge does not change.
         touched = block.index('compile_preflight.py web-touched "$WEB_SOURCE_ROOT"')
@@ -409,6 +412,10 @@ class NeverSkipped(unittest.TestCase):
         block = job_block(text, "web")
         conditions = re.findall(r"^    if: (.*)$", block, re.M)
         self.assertEqual(conditions, ["${{ inputs.web != 'false' || inputs.force_web }}"], "web=false skips unless a bundle consumer forces it")
+        overlay = job_block(text, "ci-infra-overlay")
+        self.assertEqual(re.findall(r"^    if: (.*)$", overlay, re.M), conditions,
+                         "the overlay takes a runner only when its web consumer does")
+        self.assertIn("needs: ci-infra-overlay", block)
         self.assertIn('compile_preflight.py never-web-check "$WEB_SOURCE_ROOT"', block)
         router = job_block(ROUTER.read_text(), "compile-preflight")
         self.assertIn("web: ${{ needs.route.outputs.preflight_web || 'true' }}", router)
@@ -504,6 +511,22 @@ class PreflightWeb(unittest.TestCase):
 
 
 class SharedWebArtifact(unittest.TestCase):
+    def test_live_base_reset_runs_before_the_root_overlay_is_laid(self) -> None:
+        import yaml
+        steps = yaml.safe_load(CALLEE.read_text())["jobs"]["web"]["steps"]
+        stage_at, stage = next((i, step) for i, step in enumerate(steps)
+                               if step.get("name") == "Stage the ci-stable overlay outside the checkout for the live-base reset")
+        merge_at, merge = next((i, step) for i, step in enumerate(steps)
+                               if step.get("name") == "Merge the head onto the live base")
+        lay_at, lay = next((i, step) for i, step in enumerate(steps)
+                           if step.get("name") == "Lay ci-stable scripts/ci (RFD 0284)"
+                           and (step.get("with") or {}).get("path") == "scripts/ci")
+        self.assertLess(stage_at, merge_at)
+        self.assertLess(merge_at, lay_at)
+        self.assertEqual((stage.get("with") or {}).get("path"), "${{ runner.temp }}/ci-infra-overlay")
+        self.assertIn("$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py", merge["run"])
+        self.assertIn("steps.touched-early.outputs.web != 'false'", lay["if"])
+
     def test_an_older_source_tree_keeps_current_transport_helpers(self) -> None:
         import yaml
         document = yaml.safe_load(CALLEE.read_text())

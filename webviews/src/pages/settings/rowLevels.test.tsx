@@ -65,12 +65,35 @@ test("Phase 1 parity rows render on General, Updates, and Appearance", async () 
   expect(page.container.querySelector('[data-row-key="general.storage"]')).not.toBeNull();
   expect(page.container.querySelector('[data-phase1-action="local-storage"]')?.textContent).toBe("Manage…");
 
-  // Updates: unified Application card containing the hero + Changelog row
+  // Updates: one Application card: the app card (View changelog sits on it, by the version; no
+  // Changelog row), then Show What's New right under it, the channel and Automatic Updates. Show
+  // Feature Tips moved to General (Leo 2026-12-08: "agreed updates").
   page.unmount();
-  page = await renderPage({ path: "/settings/updates" });
+  page = await renderPage({
+    path: "/settings/updates",
+    setup: (provider) =>
+      provider.setHost({
+        ...provider.host,
+        app_update: {
+          title: "App Update",
+          phase: "idle",
+          status: "You have 0.70.0",
+          detail: null,
+          actions: [{ id: "check" as never, title: "Check Now", prominent: false }],
+        },
+      }),
+  });
+  await settle();
   expect(page.container.querySelectorAll(".group").length).toBe(1);
-  expect(page.container.querySelector('[data-row-key="updates.changelog"]')).not.toBeNull();
-  expect(page.container.querySelector('[data-phase1-action="changelog"]')?.textContent).toBe("View changelog");
+  expect(page.container.querySelector('[data-row-key="updates.changelog"]')).toBeNull();
+  const hero = page.container.querySelector('[data-card="app-update"]')!;
+  expect(hero.querySelector('[data-phase1-action="changelog"]')?.textContent).toBe("View changelog");
+  expect([...page.container.querySelectorAll("[data-row-key]")].map((row) => row.getAttribute("data-row-key"))).toEqual(
+    ["updates.showWhatsNew", "updates.channel", "updates.automatic"],
+  );
+  page.unmount();
+  page = await renderPage({ path: "/settings/general" });
+  expect(page.container.querySelector('[data-row-key="updates.showFeatureTips"]')).not.toBeNull();
 
   // Appearance: unified Text and Density card (Crafted Rows stepped rail + segmented density), inline accent swatches, Transparency thumbnails, Open theme file button, and visual Background shelf + expandable library
   page.unmount();

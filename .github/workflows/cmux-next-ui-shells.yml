@@ -93,6 +93,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -111,10 +112,12 @@ jobs:
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route
     # to the controller"), so a job that fetches the fleet client runs on the gateway runner.
     # tests/test_ci_gateway_jobs_on_linux.py fails a fleet-client job that names only cmux-linux.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     permissions:
       contents: read
     # The client's queue wait (20 min) and run limit (25 min), and the report.
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 50
     needs: ci-infra-overlay
     steps:
@@ -131,6 +134,7 @@ jobs:
             /.gitmodules
             .github/actions/fleet-client
             /scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -138,6 +142,7 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -191,11 +196,14 @@ jobs:
   gallery-shots-fleet:
     name: ui gallery shots
     if: ${{ github.repository == 'manaflow-ai/cmux' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     permissions:
       contents: read
       actions: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 60
+    needs: ci-infra-overlay
     steps:
       - name: Checkout the fleet client and the diff
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -210,7 +218,16 @@ jobs:
             .github/actions/fleet-client
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/ui-gallery-diff.py
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
 
       - uses: ./.github/actions/fleet-client
         with:
@@ -272,7 +289,7 @@ jobs:
         with:
           name: ui-gallery-shots
           path: ${{ steps.shoot.outputs.shots }}
-          retention-days: 30
+          retention-days: 7  # retention-class: publish
 
       - name: Diff against the base's newest shots
         if: ${{ steps.shoot.outputs.shots != '' && github.event_name != 'push' }}
@@ -300,4 +317,4 @@ jobs:
         with:
           name: ui-gallery-diff
           path: ${{ env.diff }}
-          retention-days: 14
+          retention-days: 3  # retention-class: report
