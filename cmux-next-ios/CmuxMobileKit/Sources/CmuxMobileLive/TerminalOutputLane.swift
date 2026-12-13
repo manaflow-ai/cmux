@@ -15,6 +15,8 @@ import CmuxMobileTransport
 enum TerminalOutputLane {
     static func open(on link: any MacLink, args: [String: String],
                      routed: Bool = LaneRouting.isOn) async throws -> any LinkChannel {
-        try await link.openChannel(service: "daemon", args: args)
+        routed
+            ? try await link.openChatChannel(service: "daemon", args: args)
+            : try await link.openChannel(service: "daemon", args: args)
     }
 }
