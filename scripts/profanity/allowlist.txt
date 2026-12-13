@@ -51,3 +51,7 @@ match webviews/src/gallery/fixtures/markdown-showcase.md brainfuck
 
 # Synthetic chat-simulator replays: random word fragments, not prose.
 path webviews/test/fixtures/chat-sim/*
+
+# The generated Python SDK schema is one JSON line built from spec/ sources, which the check reads on their own.
+# Before the long-line piece fix reaches the installed checks copy, a piece boundary can split a clean word.
+match cmux-tui/bindings/python/cmux/raw/_generated/_schema.py SCHEMA = json.loads('{"$schema":"./sdk-schema.schema.json"
