@@ -109,11 +109,22 @@ EOF
 mv "$fixture_temp" "$fixture"
 fixture_replaced=1
 
-CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --release --launch 2>&1 | tee "$work/reload.log"
+# Build without reload.sh's credential-gated tagged launcher.  The fleet
+# measurement uses the local backend and controls the tagged app through its
+# private socket, so authenticated dev credentials are neither needed nor
+# available on CI fleet Macs.
+CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --release 2>&1 | tee "$work/reload.log"
 app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$work/reload.log" | tail -n 1)"
 [ -n "$app" ] && [ -d "$app" ] || { echo "reload printed no tagged app path" >&2; exit 1; }
 
 socket="/tmp/cmux-debug-$tag_slug.sock"
+cmuxd_socket="$account_home/Library/Application Support/cmux/cmuxd-dev-$tag_slug.sock"
+pkill -f "$app/Contents/MacOS/" 2>/dev/null || true
+rm -f "$socket" "$cmuxd_socket"
+CMUX_BUNDLE_ID="com.cmuxterm.app.debug.$(printf '%s' "$tag" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/./g; s/^\.+//; s/\.+$//; s/\.+/./g')" \
+  CMUX_SOCKET_PATH="$socket" \
+  CMUXD_UNIX_PATH="$cmuxd_socket" \
+  open -n -g "$app"
 glaeda-gh wait file "$socket" --exists --timeout 90 || {
   echo "timed out waiting for $socket" >&2
   exit 1
