@@ -48,6 +48,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: gateway-e2e
