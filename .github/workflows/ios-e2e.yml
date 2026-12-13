@@ -68,8 +68,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-e2e
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # Full-ci base merge carry (scripts/ci/head_tier.py, full_carry): a full-ci or ready-to-land label on a head that
   # is only a base merge onto a head whose full run passed carries that run, so route answers false and no e2e job

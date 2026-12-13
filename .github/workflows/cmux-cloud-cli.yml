@@ -44,8 +44,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-cloud-cli
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   test:
     # A feat-cmux-next pull request runs this job's commands as the ci/steps.toml step `cmux-cloud-cli`

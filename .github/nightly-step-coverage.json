@@ -1238,7 +1238,8 @@
           "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Detach the final DMG": {
-          "plumbing": true
+          "plumbing": true,
+          "nightly_only": "unmounts the notarized final DMG that only a release run mounts"
         }
       },
       "republish-nightly-next": {
@@ -3416,7 +3417,8 @@
           "nightly_only": "waits for the size budget started over the nightly's built app bundle; continue-on-error, and a pull request builds no Release bundle"
         },
         "Finish verifying the final DMG": {
-          "plumbing": true
+          "plumbing": true,
+          "nightly_only": "joins the background static check of the notarized final DMG that only a release run builds"
         }
       },
       "published-build": {

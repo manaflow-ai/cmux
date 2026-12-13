@@ -35,8 +35,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: merge-freeze
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   check:
     # Into feat-cmux-next, a label event the check does not read (anything but freeze-ok) skips the job

@@ -137,8 +137,15 @@ jobs:
           set -euo pipefail
           # A scripts/ci file this change deletes is cmux-infra's (RFD 0284 step 3): the overlay lays its ci-stable copy
           # back, and its tests run in cmux-infra, so it routes no test here. Other deletions still route their tests.
-          { git diff --no-renames --name-only --diff-filter=d HEAD^1 HEAD
-            git diff --no-renames --name-only --diff-filter=D HEAD^1 HEAD -- . ':!scripts/ci/**'; } > "$RUNNER_TEMP/changed-tests-paths"
+          # A land-judge base update makes the PR head a merge commit: its first parent is the old PR head and its
+          # second parent is the base, so HEAD^1 would route every base change as if it belonged to this pull request.
+          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            diff_base=HEAD^2
+          else
+            diff_base=HEAD^1
+          fi
+          { git diff --no-renames --name-only --diff-filter=d "$diff_base" HEAD
+            git diff --no-renames --name-only --diff-filter=D "$diff_base" HEAD -- . ':!scripts/ci/**'; } > "$RUNNER_TEMP/changed-tests-paths"
           python3 -I - "$RUNNER_TEMP/changed-tests-paths" >> "$GITHUB_OUTPUT" <<'PY'
           import sys
           from pathlib import Path
