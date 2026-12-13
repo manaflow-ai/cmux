@@ -3095,6 +3095,43 @@ class BaseRedAndReasonRegression(unittest.TestCase):
         self.assertNotEqual(result.returncode, 75)
         self.assertIn("refused", result.stderr)
 
+    # The shim's stderr as cmux#81744 and cmux#81676 printed it (2026-12-12): its hub-wait progress, its chat-only
+    # handoff, then the land's state line. gh-merge-green read the first of these as gh's refusal reason.
+    SHIM_WAIT = "gh-quota: waiting up to 80s for the gh hub (pid 78144) to judge this call; the judgment runs there, not here\n"
+    SHIM_CHAT = ("gh-quota: cosmic-gray is chat-only (leo-mac): this merge is judged and merged on the land executor, not here: "
+                 "cmux-gh land manaflow-ai/cmux#42 --wait 140 --max 140\n")
+
+    def shim_state(self, state):
+        return (f"gh-quota: manaflow-ai/cmux#42: {state}; do not re-run here (read it: cmux-gh land status manaflow-ai/cmux#42; "
+                "wait: cmux-gh wait pr manaflow-ai/cmux#42 --until merged)")
+
+    def test_a_merge_still_going_on_the_executor_ends_handed_off_not_refused(self):
+        result, merged, _ = self.run_case(lint_conclusion="success", base_lint=None, head_red=(),
+                                          merge_error=self.SHIM_WAIT + self.SHIM_CHAT + self.shim_state("still going on the executor"))
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertNotIn("refused", result.stderr)
+        self.assertIn("handed off to the land executor", self.summary(result)[0])
+        self.assertIn("cmux-gh land status manaflow-ai/cmux#42", self.summary(result)[0])
+
+    def test_a_merge_kept_for_the_daemon_ends_queued_not_refused(self):
+        result, merged, _ = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error=self.SHIM_CHAT + self.shim_state("kept in this host's land requests; the daemon forwards it"))
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertNotIn("refused", result.stderr)
+        self.assertIn("queued in this host's land requests", self.summary(result)[0])
+
+    def test_a_land_stop_refuses_with_its_own_reason_not_the_shims_progress(self):
+        result, merged, _ = self.run_case(
+            lint_conclusion="success", base_lint=None, head_red=(),
+            merge_error=self.SHIM_WAIT + self.SHIM_CHAT + "cmux-gh land: refused manaflow-ai/cmux#42: required check lint failed\n"
+                        + self.shim_state("stopped (its reason is above)"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotEqual(result.returncode, 75)
+        self.assertIn(f"refused manaflow-ai/cmux#42 at {HEAD}: cmux-gh land: refused manaflow-ai/cmux#42: required check lint failed",
+                      result.stderr)
+        self.assertNotIn(f"at {HEAD}: gh-quota:", result.stderr)
+
     def test_a_refusal_prints_no_generic_trap_line(self):
         # bash 3.2 runs the ERR trap inside $(...) even under `if !`, so a failed base
         # comparison printed the generic "inspect the failed GitHub query" line first.
