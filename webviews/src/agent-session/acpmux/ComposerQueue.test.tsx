@@ -271,6 +271,58 @@ test("a successful Steer hides its action before the next queue snapshot", async
   expect(actions(container, "p-2").map((button) => button.dataset.action ?? button.dataset.menu)).toEqual(["delete"]);
 });
 
+test("a pending Send now is single-flight and keeps its label while the turn state changes", async () => {
+  let resolve: ((ok: boolean) => void) | undefined;
+  const edits: [string, QueueEdit][] = [];
+  const container = installDom();
+  const draw = (opts: { running: boolean; canSteer: boolean }) =>
+    act(async () => {
+      root = root ?? createRoot(container);
+      root.render(
+        <ComposerQueue
+          queue={queue}
+          chat="c"
+          running={opts.running}
+          canSteer={opts.canSteer}
+          t={t}
+          onChange={async (id, edit) => {
+            edits.push([id, edit]);
+            return new Promise<boolean>((done) => (resolve = done));
+          }}
+          onRemove={async () => true}
+        />,
+      );
+    });
+
+  await draw({ running: false, canSteer: false });
+  const [button] = actions(container, "p-1");
+  expect(button!.getAttribute("aria-label")).toBe("steer.sendNow");
+  await act(async () => button!.click());
+  expect(button!.disabled).toBe(true);
+
+  // A running turn appears while the bridge call is pending: the same mounted action keeps the
+  // label captured at click time, and a keyboard retry cannot issue a second request.
+  await draw({ running: true, canSteer: false });
+  const [pending] = actions(container, "p-1");
+  expect(pending).toBe(button);
+  expect(pending!.disabled).toBe(true);
+  expect(pending!.getAttribute("aria-label")).toBe("steer.sendNow");
+  expect(pending!.textContent?.trim()).toBe("steer.sendNow");
+  const row = container.querySelector<HTMLElement>('[data-prompt-id="p-1"]')!;
+  await act(async () => {
+    row.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  expect(edits).toEqual([["p-1", { op: "steer" }]]);
+
+  await act(async () => {
+    resolve!(true);
+    await Promise.resolve();
+  });
+  expect(actions(container, "p-1").map((item) => item.dataset.action ?? item.dataset.menu)).toEqual(["delete"]);
+});
+
 test("the right-click menu holds Edit message and Turn off queueing; Edit message opens the text in its row", async () => {
   const container = await render(
     async () => true,
