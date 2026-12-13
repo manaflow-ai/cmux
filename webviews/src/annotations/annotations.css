@@ -3,6 +3,11 @@
    (--ui-px). Each floating part is a <Surface> (ui/surface): the toolbar a popover, the comment preview a
    tooltip, the list a hover card, the editor a card. Their fill, ring, corner and elevation are the
    role's; this sheet sets only their geometry. */
+/* A static scroller made its marker layer's containing block (AnnotationOverlay.tsx anchorable): the
+   layer rides its scroll with no listener. No offsets: the scroller itself does not move. */
+[data-cv-annotation-anchor] {
+  position: relative;
+}
 .cv-annotation-layer {
   --cv-annotation-edge: var(--acpmux-composer-edge, color-mix(in srgb, var(--agent-text) 14%, transparent));
   --cv-annotation-hover: var(--acpmux-pill-hover, color-mix(in srgb, var(--agent-text) 8%, transparent));

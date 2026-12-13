@@ -131,16 +131,25 @@ type Placed = {
   origin?: { x: number; y: number };
 };
 
-/** A scroller that holds a marker layer drawn inside it: one its absolute children are placed in
- *  (positioned, contained or transformed), so the layer moves with its content. */
-function anchorable(scroller: Element | null | undefined): Element | undefined {
-  if (!scroller) return undefined;
-  const style = scroller.ownerDocument.defaultView?.getComputedStyle?.(scroller);
-  if (!style) return undefined;
-  if (style.position !== "static") return scroller;
-  if (/strict|content|layout|paint/.test(style.contain ?? "")) return scroller;
-  if (style.transform && style.transform !== "none") return scroller;
-  return undefined;
+/** Marks a scroller made the containing block of its marker layer (annotations.css: position: relative). */
+export const ANCHOR_ATTR = "data-cv-annotation-anchor";
+
+/** The element markers, the toolbar and the open editor are drawn in, so the browser moves them with
+ *  their words and no script runs per scrolled frame (Leo, 2026-12-12: "bro why is the design a
+ *  listener? dont do taht"): the words' scroller, or the page's body when the surface names none. One
+ *  that is static, uncontained and untransformed is made its absolute children's containing block
+ *  (`ANCHOR_ATTR`): position: relative with no offsets moves nothing itself. There is no fixed fallback
+ *  placed again on scroll. */
+function anchorable(doc: Document, scroller: Element | null | undefined): Element | undefined {
+  const box = scroller ?? doc.body;
+  if (!box) return undefined;
+  const style = doc.defaultView?.getComputedStyle?.(box);
+  if (!style || box.hasAttribute(ANCHOR_ATTR)) return box;
+  if (style.position !== "static") return box;
+  if (/strict|content|layout|paint/.test(style.contain ?? "")) return box;
+  if (style.transform && style.transform !== "none") return box;
+  box.setAttribute(ANCHOR_ATTR, "");
+  return box;
 }
 
 function placeMarkers<A extends OverlayAnnotation>(
@@ -158,7 +167,7 @@ function placeMarkers<A extends OverlayAnnotation>(
     const rects = visibleRects(range);
     if (!rects.length) return;
     const clip = surface.clip(doc, range.startContainer);
-    const scroller = anchorable(surface.scroller?.(doc, range.startContainer));
+    const scroller = anchorable(doc, surface.scroller?.(doc, range.startContainer));
     const inBand = rects.some((rect) => rect.bottom > clip.top && rect.top < clip.bottom);
     const top = Math.min(...rects.map((rect) => rect.top)) - HALF;
     // An anchored marker is kept out of view too: the scroller brings it in with its words, unmeasured.
@@ -185,21 +194,6 @@ function placeMarkers<A extends OverlayAnnotation>(
       });
       return;
     }
-    // A fixed marker is placed again on scroll (its words may scroll into the band).
-    out.fixed = true;
-    if (!inBand) return;
-    const x = Math.min(width - HALF, Math.max(...rects.map((rect) => rect.right)));
-    const y = Math.max(HALF, top);
-    if (y < clip.top || y > clip.bottom) return;
-    out.push({
-      id: annotation.id,
-      number: annotation.number ?? index + 1,
-      x,
-      y,
-      selection: unionOf(rects),
-      range,
-      shown: true,
-    });
   });
   spreadMarkers(out, width);
   return out;
@@ -254,15 +248,9 @@ function useScrollerSet(placed: readonly Placed[], toolbar?: Element, editor?: E
   return last.current;
 }
 
-/** Calls `measure` (once a frame at most) when the page scrolls, resizes or mounts watched rows. */
-function useSurfaceChanges(
-  doc: Document,
-  active: boolean,
-  watched: () => Watched,
-  measure: () => void,
-  /** Placed again on scroll too: a marker drawn fixed, or the open editor, follows its words. */
-  onScroll: boolean,
-) {
+/** Calls `measure` (once a frame at most) when the page resizes or mounts or resizes watched rows. Never
+ *  on scroll: what it places rides its scroller (`anchorable`). */
+function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watched, measure: () => void) {
   const latest = useRef({ measure, watched });
   useLayoutEffect(() => {
     latest.current = { measure, watched };
@@ -279,7 +267,6 @@ function useSurfaceChanges(
         latest.current.measure();
       });
     };
-    if (onScroll) view.addEventListener("scroll", schedule, true);
     view.addEventListener("resize", schedule);
     // The watched elements, from when the surface has its root (a page can mount it later).
     const watch = (root: Element, rows: string | undefined, mountPoint: Element | null | undefined) => {
@@ -330,12 +317,11 @@ function useSurfaceChanges(
     schedule();
     return () => {
       if (frame) view.cancelAnimationFrame(frame);
-      view.removeEventListener("scroll", schedule, true);
       view.removeEventListener("resize", schedule);
       waiting?.disconnect();
       unwatch?.();
     };
-  }, [doc, active, onScroll]);
+  }, [doc, active]);
 }
 
 /** The selection toolbar's candidate, with the scroller it rides when it can (as markers do). */
@@ -357,10 +343,6 @@ function useSelectionCandidate<C extends OverlayCandidate>(
 ): [ToolbarPlace<C> | undefined, () => void] {
   const [shown, setShown] = useState<ToolbarPlace<C>>();
   const latest = useRef({ read, scrollerOf });
-  // Scrolling moves a shown fixed toolbar; an anchored one rides its scroller, so with none shown
-  // fixed it reads nothing per scrolled frame.
-  const following = useRef(false);
-  following.current = shown !== undefined && !shown.scroller;
   useLayoutEffect(() => {
     latest.current = { read, scrollerOf };
   });
@@ -379,7 +361,8 @@ function useSelectionCandidate<C extends OverlayCandidate>(
       const candidate = latest.current.read(doc);
       if (!candidate) return setShown(undefined);
       const node = doc.getSelection()?.anchorNode;
-      const scroller = node ? anchorable(latest.current.scrollerOf?.(doc, node)) : undefined;
+      // Drawn in the words' scroller (or the body): it rides the scroll, nothing reads it per frame.
+      const scroller = anchorable(doc, node ? latest.current.scrollerOf?.(doc, node) : undefined);
       if (!scroller) return setShown({ candidate });
       const box = scroller.getBoundingClientRect();
       const left = box.left + scroller.clientLeft;
@@ -410,11 +393,7 @@ function useSelectionCandidate<C extends OverlayCandidate>(
     doc.addEventListener("keyup", schedule);
     doc.addEventListener("dblclick", schedule);
     doc.addEventListener("selectionchange", schedule);
-    const scrolled = () => {
-      if (following.current) schedule();
-    };
     view.addEventListener("resize", schedule);
-    view.addEventListener("scroll", scrolled, true);
     return () => {
       if (frame) view.cancelAnimationFrame(frame);
       doc.removeEventListener("pointerdown", pointerDown, true);
@@ -423,7 +402,6 @@ function useSelectionCandidate<C extends OverlayCandidate>(
       doc.removeEventListener("dblclick", schedule);
       doc.removeEventListener("selectionchange", schedule);
       view.removeEventListener("resize", schedule);
-      view.removeEventListener("scroll", scrolled, true);
     };
   }, [doc, enabled]);
   return [shown, () => setShown(undefined)];
@@ -502,7 +480,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   // The open editor rides its words' scroller as their marker does (Leo, 2026-12-12: "please fix the
   // annotation text box so that it ALSO has the fix for following the scroll like the annotation
   // number does"): drawn in the marker's layer, so the compositor moves it and no script runs per
-  // scrolled frame. With no layer it is drawn fixed and placed again on each scroll. Its scroller's
+  // scrolled frame. Every surface has a layer (`anchorable`: the body when it names no scroller). Its scroller's
   // layer is kept while it is open, also while its row is out of the list (a long chat's rows are
   // virtual): the editor stays in the same parent, so it is never mounted again and keeps its words.
   const editingMarker = editing ? placed.find((marker) => marker.id === editing.id) : undefined;
@@ -515,14 +493,12 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   }, [editing, editorScroller]);
   const layers = useScrollerLayers(doc, useScrollerSet(placed, shownToolbar?.scroller, editorScroller));
   const editorLayer = editorScroller ? layers.get(editorScroller) : undefined;
-  // Anchored markers and editor ride their scroller: no script runs per scrolled frame unless the
-  // editor is drawn fixed (it keeps inside the band) or a marker is.
+  // Markers, toolbar and editor ride their scroller: no script runs per scrolled frame.
   useSurfaceChanges(
     doc,
     annotations.length > 0,
     () => surface.watched(doc),
     () => setPlaced(place()),
-    (Boolean(editing) && !editorLayer) || !surface.scroller || Boolean(placed.fixed),
   );
   useLayoutEffect(() => {
     setPlaced(
