@@ -1009,6 +1009,10 @@ impl Mirrors {
         limit: Duration,
     ) -> Fetched {
         with_auth(&mut cmd, authorization);
+        // `index-pack` inflates every blob under `core.bigFileThreshold` (512 MB by default) whole to
+        // hash it; on a 16 GB mini a whole-repository fill held a 3 GB footprint (2026-12-12,
+        // `quiet`). Streaming every blob over 64 MB bounds it; a background fill has no hurry.
+        cmd.args(["-c", "core.bigFileThreshold=64m"]);
         cmd.arg("-C").arg(dir).args(["fetch", "--quiet", "--no-write-fetch-head", "--prune"]);
         cmd.arg(url).args(REFSPECS);
         if !crate::room::has_room(dir) {
@@ -1769,12 +1773,14 @@ mod tests {
             user_idle: Some(Duration::ZERO),
             cpu_pct: Some(97.0),
             cpus: 15,
+            free_memory_pct: Some(60),
         };
         let quiet = Host {
             interactive: true,
             user_idle: Some(Duration::from_secs(3600)),
             cpu_pct: Some(5.0),
             cpus: 15,
+            free_memory_pct: Some(60),
         };
         // Before: every first fill ended in `repack -a -d --write-bitmap-index`.
         assert_eq!(after_fill(true, &Host::SERVER, &[17 * G]), Consolidate::Full);
