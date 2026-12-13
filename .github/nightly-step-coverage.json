@@ -3,9 +3,15 @@
     "nightly.yml"
   ],
   "gates": {
-    "note": "nightly-next-one publishes the nightly; every blocking step before the Final publication gate stops it. pr_grandfathered: gating steps whose pr counterpart predates the rule; it only shrinks (tests/test_nightly_step_coverage.py gate_problems)",
+    "note": "nightly-next-one signs the nightly and hands it to nightly-next-one-publish (RFD 0217), which publishes it; every blocking step of nightly-next-one before the hand-off, then of nightly-next-one-publish before the Final publication gate, stops it. pr_grandfathered: gating steps whose pr counterpart predates the rule; it only shrinks (tests/test_nightly_step_coverage.py gate_problems)",
     "job": "nightly-next-one",
-    "until": "Final publication gate",
+    "until": "Hand the selected build to the publication job",
+    "then": [
+      {
+        "job": "nightly-next-one-publish",
+        "until": "Final publication gate"
+      }
+    ],
     "every_tier": [],
     "pr_grandfathered": [
       "Build immutable SSH daemon assets once for every app variant",
@@ -2676,7 +2682,7 @@
           "nightly_only": "compares the fleet signer shadow's per-Mach-O manifest with the live signed app (RFD 0217); a pull request signs nothing; continue-on-error"
         },
         "Finish signer shadow upload before secrets": {
-          "nightly_only": "joins the background signer shadow upload before refuse_stray_processes.py; a pull request starts no shadow upload"
+          "nightly_only": "joins the fleet sign-worker upload that the shadow step above started under the nightly-next OIDC pin (audience cmux-nightly-sign), which a pull request cannot mint; continue-on-error, so it never gates the publish"
         },
         "Resolve the iPhone host build identity": {
           "plumbing": true
@@ -2687,31 +2693,14 @@
         "Claim the whole Mac for signing (before the publication tooling)": {
           "nightly_only": "claims the signing Mac before any secret-backed step of the job that signs and publishes; a pull request signs nothing (the claim gate and the publication-tooling claim are tested by ci-guards.yml:workflow-guard-tests)"
         },
-        "Mint the private-names read token": {
-          "nightly_only": "mints a GitHub App token with contents read on the private cmuxterm-hq repository for the release notes' private-names checker (#70739); continue-on-error, and a pull request gets no App key"
-        },
-        "Fetch the private-names checker for the notes": {
-          "nightly_only": "reads the private-names checker from the private cmuxterm-hq repository with that token (#70739); a pull request has no token for it, and the step exits 0 on any failure. release-notes.py --private-names runs on fixtures in tests/test_cmux_next_release_notes.py"
-        },
         "Bring the mirror-checkout action from the host's git mirror": {
           "plumbing": true
         },
         "Checkout publication tooling at the workflow commit (host git mirror)": {
           "plumbing": true
         },
-        "Write the build manifest for this app-input digest": {
-          "plumbing": true
-        },
         "Hand the deltas job its inputs": {
           "plumbing": true
-        },
-        "Refuse stray processes before the notary key": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain",
-          "note": "refuse_stray_processes.py before the .pkg's notary key (tests/test_nightly_next_one_job.py, tests/test_nightly_next_pkg_in_one.py)"
-        },
-        "Build, sign, notarize and upload the pre-warming .pkg": {
-          "pr": "cmux-next-guards.yml:tooling-tests:cmux NEXT installer package and its pre-warm postinstall",
-          "note": "the tail job's next-pkg.sh run on the local DMG (docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md); signing, notarization and the upload need release-next secrets only the nightly holds"
         },
         "Restore pinned Bun 1.4.4 for the one-job webview check": {
           "plumbing": true,
@@ -2727,12 +2716,6 @@
         },
         "Prepare in-tree acpmux for the standalone build": {
           "nightly_only": "The standalone publisher uses the locally resolved companion directly. Actions starts and joins the in-tree build separately."
-        },
-        "Hand the Mac to a newer nightly-next push after the feed": {
-          "nightly_only": "releases the signing Mac to a newer nightly-next push once the feed is written (scripts/ci/nightly-steps/newer-push-waiting.sh); pull requests run no nightly-next"
-        },
-        "Fail when this build's publication was refused": {
-          "nightly_only": "turns nightly-next-one red when the final gate or the R2 feed write refused a build it should publish (run 45607031207 showed green with nothing published)"
         },
         "Release the Nightly build source reservation": {
           "nightly_only": "releases the build source reservation the signer adopted; continue-on-error, and pull requests reserve no nightly source"
@@ -2965,9 +2948,6 @@
         "Refuse stray processes before secrets": {
           "nightly_only": "reads the signing Mac's own process table (ps -E, lsof); tests/test_refuse_stray_processes.py runs scripts/ci/refuse_stray_processes.py on fixtures and on a real detached child"
         },
-        "Refuse stray processes before secrets (publication)": {
-          "nightly_only": "reads the signing Mac's own process table (ps -E, lsof); tests/test_refuse_stray_processes.py runs scripts/ci/refuse_stray_processes.py on fixtures and on a real detached child"
-        },
         "Start the nearest deltas and the notes fetch (no key, no token)": {
           "nightly_only": "runs BinaryDelta on the finished immutable DMG after signing-keychain cleanup, overlapping verification; tests/test_nightly_next_one_job.py guards ordering and the keyless environment"
         },
@@ -2988,9 +2968,6 @@
         },
         "Sign a copy on the fleet's sign workers (shadow)": {
           "nightly_only": "submits the prepared app to the fleet sign workers under the nightly-next OIDC pin (audience cmux-nightly-sign), which a pull request cannot mint"
-        },
-        "Finish signer shadow upload before secrets": {
-          "nightly_only": "joins the fleet sign-worker upload that the shadow step above started under the nightly-next OIDC pin (audience cmux-nightly-sign), which a pull request cannot mint; continue-on-error, so it never gates the publish"
         },
         "Refuse stray processes before the Sparkle key": {
           "nightly_only": "reads the signing Mac's own process table (ps -E, lsof); tests/test_refuse_stray_processes.py runs scripts/ci/refuse_stray_processes.py on fixtures and on a real detached child"
@@ -3076,7 +3053,7 @@
           "nightly_only": "statically verifies the notarized stapled final DMG and records its exact digest without launching app code"
         },
         "Finish verifying the final DMG": {
-          "nightly_only": "joins the nightly-only final DMG verification started before the macOS matrix handoff"
+          "nightly_only": "joins the background static check of the notarized final DMG that only a release run builds"
         },
         "Launch smoke from a fresh home": {
           "nightly_only": "launches the final notarized DMG from a fresh home in the console session; only a release run has one (gate tested by tests/test_nightly_next_launch_smoke.py)"
@@ -3089,76 +3066,6 @@
         },
         "Select the build to publish": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next pending notarization continuation"
-        },
-        "Mint the release App token for this job's gh calls": {
-          "nightly_only": "mints release GitHub App token"
-        },
-        "Send this job's gh calls as the release App, github.token as the fallback": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly publish jobs send gh calls as the release App first"
-        },
-        "Require every DMG to match a tested digest": {
-          "nightly_only": "inline shell over the verify jobs' tested/*.sha256 and the signed DMGs; no pull-request dry run yet. Follow-up: tests/test_nightly_tested_dmg_gate.py runs this run block on fixture DMGs"
-        },
-        "Take the nightly-next publish lease": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next feed writers' R2 lease"
-        },
-        "Recheck the recovered build against both feeds": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly version numbers per track"
-        },
-        "Verify SSH daemon assets survived artifact transfer": {
-          "pr": "pr-pipeline.yml:linux:Run the routed linux steps (ci/steps.toml)",
-          "note": "ci/steps.toml step remote-daemon-packaging, the commands of cmux-next-remote-daemon.yml step 'Reject broken app bundles and daemon artifacts'"
-        },
-        "Assemble legacy nightly names": {
-          "plumbing": true
-        },
-        "Prepare nightly release notes and appcast summaries": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly release notes and appcast summaries"
-        },
-        "Guard nightly-next publication": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next guard"
-        },
-        "Mint release App token": {
-          "nightly_only": "mints release GitHub App token"
-        },
-        "Read the Dev ring switch live": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate the Dev ring switch is read live when publishing"
-        },
-        "Final publication gate": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next pending notarization continuation"
-        },
-        "Keep the live feed's newest Nightly item beside the new build": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next release-ring tags"
-        },
-        "Tag the new build's items from the live Dev ring switch": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate the Dev ring switch is read live when publishing"
-        },
-        "Publish the nightly-next download to R2": {
-          "nightly_only": "uploads the DMG to the nightly-next R2 bucket with release-next secrets (publish-nightly-next-r2.py tested by tests/test_publish_nightly_next_r2.py)"
-        },
-        "Publish the Chromium runtime pack": {
-          "nightly_only": "publishes Chromium runtime to R2"
-        },
-        "Publish the language packs": {
-          "nightly_only": "publishes the language packs to R2 (publish-language-packs.sh; language-packs.py split and verify are tested by tests/test_cmux_next_language_packs.py)"
-        },
-        "Read the live nightly-next feed before the write": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate the published feed read-back and the shipped app's channels"
-        },
-        "Upload nightly-next appcasts to R2": {
-          "nightly_only": "writes the nightly-next feed to R2 (compare-and-swap tested by tests/test_publish_nightly_next_r2.py)"
-        },
-        "Hand the published feed to the GitHub release job": {
-          "plumbing": true
-        },
-        "Record nightly publication marker outcome": {
-          "plumbing": true
-        },
-        "Read the live nightly-next feed back": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate the published feed read-back and the shipped app's channels"
-        },
-        "Release the nightly-next publish lease": {
-          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next feed writers' R2 lease"
         },
         "Bound the kept Rust target directories (warm nightly-next builder)": {
           "plumbing": true
@@ -3190,14 +3097,229 @@
           "plumbing": true,
           "note": "restores the on-host Ghostty CLI helper cache (helper-build.sh --cache-only); continue-on-error"
         },
-        "Start the language packs beside the download publish": {
-          "nightly_only": "starts publishing the language packs to R2 (publish-language-packs.sh; language-packs.py is tested by tests/test_cmux_next_language_packs.py)"
-        },
         "Finish the bundle size budget before the stray-process check": {
           "nightly_only": "waits for the size budget started over the nightly's built app bundle; continue-on-error, and a pull request builds no Release bundle"
         },
-        "Finish verifying the final DMG": {
-          "nightly_only": "joins the background static check of the notarized final DMG that only a release run builds"
+        "Compute Xcode compilation cache key": {
+          "plumbing": true
+        },
+        "Restore Xcode compilation cache": {
+          "plumbing": true,
+          "note": "local action: restores or saves a cache with actions/cache, WarpBuilds/cache or R2 and reports a receipt; no product check. Re-review this entry if the action gains a check"
+        },
+        "Install compilation dependencies": {
+          "plumbing": true
+        },
+        "Start the third-party notices (they need no build output)": {
+          "plumbing": true,
+          "note": "starts the same generation the notices step runs, in the background, into its hand-off; tests/test_nightly_background_steps.py"
+        },
+        "Fetch the resolved cmux-tui tree companions": {
+          "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
+        },
+        "Stand in for the acpmux companion while the tree publishes": {
+          "plumbing": true
+        },
+        "Select the GitHub App pool for cmux-tui tree reads": {
+          "nightly_only": "selects and orders the available GitHub Apps from repository secrets for Actions status reads"
+        },
+        "Prefetch the cmux-tui client while the tree publishes": {
+          "plumbing": true,
+          "note": "fills the client cache beside the compile; Bundle the cmux-tui client re-verifies every slice against the attested manifest"
+        },
+        "Start building in-tree acpmux for the compilation cache": {
+          "pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle",
+          "note": "split into a start and a finish step around the other build steps (#56668)"
+        },
+        "Prepare the OptChat Chief cache key": {
+          "plumbing": true,
+          "note": "combines the portable source key with the Mac SDK, compiler and environment identity"
+        },
+        "Restore the OptChat Chief cache": {
+          "plumbing": true,
+          "note": "restores an exact source and environment keyed Chief artifact; no product check"
+        },
+        "Build the OptChat Chief (cmux-next)": {
+          "nightly_only": "cargo build of optchat-chief for the macOS arm64 and x86_64 targets needs the macOS SDK; PR builds skip it (bundle-optchat-chief.sh exits 0 without a binary)"
+        },
+        "Resolve the iPhone host build identity": {
+          "plumbing": true
+        },
+        "Restore the published iPhone host": {
+          "plumbing": true
+        },
+        "Build the cmux-next iPhone host (cmux-mobile-host)": {
+          "nightly_only": "cargo build of cmux-mobile-host and the Screen Sharing helper (cmux-rd-host) for macOS arm64 and x86_64 needs the macOS SDK and is never built in PR CI"
+        },
+        "Read the build tree's Node pin (cmux-next web bundles)": {
+          "plumbing": true,
+          "note": "Reads .node-version from the build tree, or the pre-pin Node web-bundle-key.py keys a tree without it"
+        },
+        "Restore pinned Node from the CI cache bucket": {
+          "plumbing": true,
+          "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
+        },
+        "Check node is on PATH (cmux-next web bundles)": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow",
+          "note": "tests/test_ensure_setup_node.py runs scripts/ci/ensure-setup-node.sh against a fake tool cache and dist"
+        },
+        "Source key of the web bundles (cmux-next)": {
+          "plumbing": true
+        },
+        "Restore the published web bundles (cmux-next)": {
+          "plumbing": true,
+          "note": "Restores the same keyed bundle as cmux-next.yml; build-web-bundles.sh --from checks it before use"
+        },
+        "Build the web bundles (cmux-next)": {
+          "pr": "cmux-next-compile-preflight.yml:web:Build the web bundles (the build NIGHTLY runs)",
+          "note": "the same build-web-bundles.sh on the head merged onto the live base, on every tier, landing heads included (cmux#51044's duplicate import stopped this step; the preflight then built on a stale merge base, fixed by merging onto the live base). Not the webviews type check: a type error never stops this build"
+        },
+        "Finish building in-tree acpmux for the compilation cache": {
+          "pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle",
+          "note": "split into a start and a finish step around the other build steps (#56668)"
+        },
+        "Build nightly app (Release)": {
+          "nightly_only": "xcodebuild Release of the cmux scheme with the CMUX_NEXT_REQUIRE_* helpers and both architectures on a Mac; PR CI covers parts of it in cmux-next.yml release-compile (CmuxNextApp Release) and cmux-scheme-compile (cmux scheme, Debug)"
+        },
+        "Shadow: capture the fresh unsigned Release manifest": {
+          "nightly_only": "captures the fresh unsigned Release app's per-Mach-O manifest for the fleet signer shadow (RFD 0217) on the one-Mac compile fallback; a pull request signs nothing; continue-on-error"
+        },
+        "Bundle the OptChat Chief and the iPhone host": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly helper builds beside the Release build",
+          "note": "joins the background Chief, iPhone host and Screen Sharing helper builds and runs bundle-optchat-chief.sh, bundle-mobile-host.sh and bundle-screen-sharing-helper.sh on the Release app; tests/test_nightly_helpers_beside_release_build.py runs the join on fixtures"
+        },
+        "Read whether the OptChat Chief was rebuilt": {
+          "plumbing": true,
+          "note": "reads the build script's reused/built result so only a rebuilt Chief entry is saved; scripts/cmux-next/tests/optchat-chief-input-cache.test.sh checks the result"
+        },
+        "Save the OptChat Chief cache": {
+          "plumbing": true,
+          "note": "publishes a rebuilt Chief artifact as a new generation of the exact source and environment key"
+        },
+        "Cache the iPhone host for unchanged inputs": {
+          "plumbing": true
+        },
+        "Mark the kept Release DerivedData built (dedicated nightly-next builder)": {
+          "plumbing": true
+        },
+        "Finish the third-party notices": {
+          "plumbing": true,
+          "note": "joins the background notices run (continue-on-error: a failed one packs no hand-off and the next step generates them); tests/test_nightly_background_steps.py runs both outcomes on fixtures"
+        },
+        "Generate third-party notices (cmux-next)": {
+          "table": "rust-notices",
+          "note": "the same generation runs on a landing head (cmux#59540's IJG license stopped this step); cmux-next-guards.yml:rust-notices-tree runs it with full-ci and on the feat-cmux-next push"
+        },
+        "Drop the empty Iroh.framework stub (nightly-next)": {
+          "nightly_only": "nm and otool on Iroh.framework inside the Release app; needs the Release cmux.app that only the nightly builds (xcodebuild Release on a Mac)"
+        },
+        "Bound Xcode compilation cache size": {
+          "plumbing": true
+        },
+        "Strip unsigned nightly app before transfer": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate release bundle stripping"
+        }
+      },
+      "nightly-next-one-publish": {
+        "Stop when nightly-next-one did not finish": {
+          "plumbing": true
+        },
+        "Clean this job's workdir on an owned Mac": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac"
+        },
+        "Take the build nightly-next-one selected": {
+          "plumbing": true
+        },
+        "Refuse stray processes before secrets (publication)": {
+          "nightly_only": "reads the signing Mac's own process table (ps -E, lsof); tests/test_refuse_stray_processes.py runs scripts/ci/refuse_stray_processes.py on fixtures and on a real detached child"
+        },
+        "Mint the release App token for this job's gh calls": {
+          "nightly_only": "mints release GitHub App token"
+        },
+        "Send this job's gh calls as the release App, github.token as the fallback": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly publish jobs send gh calls as the release App first"
+        },
+        "Require every DMG to match a tested digest": {
+          "nightly_only": "inline shell over the verify jobs' tested/*.sha256 and the signed DMGs; no pull-request dry run yet. Follow-up: tests/test_nightly_tested_dmg_gate.py runs this run block on fixture DMGs"
+        },
+        "Take the nightly-next publish lease": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next feed writers' R2 lease"
+        },
+        "Recheck the recovered build against both feeds": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly version numbers per track"
+        },
+        "Verify SSH daemon assets survived artifact transfer": {
+          "pr": "pr-pipeline.yml:linux:Run the routed linux steps (ci/steps.toml)",
+          "note": "ci/steps.toml step remote-daemon-packaging, the commands of cmux-next-remote-daemon.yml step 'Reject broken app bundles and daemon artifacts'"
+        },
+        "Assemble legacy nightly names": {
+          "plumbing": true
+        },
+        "Mint the private-names read token": {
+          "nightly_only": "mints a GitHub App token with contents read on the private cmuxterm-hq repository for the release notes' private-names checker (#70739); continue-on-error, and a pull request gets no App key"
+        },
+        "Fetch the private-names checker for the notes": {
+          "nightly_only": "reads the private-names checker from the private cmuxterm-hq repository with that token (#70739); a pull request has no token for it, and the step exits 0 on any failure. release-notes.py --private-names runs on fixtures in tests/test_cmux_next_release_notes.py"
+        },
+        "Prepare nightly release notes and appcast summaries": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly release notes and appcast summaries"
+        },
+        "Guard nightly-next publication": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next guard"
+        },
+        "Mint release App token": {
+          "nightly_only": "mints release GitHub App token"
+        },
+        "Read the Dev ring switch live": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the Dev ring switch is read live when publishing"
+        },
+        "Final publication gate": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next pending notarization continuation"
+        },
+        "Keep the live feed's newest Nightly item beside the new build": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next release-ring tags"
+        },
+        "Tag the new build's items from the live Dev ring switch": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the Dev ring switch is read live when publishing"
+        },
+        "Start the language packs beside the download publish": {
+          "nightly_only": "starts publishing the language packs to R2 (publish-language-packs.sh; language-packs.py is tested by tests/test_cmux_next_language_packs.py)"
+        },
+        "Publish the nightly-next download to R2": {
+          "nightly_only": "uploads the DMG to the nightly-next R2 bucket with release-next secrets (publish-nightly-next-r2.py tested by tests/test_publish_nightly_next_r2.py)"
+        },
+        "Write the build manifest for this app-input digest": {
+          "plumbing": true
+        },
+        "Publish the Chromium runtime pack": {
+          "nightly_only": "publishes Chromium runtime to R2"
+        },
+        "Publish the language packs": {
+          "nightly_only": "publishes the language packs to R2 (publish-language-packs.sh; language-packs.py split and verify are tested by tests/test_cmux_next_language_packs.py)"
+        },
+        "Read the live nightly-next feed before the write": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the published feed read-back and the shipped app's channels"
+        },
+        "Upload nightly-next appcasts to R2": {
+          "nightly_only": "writes the nightly-next feed to R2 (compare-and-swap tested by tests/test_publish_nightly_next_r2.py)"
+        },
+        "Hand the published feed to the GitHub release job": {
+          "plumbing": true
+        },
+        "Record nightly publication marker outcome": {
+          "plumbing": true
+        },
+        "Read the live nightly-next feed back": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the published feed read-back and the shipped app's channels"
+        },
+        "Release the nightly-next publish lease": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next feed writers' R2 lease"
+        },
+        "Fail when this build's publication was refused": {
+          "nightly_only": "turns nightly-next-one red when the final gate or the R2 feed write refused a build it should publish (run 45607031207 showed green with nothing published)"
+        },
+        "Wipe this job's credentials and files from the owned Mac": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac"
         }
       },
       "published-build": {

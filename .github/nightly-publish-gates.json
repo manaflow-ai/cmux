@@ -32,7 +32,7 @@
   },
   {
    "id": "final-publication",
-   "job": "nightly-next-one",
+   "job": "nightly-next-one-publish",
    "step": "Final publication gate",
    "mode": "grandfathered",
    "since": "before 2026-12-04"

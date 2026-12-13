@@ -2510,9 +2510,9 @@ jobs:
         with: *remote-daemon-upload
   attest-nightly-remote-daemon:
     # Why: 2026-11-26-attest-nightly-remote-daemon-2.md
-    needs: [decide, build-nightly-app, build-nightly-remote-daemon, nightly-next-one]
+    needs: [decide, build-nightly-app, build-nightly-remote-daemon, nightly-next-one, nightly-next-one-publish]
     # Why: cancelled-needs-decide-result-success-needs-buil.md
-    if: "!cancelled() && needs.decide.result == 'success' && (needs.build-nightly-app.result == 'success' && needs.build-nightly-remote-daemon.result == 'success' || needs.nightly-next-one.result == 'success' && needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.left != 'true') && inputs.nightly_next_unsigned_run == ''"
+    if: "!cancelled() && needs.decide.result == 'success' && (needs.build-nightly-app.result == 'success' && needs.build-nightly-remote-daemon.result == 'success' || needs.nightly-next-one-publish.result == 'success' && needs.nightly-next-one-publish.outputs.feed_written == 'true' && needs.nightly-next-one-publish.outputs.left != 'true') && inputs.nightly_next_unsigned_run == ''"
     # Why: 2026-11-26-attest-nightly-remote-daemon-1.md
     runs-on: &shared-runs-on-9 ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     permissions:
@@ -4936,7 +4936,7 @@ jobs:
 
   # Why: 2026-11-28-report-nightly-fix-forward-comments.md
   report-nightly-fix-forward:
-    needs: [decide, resolve-nightly-cmux-tui-client, check-nightly-webviews, nightly-next-one, nightly-next-one-presign]
+    needs: [decide, resolve-nightly-cmux-tui-client, check-nightly-webviews, nightly-next-one, nightly-next-one-presign, nightly-next-one-publish]
     if: "!cancelled() && (needs.check-nightly-webviews.outputs.lint_report != '' || needs.nightly-next-one-presign.outputs.lint_report != '')"
     runs-on: *shared-runs-on-1
     timeout-minutes: ${{ 6 }}
@@ -4952,7 +4952,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LINT_REPORT: ${{ needs.nightly-next-one-presign.outputs.lint_report || needs.check-nightly-webviews.outputs.lint_report }}
-          BUILD_SHA: ${{ needs.nightly-next-one.outputs.build_sha || needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          BUILD_SHA: ${{ needs.nightly-next-one-publish.outputs.build_sha || needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
         run: python3 scripts/ci/nightly_fix_forward_issue.py file --repo "$GITHUB_REPOSITORY"
 
   await-nightly-tree-marker:
@@ -5834,7 +5834,7 @@ jobs:
   # Why: docs/ci/nightly-workflow-notes.md#note-21
   publish-nightly-next-github:
     # Why: 2026-11-28-publish-nightly-next-github-comments.md
-    needs: [published-build, nightly-next-one]
+    needs: [published-build, nightly-next-one, nightly-next-one-publish]
     if: "always() && !cancelled() && vars.NIGHTLY_NEXT_GITHUB_MIRROR != 'off' && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_tag_status == 'updated' && needs.published-build.outputs.cross_run != 'true'"
     # Why: 2026-11-28-publish-nightly-next-github-comments.md
     environment: &release-environment ${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}
@@ -5855,7 +5855,7 @@ jobs:
       CHANNEL_RELEASE_TAG: &published-release-tag ${{ needs.published-build.outputs.release_tag }}
       NIGHTLY_BUILD: &published-build ${{ needs.published-build.outputs.publish_build }}
       PUBLISH_TOOLING: *pub-tooling
-      R2_DMG: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.published-build.outputs.publish_source == 'own' }}
+      R2_DMG: ${{ needs.nightly-next-one-publish.outputs.feed_written == 'true' && needs.published-build.outputs.publish_source == 'own' }}
     steps:
       # Why: 2026-11-27-publish-nightly-next-github-2.md
       - *github-token-for-git
@@ -6895,25 +6895,16 @@ jobs:
     outputs:
       daemon_build: ${{ steps.remote_daemon.outputs.build }}
       daemon_version: ${{ steps.remote_daemon.outputs.version }}
-      tag_status: ${{ steps.tag-outcome.outputs.tag_status }}
       source: ${{ steps.source.outputs.source }}
       build: ${{ steps.source.outputs.build }}
       build_sha: ${{ steps.source.outputs.build_sha }}
-      already_published: *same-already-published-65
-      refused: *gate-refused-or-superseded
-      refusal_reason: ${{ steps.gate.outputs.refusal_reason }}
       variant_pattern: *same-variant-pattern-53
       tested_pattern: *same-tested-pattern-76
       source_archive: ${{ steps.source.outputs.source_archive }}
       tip_sha: *same-tip-sha-68
       behind: *same-behind-69
       behind_hours: *same-behind-hours-60
-      downloads: *same-downloads-67
-      published_sha: ${{ steps.notes.outputs.published_sha }}
-      feed_written: ${{ steps.upload_next_appcasts.outputs.feed_written }}
-      feed_check: ${{ steps.feedcheck.outcome }}
       deltas: ${{ steps.deltas-inputs.outcome == 'success' }}
-      pkg: ${{ steps.one-pkg.outputs.uploaded }}
       deltas_build: ${{ steps.deltas-inputs.outputs.build }}
       deltas_dmg: ${{ steps.deltas-inputs.outputs.dmg }}
       deltas_dmg_release: ${{ steps.deltas-inputs.outputs.dmg_release }}
@@ -7530,6 +7521,155 @@ jobs:
           LANGUAGE_PACKS: ${{ (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' }}
           SOURCE_ARCHIVE: ${{ vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" source
+      # Why: 2026-12-13-nightly-next-one-publish.md
+      - name: Hand the selected build to the publication job
+        if: steps.source.outcome == 'success'
+        id: one-up-publish
+        continue-on-error: true
+        uses: *a-upload
+        with: &one-up-publish
+          name: nightly-next-one-publish-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            nightly-out
+            final-dmg
+            tested
+            cef-runtime
+            language-packs
+            publish-handoff
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
+      - name: Hand the selected build to the publication job (retry)
+        if: "!cancelled() && steps.one-up-publish.outcome == 'failure'"
+        uses: *a-upload
+        with: *one-up-publish
+      # Why: 2026-12-13-nightly-next-one-l7710.md
+      # Why: 2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md
+      # Why: 2026-12-13-bundle-size-report-runs-on-a-busy-train.md
+      - name: Bundle size budget
+        if: ${{ steps.source.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          BUDGET_VARIANT: *same-budget-variant-75
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"
+      - name: Hand the deltas job its inputs
+        id: deltas-inputs
+        if: "!cancelled() && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.source.outcome == 'success'"
+        continue-on-error: true
+        run: bash scripts/ci/nightly-steps/inline-27-hand-the-deltas-job-its-inputs.sh
+      - *x53
+      - *x54
+      - *x6
+      - *x7
+      - *x48
+      - *x49
+      - *x41
+      - *x50
+      - *x72
+      - name: Release the Nightly build source reservation
+        if: always() && steps.adopt-source.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          BUILD_SHA: *build-sha
+          SIGNER_JOB_ID: ${{ job.check_run_id }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: *next-r2-endpoint
+        run: python3 "$PUBLISH_TOOLING/ci/nightly_next_signer_admission.py" release --job-id "$SIGNER_JOB_ID"
+      - name: Wipe this job's credentials and temp files
+        if: always()
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe
+
+  # Why: 2026-12-13-nightly-next-one-publish.md
+  nightly-next-one-publish:
+    needs: [decide, resolve-nightly-cmux-tui-client, nightly-next-one-presign, nightly-next-one]
+    if: "always() && !cancelled() && needs.nightly-next-one.result != 'skipped'"
+    environment: ${{ needs.decide.outputs.environment }}
+    runs-on: *need-secret-runner
+    timeout-minutes: 150
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: read
+      issues: write
+      attestations: write
+      id-token: write
+    outputs:
+      daemon_build: ${{ needs.nightly-next-one.outputs.daemon_build }}
+      daemon_version: ${{ needs.nightly-next-one.outputs.daemon_version }}
+      tag_status: ${{ steps.tag-outcome.outputs.tag_status }}
+      source: ${{ needs.nightly-next-one.outputs.source }}
+      build: ${{ needs.nightly-next-one.outputs.build }}
+      build_sha: ${{ needs.nightly-next-one.outputs.build_sha }}
+      already_published: *same-already-published-65
+      refused: *gate-refused-or-superseded
+      refusal_reason: ${{ steps.gate.outputs.refusal_reason }}
+      variant_pattern: ${{ needs.nightly-next-one.outputs.variant_pattern }}
+      tested_pattern: ${{ needs.nightly-next-one.outputs.tested_pattern }}
+      source_archive: ${{ needs.nightly-next-one.outputs.source_archive }}
+      tip_sha: ${{ needs.nightly-next-one.outputs.tip_sha }}
+      behind: ${{ needs.nightly-next-one.outputs.behind }}
+      behind_hours: ${{ needs.nightly-next-one.outputs.behind_hours }}
+      downloads: *same-downloads-67
+      published_sha: ${{ steps.notes.outputs.published_sha }}
+      feed_written: ${{ steps.upload_next_appcasts.outputs.feed_written }}
+      feed_check: ${{ steps.feedcheck.outcome }}
+      deltas: ${{ needs.nightly-next-one.outputs.deltas == 'true' && steps.upload_next_appcasts.outputs.feed_written == 'true' && steps.gate.outputs.refused != 'true' }}
+      deltas_build: ${{ needs.nightly-next-one.outputs.deltas_build }}
+      deltas_dmg: ${{ needs.nightly-next-one.outputs.deltas_dmg }}
+      deltas_dmg_release: ${{ needs.nightly-next-one.outputs.deltas_dmg_release }}
+      deltas_appcast: ${{ needs.nightly-next-one.outputs.deltas_appcast }}
+      deltas_min_system: ${{ needs.nightly-next-one.outputs.deltas_min_system }}
+      deltas_dmg_sha256: ${{ needs.nightly-next-one.outputs.deltas_dmg_sha256 }}
+      left: ${{ needs.nightly-next-one.outputs.left }}
+      left_pending: ${{ needs.nightly-next-one.outputs.left_pending }}
+      # Why: attempt-github-run-attempt.md
+      attempt: ${{ github.run_attempt }}
+    env:
+      CHANNEL: ${{ needs.decide.outputs.channel }}
+      TRACK: *same-decide-track-4
+      NIGHTLY_TRACK: *same-decide-track-4
+      NIGHTLY_VARIANT: arm64
+      NIGHTLY_LEGACY_VARIANT: universal
+      NIGHTLY_FEEDS: appcast-arm64.xml
+      CHANNEL_BUNDLE_ID: ${{ needs.decide.outputs.bundle_id }}
+      CHANNEL_URL_SCHEME: ${{ needs.decide.outputs.url_scheme }}
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
+      CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
+      CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
+      PUBLISH_TOOLING: *pub-tooling
+      NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
+      # The signer left its slot or selected no build: nothing to publish (the steps below skip on it as before).
+      LEFT_SLOT: ${{ needs.nightly-next-one.outputs.source != 'own' && '1' || '' }}
+    steps:
+      - name: Stop when nightly-next-one did not finish
+        if: needs.nightly-next-one.result != 'success'
+        env:
+          RESULT: ${{ needs.nightly-next-one.result }}
+        run: echo "::error::nightly-next-one ended $RESULT; nothing to publish" && exit 1
+      - *clean-owned-workdir
+      - name: Checkout the workflow's scripts
+        if: ${{ !env.LEFT_SLOT }}
+        uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts
+      - *checkout-publication-tooling-a
+      - name: Download the selected build from nightly-next-one
+        if: ${{ !env.LEFT_SLOT }}
+        uses: *a-download
+        with:
+          name: nightly-next-one-publish-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Take the build nightly-next-one selected
+        if: ${{ !env.LEFT_SLOT }}
+        id: source
+        run: |
+          cat publish-handoff/source-outputs >> "$GITHUB_OUTPUT"
+          cat publish-handoff/publish.env >> "$GITHUB_ENV"
       - name: Refuse stray processes before secrets (publication)
         if: ${{ !env.LEFT_SLOT }}
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
@@ -7632,73 +7772,13 @@ jobs:
         if: "!cancelled() && steps.one-up-tested.outcome == 'failure' && (!env.LEFT_SLOT)"
         uses: *a-upload
         with: {name: cmux-nightly-tested-arm64, path: "tested/tested-arm64.sha256", if-no-files-found: error, retention-days: 3, overwrite: true}  # retention-class: report
-      - *x53
-      - *x54
-      - *x6
-      - *x7
-      - *x48
-      - *x49
-      - *x41
-      - *x50
-      # Why: 2026-12-13-nightly-next-one-l7665.md
-      - name: Hand the Mac to a newer nightly-next push after the feed
-        if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT"
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          TIP_SHA: *same-tip-sha-12
-          REPOSITORY: ${{ github.repository }}
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/newer-push-waiting.sh"
-      # Why: refuse-stray-processes-before-the-notary-key.md
-      - name: Refuse stray processes before the notary key
-        id: one-pkg-fence
-        if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING && vars.NIGHTLY_NEXT_PKG != 'off' && vars.NIGHTLY_NEXT_PKG_IN_ONE != 'off'"
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
-      # Why: 2026-11-30-nightly-next-pkg-in-one.md
-      - name: Build, sign, notarize and upload the pre-warming .pkg
-        id: one-pkg
-        if: "steps.one-pkg-fence.outcome == 'success'"
-        continue-on-error: true
-        timeout-minutes: 20
-        env: *next-pkg-env
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/next-pkg.sh" "$NIGHTLY_DMG_IMMUTABLE" nightly-pkg/output
-      - *x72
-      - name: Hand the deltas job its inputs
-        id: deltas-inputs
-        if: "!cancelled() && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING"
-        continue-on-error: true
-        run: bash scripts/ci/nightly-steps/inline-27-hand-the-deltas-job-its-inputs.sh
       - name: Fail when this build's publication was refused
         if: "always() && !cancelled() && !env.LEFT_SLOT && needs.decide.outputs.should_publish == 'true' && steps.recheck.outputs.already_published != 'true' && (steps.gate.outputs.refusal_reason != '' || steps.upload_next_appcasts.outputs.publication_refused == 'true')"
         env:
           REASON: ${{ steps.gate.outputs.refusal_reason || 'the R2 feed write refused this build' }}
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
         run: bash scripts/ci/nightly-steps/inline-28-fail-when-this-build-s-publica.sh
-      - name: Release the Nightly build source reservation
-        if: always() && steps.adopt-source.outcome == 'success'
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          BUILD_SHA: *build-sha
-          SIGNER_JOB_ID: ${{ job.check_run_id }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: *next-r2-endpoint
-        run: python3 "$PUBLISH_TOOLING/ci/nightly_next_signer_admission.py" release --job-id "$SIGNER_JOB_ID"
-      # Why: 2026-12-13-nightly-next-one-l7710.md
-      # Why: 2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md
-      # Why: 2026-12-13-bundle-size-report-runs-on-a-busy-train.md
-      - name: Bundle size budget
-        if: ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT }}
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          BUDGET_VARIANT: *same-budget-variant-75
-          BUNDLE_SIZE_PUBLISHED_FEED: nightly-out/appcast-arm64.xml
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"
-      - name: Wipe this job's credentials and temp files
-        if: always()
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" wipe
+      - *wipe-owned-credentials
 
   release-unadopted-nightly-next-source:
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-one]
@@ -7730,8 +7810,8 @@ jobs:
 
   # Why: 2026-12-05-shadow-release-publisher.md
   shadow-release-publisher:
-    needs: [decide, nightly-next-one, publish-nightly]
-    if: always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next' && (needs.nightly-next-one.outputs.feed_written == 'true' || needs.publish-nightly.outputs.feed_written == 'true')
+    needs: [decide, nightly-next-one, publish-nightly, nightly-next-one-publish]
+    if: always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next' && (needs.nightly-next-one-publish.outputs.feed_written == 'true' || needs.publish-nightly.outputs.feed_written == 'true')
     environment:
       name: ${{ needs.decide.outputs.environment }}
       deployment: false
@@ -7761,8 +7841,8 @@ jobs:
           R2_ENDPOINT: *next-r2-endpoint
           RUN_ID: ${{ github.run_id }}
           SHADOW_DEPTH: "40"
-          SHADOW_PUBLISHED_BUILD: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build }}
-          SHADOW_PUBLISHED_SHA: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build_sha || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build_sha }}
+          SHADOW_PUBLISHED_BUILD: ${{ needs.nightly-next-one-publish.outputs.feed_written == 'true' && needs.nightly-next-one-publish.outputs.build || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build }}
+          SHADOW_PUBLISHED_SHA: ${{ needs.nightly-next-one-publish.outputs.feed_written == 'true' && needs.nightly-next-one-publish.outputs.build_sha || needs.publish-nightly.outputs.feed_written == 'true' && needs.publish-nightly.outputs.build_sha }}
           NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
         run: python3 scripts/ci/shadow_release_publisher.py
 
@@ -7982,8 +8062,8 @@ jobs:
     steps: *prebuild-steps
 
   nightly-next-variant-from-r2:
-    needs: [decide, nightly-next-one]
-    if: "!cancelled() && needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.left != 'true'"
+    needs: [decide, nightly-next-one, nightly-next-one-publish]
+    if: "!cancelled() && needs.nightly-next-one-publish.outputs.feed_written == 'true' && needs.nightly-next-one-publish.outputs.left != 'true'"
     environment: release-next
     runs-on: *nightly-jit-runs-on
     timeout-minutes: 20
@@ -8001,7 +8081,7 @@ jobs:
       - name: Rebuild the variant artifact from R2
         env:
           CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
-          NIGHTLY_BUILD: ${{ needs.nightly-next-one.outputs.build }}
+          NIGHTLY_BUILD: ${{ needs.nightly-next-one-publish.outputs.build }}
           AWS_ACCESS_KEY_ID: *next-r2-access-key
           AWS_SECRET_ACCESS_KEY: *next-r2-secret-key
           R2_ENDPOINT: *next-r2-endpoint
@@ -8135,7 +8215,7 @@ jobs:
 
   # Why: nightly-next-hedge-verdict.md
   nightly-next-hedge-verdict:
-    needs: [resolve-nightly-cmux-tui-client, pick-nightly-next-signer, nightly-next-one, place-nightly-next-hedge, nightly-next-hedge]
+    needs: [resolve-nightly-cmux-tui-client, pick-nightly-next-signer, nightly-next-one, place-nightly-next-hedge, nightly-next-hedge, nightly-next-one-publish]
     if: "!cancelled() && needs.nightly-next-hedge.result != 'skipped' && needs.place-nightly-next-hedge.outputs.pin != ''"
     continue-on-error: true
     runs-on: *need-secret-runner
@@ -8154,8 +8234,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TIP_SHA: *build-sha
           PRIMARY_HOST: ${{ needs.pick-nightly-next-signer.outputs.host }}
-          PRIMARY_LEFT: ${{ needs.nightly-next-one.outputs.left }}
-          PRIMARY_RESULT: ${{ needs.nightly-next-one.result }}
+          PRIMARY_LEFT: ${{ needs.nightly-next-one-publish.outputs.left }}
+          PRIMARY_RESULT: ${{ needs.nightly-next-one-publish.result }}
           HEDGE_HOST: ${{ needs.place-nightly-next-hedge.outputs.host }}
           HEDGE_COMPILE: ${{ needs.nightly-next-hedge.outputs.compile }}
           ROWS_OUT: ${{ runner.temp }}/nightly-next-hedge-rows.jsonl
@@ -8177,8 +8257,8 @@ jobs:
         with: *w-rows
 
   nightly-next-deltas:
-    needs: [decide, pick-nightly-next-signer, nightly-next-one, nightly-next-variant-from-r2]
-    if: "!cancelled() && needs.nightly-next-one.outputs.deltas == 'true' && needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.left != 'true'"
+    needs: [decide, pick-nightly-next-signer, nightly-next-one, nightly-next-variant-from-r2, nightly-next-one-publish]
+    if: "!cancelled() && needs.nightly-next-one-publish.outputs.deltas == 'true' && needs.nightly-next-one-publish.outputs.feed_written == 'true' && needs.nightly-next-one-publish.outputs.left != 'true'"
     continue-on-error: true
     environment: ${{ needs.decide.outputs.environment }}
     runs-on: *next-signer-runner
@@ -8196,11 +8276,11 @@ jobs:
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
       NIGHTLY_VARIANT: arm64
-      NIGHTLY_BUILD: ${{ needs.nightly-next-one.outputs.deltas_build }}
-      NIGHTLY_DMG_IMMUTABLE: ${{ needs.nightly-next-one.outputs.deltas_dmg }}
-      NIGHTLY_DMG_RELEASE: ${{ needs.nightly-next-one.outputs.deltas_dmg_release }}
-      NIGHTLY_APPCAST: ${{ needs.nightly-next-one.outputs.deltas_appcast }}
-      SPARKLE_MINIMUM_SYSTEM_VERSION: ${{ needs.nightly-next-one.outputs.deltas_min_system }}
+      NIGHTLY_BUILD: ${{ needs.nightly-next-one-publish.outputs.deltas_build }}
+      NIGHTLY_DMG_IMMUTABLE: ${{ needs.nightly-next-one-publish.outputs.deltas_dmg }}
+      NIGHTLY_DMG_RELEASE: ${{ needs.nightly-next-one-publish.outputs.deltas_dmg_release }}
+      NIGHTLY_APPCAST: ${{ needs.nightly-next-one-publish.outputs.deltas_appcast }}
+      SPARKLE_MINIMUM_SYSTEM_VERSION: ${{ needs.nightly-next-one-publish.outputs.deltas_min_system }}
       PUBLISH_TOOLING: ${{ github.workspace }}/.nightly-next-deltas/.publish-tooling/scripts
     steps:
       - *hold-the-whole-mac
@@ -8209,7 +8289,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          ref: ${{ needs.nightly-next-one.outputs.build_sha }}
+          ref: ${{ needs.nightly-next-one-publish.outputs.build_sha }}
           path: .nightly-next-deltas
           filter: blob:none
           sparse-checkout: |
@@ -8244,7 +8324,7 @@ jobs:
           AWS_ACCESS_KEY_ID: *next-r2-access-key
           AWS_SECRET_ACCESS_KEY: *next-r2-secret-key
           R2_ENDPOINT: *next-r2-endpoint
-          DMG_SHA256: ${{ needs.nightly-next-one.outputs.deltas_dmg_sha256 }}
+          DMG_SHA256: ${{ needs.nightly-next-one-publish.outputs.deltas_dmg_sha256 }}
           DELTA_INPUT: ${{ steps.delta-input.outputs.path }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/deltas-dmg-from-r2.sh"
       - name: Download the build's DMG
@@ -8297,7 +8377,7 @@ jobs:
           bash .publish-tooling/scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh
       - name: Check the published feed offers deltas
         env:
-          BUILD: ${{ needs.nightly-next-one.outputs.build }}
+          BUILD: ${{ needs.nightly-next-one-publish.outputs.build }}
         run: set -o pipefail; python3 "$PUBLISH_TOOLING/ci/nightly_next_delta_check.py" check --feed-url "$NIGHTLY_NEXT_FEED_BASE/appcast-arm64.xml" --build "$BUILD" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Wipe this job's credentials and temp files
         if: always()
@@ -8312,8 +8392,8 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    needs: [decide, resolve-nightly-cmux-tui-client, nightly-next-one, early-nightly-webviews]
-    if: "always() && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.one_job == 'true' && (needs.nightly-next-one.result != 'skipped' || needs.early-nightly-webviews.outputs.red_sha != '')"
+    needs: [decide, resolve-nightly-cmux-tui-client, nightly-next-one, early-nightly-webviews, nightly-next-one-publish]
+    if: "always() && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.one_job == 'true' && (needs.nightly-next-one-publish.result != 'skipped' || needs.early-nightly-webviews.outputs.red_sha != '')"
     # Why: 2026-11-28-wake-nightly-next-tick-comments.md
     runs-on: *nightly-jit-runs-on
     timeout-minutes: ${{ 70 }}
@@ -8357,7 +8437,7 @@ jobs:
           GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }}
         run: gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
       - name: Retry the commit that left the slot unless nightly-next moved
-        if: "!cancelled() && needs.nightly-next-one.outputs.left_pending == 'true'"
+        if: "!cancelled() && needs.nightly-next-one-publish.outputs.left_pending == 'true'"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
@@ -8369,8 +8449,8 @@ jobs:
 
   # Why: 2026-11-26-build-live-code-variant.md
   build-live-code-variant:
-    needs: [decide, nightly-next-one, publish-nightly]
-    if: "!cancelled() && github.ref == 'refs/heads/nightly-next' && (needs.nightly-next-one.outputs.feed_written == 'true' || needs.publish-nightly.outputs.feed_written == 'true') && vars.NIGHTLY_NEXT_LIVE_CODE_VARIANT != 'off'"
+    needs: [decide, nightly-next-one, publish-nightly, nightly-next-one-publish]
+    if: "!cancelled() && github.ref == 'refs/heads/nightly-next' && (needs.nightly-next-one-publish.outputs.feed_written == 'true' || needs.publish-nightly.outputs.feed_written == 'true') && vars.NIGHTLY_NEXT_LIVE_CODE_VARIANT != 'off'"
     continue-on-error: true
     runs-on: *shared-runs-on-10
     timeout-minutes: ${{ 120 }}
@@ -8384,8 +8464,8 @@ jobs:
       overlay_id: ${{ steps.upload-live-code.outputs.artifact-id || steps.upload-live-code-retry.outputs.artifact-id }}
       overlay_digest: ${{ steps.upload-live-code.outputs.artifact-digest || steps.upload-live-code-retry.outputs.artifact-digest }}
     env:
-      BUILD: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build || needs.publish-nightly.outputs.build }}
-      COMMIT: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build_sha || needs.publish-nightly.outputs.build_sha }}
+      BUILD: ${{ needs.nightly-next-one-publish.outputs.feed_written == 'true' && needs.nightly-next-one-publish.outputs.build || needs.publish-nightly.outputs.build }}
+      COMMIT: ${{ needs.nightly-next-one-publish.outputs.feed_written == 'true' && needs.nightly-next-one-publish.outputs.build_sha || needs.publish-nightly.outputs.build_sha }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: *required-sdk-major
     steps:
@@ -8599,7 +8679,7 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" live-code-variant/*-live-code.dmg "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
 
   nightly-shipping-summary:
-    needs: [decide, runner-preflight, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, nightly-next-build, nightly-next-one, publish-nightly]
+    needs: [decide, runner-preflight, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, nightly-next-build, nightly-next-one, publish-nightly, nightly-next-one-publish]
     if: ${{ !cancelled() && inputs.nightly_next_post_publish == '' }}
     runs-on: *nightly-control-runner
     timeout-minutes: 5
@@ -8629,9 +8709,9 @@ jobs:
           TAG_STATUS: ${{ needs.publish-nightly.outputs.tag_status }}
           DECIDE_RESULT: ${{ needs.decide.result }}
           DECISION_REASON: ${{ needs.decide.outputs.decision_reason }}
-          BUILD_SUCCEEDED: ${{ needs.build-nightly-app.result == 'success' || needs.nightly-next-build.result == 'success' || needs.nightly-next-one.result == 'success' }}
+          BUILD_SUCCEEDED: ${{ needs.build-nightly-app.result == 'success' || needs.nightly-next-build.result == 'success' || needs.nightly-next-one-publish.result == 'success' }}
           PREREQUISITE_FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-          ONE_JOB_FEED_WRITTEN: ${{ needs.nightly-next-one.outputs.attempt == github.run_attempt && needs.nightly-next-one.outputs.feed_written == 'true' }}
+          ONE_JOB_FEED_WRITTEN: ${{ needs.nightly-next-one-publish.outputs.attempt == github.run_attempt && needs.nightly-next-one-publish.outputs.feed_written == 'true' }}
           PROMOTION: ${{ inputs.promote_nightly_next_sha != '' }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/shipping-summary.sh
   # Why: docs/ci/nightly-workflow-notes.md#note-22
@@ -8639,8 +8719,8 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    needs: [decide, build-nightly-app, resolve-nightly-cmux-tui-client, publish-nightly, nightly-next-one]
-    if: "always() && !inputs.verify_xcode_27_2 && (github.event_name == 'workflow_dispatch' && inputs.nightly_next_restore_notes == '' && github.ref == 'refs/heads/nightly-next' && inputs.nightly_next_post_publish != '' || needs.decide.outputs.should_publish == 'true' && (needs.publish-nightly.result == 'success' && needs.publish-nightly.outputs.refused != 'true' || needs.nightly-next-one.result == 'success' && needs.nightly-next-one.outputs.left != 'true' && needs.nightly-next-one.outputs.refused != 'true'))"
+    needs: [decide, build-nightly-app, resolve-nightly-cmux-tui-client, publish-nightly, nightly-next-one, nightly-next-one-publish]
+    if: "always() && !inputs.verify_xcode_27_2 && (github.event_name == 'workflow_dispatch' && inputs.nightly_next_restore_notes == '' && github.ref == 'refs/heads/nightly-next' && inputs.nightly_next_post_publish != '' || needs.decide.outputs.should_publish == 'true' && (needs.publish-nightly.result == 'success' && needs.publish-nightly.outputs.refused != 'true' || needs.nightly-next-one-publish.result == 'success' && needs.nightly-next-one-publish.outputs.left != 'true' && needs.nightly-next-one-publish.outputs.refused != 'true'))"
     # Why: 2026-11-26-published-build.md
     runs-on: *shared-runs-on-3
     # Why: 2026-11-28-published-build-comments.md
@@ -8757,8 +8837,8 @@ jobs:
       name: ci-routing-agent
       deployment: false
     # Why: 2026-11-28-dispatch-published-in-comments.md
-    needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-sign-notarize-nightly, resolve-nightly-cmux-tui-client, publish-nightly, published-build, publish-nightly-next-github, nightly-next-one, nightly-next-variant-from-r2]
-    if: "!cancelled() && (needs.publish-nightly.result == 'success' || needs.nightly-next-one.result == 'success') && needs.published-build.result == 'success' && needs.published-build.outputs.run_tail != 'true'"
+    needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-sign-notarize-nightly, resolve-nightly-cmux-tui-client, publish-nightly, published-build, publish-nightly-next-github, nightly-next-one, nightly-next-variant-from-r2, nightly-next-one-publish]
+    if: "!cancelled() && (needs.publish-nightly.result == 'success' || needs.nightly-next-one-publish.result == 'success') && needs.published-build.result == 'success' && needs.published-build.outputs.run_tail != 'true'"
     runs-on: *nightly-jit-runs-on
     timeout-minutes: ${{ 70 }}
     permissions:
@@ -9209,8 +9289,8 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes.md#note-24
   retry-nightly-next:
-    needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, publish-nightly, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-one, nightly-next-one-presign, early-nightly-webviews]
-    if: "always() && !cancelled() && needs.runner-preflight.result == 'success' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one.result != 'success' && needs.nightly-next-one-presign.outputs.webview_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
+    needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, publish-nightly, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-one, nightly-next-one-presign, early-nightly-webviews, nightly-next-one-publish]
+    if: "always() && !cancelled() && needs.runner-preflight.result == 'success' && github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one-publish.result != 'success' && needs.nightly-next-one-presign.outputs.webview_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
     # Why: 2026-12-12-retry-nightly-next.md
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     environment: release-next
@@ -9296,9 +9376,9 @@ jobs:
 
   # Why: 2026-11-26-fixit-handoff-1.md
   report-nightly-failure:
-    needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-nightly-remote-daemon, resolve-nightly-cmux-tui-client, admit-nightly-next-source, prepare-nightly-variant, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, verify-recovered-nightly-next, republish-nightly-next, publish-nightly, dispatch-published-in, published-build, generate-nightly-deltas, republish-nightly-deltas, sign-release-notes, publish-release-notes, nightly-next-one, early-nightly-webviews, nightly-next-variant-from-r2]
+    needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-nightly-remote-daemon, resolve-nightly-cmux-tui-client, admit-nightly-next-source, prepare-nightly-variant, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, verify-recovered-nightly-next, republish-nightly-next, publish-nightly, dispatch-published-in, published-build, generate-nightly-deltas, republish-nightly-deltas, sign-release-notes, publish-release-notes, nightly-next-one, early-nightly-webviews, nightly-next-variant-from-r2, nightly-next-one-publish]
     # Why: 2026-11-26-report-nightly-failure-2.md
-    if: always() && needs.runner-preflight.result != 'failure' && (needs.decide.outputs.should_publish == 'true' || needs.published-build.outputs.cross_run == 'true' || inputs.nightly_next_post_publish != '' && needs.published-build.result == 'failure') && needs.decide.outputs.notary_test != 'true' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.publish-nightly.outputs.feed_check == 'failure' || needs.publish-nightly.outputs.tag_status == 'stale' || needs.publish-nightly.outputs.refusal_reason != '' || needs.nightly-next-one.outputs.feed_check == 'failure' || needs.nightly-next-one.outputs.tag_status == 'stale' || needs.nightly-next-one.outputs.refusal_reason != '' || (needs.published-build.result == 'success' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_source != 'recovered' && (needs.sign-release-notes.result != 'success' || needs.publish-release-notes.result != 'success')))
+    if: always() && needs.runner-preflight.result != 'failure' && (needs.decide.outputs.should_publish == 'true' || needs.published-build.outputs.cross_run == 'true' || inputs.nightly_next_post_publish != '' && needs.published-build.result == 'failure') && needs.decide.outputs.notary_test != 'true' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.publish-nightly.outputs.feed_check == 'failure' || needs.publish-nightly.outputs.tag_status == 'stale' || needs.publish-nightly.outputs.refusal_reason != '' || needs.nightly-next-one-publish.outputs.feed_check == 'failure' || needs.nightly-next-one-publish.outputs.tag_status == 'stale' || needs.nightly-next-one-publish.outputs.refusal_reason != '' || (needs.published-build.result == 'success' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_source != 'recovered' && (needs.sign-release-notes.result != 'success' || needs.publish-release-notes.result != 'success')))
     # Why: 2026-11-26-report-nightly-failure-3.md
     runs-on: *shared-runs-on-1
     timeout-minutes: 55
@@ -9346,9 +9426,9 @@ jobs:
           CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag || needs.published-build.outputs.release_tag || inputs.nightly_next_post_publish != '' && 'nightly-next' || '' }}
           CHANNEL_APP_NAME: ${{ needs.decide.outputs.app_name || needs.published-build.outputs.app_name || inputs.nightly_next_post_publish != '' && 'cmux NIGHTLY' || '' }}
           REF_NAME: ${{ github.ref_name }}
-          TAG_STATUS: ${{ needs.publish-nightly.outputs.tag_status || needs.nightly-next-one.outputs.tag_status }}
-          PUBLISH_SOURCE: ${{ needs.publish-nightly.outputs.source || needs.nightly-next-one.outputs.source || needs.published-build.outputs.publish_source }}
-          REFUSAL_REASON: ${{ needs.publish-nightly.outputs.refusal_reason || needs.nightly-next-one.outputs.refusal_reason }}
+          TAG_STATUS: ${{ needs.publish-nightly.outputs.tag_status || needs.nightly-next-one-publish.outputs.tag_status }}
+          PUBLISH_SOURCE: ${{ needs.publish-nightly.outputs.source || needs.nightly-next-one-publish.outputs.source || needs.published-build.outputs.publish_source }}
+          REFUSAL_REASON: ${{ needs.publish-nightly.outputs.refusal_reason || needs.nightly-next-one-publish.outputs.refusal_reason }}
           TRACK: ${{ needs.decide.outputs.track || needs.published-build.outputs.track || inputs.nightly_next_post_publish != '' && 'nightly-next' || '' }}
         with:
           github-token: ${{ steps.report-token.outputs.token || github.token }}
